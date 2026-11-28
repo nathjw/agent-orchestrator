@@ -244,10 +244,10 @@ describe("useFilesReviewSelection", () => {
 		expect(result.current.notice).toBe("");
 	});
 
-	it("keeps an older daemon on combined Changes without asking for branches", async () => {
-		const legacy = manifest();
-		delete legacy.sections.uncommitted;
-		const { result } = renderSelection(legacy);
+	it("keeps a degraded manifest on combined Changes without asking for branches", async () => {
+		const degraded = manifest();
+		degraded.degraded = true;
+		const { result } = renderSelection(degraded);
 		await waitFor(() => expect(result.current.changesMenu.commits.state).toBe("ready"));
 
 		expect(result.current.branchMenu).toBeNull();
@@ -394,15 +394,8 @@ describe("useFilesReviewSelection", () => {
 		expect(onBranchChange).toHaveBeenCalled();
 	});
 
-	it("hides the branch menu for a daemon without the branches route, but not for a session 404", async () => {
-		getMock.mockImplementation(async (path: string) => (path.endsWith("/workspace/branches") ? errorResponse("NOT_FOUND", 404) : { data: checkedOutHistory }));
-		const missing = renderSelection(manifest());
-		await waitFor(() => expect(requests("/workspace/branches")).toHaveLength(1));
-		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-		expect(missing.result.current.branchMenu).toBeNull();
-		missing.unmount();
-
-		getMock.mockImplementation(async (path: string) => (path.endsWith("/workspace/branches") ? errorResponse("SESSION_NOT_FOUND", 404) : { data: checkedOutHistory }));
+	it.each(["NOT_FOUND", "SESSION_NOT_FOUND"])("shows a branch error for %s instead of hiding the menu", async (code) => {
+		getMock.mockImplementation(async (path: string) => (path.endsWith("/workspace/branches") ? errorResponse(code, 404) : { data: checkedOutHistory }));
 		const { result } = renderSelection(manifest());
 		await waitFor(() => expect(result.current.branchMenu?.state).toBe("error"));
 	});

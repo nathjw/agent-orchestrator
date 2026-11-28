@@ -34,14 +34,9 @@ export function scopeChanges(kind: ScopeKind): FilesChanges {
 	return SCOPE_CHANGES[kind];
 }
 
-/**
- * An older daemon sends no Uncommitted section, and a degraded manifest's
- * sections may be incomplete. Both keep the combined "Changes" scope, read one
- * commit at a time and offer no other branches; an older daemon would silently
- * ignore `commitShas`.
- */
-export function isLegacyManifest(manifest: WorkspaceFilesResponse | undefined): boolean {
-	return Boolean(manifest && (manifest.sections.uncommitted === undefined || manifest.degraded));
+/** Optional Git reads can fail; retain the combined scope for degraded manifests. */
+export function isDegradedManifest(manifest: WorkspaceFilesResponse | undefined): boolean {
+	return Boolean(manifest?.degraded);
 }
 
 /** True while the Files review follows its default, the only case the inspector prefetches. */
@@ -54,9 +49,9 @@ export function followsDefaultSelection(selection: FilesSelection | undefined): 
  * changes, else the branch's commits, else the (empty) uncommitted changes.
  * Another branch or a PR only has commits.
  */
-export function defaultChanges(branch: FilesBranchTarget, manifest: WorkspaceFilesResponse | undefined, legacy: boolean): FilesChanges {
+export function defaultChanges(branch: FilesBranchTarget, manifest: WorkspaceFilesResponse | undefined, degraded: boolean): FilesChanges {
 	if (branch.kind !== "checked_out") return ALL_COMMITS;
-	if (legacy) return SCOPE_CHANGES.combined;
+	if (degraded) return SCOPE_CHANGES.combined;
 	if (manifest?.sections.uncommitted?.length) return SCOPE_CHANGES.uncommitted;
 	if (manifest?.sections.committed.length) return ALL_COMMITS;
 	return SCOPE_CHANGES.uncommitted;
@@ -70,12 +65,12 @@ export type ReviewHistory = Pick<WorkspaceHistoryResponse, "commits" | "commitsT
  * All commits. Explicit commit picks remain selected even if they cover the
  * complete list, including when the branch has only one commit.
  */
-export function normalizeChanges(selection: FilesSelection, manifest: WorkspaceFilesResponse | undefined, legacy: boolean, history?: ReviewHistory): FilesChanges {
-	const picked = selection.changes ?? defaultChanges(selection.branch, manifest, legacy);
+export function normalizeChanges(selection: FilesSelection, manifest: WorkspaceFilesResponse | undefined, degraded: boolean, history?: ReviewHistory): FilesChanges {
+	const picked = selection.changes ?? defaultChanges(selection.branch, manifest, degraded);
 	if (picked.kind !== "commits") {
 		if (selection.branch.kind !== "checked_out") return ALL_COMMITS;
-		if (legacy && picked.kind === "uncommitted") return SCOPE_CHANGES.combined;
-		if (!legacy && picked.kind === "combined") return SCOPE_CHANGES.uncommitted;
+		if (degraded && picked.kind === "uncommitted") return SCOPE_CHANGES.combined;
+		if (!degraded && picked.kind === "combined") return SCOPE_CHANGES.uncommitted;
 		return picked;
 	}
 	let shas: readonly string[] = picked.shas;
@@ -83,7 +78,7 @@ export function normalizeChanges(selection: FilesSelection, manifest: WorkspaceF
 		const ticked = new Set(shas);
 		shas = history.commits.filter((commit) => ticked.has(commit.sha)).map((commit) => commit.sha);
 	}
-	if (legacy) shas = shas.slice(0, 1);
+	if (degraded) shas = shas.slice(0, 1);
 	if (shas.length === 0) return ALL_COMMITS;
 	return sameShas(shas, picked.shas) ? picked : { kind: "commits", shas };
 }
@@ -92,17 +87,17 @@ export function normalizeChanges(selection: FilesSelection, manifest: WorkspaceF
  * Ticks or unticks one commit, or ticks All commits when `sha` is undefined.
  * All clears the other ticks, and unticking it alone changes nothing; a tick
  * while All is on picks just that commit; unticking the last commit returns to
- * All. An older daemon reads one commit at a time, so a tick replaces the last.
+ * All. A degraded manifest keeps a single commit selected.
  * `listed` is the history order (newest first) the ticks are kept in.
  */
-export function toggleCommit(current: FilesChanges, sha: string | undefined, listed: readonly string[], legacy: boolean): FilesChanges {
+export function toggleCommit(current: FilesChanges, sha: string | undefined, listed: readonly string[], degraded: boolean): FilesChanges {
 	if (sha === undefined) return ALL_COMMITS;
 	const ticked = current.kind === "commits" ? current.shas : [];
 	if (ticked.includes(sha)) {
 		const rest = ticked.filter((entry) => entry !== sha);
 		return rest.length === 0 ? ALL_COMMITS : { kind: "commits", shas: rest };
 	}
-	if (legacy || ticked.length === 0) return { kind: "commits", shas: [sha] };
+	if (degraded || ticked.length === 0) return { kind: "commits", shas: [sha] };
 	const next = new Set([...ticked, sha]);
 	return { kind: "commits", shas: listed.filter((entry) => next.has(entry)) };
 }
@@ -198,7 +193,7 @@ export function buildReviewTarget({
 	branch,
 	changes,
 	manifest,
-	legacy,
+	degraded,
 	history,
 	historyError,
 	selection,
@@ -207,7 +202,7 @@ export function buildReviewTarget({
 	/** Already normalized. */
 	changes: FilesChanges;
 	manifest: WorkspaceFilesResponse | undefined;
-	legacy: boolean;
+	degraded: boolean;
 	/** The branch's history; undefined while it loads. */
 	history?: WorkspaceHistoryResponse;
 	historyError?: Error | null;
@@ -231,7 +226,7 @@ export function buildReviewTarget({
 	const awaitingHistory = (): ReviewTarget => (historyError ? { ...base, state: "error", error: historyError } : { ...base, state: "pending" });
 
 	if (changes.kind !== "commits") {
-		return manifest ? { ...base, state: "ready", files: scopeFiles(manifest, changes.kind, legacy) } : { ...base, state: "pending" };
+		return manifest ? { ...base, state: "ready", files: scopeFiles(manifest, changes.kind, degraded) } : { ...base, state: "pending" };
 	}
 	if (shas.length === 1) {
 		const commit = history?.commits.find((entry) => entry.sha === shas[0]);
@@ -256,17 +251,17 @@ export function buildReviewTarget({
 
 /**
  * A working scope's files. Unstaged lists untracked files as well, as `git
- * status` does; the two sections never share a path. An older daemon diffs
+ * status` does; the two sections never share a path. A degraded manifest diffs
  * untracked files only in its combined scope, so they stay there.
  */
-export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, legacy: boolean): WorkspaceFileSummary[] {
+export function scopeFiles(manifest: WorkspaceFilesResponse, scope: ScopeKind, degraded: boolean): WorkspaceFileSummary[] {
 	switch (scope) {
 		case "uncommitted":
 			return manifest.sections.uncommitted ?? [];
 		case "staged":
 			return manifest.sections.staged;
 		case "unstaged":
-			return legacy
+			return degraded
 				? manifest.sections.unstaged
 				: [...manifest.sections.unstaged, ...manifest.sections.untracked].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 		case "combined":

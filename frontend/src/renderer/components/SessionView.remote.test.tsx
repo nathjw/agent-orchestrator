@@ -376,7 +376,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 		if (path.endsWith("/workspace/manifest")) return Response.json({
 			sessionId: "session-1", workspaceVersion: "version-1",
 			files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }],
-			sections: { committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] },
+			sections: { uncommitted: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] },
 			commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false,
 		});
 		if (path.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
@@ -436,7 +436,7 @@ it("opens the frontend file from an absolute remote turn diff without a cwd", as
 			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-09-28T00:00:00Z", diff: { files: [{ path: `/home/ao/.ao/data/worktrees/demo/session-1/${expectedPath}`, status: "added", additions: 1, deletions: 0 }] } }],
 			messages: [{ id: "message-1", turnId: "turn-1", role: "assistant", origin: "provider", text: "Changed index.", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
 		}));
-		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 2, deletions: 0, files: 2 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 2, deletions: 0, files: 2 }, truncated: false });
 		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		// The daemon, which knows the worktree root, maps the absolute path; the
 		// file list alone cannot tell backend/src/index.ts from frontend/src/index.ts.
@@ -480,7 +480,7 @@ it.each([
 			turns: [{ id: "turn-1", state: "completed", requestedAt: "2026-09-28T00:00:00Z" }],
 			messages: [{ id: "message-1", turnId: "turn-1", role: "assistant", origin: "provider", text: "See [the other readme](/other-repo/README.md).", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
 		}));
-		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { committed: [], staged: [], unstaged: files, untracked: [] }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: files, untracked: [] }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
 		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		if (url.pathname.endsWith("/workspace/resolve")) {
 			resolveRequests.push(url.searchParams.get("path") ?? "");
@@ -547,7 +547,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 			title = (await request.json() as { displayName: string }).displayName;
 			return Response.json({});
 		}
-		if (path.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], sections: { committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] }, commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false });
+		if (path.endsWith("/workspace/manifest")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", files: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], sections: { uncommitted: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], committed: [], staged: [], unstaged: [{ path: "app/page.tsx", status: "modified", additions: 1, deletions: 1, size: 6, binary: false }], untracked: [] }, commits: [], summary: { additions: 1, deletions: 1, files: 1 }, truncated: false });
 		if (path.endsWith("/workspace/history")) return Response.json({ sessionId: "session-1", commits: [] });
 		if (path.endsWith("/workspace/diffs")) return Response.json({ sessionId: "session-1", workspaceVersion: "version-1", groups: [{ repository: "", patch: "diff --git a/app/page.tsx b/app/page.tsx\n--- a/app/page.tsx\n+++ b/app/page.tsx\n@@ -1 +1 @@\n-old\n+new\n", truncated: false, includedPaths: ["app/page.tsx"], deferred: [] }] });
 		if (path.endsWith("/workspace/file")) return Response.json({ path: "app/page.tsx", diff: "@@ -1 +1 @@\n-old\n+new", content: "new", binary: false, contentTruncated: false, diffTruncated: false });

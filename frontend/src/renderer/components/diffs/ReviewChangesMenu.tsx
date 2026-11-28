@@ -20,7 +20,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { REVIEW_MENU_LIST, REVIEW_MENU_LIST_ALIGN, REVIEW_MENU_MORE, REVIEW_MENU_PAGE, REVIEW_MENU_ROW, REVIEW_MENU_TRIGGER, REVIEW_MENU_VISIBLE_ROWS } from "./review-menu-styles";
 
-/** Working-tree scopes. `combined` is the "Changes" row an older daemon offers instead of `uncommitted`. */
+/** Working-tree scopes. `combined` is the "Changes" row a degraded manifest offers instead of `uncommitted`. */
 export type ReviewChangesScope = "uncommitted" | "staged" | "unstaged" | "combined";
 
 /** The picked changes. `commits` with no SHAs is All commits. */

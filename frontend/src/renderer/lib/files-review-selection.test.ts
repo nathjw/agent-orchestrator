@@ -11,7 +11,7 @@ import {
 	filesProjectKind,
 	findBranchRow,
 	followsDefaultSelection,
-	isLegacyManifest,
+	isDegradedManifest,
 	normalizeChanges,
 	scopeFiles,
 	shaSetHash,
@@ -46,9 +46,9 @@ function manifest(sections: Partial<WorkspaceFilesResponse["sections"]> = {}, ex
 	};
 }
 
-function legacyManifest(sections: Partial<WorkspaceFilesResponse["sections"]> = {}, extra: Partial<WorkspaceFilesResponse> = {}): WorkspaceFilesResponse {
+function degradedManifest(sections: Partial<WorkspaceFilesResponse["sections"]> = {}, extra: Partial<WorkspaceFilesResponse> = {}): WorkspaceFilesResponse {
 	const data = manifest(sections, extra);
-	delete data.sections.uncommitted;
+	data.degraded = true;
 	return data;
 }
 
@@ -78,12 +78,12 @@ describe("defaults", () => {
 		expect(defaultChanges(PR, undefined, false)).toBe(ALL_COMMITS);
 	});
 
-	it("keeps the combined Changes scope on an older daemon or a degraded manifest", () => {
-		expect(isLegacyManifest(legacyManifest())).toBe(true);
-		expect(isLegacyManifest(manifest({}, { degraded: true }))).toBe(true);
-		expect(isLegacyManifest(manifest())).toBe(false);
-		expect(isLegacyManifest(undefined)).toBe(false);
-		expect(defaultChanges(CHECKED_OUT_BRANCH, legacyManifest({ committed: [file("b.ts")] }), true)).toEqual({ kind: "combined" });
+	it("keeps the combined Changes scope on a degraded manifest", () => {
+		expect(isDegradedManifest(degradedManifest())).toBe(true);
+		expect(isDegradedManifest(manifest({}, { degraded: true }))).toBe(true);
+		expect(isDegradedManifest(manifest())).toBe(false);
+		expect(isDegradedManifest(undefined)).toBe(false);
+		expect(defaultChanges(CHECKED_OUT_BRANCH, degradedManifest({ committed: [file("b.ts")] }), true)).toEqual({ kind: "combined" });
 	});
 
 	it("prefetches only while nothing is picked", () => {
@@ -139,12 +139,12 @@ describe("normalizeChanges", () => {
 	});
 
 	it("maps Uncommitted and Changes onto what the daemon offers", () => {
-		expect(normalizeChanges({ branch: CHECKED_OUT_BRANCH, changes: { kind: "uncommitted" } }, legacyManifest(), true)).toEqual({ kind: "combined" });
+		expect(normalizeChanges({ branch: CHECKED_OUT_BRANCH, changes: { kind: "uncommitted" } }, degradedManifest(), true)).toEqual({ kind: "combined" });
 		expect(normalizeChanges({ branch: CHECKED_OUT_BRANCH, changes: { kind: "combined" } }, manifest(), false)).toEqual({ kind: "uncommitted" });
 	});
 
-	it("keeps one commit on an older daemon", () => {
-		expect(normalizeChanges({ branch: CHECKED_OUT_BRANCH, changes: { kind: "commits", shas: [SHA_B, SHA_C] } }, legacyManifest(), true, listed)).toEqual({ kind: "commits", shas: [SHA_B] });
+	it("keeps one commit on a degraded manifest", () => {
+		expect(normalizeChanges({ branch: CHECKED_OUT_BRANCH, changes: { kind: "commits", shas: [SHA_B, SHA_C] } }, degradedManifest(), true, listed)).toEqual({ kind: "commits", shas: [SHA_B] });
 	});
 });
 
@@ -170,7 +170,7 @@ describe("toggleCommit", () => {
 		expect(toggleCommit(one, SHA_C, listed, false)).toBe(ALL_COMMITS);
 	});
 
-	it("replaces the tick on an older daemon", () => {
+	it("replaces the tick on a degraded manifest", () => {
 		expect(toggleCommit({ kind: "commits", shas: [SHA_A] }, SHA_C, listed, true)).toEqual({ kind: "commits", shas: [SHA_C] });
 	});
 
@@ -217,8 +217,8 @@ describe("scopeFiles", () => {
 		expect(scopeFiles(data, "unstaged", false).map((entry) => entry.path)).toEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
 	});
 
-	it("leaves untracked files to the combined scope on an older daemon, whose Unstaged diff skips them", () => {
-		const data = legacyManifest({ unstaged: [file("b.ts")], untracked: [file("a.ts", { status: "added" })] }, { files: [file("a.ts", { status: "added" }), file("b.ts"), file("same.ts", { status: "unmodified" })] });
+	it("leaves untracked files to the combined scope on a degraded manifest", () => {
+		const data = degradedManifest({ unstaged: [file("b.ts")], untracked: [file("a.ts", { status: "added" })] }, { files: [file("a.ts", { status: "added" }), file("b.ts"), file("same.ts", { status: "unmodified" })] });
 		expect(scopeFiles(data, "unstaged", true).map((entry) => entry.path)).toEqual(["b.ts"]);
 		expect(scopeFiles(data, "combined", true).map((entry) => entry.path)).toEqual(["a.ts", "b.ts"]);
 	});
@@ -227,7 +227,7 @@ describe("scopeFiles", () => {
 describe("buildReviewTarget", () => {
 	it("reads Uncommitted from the manifest and fences it with the manifest version", () => {
 		const data = manifest({ uncommitted: [file("a.ts")] });
-		expect(buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: { kind: "uncommitted" }, manifest: data, legacy: false })).toMatchObject({
+		expect(buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: { kind: "uncommitted" }, manifest: data, degraded: false })).toMatchObject({
 			key: "uncommitted",
 			scope: "uncommitted",
 			commitShas: undefined,
@@ -241,14 +241,14 @@ describe("buildReviewTarget", () => {
 	});
 
 	it("reads one commit's files from its history and stays openable", () => {
-		const target = buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: { kind: "commits", shas: [SHA_B] }, manifest: manifest(), legacy: false, history: history([commit(SHA_A), commit(SHA_B)]) });
+		const target = buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: { kind: "commits", shas: [SHA_B] }, manifest: manifest(), degraded: false, history: history([commit(SHA_A), commit(SHA_B)]) });
 		expect(target).toMatchObject({ scope: "committed", commitShas: [SHA_B], sha: SHA_B, subject: "Commit b", files: [file("b.ts")], openable: true, state: "ready", selectionKey: `|${SHA_B}` });
 	});
 
 	it("waits for the selection route for several commits, and reports commits that cannot combine", () => {
 		const changes = { kind: "commits", shas: [SHA_A, SHA_C] } as const;
 		const listed = history([commit(SHA_A), commit(SHA_B), commit(SHA_C)]);
-		const input = { branch: CHECKED_OUT_BRANCH, changes, manifest: manifest(), legacy: false, history: listed };
+		const input = { branch: CHECKED_OUT_BRANCH, changes, manifest: manifest(), degraded: false, history: listed };
 		const pending = buildReviewTarget({ ...input, selection: { pending: true } });
 		expect(pending).toMatchObject({ state: "pending", openable: true });
 		expect(pending.files).toBeUndefined();
@@ -261,12 +261,12 @@ describe("buildReviewTarget", () => {
 
 	it("reads another branch through its view, fenced by its history, and preserves it when opening in the centre", () => {
 		const viewHistory = history([commit(SHA_A)], { view: { kind: "branch", name: "feature/login", rangeMode: "since_base", tipSha: SHA_A, baseSha: SHA_C } });
-		expect(buildReviewTarget({ branch: BRANCH, changes: ALL_COMMITS, manifest: manifest(), legacy: false })).toMatchObject({ state: "pending" });
+		expect(buildReviewTarget({ branch: BRANCH, changes: ALL_COMMITS, manifest: manifest(), degraded: false })).toMatchObject({ state: "pending" });
 		const target = buildReviewTarget({
 			branch: BRANCH,
 			changes: ALL_COMMITS,
 			manifest: manifest(),
-			legacy: false,
+			degraded: false,
 			history: viewHistory,
 			selection: { pending: false, data: { sessionId: "sess-1", tipSha: SHA_A, contiguous: true, combinable: true, files: [file("x.ts")], summary: { files: 1, additions: 2, deletions: 1 }, truncated: false } },
 		});
@@ -281,7 +281,7 @@ describe("buildReviewTarget", () => {
 			state: "ready",
 		});
 		const historyError = new Error("gone");
-		expect(buildReviewTarget({ branch: BRANCH, changes: ALL_COMMITS, manifest: manifest(), legacy: false, historyError })).toMatchObject({ state: "error", error: historyError });
+		expect(buildReviewTarget({ branch: BRANCH, changes: ALL_COMMITS, manifest: manifest(), degraded: false, historyError })).toMatchObject({ state: "error", error: historyError });
 	});
 
 	it("asks the selection route only for what one listed commit cannot answer", () => {

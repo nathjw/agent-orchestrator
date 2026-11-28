@@ -5,7 +5,7 @@ import type { QueryClient, UseQueryOptions } from "@tanstack/react-query";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { components } from "../../api/schema";
 import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isLegacyManifest, workspaceSelectionKey } from "../lib/files-review-selection";
+import { CHECKED_OUT_BRANCH, buildReviewTarget, defaultChanges, followsDefaultSelection, isDegradedManifest, workspaceSelectionKey } from "../lib/files-review-selection";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { fileMediaKind } from "../lib/file-media";
@@ -43,8 +43,7 @@ export type WorkspaceFilesResponse = Omit<components["schemas"]["ListWorkspaceFi
 	compareMode?: WorkspaceCompareMode;
 	files: WorkspaceFileSummary[];
 	sections: {
-		/** Absent from an older daemon. */
-		uncommitted?: WorkspaceFileSummary[];
+		uncommitted: WorkspaceFileSummary[];
 		committed: WorkspaceFileSummary[];
 		staged: WorkspaceFileSummary[];
 		unstaged: WorkspaceFileSummary[];
@@ -82,8 +81,8 @@ export type FilesBranchTarget =
 	| { kind: "branch"; name: string; tipSha?: string }
 	| { kind: "pull_request"; number: number; url: string; branch: string; tipSha?: string };
 /**
- * The changes the Files review shows. `combined` is the "Changes" scope an
- * older daemon has instead of `uncommitted`. `commits` lists ticked SHAs newest
+ * The changes the Files review shows. `combined` is the "Changes" scope a
+ * degraded manifest uses instead of `uncommitted`. `commits` lists ticked SHAs newest
  * first; none is All commits.
  */
 export type FilesChanges =
@@ -854,12 +853,12 @@ function isDeferredReviewFile(file: WorkspaceFileSummary) {
 
 /**
  * What the Files review opens on while nothing is picked: the uncommitted
- * changes, else the branch's commits (Changes, on an older daemon). Built
+ * changes, else the branch's commits (Changes for a degraded manifest). Built
  * through the same helper as the pane's own target, so the keys match.
  */
 export function defaultWorkspaceReviewTarget(data: WorkspaceFilesResponse): ReviewTarget {
-	const legacy = isLegacyManifest(data);
-	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: defaultChanges(CHECKED_OUT_BRANCH, data, legacy), manifest: data, legacy });
+	const degraded = isDegradedManifest(data);
+	return buildReviewTarget({ branch: CHECKED_OUT_BRANCH, changes: defaultChanges(CHECKED_OUT_BRANCH, data, degraded), manifest: data, degraded });
 }
 
 export async function prefetchDefaultWorkspaceReviewDiffs(queryClient: QueryClient, sessionId: string, data: WorkspaceFilesResponse, hostId?: string) {

@@ -13,7 +13,7 @@ import {
 	changesKey,
 	commitSelectionRequest,
 	findBranchRow,
-	isLegacyManifest,
+	isDegradedManifest,
 	normalizeChanges,
 	scopeChanges,
 	scopeFiles,
@@ -31,7 +31,6 @@ import {
 	sessionWorkspaceCommitSelectionQueryOptions,
 	sessionWorkspaceHistoryQueryOptions,
 	workspaceErrorCode,
-	WorkspaceRequestError,
 	type FilesBranchTarget,
 	type FilesChanges,
 	type FilesSelection,
@@ -43,13 +42,13 @@ import {
 const TICK_SETTLE_MS = 250;
 /** How often a viewed branch or PR is read again; nothing watches them as it does the worktree. */
 const OTHER_BRANCH_REFRESH_MS = 30_000;
-const LEGACY_SCOPES: readonly ReviewChangesScope[] = ["combined", "staged", "unstaged"];
+const DEGRADED_SCOPES: readonly ReviewChangesScope[] = ["combined", "staged", "unstaged"];
 const WORKING_SCOPES: readonly ReviewChangesScope[] = ["uncommitted", "staged", "unstaged"];
 const UNCOMMITTED_SCOPES: readonly ReviewChangesScope[] = ["uncommitted"];
 
 export type FilesReviewSelection = {
 	changesMenu: ReviewChangesMenuProps;
-	/** Null where other branches cannot be read (scratch sessions, an older daemon, a degraded manifest) and until that is known. */
+	/** Null where other branches cannot be read (scratch sessions and degraded manifests) and until that is known. */
 	branchMenu: ReviewBranchMenuProps | null;
 	/** The session has a pull request the branch menu offers; undefined while the branch list is loading. */
 	hasPullRequest: boolean | undefined;
@@ -97,13 +96,13 @@ export function useFilesReviewSelection({
 	const branchChanged = useLatestCallback(() => onBranchChange?.());
 	const [notice, setNotice] = useState({ uiKey, text: "" });
 
-	const legacy = isLegacyManifest(manifest);
+	const degraded = isDegradedManifest(manifest);
 	const scratch = projectKind === "scratch";
 	// Scratch sessions have no Git, and a workspace project's manifest fills
 	// only Uncommitted for its repositories, so neither has the other scopes.
-	const uncommittedOnly = !legacy && (scratch || projectKind === "workspace");
-	// An older daemon and a scratch session read only the worktree, so a picked branch reads as it.
-	const selection: FilesSelection = (legacy || scratch) && stored.branch.kind !== "checked_out" ? DEFAULT_FILES_SELECTION : stored;
+	const uncommittedOnly = !degraded && (scratch || projectKind === "workspace");
+	// Degraded manifests and scratch sessions read only the worktree, so a picked branch reads as it.
+	const selection: FilesSelection = (degraded || scratch) && stored.branch.kind !== "checked_out" ? DEFAULT_FILES_SELECTION : stored;
 	const branch = selection.branch;
 
 	// The worktree's own changes, commits and pushes arrive as workspace events.
@@ -113,7 +112,7 @@ export function useFilesReviewSelection({
 	const viewingOtherBranch = branch.kind !== "checked_out";
 	const branchesQuery = useQuery({
 		...sessionWorkspaceBranchesQueryOptions(sessionId, t("files.branches.error"), hostId),
-		enabled: Boolean(manifest) && !legacy && !scratch,
+		enabled: Boolean(manifest) && !degraded && !scratch,
 		refetchInterval: viewingOtherBranch ? OTHER_BRANCH_REFRESH_MS : false,
 		// "always": the list counts as fresh for 15s, which would skip a focus read.
 		refetchOnWindowFocus: viewingOtherBranch ? "always" : false,
@@ -130,7 +129,7 @@ export function useFilesReviewSelection({
 	});
 	const history = historyQuery.data;
 
-	const changes = uncommittedOnly && branch.kind === "checked_out" ? scopeChanges("uncommitted") : normalizeChanges(selection, manifest, legacy, history);
+	const changes = uncommittedOnly && branch.kind === "checked_out" ? scopeChanges("uncommitted") : normalizeChanges(selection, manifest, degraded, history);
 	// Keyed by session too: the explorer stays mounted across a session switch, which is no tick.
 	const settledChanges = useSettledChanges(changes, `${uiKey}|${branchKey(branch)}`);
 	const request = commitSelectionRequest(branch, settledChanges, manifest, history);
@@ -154,7 +153,7 @@ export function useFilesReviewSelection({
 				branch,
 				changes: settledChanges,
 				manifest,
-				legacy,
+				degraded,
 				history,
 				historyError: historyQuery.error,
 				selection: request ? { data: selectionQuery.data, error: selectionQuery.error, pending: selectionQuery.isPending } : undefined,
@@ -164,7 +163,7 @@ export function useFilesReviewSelection({
 				: built;
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- settledChanges and branch are read through their keys: normalizing rebuilds equal values on every render.
-		[branchKey(branch), settledKey, manifest, legacy, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
+		[branchKey(branch), settledKey, manifest, degraded, history, historyQuery.error, request?.selectionKey, selectionQuery.data, selectionQuery.error, selectionQuery.isPending],
 	);
 
 	// A moved tip or base fails the read it fenced; the new one arrives under new keys.
@@ -212,12 +211,12 @@ export function useFilesReviewSelection({
 		[history],
 	);
 	const scopes = useMemo<ReviewChangesScopeOption[]>(
-		() => (legacy ? LEGACY_SCOPES : uncommittedOnly ? UNCOMMITTED_SCOPES : WORKING_SCOPES).map((scope) => {
+		() => (degraded ? DEGRADED_SCOPES : uncommittedOnly ? UNCOMMITTED_SCOPES : WORKING_SCOPES).map((scope) => {
 			// Judged by files, not line totals: a binary-only change counts no lines.
-			const files = manifest ? scopeFiles(manifest, scope, legacy) : undefined;
+			const files = manifest ? scopeFiles(manifest, scope, degraded) : undefined;
 			return { scope, stats: files ? sumChanges(files) : undefined, empty: files ? files.length === 0 : undefined };
 		}),
-		[legacy, manifest, uncommittedOnly],
+		[degraded, manifest, uncommittedOnly],
 	);
 	const allStats: ReviewChangeStats | undefined = branch.kind === "checked_out"
 		? manifest ? sumChanges(manifest.sections.committed) : undefined
@@ -248,23 +247,20 @@ export function useFilesReviewSelection({
 			rangeMode: history?.view?.rangeMode,
 			baseRef: history?.view?.baseRef,
 			allStats,
-			onToggleAll: () => pickChanges(toggleCommit(changes, undefined, listed, legacy)),
-			onToggle: (sha) => pickChanges(toggleCommit(changes, sha, listed, legacy)),
+			onToggleAll: () => pickChanges(toggleCommit(changes, undefined, listed, degraded)),
+			onToggle: (sha) => pickChanges(toggleCommit(changes, sha, listed, degraded)),
 			onRetry: () => void historyQuery.refetch(),
 		},
 	};
 
-	// A 404 that is not about the session is a daemon without the branches route.
-	const branchesError = branchesQuery.error;
-	const branchesRouteMissing = branchesError instanceof WorkspaceRequestError && branchesError.status === 404 && !branchesError.code?.startsWith("SESSION_");
 	const checkedOutRow = branchRows?.find((row) => row.checkedOut);
 	const branchTrigger: ReviewBranchTrigger = branch.kind === "branch" ? { kind: "branch", name: branch.name }
 		: branch.kind === "pull_request" ? { kind: "pull_request", number: branch.number, branch: branch.branch }
 		: { kind: "checked_out", name: checkedOutRow ? checkedOutRow.name || undefined : checkedOutBranch || undefined, detached: checkedOutRow?.detached };
-	// A scratch session, an older daemon and a degraded manifest read no other
+	// Scratch sessions and degraded manifests read no other
 	// branch. Until the project kind is known, the list says whether one can.
 	const branchesUnknown = projectKind === undefined && !branchesQuery.data && !branchesQuery.isError;
-	const branchMenu: ReviewBranchMenuProps | null = !manifest || legacy || scratch || branchesQuery.data?.supported === false || branchesRouteMissing || branchesUnknown ? null : {
+	const branchMenu: ReviewBranchMenuProps | null = !manifest || degraded || scratch || branchesQuery.data?.supported === false || branchesUnknown ? null : {
 		trigger: branchTrigger,
 		state: branchRows ? "ready" : branchesQuery.isError ? "error" : "loading",
 		rows: (branchRows ?? []).map((row): ReviewBranchRow => ({
