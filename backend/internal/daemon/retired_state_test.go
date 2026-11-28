@@ -56,6 +56,7 @@ func TestPurgeRetiredStateRejectsEscapingParent(t *testing.T) {
 func TestPurgeRetiredCredentialsAndTelemetryFiles(t *testing.T) {
 	root := t.TempDir()
 	retired := []string{
+		"handoffs/session-1/switch-1/final.json",
 		"github-pat.json", "cloud-auth.bin", "cloud-session.json", "cloud-agent-browser.key",
 		"share-links.json", "session-share-links.bin", "mobile/host.key",
 		"mobile/host.key.bad", "mobile/named-tunnel.json", "telemetry_opt_out",

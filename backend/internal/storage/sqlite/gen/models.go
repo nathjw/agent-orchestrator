@@ -80,33 +80,6 @@ type AgentNativeSession struct {
 	LastUsedAt       time.Time
 }
 
-type AgentSwitch struct {
-	ID                      string
-	SessionID               string
-	IdempotencyKey          string
-	RequestFingerprint      string
-	FromHarness             string
-	TargetHarness           string
-	TargetNativeSessionRef  sql.NullString
-	TargetStartMode         string
-	State                   string
-	AgentHandoffStatus      string
-	SourceTranscriptStatus  string
-	SemanticHandoffIncluded int64
-	AgentHandoffPath        string
-	AgentHandoffHash        string
-	SourceGenerationID      string
-	TargetGenerationID      string
-	TargetRuntimeHandleID   string
-	TargetAcknowledgedAt    sql.NullTime
-	ErrorCode               string
-	RequestedAt             time.Time
-	UpdatedAt               time.Time
-	FinalHandoffPath        string
-	FinalHandoffHash        string
-	FailurePoint            string
-}
-
 type AppSetting struct {
 	ID                   int64
 	DefaultSessionMode   domain.SessionMode
