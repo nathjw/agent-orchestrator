@@ -14,7 +14,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"strings"
 	"sync"
 	"time"
 
@@ -31,9 +30,6 @@ const (
 	// minSupportedProtocolVersion is the oldest hello the broker accepts, so a
 	// freshly built daemon keeps working against a not-yet-upgraded desktop app.
 	minSupportedProtocolVersion = 2
-	// RuntimeTokenStdinEnv tells an app-spawned daemon to read its token once
-	// from the inherited private stdin pipe instead of an environment variable.
-	RuntimeTokenStdinEnv = "AO_BROWSER_RUNTIME_TOKEN_STDIN" //nolint:gosec // Environment variable name, not a credential.
 	// RuntimeAddressEnv carries the exact listener address into running.json so
 	// Electron never has to duplicate the backend's platform-specific naming.
 	RuntimeAddressEnv     = "AO_BROWSER_RUNTIME_ADDRESS"
@@ -42,25 +38,6 @@ const (
 	runtimeReconnectGrace = 2 * time.Second
 	maxRuntimeFrameBytes  = 8 << 20
 )
-
-// ReadRuntimeToken reads the one-line token handoff used by the desktop app.
-// The token is never placed in a file, command line, or daemon environment, and
-// the daemon does not pass the consumed stdin handle to worker processes.
-func ReadRuntimeToken(r io.Reader) (string, error) {
-	const maxTokenBytes = 256
-	line, err := bufio.NewReader(io.LimitReader(r, maxTokenBytes+1)).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", fmt.Errorf("read browser runtime token: %w", err)
-	}
-	token := strings.TrimSpace(line)
-	if token == "" {
-		return "", errors.New("browser runtime token handoff was empty")
-	}
-	if len(token) > maxTokenBytes {
-		return "", errors.New("browser runtime token handoff was too long")
-	}
-	return token, nil
-}
 
 // ErrUnavailable indicates that no Electron browser runtime can accept a command.
 var ErrUnavailable = errors.New("browser runtime is unavailable")
