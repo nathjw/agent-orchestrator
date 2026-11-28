@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const FRONTEND = /^(frontend\/|packages\/(product-ui|shared|cloud-client)\/)/;
+const FRONTEND = /^(frontend\/|packages\/(product-ui|shared)\/)/;
 
 export const LANES = {
   go: [/^backend\//, /^go\.work(\.sum)?$/, /^contracts\/session-start-interface\.json$/, /^frontend\/scripts\/prepare-cloudflared\.mjs$/, /^frontend\/src\/api\/schema\.ts$/, /^package(-lock)?\.json$/, /^\.github\/scripts\/go-test-parallel\.sh$/],

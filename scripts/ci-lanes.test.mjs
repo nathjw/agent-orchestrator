@@ -54,11 +54,6 @@ test('packages/shared reaches the frontend, with all vitest files', () => {
   assert.equal(pick.vitest, 'all');
 });
 
-test('the renderer typechecks against cloud-client types', () => {
-  assert.deepEqual(pickLanes(pr(['packages/cloud-client/src/types.ts'])).lanes, ['frontend', 'boundary']);
-  assert.deepEqual(pickLanes(pr(['contracts/cloud/openapi.yaml'])).lanes, []);
-});
-
 test('a workflow edit runs every lane', () => {
   const pick = pickLanes(pr(['.github/workflows/ci.yml']));
   assert.deepEqual(pick.lanes, everyLane);

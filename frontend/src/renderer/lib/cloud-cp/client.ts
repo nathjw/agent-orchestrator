@@ -10,52 +10,25 @@
 import { CloudCpAuthError, CloudCpError } from "./errors";
 import { createSseFrameParser } from "./sse";
 import type {
-	CloudCpAgentProvider,
-	CloudCpCancelTurnResponse,
 	CloudCpPromptSuggestionRequest,
 	CloudCpPromptSuggestionResponse,
-	CloudCpChatModelsResponse,
 	CloudCpClientEvent,
 	CloudCpCreateOrganizationRequest,
 	CloudCpCreateOrganizationResponse,
-	CloudCpCreateStandaloneAgentRequest,
-	CloudCpProjectListQuery,
-	CloudCpStandaloneAgentResponse,
-	CloudCpCreateProjectRequest,
-	CloudCpCreateSessionRequest,
 	CloudCpErrorEnvelope,
 	CloudCpListQuery,
-	CloudCpListSessionsQuery,
 	CloudCpMeResponse,
 	CloudCpBillingSummary,
-	CloudCpProjectDeletedResponse,
-	CloudCpProjectListResponse,
-	CloudCpProjectResponse,
-	CloudCpSessionPullRequestsResponse,
 	CloudCpSessionReviewState,
-	CloudCpProjectSettingsRequest,
-	CloudCpProjectEnvironment,
-	CloudCpProjectIntakeStatus,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
-	CloudCpStartGitHubInstallationResponse,
-	CloudCpGitHubInstallationsResponse,
-	CloudCpSyncGitHubInstallationResponse,
 	CloudCpGitHubRepositoriesPage,
 	CloudCpSendMessageRequest,
 	CloudCpSendMessageResponse,
-	CloudCpSteerTurnResponse,
-	CloudCpEditQueuedMessageRequest,
-	CloudCpEditQueuedMessageResponse,
 	CloudCpComposerAnswer,
 	CloudCpSessionChildrenResponse,
-	CloudCpSessionListResponse,
 	CloudCpResumeSessionResponse,
-	CloudCpRetrySessionStartupResponse,
 	CloudCpSessionResponse,
-	CloudCpChatSearchResponse,
-	CloudCpWorkspaceDiff,
-	CloudCpWorkspaceDiffFileDetail,
 	CloudCpWorkspaceReviewDiffsRequest,
 	CloudCpWorkspaceReviewDiffsResponse,
 	CloudCpWorkspaceReviewFileQuery,
@@ -68,7 +41,6 @@ import type {
 	CloudCpWorkspaceReviewTreeResponse,
 	CloudCpWorkspaceReviewWriteRequest,
 	CloudCpWorkspaceReviewWriteResponse,
-	CloudCpUpdateProjectRequest,
 } from "./types";
 
 const API_PREFIX = "/api/cloud/v1";
@@ -132,49 +104,7 @@ export interface CloudCpClient {
 		body: CloudCpCreateOrganizationRequest,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpCreateOrganizationResponse>;
-
-	listProjects(
-		orgId: string,
-		query?: CloudCpProjectListQuery,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpProjectListResponse>;
-	createProject(
-		orgId: string,
-		body: CloudCpCreateProjectRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpProjectResponse>;
-	getProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
-	updateProjectSettings(orgId: string, projectId: string, body: CloudCpProjectSettingsRequest, options?: CloudCpRequestOptions): Promise<CloudCpProjectResponse>;
-	/** GET /orgs/{orgId}/projects/{projectId}/environment: values only for an owner or admin. */
-	getProjectEnvironment(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
-	/** PUT /orgs/{orgId}/projects/{projectId}/environment: replaces them as a whole; owners and admins only. */
-	putProjectEnvironment(orgId: string, projectId: string, variables: Record<string, string>, options?: CloudCpRequestOptions): Promise<CloudCpProjectEnvironment>;
-	getProjectIntakeStatus(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<CloudCpProjectIntakeStatus>;
-	updateProject(
-		orgId: string,
-		projectId: string,
-		body: CloudCpUpdateProjectRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpProjectResponse>;
-	deleteProject(
-		orgId: string,
-		projectId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpProjectDeletedResponse>;
-
-	listSessions(
-		orgId: string,
-		query?: CloudCpListSessionsQuery,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionListResponse>;
-	createSession(
-		orgId: string,
-		body: CloudCpCreateSessionRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpSessionResponse>;
 	getSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionResponse>;
-	/** Chat messages across the organization's sessions the caller can see that contain query. */
-	searchChats(orgId: string, query: { query: string; limit?: number }, options?: CloudCpRequestOptions): Promise<CloudCpChatSearchResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
 	/** Lists the sessions an orchestrator spawned, with each child's pull requests. */
@@ -184,11 +114,6 @@ export interface CloudCpClient {
 		query?: CloudCpListQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpSessionChildrenResponse>;
-	listSessionPullRequests(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSessionPullRequestsResponse>;
 	getSessionReviewState(
 		orgId: string,
 		sessionId: string,
@@ -199,15 +124,6 @@ export interface CloudCpClient {
 		sessionId: string,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpResumeSessionResponse>;
-	/** Docker-only changed-file summary for a cloud session. */
-	getWorkspaceDiff(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpWorkspaceDiff>;
-	/** Docker-only selected-file review details for a cloud session. */
-	readWorkspaceDiffFile(
-		orgId: string,
-		sessionId: string,
-		path: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpWorkspaceDiffFileDetail>;
 	getWorkspaceReview(orgId: string, sessionId: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewResponse>;
 	getWorkspaceReviewTree(orgId: string, sessionId: string, path?: string, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewTreeResponse>;
 	searchWorkspaceReview(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewSearchQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewSearchResponse>;
@@ -215,16 +131,6 @@ export interface CloudCpClient {
 	getWorkspaceReviewDiffs(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewDiffsRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewDiffsResponse>;
 	getWorkspaceReviewRevision(orgId: string, sessionId: string, query: CloudCpWorkspaceReviewRevisionQuery, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewRevisionResponse>;
 	updateWorkspaceReviewFile(orgId: string, sessionId: string, body: CloudCpWorkspaceReviewWriteRequest, options?: CloudCpWorkspaceRequestOptions): Promise<CloudCpWorkspaceReviewWriteResponse>;
-	/**
-	 * Re-arm startup for a session whose worker never started: resets the
-	 * startup window and retries bootstrap on the existing workspace. 409
-	 * `startup_retry_unavailable` when the session is not retryable.
-	 */
-	retrySessionStartup(
-		orgId: string,
-		sessionId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpRetrySessionStartupResponse>;
 
 	sendSessionMessage(
 		orgId: string,
@@ -232,52 +138,8 @@ export interface CloudCpClient {
 		body: CloudCpSendMessageRequest,
 		options?: CloudCpMutationOptions,
 	): Promise<CloudCpSendMessageResponse>;
-	listChatModels(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
 	/** The next message the person could send after a settled turn; a worker that cannot suggest fails. */
 	suggestChatPrompt(orgId: string, sessionId: string, body: CloudCpPromptSuggestionRequest, options?: CloudCpRequestOptions): Promise<CloudCpPromptSuggestionResponse>;
-	cancelTurn(
-		orgId: string,
-		sessionId: string,
-		turnId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCancelTurnResponse>;
-	steerTurn(
-		orgId: string,
-		sessionId: string,
-		turnId: string,
-		body: CloudCpSendMessageRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpSteerTurnResponse>;
-	/** Replace a queued message's text and files before the agent starts on it; 409 TURN_NOT_QUEUED once it has. */
-	editQueuedMessage(
-		orgId: string,
-		sessionId: string,
-		turnId: string,
-		body: CloudCpEditQueuedMessageRequest,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpEditQueuedMessageResponse>;
-	/**
-	 * Steer a message still queued into the running turn (offering queued-steer). Answers the
-	 * steer request; chat.turn_steered or chat.turn_steer_failed naming the turn follows.
-	 */
-	steerQueuedMessage(
-		orgId: string,
-		sessionId: string,
-		turnId: string,
-		body: { composerEpoch?: number },
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpSteerTurnResponse>;
-	/** Take back a message still queued, never stopping a turn that left the queue; 409 TURN_NOT_QUEUED once it has (offering queued-delete). */
-	deleteQueuedMessage(
-		orgId: string,
-		sessionId: string,
-		turnId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpCancelTurnResponse & {
-		/** The agent is taking the message as a steer: its answer decides (deleted, or delivered). */
-		pending?: boolean;
-	}>;
-	decideChatApproval(orgId: string, sessionId: string, requestId: string, decisionId: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
 	/** Takes a shared session's composer lease, or renews it when already held. */
 	acquireComposer(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpComposerAnswer>;
 	/** Extends a held grant; `typing` reports a keystroke since the last renewal. */
@@ -298,35 +160,12 @@ export interface CloudCpClient {
 	subscribeSessionEvents(orgId: string, sessionId: string, options: CloudCpSessionEventsOptions): Promise<void>;
 
 	listUserProviderConnections(options?: CloudCpRequestOptions): Promise<CloudCpProviderConnectionsResponse>;
-	/** The models a new task for this agent runs with in this organization. 409 MODEL_CATALOG_UNAVAILABLE: none for this agent. */
-	listUserAgentModels(orgId: string, agent: CloudCpAgentProvider, options?: CloudCpRequestOptions): Promise<CloudCpChatModelsResponse>;
 	listGitHubRepos(options?: CloudCpRequestOptions): Promise<CloudCpGitHubReposResponse>;
-
-	// GitHub App connect flow. See the type comments in ./types for the flow.
-	startGitHubInstallation(
-		orgId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpStartGitHubInstallationResponse>;
-	listGitHubInstallations(
-		orgId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpGitHubInstallationsResponse>;
-	syncGitHubInstallation(
-		orgId: string,
-		installationId: string,
-		options?: CloudCpRequestOptions,
-	): Promise<CloudCpSyncGitHubInstallationResponse>;
 	listGitHubRepositories(
 		orgId: string,
 		query?: CloudCpListQuery,
 		options?: CloudCpRequestOptions,
 	): Promise<CloudCpGitHubRepositoriesPage>;
-	/** A standalone agent: its own project and its one worker session (POST /orgs/{orgId}/standalone-agents). */
-	createStandaloneAgent(
-		orgId: string,
-		body: CloudCpCreateStandaloneAgentRequest,
-		options?: CloudCpMutationOptions,
-	): Promise<CloudCpStandaloneAgentResponse>;
 }
 
 /** A value per key; an array repeats the key once per item. */
@@ -419,17 +258,6 @@ function isAbortError(error: unknown): boolean {
 
 function newIdempotencyKey(): string {
 	return crypto.randomUUID();
-}
-
-/**
- * A settings write without config.layout: a project is created a workspace or
- * not, and the control plane refuses any settings write that names a layout,
- * even the one the project already has.
- */
-function withoutProjectLayout(body: CloudCpProjectSettingsRequest): CloudCpProjectSettingsRequest {
-	if (!body.config || !("layout" in body.config)) return body;
-	const { layout: _layout, ...config } = body.config as Record<string, unknown>;
-	return { ...body, config: config as CloudCpProjectSettingsRequest["config"] };
 }
 
 export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClient {
@@ -540,80 +368,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 	return {
 		me: (o) => requestJson("GET", "/me", { signal: o?.signal }),
 		createOrganization: (body, o) => requestJson("POST", "/orgs", { body, signal: o?.signal }),
-
-		listProjects: (orgId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects`, {
-				query: { limit: query?.limit, cursor: query?.cursor, standaloneAgents: query?.standaloneAgents },
-				signal: o?.signal,
-			}),
-		createProject: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/projects`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		updateProject: (orgId, projectId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
-				body,
-				signal: o?.signal,
-			}),
-		getProject: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
-		updateProjectSettings: (orgId, projectId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, { body: withoutProjectLayout(body), signal: o?.signal }),
-		getProjectEnvironment: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
-		putProjectEnvironment: (orgId, projectId, variables, o) =>
-			requestJson("PUT", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { body: { variables }, signal: o?.signal }),
-		getProjectIntakeStatus: (orgId, projectId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/intake`, { signal: o?.signal }),
-		deleteProject: (orgId, projectId, o) =>
-			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
-				signal: o?.signal,
-			}),
-
-		listSessions: (orgId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions`, {
-				query: {
-					projectId: query?.projectId,
-					limit: query?.limit,
-					cursor: query?.cursor,
-				},
-				signal: o?.signal,
-			}),
-		createSession: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
 		getSession: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}`, { signal: o?.signal }),
-		searchChats: (orgId, query, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/chat-search`, { query: { q: query.query, limit: query.limit }, signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
 		listSessionChildren: (orgId, sessionId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/children`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
 				signal: o?.signal,
 			}),
-		listSessionPullRequests: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests`, {
-				signal: o?.signal,
-			}),
 		getSessionReviewState: (orgId, sessionId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/reviews`, { signal: o?.signal }),
 		resumeSession: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/resume`, {
-				signal: o?.signal,
-			}),
-		getWorkspaceDiff: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/diff`, {
-				signal: o?.signal,
-			}),
-		readWorkspaceDiffFile: (orgId, sessionId, path, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/file/diff`, {
-				query: { path },
 				signal: o?.signal,
 			}),
 		getWorkspaceReview: (orgId, sessionId, o) =>
@@ -647,10 +413,6 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/workspace/review/file`, {
 				body, query: repositoryQuery(o), signal: o?.signal,
 			}),
-		retrySessionStartup: (orgId, sessionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/startup-retry`, {
-				signal: o?.signal,
-			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
@@ -658,39 +420,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
-		listChatModels: (orgId, sessionId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat-models`, { signal: o?.signal }),
 		suggestChatPrompt: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/chat/prompt-suggestion`, { body, signal: o?.signal }),
-		cancelTurn: (orgId, sessionId, turnId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/cancel`, {
-				signal: o?.signal,
-			}),
-		steerTurn: (orgId, sessionId, turnId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/steer`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		editQueuedMessage: (orgId, sessionId, turnId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/edit`, {
-				body,
-				signal: o?.signal,
-			}),
-		steerQueuedMessage: (orgId, sessionId, turnId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/steer-queued`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
-			}),
-		deleteQueuedMessage: (orgId, sessionId, turnId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/turns/${seg(turnId)}/delete`, {
-				signal: o?.signal,
-			}),
-		decideChatApproval: (orgId, sessionId, requestId, decisionId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/approvals/${seg(requestId)}/decide`, {
-				body: { decisionId }, signal: o?.signal,
-			}),
 		acquireComposer: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/composer/acquire`, { signal: o?.signal }),
 		renewComposer: (orgId, sessionId, epoch, typing, o) =>
@@ -708,28 +439,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		subscribeSessionEvents,
 
 		listUserProviderConnections: (o) => requestJson("GET", "/me/providers", { signal: o?.signal }),
-		listUserAgentModels: (orgId, agent, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/providers/${seg(agent)}/models`, { signal: o?.signal }),
 		listGitHubRepos: (o) => requestJson("GET", "/me/github/repos", { signal: o?.signal }),
-
-		startGitHubInstallation: (orgId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/github/installations/start`, { signal: o?.signal }),
-		listGitHubInstallations: (orgId, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/github/installations`, { signal: o?.signal }),
-		syncGitHubInstallation: (orgId, installationId, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/github/installations/${seg(installationId)}/sync`, {
-				signal: o?.signal,
-			}),
 		listGitHubRepositories: (orgId, query, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/github/repositories`, {
 				query: { limit: query?.limit, cursor: query?.cursor },
 				signal: o?.signal,
-			}),
-		createStandaloneAgent: (orgId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/standalone-agents`, {
-				body,
-				signal: o?.signal,
-				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
 	};
 }

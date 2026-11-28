@@ -164,228 +164,12 @@ export interface CloudCpListQuery {
 	cursor?: string;
 }
 
-/**
- * GET /orgs/{orgId}/projects: the projects without the caller's standalone
- * agents ("exclude"), or only those agents ("only"). Omitted lists both; an
- * older control plane ignores it and lists every project.
- */
-export interface CloudCpProjectListQuery extends CloudCpListQuery {
-	standaloneAgents?: "exclude" | "only";
-}
-
 // ---------------------------------------------------------------------------
 // Projects (`resource_handlers.go`)
 // ---------------------------------------------------------------------------
 
 
-import type { ProjectConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus } from "../../../../../packages/cloud-client/src/types";
-/** A project's environment variables; `value` only for an owner or admin (`editable`). */
-export type CloudCpProjectEnvironment = ProjectEnvironment;
-export type CloudCpProjectIntakeStatus = ProjectIntakeStatus;
-/**
- * PATCH /orgs/{orgId}/projects/{projectId}/settings. `config.coder` accepts
- * `workspaceNamePrefix` (an empty string returns to the default `ao`) and
- * `parameters` (template parameter overrides, merged key by key); the rest of
- * a project's coder config is fixed at creation.
- */
-export type CloudCpProjectSettingsRequest = Omit<ProjectSettingsInput, "config"> & {
-	config?: Omit<NonNullable<ProjectSettingsInput["config"]>, "coder" | "postCreate" | "preRemove"> & {
-		coder?: { workspaceNamePrefix?: string; parameters?: Record<string, string> };
-		/** Setup and Cleanup steps; arrays replace the stored list and [] clears it. */
-		postCreate?: CloudCpProjectScriptStep[];
-		preRemove?: CloudCpProjectScriptStep[];
-		/** The project's additional repositories; replaces the stored list, [] clears it. */
-		repos?: CloudCpProjectRepo[];
-		agentStartsIn?: CloudCpAgentStartsIn;
-		/** Bring-your-own Coder working directory for this project; "" uses the connection's. */
-		workingDirectory?: string;
-		/** Instructions added to every worker's prompt (16 KB at most). */
-		agentRules?: string;
-		/** Instructions added to the orchestrator's prompt (16 KB at most). */
-		orchestratorRules?: string;
-	};
-};
-
-/**
- * One additional repository of a project (config.repos). Every session clones
- * it beside the main repository's checkout, in the folder named after it, and
- * checks out the session branch there too.
- */
-export interface CloudCpProjectRepo {
-	/** https://github.com/<owner>/<name> */
-	url: string;
-	branch?: string;
-}
-
-/**
- * A Setup or Cleanup step: a plain command runs in the main repository; an
- * object with `repository` (the canonical URL of one of the project's
- * repositories) runs in that repository's folder.
- */
-/**
- * A stored Setup or Cleanup step: the command, or for a step in another
- * repository the command wrapped to run from that repository's folder (see
- * repoScriptCommand). The control plane also accepts {command, repository} and
- * stores it in the wrapped form.
- */
-export type CloudCpProjectScriptStep = string | { command: string; repository?: string; timeoutMinutes?: number };
-
-/** Where a project's coding agent starts: its main repository, or the folder holding every repository. */
-export type CloudCpAgentStartsIn = "repository" | "parent";
-
-export interface CloudCpProject {
-	id: string;
-	orgId: string;
-	displayName: string;
-	repositoryUrl: string;
-	defaultBranch: string;
-	githubRepositoryId?: string;
-	config: ProjectConfig;
-	/**
-	 * A standalone agent's project: its owner's one worker session, with no
-	 * repository. Only its owner lists it; others reach it through a share.
-	 * Absent from older control planes.
-	 */
-	standaloneAgent?: boolean;
-	createdAt: string;
-	updatedAt: string;
-}
-
-/**
- * POST /orgs/{orgId}/standalone-agents (requires an Idempotency-Key header): a
- * standalone agent, the session create's body without projectId and kind. The
- * control plane makes the agent its own project and starts its one worker
- * session there. Offered when offering.features lists "standalone_agents".
- */
-export type CloudCpCreateStandaloneAgentRequest = Omit<CloudCpCreateSessionRequest, "projectId" | "kind">;
-
-export interface CloudCpStandaloneAgentResponse {
-	project: CloudCpProject;
-	session: CloudCpSession;
-}
-
-/** POST /orgs/{orgId}/projects (requires an Idempotency-Key header). */
-export interface CloudCpCreateProjectRequest {
-	/** 1-120 characters. */
-	displayName: string;
-	/** Must be an https URL. */
-	repositoryUrl: string;
-	/** 1-255 characters. */
-	defaultBranch: string;
-	config?: Record<string, unknown>;
-	/**
-	 * Optional coder dev-kit config chosen at project setup (template picker +
-	 * size/startup + extra repos). Stored on the project; every coder session of
-	 * the project inherits it. Absent = default template, single repo.
-	 */
-	coder?: CloudCpProjectCoderConfig;
-}
-
-export interface CloudCpProjectCoderConfig {
-	/** Coder template UUID from GET /orgs/{orgId}/sandbox/coder/templates. Omit for the default template. */
-	templateId?: string;
-	/** t-shirt size the template maps to a VM SKU. Only with a non-default template. */
-	size?: "small" | "medium" | "large";
-	/** Optional shell snippet the template runs after checkout. Only with a non-default template. */
-	startupScript?: string;
-	/** Additional repositories every session of the project clones alongside the primary repo. */
-	extraRepos?: CloudCpSessionRepo[];
-	/**
-	 * Prefix for the project's new Coder workspace names (`<prefix>-o-<id>` / `<prefix>-w-<word>-<id>`).
-	 * Empty/absent keeps the default `ao`. Must match `^[a-z][a-z0-9-]{0,19}$`
-	 * without a trailing `-` or a `--` run.
-	 */
-	workspaceNamePrefix?: string;
-	/**
-	 * Coder template parameter overrides (name -> value), only the values the
-	 * user changed from the template default. A `list(string)` value is a JSON
-	 * array string and a `bool` value is "true" or "false".
-	 */
-	parameters?: Record<string, string>;
-}
-
-/** PATCH /orgs/{orgId}/projects/{projectId} */
-export interface CloudCpUpdateProjectRequest {
-	displayName: string;
-	defaultBranch: string;
-}
-
-export interface CloudCpProjectResponse {
-	project: CloudCpProject;
-}
-
-export interface CloudCpProjectListResponse {
-	items: CloudCpProject[];
-	page: CloudCpPageInfo;
-}
-
-/** DELETE /orgs/{orgId}/projects/{projectId} responds 202: archive is asynchronous. */
-export interface CloudCpProjectDeletedResponse {
-	project: {
-		id: string;
-		deleted: boolean;
-	};
-}
-
-// ---------------------------------------------------------------------------
-// Sessions (`resource_handlers.go`)
-// ---------------------------------------------------------------------------
-
-export type CloudCpSessionKind = "worker" | "orchestrator";
-
-export type CloudCpSessionMode = "read-only" | "standard" | "trusted";
 export type CloudCpInterfaceMode = "tui" | "chat";
-
-/** POST /orgs/{orgId}/sessions (requires an Idempotency-Key header). */
-export interface CloudCpCreateSessionRequest {
-	projectId: string;
-	kind: CloudCpSessionKind;
-	/** Coding-agent harness identifier (e.g. "claude-code"), 1-120 characters. */
-	harness: string;
-	/** 1-100 characters. */
-	displayName: string;
-	/** Up to 65536 bytes. */
-	prompt: string;
-	/** Defaults to "trusted" on the control plane when omitted. */
-	mode?: CloudCpSessionMode;
-	/**
-	 * Coding-agent model the session launches with (harness-native id). Optional:
-	 * omitted uses the harness default.
-	 */
-	model?: string;
-	reasoningEffort?: string;
-	/**
-	 * Approval mode the opening prompt's turn runs with, for a session that
-	 * starts in Chat. Omitted lets the worker derive it from the session's mode.
-	 */
-	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
-	deniedCommands?: string[];
-	sandboxProviderConnectionId?: string;
-	/**
-	 * Sandbox provider for this session. Optional: omitted uses the control
-	 * plane default. When set it must be one of `sandboxProviders.available`
-	 * from `/me`.
-	 */
-	provider?: string;
-	/** "artifact" asks the agent for a file deliverable; needs offering.artifacts. */
-	requestedOutput?: "artifact";
-	/** Interface the session starts in. Omitted, or a harness without Chat, starts in the terminal. */
-	interfaceMode?: CloudCpInterfaceMode;
-	/**
-	 * The user's default session interface (Settings > General), for a create
-	 * without interfaceMode: the control plane resolves the session's
-	 * interface from it exactly as the local daemon resolves a spawn's (an
-	 * orchestrator starts in Chat where its harness can), and an orchestrator
-	 * keeps it for the workers it spawns. An older control plane rejects the
-	 * field.
-	 */
-	defaultInterfaceMode?: CloudCpInterfaceMode;
-}
-
-export interface CloudCpSessionRepo {
-	url: string;
-	branch?: string;
-}
 
 export interface CloudCpSession {
 	id: string;
@@ -483,24 +267,6 @@ export interface CloudCpSessionArtifact {
 	previousPaths?: string[];
 }
 
-/** One cloud chat message that matched a search, from GET /orgs/{orgId}/chat-search. */
-export interface CloudCpChatSearchHit {
-	sessionId: string;
-	sessionTitle: string;
-	projectId: string;
-	/** The matching event's sequence in the session's chat. */
-	sequence: number;
-	role: "user" | "assistant";
-	/** The matched text around the match. */
-	snippet: string;
-	createdAt: string;
-}
-
-/** GET /orgs/{orgId}/chat-search */
-export interface CloudCpChatSearchResponse {
-	results: CloudCpChatSearchHit[];
-}
-
 /**
  * A cloud session's startup failure. Known codes: workspace_not_ready,
  * terminal_unavailable, unsupported_architecture, durable_root_unavailable,
@@ -522,49 +288,8 @@ export interface CloudCpSessionStartupError {
 	detail?: string;
 }
 
-/** POST /orgs/{orgId}/sessions/{sessionId}/startup-retry responds 202. */
-export interface CloudCpRetrySessionStartupResponse {
-	session: CloudCpSession;
-}
-
 export interface CloudCpSessionResponse {
 	session: CloudCpSession;
-}
-
-export interface CloudCpSessionListResponse {
-	items: CloudCpSession[];
-	page: CloudCpPageInfo;
-}
-
-// ---------------------------------------------------------------------------
-// Docker workspace review (`workspace_handlers.go`)
-// ---------------------------------------------------------------------------
-
-/** One changed file in a cloud workspace. */
-export interface CloudCpWorkspaceDiffFile {
-	path: string;
-	status: "unmodified" | "modified" | "added" | "deleted" | "renamed" | "untracked" | "copied" | "changed";
-	additions: number;
-	deletions: number;
-	binary: boolean;
-}
-
-/** Changed-file summary, compared with the session's HEAD. */
-export interface CloudCpWorkspaceDiff {
-	files: CloudCpWorkspaceDiffFile[];
-	diffBaseRef: string;
-	diffBaseSha?: string;
-	truncated: { combined: boolean; stats: boolean };
-}
-
-/** Selected-file review details. */
-export interface CloudCpWorkspaceDiffFileDetail extends CloudCpWorkspaceDiffFile {
-	size: number;
-	deleted: boolean;
-	content: string;
-	contentTruncated: boolean;
-	diff: string;
-	diffTruncated: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -778,99 +503,6 @@ export interface CloudCpSessionChildrenResponse {
 	page: CloudCpPageInfo;
 }
 
-// ---------------------------------------------------------------------------
-// Pull requests and AO reviews (`pull_request_handlers.go`)
-// ---------------------------------------------------------------------------
-
-export interface CloudCpPullRequestOpener {
-	name: string;
-	githubLogin?: string;
-	avatarUrl?: string;
-}
-
-export interface CloudCpPullRequestSummary {
-	url: string;
-	htmlUrl?: string;
-	number: number;
-	title: string;
-	state: "draft" | "open" | "merged" | "closed";
-	provider: string;
-	repository: string;
-	author: string;
-	authorAvatarUrl?: string;
-	/** The person behind a pull request the AO GitHub App opened for them. */
-	openedBy?: CloudCpPullRequestOpener;
-	sourceBranch: string;
-	targetBranch: string;
-	headSha: string;
-	additions: number;
-	deletions: number;
-	changedFiles: number;
-	ci: {
-		state: "unknown" | "pending" | "passing" | "failing";
-		failingChecks: Array<{
-			name: string;
-			status: "failed" | "cancelled";
-			conclusion: string;
-			url?: string;
-		}>;
-	};
-	review: {
-		decision: "none" | "approved" | "changes_requested" | "review_required";
-		hasUnresolvedHumanComments: boolean;
-		unresolvedBy: Array<{
-			reviewerId: string;
-			count: number;
-			links: Array<{ url?: string; reviewId?: string; file?: string; line?: number; body?: string; autoInjectReview: boolean }>;
-			reviewUrl?: string;
-			isBot?: boolean;
-		}>;
-		resolvedBy: Array<{
-			reviewerId: string;
-			count: number;
-			links: Array<{ url?: string; reviewId?: string; file?: string; line?: number; body?: string; autoInjectReview: boolean }>;
-			reviewUrl?: string;
-			isBot?: boolean;
-		}>;
-		reviews: Array<{
-			reviewerId: string;
-			verdict: "none" | "approved" | "changes_requested" | "review_required";
-			body?: string;
-			reviewUrl?: string;
-			submittedAt: string;
-			isBot?: boolean;
-			autoInjectReview: boolean;
-		}>;
-	};
-	mergeability: {
-		state: "unknown" | "mergeable" | "conflicting" | "blocked" | "unstable";
-		reasons: string[];
-		pullRequestUrl: string;
-		conflictFiles: Array<{ path: string; url?: string }>;
-	};
-	stateChangedAt?: string;
-	createdAt?: string;
-	updatedAt: string;
-	observedAt: string;
-	ciObservedAt: string;
-	reviewObservedAt: string;
-}
-
-export interface CloudCpSessionPullRequestsResponse {
-	sessionId: string;
-	pullRequests: CloudCpPullRequestSummary[];
-	/** Pull requests the session's agent reported that AO does not track; absent from an older control plane. */
-	linkedPullRequests?: CloudCpLinkedPullRequest[];
-}
-
-/** A GitHub pull request a cloud session's agent reported that AO does not track. */
-export interface CloudCpLinkedPullRequest {
-	url: string;
-	/** owner/name */
-	repository: string;
-	number: number;
-}
-
 export type CloudCpAOReviewRunStatus = "running" | "complete" | "delivered" | "failed" | "cancelled";
 export type CloudCpAOReviewVerdict = "" | "approved" | "changes_requested";
 export type CloudCpAOReviewState = "needs_review" | "running" | "up_to_date" | "changes_requested" | "ineligible";
@@ -925,15 +557,6 @@ export interface CloudCpSessionReviewState {
 	reviewerSurface?: CloudCpReviewerSurface;
 }
 
-// ---------------------------------------------------------------------------
-// Harness versions (`harness_version_handlers.go`)
-// ---------------------------------------------------------------------------
-
-export interface CloudCpListSessionsQuery extends CloudCpListQuery {
-	/** Restrict the listing to one project. */
-	projectId?: string;
-}
-
 /** POST /orgs/{orgId}/sessions/{sessionId}/resume accepts user resume intent. */
 export interface CloudCpResumeSessionResponse {
 	session: {
@@ -971,52 +594,6 @@ export interface CloudCpSendMessageRequest {
 	content?: Array<{ type: string }>;
 }
 
-export interface CloudCpChatModelsResponse {
-	modes?: string[];
-	model?: string;
-	reasoningEffort?: string;
-	models: Array<{
-		id: string;
-		displayName: string;
-		description?: string;
-		default: boolean;
-		efforts?: string[];
-		defaultEffort?: string;
-		/**
-		 * The approval modes a turn on this model can run, as its provider offers
-		 * them. Absent from an older worker: every mode the session allows is offered.
-		 */
-		approvalModes?: Array<"default" | "accept-edits" | "auto" | "bypass-permissions">;
-		/**
-		 * The model the account's provider listed behind this entry: its own ID,
-		 * or the model an alias such as "opus" resolves to. Absent when the
-		 * provider did not confirm it for the account, or from an older worker.
-		 */
-		providerId?: string;
-		/**
-		 * On a session's own list, a model its worker added only so the session
-		 * keeps its own selection; the account's provider did not list it.
-		 */
-		sessionOnly?: boolean;
-	}>;
-	/**
-	 * Where a new task's catalog came from: a Cloud worker running this CLI
-	 * version with the user's current credential, or the models the control
-	 * plane's pinned CLI version supports. Absent from a session's own list,
-	 * which that session's worker reported.
-	 */
-	source?: "worker" | "release";
-	/** The harness CLI version the list is for. */
-	cliVersion?: string;
-	/**
-	 * On a session's own list, whether its worker listed the models for the
-	 * signed-in account rather than from the CLI's built-in list.
-	 */
-	accountListed?: boolean;
-	/** On a session's own list, whether its worker marks the models it added for the session (sessionOnly). */
-	sessionOnlyMarked?: boolean;
-}
-
 export interface CloudCpClientEvent {
 	sessionId: string;
 	sequence: number;
@@ -1027,32 +604,6 @@ export interface CloudCpClientEvent {
 }
 
 export interface CloudCpSendMessageResponse {
-	event: CloudCpClientEvent;
-}
-
-/** POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/cancel responds 202. */
-export interface CloudCpCancelTurnResponse {
-	ok: boolean;
-}
-
-/** POST steering response; guidance for the active turn was accepted. */
-export interface CloudCpSteerTurnResponse {
-	event: CloudCpClientEvent;
-}
-
-/**
- * POST /orgs/{orgId}/sessions/{sessionId}/turns/{turnId}/edit: a queued
- * message's new text and every file it keeps (offering feature queued-edit).
- */
-export interface CloudCpEditQueuedMessageRequest {
-	/** At most 65536 bytes; may be empty when the message carries attachments. */
-	text: string;
-	/** Files uploaded to the session that the edited message carries; one left out is dropped. */
-	attachmentIds?: string[];
-}
-
-/** The chat.user_message_edited event the edit appended. */
-export interface CloudCpEditQueuedMessageResponse {
 	event: CloudCpClientEvent;
 }
 
@@ -1069,13 +620,6 @@ export interface CloudCpPromptSuggestionResponse {
 	/** Empty when there is no clear next step. */
 	prompt: string;
 }
-
-// ---------------------------------------------------------------------------
-// Provider connections (`provider_handlers.go`)
-// ---------------------------------------------------------------------------
-
-/** Coding-agent providers the control plane accepts (`validAgentProvider`). */
-export type CloudCpAgentProvider = "claude-code" | "codex" | "cursor" | "opencode";
 
 export interface CloudCpProviderConnection {
 	id: string;
@@ -1104,46 +648,6 @@ export interface CloudCpGitHubRepo {
 
 export interface CloudCpGitHubReposResponse {
 	repos: CloudCpGitHubRepo[];
-}
-
-// ---------------------------------------------------------------------------
-// GitHub App connect flow (github_handlers.go)
-//
-// The secure, hosted GitHub connection: the control plane owns the GitHub App
-// client id and secret, builds the install/authorize URL, catches the redirect
-// on its own callback, and stores the installation. The desktop only opens the
-// URL and polls for completion, then lists the App's repositories and creates a
-// project from one. No GitHub secret ever reaches the desktop.
-// ---------------------------------------------------------------------------
-
-/** POST /orgs/{orgId}/github/installations/start */
-export interface CloudCpStartGitHubInstallationResponse {
-	installationUrl: string;
-	expiresAt: string;
-}
-
-export interface CloudCpGitHubInstallation {
-	id: string;
-	githubInstallationId: string;
-	accountLogin: string;
-	accountType: string;
-	status: string;
-	repositorySelection: string;
-	syncStatus: string;
-	lastSyncedAt?: string;
-	lastError?: string;
-	createdAt: string;
-	updatedAt: string;
-}
-
-/** GET /orgs/{orgId}/github/installations */
-export interface CloudCpGitHubInstallationsResponse {
-	installations: CloudCpGitHubInstallation[];
-}
-
-/** POST /orgs/{orgId}/github/installations/{installationId}/sync */
-export interface CloudCpSyncGitHubInstallationResponse {
-	installation: CloudCpGitHubInstallation;
 }
 
 /** One repository an installation grants access to (GET /orgs/{orgId}/github/repositories). */
