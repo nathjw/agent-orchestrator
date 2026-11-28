@@ -24,6 +24,43 @@ type queueHTTPFake struct {
 	calls       int
 	err         error
 	inspection  *domain.WorkQueueItem
+	paused      bool
+}
+
+func (f *queueHTTPFake) SetLanePaused(_ context.Context, project domain.ProjectID, id string, paused bool) error {
+	f.project, f.id, f.paused = project, id, paused
+	f.calls++
+	return f.err
+}
+
+func TestWorkQueueHTTPLanePauseRequiresExplicitBooleanAndProjectScope(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, body := range []string{`{}`, `{"paused":null}`, `{"paused":"true"}`, `{"paused":true,"projectId":"forged"}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/paused", strings.NewReader(body)))
+		if w.Code != 400 || f.calls != 0 {
+			t.Fatal("invalid lane pause reached service", body, w.Code, f.calls)
+		}
+	}
+	for _, paused := range []bool{true, false} {
+		body := `{"paused":false}`
+		if paused {
+			body = `{"paused":true}`
+		}
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/paused", strings.NewReader(body)))
+		if w.Code != 200 || f.project != "p" || f.id != "lane" || f.paused != paused {
+			t.Fatal("lane pause lost scope or state", w.Code, f)
+		}
+	}
+	f.err = apierr.Conflict("WORK_QUEUE_CHANGED", "Refresh the queue", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/lanes/lane/paused", strings.NewReader(`{"paused":true}`)))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "WORK_QUEUE_CHANGED") {
+		t.Fatal("lane pause lost error envelope", w.Code, w.Body.String())
+	}
 }
 
 func (f *queueHTTPFake) Inspect(_ context.Context, id string, caller domain.SessionID) (workqueuesvc.Inspection, error) {

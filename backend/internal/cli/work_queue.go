@@ -60,6 +60,27 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	messageCmd.Flags().StringVar(&delivery, "delivery", "", "steer corrects active work; queue waits for its current turn")
 	cmd.AddCommand(messageCmd)
 	cmd.AddCommand(newWorkQueueRaiseCommand(ctx, &project))
+	lane := &cobra.Command{Use: "lane", Short: "Control new work admissions in a lane"}
+	for _, action := range []string{"pause", "resume"} {
+		lane.AddCommand(&cobra.Command{Use: action + " <lane-id>", Short: action + " new work admissions in this lane", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+			id := strings.TrimSpace(project)
+			if id == "" {
+				id = strings.TrimSpace(os.Getenv("AO_PROJECT_ID"))
+			}
+			if id == "" {
+				return usageError{fmt.Errorf("--project or AO_PROJECT_ID is required")}
+			}
+			body := struct {
+				Paused bool `json:"paused"`
+			}{Paused: action == "pause"}
+			var out any
+			if err := ctx.putJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/work-queue/lanes/"+url.PathEscape(args[0])+"/paused", body, &out); err != nil {
+				return err
+			}
+			return writeJSON(cmd.OutOrStdout(), out)
+		}})
+	}
+	cmd.AddCommand(lane)
 	return cmd
 }
 

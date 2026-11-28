@@ -5422,6 +5422,66 @@ paths:
       summary: Rename a lane
       tags:
       - projects
+  /api/v1/projects/{projectId}/work-queue/lanes/{laneId}/paused:
+    put:
+      operationId: setWorkQueueLanePaused
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: laneId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkQueueLanePauseRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueueActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Pause or resume new work admissions in a lane
+      tags:
+      - projects
   /api/v1/projects/{projectId}/work-queue/raise:
     post:
       operationId: raiseWorkQueueDraft
@@ -27472,6 +27532,8 @@ components:
           type: string
         name:
           type: string
+        paused:
+          type: boolean
         position:
           format: int64
           type: integer
@@ -27481,8 +27543,16 @@ components:
       - id
       - projectId
       - name
+      - paused
       - position
       - createdAt
+      type: object
+    WorkQueueLanePauseRequest:
+      properties:
+        paused:
+          type: boolean
+      required:
+      - paused
       type: object
     WorkQueueLaneRequest:
       properties:

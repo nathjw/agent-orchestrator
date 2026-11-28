@@ -27,7 +27,7 @@ const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{
  window.history.replaceState(null,"","#/queue");mocks.history=createHashHistory();
  useWorkQueueDraftStore.setState({drafts:{},clearDraft:originalClearDraft});
- vi.clearAllMocks();mocks.connected=true;data={attachmentsSupported:true,autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
+ vi.clearAllMocks();mocks.connected=true;data={attachmentsSupported:true,autoMergeSupported:true,queue:{projectId:"p",running:false,generation:0,revision:3,completionRule:"ready",createdAt:"",updatedAt:""},defaults:settings,hasMore:false,lanes:[{id:"a",projectId:"p",name:"Main",paused:false,position:1024,createdAt:""},{id:"b",projectId:"p",name:"Parallel",paused:false,position:2048,createdAt:""}],items:[make("first"),make("done",{state:"completed",phase:"completed",outcome:"completed",leadSessionId:"lead-done"})]};
  mocks.get.mockImplementation(async()=>({data}));for(const fn of [mocks.post,mocks.put,mocks.delete])fn.mockResolvedValue({data:{ok:true}});
 });
 afterEach(()=>{cleanup();mocks.history.destroy();vi.restoreAllMocks();useWorkQueueDraftStore.setState({clearDraft:originalClearDraft});});
@@ -552,3 +552,26 @@ it("keeps ineligible completed work and older daemons free of follow-up cancella
  expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
  expect(screen.queryByText("Retry",{exact:true})).not.toBeInTheDocument();
 });
+
+ it.each([false,true])("sets the explicit lane pause state while queue running=%s",async running=>{
+  data.queue.running=running;
+  const user=await setup();await user.click(screen.getByRole("button",{name:"Main options"}));
+  await user.click(screen.getByRole("menuitem",{name:"Pause lane"}));
+  expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/paused",{params:{path:{projectId:"p",laneId:"a"}},body:{paused:true}});
+  expect(mocks.post).not.toHaveBeenCalled();
+ });
+ it("shows paused lanes and resumes them without starting the project queue",async()=>{
+  data.lanes[0].paused=true;
+  const user=await setup();const lane=within(screen.getByRole("region",{name:"Main"}));
+  expect(lane.getByText("Paused")).toBeVisible();
+  expect(within(screen.getByRole("region",{name:"Parallel"})).queryByText("Paused")).toBeNull();
+  await user.click(lane.getByRole("button",{name:"Main options"}));await user.click(screen.getByRole("menuitem",{name:"Resume lane"}));
+  expect(mocks.put).toHaveBeenCalledTimes(1);
+  expect(mocks.put).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}/paused",{params:{path:{projectId:"p",laneId:"a"}},body:{paused:false}});
+ });
+ it("keeps a rejected lane pause visible and reports the daemon error",async()=>{
+  mocks.put.mockResolvedValueOnce({error:{message:"Lane could not be paused"}});
+  const user=await setup();await user.click(screen.getByRole("button",{name:"Main options"}));await user.click(screen.getByRole("menuitem",{name:"Pause lane"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Lane could not be paused");
+  expect(within(screen.getByRole("region",{name:"Main"})).queryByText("Paused")).toBeNull();
+ });

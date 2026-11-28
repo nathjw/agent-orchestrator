@@ -320,7 +320,7 @@ const inspectionItems = [
  {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
 const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
-const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
+const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",paused:false,position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
 let queueSubmissionGate;
 const server = createServer(async (req, res) => {
@@ -358,8 +358,12 @@ const server = createServer(async (req, res) => {
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
   return send({...queueFixture,defaults:projectConfig.workQueueDefaults??queueFixture.defaults});
  }
+ if(path.startsWith("/api/v1/projects/smoke-project/work-queue/lanes/")&&path.endsWith("/paused")&&req.method==="PUT"){
+  const body=await readBody(req);assert.equal(typeof body.paused,"boolean");
+  const lane=queueFixture.lanes.find(lane=>lane.id===path.split("/").at(-2));assert.ok(lane);lane.paused=body.paused;return send({ok:true});
+ }
  if(path==="/api/v1/projects/smoke-project/work-queue/lanes"&&req.method==="POST"){
-  const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
+  const body=await readBody(req);const lane={id:`queue-lane-${queueFixture.lanes.length}`,projectId:"smoke-project",name:body.name,paused:false,position:(queueFixture.lanes.length+1)*1024,createdAt:new Date().toISOString()};queueFixture.lanes.push(lane);return send({lane});
  }
  if(path==="/api/v1/projects/smoke-project/work-queue/items"&&req.method==="POST"){
   const body=await readBody(req);if(queueSubmissionGate)await queueSubmissionGate;const item={id:`wq-${body.clientRequestId}`,projectId:"smoke-project",laneId:body.laneId,position:(queueFixture.items.length+1)*1024,title:body.title??"",category:body.category??"other",draft:Boolean(body.draft),attachments:(body.attachments??[]).map((a,index)=>({path:`attachment-fixture-${index}.txt`,name:a.name,mimeType:a.mimeType,bytes:Buffer.from(a.data,"base64").length})),prompt:body.prompt,settings:body.settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};queueBriefs.set(item.id,item);queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:item.settings.taskAgents.length,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});return send({item});
@@ -3045,10 +3049,27 @@ try {
   assert.deepEqual(queueFixture.items[0].lead,{agent:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-model"}});
   assert.deepEqual(queueBriefs.get(queueFixture.items[0].id).settings.reviewer,{harness:"opencode-v2",agentConfig:{permissions:"auto",model:"fixture-alternate",mode:"",effort:"high"}});
   await expect(page.getByRole("button",{name:/Implement cancellation without losing task history/})).toBeVisible();await page.getByRole("button",{name:"Start queue",exact:true}).click();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,true);
+  await page.getByRole("button",{name:"Main lane options"}).click();
+  await page.screenshot({path:join(evidence,"work-queue-lane-options.png")});
+  await page.getByRole("menuitem",{name:"Pause lane",exact:true}).click();
+  const pausedLane=page.getByRole("region",{name:"Main lane",exact:true});
+  await expect(pausedLane.getByText("Paused",{exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Cross-checks",exact:true}).getByText("Paused",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();
+  await page.screenshot({path:join(evidence,"work-queue-lane-paused.png")});
+  await page.reload();await expect(pausedLane.getByText("Paused",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Stop queue",exact:true}).click();
+  await page.getByRole("button",{name:"Start queue",exact:true}).click();
+  await expect(pausedLane.getByText("Paused",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Main lane options"}).click();
+  await page.screenshot({path:join(evidence,"work-queue-lane-resume.png")});
+  await page.getByRole("menuitem",{name:"Resume lane",exact:true}).click();
+  await expect(pausedLane.getByText("Paused",{exact:true})).toHaveCount(0);
+  assert.equal(queueFixture.lanes[0].paused,false);
   await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
   Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});Object.assign(queueBriefs.get(queueFixture.items[0].id),{state:"completed",phase:"completed",outcome:"completed"});await page.reload();await page.getByText("Completed · 1",{exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:/Implement cancellation without losing task history/}).click();const completedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly","");await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",titleSavedAndRestored:true,ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",titleSavedAndRestored:true,lanePauseResume:true,lanePauseSurvivesReloadAndQueueRestart:true,ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
  }
  if (inspectionFocus) {
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();

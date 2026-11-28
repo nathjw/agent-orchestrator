@@ -100,6 +100,12 @@ fail before promising an outcome they cannot identify reliably.
 
 ## Project work queues
 
+`ao work-queue list` includes lane IDs and their saved `paused` state.
+Use `ao work-queue lane pause LANE` or `ao work-queue lane resume LANE`
+(with `--project PROJECT`, defaulting to `AO_PROJECT_ID`) to hold or release
+new admissions. Pausing preserves running work and other lanes; resuming still
+requires the project queue to be started. Lane pauses survive Stop/Start and restarts.
+
 When the daemon sends an `[AO project work queue]` message, run its exact pinned
 `ao work-queue launch ITEM --attempt ATTEMPT` command once, then end the startup
 turn. The daemon supplies the saved prompt/settings and subscribes to completion.

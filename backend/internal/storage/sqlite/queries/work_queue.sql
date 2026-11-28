@@ -22,6 +22,9 @@ SELECT * FROM work_queue_lanes WHERE project_id=? ORDER BY position,id;
 -- name: RenameWorkQueueLane :execrows
 UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=?;
 
+-- name: SetWorkQueueLanePaused :execrows
+UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=?;
+
 -- name: DeleteEmptyWorkQueueLane :execrows
 DELETE FROM work_queue_lanes WHERE work_queue_lanes.id=sqlc.arg(id) AND work_queue_lanes.project_id=sqlc.arg(project_id)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items WHERE lane_id=sqlc.arg(id))
@@ -87,8 +90,8 @@ DELETE FROM work_queue_items WHERE id=? AND project_id=? AND state='pending' AND
 
 -- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=sqlc.arg(now),updated_at=sqlc.arg(now)
-WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id
-WHERE i.project_id=sqlc.arg(project_id) AND q.running=TRUE AND i.state='pending' AND i.draft=FALSE AND i.error=''
+WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id JOIN work_queue_lanes l ON l.id=i.lane_id
+WHERE i.project_id=sqlc.arg(project_id) AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
 AND i.id=(SELECT h.id FROM work_queue_items h WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE ORDER BY h.position,h.created_at,h.id LIMIT 1)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
@@ -108,6 +111,7 @@ WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(re
  AND error NOT LIKE 'Manual intervention required:%'
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.paused=FALSE)
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
               AND q.generation=sqlc.arg(generation) AND p.archived_at IS NULL)
