@@ -1027,7 +1027,7 @@ describe("SessionView", () => {
 			isSidebarOpen: true,
 			visibleTerminalKindBySession: {},
 		});
-		useTerminalResetStore.setState({ baselineEpoch: {}, nonces: {}, reconnecting: {} });
+		useTerminalResetStore.setState({ nonces: {} });
 		browserDestroy.mockReset();
 		browserViewOptions.current = undefined;
 		browserViewState.url = "";
