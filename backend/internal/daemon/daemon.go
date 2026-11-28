@@ -1262,7 +1262,7 @@ func Run() (retErr error) {
 			}
 		}()
 		go func() {
-			runHarnessMaintenance(ctx, sessMgr, systemInstall, log)
+			runHarnessMaintenance(ctx, systemInstall)
 		}()
 	})
 

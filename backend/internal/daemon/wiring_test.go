@@ -950,16 +950,6 @@ func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 
 func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
 func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
-func (*fakeSessionLifecycle) BusyHarnessSessions(context.Context, domain.AgentHarness) ([]domain.SessionWait, error) {
-	return nil, nil
-}
-func (*fakeSessionLifecycle) StopHarnessSessions(context.Context, domain.AgentHarness) ([]domain.SessionID, error) {
-	return nil, nil
-}
-func (*fakeSessionLifecycle) ResumeHarnessSessions(context.Context, []domain.SessionID) error {
-	return nil
-}
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error { return nil }
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }

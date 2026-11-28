@@ -208,10 +208,6 @@ type sessionLifecycle interface {
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
 	ReconcileWorkspaceCleanup(ctx context.Context) error
-	BusyHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionWait, error)
-	StopHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionID, error)
-	ResumeHarnessSessions(ctx context.Context, ids []domain.SessionID) error
-	RetryVersionMoves(ctx context.Context) error
 	MarkHarnessUpdated(ctx context.Context, harness domain.AgentHarness, version string, at time.Time) error
 	CountStaleBinarySessions(ctx context.Context) (map[domain.AgentHarness]int64, error)
 	RestoreAll(ctx context.Context) error
@@ -692,7 +688,6 @@ var _ sessionmanager.ChatLauncher = chatLauncher{}
 
 // Session Manager asserts these optional capabilities at runtime: a missing
 // forward compiles but silently turns the feature off.
-var _ sessionmanager.ChatUpdateHibernator = chatLauncher{}
 var _ interface {
 	RunBackgroundTask(context.Context, domain.AgentHarness, ports.ChatStartConfig, string) (string, error)
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
@@ -834,23 +829,6 @@ func (c chatLauncher) HasLiveChatController(id domain.SessionID) bool {
 func (c chatLauncher) HibernateChat(ctx context.Context, id domain.SessionID) (bool, error) {
 	return c.svc.HibernateChat(ctx, id)
 }
-
-func (c chatLauncher) HibernateChatForUpdate(ctx context.Context, id domain.SessionID) (bool, error) {
-	return c.svc.HibernateChatForUpdate(ctx, id)
-}
-
-// WaitForWake lets a version move hold its restart permit until the provider
-// it stopped has started again; without it the manager skips the wait.
-func (c chatLauncher) WaitForWake(ctx context.Context, id domain.SessionID) error {
-	return c.svc.WaitForWake(ctx, id)
-}
-
-// The manager discovers these optional capabilities by type assertion, so a
-// method the wrapper forgets to forward is lost silently.
-var (
-	_ sessionmanager.ChatWakeWaiter       = chatLauncher{}
-	_ sessionmanager.ChatUpdateHibernator = chatLauncher{}
-)
 
 // ArmChatHandoff closes Chat intake and dispatch synchronously at transition
 // acceptance. PrepareChatHandoff then settles interrupt work or waits for drain

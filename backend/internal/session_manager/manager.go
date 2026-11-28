@@ -564,12 +564,6 @@ type Manager struct {
 
 	terminalInputGateMu sync.Mutex
 	terminalInputGate   TerminalInputGate
-	// updateStops holds input gates of terminals stopped for an update.
-	updateStops updateStops
-	// versionRetries are sessions a version move could not start again.
-	versionRetries versionRetries
-	// versionMoves bounds the version moves restarting sessions at once.
-	versionMoves versionMoveSlots
 
 	reviewersMu sync.Mutex
 	reviewers   ReviewerTerminator
@@ -3663,12 +3657,6 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 // identity and never changes the durable terminated flag as an intermediate
 // step.
 func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
-	return m.resumeAgentWithMode(ctx, id, false)
-}
-
-// resumeAgentWithMode preserves strict native-history intent for automatic
-// retries, including update stops that have no stale-binary failure marker.
-func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, requireNativeHistory bool) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("resume agent", id, err) }()
 	if err := m.beginAgentResume(ctx, id); err != nil {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, err)
@@ -3807,7 +3795,7 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 			return RestoreResult{}, fmt.Errorf("resume agent %s: hibernation state changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec, requireNativeHistory)
+	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec, false)
 	return result, err
 }
 

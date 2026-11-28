@@ -10,55 +10,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-type styledScreenRuntime struct {
-	*fakeRuntime
-	screen string
-}
-
-func (r *styledScreenRuntime) GetStyledOutput(context.Context, ports.RuntimeHandle, int) (string, error) {
-	return r.screen, nil
-}
-
-// A viewer leaving sends a focus change into the terminal after the idle
-// report, and no new idle report follows. The rendered screen decides then.
-func TestTerminalRestartAfterInputThatChangedNothing(t *testing.T) {
-	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
-	mgr, _, rt := newChatManager(&recordingLauncher{})
-	mgr.clock = func() time.Time { return now }
-	mgr.agents = singleAgent{agent: transitionSurfaceAgent{}}
-	screen := &styledScreenRuntime{fakeRuntime: rt}
-	mgr.runtime = screen
-	rec := domain.SessionRecord{
-		ID: "mer-1", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
-		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now.Add(-time.Hour)},
-		Metadata: domain.SessionMetadata{RuntimeHandleID: "mer-1", RuntimeLaunchID: "launch-1"},
-	}
-	ctx := context.Background()
-
-	if !mgr.terminalIdleForRestart(ctx, rec, now.Add(-2*time.Hour)) {
-		t.Fatal("an idle report newer than the last input was not enough")
-	}
-	focusChange := now.Add(-30 * time.Minute)
-	for _, test := range []struct {
-		screen string
-		want   bool
-	}{
-		{screen: idleTerminalOutput, want: true},
-		{screen: draftTerminalOutput},
-		{screen: activeTerminalOutput},
-		{screen: ambiguousTerminalOutput},
-	} {
-		screen.screen = test.screen
-		if got := mgr.terminalIdleForRestart(ctx, rec, focusChange); got != test.want {
-			t.Errorf("screen %q: restart = %v, want %v", test.screen, got, test.want)
-		}
-	}
-	screen.screen = idleTerminalOutput
-	if mgr.terminalIdleForRestart(ctx, rec, now.Add(-100*time.Millisecond)) {
-		t.Fatal("restarted before the latest input settled")
-	}
-}
-
 func TestVersionRefreshDoesNotCommitFailedStartup(t *testing.T) {
 	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}, fencedResult: ports.FencedProbeResult{Liveness: ports.FencedDead}}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
@@ -74,25 +25,6 @@ func TestVersionRefreshDoesNotCommitFailedStartup(t *testing.T) {
 	got := store.sessions[rec.ID]
 	if got.Metadata.RuntimeLaunchID != "launch-old" || got.Metadata.AgentSessionID != "agent-x" || got.StaleBinary == nil || got.IsTerminated {
 		t.Fatalf("failed migration lost recoverable state: %+v", got)
-	}
-}
-
-func TestFailedVersionMoveRetryNeverStartsFreshConversation(t *testing.T) {
-	rt := &fakeRestartRuntime{fakeRuntime: &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}}
-	mgr, st, _ := newExitedResumeManager(t, rt, fakeAgent{})
-	rec := st.sessions["mer-1"]
-	rec.StaleBinary = &domain.SessionStaleBinary{Version: "new"}
-	rec.Metadata.AgentSessionID = ""
-	st.sessions[rec.ID] = rec
-	mgr.versionRetries.note(rec.ID)
-	if err := mgr.RetryVersionMoves(context.Background()); err == nil {
-		t.Fatal("retry silently started a fresh conversation")
-	}
-	if rt.restarted != 0 || rt.created != 0 {
-		t.Fatal("fresh process started")
-	}
-	if st.sessions[rec.ID].StaleBinary == nil {
-		t.Fatal("failed migration notice lost")
 	}
 }
 

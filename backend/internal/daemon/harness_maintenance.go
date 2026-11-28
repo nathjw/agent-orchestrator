@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -10,9 +9,8 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
 
-// runHarnessMaintenance retries interrupted installer restarts and removes
-// installed releases once no running session needs them.
-func runHarnessMaintenance(ctx context.Context, sessions sessionLifecycle, installs *systeminstall.Service, log *slog.Logger) {
+// runHarnessMaintenance removes installed releases once no running session needs them.
+func runHarnessMaintenance(ctx context.Context, installs *systeminstall.Service) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -20,9 +18,6 @@ func runHarnessMaintenance(ctx context.Context, sessions sessionLifecycle, insta
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-		}
-		if err := sessions.RetryVersionMoves(ctx); err != nil && ctx.Err() == nil {
-			log.Warn("resuming sessions after a failed harness restart failed", "err", err)
 		}
 		if installs != nil {
 			installs.RunDeferredCleanups(ctx)
