@@ -228,6 +228,3 @@ export function versionLabel(version: string): string {
 	return !/^\d{4}[.-]\d{2}[.-]\d{2}/.test(version) && /^\d+\.\d+\.\d+(?:[-+].*)?$/.test(version) ? `v${version}` : version;
 }
 
-export function harnessUpdateNoticeKey(agentId: AgentId, latestVersion: string, hostId = LOCAL_HOST): string {
-	return JSON.stringify([hostId, agentId, latestVersion]);
-}
