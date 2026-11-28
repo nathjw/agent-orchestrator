@@ -1179,16 +1179,6 @@ export interface CloudCpListSessionsQuery extends CloudCpListQuery {
 	projectId?: string;
 }
 
-/** DELETE /orgs/{orgId}/sessions/{sessionId} responds 202: teardown is reconciler-owned. */
-export interface CloudCpSessionDeletedResponse {
-	session: {
-		id: string;
-		desiredState: string;
-	};
-	/** Whether the session's artifact files were deleted. */
-	artifactsDeleted?: boolean;
-}
-
 /** POST /orgs/{orgId}/sessions/{sessionId}/resume accepts user resume intent. */
 export interface CloudCpResumeSessionResponse {
 	session: {

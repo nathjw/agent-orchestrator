@@ -61,7 +61,6 @@ export function canResumeAgent(
 	return Boolean(
 		session &&
 			(session.needsResume && sessionIsActive(session) || sessionAgentExited(session)) &&
-			!session.cloud &&
 			!interfaceTransitionIsActive(transition),
 	);
 }
