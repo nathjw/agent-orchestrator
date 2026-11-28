@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,7 +37,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/systemexec"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
@@ -116,37 +115,6 @@ const chatHibernateSweepTick = 30 * time.Second
 // Its work is retry and bookkeeping, not anything a user waits on.
 const workspaceCleanupSweepTick = 10 * time.Minute
 
-// sentryEnvironment maps the daemon's app version to a Sentry environment so a
-// nightly/edge build's issues do not mix with stable release health.
-func sentryEnvironment(version string) string {
-	v := strings.ToLower(strings.TrimSpace(version))
-	switch {
-	case v == "":
-		return "unknown"
-	case strings.Contains(v, "nightly"):
-		return "nightly"
-	case strings.Contains(v, "edge") || strings.Contains(v, "pr"):
-		return "development"
-	default:
-		return "stable"
-	}
-}
-
-// publishedVersion matches a release-stamped stable (0.14.10) or nightly
-// (0.14.11-nightly.202611100625) version, the same pattern as the desktop app
-// (frontend/src/shared/sentry-config.ts).
-var publishedVersion = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-nightly\.\d{12})?$`)
-
-// publishedSentryDSN keeps Sentry off for any version that is not a published
-// stable or nightly build (an edge, PR, forked or unversioned copy). The
-// desktop app also withholds the DSN from self-built copies.
-func publishedSentryDSN(dsn, version string) string {
-	if publishedVersion.MatchString(strings.TrimSpace(version)) {
-		return dsn
-	}
-	return ""
-}
-
 // Session Manager asserts the terminal input gate's optional capabilities at
 // runtime: a signature drift compiles but silently turns the send guard's
 // keystroke fence off (#5711).
@@ -168,7 +136,7 @@ func daemonShutdownContext() (ctx context.Context, cancelWorkers, stopSignals co
 
 // Run starts the daemon and blocks until it exits. SIGINT/SIGTERM drive
 // graceful shutdown through the HTTP server and background workers.
-func Run(buildVersion string) (retErr error) {
+func Run() (retErr error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -177,8 +145,7 @@ func Run(buildVersion string) (retErr error) {
 	if err := prepareLocalStateDirectory(cfg.StateDir); err != nil {
 		return fmt.Errorf("prepare private daemon state: %w", err)
 	}
-	cfg.Telemetry.AppVersion = telemetryAppVersion(cfg.Telemetry.AppVersion, buildVersion)
-	// Children inherit os.Environ(); the export settings stay in cfg only.
+	// Do not pass inherited telemetry credentials to agent processes.
 	config.ScrubTelemetryEnv()
 	// A daemon started from an AO shell tab must not pass that tab's marker to
 	// the agents it launches, or none of them would name itself to the daemon.
@@ -308,61 +275,13 @@ func Run(buildVersion string) (retErr error) {
 		log.Warn("link a stable ao for sessions of this AppImage", "err", err)
 	}
 
-	// The app owns the user's "Share error events" choice and writes it to the
-	// policy file. It gates Sentry capture only: product telemetry answers to
-	// AO_TELEMETRY_EVENTS alone, as documented.
-	telemetryPolicy := policyauthority.New(filepath.Join(cfg.DataDir, policyauthority.FileName))
-	sentryobs.SetPolicyCheck(func(ctx context.Context) bool {
-		return telemetryPolicy.EventsAllowed(ctx, cfg.Telemetry.Events, cfg.Telemetry.EventsExplicit)
-	})
-	defer sentryobs.SetPolicyCheck(nil)
-	telemetrySink, telemetryIdentity, remoteTelemetryActive := newTelemetrySink(cfg, store, log)
-	configureUsageRecording(cfg, store, telemetryIdentity)
-	recordSlowWriteLocks(store, telemetrySink)
-	defer func() { _ = telemetrySink.Close(context.Background()) }()
-	installID := ""
-	if telemetryIdentity != nil {
-		installID = telemetryIdentity.Snapshot().InstallID
-	}
-	// Initialize daemon Sentry once so a later policy opt-in works without a
-	// restart. The policy gate is checked before every capture. An unavailable
-	// install ID omits the tag without disabling error reporting.
-	if err := sentryobs.Init(sentryobs.Config{
-		DSN:         publishedSentryDSN(cfg.Telemetry.SentryDSN, cfg.Telemetry.AppVersion),
-		InstallID:   installID,
-		Release:     cfg.Telemetry.AppVersion,
-		Environment: sentryEnvironment(cfg.Telemetry.AppVersion),
-	}); err != nil {
-		log.Warn("daemon sentry disabled", "err", err)
-	}
-	defer sentryobs.Flush(2 * time.Second)
-	telemetrySink.Emit(context.Background(), ports.TelemetryEvent{
-		Name:       "ao.daemon.started",
-		Source:     "daemon",
-		OccurredAt: time.Now().UTC(),
-		Level:      ports.TelemetryLevelInfo,
-		Payload: map[string]any{
-			"port":  cfg.Port,
-			"agent": cfg.Agent,
-		},
-	})
-	emitInstallLifecycleEvents(cfg, telemetryIdentity, telemetrySink, storeHasPriorState(store), log)
+	telemetrySink := telemetryadapter.NoopSink{}
 
 	// signal.NotifyContext cancels ctx on SIGINT/SIGTERM, which drives the
 	// graceful shutdown inside Server.Run and stops the background goroutines.
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
-	var usage *usageTelemetryFlusher
-	if remoteTelemetryActive && telemetryIdentity != nil {
-		usage = startUsageTelemetry(ctx, store, telemetrySink, telemetryIdentity, installMilestones(cfg), log)
-		defer func() {
-			flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			usage.flush(flushCtx, false)
-		}()
-	}
-	startGitHubLoginResolver(ctx, cfg, telemetryIdentity, log)
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -420,14 +339,6 @@ func Run(buildVersion string) (retErr error) {
 	messenger := newSessionMessenger(store, runtimeAdapter, log, agents)
 
 	lcStack := startLifecycle(ctx, cfg.DataDir, store, runtimeAdapter, lifecycleMessenger, notificationWriter, telemetrySink, agents, log)
-	// ao.sessions.ended joins the usage summaries through the same grouping IDs,
-	// which are scoped to the install and only minted while export is on.
-	lcStack.LCM.DeliveryTelemetry().SetInstallID(func() string {
-		if telemetryIdentity == nil || telemetryIdentity.OptedOut() || telemetryIdentity.ExportSuppressed() {
-			return ""
-		}
-		return telemetryIdentity.Snapshot().InstallID
-	})
 
 	// Wire the controller-facing session service over the same store + LCM, the
 	// selected runtime, routed git/scratch workspaces, the per-session agent
@@ -689,9 +600,6 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return fmt.Errorf("wire session service: %w", err)
 	}
-	if usage != nil {
-		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
-	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
 	memoryReader := usagesvc.NewMemoryReader(usagesvc.MemoryReaderDeps{
 		Store: store, Runtime: runtimeAdapter, Reviewers: store, CacheTTL: 2 * time.Second,
@@ -824,7 +732,7 @@ func Run(buildVersion string) (retErr error) {
 	if githubRepos != nil {
 		sessionSvc.SetGitHubRepositoryResolver(githubRepos)
 	}
-	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), Telemetry: telemetrySink, Milestones: installMilestones(cfg), Logger: log, GitHubRepos: githubRepos})
+	projectSvc := projectsvc.NewWithDeps(projectsvc.Deps{Store: store, Sessions: sessionSvc, DefaultHarness: domain.AgentHarness(cfg.Agent), Telemetry: telemetrySink, Logger: log, GitHubRepos: githubRepos})
 	go projectSvc.WarmCanonicalRepos(ctx)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
@@ -1734,17 +1642,6 @@ func Run(buildVersion string) (retErr error) {
 		log.Error("cdc pipeline shutdown", "err", err)
 	}
 	return runErr
-}
-
-func telemetryAppVersion(configured, buildVersion string) string {
-	if configured != "" {
-		return configured
-	}
-	buildVersion = strings.TrimSpace(buildVersion)
-	if buildVersion == "dev" {
-		return ""
-	}
-	return buildVersion
 }
 
 type reportSemanticSession interface {
