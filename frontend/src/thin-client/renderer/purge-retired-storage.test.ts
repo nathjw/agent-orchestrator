@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { purgeRetiredStorage } from "./purge-retired-storage";
 
 const retired = [
+	"ao.chat.modelFavorites", "ao.clone.lastDestinationParent", "ao.import.lastRemoteUrl",
 	'ao.agentModels.v1:["box","codex"]:""',
 	'ao.agentModels.v1:["local","codex"]:"@cred:openai_api_key"',
 	'ao.agentModels.v1:["box","opencode"]:"old-project"',
@@ -21,7 +22,7 @@ describe("retired browser data purge", () => {
 	it.each(["localStorage", "sessionStorage"] as const)("deletes retired %s entries and preserves current preferences", (name) => {
 		const storage = window[name];
 		for (const key of retired) storage.setItem(key, "malformed old data");
-		const retained = ['ao.agentModels.v2:["box","codex"]', "ao.thin.chat-width.v1", "ao.sidebar.remote-unpins", "theme", "unrelated", "cloud-chat-settings-other"];
+		const retained = ['ao.agentModels.v2:["box","codex"]', "ao.chat.modelFavorites.host.host-a", "ao.chat.modelFavorites.host.host-b", "ao.thin.chat-width.v1", "ao.sidebar.remote-unpins", "theme", "unrelated", "cloud-chat-settings-other"];
 		for (const key of retained) storage.setItem(key, "keep");
 		purgeRetiredStorage(storage);
 		purgeRetiredStorage(storage);

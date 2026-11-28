@@ -50,7 +50,7 @@ function open(pending?: PendingAgentSwitch, terminal = false, harness = "claude-
 				loading={loading}
 				loadingModels={loadingModels}
 				savedModel={savedModel}
-				agentSwitch={{ projectId: "p", pending, onPendingChange }}
+				agentSwitch={{ projectId: "p", hostId: "picker-test-host", pending, onPendingChange }}
 			/>
 		</QueryClientProvider>,
 	);
@@ -164,7 +164,7 @@ describe("AgentModelPicker", () => {
 	it("stars a row when its model was starred under another id", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "claude-code", row: "opus", model: "opus", label: "Opus" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open(undefined, false, "claude-code", { models: [{ id: "claude-opus-5-5", label: "Opus", aliases: ["opus"] }], modelId: "claude-opus-5-5" });
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -172,7 +172,7 @@ describe("AgentModelPicker", () => {
 			// One star for the favourite row at the top, one on the model row it folded into.
 			expect(await screen.findAllByRole("button", { name: "Remove from favourites" })).toHaveLength(2);
 		} finally {
-			toggleModelFavorite(saved);
+			toggleModelFavorite(saved, "picker-test-host");
 		}
 	});
 
@@ -213,21 +213,21 @@ describe("AgentModelPicker", () => {
 			{ harness: "claude-code", row: "opus", model: "opus", label: "Opus" },
 			{ harness: "opencode", row: "claude-opus-4-8", model: "claude-opus-4-8-high", label: "Opus" },
 		];
-		favorites.forEach((favorite) => toggleModelFavorite(favorite));
+		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(screen.getByRole("menuitemradio", { name: "Opus, Claude Code" })).toBeInTheDocument();
 			expect(screen.getByRole("menuitemradio", { name: "Opus, OpenCode" })).toBeInTheDocument();
 		} finally {
-			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host")));
 		}
 	});
 
 	it("shows a favourite's logo without its agent's name, as before #7822", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "codex", row: "gpt-x", model: "gpt-x", label: "GPT X" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -235,14 +235,14 @@ describe("AgentModelPicker", () => {
 			expect(row.querySelector("img")).toBeInTheDocument();
 			expect(within(row).queryByText("Codex")).not.toBeInTheDocument();
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
 	it("draws the agent's name on a lone favourite whose logo another agent shares", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -250,7 +250,7 @@ describe("AgentModelPicker", () => {
 			expect(row.querySelector("img")).toBeInTheDocument();
 			expect(within(row).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
@@ -260,7 +260,7 @@ describe("AgentModelPicker", () => {
 			{ harness: "opencode", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 			{ harness: "opencode-v2", row: "gpt-x", model: "gpt-x", label: "GPT X" },
 		];
-		favorites.forEach((favorite) => toggleModelFavorite(favorite));
+		favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host"));
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -269,27 +269,27 @@ describe("AgentModelPicker", () => {
 			expect(within(first).getByText("OpenCode")).toHaveAttribute("aria-hidden", "true");
 			expect(within(second).getByText("OpenCode 2")).toHaveAttribute("aria-hidden", "true");
 		} finally {
-			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite)));
+			act(() => favorites.forEach((favorite) => toggleModelFavorite(favorite, "picker-test-host")));
 		}
 	});
 
 	it("reads a favourite's agent after its model's settings", async () => {
 		const user = userEvent.setup();
 		const saved = { harness: "codex", row: "gpt-x", model: "gpt-x", label: "GPT X", effort: "high", effortLabel: "High", fast: true };
-		toggleModelFavorite(saved);
+		toggleModelFavorite(saved, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 			expect(await screen.findByRole("menuitemradio", { name: /^GPT X.*Fast mode.*High, Codex$/ })).toBeInTheDocument();
 		} finally {
-			act(() => toggleModelFavorite(saved));
+			act(() => toggleModelFavorite(saved, "picker-test-host"));
 		}
 	});
 
 	it("greys out a favourite whose model the agent no longer lists", async () => {
 		const user = userEvent.setup();
 		const gone = { harness: "codex", row: "gpt-gone", model: "gpt-gone", label: "GPT Gone" };
-		toggleModelFavorite(gone);
+		toggleModelFavorite(gone, "picker-test-host");
 		try {
 			open();
 			await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
@@ -297,7 +297,7 @@ describe("AgentModelPicker", () => {
 			// Codex's list loads with only gpt-x.
 			await vi.waitFor(() => expect(row).toHaveAttribute("aria-disabled", "true"));
 		} finally {
-			toggleModelFavorite(gone);
+			toggleModelFavorite(gone, "picker-test-host");
 		}
 	});
 

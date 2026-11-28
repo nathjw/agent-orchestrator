@@ -1,4 +1,7 @@
-const retiredKeys = new Set(["ao.cloudPreparedSessions.v1", "ao.cloudShellTerminals"]);
+const retiredKeys = new Set([
+	"ao.cloudPreparedSessions.v1", "ao.cloudShellTerminals",
+	"ao.chat.modelFavorites", "ao.clone.lastDestinationParent", "ao.import.lastRemoteUrl",
+]);
 const retiredPrefixes = [
 	"ao.agentModels.v1:",
 	"ao.cloudNotifications.cleared:",
@@ -8,7 +11,7 @@ const retiredPrefixes = [
 	"cloud-chat-approval:",
 ];
 
-/** Delete retired Cloud state without reading its payload or touching remote-host preferences. */
+/** Delete retired desktop and Cloud state without reading its payload or touching remote-host preferences. */
 export function purgeRetiredStorage(storage: Storage): void {
 	// Removing backwards preserves indexes even when adjacent keys are retired.
 	for (let index = storage.length - 1; index >= 0; index--) {
@@ -19,7 +22,7 @@ export function purgeRetiredStorage(storage: Storage): void {
 	}
 }
 
-// Imported before renderer stores so they cannot hydrate retired Cloud state.
+// Imported before renderer stores so they cannot hydrate retired desktop and Cloud state.
 for (const name of ["localStorage", "sessionStorage"] as const) {
 	try {
 		purgeRetiredStorage(window[name]);

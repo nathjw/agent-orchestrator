@@ -1,7 +1,7 @@
 import { createStore, useStore, type StoreApi } from "zustand";
 import { LOCAL_HOST } from "./hosts";
 
-/** A model row starred in the agent picker, with its settings. For Cursor, `model` is the exact variant. */
+/** A model row starred in the agent picker, with its settings. */
 export interface ModelFavorite {
 	harness: string;
 	/** The row in the agent's model list. */
@@ -17,9 +17,8 @@ export interface ModelFavorite {
 
 const STORAGE_KEY = "ao.chat.modelFavorites";
 
-// The legacy list has no host ownership. Keep it for the local desktop only;
-// copying it to remote hosts would offer models and settings they may not have.
-const storageKey = (hostId?: string) => hostId && hostId !== LOCAL_HOST ? `${STORAGE_KEY}.host.${hostId}` : STORAGE_KEY;
+// Favorites belong to an explicit remote host, including same-machine daemons.
+const storageKey = (hostId?: string) => hostId && hostId !== LOCAL_HOST ? `${STORAGE_KEY}.host.${hostId}` : undefined;
 
 function readStored(key: string): ModelFavorite[] {
 	try {
@@ -31,8 +30,10 @@ function readStored(key: string): ModelFavorite[] {
 	return [];
 }
 
+const unavailableStore = createStore<{ favorites: ModelFavorite[] }>(() => ({ favorites: [] }));
 const stores = new Map<string, StoreApi<{ favorites: ModelFavorite[] }>>();
-function storeFor(key: string) {
+function storeFor(key: string | undefined) {
+	if (!key) return unavailableStore;
 	let store = stores.get(key);
 	if (!store) {
 		store = createStore(() => ({ favorites: readStored(key) }));
@@ -44,6 +45,7 @@ function storeFor(key: string) {
 /** Adds the model to the favourites, or removes it if it is already one. */
 export function toggleModelFavorite(favorite: ModelFavorite, hostId?: string) {
 	const key = storageKey(hostId);
+	if (!key) return;
 	const store = storeFor(key);
 	const current = store.getState().favorites;
 	const kept = current.filter((entry) => entry.harness !== favorite.harness || entry.row !== favorite.row);
