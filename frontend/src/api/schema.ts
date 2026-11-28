@@ -3010,23 +3010,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/activity/codewhale": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Record a Codewhale lifecycle outbox event */
-        post: operations["setCodewhaleSessionActivity"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/agent-browser/*": {
         parameters: {
             query?: never;
@@ -6620,26 +6603,6 @@ export interface components {
             name?: null | string;
             projectId?: null | string;
             remoteUrl: string;
-        };
-        CodewhaleLifecycleEvent: {
-            /** Format: date-time */
-            created_at?: string;
-            event: string;
-            item_id?: null | string;
-            /** @enum {string} */
-            kind: "session.started" | "turn.started" | "turn.completed" | "turn.failed" | "turn.interrupted" | "turn.stalled" | "session.ended" | "subagent.spawned" | "subagent.completed";
-            payload?: unknown;
-            schema_version: number;
-            seq: number;
-            thread_id: string;
-            /** Format: date-time */
-            timestamp?: string;
-            turn_id?: string;
-        };
-        CodewhaleLifecycleWebhookRequest: {
-            /** Format: date-time */
-            at?: string;
-            event: components["schemas"]["CodewhaleLifecycleEvent"];
         };
         CodexAccountCapabilitiesResponse: {
             globalSwitch: components["schemas"]["CodexCapabilityObservationResponse"];
@@ -21687,78 +21650,6 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    setCodewhaleSessionActivity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CodewhaleLifecycleWebhookRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SetActivityResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
                 headers: {
                     [name: string]: unknown;
                 };

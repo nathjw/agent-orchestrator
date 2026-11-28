@@ -611,29 +611,8 @@ func Run(buildVersion string) (retErr error) {
 			}, request.WorkingDir, domain.HarnessDeepSeek, log)
 		},
 		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
-			"cline": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
-					Command: request.Binary,
-					Args:    []string{"--acp"},
-					Env:     request.Env,
-				}, request.WorkingDir, log)
-			},
 			"docker-agent": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
 				return dockeragentacp.DiscoverConfigOptions(listCtx, request.Binary, cfg.DataDir, request.Env, log)
-			},
-			"devin": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-				return chatdriveracp.DiscoverConfigOptions(listCtx, chatdriveracp.Launch{
-					Command: request.Binary,
-					Args:    []string{"acp"},
-					Env:     request.Env,
-				}, request.WorkingDir, log)
-			},
-			"hermes": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-				return chatdriveracp.DiscoverConfigOptionsForHarness(listCtx, chatdriveracp.Launch{
-					Command: request.Binary,
-					Args:    []string{"acp"},
-					Env:     request.Env,
-				}, request.WorkingDir, domain.HarnessHermes, log)
 			},
 		},
 		// Claude's model IDs are provider-specific — first-party aliases,
@@ -715,7 +694,6 @@ func Run(buildVersion string) (retErr error) {
 		}
 		return fmt.Errorf("wire session service: %w", err)
 	}
-	lcStack.StartActivityObserver(wiredSessMgr.SessionRuntimeEnv)
 	if usage != nil {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
@@ -1348,10 +1326,6 @@ func Run(buildVersion string) (retErr error) {
 		App:         awakeHost.AppAlive,
 	}, log)
 	defer stopAwake()
-	var nativeSessions ports.AgentNativeSessionResolver
-	if codewhaleAgent, ok := agents.Agent(domain.HarnessCodewhale); ok {
-		nativeSessions, _ = codewhaleAgent.(ports.AgentNativeSessionResolver)
-	}
 
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
@@ -1401,7 +1375,6 @@ func Run(buildVersion string) (retErr error) {
 		Events:             cdcPipe.Broadcaster,
 		Activity:           hookActivity,
 		PRRefresh:          reviewRefresher,
-		NativeSessions:     nativeSessions,
 		UsageHooks:         usageCollector,
 		UsageSummary:       freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
 		UsageReport:        freshUsageReport{usageReportReader(store, usagePricing), usagePipeline},

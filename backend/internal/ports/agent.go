@@ -290,27 +290,6 @@ type AgentTerminalVersionRefresher interface {
 	SupportsTerminalVersionRefresh() bool
 }
 
-// AgentNativeSessionResolver is an optional capability for adapters whose
-// lifecycle protocol reports a process-local correlation id rather than the
-// durable conversation id accepted by their resume command.
-type AgentNativeSessionResolver interface {
-	ResolveNativeSessionID(ctx context.Context, cfg NativeSessionResolveConfig) (sessionID string, ok bool, err error)
-}
-
-// NativeSessionResolveConfig identifies one supervised agent launch. DataDir
-// and the two AO ids locate adapter-owned launch metadata without trusting a
-// provider-supplied path.
-type NativeSessionResolveConfig struct {
-	DataDir   string
-	SessionID domain.SessionID
-	LaunchID  string
-	// Env is the session's runtime environment, as the runtime layers it over
-	// the daemon's for the agent process, for adapters whose lookup runs the
-	// agent CLI against a store that project-level settings or credentials
-	// select. nil means the caller has none.
-	Env map[string]string
-}
-
 // AgentBinaryResolutionInvalidator is an optional capability for adapters that
 // cache the executable path. Install and reinstall flows use it to make the
 // next readiness, model-discovery, or launch operation resolve the current

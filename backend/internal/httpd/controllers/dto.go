@@ -2032,29 +2032,6 @@ type SetActivityResponse struct {
 	State     string           `json:"state"`
 }
 
-// CodewhaleLifecycleWebhookRequest is Codewhale v0.10's lifecycle webhook
-// envelope. The thread id is process-local correlation, not the durable saved
-// conversation UUID used for restore.
-type CodewhaleLifecycleWebhookRequest struct {
-	At    time.Time               `json:"at,omitempty"`
-	Event CodewhaleLifecycleEvent `json:"event"`
-}
-
-// CodewhaleLifecycleEvent is the provider-owned RuntimeEventEnvelope nested in
-// a lifecycle webhook delivery.
-type CodewhaleLifecycleEvent struct {
-	SchemaVersion int       `json:"schema_version"`
-	Sequence      uint64    `json:"seq"`
-	Event         string    `json:"event"`
-	Kind          string    `json:"kind" enum:"session.started,turn.started,turn.completed,turn.failed,turn.interrupted,turn.stalled,session.ended,subagent.spawned,subagent.completed"`
-	ThreadID      string    `json:"thread_id"`
-	TurnID        string    `json:"turn_id,omitempty"`
-	ItemID        *string   `json:"item_id,omitempty"`
-	Timestamp     time.Time `json:"timestamp,omitempty"`
-	CreatedAt     time.Time `json:"created_at,omitempty"`
-	Payload       any       `json:"payload,omitempty"`
-}
-
 // SetReviewActivityRequest is the body of POST /api/v1/reviews/{reviewSessionID}/activity.
 // AgentSessionID is the native reviewer conversation id used for reviewer
 // restore. State is used for reviewer-pane live review presentation only; it

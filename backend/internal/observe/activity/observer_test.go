@@ -42,84 +42,42 @@ func (f *fakeSink) ApplyActivitySignal(_ context.Context, id domain.SessionID, s
 	return nil
 }
 
-type pollingResolverAgent struct {
+type pollingAgent struct {
 	ports.Agent
-	state        domain.ActivityState
-	resolvedID   string
-	resolveErr   error
-	resolveCalls int
-	lastResolve  ports.NativeSessionResolveConfig
+	state domain.ActivityState
 }
 
-func (a *pollingResolverAgent) DetectTerminalActivity(string) (domain.ActivityState, bool) {
+func (a *pollingAgent) DetectTerminalActivity(string) (domain.ActivityState, bool) {
 	return a.state, true
 }
-func (*pollingResolverAgent) ContinuouslyDetectTerminalActivity() bool { return true }
-func (a *pollingResolverAgent) ResolveNativeSessionID(_ context.Context, cfg ports.NativeSessionResolveConfig) (string, bool, error) {
-	a.resolveCalls++
-	a.lastResolve = cfg
-	return a.resolvedID, true, a.resolveErr
-}
+func (*pollingAgent) ContinuouslyDetectTerminalActivity() bool { return true }
 
-// An adapter whose native-identity lookup runs its CLI (Stakpak on a remote
-// profile) may need a credential set only in the project environment. The
-// observer passes the session's runtime environment from the session manager.
-func TestPollResolvesNativeIdentityInTheSessionEnvironment(t *testing.T) {
+func TestPollEmitsOnlyOnStateChange(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessCodewhale)
-	agent := &pollingResolverAgent{state: domain.ActivityIdle, resolvedID: "native-id"}
+	session := activeSession(now, domain.HarnessFake)
+	agent := &pollingAgent{state: domain.ActivityActive}
 	sink := &fakeSink{}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent}, Config{DataDir: t.TempDir(), Clock: func() time.Time { return now }, Logger: testLogger()})
-	var asked domain.SessionID
-	observer.SetSessionEnv(func(_ context.Context, rec domain.SessionRecord) (map[string]string, error) {
-		asked = rec.ID
-		return map[string]string{"STAKPAK_API_KEY": "project-only"}, nil
-	})
+	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if agent.resolveCalls != 1 || asked != session.ID || agent.lastResolve.Env["STAKPAK_API_KEY"] != "project-only" {
-		t.Fatalf("resolve calls=%d asked=%q env=%v; want the session environment passed", agent.resolveCalls, asked, agent.lastResolve.Env)
-	}
-	// A session whose environment cannot be built still resolves, without one.
-	observer.SetSessionEnv(func(context.Context, domain.SessionRecord) (map[string]string, error) {
-		return nil, errors.New("project unavailable")
-	})
-	agent.state = domain.ActivityWaitingInput
-	if err := observer.Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if agent.resolveCalls != 2 || agent.lastResolve.Env != nil {
-		t.Fatalf("resolve calls=%d env=%v; want a resolve without an environment", agent.resolveCalls, agent.lastResolve.Env)
-	}
-}
-
-func TestPollOnlyResolvesOrdinaryNativeIdentityOnStateChange(t *testing.T) {
-	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessCodewhale)
-	agent := &pollingResolverAgent{state: domain.ActivityActive, resolvedID: "native-id"}
-	sink := &fakeSink{}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent}, Config{DataDir: t.TempDir(), Clock: func() time.Time { return now }, Logger: testLogger()})
-	if err := observer.Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if agent.resolveCalls != 0 || len(sink.signals) != 0 {
-		t.Fatalf("unchanged state scanned native identity: calls=%d signals=%+v", agent.resolveCalls, sink.signals)
+	if len(sink.signals) != 0 {
+		t.Fatalf("unchanged state emitted activity: signals=%+v", sink.signals)
 	}
 	agent.state = domain.ActivityIdle
 	if err := observer.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if agent.resolveCalls != 1 || len(sink.signals) != 1 || sink.signals[0].AgentSessionID != "native-id" {
-		t.Fatalf("state change missed native identity: calls=%d signals=%+v", agent.resolveCalls, sink.signals)
+	if len(sink.signals) != 1 || sink.signals[0].State != domain.ActivityIdle {
+		t.Fatalf("state change missed: signals=%+v", sink.signals)
 	}
 }
 
-type renderedResolverAgent struct{ *pollingResolverAgent }
+type renderedAgent struct{ *pollingAgent }
 
-func (renderedResolverAgent) RequiresRenderedActivity() bool { return true }
+func (renderedAgent) RequiresRenderedActivity() bool { return true }
 
-func TestPollReconcilesActivityWhenNativeIdentityResolutionFails(t *testing.T) {
+func TestPollReconcilesRenderedActivity(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
 		current, next domain.ActivityState
@@ -132,23 +90,21 @@ func TestPollReconcilesActivityWhenNativeIdentityResolutionFails(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			now := time.Unix(500, 0).UTC()
-			session := activeSession(now, domain.HarnessHermes)
+			session := activeSession(now, domain.HarnessFake)
 			session.Activity.State = tt.current
 			session.Metadata.AgentSessionID = "previous-native-id"
-			agent := &pollingResolverAgent{
-				state:      tt.next,
-				resolvedID: "unconfirmed-native-id",
-				resolveErr: errors.New("native state unavailable"),
+			agent := &pollingAgent{
+				state: tt.next,
 			}
 			sink := &fakeSink{}
-			observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &renderedRuntime{}, fakeAgents{session.Harness: renderedResolverAgent{agent}}, Config{DataDir: t.TempDir(), Clock: func() time.Time { return now }, Logger: testLogger()})
+			observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &renderedRuntime{}, fakeAgents{session.Harness: renderedAgent{agent}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 			for range 2 {
 				if err := observer.Poll(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if len(sink.signals) != 2 || agent.resolveCalls != 2 {
-				t.Fatalf("identity failures dropped activity: resolves=%d signals=%+v", agent.resolveCalls, sink.signals)
+			if len(sink.signals) != 2 {
+				t.Fatalf("rendered activity was dropped: signals=%+v", sink.signals)
 			}
 			for _, signal := range sink.signals {
 				if !signal.Valid || signal.State != tt.next || signal.Event != tt.event || signal.AgentSessionID != "" {
@@ -432,10 +388,10 @@ func (renderedWaitingAgent) RequiresRenderedActivity() bool           { return t
 
 func TestRenderedModalResolutionKeepsBoundaryEvent(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	rec := activeSession(now, domain.HarnessHermes)
+	rec := activeSession(now, domain.HarnessFake)
 	rec.Activity.State = domain.ActivityBlocked
 	sink := &fakeSink{}
-	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, &renderedRuntime{}, fakeAgents{domain.HarnessHermes: renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
+	observer := New(fakeSessions{rows: []domain.SessionRecord{rec}}, sink, &renderedRuntime{}, fakeAgents{domain.HarnessFake: renderedWaitingAgent{}}, Config{Clock: func() time.Time { return now }, Logger: testLogger()})
 	if err := observer.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -517,51 +473,10 @@ func TestPollRetainsClaudeAndCodexReconciliationOnOlderHosts(t *testing.T) {
 	}
 }
 
-// The daemon starts the observer before the session manager exists. Polling
-// waits for StartAfter, which the daemon closes only after installing the
-// session environment: a state change read earlier would resolve its native
-// identity without it, and a steady session is not looked up again.
-func TestStartWaitsForTheSessionEnvironment(t *testing.T) {
+func TestStartPollsAtOnce(t *testing.T) {
 	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessCodewhale)
-	agent := &pollingResolverAgent{state: domain.ActivityIdle, resolvedID: "native-id"}
-	applied := make(chan struct{}, 1)
-	sink := &fakeSink{applied: func() {
-		select {
-		case applied <- struct{}{}:
-		default:
-		}
-	}}
-	start := make(chan struct{})
-	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent},
-		Config{DataDir: t.TempDir(), Tick: time.Hour, Clock: func() time.Time { return now }, Logger: testLogger(), StartAfter: start})
-	ctx, cancel := context.WithCancel(t.Context())
-	done := observer.Start(ctx)
-	defer func() { cancel(); <-done }()
-
-	select {
-	case <-applied:
-		t.Fatal("the observer polled before it was started")
-	case <-time.After(50 * time.Millisecond):
-	}
-	observer.SetSessionEnv(func(context.Context, domain.SessionRecord) (map[string]string, error) {
-		return map[string]string{"STAKPAK_API_KEY": "project-only"}, nil
-	})
-	close(start)
-	select {
-	case <-applied:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the observer never polled after it was started")
-	}
-	if got := agent.lastResolve.Env["STAKPAK_API_KEY"]; got != "project-only" {
-		t.Fatalf("first lookup environment STAKPAK_API_KEY = %q, want the session's", got)
-	}
-}
-
-func TestStartWithoutStartAfterPollsAtOnce(t *testing.T) {
-	now := time.Unix(500, 0).UTC()
-	session := activeSession(now, domain.HarnessCodewhale)
-	agent := &pollingResolverAgent{state: domain.ActivityIdle, resolvedID: "native-id"}
+	session := activeSession(now, domain.HarnessFake)
+	agent := &pollingAgent{state: domain.ActivityIdle}
 	applied := make(chan struct{}, 1)
 	sink := &fakeSink{applied: func() {
 		select {
@@ -570,13 +485,13 @@ func TestStartWithoutStartAfterPollsAtOnce(t *testing.T) {
 		}
 	}}
 	observer := New(fakeSessions{rows: []domain.SessionRecord{session}}, sink, &fakeRuntime{}, fakeAgents{session.Harness: agent},
-		Config{DataDir: t.TempDir(), Tick: time.Hour, Clock: func() time.Time { return now }, Logger: testLogger()})
+		Config{Tick: time.Hour, Clock: func() time.Time { return now }, Logger: testLogger()})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := observer.Start(ctx)
 	defer func() { cancel(); <-done }()
 	select {
 	case <-applied:
 	case <-time.After(5 * time.Second):
-		t.Fatal("an observer without StartAfter never polled")
+		t.Fatal("the observer never polled")
 	}
 }

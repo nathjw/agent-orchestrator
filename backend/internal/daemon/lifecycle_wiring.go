@@ -67,12 +67,6 @@ type lifecycleStack struct {
 	scmDone          <-chan struct{}
 	trackerDone      <-chan struct{}
 	automationDone   <-chan struct{}
-	// activity is the activity observer. It polls only once
-	// StartActivityObserver has given it the session manager's runtime
-	// environment.
-	activity          *activityobserver.Observer
-	activityStart     chan struct{}
-	activityStartOnce sync.Once
 }
 
 // startLifecycle constructs the Lifecycle Manager over the store and starts the
@@ -94,8 +88,7 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 	)
 	reaperStart := make(chan struct{})
 	rp := reaper.New(lcm, store, runtime, reaper.Config{Logger: logger, StartAfter: reaperStart})
-	activityStart := make(chan struct{})
-	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger, DataDir: dataDir, StartAfter: activityStart})
+	activityPoller := activityobserver.New(store, lcm, runtime, agents, activityobserver.Config{Logger: logger})
 	turnFailurePoller := activityobserver.NewTurnFailureObserver(store, lcm, agents, activityobserver.TurnFailureConfig{Logger: logger})
 	artifactVersions := artifactversions.New(store, dataDir, logger)
 	artifactsPoller := artifactsobserver.New(store, lcm, artifactVersions, artifactsobserver.Config{Logger: logger})
@@ -108,8 +101,6 @@ func startLifecycle(ctx context.Context, dataDir string, store *sqlite.Store, ru
 		activityDone:     activityPoller.Start(ctx),
 		turnFailureDone:  turnFailurePoller.Start(ctx),
 		artifactsDone:    artifactsPoller.Start(ctx),
-		activity:         activityPoller,
-		activityStart:    activityStart,
 	}
 }
 
@@ -166,28 +157,6 @@ func (l *lifecycleStack) StartReaperLoop() {
 	l.reaperStartOnce.Do(func() { close(l.reaperStart) })
 }
 
-// StartActivityObserver installs the session environment for native-identity
-// lookups, then lets the activity observer poll. Installing it first means no
-// state change is read, and its native identity resolved, without the
-// session's project-level settings or credentials; a steady session would not
-// be looked up again.
-func (l *lifecycleStack) StartActivityObserver(env activityobserver.SessionEnvFunc) {
-	if l.activity == nil {
-		return
-	}
-	if env != nil {
-		l.activity.SetSessionEnv(env)
-	}
-	if l.activityStart != nil {
-		l.activityStartOnce.Do(func() { close(l.activityStart) })
-	}
-}
-
-// activeTurnSteering resolves the per-harness active-turn steering capability
-// from the agent adapters, so lifecycle policy consumes an adapter-declared
-// capability instead of knowing harness-specific terminal semantics. An
-// unresolvable harness, or one whose adapter does not declare the capability,
-// answers false.
 func activeTurnSteering(agents ports.AgentResolver) func(domain.AgentHarness) bool {
 	return func(harness domain.AgentHarness) bool {
 		if agents == nil {
@@ -251,9 +220,6 @@ type sessionLifecycle interface {
 	BusyHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionWait, error)
 	StopHarnessSessions(ctx context.Context, harness domain.AgentHarness) ([]domain.SessionID, error)
 	ResumeHarnessSessions(ctx context.Context, ids []domain.SessionID) error
-	// SessionRuntimeEnv feeds the activity observer's native-identity
-	// lookups the environment each session's agent runs in.
-	SessionRuntimeEnv(ctx context.Context, rec domain.SessionRecord) (map[string]string, error)
 	SetVersionTelemetry(sink ports.EventSink)
 	SetVersionRefreshPolicy(policy func() sessionmanager.VersionRefreshPolicy)
 	SetComputerUseEnabled(enabled func(context.Context) bool)
