@@ -1143,7 +1143,7 @@ func (c *Collector) reconcileNativeSessionPath(
 	if err != nil {
 		return err
 	}
-	meta, ok := readNativeSessionMeta(ctx, resolved, family)
+	meta, ok := readNativeSessionMeta(ctx, resolved)
 	if !ok {
 		return ctx.Err()
 	}
@@ -2544,7 +2544,7 @@ func validateSourceAttribution(
 		}
 	case domain.UsageSourceDeepSeekSession:
 		family, known := nativeSessionForKind(kind)
-		meta, ok := readNativeSessionMeta(ctx, resolved, family)
+		meta, ok := readNativeSessionMeta(ctx, resolved)
 		if !known || binding.Harness != family.harness || nativeSessionID != binding.NativeRootID ||
 			subagentID != "" || !ok || meta.ID != nativeSessionID ||
 			family.transcriptName != "" && filepath.Base(resolved) != family.transcriptName {
@@ -2893,7 +2893,7 @@ func (meta nativeSessionMeta) startedAt() (time.Time, bool) {
 	return started, err == nil
 }
 
-func readNativeSessionMeta(ctx context.Context, path string, family nativeSessionHarness) (nativeSessionMeta, bool) {
+func readNativeSessionMeta(ctx context.Context, path string) (nativeSessionMeta, bool) {
 	if ctx.Err() != nil {
 		return nativeSessionMeta{}, false
 	}
@@ -2932,7 +2932,7 @@ func (c *Collector) discoverNativeSessionPath(ctx context.Context, family native
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if meta, ok := readNativeSessionMeta(ctx, path, family); ok && meta.ID == nativeID {
+		if meta, ok := readNativeSessionMeta(ctx, path); ok && meta.ID == nativeID {
 			return path, nil
 		}
 	}

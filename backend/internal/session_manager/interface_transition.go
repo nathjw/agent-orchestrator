@@ -1000,7 +1000,7 @@ func (m *Manager) preflightTerminalLaunch(
 	project domain.ProjectRecord,
 	nativeConversationID string,
 ) error {
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false)
+	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput)
 	if err != nil {
 		return err
 	}

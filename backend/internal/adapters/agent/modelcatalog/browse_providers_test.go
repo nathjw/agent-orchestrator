@@ -1,7 +1,6 @@
 package modelcatalog
 
 import (
-	"context"
 	"reflect"
 	"testing"
 
@@ -17,7 +16,7 @@ func TestMarkConfiguredProvidersMarksCredentialedProviders(t *testing.T) {
 		Models:              []ports.AgentModelInfo{{ID: "glm", Provider: "zai"}, {ID: "gpt", Provider: "openai"}},
 	}
 
-	markConfiguredProviders(context.Background(), &catalog, ports.AgentModelDiscoveryRequest{AgentID: agentID})
+	markConfiguredProviders(&catalog, ports.AgentModelDiscoveryRequest{AgentID: agentID})
 
 	if want := []string{"anthropic", "zai"}; !reflect.DeepEqual(catalog.ConfiguredProviders, want) {
 		t.Fatalf("configured providers = %v, want %v", catalog.ConfiguredProviders, want)
@@ -25,7 +24,7 @@ func TestMarkConfiguredProvidersMarksCredentialedProviders(t *testing.T) {
 
 	// A harness without a registered check is left exactly as discovered.
 	untouched := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "glm", Provider: "zai"}}}
-	markConfiguredProviders(context.Background(), &untouched, ports.AgentModelDiscoveryRequest{AgentID: "unregistered"})
+	markConfiguredProviders(&untouched, ports.AgentModelDiscoveryRequest{AgentID: "unregistered"})
 	if untouched.ConfiguredProviders != nil {
 		t.Fatalf("unregistered catalog = %#v", untouched)
 	}

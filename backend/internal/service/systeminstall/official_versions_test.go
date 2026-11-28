@@ -21,7 +21,7 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 		{name: "opencode 2 release document", target: TargetOpencodeV2, body: `{"channel":"latest","name":"cli","distribution":"npm","version":"2.1.4","metadata":{"package":"@opencode/cli"}}`, want: "2.1.4"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			source, ok := officialSourceFor(tt.target, "darwin", "arm64")
+			source, ok := officialSourceFor(tt.target)
 			if !ok {
 				t.Fatalf("no official source for %s", tt.target)
 			}
@@ -37,11 +37,11 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 }
 
 func TestParseOfficialVersionRejectsMetadataWithoutVersion(t *testing.T) {
-	source, _ := officialSourceFor(TargetCodex, "linux", "amd64")
+	source, _ := officialSourceFor(TargetCodex)
 	if _, err := parseOfficialVersion(source, []byte(`{"packages":[]}`)); err == nil {
 		t.Fatal("expected an error for a manifest without a version")
 	}
-	source, _ = officialSourceFor(TargetGrok, "linux", "amd64")
+	source, _ = officialSourceFor(TargetGrok)
 	if _, err := parseOfficialVersion(source, []byte("<html>maintenance</html>")); err == nil {
 		t.Fatal("expected an error for a non-version body")
 	}
@@ -52,12 +52,8 @@ func TestParseOfficialVersionRejectsMetadataWithoutVersion(t *testing.T) {
 // offers the update.
 func TestOfficialManagedRecipesHaveAReleaseSource(t *testing.T) {
 	for target := range officialManagedRecipes {
-		for _, goarch := range []string{"amd64", "arm64"} {
-			for _, goos := range []string{"darwin", "linux"} {
-				if _, ok := officialSourceFor(target, goos, goarch); !ok {
-					t.Errorf("%s has no release source on %s/%s", target, goos, goarch)
-				}
-			}
+		if _, ok := officialSourceFor(target); !ok {
+			t.Errorf("%s has no release source", target)
 		}
 	}
 }
@@ -158,7 +154,7 @@ func TestOpencodeOneNeverPinsAnOpencodeTwoRelease(t *testing.T) {
 		}
 		return managerHTTPResponse(http.StatusOK, `{"latest":"2.0.0"}`), nil
 	})}
-	if got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetOpencode); err == nil {
+	if got, err := officialReleaseVersionWith(client)(context.Background(), TargetOpencode); err == nil {
 		t.Fatalf("version = %q, want an error for an OpenCode 2 release", got)
 	}
 }
@@ -190,7 +186,7 @@ func TestQwenAdvisoryReadsTheCLIRelease(t *testing.T) {
 			})
 			s.ownsInstallation = func(context.Context, string, string, string, bool) (bool, error) { return false, nil }
 			s.managedVersion = fixedManagedVersion("9.9.9", nil)
-			s.officialVersion = officialReleaseVersionWith(client, "linux", "amd64")
+			s.officialVersion = officialReleaseVersionWith(client)
 			advisory, err := s.UpdateAdvisory(context.Background(), TargetQwen, false)
 			if err != nil || advisory.Status != tt.wantStatus || advisory.LatestVersion != tt.wantLatest {
 				t.Fatalf("advisory = %+v, %v; want %s at %q", advisory, err, tt.wantStatus, tt.wantLatest)
@@ -216,7 +212,7 @@ func TestOfficialRegistrySourcesShareThePackageLookups(t *testing.T) {
 				}
 				return managerHTTPResponse(http.StatusOK, tt.body), nil
 			})}
-			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), tt.target)
+			got, err := officialReleaseVersionWith(client)(context.Background(), tt.target)
 			if err != nil || got != tt.want {
 				t.Fatalf("version=%q err=%v, want %q", got, err, tt.want)
 			}

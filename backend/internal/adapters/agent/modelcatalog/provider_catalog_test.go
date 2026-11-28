@@ -50,15 +50,15 @@ func TestLocalProviderCatalogReadsEachHarnessOwnCache(t *testing.T) {
 				t.Fatal(err)
 			}
 			env["TEST_PROVIDER_KEY"] = ""
-			catalog := localProviderCatalog(context.Background(), agentID, "", "", env)
+			catalog := localProviderCatalog(agentID, env)
 			if len(catalog.Models) != 1 || catalog.Models[0].ID != "unc/org/model" || len(catalog.Providers) != 2 {
 				t.Fatalf("catalog = %#v", catalog)
 			}
-			if len(configuredProviders(context.Background(), agentID, env)) != 0 {
+			if len(configuredProviders(agentID, env)) != 0 {
 				t.Fatal("unconfigured provider marked configured")
 			}
 			env["TEST_PROVIDER_KEY"] = "present"
-			if got := configuredProviders(context.Background(), agentID, env); !reflect.DeepEqual(got, []string{"unc"}) {
+			if got := configuredProviders(agentID, env); !reflect.DeepEqual(got, []string{"unc"}) {
 				t.Fatalf("configured = %v", got)
 			}
 			if before == providerCatalogFingerprint(agentID, env) {
@@ -72,7 +72,7 @@ func TestProviderCatalogMissingOrInvalidCacheKeepsDiscoveryUsable(t *testing.T) 
 	env := providerTestEnv(t)
 	env["XDG_CACHE_HOME"] = t.TempDir()
 	for _, agentID := range []string{"opencode", "opencode-v2"} {
-		got := localProviderCatalog(context.Background(), agentID, "", "", env)
+		got := localProviderCatalog(agentID, env)
 		if len(got.Models) != 0 || len(got.Providers) != 0 {
 			t.Fatalf("%s: %#v", agentID, got)
 		}

@@ -98,7 +98,7 @@ func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.sessions["mer-extra"] = domain.SessionRecord{ID: "mer-extra", ProjectID: "mer", Kind: domain.KindTaskAgent, TaskParentID: "mer-lead"}
-	restored, err := m.buildSystemPrompt(t.Context(), domain.KindTaskAgent, "mer", "mer-extra", "", true)
+	restored, err := m.buildSystemPrompt(t.Context(), domain.KindTaskAgent, "mer", "mer-extra", "")
 	if err != nil {
 		t.Fatal(err)
 	}

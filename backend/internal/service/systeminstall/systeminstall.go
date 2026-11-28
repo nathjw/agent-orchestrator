@@ -512,7 +512,7 @@ func NewWithDeps(executables ports.ExecutableFinder, commands ports.CommandRunne
 		stop:                       stop,
 		backgroundContext:          backgroundContext,
 		managedVersion:             newManagedVersionChecker(commands, nil),
-		officialVersion:            officialReleaseVersion(runtime.GOOS, runtime.GOARCH),
+		officialVersion:            officialReleaseVersion(),
 		ownsInstallation:           managerOwnsBinary(commands),
 		updateAdvisories:           make(map[Target]UpdateAdvisory),
 		updateAdvisoryCalls:        make(map[Target]*updateAdvisoryCall),

@@ -1,7 +1,6 @@
 package modelcatalog
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,7 +12,7 @@ import (
 
 // configuredProviders is advisory evidence, never an auth verdict or a filter.
 // Missing/unsupported stores and unresolved key commands leave status unknown.
-func configuredProviders(ctx context.Context, agentID string, env map[string]string) []string {
+func configuredProviders(agentID string, env map[string]string) []string {
 	if agentID != "opencode" && agentID != "opencode-v2" {
 		return nil
 	}

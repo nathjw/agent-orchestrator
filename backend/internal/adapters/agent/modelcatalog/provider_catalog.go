@@ -1,7 +1,6 @@
 package modelcatalog
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,7 +29,7 @@ func listsRunnableModels(agentID string) bool {
 	return agentID == "opencode"
 }
 
-func localProviderCatalog(ctx context.Context, agentID, binary, workingDir string, env map[string]string) ports.AgentModelCatalog {
+func localProviderCatalog(agentID string, env map[string]string) ports.AgentModelCatalog {
 	var result ports.AgentModelCatalog
 	if agentID == "opencode" {
 		if raw, err := readProviderCatalog(providerCachePath(agentID, env)); err == nil {

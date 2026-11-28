@@ -175,7 +175,7 @@ type ClaudeFingerprintFunc func(context.Context, ports.AgentModelDiscoveryReques
 func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
 	catalog, err := d.discover(ctx, request)
 	if err == nil {
-		markConfiguredProviders(ctx, &catalog, request)
+		markConfiguredProviders(&catalog, request)
 	}
 	return catalog, err
 }
@@ -345,7 +345,7 @@ func discoverCommandCatalog(ctx context.Context, agentID, binary, workingDir str
 				base.RunnableModels = append(base.RunnableModels, model.ID)
 			}
 		}
-		reported := localProviderCatalog(runCtx, agentID, binary, workingDir, env)
+		reported := localProviderCatalog(agentID, env)
 		models = append(models, reported.Models...)
 		base.Providers = append(base.Providers, reported.Providers...)
 	}
@@ -664,7 +664,7 @@ func CatalogFingerprint(ctx context.Context, agentID, binary, workingDir string,
 	// presence changes. The fingerprint includes names only, never key material.
 	switch agentID {
 	case "opencode", "opencode-v2", "kimi":
-		config += ";providers-v2=" + strings.Join(configuredProviders(ctx, agentID, env), ",") + providerCatalogFingerprint(agentID, env)
+		config += ";providers-v2=" + strings.Join(configuredProviders(agentID, env), ",") + providerCatalogFingerprint(agentID, env)
 
 	}
 	if config == "" {

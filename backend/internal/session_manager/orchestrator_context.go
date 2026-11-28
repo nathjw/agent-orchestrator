@@ -27,5 +27,5 @@ func (m *Manager) OrchestratorInstructions(ctx context.Context, id domain.Sessio
 	if rec.IsTerminated {
 		return "", ErrTerminated
 	}
-	return m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat)
+	return m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput)
 }

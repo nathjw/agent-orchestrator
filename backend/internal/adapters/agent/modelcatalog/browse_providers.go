@@ -1,7 +1,6 @@
 package modelcatalog
 
 import (
-	"context"
 	"sort"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -17,11 +16,11 @@ var browseProviderCredentials = map[string]func(workingDir string, env map[strin
 
 // markConfiguredProviders marks the providers a catalog's harness holds a
 // credential for, so Settings can tell them apart from the rest.
-func markConfiguredProviders(ctx context.Context, catalog *ports.AgentModelCatalog, request ports.AgentModelDiscoveryRequest) {
+func markConfiguredProviders(catalog *ports.AgentModelCatalog, request ports.AgentModelDiscoveryRequest) {
 	check := browseProviderCredentials[request.AgentID]
 	if check == nil {
 		if len(catalog.ConfiguredProviders) == 0 {
-			catalog.ConfiguredProviders = configuredProviders(ctx, request.AgentID, request.Env)
+			catalog.ConfiguredProviders = configuredProviders(request.AgentID, request.Env)
 		}
 		return
 	}

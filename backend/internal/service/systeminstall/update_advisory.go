@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -299,7 +298,7 @@ func (s *Service) computeUpdateAdvisory(ctx context.Context, target Target) (Upd
 		// No package manager provably owns the binary, so compare against the
 		// vendor's own release channel, unless the binary sits in another
 		// tool's layout whose channel may differ from the vendor's.
-		official, ok := officialSourceFor(target, s.goos, runtime.GOARCH)
+		official, ok := officialSourceFor(target)
 		if !ok {
 			return advisory, nil
 		}

@@ -28,7 +28,7 @@ func hasConfigDiscoverySource(agentID string) bool {
 
 func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (ports.AgentModelCatalog, error) {
 	base := Base(agentID)
-	parser := configModelParser(agentID, env)
+	parser := configModelParser(agentID)
 	if parser == nil {
 		return base, fmt.Errorf("%s has no configuration model parser", agentID)
 	}
@@ -62,7 +62,7 @@ func discoverConfigCatalog(agentID, workingDir string, env map[string]string) (p
 	return base, nil
 }
 
-func configModelParser(agentID string, env map[string]string) configParser {
+func configModelParser(agentID string) configParser {
 	switch agentID {
 	case "qwen":
 		return parseQwenModels

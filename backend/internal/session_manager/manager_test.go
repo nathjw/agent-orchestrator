@@ -6279,7 +6279,7 @@ func TestSystemPrompt_AppendsConfidentialityGuard(t *testing.T) {
 			lookPath := func(string) (string, error) { return "/bin/true", nil }
 			m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "", false)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, "mer", "mer-1", "")
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6311,16 +6311,14 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 	lookPath := func(string) (string, error) { return "/bin/true", nil }
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, DataDir: t.TempDir(), LookPath: lookPath})
 
-	for _, chat := range []bool{false, true} {
-		sp, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orchestrator-2", "", chat)
-		if err != nil {
-			t.Fatalf("buildSystemPrompt chat=%v: %v", chat, err)
-		}
-		wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
-		for _, want := range []string{"## Deliverables and reporting", wantDir, "Run `ao artifact add report.md`"} {
-			if !strings.Contains(sp, want) {
-				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
-			}
+	sp, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orchestrator-2", "")
+	if err != nil {
+		t.Fatalf("buildSystemPrompt: %v", err)
+	}
+	wantDir := filepath.ToSlash(filepath.Join(m.dataDir, "artifacts", "mer-orchestrator-2"))
+	for _, want := range []string{"## Deliverables and reporting", wantDir, "Run `ao artifact add report.md`"} {
+		if !strings.Contains(sp, want) {
+			t.Fatalf("orchestrator prompt missing %q:\n%s", want, sp)
 		}
 	}
 }
@@ -6336,18 +6334,16 @@ func TestSystemPrompt_ArtifactRequestedOutput(t *testing.T) {
 		kind            domain.SessionKind
 		projectID       domain.ProjectID
 		requestedOutput domain.RequestedOutput
-		chat            bool
 		want            bool
 	}{
-		{name: "ordinary worker", kind: domain.KindWorker, projectID: "mer", chat: true},
-		{name: "artifact worker chat", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, chat: true, want: true},
-		{name: "artifact worker terminal", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, want: true},
-		{name: "artifact standalone worker", kind: domain.KindWorker, requestedOutput: domain.RequestedOutputArtifact, chat: true, want: true},
-		{name: "orchestrator ignores artifact", kind: domain.KindOrchestrator, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, chat: true},
+		{name: "ordinary worker", kind: domain.KindWorker, projectID: "mer"},
+		{name: "artifact worker", kind: domain.KindWorker, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact, want: true},
+		{name: "artifact standalone worker", kind: domain.KindWorker, requestedOutput: domain.RequestedOutputArtifact, want: true},
+		{name: "orchestrator ignores artifact", kind: domain.KindOrchestrator, projectID: "mer", requestedOutput: domain.RequestedOutputArtifact},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput, tc.chat)
+			sp, err := m.buildSystemPrompt(ctx, tc.kind, tc.projectID, "mer-7", tc.requestedOutput)
 			if err != nil {
 				t.Fatalf("buildSystemPrompt: %v", err)
 			}
@@ -6374,7 +6370,7 @@ func TestSystemPrompt_ArtifactRequestedOutputWithoutArtifactDir(t *testing.T) {
 	// No DataDir: artifactPrompt has no directory to name.
 	m := New(Deps{Runtime: &fakeRuntime{}, Agents: singleAgent{agent: &recordingAgent{}}, Workspace: &fakeWorkspace{}, Store: st, Messenger: &fakeMessenger{}, Lifecycle: &fakeLCM{store: st}, LookPath: lookPath})
 
-	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact, false)
+	sp, err := m.buildSystemPrompt(ctx, domain.KindWorker, "mer", "mer-7", domain.RequestedOutputArtifact)
 	if err != nil {
 		t.Fatalf("buildSystemPrompt: %v", err)
 	}

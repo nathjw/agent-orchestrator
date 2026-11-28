@@ -23,9 +23,9 @@ func TestLiveHarnessReleaseFeeds(t *testing.T) {
 	ctx := context.Background()
 	client := &http.Client{Timeout: 15 * time.Second}
 
-	official := officialReleaseVersionWith(client, "darwin", "arm64")
+	official := officialReleaseVersionWith(client)
 	for _, target := range agentTargets {
-		if _, ok := officialSourceFor(target, "darwin", "arm64"); !ok {
+		if _, ok := officialSourceFor(target); !ok {
 			continue
 		}
 		t.Run("official/"+string(target), func(t *testing.T) {

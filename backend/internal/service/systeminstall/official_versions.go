@@ -49,7 +49,7 @@ var opencodeV1Release = regexp.MustCompile(`^1\.`)
 // stableRelease matches a plain release, without a prerelease or build suffix.
 var stableRelease = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
-func officialSourceFor(target Target, goos, goarch string) (officialSource, bool) {
+func officialSourceFor(target Target) (officialSource, bool) {
 	switch target {
 	case TargetClaudeCode:
 		return officialSource{kind: officialText, ref: "https://downloads.claude.ai/claude-code-releases/latest"}, true
@@ -83,13 +83,13 @@ func officialSourceFor(target Target, goos, goarch string) (officialSource, bool
 
 // officialReleaseVersion fetches the vendor release channel for a harness and
 // returns a bare version such as 1.2.3 or 1.4.3-R5018.1.
-func officialReleaseVersion(goos, goarch string) func(context.Context, Target) (string, error) {
-	return officialReleaseVersionWith(&http.Client{Timeout: 6 * time.Second}, goos, goarch)
+func officialReleaseVersion() func(context.Context, Target) (string, error) {
+	return officialReleaseVersionWith(&http.Client{Timeout: 6 * time.Second})
 }
 
-func officialReleaseVersionWith(client *http.Client, goos, goarch string) func(context.Context, Target) (string, error) {
+func officialReleaseVersionWith(client *http.Client) func(context.Context, Target) (string, error) {
 	return func(ctx context.Context, target Target) (string, error) {
-		source, ok := officialSourceFor(target, goos, goarch)
+		source, ok := officialSourceFor(target)
 		if !ok {
 			return "", errNoOfficialSource
 		}

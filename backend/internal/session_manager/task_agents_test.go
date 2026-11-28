@@ -56,7 +56,7 @@ func TestTaskAgentSpawnUsesExistingCheckoutAndIndependentPrompt(t *testing.T) {
 			if rec.AutoReviewEnabled || rec.AutoInjectReview || rec.AutoInjectCI || !rec.DisplayNameExplicit {
 				t.Fatalf("inherited workflow or lost name: %+v", rec)
 			}
-			prompt, err := m.buildSystemPrompt(t.Context(), rec.Kind, rec.ProjectID, rec.ID, "", mode == domain.SessionModeChat)
+			prompt, err := m.buildSystemPrompt(t.Context(), rec.Kind, rec.ProjectID, rec.ID, "")
 			if err != nil {
 				t.Fatal(err)
 			}

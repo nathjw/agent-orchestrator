@@ -25,21 +25,21 @@ func TestConfiguredProvidersOpenCodeScopeAndMalformedStore(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"custom":{"type":"api","key":"present"},"empty":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := configuredProviders(context.Background(), "opencode", env); !reflect.DeepEqual(got, []string{"custom"}) {
+	if got := configuredProviders("opencode", env); !reflect.DeepEqual(got, []string{"custom"}) {
 		t.Fatalf("providers = %v", got)
 	}
 	// OpenCode 2 must not reuse potentially stale OpenCode 1 credentials.
-	if got := configuredProviders(context.Background(), "opencode-v2", env); len(got) != 0 {
+	if got := configuredProviders("opencode-v2", env); len(got) != 0 {
 		t.Fatalf("v2 providers = %v", got)
 	}
 	if err := os.WriteFile(path, []byte(`invalid JSON`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	env["ANTHROPIC_API_KEY"] = "present"
-	if got := configuredProviders(context.Background(), "opencode", env); !reflect.DeepEqual(got, []string{"anthropic"}) {
+	if got := configuredProviders("opencode", env); !reflect.DeepEqual(got, []string{"anthropic"}) {
 		t.Fatalf("providers = %v", got)
 	}
-	if got := configuredProviders(context.Background(), "unsupported", env); len(got) != 0 {
+	if got := configuredProviders("unsupported", env); len(got) != 0 {
 		t.Fatalf("unsupported providers = %v", got)
 	}
 }

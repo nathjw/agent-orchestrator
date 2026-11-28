@@ -20,7 +20,7 @@ func TestOrchestratorInstructionsUsesCurrentSpawnInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orch", "", true)
+	want, err := m.buildSystemPrompt(ctx, domain.KindOrchestrator, "mer", "mer-orch", "")
 	if err != nil {
 		t.Fatal(err)
 	}
