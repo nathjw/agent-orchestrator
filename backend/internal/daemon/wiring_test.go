@@ -81,9 +81,6 @@ func TestInstalledAgentHarnessMapsManagedHarnessInstalls(t *testing.T) {
 		{target: systeminstall.TargetCodex, harness: "codex", ok: true},
 		{target: systeminstall.TargetOpencode, harness: "opencode", ok: true},
 		{target: systeminstall.TargetCopilot, harness: "copilot", ok: true},
-		{target: systeminstall.TargetKiro, harness: "kiro", ok: true},
-		{target: systeminstall.TargetPi, harness: "pi", ok: true},
-		{target: systeminstall.TargetVibe, harness: "vibe", ok: true},
 		{target: systeminstall.TargetTmux},
 		{target: systeminstall.TargetGH},
 	} {

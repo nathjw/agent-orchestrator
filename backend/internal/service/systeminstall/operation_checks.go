@@ -166,8 +166,6 @@ func officialChannelFits(kind officialSourceKind, layout string) bool {
 		return true
 	case layoutNPM:
 		return kind == officialNPM
-	case layoutUV, layoutPipx:
-		return kind == officialPyPI
 	default:
 		return false
 	}

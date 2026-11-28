@@ -3,7 +3,6 @@ package systeminstall
 import (
 	"context"
 	"net/http"
-	"slices"
 	"sync/atomic"
 	"testing"
 )
@@ -16,14 +15,10 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 		want   string
 	}{
 		{name: "plain text", target: TargetClaudeCode, body: "2.1.291\n", want: "2.1.291"},
-		{name: "v-prefixed text", target: TargetFX, body: "v0.0.13", want: "0.0.13"},
-		{name: "build metadata text", target: TargetAmp, body: "0.0.1791273659-g33d612\n", want: "0.0.1791273659-g33d612"},
+
 		{name: "prefixed json tag", target: TargetCodex, body: `{"assets":[],"tag_name":"rust-v0.160.1"}`, want: "0.160.1"},
-		{name: "json manifest", target: TargetDevin, body: `{"version":"3000.11.3","platforms":{}}`, want: "3000.11.3"},
-		{name: "revisioned channel", target: TargetMuse, body: `{"channel":"muse-stable","version":"1.4.3-R5018.1"}`, want: "1.4.3-R5018.1"},
-		{name: "github release", target: TargetMemcode, body: `{"tag_name":"v0.47.4"}`, want: "0.47.4"},
+
 		{name: "opencode 2 release document", target: TargetOpencodeV2, body: `{"channel":"latest","name":"cli","distribution":"npm","version":"2.1.4","metadata":{"package":"@opencode/cli"}}`, want: "2.1.4"},
-		{name: "install script url", target: TargetCursor, body: `DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.01-e373342/${OS}/${ARCH}/agent-cli-package.tar.gz"`, want: "2026.10.01-e373342"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			source, ok := officialSourceFor(tt.target, "darwin", "arm64")
@@ -42,26 +37,13 @@ func TestParseOfficialVersionReadsEachVendorFormat(t *testing.T) {
 }
 
 func TestParseOfficialVersionRejectsMetadataWithoutVersion(t *testing.T) {
-	source, _ := officialSourceFor(TargetKiro, "linux", "amd64")
+	source, _ := officialSourceFor(TargetCodex, "linux", "amd64")
 	if _, err := parseOfficialVersion(source, []byte(`{"packages":[]}`)); err == nil {
 		t.Fatal("expected an error for a manifest without a version")
 	}
 	source, _ = officialSourceFor(TargetGrok, "linux", "amd64")
 	if _, err := parseOfficialVersion(source, []byte("<html>maintenance</html>")); err == nil {
 		t.Fatal("expected an error for a non-version body")
-	}
-}
-
-func TestOfficialSourceForSelectsAntigravityPlatformManifest(t *testing.T) {
-	source, ok := officialSourceFor(TargetAgy, "linux", "amd64")
-	if !ok || source.ref != "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json" {
-		t.Fatalf("source = %+v ok=%t", source, ok)
-	}
-	if _, ok := officialSourceFor(TargetAgy, "windows", "amd64"); ok {
-		t.Fatal("windows has no verified Antigravity manifest")
-	}
-	if _, ok := officialSourceFor(TargetAuggie, "darwin", "arm64"); ok {
-		t.Fatal("Auggie has no verified official release source")
 	}
 }
 
@@ -131,9 +113,9 @@ func TestUpdateAdvisoryPrefersOwningPackageOverOfficialRelease(t *testing.T) {
 
 func TestUpdateAdvisoryUnknownWithoutOfficialSource(t *testing.T) {
 	s := newTestService("darwin")
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) { return VerifyResult{Output: "auggie 0.1.0"}, nil })
+	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) { return VerifyResult{Output: "gemini 0.1.0"}, nil })
 	s.officialVersion = func(context.Context, Target) (string, error) { return "", errNoOfficialSource }
-	advisory, err := s.UpdateAdvisory(context.Background(), TargetAuggie, false)
+	advisory, err := s.UpdateAdvisory(context.Background(), TargetGemini, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,85 +144,6 @@ func TestUpdateAdvisoryComparesOfficialPrereleaseWithLatest(t *testing.T) {
 			}
 			if advisory.Status != tt.want || advisory.LatestVersion != "2.0.0" || advisory.Reason != "" {
 				t.Fatalf("advisory = %+v", advisory)
-			}
-		})
-	}
-}
-
-func TestUpdateAdvisoryComparesBuildSuffixedOfficialReleases(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		target     Target
-		path       string
-		output     string
-		latest     string
-		wantStatus UpdateStatus
-		wantReason UpdateUnknownReason
-	}{
-		{name: "amp behind", target: TargetAmp, path: "/Users/test/.amp/bin/amp", output: "0.0.1791033893-g28ae98 (released 2026-10-03T13:24:53.000Z, 4d ago)\n", latest: "0.0.1791388870-g4d32fb", wantStatus: UpdateStatusBehindLatest},
-		{name: "cursor current", target: TargetCursor, path: "/Users/test/.local/share/cursor-agent/versions/2026.10.01-e373342/cursor-agent", output: "2026.10.01-e373342\n", latest: "2026.10.01-e373342", wantStatus: UpdateStatusCurrent},
-		{name: "cursor same-day rebuild", target: TargetCursor, path: "/Users/test/.local/share/cursor-agent/versions/2026.10.01-e373342/cursor-agent", output: "2026.10.01-e373342\n", latest: "2026.10.01-a1b2c3d", wantStatus: UpdateStatusUnknown, wantReason: UpdateReasonBuildUnordered},
-		{name: "muse current", target: TargetMuse, path: "/Users/test/.local/bin/muse", output: "Muse Code 1.4.3 (1.4.3-R5018.1)\n", latest: "1.4.3-R5018.1", wantStatus: UpdateStatusCurrent},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			s := newTestService("darwin")
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				return VerifyResult{ResolvedPath: tt.path, Output: tt.output}, nil
-			})
-			s.officialVersion = func(context.Context, Target) (string, error) { return tt.latest, nil }
-			advisory, err := s.UpdateAdvisory(context.Background(), tt.target, false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if advisory.Status != tt.wantStatus || advisory.Reason != tt.wantReason || advisory.Source != officialReleaseSource {
-				t.Fatalf("advisory = %+v", advisory)
-			}
-		})
-	}
-}
-
-func TestOfficialGitHubVersionReadsReleaseRedirect(t *testing.T) {
-	var requests []string
-	client := &http.Client{Transport: managerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		requests = append(requests, request.Method+" "+request.URL.String())
-		response := managerHTTPResponse(http.StatusFound, "")
-		response.Header.Set("Location", "https://github.com/memcode-ai/memcode/releases/tag/v0.47.4")
-		return response, nil
-	})}
-	got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetMemcode)
-	if err != nil || got != "0.47.4" {
-		t.Fatalf("version=%q err=%v", got, err)
-	}
-	if want := []string{"HEAD https://github.com/memcode-ai/memcode/releases/latest"}; !slices.Equal(requests, want) {
-		t.Fatalf("requests = %v, want %v", requests, want)
-	}
-}
-
-func TestOfficialGitHubVersionFallsBackToAPIWithoutReleaseRedirect(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		redirect func() *http.Response
-	}{
-		{name: "no releases", redirect: func() *http.Response {
-			response := managerHTTPResponse(http.StatusFound, "")
-			response.Header.Set("Location", "https://github.com/aaif-goose/goose/releases")
-			return response
-		}},
-		{name: "blocked", redirect: func() *http.Response { return managerHTTPResponse(http.StatusTooManyRequests, "") }},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			client := &http.Client{Transport: managerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-				if request.URL.Host == "github.com" {
-					return tt.redirect(), nil
-				}
-				if request.URL.String() != "https://api.github.com/repos/aaif-goose/goose/releases/latest" {
-					t.Fatalf("URL = %s", request.URL)
-				}
-				return managerHTTPResponse(http.StatusOK, `{"tag_name":"v1.9.0"}`), nil
-			})}
-			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetGoose)
-			if err != nil || got != "1.9.0" {
-				t.Fatalf("version=%q err=%v", got, err)
 			}
 		})
 	}
@@ -303,8 +206,7 @@ func TestOfficialRegistrySourcesShareThePackageLookups(t *testing.T) {
 		body   string
 		want   string
 	}{
-		{target: TargetAider, url: "https://pypi.org/pypi/aider-chat/json", body: `{"info":{"version":"0.86.2"}}`, want: "0.86.2"},
-		{target: TargetDroid, url: "https://registry.npmjs.org/-/package/droid/dist-tags", body: `{"latest":"0.234.0","next":"0.235.0-beta.1"}`, want: "0.234.0"},
+
 		{target: TargetOpencode, url: "https://registry.npmjs.org/-/package/opencode-ai/dist-tags", body: `{"latest":"1.19.4","latest-1":"1.1.4"}`, want: "1.19.4"},
 	} {
 		t.Run(string(tt.target), func(t *testing.T) {

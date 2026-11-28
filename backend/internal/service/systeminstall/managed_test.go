@@ -627,7 +627,7 @@ func TestNoManagedNPMCopyWhenTheDaemonNodeIsTooOld(t *testing.T) {
 	s := newTestService("darwin", "npm")
 	s.managedRoot = t.TempDir()
 	s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error { return nil })
-	plan := Plan{Target: TargetPi, Method: "npm", Package: "@earendil-works/pi-coding-agent"}
+	plan := Plan{Target: TargetGemini, Method: "npm", Package: "@google/gemini-cli"}
 	if !s.managedEligible(plan) {
 		t.Fatal("npm plan not eligible for a managed copy")
 	}

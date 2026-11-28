@@ -20,9 +20,7 @@ type derivedOwner struct {
 // npmInstallerTargets install through npm from a vendor release tarball that
 // the npm registry does not carry. Their npm layout belongs to the vendor
 // installer, which updates through the harness's own command.
-var npmInstallerTargets = map[Target]bool{
-	TargetPrimeAgent: true,
-}
+var npmInstallerTargets = map[Target]bool{}
 
 // deriveOwnerFromPath names the package manager and package whose layout holds
 // binaryPath. Shims are followed to the file they launch. The result is only a

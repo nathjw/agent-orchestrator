@@ -669,28 +669,28 @@ func TestAgentVendorScriptInstallPersistsInstallVerifySuccessLifecycle(t *testin
 		return ports.InstallScriptResult{SHA256: "abc123"}, nil
 	})
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/home/test/.local/bin/agent", Output: "cursor 1.2.3\n"}, nil
+		return VerifyResult{ResolvedPath: "/home/test/.local/bin/agent", Output: "grok 1.2.3\n"}, nil
 	})
 
-	job, err := s.StartAgent(context.Background(), TargetCursor, "official-installer")
+	job, err := s.StartAgent(context.Background(), TargetGrok, "official-installer")
 	if err != nil {
 		t.Fatalf("StartAgent: %v", err)
 	}
 	if job.Status != StatusInstalling || job.Method != "official-installer" {
 		t.Fatalf("initial job = %+v", job)
 	}
-	waitForStatus(t, s, TargetCursor, StatusSucceeded)
+	waitForStatus(t, s, TargetGrok, StatusSucceeded)
 	command := <-captured
-	if command.URL != "https://cursor.com/install" {
+	if command.URL != "https://x.ai/cli/install.sh" {
 		t.Fatalf("URL = %q", command.URL)
 	}
-	final, err := s.Status(context.Background(), TargetCursor)
+	final, err := s.Status(context.Background(), TargetGrok)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(final.Output, "source: https://cursor.com/install") ||
+	if !strings.Contains(final.Output, "source: https://x.ai/cli/install.sh") ||
 		!strings.Contains(final.Output, "sha256: abc123") ||
-		!strings.Contains(final.Output, "cursor 1.2.3") {
+		!strings.Contains(final.Output, "grok 1.2.3") {
 		t.Fatalf("output = %q", final.Output)
 	}
 	store.mu.Lock()
@@ -704,134 +704,13 @@ func TestAgentVendorScriptInstallPersistsInstallVerifySuccessLifecycle(t *testin
 	}
 }
 
-func TestAutohandStartupFailureExplainsRecoveryWithoutClaimingSuccess(t *testing.T) {
-	const startupFailure = "Error: Downloaded Autohand CLI failed to start\nThe existing installation was not changed.\n"
-	for _, tc := range []struct {
-		name     string
-		method   string
-		output   string
-		script   bool
-		wantHint bool
-	}{
-		{name: "installer", method: "official-installer", output: startupFailure, script: true, wantHint: true},
-		{name: "self update", method: "official-installer", output: startupFailure, wantHint: true},
-		{name: "other failure", method: "official-installer", output: "Checksum verification failed\n"},
-		{name: "other method", method: "homebrew", output: startupFailure},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newTestService("darwin", "sh")
-			t.Cleanup(s.stop)
-			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
-				_, _ = io.WriteString(stdout, tc.output)
-				return errors.New("exit status 1")
-			})
-			s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
-				_, _ = io.WriteString(stdout, tc.output)
-				return ports.InstallScriptResult{}, errors.New("exit status 1")
-			})
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				t.Fatal("failed installer must not verify the old binary as a successful update")
-				return VerifyResult{}, nil
-			})
-			plan := Plan{Target: TargetAutohand, Method: tc.method, Command: []string{"autohand", "update"}}
-			if tc.script {
-				plan.Script = &ports.InstallScriptCommand{URL: "https://autohand.ai/install.sh", Interpreter: []string{"sh"}}
-			}
-			job := &Job{Target: TargetAutohand, Status: StatusInstalling}
-			s.jobs[TargetAutohand] = job
-			s.runAgentOperation(t.Context(), plan, AgentOperationUpdate, job, nil)
-			if job.Status != StatusFailed || job.Output != tc.output {
-				t.Fatalf("job = %+v, want failure with original diagnostics", job)
-			}
-			if tc.wantHint {
-				for _, want := range []string{"existing installation was not changed", "startup check", "retry", "exit status 1"} {
-					if !strings.Contains(job.Error, want) {
-						t.Fatalf("error = %q, want %q", job.Error, want)
-					}
-				}
-			} else if job.Error != "exit status 1" {
-				t.Fatalf("unrelated error was rewritten: %q", job.Error)
-			}
-		})
-	}
-}
-
-func TestCursorRejectedLoginUpdateExplainsRecovery(t *testing.T) {
-	// The exact output of `cursor-agent update` when Cursor rejects the
-	// stored login (reproduced with 2026.04.16 and 2026.11.10 builds).
-	const rejected = "Checking for updates...\nError: Update failed: [unauthenticated] Error\n"
-	for _, tc := range []struct {
-		name     string
-		target   Target
-		output   string
-		wantHint bool
-	}{
-		{name: "rejected login", target: TargetCursor, output: rejected, wantHint: true},
-		{name: "other cursor failure", target: TargetCursor, output: "Checking for updates...\nError: Update failed: Download failed (curl exit 6)\n"},
-		{name: "other harness", target: TargetGrok, output: rejected},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := newTestService("darwin", "sh")
-			t.Cleanup(s.stop)
-			s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
-				_, _ = io.WriteString(stdout, tc.output)
-				return errors.New("exit status 1")
-			})
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				t.Fatal("a failed update must not be verified")
-				return VerifyResult{}, nil
-			})
-			plan := Plan{Target: tc.target, Method: "official-installer", Command: []string{"/home/test/.local/bin/cursor-agent", "update"}}
-			job := &Job{Target: tc.target, Status: StatusInstalling}
-			s.jobs[tc.target] = job
-			s.runAgentOperation(t.Context(), plan, AgentOperationUpdate, job, nil)
-			if job.Status != StatusFailed || job.Output != tc.output {
-				t.Fatalf("job = %+v, want failure with original diagnostics", job)
-			}
-			if tc.wantHint {
-				for _, want := range []string{"rejected the CLI's saved login", "Log out of Cursor, update, then log in again", "exit status 1"} {
-					if !strings.Contains(job.Error, want) {
-						t.Fatalf("error = %q, want %q", job.Error, want)
-					}
-				}
-			} else if job.Error != "exit status 1" {
-				t.Fatalf("unrelated error was rewritten: %q", job.Error)
-			}
-		})
-	}
-}
-
-func TestAgentVendorScriptInstallPreservesPlanEnvironment(t *testing.T) {
-	s := newTestService("windows", "pwsh.exe")
-	captured := make(chan ports.InstallScriptCommand, 1)
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, command ports.InstallScriptCommand, _, _ io.Writer) (ports.InstallScriptResult, error) {
-		captured <- command
-		return ports.InstallScriptResult{}, nil
-	})
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: `C:\Users\test\.local\bin\goose.exe`}, nil
-	})
-
-	if _, err := s.StartAgent(context.Background(), TargetGoose, "official-installer"); err != nil {
-		t.Fatalf("StartAgent: %v", err)
-	}
-	waitForStatus(t, s, TargetGoose, StatusSucceeded)
-	command := <-captured
-	if !slices.Contains(command.Env, "CONFIGURE=false") {
-		t.Fatalf("installer env = %v, want CONFIGURE=false", command.Env)
-	}
-	if !slices.Contains(command.Env, "NONINTERACTIVE=1") {
-		t.Fatalf("installer env = %v, want AO noninteractive environment", command.Env)
-	}
-}
-
 func TestAgentVendorScriptInstallFailsWithoutRunner(t *testing.T) {
 	s := newTestService("linux", "bash")
-	if _, err := s.StartAgent(context.Background(), TargetCursor, "official-installer"); err != nil {
+	if _, err := s.StartAgent(context.Background(), TargetGrok, "official-installer"); err != nil {
 		t.Fatal(err)
 	}
-	waitForStatus(t, s, TargetCursor, StatusFailed)
-	job, _ := s.Status(context.Background(), TargetCursor)
+	waitForStatus(t, s, TargetGrok, StatusFailed)
+	job, _ := s.Status(context.Background(), TargetGrok)
 	if !strings.Contains(job.Error, "runner is not configured") {
 		t.Fatalf("error = %q", job.Error)
 	}
@@ -842,98 +721,13 @@ func TestAgentVendorScriptInstallPreservesDigestOnRunnerFailure(t *testing.T) {
 	s.installScripts = installScriptRunnerFunc(func(context.Context, ports.InstallScriptCommand, io.Writer, io.Writer) (ports.InstallScriptResult, error) {
 		return ports.InstallScriptResult{SHA256: "deadbeef"}, errors.New("installer exited 7")
 	})
-	if _, err := s.StartAgent(context.Background(), TargetCursor, "official-installer"); err != nil {
+	if _, err := s.StartAgent(context.Background(), TargetGrok, "official-installer"); err != nil {
 		t.Fatal(err)
 	}
-	waitForStatus(t, s, TargetCursor, StatusFailed)
-	job, _ := s.Status(context.Background(), TargetCursor)
+	waitForStatus(t, s, TargetGrok, StatusFailed)
+	job, _ := s.Status(context.Background(), TargetGrok)
 	if job.Error != "installer exited 7" || !strings.Contains(job.Output, "sha256: deadbeef") {
 		t.Fatalf("job = %+v", job)
-	}
-}
-
-func TestDevinInstallerFailureAfterInstallConfirmationVerifiesBinary(t *testing.T) {
-	s := newTestService("darwin", "bash")
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
-		_, _ = io.WriteString(stdout, "\x1b[0;32m✓\x1b[0m Installed devin v3000.")
-		_, _ = io.WriteString(stdout, "11.3 to ~/.local/bin/devin.\n")
-		_, _ = io.WriteString(stdout, strings.Repeat("setup output\n", maxOutputBytes))
-		_, _ = io.WriteString(stdout, "Error: setup failed\n")
-		return ports.InstallScriptResult{SHA256: "abc123"}, errors.New("exit status 1")
-	})
-	verified := make(chan Target, 1)
-	s.verifier = harnessVerifierFunc(func(_ context.Context, target Target) (VerifyResult, error) {
-		verified <- target
-		return VerifyResult{ResolvedPath: "/home/test/.local/bin/devin", Output: "devin 3000.11.3\n"}, nil
-	})
-
-	if _, err := s.StartAgent(context.Background(), TargetDevin, "official-installer"); err != nil {
-		t.Fatal(err)
-	}
-	waitForStatus(t, s, TargetDevin, StatusSucceeded)
-	job, err := s.Status(context.Background(), TargetDevin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if target := <-verified; target != TargetDevin {
-		t.Fatalf("verified target = %q, want devin", target)
-	}
-	if job.Error != "" || job.ExpectedDestination != "/home/test/.local/bin/devin" || !strings.Contains(job.Output, "sha256: abc123") {
-		t.Fatalf("job = %+v, want verified install", job)
-	}
-	if strings.Contains(job.Output, "Installed devin") {
-		t.Fatalf("output = %q, want confirmation evicted from bounded diagnostics", job.Output)
-	}
-}
-
-func TestDevinInstallerDoesNotIgnoreOtherFailures(t *testing.T) {
-	for _, test := range []struct {
-		name   string
-		target Target
-		output string
-	}{
-		{name: "no install confirmation", target: TargetDevin, output: "Error: Login canceled\n"},
-		{name: "different target", target: TargetCursor, output: "Installed devin v3000.11.3 to ~/.local/bin/devin.\nError: Login canceled\n"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			s := newTestService("darwin", "bash")
-			s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
-				_, _ = io.WriteString(stdout, test.output)
-				return ports.InstallScriptResult{}, errors.New("exit status 1")
-			})
-			verified := false
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				verified = true
-				return VerifyResult{ResolvedPath: "/home/test/.local/bin/devin"}, nil
-			})
-			if _, err := s.StartAgent(context.Background(), test.target, "official-installer"); err != nil {
-				t.Fatal(err)
-			}
-			waitForStatus(t, s, test.target, StatusFailed)
-			job, _ := s.Status(context.Background(), test.target)
-			if job.Error != "exit status 1" || verified {
-				t.Fatalf("job = %+v, verified = %t; want original failure without verification", job, verified)
-			}
-		})
-	}
-}
-
-func TestDevinInstallerFailureAfterInstallConfirmationFailsWhenBinaryVerificationFails(t *testing.T) {
-	s := newTestService("darwin", "bash")
-	s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
-		_, _ = io.WriteString(stdout, "Installed devin v3000.11.3 to ~/.local/bin/devin.\nError: setup failed\n")
-		return ports.InstallScriptResult{}, errors.New("exit status 1")
-	})
-	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{}, errors.New("version probe failed")
-	})
-	if _, err := s.StartAgent(context.Background(), TargetDevin, "official-installer"); err != nil {
-		t.Fatal(err)
-	}
-	waitForStatus(t, s, TargetDevin, StatusFailed)
-	job, _ := s.Status(context.Background(), TargetDevin)
-	if !strings.Contains(job.Error, "version probe failed") {
-		t.Fatalf("job = %+v, want failed verification", job)
 	}
 }
 
@@ -956,7 +750,7 @@ func TestAgentVendorScriptInstallTimeoutAndShutdown(t *testing.T) {
 				<-ctx.Done()
 				return ports.InstallScriptResult{}, ctx.Err()
 			})
-			if _, err := s.StartAgent(context.Background(), TargetCursor, "official-installer"); err != nil {
+			if _, err := s.StartAgent(context.Background(), TargetGrok, "official-installer"); err != nil {
 				t.Fatal(err)
 			}
 			<-started
@@ -965,8 +759,8 @@ func TestAgentVendorScriptInstallTimeoutAndShutdown(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			waitForStatus(t, s, TargetCursor, test.wantStatus)
-			job, _ := s.Status(context.Background(), TargetCursor)
+			waitForStatus(t, s, TargetGrok, test.wantStatus)
+			job, _ := s.Status(context.Background(), TargetGrok)
 			if !strings.Contains(job.Error, test.wantError) {
 				t.Fatalf("error = %q", job.Error)
 			}
@@ -1238,49 +1032,6 @@ func TestTerminalPersistenceFailureOverridesStaleActiveDurableJob(t *testing.T) 
 	}
 }
 
-func TestDroidInstallIsBlockedWhileDroidSessionIsActive(t *testing.T) {
-	s := newTestService("darwin", "brew")
-	s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{Harness: domain.HarnessDroid, IsTerminated: false}}}
-	_, err := s.StartAgent(context.Background(), TargetDroid, "homebrew")
-	if !errors.Is(err, ErrHarnessActive) {
-		t.Fatalf("StartAgent error = %v, want ErrHarnessActive", err)
-	}
-}
-
-func TestDroidInstallIsBlockedWhileDroidSessionIsStarting(t *testing.T) {
-	s := newTestService("darwin", "brew")
-	release, ok := s.TryBeginHarnessUse(domain.HarnessDroid)
-	if !ok {
-		t.Fatal("TryBeginHarnessUse unexpectedly rejected without an install")
-	}
-	defer release()
-
-	if _, err := s.StartAgent(context.Background(), TargetDroid, "homebrew"); !errors.Is(err, ErrHarnessActive) {
-		t.Fatalf("StartAgent error = %v, want ErrHarnessActive", err)
-	}
-}
-
-func TestDroidInstallAllowsTerminatedSessionAndOtherHarnesses(t *testing.T) {
-	for _, tt := range []struct {
-		name     string
-		target   Target
-		sessions []domain.SessionRecord
-	}{
-		{name: "terminated droid", target: TargetDroid, sessions: []domain.SessionRecord{{Harness: domain.HarnessDroid, IsTerminated: true}}},
-		{name: "active codex does not block droid", target: TargetDroid, sessions: []domain.SessionRecord{{Harness: domain.HarnessCodex, IsTerminated: false}}},
-		{name: "active droid does not block codex", target: TargetCodex, sessions: []domain.SessionRecord{{Harness: domain.HarnessDroid, IsTerminated: false}}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			s := newTestService("darwin", "brew")
-			s.sessions = sessionListerStub{sessions: tt.sessions}
-			s.commands = commandRunnerFunc(func(context.Context, []string, io.Writer, io.Writer) error { return errors.New("stop after guard") })
-			if _, err := s.StartAgent(context.Background(), tt.target, "homebrew"); err != nil {
-				t.Fatalf("StartAgent: %v", err)
-			}
-		})
-	}
-}
-
 func TestHarnessLaunchGateBlocksCodexMaintenanceBeforeSessionEnumeration(t *testing.T) {
 	s := newTestService("darwin", "npm")
 	sessionCalls := 0
@@ -1437,19 +1188,6 @@ func TestHarnessGatesAllowDifferentHarnessesConcurrently(t *testing.T) {
 	releaseClaude()
 }
 
-func TestHarnessDroidGateBehaviorRemainsProtected(t *testing.T) {
-	s := newTestService("darwin", "brew")
-	release, ok := s.TryBeginHarnessUse(domain.HarnessDroid)
-	if !ok {
-		t.Fatal("Droid launch lease was unexpectedly rejected")
-	}
-	defer release()
-
-	if _, err := s.StartAgent(context.Background(), TargetDroid, "homebrew"); !errors.Is(err, ErrHarnessActive) {
-		t.Fatalf("Droid install error = %v, want ErrHarnessActive", err)
-	}
-}
-
 func waitForStatus(t *testing.T, s *Service, target Target, want Status) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -1527,7 +1265,7 @@ func TestStartRefusesLinuxRootInstall(t *testing.T) {
 func TestResolveMatchesServicePlan(t *testing.T) {
 	lookPath := lookPathFound("brew", "curl", "bash")
 	service := &Service{goos: "darwin", executables: executableFinderFunc(lookPath)}
-	for _, target := range []Target{TargetTmux, TargetCursor} {
+	for _, target := range []Target{TargetTmux} {
 		got := Resolve("darwin", lookPath, target)
 		want := service.resolvePlan(target)
 		if strings.Join(got.Command, " ") != strings.Join(want.Command, " ") {
@@ -1555,16 +1293,10 @@ func TestVendorInstallerUpdateUsesHarnessSelfUpdateCommand(t *testing.T) {
 		TargetClaudeCode: {"claude", "update"},
 		TargetCodex:      {"codex", "update"},
 		TargetOpencode:   {"opencode", "upgrade", "--method", "curl"},
-		TargetGoose:      {"goose", "update"},
-		TargetKimchi:     {"kimchi", "update", "self", "--force"},
-		TargetOMP:        {"omp", "update"},
-		TargetAutohand:   {"autohand", "update"},
-		TargetCursor:     {"cursor-agent", "update"},
-		TargetAmp:        {"amp", "update", "--porcelain"},
-		TargetGrok:       {"grok", "update"},
-		TargetDroid:      {"droid", "update"},
-		TargetQwen:       {"qwen", "update"},
-		TargetFX:         {"fx", "upgrade"},
+
+		TargetGrok: {"grok", "update"},
+
+		TargetQwen: {"qwen", "update"},
 	} {
 		plan, err := planner.resolveAgentMethod(target, "official-installer", AgentOperationUpdate)
 		if err != nil {
@@ -1574,7 +1306,7 @@ func TestVendorInstallerUpdateUsesHarnessSelfUpdateCommand(t *testing.T) {
 			t.Fatalf("%s update = %v script=%v, want %v", target, plan.Command, plan.Script, want)
 		}
 	}
-	if _, err := planner.resolveAgentMethod(TargetMuse, "official-installer", AgentOperationUpdate); !errors.Is(err, ErrInstallMethod) {
+	if _, err := planner.resolveAgentMethod(TargetDockerAgent, "official-installer", AgentOperationUpdate); !errors.Is(err, ErrInstallMethod) {
 		t.Fatalf("Muse update error = %v, want ErrInstallMethod for a vendor without a self-update command", err)
 	}
 	kimi, err := planner.resolveAgentMethod(TargetKimi, "official-installer", AgentOperationUpdate)
@@ -1595,8 +1327,8 @@ func TestWindowsVendorUpdatesUsePowerShellInstallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for target, url := range map[Target]string{
-		TargetAutohand: "https://autohand.ai/install.ps1",
-		TargetGrok:     "https://x.ai/cli/install.ps1",
+
+		TargetGrok: "https://x.ai/cli/install.ps1",
 	} {
 		t.Run(string(target), func(t *testing.T) {
 			plan, err := planner.resolveAgentMethod(target, "official-installer", AgentOperationUpdate)
@@ -1665,40 +1397,6 @@ func TestWindowsGrokUpdateTargetsConfirmedDirectory(t *testing.T) {
 			want := "GROK_BIN_DIR=" + binary[:strings.LastIndex(binary, `\`)]
 			if !slices.Contains(command.Env, want) {
 				t.Fatalf("installer environment = %v, want %q", command.Env, want)
-			}
-		})
-	}
-}
-
-func TestAutohandWindowsInstallerVerifiesCLIAfterComputerControlFailure(t *testing.T) {
-	for _, test := range []struct {
-		name       string
-		version    string
-		output     string
-		wantStatus Status
-	}{
-		{name: "CLI updated", version: "0.9.8", output: "OK Installed to C:\\autohand\\autohand.exe\nInstallation is incomplete: Computer control could not be installed.\n", wantStatus: StatusSucceeded},
-		{name: "CLI unchanged", version: "0.9.7", output: "OK Installed to C:\\autohand\\autohand.exe\nInstallation is incomplete: Computer control could not be installed.\n", wantStatus: StatusFailed},
-		{name: "other failure", version: "0.9.8", output: "OK Installed to C:\\autohand\\autohand.exe\nChecksum verification failed\n", wantStatus: StatusFailed},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			s := newTestService("windows", "powershell.exe")
-			s.installScripts = installScriptRunnerFunc(func(_ context.Context, _ ports.InstallScriptCommand, stdout, _ io.Writer) (ports.InstallScriptResult, error) {
-				_, _ = io.WriteString(stdout, test.output)
-				return ports.InstallScriptResult{}, errors.New("exit status 1")
-			})
-			s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-				return VerifyResult{ResolvedPath: `C:\autohand\autohand.exe`, Output: test.version}, nil
-			})
-			job := &Job{Target: TargetAutohand, Method: "official-installer", Status: StatusInstalling}
-			plan := Plan{Target: TargetAutohand, Method: "official-installer", Script: &ports.InstallScriptCommand{URL: "https://autohand.ai/install.ps1"}}
-			baseline := &installedBaseline{version: "0.9.7", latest: "0.9.8", scheme: versionSchemeFor(TargetAutohand)}
-			s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
-			if job.Status != test.wantStatus {
-				t.Fatalf("status = %s, error = %q, output = %q; want %s", job.Status, job.Error, job.Output, test.wantStatus)
-			}
-			if test.wantStatus == StatusSucceeded && !strings.Contains(job.Output, "Computer control needs a separate repair") {
-				t.Fatalf("missing Computer control warning: %q", job.Output)
 			}
 		})
 	}
@@ -1830,12 +1528,12 @@ func TestLastOutputLineShowsWhatTheTerminalWouldShow(t *testing.T) {
 	for output, want := range map[string]string{
 		"":            "",
 		" \n\r\n\t\n": "",
-		"Checking...\nDroid is already up to date.\n\n": "Droid is already up to date.",
-		"\x1b[32m✓\x1b[0m Already up to date!\r\n":      "✓ Already up to date!",
-		"Downloading 10%\rDownloading 100%\rDone\n":     "Done",
-		"Checking...\nDownloading 50%\rDone\r":          "Done",
-		"\x1b]0;title\x07Updated to 2.2.0\n":            "Updated to 2.2.0",
-		long:                                            strings.Repeat("é", maxUpdaterReportRunes) + "…",
+		"Checking...\nGrok is already up to date.\n\n": "Grok is already up to date.",
+		"\x1b[32m✓\x1b[0m Already up to date!\r\n":     "✓ Already up to date!",
+		"Downloading 10%\rDownloading 100%\rDone\n":    "Done",
+		"Checking...\nDownloading 50%\rDone\r":         "Done",
+		"\x1b]0;title\x07Updated to 2.2.0\n":           "Updated to 2.2.0",
+		long:                                           strings.Repeat("é", maxUpdaterReportRunes) + "…",
 	} {
 		if got := lastOutputLine(output); got != want {
 			t.Errorf("lastOutputLine(%q) = %q, want %q", output, got, want)
@@ -1846,17 +1544,17 @@ func TestLastOutputLineShowsWhatTheTerminalWouldShow(t *testing.T) {
 func TestFailedUpdateQuotesWhatTheUpdaterReported(t *testing.T) {
 	s := newTestService("darwin", "sh")
 	s.commands = commandRunnerFunc(func(_ context.Context, _ []string, stdout, _ io.Writer) error {
-		_, _ = io.WriteString(stdout, "Checking for updates...\nDroid is already up to date.\n\n")
+		_, _ = io.WriteString(stdout, "Checking for updates...\nGrok is already up to date.\n\n")
 		return nil
 	})
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
-		return VerifyResult{ResolvedPath: "/Users/test/.local/bin/droid", Output: "0.159.1"}, nil
+		return VerifyResult{ResolvedPath: "/Users/test/.local/bin/grok", Output: "0.159.1"}, nil
 	})
-	job := &Job{Target: TargetDroid, Method: "official-installer", Status: StatusInstalling}
-	plan := Plan{Target: TargetDroid, Method: "official-installer", Command: []string{"/Users/test/.local/bin/droid", "update"}}
-	baseline := &installedBaseline{path: "/Users/test/.local/bin/droid", version: "0.159.1", expected: "0.242.0", scheme: versionSchemeFor(TargetDroid)}
+	job := &Job{Target: TargetGrok, Method: "official-installer", Status: StatusInstalling}
+	plan := Plan{Target: TargetGrok, Method: "official-installer", Command: []string{"/Users/test/.local/bin/grok", "update"}}
+	baseline := &installedBaseline{path: "/Users/test/.local/bin/grok", version: "0.159.1", expected: "0.242.0", scheme: versionSchemeFor(TargetGrok)}
 	s.runAgentOperation(context.Background(), plan, AgentOperationUpdate, job, baseline)
-	want := `The update finished, but it reports 0.159.1, not the requested version 0.242.0. The updater said: "Droid is already up to date."`
+	want := `The update finished, but it reports 0.159.1, not the requested version 0.242.0. The updater said: "Grok is already up to date."`
 	if job.Status != StatusFailed || job.Error != want {
 		t.Fatalf("status = %s, error = %q; want failed with %q", job.Status, job.Error, want)
 	}
@@ -1882,26 +1580,6 @@ func TestOpenCodeVendorUpdatePinsAdvisoryRelease(t *testing.T) {
 	waitForStatus(t, s, TargetOpencode, StatusSucceeded)
 	if want := []string{"/Users/test/.opencode/bin/opencode", "upgrade", "1.18.35", "--method", "curl"}; !slices.Equal(ran, want) {
 		t.Fatalf("ran %v, want %v", ran, want)
-	}
-}
-
-func TestAiderUpdatesThroughUVThatItsInstallerUses(t *testing.T) {
-	s := newTestService("darwin", "sh", "uv")
-	planner, err := s.newRequestPlanner(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := planner.resolveAgentMethod(TargetAider, "uv", AgentOperationUpdate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"uv", "tool", "upgrade", "aider-chat"}; !slices.Equal(plan.Command, want) {
-		t.Fatalf("Aider update = %v, want %v", plan.Command, want)
-	}
-	// The installer's binary lives in uv's tool layout, which the official
-	// method can never own; uv is the method that can update it.
-	if s.methodOwnsBinary(context.Background(), Plan{Method: "official-installer"}, "/Users/test/.local/share/uv/tools/aider-chat/bin/aider") {
-		t.Fatal("official installer claimed Aider's uv-managed binary")
 	}
 }
 

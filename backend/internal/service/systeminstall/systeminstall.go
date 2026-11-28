@@ -52,45 +52,15 @@ const (
 	TargetClaude      Target = "claude"
 	TargetClaudeCode  Target = "claude-code"
 	TargetCodex       Target = "codex"
-	TargetCursor      Target = "cursor"
 	TargetOpencode    Target = "opencode"
 	TargetOpencodeV2  Target = "opencode-v2"
-	TargetAider       Target = "aider"
 	TargetCopilot     Target = "copilot"
 	TargetGrok        Target = "grok"
 	TargetKimi        Target = "kimi"
-	TargetPi          Target = "pi"
-	TargetAmp         Target = "amp"
-	TargetAuggie      Target = "auggie"
-	TargetDroid       Target = "droid"
-	TargetCrush       Target = "crush"
-	TargetCline       Target = "cline"
-	TargetGoose       Target = "goose"
 	TargetQwen        Target = "qwen"
 	TargetGemini      Target = "gemini"
-	TargetContinue    Target = "continue"
-	TargetDevin       Target = "devin"
-	TargetKiro        Target = "kiro"
-	TargetKilocode    Target = "kilocode"
-	TargetVibe        Target = "vibe"
-	TargetMuse        Target = "muse"
-	TargetAgy         Target = "agy"
-	TargetAutohand    Target = "autohand"
-	TargetKimchi      Target = "kimchi"
-	TargetPrimeAgent  Target = "prime-agent"
-	TargetOMP         Target = "omp"
-	TargetFX          Target = "fx"
-	TargetUnreal      Target = "unreal-agent"
-	TargetCodewhale   Target = "codewhale"
-	TargetMiMoCode    Target = "mimo-code"
-	TargetMiniMaxCode Target = "minimax-code"
 	TargetDeepSeek    Target = "deepseek-harness"
-	TargetOpenHands   Target = "openhands"
-	TargetCommandCode Target = "command-code"
 	TargetDockerAgent Target = "docker-agent"
-	TargetMemcode     Target = "memcode"
-	TargetHermes      Target = "hermes"
-	TargetStakpak     Target = "stakpak"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -101,13 +71,12 @@ const (
 
 // agentTargets is the stable settings-page order.
 var agentTargets = []Target{
-	TargetClaudeCode, TargetCodex, TargetCursor, TargetOpencode, TargetOpencodeV2, TargetAider,
-	TargetCopilot, TargetGrok, TargetKimi, TargetPi, TargetAmp, TargetAuggie,
-	TargetDroid, TargetCrush, TargetCline, TargetGoose, TargetQwen, TargetGemini,
-	TargetContinue, TargetDevin, TargetKiro, TargetKilocode, TargetVibe,
-	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
-	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
-	TargetCommandCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak,
+	TargetClaudeCode, TargetCodex, TargetOpencode, TargetOpencodeV2,
+	TargetCopilot, TargetGrok, TargetKimi,
+	TargetQwen, TargetGemini,
+
+	TargetDeepSeek,
+	TargetDockerAgent,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -341,8 +310,6 @@ const otherHarnessHoldWait = 10 * time.Second
 // defaultPersistenceTimeout keeps best-effort worker state writes from
 // consuming the daemon's entire shutdown drain budget behind a blocked DB.
 const defaultPersistenceTimeout = 2 * time.Second
-
-var devinInstalledLine = regexp.MustCompile(`Installed devin v\S+ to [^\r\n]+/devin\.`)
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
@@ -655,7 +622,7 @@ func operationPlanFor(plans map[string]Plan, method string) Plan {
 // lastResortInstallers are official installers that clone a source repository
 // rather than fetch a release artifact, so an available package manager is
 // recommended ahead of them.
-var lastResortInstallers = map[Target]bool{TargetHermes: true}
+var lastResortInstallers = map[Target]bool{}
 
 func recommendedPlanIndex(plans []Plan) int {
 	for index, plan := range plans {
@@ -782,9 +749,6 @@ func (s *Service) StartAgent(ctx context.Context, target Target, method string) 
 // An update runs alongside live sessions, which restart on the new release
 // once idle; see gateRunningSessions.
 func (s *Service) StartAgentOperation(ctx context.Context, target Target, method string, operation AgentOperation, expected string) (Job, error) {
-	if localprofile.Enabled && target == Target("unreal-agent") {
-		return Job{}, fmt.Errorf("%w: Unreal Agent is excluded from the local daemon", ErrInstallMethod)
-	}
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}
@@ -800,7 +764,7 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
 	}
 	var releaseHarness func()
-	requiresHarnessGate := target == TargetDroid || target == TargetFX || operation == AgentOperationReinstall || operation == AgentOperationUpdate
+	requiresHarnessGate := operation == AgentOperationReinstall || operation == AgentOperationUpdate
 	if requiresHarnessGate {
 		s.mu.Lock()
 		if current, ok := s.jobs[target]; ok && activeStatus(current.Status) {
@@ -1407,12 +1371,6 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 	ctx, cancel := context.WithTimeout(parent, s.installTimeout)
 	defer cancel()
 	out := &capturedOutput{max: maxOutputBytes}
-	outputWriter := io.Writer(out)
-	var devinOutput *devinInstallOutput
-	if plan.Target == TargetDevin && plan.Method == "official-installer" && plan.Script != nil {
-		devinOutput = &devinInstallOutput{dst: out, maxPending: maxOutputBytes}
-		outputWriter = devinOutput
-	}
 	env := []string{
 		"CI=1", "NONINTERACTIVE=1", "HOMEBREW_NO_AUTO_UPDATE=1",
 		"NPM_CONFIG_AUDIT=false", "NPM_CONFIG_FUND=false",
@@ -1422,7 +1380,7 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		env = append(env, "HOMEBREW_NO_INSTALL_CLEANUP=1")
 		s.deferHomebrewCleanup(plan.Target, packageWithoutLatest(plan.Package))
 	}
-	progress := newProgressTracker(outputWriter)
+	progress := newProgressTracker(out)
 	stopProgress := s.publishAgentProgress(job, out, progress)
 	var runErr error
 	if plan.managed {
@@ -1440,9 +1398,6 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 			}
 		}
 	} else {
-		if plan.Method == "official-installer" {
-			env = append(env, vendorUpdateEnv[plan.Target]...)
-		}
 		runCommand := func(ctx context.Context, argv []string) error {
 			if s.installCommands != nil {
 				return s.installCommands.RunInstall(ctx, ports.InstallCommand{Argv: argv, Env: env}, progress, progress)
@@ -1481,30 +1436,8 @@ func (s *Service) runAgentOperation(parent context.Context, plan Plan, operation
 		s.finishAgentJob(job, StatusInterrupted, out.String(), fmt.Sprintf("daemon shutdown interrupted %s", operation), "")
 		return
 	}
-	installConfirmed := runErr != nil && devinOutput != nil && devinOutput.Confirmed()
-	// Autohand's Windows installer can finish replacing the CLI, then fail
-	// while installing its separate Computer control component. Verify the
-	// actual CLI version before deciding whether the requested update worked.
-	autohandCLIInstalled := runErr != nil && s.goos == "windows" && plan.Target == TargetAutohand &&
-		plan.Method == "official-installer" && plan.Script != nil &&
-		strings.Contains(out.String(), "Installed to ") &&
-		strings.Contains(out.String(), "Computer control could not be installed.")
-	if autohandCLIInstalled {
-		_, _ = io.WriteString(out, "\nAutohand CLI install will be verified. Computer control needs a separate repair: autohand computer install\n")
-	}
-	if runErr != nil && !installConfirmed && !autohandCLIInstalled {
+	if runErr != nil {
 		message := failureSummary(runErr, out)
-		if plan.Target == TargetAutohand && plan.Method == "official-installer" &&
-			strings.Contains(out.String(), "Downloaded Autohand CLI failed to start") &&
-			strings.Contains(out.String(), "The existing installation was not changed.") {
-			message = fmt.Sprintf("Autohand could not start the downloaded CLI; the existing installation was not changed. Its startup check can time out on a busy machine. Let other updates finish, then retry. (%v)", runErr)
-		}
-		// Cursor's update service accepts anonymous requests but rejects a
-		// stale or revoked saved login, which `cursor-agent status` still
-		// reports as logged in. Without a stored login the update succeeds.
-		if plan.Target == TargetCursor && strings.Contains(out.String(), "[unauthenticated]") {
-			message = fmt.Sprintf("Cursor's update service rejected the CLI's saved login. Log out of Cursor, update, then log in again. (%v)", runErr)
-		}
 		s.finishAgentJob(job, StatusFailed, out.String(), message, "")
 		return
 	}
@@ -1793,45 +1726,6 @@ func (c *capturedOutput) String() string {
 	return c.buf.String()
 }
 
-// devinInstallOutput remembers whether Devin reported a completed binary
-// install, even after the bounded destination evicts that line from diagnostics.
-type devinInstallOutput struct {
-	mu         sync.Mutex
-	dst        io.Writer
-	pending    []byte
-	maxPending int
-	confirmed  bool
-}
-
-func (w *devinInstallOutput) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	n, err := w.dst.Write(p)
-	if w.confirmed {
-		return n, err
-	}
-	w.pending = append(w.pending, p...)
-	if devinInstalledLine.Match(w.pending) {
-		w.confirmed = true
-		w.pending = nil
-		return n, err
-	}
-	if delimiter := bytes.LastIndexAny(w.pending, "\r\n"); delimiter >= 0 {
-		w.pending = append(w.pending[:0], w.pending[delimiter+1:]...)
-	}
-	if len(w.pending) > w.maxPending {
-		w.pending = append(w.pending[:0], w.pending[len(w.pending)-w.maxPending:]...)
-	}
-	return n, err
-}
-
-func (w *devinInstallOutput) Confirmed() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.confirmed
-}
-
 // planFor resolves the install Plan for target on the current platform,
 // probing PATH via s.executables so tests can inject deterministic results.
 func (s *Service) planFor(target Target) Plan {
@@ -2060,12 +1954,11 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 
 func minimumNodeVersionForTarget(target Target) [3]int {
 	switch target {
-	case TargetAuggie, TargetDroid, TargetGemini:
+	case TargetGemini:
 		return [3]int{20, 0, 0}
-	case TargetClaudeCode, TargetQwen, TargetAutohand:
+	case TargetClaudeCode, TargetQwen:
 		return [3]int{22, 0, 0}
-	case TargetPi, TargetMiniMaxCode:
-		return [3]int{22, 19, 0}
+
 	default:
 		return [3]int{16, 0, 0}
 	}

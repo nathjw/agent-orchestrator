@@ -25,21 +25,9 @@ type versionScheme int
 const (
 	// versionSemver reads a hyphen suffix as a semver prerelease.
 	versionSemver versionScheme = iota
-	// versionBuildSuffix reads a hyphen suffix as a build identifier, such as
-	// Cursor's 2026.10.01-e373342, Amp's 0.0.1791388870-g4d32fb, or Muse's
-	// 1.4.3-R5018.1. These vendors publish no prereleases on the channel AO
-	// checks and order releases by the numeric core alone.
-	versionBuildSuffix
 )
 
-func versionSchemeFor(target Target) versionScheme {
-	switch target {
-	case TargetAmp, TargetCursor, TargetMuse:
-		return versionBuildSuffix
-	default:
-		return versionSemver
-	}
-}
+func versionSchemeFor(target Target) versionScheme { return versionSemver }
 
 func (scheme versionScheme) find(text string) (updateVersion, bool) {
 	var version updateVersion
@@ -61,8 +49,7 @@ func (scheme versionScheme) find(text string) (updateVersion, bool) {
 		if found && candidate.display != version.display {
 			// Runtime warnings may precede the CLI version on either stream.
 			// Without an unambiguous version, the advisory must remain unknown.
-			// One release printed with and without its build, as in Muse's
-			// "1.4.3 (1.4.3-R5018.1)", keeps the form that names the build.
+			// A release printed with and without build metadata keeps that metadata.
 			if !sameRelease(version, candidate) || version.build != "" && candidate.build != "" {
 				return updateVersion{}, false
 			}
@@ -75,28 +62,10 @@ func (scheme versionScheme) find(text string) (updateVersion, bool) {
 	return version, found
 }
 
-func (scheme versionScheme) parse(text string) (updateVersion, bool) {
-	version, ok := parseUpdateVersion(text)
-	if !ok || scheme != versionBuildSuffix || len(version.prerelease) == 0 {
-		return version, ok
-	}
-	build := strings.Join(version.prerelease, ".")
-	if version.build != "" {
-		build += "." + version.build
-	}
-	version.build, version.prerelease = build, nil
-	return version, true
-}
+func (scheme versionScheme) parse(text string) (updateVersion, bool) { return parseUpdateVersion(text) }
 
-// compare orders two releases. Under versionBuildSuffix, equal cores with
-// different builds have no order: a same-day Cursor rebuild or a new Muse
-// build number is neither provably newer nor provably current.
 func (scheme versionScheme) compare(installed, latest updateVersion) (int, bool) {
-	comparison, canCompare := compareUpdateVersions(installed, latest)
-	if canCompare && comparison == 0 && scheme == versionBuildSuffix && unorderedBuilds(installed, latest) {
-		return 0, false
-	}
-	return comparison, canCompare
+	return compareUpdateVersions(installed, latest)
 }
 
 // versionAtMost reports whether left is provably no newer than right.

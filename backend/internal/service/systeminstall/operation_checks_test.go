@@ -44,10 +44,7 @@ func TestOfficialChannelFitsOnlyMatchingLayouts(t *testing.T) {
 	}{
 		{officialText, "", true},
 		{officialText, layoutNPM, false},
-		{officialGitHub, layoutHomebrew, false},
 		{officialNPM, layoutNPM, true},
-		{officialPyPI, layoutUV, true},
-		{officialPyPI, layoutPipx, true},
 		{officialJSON, layoutVersionManager, false},
 	} {
 		if got := officialChannelFits(tt.kind, tt.layout); got != tt.want {
@@ -176,7 +173,7 @@ func TestUpdateOutcomeRejectsUnverifiedOrPartialUpdates(t *testing.T) {
 }
 
 func TestUpdateOutcomeReadsBuildSuffixedVersions(t *testing.T) {
-	baseline := &installedBaseline{path: "/Users/test/.amp/bin/amp", version: "0.0.1791033893-g28ae98", latest: "0.0.1791388870-g4d32fb", scheme: versionSchemeFor(TargetAmp)}
+	baseline := &installedBaseline{path: "/Users/test/.amp/bin/amp", version: "0.0.1791033893-g28ae98", latest: "0.0.1791388870-g4d32fb", scheme: versionSchemeFor(TargetGrok)}
 	failure, note := updateOutcome(baseline, VerifyResult{ResolvedPath: baseline.path, Output: "0.0.1791388870-g4d32fb (released 2026-10-07T10:00:00.000Z, 0d ago)"})
 	if failure != "" || !strings.Contains(note, "Updated 0.0.1791033893-g28ae98 to 0.0.1791388870-g4d32fb") {
 		t.Fatalf("failure=%q note=%q", failure, note)
@@ -274,20 +271,20 @@ func TestRefusedReinstallKeepsTheLastJobRecord(t *testing.T) {
 	s := newTestService("darwin", "bash")
 	s.jobStore = store
 	finished := time.Now().UTC()
-	last := Job{Target: TargetCursor, Status: StatusSucceeded, Method: "official-installer", StartedAt: &finished, FinishedAt: &finished, UpdatedAt: &finished}
-	s.jobs[TargetCursor] = &last
-	job, err := s.StartAgentOperation(context.Background(), TargetCursor, "", AgentOperationReinstall, "")
+	last := Job{Target: TargetGrok, Status: StatusSucceeded, Method: "official-installer", StartedAt: &finished, FinishedAt: &finished, UpdatedAt: &finished}
+	s.jobs[TargetGrok] = &last
+	job, err := s.StartAgentOperation(context.Background(), TargetGrok, "", AgentOperationReinstall, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if job.Status != StatusUnsupported || job.Error == "" {
 		t.Fatalf("job = %+v, want an unsupported refusal", job)
 	}
-	current, err := s.Status(context.Background(), TargetCursor)
+	current, err := s.Status(context.Background(), TargetGrok)
 	if err != nil || current.Status != StatusSucceeded {
 		t.Fatalf("status after refusal = %+v err=%v, want the last succeeded job", current, err)
 	}
-	if _, ok, _ := store.GetAgentInstallJob(context.Background(), string(TargetCursor)); ok {
+	if _, ok, _ := store.GetAgentInstallJob(context.Background(), string(TargetGrok)); ok {
 		t.Fatal("the refusal was persisted")
 	}
 }
@@ -296,14 +293,14 @@ func TestConfirmInstalledOwnerRefusesABrokenCopyAnotherMethodInstalled(t *testin
 	s := newTestService("darwin", "uv", "pipx")
 	// AO last updated Vibe through uv; the copy sessions now resolve is a
 	// broken pipx install the user added since.
-	s.jobs[TargetVibe] = &Job{Target: TargetVibe, Status: StatusSucceeded, Method: "uv"}
+	s.jobs[TargetKimi] = &Job{Target: TargetKimi, Status: StatusSucceeded, Method: "uv"}
 	s.verifier = harnessVerifierFunc(func(context.Context, Target) (VerifyResult, error) {
 		return VerifyResult{ResolvedPath: "/Users/test/.local/pipx/venvs/mistral-vibe/bin/vibe"}, errors.New("exec format error")
 	})
 	s.ownsInstallation = func(_ context.Context, _ string, method, _ string, _ bool) (bool, error) {
 		return method == "pipx", nil
 	}
-	if _, err := s.confirmInstalledOwner(context.Background(), TargetVibe, Plan{Target: TargetVibe, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
+	if _, err := s.confirmInstalledOwner(context.Background(), TargetKimi, Plan{Target: TargetKimi, Method: "uv", Package: "mistral-vibe"}); !errors.Is(err, ErrInstallOwner) {
 		t.Fatalf("err = %v, want ErrInstallOwner for a copy uv does not own", err)
 	}
 }

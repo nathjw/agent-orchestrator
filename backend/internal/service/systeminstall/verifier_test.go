@@ -128,17 +128,17 @@ func TestVerifierReportsIdentityResolutionTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runner := &recordingCommandRunner{}
 		verifier := NewVerifier(verifierResolver{
-			domain.HarnessGoose: verifierAgent{resolve: func(ctx context.Context) (string, error) {
+			domain.HarnessGrok: verifierAgent{resolve: func(ctx context.Context) (string, error) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			}},
 		}, runner)
 		verifier.timeout = 20 * time.Millisecond
-		_, err := verifier.Verify(t.Context(), TargetGoose)
+		_, err := verifier.Verify(t.Context(), TargetGrok)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Verify error = %v, want deadline exceeded", err)
 		}
-		for _, want := range []string{"goose binary identity check", "timed out after 20ms", "Verify again"} {
+		for _, want := range []string{"grok binary identity check", "timed out after 20ms", "Verify again"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("Verify error = %q, want %q", err, want)
 			}
@@ -180,14 +180,14 @@ func TestVerifierDefaultTimeoutAllowsSlowFirstLaunch(t *testing.T) {
 			}
 		}}
 		verifier := NewVerifier(verifierResolver{
-			domain.HarnessCursor: verifierAgent{path: "/home/test/.local/bin/cursor-agent", authCalls: &atomic.Int32{}},
+			domain.HarnessCodex: verifierAgent{path: "/home/test/.local/bin/codex", authCalls: &atomic.Int32{}},
 		}, runner)
 
-		result, err := verifier.Verify(t.Context(), TargetCursor)
+		result, err := verifier.Verify(t.Context(), TargetCodex)
 		if err != nil {
 			t.Fatalf("Verify: %v", err)
 		}
-		if result.ResolvedPath != "/home/test/.local/bin/cursor-agent" || result.Output != "2026.10.01-e373342\n" {
+		if result.ResolvedPath != "/home/test/.local/bin/codex" || result.Output != "2026.10.01-e373342\n" {
 			t.Fatalf("result = %+v", result)
 		}
 	})

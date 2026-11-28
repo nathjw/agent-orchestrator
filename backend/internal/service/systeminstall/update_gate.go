@@ -106,15 +106,14 @@ func updateWhileRunningLevel(goos string, target Target, method string, cask boo
 var singleBinaryCasks = map[Target]string{
 	TargetClaudeCode: "claude-code",
 	TargetCopilot:    "copilot-cli",
-	TargetDroid:      "droid",
 }
 
 // versionedVendorInstalls keep every release in its own file or directory and
 // switch a launcher link, so an update never touches the running release.
 var versionedVendorInstalls = map[Target]bool{
 	TargetClaudeCode: true,
-	TargetCursor:     true,
-	TargetGrok:       true,
+
+	TargetGrok: true,
 }
 
 // effectiveUpdateLevel applies AO_UPDATE_WHILE_RUNNING and AO_UPDATE_WHEN_IDLE.

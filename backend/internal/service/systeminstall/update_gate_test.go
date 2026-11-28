@@ -55,24 +55,24 @@ func TestLiveSession(t *testing.T) {
 	}
 }
 
-func TestOMPUpdateIgnoresArchivedAndExitedSessions(t *testing.T) {
+func TestGeminiUpdateIgnoresArchivedAndExitedSessions(t *testing.T) {
 	s := newTestService("windows")
 	records := []domain.SessionRecord{
-		{ID: "archived", Harness: domain.HarnessOMP, IsTerminated: true, Activity: domain.Activity{State: domain.ActivityIdle}},
-		{ID: "exited", Harness: domain.HarnessOMP, Activity: domain.Activity{State: domain.ActivityExited}},
+		{ID: "archived", Harness: domain.HarnessGemini, IsTerminated: true, Activity: domain.Activity{State: domain.ActivityIdle}},
+		{ID: "exited", Harness: domain.HarnessGemini, Activity: domain.Activity{State: domain.ActivityExited}},
 	}
 	s.sessions = sessionListerStub{sessions: records}
-	plan := Plan{Target: TargetOMP, UpdateWhileRunning: UpdateWhileRunningBlocked}
-	if _, err := s.gateRunningSessions(context.Background(), TargetOMP, AgentOperationUpdate, plan); err != nil {
-		t.Fatalf("archived or exited OMP session blocked update: %v", err)
+	plan := Plan{Target: TargetGemini, UpdateWhileRunning: UpdateWhileRunningBlocked}
+	if _, err := s.gateRunningSessions(context.Background(), TargetGemini, AgentOperationUpdate, plan); err != nil {
+		t.Fatalf("archived or exited Gemini session blocked update: %v", err)
 	}
 	// A live idle process still uses the executable and must be counted.
 	s.sessions = sessionListerStub{sessions: append(records,
-		domain.SessionRecord{ID: "live", Harness: domain.HarnessOMP, Activity: domain.Activity{State: domain.ActivityIdle}})}
-	_, err := s.gateRunningSessions(context.Background(), TargetOMP, AgentOperationUpdate, plan)
+		domain.SessionRecord{ID: "live", Harness: domain.HarnessGemini, Activity: domain.Activity{State: domain.ActivityIdle}})}
+	_, err := s.gateRunningSessions(context.Background(), TargetGemini, AgentOperationUpdate, plan)
 	var active *HarnessActiveError
 	if !errors.As(err, &active) || active.Count() != 1 || !slices.Equal(active.SessionIDs, []domain.SessionID{"live"}) {
-		t.Fatalf("update blocker = %v, want only the live OMP session", err)
+		t.Fatalf("update blocker = %v, want only the live Gemini session", err)
 	}
 }
 
@@ -86,24 +86,20 @@ func TestUpdateWhileRunningLevelMatrix(t *testing.T) {
 		want   UpdateWhileRunning
 	}{
 		{"darwin", TargetClaudeCode, "official-installer", false, "", UpdateWhileRunningSafe},
-		{"linux", TargetCursor, "official-installer", false, "", UpdateWhileRunningSafe},
+
 		{"darwin", TargetGrok, "official-installer", false, "", UpdateWhileRunningSafe},
 		{"darwin", TargetCodex, "official-installer", false, "", UpdateWhileRunningWarn},
 		{"linux", TargetOpencode, "official-installer", false, "", UpdateWhileRunningWarn},
 		{"darwin", TargetKimi, "homebrew", false, "kimi-cli", UpdateWhileRunningSafe},
-		{"darwin", TargetOMP, "homebrew", false, "oh-my-pi", UpdateWhileRunningSafe},
+
 		{"darwin", TargetCodex, "homebrew", true, "codex", UpdateWhileRunningWarn},
 		{"darwin", TargetClaudeCode, "homebrew", true, "claude-code", UpdateWhileRunningSafe},
 		{"darwin", TargetCopilot, "homebrew", true, "copilot-cli", UpdateWhileRunningSafe},
-		{"darwin", TargetDroid, "homebrew", true, "droid", UpdateWhileRunningSafe},
+
 		// Only the audited cask is known to ship a single binary.
 		{"darwin", TargetClaudeCode, "homebrew", true, "claude-code@latest", UpdateWhileRunningWarn},
 		{"darwin", TargetCopilot, "homebrew", true, "someone/tap/copilot-cli", UpdateWhileRunningWarn},
-		{"darwin", TargetDroid, "homebrew", true, "", UpdateWhileRunningWarn},
-		{"darwin", TargetAuggie, "npm", false, "", UpdateWhileRunningWarn},
-		{"darwin", TargetOMP, "bun", false, "", UpdateWhileRunningWarn},
-		{"linux", TargetAider, "uv", false, "", UpdateWhileRunningWarn},
-		{"linux", TargetAider, "pipx", false, "", UpdateWhileRunningWarn},
+
 		{"windows", TargetClaudeCode, "official-installer", false, "", UpdateWhileRunningBlocked},
 		{"windows", TargetCodex, "winget", false, "", UpdateWhileRunningBlocked},
 		{"windows", TargetCodex, "npm", false, "", UpdateWhileRunningBlocked},
@@ -194,8 +190,8 @@ func TestUpdateWhileRunningDecisionTable(t *testing.T) {
 			s, _ := updateWhileRunningService(t, tt.sessions)
 			s.updateWhileRunningDisabled = tt.disabled
 			if tt.method == "npm" {
-				// Kimi has no npm method; Auggie's npm update is the blocked case.
-				s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "auggie-1", Harness: domain.AgentHarness(TargetAuggie)}}}
+				// Kimi has no npm method; Gemini's npm update is the blocked case.
+				s.sessions = sessionListerStub{sessions: []domain.SessionRecord{{ID: "gemini-1", Harness: domain.AgentHarness(TargetGemini)}}}
 			}
 			if tt.starting {
 				release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetKimi))
@@ -206,7 +202,7 @@ func TestUpdateWhileRunningDecisionTable(t *testing.T) {
 			}
 			target := TargetKimi
 			if tt.method == "npm" {
-				target = TargetAuggie
+				target = TargetGemini
 			}
 			_, err := s.StartAgentOperation(context.Background(), target, tt.method, AgentOperationUpdate, "")
 			s.workers.Wait()
@@ -313,7 +309,7 @@ func TestAdvisoryUsesManagedUpdatePlan(t *testing.T) {
 	for _, method := range []struct {
 		name   string
 		target Target
-	}{{"npm", TargetCodex}, {"bun", TargetOMP}, {"uv", TargetVibe}, {"pipx", TargetVibe}} {
+	}{{"npm", TargetCodex}} {
 		for _, control := range []string{"managed", "disabled", "unmanaged", "old npm runtime", "missing installer runner", "missing script runner", "missing shell", "capability probe failure"} {
 			t.Run(method.name+"/"+control, func(t *testing.T) {
 				s := newTestService("linux", "npm", "bun", "uv", "pipx", "bash", "sh")

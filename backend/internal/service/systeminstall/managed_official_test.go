@@ -36,10 +36,7 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 	}{
 		TargetOpencode: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
 		TargetKimi:     {env: map[string]string{"KIMI_INSTALL_DIR": dir, "KIMI_CODE_HOME": dir + "/.install-home/.kimi-code", "KIMI_VERSION": "1.19.3", "KIMI_NO_MODIFY_PATH": "1"}},
-		TargetGoose:    {env: map[string]string{"GOOSE_BIN_DIR": dir + "/bin", "GOOSE_VERSION": "v1.19.3", "CONFIGURE": "false"}},
-		TargetMemcode:  {env: map[string]string{"MEMCODE_INSTALL_DIR": dir + "/bin", "MEMCODE_VERSION": "v1.19.3"}},
-		TargetFX:       {env: map[string]string{"FX_INSTALL_DIR": dir + "/bin"}, args: []string{"v1.19.3"}},
-		TargetOMP:      {env: map[string]string{"PI_INSTALL_DIR": dir + "/bin"}, args: []string{"--binary", "--ref", "v1.19.3"}},
+
 		TargetQwen: {env: map[string]string{
 			"QWEN_INSTALL_LIB_DIR": dir + "/lib", "QWEN_INSTALL_BIN_DIR": dir + "/bin",
 			"QWEN_INSTALL_VERSION": "1.19.3", "QWEN_INSTALL_METHOD": "standalone", "QWEN_NO_MODIFY_PATH": "1",
@@ -49,13 +46,6 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 			"CODEX_RELEASE": "1.19.3", "CODEX_NON_INTERACTIVE": "1",
 		}},
 		TargetOpencodeV2: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
-		TargetAmp:        {env: map[string]string{"AMP_HOME": dir, "AMP_VERSION": "1.19.3"}},
-		TargetAutohand: {env: map[string]string{
-			"AUTOHAND_INSTALL_DIR": dir + "/bin", "AUTOHAND_VERSION": "1.19.3",
-			"AUTOHAND_SKIP_ZIT_INSTALL": "1", "AUTOHAND_SKIP_COMPUTER_CONTROL_INSTALL": "1", "AUTOHAND_INSTALL_FIRST_RUN": "no",
-		}},
-		TargetAgy:   {args: []string{"--dir", dir + "/bin"}},
-		TargetDroid: {},
 	} {
 		t.Run(string(target), func(t *testing.T) {
 			recipe, ok := officialManagedRecipes[target]
@@ -176,25 +166,6 @@ func assertResolvesInto(t *testing.T, launcher, release string) {
 
 // Droid's own script kills every running droid, so AO downloads the pinned
 // release and its checksum from where the script gets them.
-func TestDroidDownloadsThePinnedReleaseWithoutItsScript(t *testing.T) {
-	argv, err := droidDownloadCommand("/rel/v2", "0.244.0", "darwin", "arm64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := "https://downloads.factory.ai/factory-cli/releases/0.244.0/darwin/arm64/droid"
-	if len(argv) != 7 || argv[0] != "/bin/sh" || argv[4] != want || argv[5] != want+".sha256" || argv[6] != "/rel/v2/bin/droid" {
-		t.Fatalf("argv = %q", argv)
-	}
-	if strings.Contains(argv[2], "kill") {
-		t.Fatal("the download must never stop running droids")
-	}
-	if argv, _ := droidDownloadCommand("/rel/v2", "0.244.0", "linux", "amd64"); !strings.Contains(argv[4], "/linux/x64-baseline/") {
-		t.Fatalf("Intel download = %q, want the baseline build", argv[4])
-	}
-	if _, err := droidDownloadCommand("/rel/v2", "", "darwin", "arm64"); err == nil {
-		t.Fatal("an unpinned download must fail instead of guessing a release")
-	}
-}
 
 // Codex's cask upgrade deletes the codex-resources a running session can
 // still load, so AO updates a cask install with Codex's own installer into a
@@ -398,10 +369,9 @@ func TestOfficialInstallsOfferTheirManagedRecipe(t *testing.T) {
 		target   Target
 		userCopy string
 	}{
-		{TargetMemcode, "/Users/me/.local/bin/memcode"},
+
 		{TargetOpencodeV2, "/Users/me/.opencode/bin/opencode-v2"},
 		{TargetQwen, "/Users/me/.local/bin/qwen"},
-		{TargetAgy, "/Users/me/.local/bin/agy"},
 	} {
 		t.Run(string(tt.target), func(t *testing.T) {
 			f := newManagedOfficialFixture(t, tt.target, tt.userCopy, "0.4.0", "0.5.0", func([]string) string { return "0.5.0" })
