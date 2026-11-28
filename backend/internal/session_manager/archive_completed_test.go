@@ -179,3 +179,35 @@ func TestArchiveCompletedRechecksActivityAfterAdmittedInputDrains(t *testing.T) 
 		})
 	}
 }
+
+func TestArchiveCompletedWaitsForFreshIdleAfterMessengerWrite(t *testing.T) {
+	for _, id := range []domain.SessionID{"mer-main", "mer-extra"} {
+		t.Run(string(id), func(t *testing.T) {
+			m, st, rt := completedArchiveFixture(t)
+			rec := st.sessions[id]
+			rec.Activity.LastActivityAt = time.Now().Add(-time.Minute)
+			st.sessions[id] = rec
+			// The shared messenger performs its pane write and releases admission;
+			// the asynchronous prompt-submit hook has deliberately not arrived.
+			if _, err := m.messenger.Deliver(t.Context(), id, "new work before its activity hook"); err != nil {
+				t.Fatal(err)
+			}
+			if st.sessions[id].Activity.State != domain.ActivityIdle {
+				t.Fatal("test must retain the old idle observation")
+			}
+			if _, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+				t.Fatalf("archive ignored a submission awaiting its hook: %v", err)
+			}
+			if rt.destroyed != 0 || st.sessions["mer-main"].IsTerminated || st.sessions["mer-extra"].TaskAgentArchived {
+				t.Fatal("archive stopped a task after a new pane submission")
+			}
+			// A later idle hook proves the submitted work is now quiescent.
+			rec = st.sessions[id]
+			rec.Activity.LastActivityAt = time.Now().Add(time.Millisecond)
+			st.sessions[id] = rec
+			if _, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer"); err != nil {
+				t.Fatalf("fresh idle proof did not release the condition: %v", err)
+			}
+		})
+	}
+}

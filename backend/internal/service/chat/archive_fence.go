@@ -1,0 +1,118 @@
+package chat
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+func (s *Service) archiveQueueGate(id domain.SessionID) *sync.RWMutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.archiveQueueGates == nil {
+		s.archiveQueueGates = make(map[domain.SessionID]*sync.RWMutex)
+	}
+	gate := s.archiveQueueGates[id]
+	if gate == nil {
+		gate = &sync.RWMutex{}
+		s.archiveQueueGates[id] = gate
+	}
+	return gate
+}
+
+func (s *Service) archiveIntakeFenced(id domain.SessionID) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.archiveFences[id]
+}
+
+// FenceIdleChat reversibly closes intake and queue dispatch without interrupting
+// or settling any accepted work. The caller holds its session operation fence
+// and must retain this release through teardown. StopChat can still take the
+// controller gate: the persistent fences, rather than that mutex, close intake.
+func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(), error) {
+	gate := s.controllerGate(domain.SessionConversationOwner(id))
+	if err := gate.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer gate.unlock()
+	queueGate := s.archiveQueueGate(id)
+	if !queueGate.TryLock() {
+		return nil, ErrTurnRunning
+	}
+	s.mu.Lock()
+	if s.archiveFences[id] {
+		s.mu.Unlock()
+		queueGate.Unlock()
+		return nil, ErrControllerHandoff
+	}
+	if s.archiveFences == nil {
+		s.archiveFences = make(map[domain.SessionID]bool)
+	}
+	s.archiveFences[id] = true
+	s.mu.Unlock()
+	var fenced *Controller
+	release := sync.OnceFunc(func() {
+		if fenced != nil && fenced.State() != ports.ChatControllerStopped {
+			fenced.AbortHandoff()
+		}
+		s.mu.Lock()
+		delete(s.archiveFences, id)
+		s.mu.Unlock()
+		queueGate.Unlock()
+	})
+	fail := func(err error) (func(), error) { release(); return nil, err }
+	controller, err := s.Controller(id)
+	if err == nil && controller.State() != ports.ChatControllerStopped {
+		controller.sendMu.Lock()
+		controller.mu.Lock()
+		busy := controller.state != ports.ChatControllerReady || controller.handoff != controllerHandoffNone ||
+			controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+			controller.compactionPending || controller.operations != 0
+		if !busy {
+			controller.handoff = controllerHandoffArchive
+			fenced = controller
+		}
+		controller.mu.Unlock()
+		if busy {
+			controller.sendMu.Unlock()
+			return fail(ErrTurnRunning)
+		}
+		pending, readErr := s.conversationWorkPending(ctx, controller.conversation.ID)
+		controller.sendMu.Unlock()
+		if readErr != nil {
+			return fail(readErr)
+		}
+		if pending {
+			return fail(ErrTurnRunning)
+		}
+		return release, nil
+	}
+	if err != nil && !errors.Is(err, ErrNoController) {
+		return fail(err)
+	}
+	rec, err := s.requireChatSession(ctx, id)
+	if err != nil {
+		return fail(err)
+	}
+	// Missing controller ownership does not prove a live idle provider safe.
+	if rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
+		return fail(ErrNoController)
+	}
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return release, nil
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if pending, err := s.conversationWorkPending(ctx, conversation.ID); err != nil {
+		return fail(err)
+	} else if pending {
+		return fail(ErrTurnRunning)
+	}
+	return release, nil
+}

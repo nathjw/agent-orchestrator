@@ -203,6 +203,7 @@ const (
 	controllerHandoffIdleBranch
 	controllerHandoffHibernate
 	controllerHandoffRetire
+	controllerHandoffArchive
 )
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
@@ -2550,7 +2551,7 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 func (c *Controller) AbortHandoff() {
 	c.mu.Lock()
 	resumeDispatch := c.handoff == controllerHandoffInterfaceDrain ||
-		c.handoff == controllerHandoffInterfaceInterrupt
+		c.handoff == controllerHandoffInterfaceInterrupt || c.handoff == controllerHandoffArchive
 	branchHandoffDone := c.branchHandoffDone
 	c.branchHandoffDone = nil
 	c.handoff = controllerHandoffNone

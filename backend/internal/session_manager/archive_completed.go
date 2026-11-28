@@ -55,8 +55,33 @@ func (m *Manager) fenceCompletedTask(ctx context.Context, parent domain.SessionR
 		id := agent.ID
 		releases = append(releases, func() { m.endAgentOperation(id, agentOperationTaskAgent) })
 	}
-	for _, row := range append([]domain.SessionRecord{parent}, agents...) {
+	for _, candidate := range append([]domain.SessionRecord{parent}, agents...) {
+		// A child may have completed a mode switch between roster discovery and
+		// acquiring its operation fence. Choose its intake gate from a fresh row.
+		row, found, err := m.store.GetSession(ctx, candidate.ID)
+		if err != nil {
+			return fail(err)
+		}
+		if !found || row.ProjectID != projectID || row.TaskParentID != candidate.TaskParentID {
+			return fail(ErrTaskNotSafelyCompleted)
+		}
+		if domain.NormalizeSessionMode(row.Mode) == domain.SessionModeChat && !row.IsTerminated {
+			fencer, ok := m.chat.(interface {
+				FenceIdleChat(context.Context, domain.SessionID) (func(), error)
+			})
+			if !ok {
+				return fail(ErrTaskNotSafelyCompleted)
+			}
+			endFence, err := fencer.FenceIdleChat(ctx, row.ID)
+			if err != nil {
+				return fail(fmt.Errorf("verify Chat intake %s: %w: %w", row.ID, ErrTaskNotSafelyCompleted, err))
+			}
+			releases = append(releases, endFence)
+		}
 		lastInput, endDrain := m.beginTerminalInputDrain(row)
+		if submission := m.lastTerminalSubmissionAt(row); submission.After(lastInput) {
+			lastInput = submission
+		}
 		if endDrain != nil {
 			releases = append(releases, endDrain)
 		}

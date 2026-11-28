@@ -35,6 +35,24 @@ func (s *Service) queueWithoutController(
 	msg ports.ChatUserMessage,
 	behindAccountMove bool,
 ) (domain.ConversationTurn, error) {
+	// Queue admission stays independent of slow controller startup. Conditional
+	// archival takes this gate exclusively and refuses an already-admitted write.
+	gate := s.archiveQueueGate(record.ID)
+	if !gate.TryRLock() {
+		return domain.ConversationTurn{}, ErrControllerHandoff
+	}
+	defer gate.RUnlock()
+	if s.archiveIntakeFenced(record.ID) {
+		return domain.ConversationTurn{}, ErrControllerHandoff
+	}
+	latest, err := s.requireChatSession(ctx, record.ID)
+	if err != nil {
+		return domain.ConversationTurn{}, err
+	}
+	if latest.IsTerminated {
+		return domain.ConversationTurn{}, ErrNoController
+	}
+	record = latest
 	if msg.ClientPayloadHash == "" {
 		var err error
 		msg.ClientPayloadHash, err = clientPayloadHash(msg)

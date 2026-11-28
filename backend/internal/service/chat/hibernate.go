@@ -422,6 +422,10 @@ func (s *Service) admitController(ctx context.Context, id domain.SessionID, wake
 				return nil, nil, err
 			}
 		}
+		if s.archiveIntakeFenced(id) {
+			gate.unlock()
+			return nil, nil, ErrControllerHandoff
+		}
 		rec, err := s.requireChatSession(ctx, id)
 		if err != nil {
 			gate.unlock()

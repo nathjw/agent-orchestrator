@@ -55,6 +55,10 @@ func (l integrationChatLauncher) AbortChatHandoff(id domain.SessionID) {
 	l.service.AbortChatHandoff(id)
 }
 
+func (l integrationChatLauncher) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(), error) {
+	return l.service.FenceIdleChat(ctx, id)
+}
+
 func (l integrationChatLauncher) StopChat(ctx context.Context, id domain.SessionID) error {
 	return l.service.StopChat(ctx, id)
 }

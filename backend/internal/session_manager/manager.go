@@ -518,7 +518,8 @@ type Manager struct {
 	inputDrained              map[domain.SessionID]chan struct{}
 	// inputLeaseSince is when a session's current run of input leases began,
 	// for diagnosing an operation that cannot drain them.
-	inputLeaseSince map[domain.SessionID]time.Time
+	inputLeaseSince     map[domain.SessionID]time.Time
+	terminalSubmissions map[domain.SessionID]terminalSubmission
 	// backgroundContext owns asynchronous agent-switch execution independently
 	// of the admitting request. The daemon cancels it before waiting for workers.
 	backgroundContext        context.Context
