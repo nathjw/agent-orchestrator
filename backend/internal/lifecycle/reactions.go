@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -19,9 +18,10 @@ import (
 const reviewMaxNudge = 3
 
 type reactionState struct {
-	mu       sync.Mutex
-	seen     map[string]string
-	attempts map[string]int
+	mu               sync.Mutex
+	seen             map[string]string
+	attempts         map[string]int
+	feedbackPayloads map[string]string
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -36,15 +36,16 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
 }
 
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
 type reactionPayload struct {
-	Seen     map[string]string `json:"seen,omitempty"`
-	Attempts map[string]int    `json:"attempts,omitempty"`
+	Seen             map[string]string `json:"seen,omitempty"`
+	Attempts         map[string]int    `json:"attempts,omitempty"`
+	FeedbackPayloads map[string]string `json:"feedbackPayloads,omitempty"`
 }
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
@@ -213,7 +214,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
 		if err != nil {
 			feedbackErr = err
-		} else if !ready && (hasUnresolvedComments(o.Comments) || o.Review == domain.ReviewChangesRequest) {
+		} else if !ready {
 			feedbackErr = fmt.Errorf("review feedback snapshot is pending panel completion or a complete provider observation")
 		}
 		if ready {
@@ -226,12 +227,14 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
 			sort.Slice(reviews, func(i, j int) bool { return reviews[i].ID < reviews[j].ID })
 			var bodies []string
+			var selectedReviews []domain.PullRequestReview
 			if len(selected) > 0 {
 				bodies = append(bodies, formatReviewCommentsMessage(selected))
 			}
 			if o.Review == domain.ReviewChangesRequest {
 				for _, review := range reviews {
 					if review.State == domain.ReviewChangesRequest && review.AutoInjectReview {
+						selectedReviews = append(selectedReviews, review)
 						bodies = append(bodies, formatReviewChangesRequestedMessage(review))
 					}
 				}
@@ -240,7 +243,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 				msg := strings.Join(bodies, "\n\n")
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				msg += "\n\n" + domain.ReviewFeedbackGuidance
-				sig := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+				sig := reviewFeedbackSignature(selected, selectedReviews)
 				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge})
 			}
 		}
@@ -462,9 +465,7 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 	if !o.Fetched {
 		return nil
 	}
-	if err := m.ApplyPRObservation(ctx, id, scmToPRObservation(o)); err != nil {
-		return err
-	}
+	reactionErr := m.ApplyPRObservation(ctx, id, scmToPRObservation(o))
 	ready, err := m.scmObservationReadyToMerge(ctx, o)
 	if err != nil {
 		return err
@@ -475,7 +476,7 @@ func (m *Manager) ApplySCMObservation(ctx context.Context, id domain.SessionID, 
 	}
 	m.emitNotification(ctx, intent)
 	m.resolveNotifications(ctx, readyToMergeResolutions(id, o, ready, m.clock())...)
-	return nil
+	return reactionErr
 }
 
 // readyToMergeResolutions reports the ready-to-merge notification this
@@ -1018,6 +1019,17 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 			return sendOnceSuppressed, fmt.Errorf("review feedback steering is unavailable")
 		}
 		nudge = m.feedbackGuard.Nudge
+		if saved, ok := m.react.feedbackPayloads[key]; ok {
+			msg = saved
+		} else {
+			// Reserve the exact bytes before any provider input. A line-only
+			// update must reuse both the receipt identity and its original payload.
+			m.react.feedbackPayloads[key] = msg
+			if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+				delete(m.react.feedbackPayloads, key)
+				return sendOnceSuppressed, err
+			}
+		}
 	}
 	if urgent {
 		// Merge-conflict nudges (the only urgent nudge today) must still reach
@@ -1080,6 +1092,11 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.attempts[k] = v
 		}
 	}
+	for k, v := range p.FeedbackPayloads {
+		if _, ok := m.react.feedbackPayloads[k]; !ok {
+			m.react.feedbackPayloads[k] = v
+		}
+	}
 	return nil
 }
 
@@ -1088,7 +1105,12 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
+	for k, v := range m.react.feedbackPayloads {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.FeedbackPayloads[k] = v
+		}
+	}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v

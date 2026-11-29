@@ -3,7 +3,9 @@ package lifecycle
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -50,20 +52,24 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 		if err != nil {
 			return false, err
 		}
+		ready := true
 		for _, run := range runs {
 			if run.PRURL != prURL || run.ParentRunID != "" {
 				continue
 			}
 			if run.Status == domain.ReviewRunRunning {
-				return false, nil
+				ready = false
+				continue
 			}
 			if run.Verdict == domain.VerdictChangesRequested && run.GithubReviewID != "" {
 				observed, err := m.reviewPublicationObserved(ctx, pr, run.GithubReviewID, reviews)
-				if err != nil || !observed {
+				if err != nil {
 					return false, err
 				}
+				ready = ready && observed
 			}
 		}
+		return ready, nil
 	}
 	return true, nil
 }
@@ -78,8 +84,8 @@ func (m *Manager) reviewPublicationObserved(ctx context.Context, pr domain.PullR
 		m.react.loaded[pr.URL] = true
 	}
 	key := "published-review:" + pr.URL + ":" + id
-	if m.react.seen[key] == id {
-		return true, nil
+	if verifiedAt, err := time.Parse(time.RFC3339Nano, m.react.seen[key]); err == nil {
+		return pr.ReviewObservedAt.After(verifiedAt), nil
 	}
 	observed := false
 	for _, review := range reviews {
@@ -100,10 +106,27 @@ func (m *Manager) reviewPublicationObserved(ctx context.Context, pr domain.PullR
 	}
 	// Publication is monotonic evidence, separate from delivery. Retain it in
 	// the existing durable reaction payload after the summary ages out.
-	m.react.seen[key] = id
+	m.react.seen[key] = m.clock().UTC().Format(time.RFC3339Nano)
 	if err := m.persistPRSignaturesLocked(ctx, pr.URL); err != nil {
 		delete(m.react.seen, key)
 		return false, err
 	}
-	return true, nil
+	// A publication lookup does not prove the cached threads include that
+	// result. Only a later complete provider snapshot releases the batch.
+	return false, nil
+}
+
+// Display anchors move after pushes; they are not new feedback. Inputs are
+// sorted by stable id at selection time. Payload bytes are persisted separately.
+func reviewFeedbackSignature(comments []ports.PRCommentObservation, reviews []domain.PullRequestReview) string {
+	type finding struct{ ID, ThreadID, ReviewID, Body string }
+	items := struct{ Comments, Reviews []finding }{}
+	for _, c := range comments {
+		items.Comments = append(items.Comments, finding{c.ID, c.ThreadID, c.ReviewID, c.Body})
+	}
+	for _, r := range reviews {
+		items.Reviews = append(items.Reviews, finding{ID: r.ID, Body: r.Body})
+	}
+	raw, _ := json.Marshal(items)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }

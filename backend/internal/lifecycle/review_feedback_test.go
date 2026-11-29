@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -21,12 +22,14 @@ func (s *feedbackStore) ListReviewRunsBySession(context.Context, domain.SessionI
 
 type feedbackRecorder struct {
 	fakeMessenger
-	keys []string
-	fail bool
+	keys   []string
+	inputs []string
+	fail   bool
 }
 
 func (m *feedbackRecorder) SteerFeedback(ctx context.Context, id domain.SessionID, msg, key string) error {
 	m.keys = append(m.keys, key)
+	m.inputs = append(m.inputs, msg)
 	if m.fail {
 		return errors.New("acceptance uncertain")
 	}
@@ -66,6 +69,10 @@ func TestReviewBatchWaitsForPanelAndSurvivesRetry(t *testing.T) {
 		t.Fatal("delivered before provider observed final review")
 	}
 	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "PRR_kwDOV2jm3c8AAAABa8MvnA", URL: "https://github.com/o/r/pull/76#pullrequestreview-6102896316"}}
+	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil || len(msg.keys) != 0 {
+		t.Fatal("publication must wait for a later complete snapshot")
+	}
+	st.prs["mer-1"][0].ReviewObservedAt = time.Now().Add(time.Second)
 	msg.fail = true
 	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
 		t.Fatal("uncertainty swallowed")
@@ -139,9 +146,10 @@ func TestReviewPublicationOutsideSummaryWindowIsRecorded(t *testing.T) {
 		t.Fatal("failed publication evidence persist was acknowledged")
 	}
 	st.signatureWriteErr = nil
-	if ready, err := m.reviewFeedbackReady(t.Context(), "mer-1", "pr1"); err != nil || !ready {
-		t.Fatalf("specific published review not accepted: %v %v", ready, err)
+	if ready, err := m.reviewFeedbackReady(t.Context(), "mer-1", "pr1"); err != nil || ready {
+		t.Fatalf("publication released stale feedback: %v %v", ready, err)
 	}
+	st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", ReviewObservedAt: time.Now().Add(time.Second)}}
 	m = New(st, &feedbackRecorder{})
 	if ready, err := m.reviewFeedbackReady(t.Context(), "mer-1", "pr1"); err != nil || !ready || lookups != 2 {
 		t.Fatalf("publication evidence lost after restart: %v %v lookups=%d", ready, err, lookups)

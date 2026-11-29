@@ -391,6 +391,23 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	reviewOpts := []reviewsvc.Option{
 		reviewsvc.WithNotificationSink(notifications),
 		reviewsvc.WithCodexAccountOperationGate(codexOperationGate),
+		reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string) error {
+			pr, found, err := store.GetPR(ctx, run.PRURL)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("review PR is not tracked")
+			}
+			published, err := reviewPublished(ctx, scmProvider, pr, id)
+			if err != nil {
+				return err
+			}
+			if !published {
+				return fmt.Errorf("review is not published on this PR")
+			}
+			return nil
+		}),
 	}
 	if scmProvider != nil {
 		reviewOpts = append(reviewOpts,

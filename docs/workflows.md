@@ -49,6 +49,15 @@ history. Publication evidence survives the recent review-summary window; missing
 native results are looked up directly. Feedback identity uses selected review
 content and IDs, so pushing a new head alone does not deliver it again. Feedback
 transport failures remain pending without suppressing independent conflict nudges.
+The first rendered payload is saved before delivery, so moving diff anchors keep
+the same retry identity and bytes. A native result releases delivery only after a
+complete snapshot fetched later than its publication verification; a failed
+refresh cannot release cached pre-completion findings. Deferred delivery still
+reconciles stale ready-to-merge notifications. An idle TUI lead with feedback is
+shown as requiring manual intervention because automatic feedback requires Chat.
+Provider review IDs are canonicalized and verified against the PR before a native
+result becomes complete. Invalid or unverifiable submissions remain running so
+the reviewer can correct the ID and resubmit.
 
 The feedback includes the fix, verify, push and reconcile instructions. Routine
 queue notifications tell the orchestrator that the daemon owns this work; they

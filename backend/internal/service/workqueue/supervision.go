@@ -18,6 +18,8 @@ const manualInterventionPrefix = "Manual intervention required: "
 
 const reviewFeedbackAttention = "Review feedback is managed by the daemon."
 
+const unsupportedReviewFeedbackReason = manualInterventionPrefix + "automatic review feedback delivery requires a Chat lead; this lead uses TUI. A person must address the feedback or switch the lead to Chat. No feedback was queued and agents must not repeatedly message or restart the lead."
+
 const workflowAttentionPrefix = "Queue workflow needs attention: "
 const missingPRAttention = workflowAttentionPrefix + "worker finished its turn without a pull request. Waiting for orchestrator follow-up."
 
@@ -219,6 +221,9 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 			if pr.Merged {
 				continue
 			}
+			if !pr.Closed && (pr.Review == domain.ReviewChangesRequest || pr.ReviewComments) && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+				return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
+			}
 			switch {
 			case pr.Closed:
 				reason = workflowAttentionPrefix + "the pull request was closed without merging."
@@ -267,6 +272,9 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 		if reason == "" {
 			return Progress{State: "waiting"}, nil
 		}
+	}
+	if reason == reviewFeedbackAttention && domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+		return Progress{State: "manual_intervention", Reason: unsupportedReviewFeedbackReason}, nil
 	}
 	root, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(item.ID))
 	if err != nil || !found || root.Phase != "finished" {
@@ -317,6 +325,15 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQueueItem, progress Progress) error {
 	if progress.State == "manual_intervention" || strings.HasPrefix(progress.Reason, manualInterventionPrefix) {
 		return fmt.Errorf("application failures require human intervention, not an orchestrator message")
+	}
+	if progress.Reason == reviewFeedbackAttention {
+		task, err := r.Sessions.Get(ctx, item.LeadSessionID)
+		if err != nil {
+			return err
+		}
+		if domain.NormalizeSessionMode(task.Mode) != domain.SessionModeChat {
+			return fmt.Errorf("%s", unsupportedReviewFeedbackReason)
+		}
 	}
 	id := "queue-attention-" + item.ID + "-" + progress.Boundary
 	if saved, found, err := r.Work(ctx, id); err != nil {

@@ -79,6 +79,12 @@ ao review submit [worker-session-id] [flags]
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
 
+A supplied review ID must be the positive numeric REST ID of a published review
+on this run's PR. It is canonicalized and verified before the result becomes
+complete. A malformed, wrong-PR or temporarily unverifiable ID leaves the run
+running: correct the ID, or wait for provider verification to recover, then
+resubmit the same run. Do not omit the ID to bypass a failed validation.
+
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
 seconds. Validation errors return immediately. If the daemon remains unavailable,

@@ -302,7 +302,7 @@ func TestSubmitRecordsTheResultWithoutASeparateDelivery(t *testing.T) {
 		run: domain.ReviewRun{ID: "run-1", SessionID: "mer-1", BatchID: "batch-1", PRURL: "pr1", TargetSHA: "sha1", Status: domain.ReviewRunRunning},
 		prs: []domain.PullRequest{{URL: "pr1", HeadSHA: "sha1"}},
 	}
-	svc := New(nil, st)
+	svc := New(nil, st, WithPublicationVerifier(acceptTestPublication))
 
 	for _, verdict := range []domain.ReviewVerdict{domain.VerdictChangesRequested, domain.VerdictApproved} {
 		st.run.Status, st.run.Verdict, st.run.Body = domain.ReviewRunRunning, domain.VerdictNone, ""
@@ -430,7 +430,7 @@ func TestSubmitSnapshotsDisabledPolicyAndNeverDeliversOnRetry(t *testing.T) {
 		},
 		prs: []domain.PullRequest{{URL: "pr1", HeadSHA: "sha1"}},
 	}
-	svc := New(nil, st)
+	svc := New(nil, st, WithPublicationVerifier(acceptTestPublication))
 
 	run, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictChangesRequested, "fix it", "987")
 	if err != nil {
@@ -458,7 +458,7 @@ func TestSubmitEmitsIdempotentReviewResultNotification(t *testing.T) {
 		prs: []domain.PullRequest{{URL: "https://github.com/acme/app/pull/42", Number: 42, Title: "Fix checkout"}},
 	}
 	sink := &fakeNotificationSink{}
-	svc := New(nil, st, WithNotificationSink(sink))
+	svc := New(nil, st, WithPublicationVerifier(acceptTestPublication), WithNotificationSink(sink))
 
 	for range 2 {
 		if _, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictApproved, "looks good", "987"); err != nil {
@@ -745,7 +745,7 @@ func TestSubmitRequestsReviewRefreshForProviderPostedReview(t *testing.T) {
 		prs: []domain.PullRequest{{URL: prURL, Number: 42}},
 	}
 	refresher := &recordingReviewRefresher{}
-	svc := New(nil, st, WithThreadRefresher(refresher))
+	svc := New(nil, st, WithPublicationVerifier(acceptTestPublication), WithThreadRefresher(refresher))
 
 	for range 2 {
 		if _, err := svc.Submit(context.Background(), "mer-1", "run-1", domain.VerdictApproved, "looks good", "987"); err != nil {
@@ -982,5 +982,20 @@ func TestPanelSubmissionGuards(t *testing.T) {
 				t.Fatal("rejected result mutated review")
 			}
 		})
+	}
+}
+
+func acceptTestPublication(context.Context, domain.ReviewRun, string) error { return nil }
+
+func TestSubmitKeepsUnverifiedResultRunning(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		st := &fakeStore{ok: true, run: domain.ReviewRun{ID: "run", SessionID: "worker", PRURL: "pr", Status: domain.ReviewRunRunning}}
+		svc := New(nil, st)
+		if !unavailable {
+			svc.publicationVerifier = func(context.Context, domain.ReviewRun, string) error { return errors.New("provider unavailable") }
+		}
+		if _, err := svc.Submit(t.Context(), "worker", "run", domain.VerdictChangesRequested, "fix", "123"); !errors.Is(err, ErrInvalid) || st.updateCalls != 0 || st.run.Status != domain.ReviewRunRunning {
+			t.Fatalf("unverified result became immutable: %+v %v", st.run, err)
+		}
 	}
 }
