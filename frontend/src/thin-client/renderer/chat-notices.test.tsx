@@ -187,3 +187,30 @@ it("preserves the full desktop's folding behavior", () => {
 	expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 });
+
+it.each(["outgoing", "progress"] as const)("keeps a turnless %s row between the preceding and subsequent output", kind => {
+	const row = activity({
+		id: "communication", turnId: undefined, sequence: 3,
+		activityKind: kind === "outgoing" ? "ao_action" : "system",
+		detail: kind === "outgoing" ? { action: "message.outgoing", text: "Please check the release notes" } : { event: "agent.progress", text: "The release notes are checked", senderSessionId: "peer" },
+		presentation: {
+			version: 1, direction: kind === "outgoing" ? "outgoing" : "incoming",
+			metadata: { version: 1, sourceKind: kind === "outgoing" ? "agent_message" : "agent_progress", intent: kind === "outgoing" ? "request" : "progress", emitter: { kind: "session", sessionId: "peer" } },
+			source: { kind: "conversation_activity", id: "communication" }, text: { kind: "conversation_activity", id: "communication", field: "detail.text" },
+			delivery: kind === "outgoing" ? { state: "sent", sentAt: createdAt } : { state: "recorded", recordedAt: createdAt },
+		},
+	});
+	const data = snapshot([row], "running");
+	data.items = data.items.filter(item => item.id !== "routine-before" && item.id !== "routine-after");
+	data.items.splice(1, 0, { kind: "message", id: "before", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "Work before communication", streaming: false, createdAt });
+	const view = renderChat(<ChatWorkspace snapshot={data} />);
+	const assertOrder = (settled = false) => {
+		const row = screen.getByTestId("message-row");
+		if (!settled) expect(screen.getByText("Work before communication").compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(row.compareDocumentPosition(screen.getByText("The task is complete.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(row.querySelector("details")).not.toHaveAttribute("open");
+	};
+	assertOrder();
+	view.rerender(<ChatWorkspace snapshot={{ ...data, turns: data.turns.map(turn => ({ ...turn, state: "completed", completedAt: createdAt })) }} />);
+	assertOrder(true);
+});

@@ -431,7 +431,8 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	if (newest) live.add(newest);
 	let floor = page.latestSequence;
 	for (const item of page.items) {
-		const unsettled = item.kind === "activity" && (item.status === "running" || item.status === "pending");
+		const unsettled = (item.kind === "activity" && (item.status === "running" || item.status === "pending")) ||
+			(item.presentation?.version === 1 && (item.presentation.delivery.state === "queued" || item.presentation.delivery.state === "unconfirmed"));
 		if (unsettled || (item.turnId && live.has(item.turnId))) floor = Math.min(floor, item.sequence - 1);
 	}
 	return floor;
@@ -2167,18 +2168,29 @@ export function mergeConversationPages(pages: ConversationSnapshot[]): Conversat
 	// Walk oldest to newest so the live page wins when a row changed after an older
 	// page was fetched (for example, a streamed message settling).
 	for (const page of [...pages].reverse()) {
+		if (page.conversationId !== live.conversationId || page.activeBranchId !== live.activeBranchId) continue;
 		for (const item of page.items) items.set(`${item.kind}:${item.id}`, item);
 		for (const turn of page.turns) turns.set(turn.id, turn);
 		for (const delivery of page.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
 	}
 
-	const oldest = pages[pages.length - 1] ?? live;
+	// Older loaded pages can still hold queued source turns after the live page
+	// records their carrier. Retire only those exact sources, without turning a
+	// carrier link or a turn outcome into a per-message processing receipt.
+	const promoted = new Set<string>();
+	for (const item of items.values()) {
+		if (item.kind === "activity" && item.status === "completed" && item.detail?.event === "steer" && item.detail.sourceTurnId) {
+			promoted.add(item.detail.sourceTurnId);
+		}
+	}
+	const carried = new Set([...deliveries.keys(), ...promoted]);
+	const oldest = pages.findLast(page => page.conversationId === live.conversationId && page.activeBranchId === live.activeBranchId) ?? live;
 	return {
 		...live,
 		oldestSequence: oldest.oldestSequence,
 		hasMoreBefore: oldest.hasMoreBefore,
-		items: [...items.values()].sort((a, b) => a.sequence - b.sequence),
-		turns: [...turns.values()].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
+		items: [...items.values()].filter(item => !(item.kind === "message" && item.role === "user" && item.turnId && promoted.has(item.turnId))).sort((a, b) => a.sequence - b.sequence),
+		turns: [...turns.values()].filter(turn => !carried.has(turn.id)).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),
 		batchedDeliveries: deliveries.size > 0 ? [...deliveries.values()] : undefined,
 	};
 }

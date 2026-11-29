@@ -187,3 +187,35 @@ describe("refreshRemoteConversation", () => {
 		expect(getMock).toHaveBeenCalledOnce();
 	});
 });
+
+it.each(["queued", "unconfirmed"] as const)("keeps %s message facts inside the refreshed tail after their source turn settles", state => {
+	const source = message("source", "t1", 2);
+	source.presentation = { version: 1, direction: "incoming", metadata: { version: 1, sourceKind: "agent_message", intent: "guidance", emitter: { kind: "session" } }, source: { kind: "conversation_message", id: "source" }, text: { kind: "conversation_message", id: "source", field: "text" }, delivery: { state } };
+	const outgoing = tool("outgoing", "t1", 3);
+	outgoing.presentation = { ...source.presentation!, direction: "outgoing", source: { kind: "conversation_activity", id: "outgoing" }, delivery: { state: "unconfirmed" } };
+	const history = page([turn("t1", "completed"), turn("t2", "running")], [source, outgoing, message("new", "t2", 20)]);
+	expect(remoteConversationFloor(history)).toBe(1);
+	const receipt = page(history.turns, [{ ...source, revision: 2, presentation: { ...source.presentation!, delivery: { state: "processed", processedAt: "2026-11-29T01:02:00Z" } } }, { ...outgoing, revision: 2, presentation: { ...outgoing.presentation!, delivery: { state: "sent", sentAt: "2026-11-29T01:01:00Z" } } }, message("new", "t2", 20)]);
+	const merged = mergeRemoteConversationTail(history, receipt, remoteConversationFloor(history))!;
+	expect(merged.items.map(item => item.presentation?.delivery.state)).toEqual(["processed", "sent", undefined]);
+	expect(remoteConversationFloor(merged)).toBe(19);
+});
+
+it("keeps colliding session and message IDs isolated during a host reconnect and branch switch", async () => {
+	getMock.mockReset(); baseUrlMock.mockReturnValue("http://host");
+	const client = new QueryClient();
+	const a = conversationQueryKey("s1", "host-a"), b = conversationQueryKey("s1", "host-b");
+	const original = { pages: [prior], pageParams: [undefined] };
+	client.setQueryData(a, original); client.setQueryData(b, original);
+	getMock.mockResolvedValue(wire({ activeBranchId: "b2", messages: [wireMessage("m1", "t1", 1, "Host B branch")], latestSequence: 7 }));
+	await refreshRemoteConversation(client, "s1", "host-b");
+	expect(client.getQueryData(a)).toEqual(original);
+	const updated = client.getQueryData<InfiniteData<ConversationSnapshot>>(b)!;
+	expect(updated.pages).toHaveLength(1);
+	expect(updated.pages[0].items.map(item => item.kind === "message" && item.text)).toEqual(["Host B branch"]);
+	getMock.mockRejectedValue(new Error("host disconnected"));
+	await expect(refreshRemoteConversation(client, "s1", "host-b")).rejects.toThrow("host disconnected");
+	expect(client.getQueryData(a)).toEqual(original);
+	expect(client.getQueryData(b)).toEqual(updated);
+	client.clear();
+});

@@ -7330,9 +7330,21 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
-
+	const lastSequence = new Map<string, number>();
 	for (const item of snapshot.items) {
 		const turnId = carriedInto.get(item) ?? item.turnId;
+		if (turnId) lastSequence.set(turnId, item.sequence);
+	}
+
+	for (const item of snapshot.items) {
+		let turnId = carriedInto.get(item) ?? item.turnId;
+		// Daemon communication activities need not belong to a provider turn.
+		// If one falls between that turn's rows, keep its recorded position;
+		// a separate group would sort it after all of the turn's later output.
+		if (!turnId && import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" &&
+			(item.detail?.action === "message.outgoing" || item.detail?.event === "agent.progress" || item.detail?.event === "agent.pause")) {
+			turnId = groups.findLast(group => group.turnId && (lastSequence.get(group.turnId) ?? 0) > item.sequence)?.turnId;
+		}
 		if (turnId === undefined) {
 			// Consecutive turn-less items share one group rather than getting one each.
 			// A provider can run a turn AO never dispatched — a compaction, or a turn

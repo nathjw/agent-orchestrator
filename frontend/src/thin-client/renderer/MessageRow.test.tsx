@@ -186,3 +186,32 @@ it.each([false, true])("renders retained outgoing attachment JSON (request envel
 	await userEvent.click(screen.getByText("Details"));
 	expect(screen.getByText("Outgoing checklist")).toBeVisible();
 });
+
+it("keeps disclosures closed when switching to another host with colliding session and source IDs", async () => {
+	const { ChatLinkProvider } = await import("../../renderer/components/chat/ChatMarkdown");
+	const view = (host: string) => <ChatLinkProvider remoteHost sessionId="same-session" sessionLinkHostId={host}>
+		<MessageRow key={host} id="same-source" text="Check the host-specific result" presentation={presentation()} />
+	</ChatLinkProvider>;
+	const rendered = render(view("a"));
+	await userEvent.click(screen.getByText("Details"));
+	expect(document.querySelector("details")).toHaveAttribute("open");
+	rendered.rerender(view("b"));
+	expect(document.querySelector("details")).not.toHaveAttribute("open");
+});
+
+it("moves the same queued incoming source to its accepted steer without duplicating it", () => {
+	const source = message(); source.turnId = "queued-source"; source.sequence = 2;
+	const prompt: ConversationMessage = { ...source, id: "prompt", turnId: "active", sequence: 1, origin: "human", senderSessionId: undefined, presentation: undefined, text: "Review the changes" };
+	const before: ConversationMessage = { ...prompt, id: "before", sequence: 3, role: "assistant", text: "Work before the correction" };
+	const initial: ConversationSnapshot = { ...chatFixtureEmpty, items: [prompt, source, before], latestSequence: 3, turns: [{ id: "active", state: "running", requestedAt: queuedAt, startedAt: queuedAt }, { id: source.turnId, state: "queued", requestedAt: queuedAt }] };
+	const view = renderChat(<ChatWorkspace snapshot={initial} />);
+	expect(screen.getByRole("article", { name: "From Keyboard review · Queued" })).toBeVisible();
+	const steer: ConversationActivity = { kind: "activity", id: "accepted-steer", turnId: "active", sequence: 4, revision: 0, activityKind: "system", status: "completed", summary: "Use the release branch", detail: { event: "steer", text: "Use the release branch", senderSessionId: "sender", providerInputSourceTurnIds: [source.turnId] }, createdAt: processedAt };
+	const accepted: ConversationSnapshot = { ...initial, latestSequence: 5, turns: initial.turns.slice(0, 1), batchedDeliveries: [{ turnId: source.turnId, deliveredWithTurnId: "active", steerActivityId: steer.id }], items: [prompt, { ...source, revision: 1, presentation: presentation("incoming", "processed") }, before, steer, { ...before, id: "after", sequence: 5, text: "Work after the correction" }] };
+	view.rerender(<ChatWorkspace snapshot={accepted} />);
+	const row = screen.getByRole("article", { name: "From Keyboard review · Processed" });
+	expect(screen.queryByRole("article", { name: "From Keyboard review · Queued" })).toBeNull();
+	expect([...row.querySelectorAll("time")].map(time => time.dateTime)).toEqual([queuedAt, processedAt]);
+	expect(screen.getByText("Work before the correction").compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(row.compareDocumentPosition(screen.getByText("Work after the correction")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

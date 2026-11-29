@@ -5,6 +5,7 @@ import { QueuedMessageDock, type QueuedMessage } from "../../renderer/components
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
+import { mergeConversationPages } from "../../renderer/hooks/useConversation";
 import type { ConversationSnapshot } from "../../renderer/types/conversation";
 
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
@@ -40,7 +41,7 @@ it("keeps a queued message visible and reports a failed removal", async () => {
 it.each([true, false])("renders a promoted queue prefix before its selected steer after reload (prior history loaded: %s)", (historyLoaded) => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const at = "2026-11-28T00:00:00Z";
-	const snapshot: ConversationSnapshot = {
+	let snapshot: ConversationSnapshot = {
 		...chatFixture,
 		latestSequence: 7,
 		turns: [
@@ -59,6 +60,15 @@ it.each([true, false])("renders a promoted queue prefix before its selected stee
 		],
 		batchedDeliveries: [{ turnId: "a", deliveredWithTurnId: "run", steerActivityId: "steer-b" }],
 	};
+	snapshot = mergeConversationPages([snapshot, {
+		...snapshot,
+		turns: ["a", "b", "c"].map(id => ({ id, state: "queued", requestedAt: at })),
+		items: [
+			...snapshot.items.filter(item => item.id === "a-message" || item.id === "c-message"),
+			{ ...messages[1]!.message, id: "b-message", turnId: "b", sequence: 3, text: "Selected queued prompt B" },
+		],
+		batchedDeliveries: [],
+	}])!;
 	if (!historyLoaded) snapshot.items = snapshot.items.filter(item => item.id !== "prompt" && item.id !== "work");
 	const assertOrder = () => {
 		const texts = [...(historyLoaded ? ["Work before steering"] : []), "Earlier queued prompt A", "Selected queued prompt B", "Reply after steering"];
