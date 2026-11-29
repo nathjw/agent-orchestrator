@@ -274,7 +274,6 @@ func readClaudeTimeline(ctx context.Context, path, nativeID, prefix string) (dom
 				if block.Name == "Agent" || block.Name == "Task" {
 					item.Kind = "subagent"
 				}
-				tools[block.ID] = len(b.Snapshot.Items)
 			}
 			if s.Kind == "tool_result" {
 				if index, ok := tools[block.ToolUseID]; ok {
@@ -293,8 +292,14 @@ func readClaudeTimeline(ctx context.Context, path, nativeID, prefix string) (dom
 					}
 				}
 			}
+			index := len(b.Snapshot.Items)
 			if !add(item) {
 				break
+			}
+			if s.Kind == "tool_call" && len(b.Snapshot.Items) > index {
+				// Results may follow after the display budget is exhausted. Only
+				// reference calls the builder actually retained in the snapshot.
+				tools[block.ID] = index
 			}
 		}
 		if r.Message.StopReason != "" && model >= 0 {

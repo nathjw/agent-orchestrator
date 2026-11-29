@@ -135,6 +135,73 @@ func TestClaudeTimelineRepeatedCatalogDoesNotExhaustHistory(t *testing.T) {
 	}
 }
 
+func TestClaudeTimelineToolResultsAfterDisplayLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+		text  string
+	}{
+		{"items", 2000, "response"},
+		{"content", 70, strings.Repeat("x", 64<<10)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			records := []map[string]any{
+				{"type": "assistant", "uuid": "retained", "timestamp": "2026-11-25T00:00:00Z", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "retained", "name": "Read", "input": map[string]any{}}}}},
+			}
+			for i := range tc.count {
+				records = append(records, map[string]any{"type": "assistant", "uuid": fmt.Sprint(i), "timestamp": "2026-11-25T00:00:01Z", "message": map[string]any{"role": "assistant", "content": tc.text}})
+			}
+			records = append(records,
+				map[string]any{"type": "assistant", "uuid": "omitted", "timestamp": "2026-11-25T00:00:02Z", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "omitted", "name": "Agent", "input": map[string]any{}}}}},
+				map[string]any{"type": "user", "uuid": "omitted-result", "timestamp": "2026-11-25T00:00:03Z", "toolUseResult": map[string]any{"agentId": "omitted-child"}, "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "omitted", "content": "Done"}}}},
+				map[string]any{"type": "user", "uuid": "retained-result", "timestamp": "2026-11-25T00:00:04Z", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "retained", "content": "Done"}}}},
+			)
+			out, children, err := readClaudeTimeline(t.Context(), writeContextTrace(t, records...), "native", "native:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Items) == 0 || len(out.Items) > 2000 || len(out.Warnings) == 0 || len(children) != 0 {
+				t.Fatalf("items = %d, warnings = %v, children = %v", len(out.Items), out.Warnings, children)
+			}
+			if tc.name == "content" && len(out.Items) >= 2000 {
+				t.Fatal("expected content limit before item limit")
+			}
+			tool := out.Items[0]
+			if tool.ID != "native:retained" || tool.Status != "completed" || tool.EndedAt == nil || tool.EndedAt.Sub(tool.StartedAt) != 4*time.Second {
+				t.Fatalf("retained tool lost completion: %+v", tool)
+			}
+			for _, item := range out.Items {
+				if item.ID == "native:omitted" {
+					t.Fatal("tool beyond display limit was retained")
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeTimelineUnansweredToolWithIncompleteTail(t *testing.T) {
+	path := writeContextTrace(t,
+		map[string]any{"type": "assistant", "uuid": "pending", "timestamp": "2026-11-25T00:00:00Z", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "tool_use", "id": "pending", "name": "Read", "input": map[string]any{}}}}},
+		map[string]any{"type": "last-prompt", "timestamp": "2026-11-25T00:00:01Z"},
+	)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := f.WriteString(`{"type":"user","sessionId":"native","message":`)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		t.Fatalf("append tail: %v; close: %v", writeErr, closeErr)
+	}
+	out, _, err := readClaudeTimeline(t.Context(), path, "native", "native:")
+	if err != nil || len(out.Items) != 1 {
+		t.Fatalf("items = %d, err = %v", len(out.Items), err)
+	}
+	if item := out.Items[0]; item.ID != "native:pending" || item.Status != "running" || item.EndedAt != nil {
+		t.Fatalf("unanswered tool lost pending state: %+v", item)
+	}
+}
+
 func TestClaudeTimelineNativeIntegration(t *testing.T) {
 	path, id := os.Getenv("AO_INSPECT_NATIVE_FILE"), os.Getenv("AO_INSPECT_NATIVE_ID")
 	if path == "" {
