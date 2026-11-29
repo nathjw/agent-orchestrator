@@ -139,6 +139,63 @@ func TestAutoMergeHoldsLaneUntilProviderConfirmedMerge(t *testing.T) {
 	}
 }
 
+func TestAutoMergeDoesNotWaitForLaunchCompletionNotice(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*mergeStore)
+		merge  bool
+	}{
+		{"cancelled launch after resume", func(*mergeStore) {}, true},
+		{"completed launch", func(s *mergeStore) { s.requests[0].Outcome = "completed" }, true},
+		{"notification dispatching", func(s *mergeStore) { s.requests[0].WakeState = "dispatching" }, true},
+		{"launch still running", func(s *mergeStore) { s.requests[0].Phase = "running" }, false},
+		{"uncertain launch", func(s *mergeStore) { s.requests[0].Outcome = "delivery_unknown" }, false},
+		{"uncertain notification", func(s *mergeStore) { s.requests[0].WakeState = "delivery_unknown" }, false},
+		{"different request", func(s *mergeStore) { s.requests[0].ID = "other-request" }, false},
+		{"different caller", func(s *mergeStore) { s.requests[0].CallerSessionID = "child" }, false},
+		{"different target", func(s *mergeStore) { s.requests[0].TargetSessionID = "child" }, false},
+		{"different operation", func(s *mergeStore) { s.requests[0].Operation = "send" }, false},
+		{"child callback pending", func(s *mergeStore) {
+			s.requests = append(s.requests, domain.CoordinationWork{ID: "child-work", CallerSessionID: "lead", TargetSessionID: "child", Phase: "finished", Outcome: "completed", WakeState: "pending"})
+		}, false},
+		{"review changes requested", func(s *mergeStore) { s.reviews[0].Verdict = domain.VerdictChangesRequested }, false},
+		{"checkpoint pause", func(s *mergeStore) { s.paused = true }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, st, _, scm := autoMergeFixture(t)
+			st.item.OrchestratorID = "former-orchestrator"
+			st.item.ResumeGeneration = st.queue.Generation
+			st.agents = append(st.agents, domain.SessionRecord{ID: st.item.OrchestratorID, Kind: domain.KindOrchestrator, IsTerminated: true, Activity: domain.Activity{State: domain.ActivityExited}})
+			st.requests = []domain.CoordinationWork{{
+				ID: domain.WorkQueueLeadRequestID(st.item.ID), CallerSessionID: st.item.OrchestratorID,
+				TargetSessionID: st.item.LeadSessionID, Operation: "spawn", Phase: "finished",
+				Outcome: "cancelled", WakeState: "pending", ErrorMessage: "Caller stopped or became read-only before dispatch",
+			}}
+			tc.change(st)
+			original := st.requests[0]
+			// Recreate the runtime with retained facts, as after a daemon restart.
+			restarted := SessionRuntime{Store: st, Sessions: r.Sessions, Merger: r.Merger}
+			if ready, _ := restarted.Ready(t.Context(), st.item); ready {
+				t.Fatal("unmerged PR released the lane")
+			}
+			err := restarted.Merge(t.Context(), st.item, st.queue.Generation)
+			if tc.merge {
+				if err != nil || scm.merges != 1 {
+					t.Fatalf("informational notification blocked approved PR: merges=%d err=%v", scm.merges, err)
+				}
+				if ready, err := restarted.Ready(t.Context(), st.item); err != nil || !ready {
+					t.Fatalf("provider-confirmed merge did not release the lane: ready=%v err=%v", ready, err)
+				}
+			} else if scm.merges != 0 {
+				t.Fatal("unfinished work or review fence allowed merge")
+			}
+			if got := st.requests[0]; got.ID != original.ID || got.Phase != original.Phase || got.Outcome != original.Outcome || got.WakeState != original.WakeState || got.CallerSessionID != original.CallerSessionID {
+				t.Fatal("readiness rewrote the retained receipt", got)
+			}
+		})
+	}
+}
+
 func TestAutoMergeFollowupRequiresItsOwnCurrentHeadReview(t *testing.T) {
 	r, st, sessions, scm := autoMergeFixture(t)
 	for cycle := 1; cycle <= 3; cycle++ {

@@ -483,6 +483,14 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 		if w.Outcome == "delivery_unknown" || w.WakeState == "delivery_unknown" {
 			return false, fmt.Errorf("request %s has uncertain delivery; inspect its receipt before continuing", w.ID)
 		}
+		// The daemon owns queue completion. Its launch-result notice to the
+		// orchestrator is informational, and may remain held after that caller
+		// stops. Keep the receipt and delivery fences intact, but do not make
+		// acceptance of this notice a prerequisite for merging finished work.
+		if w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" &&
+			w.CallerSessionID == i.OrchestratorID && w.TargetSessionID == i.LeadSessionID {
+			continue
+		}
 		if w.WakeState == "pending" || w.WakeState == "dispatching" {
 			return false, nil
 		}

@@ -259,6 +259,62 @@ func coordinationActor(t *testing.T, st *sqlite.Store) domain.SessionID {
 	return rec.ID
 }
 
+func TestFinishedLaunchNoticeToTerminatedCallerDoesNotHoldSettlement(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "held-launch-notice", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 2)
+	i = read(t, s, i.ID)
+	i.OrchestratorID, i.LeadSessionID = coordinationActor(t, st), coordinationActor(t, st)
+	i.Phase, i.DispatchAccepted, i.ResumeGeneration = "running", true, view(t, s).Queue.Generation
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	caller, _, err := st.GetSession(t.Context(), i.OrchestratorID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller.IsTerminated = true
+	caller.Activity.State = domain.ActivityExited
+	if err := st.UpdateSession(t.Context(), caller); err != nil {
+		t.Fatal(err)
+	}
+	root := domain.WorkQueueLeadRequestID(i.ID)
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{
+		ID: root, RequestHash: "launch", PayloadJSON: "{}", Operation: "spawn",
+		CallerSessionID: i.OrchestratorID, TargetSessionID: i.LeadSessionID, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCoordinationWork(t.Context(), root, "cancelled", "", "Caller stopped or became read-only before dispatch", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rt := SessionRuntime{Store: st}
+	if settled, err := rt.settledOwnedWork(t.Context(), i); err != nil || !settled {
+		t.Fatalf("finished launch notice held recovered work: settled=%v err=%v", settled, err)
+	}
+	saved, _, err := st.GetCoordinationWork(t.Context(), root)
+	if err != nil || saved.Phase != "finished" || saved.Outcome != "cancelled" || saved.WakeState != "pending" || saved.CallerSessionID != caller.ID {
+		t.Fatal("readiness changed the held completion notice", saved, err)
+	}
+	if saved, _, err := st.GetSession(t.Context(), caller.ID); err != nil || !saved.IsTerminated || saved.Activity.State != domain.ActivityExited {
+		t.Fatal("readiness changed the stopped caller", saved, err)
+	}
+	// An ordinary result callback still belongs to the worker's execution.
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{
+		ID: "worker-result", RequestHash: "result", PayloadJSON: "{}", Operation: "send",
+		CallerSessionID: i.LeadSessionID, TargetSessionID: caller.ID, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCoordinationWork(t.Context(), "worker-result", "completed", "result", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if settled, err := rt.settledOwnedWork(t.Context(), i); err != nil || settled {
+		t.Fatalf("worker callback was treated as informational: settled=%v err=%v", settled, err)
+	}
+}
+
 func TestStartedNoticeIsNotOwnedExecution(t *testing.T) {
 	s, st, _ := fixture(t)
 	i := add(t, s, "notice-ownership", view(t, s).Lanes[0].ID)

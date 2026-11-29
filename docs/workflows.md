@@ -31,6 +31,13 @@ using the saved prompt and settings. After confirmed startup it sends a deduplic
 Orchestrator command or acknowledgement is required; notice delivery does not gate
 task progress.
 
+The launch request's completion notice to the orchestrator is also informational.
+Once that request has finished with known delivery, its pending notification does
+not prevent a settled, reviewed task from merging or releasing its queue lane.
+This includes resumed work whose former orchestrator has terminated. The notice
+and its original recipient remain intact; ordinary worker callbacks, active work,
+uncertain delivery, and the current review and merge guards still hold the lane.
+
 Queue stop/start transitions send concise `NO ACTION NEEDED` notices to the project's
 existing Orchestrator. Stop notices identify queue-owned tasks and agents, distinguish
 pending or failed shutdown from confirmed shutdown, and prohibit manual messages or
