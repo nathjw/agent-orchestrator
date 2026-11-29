@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
@@ -28,6 +28,12 @@ export function useSessionBrowserLink(
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const active = session ? sessionIsActive(session) : false;
 	const hostId = session?.hostId;
+	const resolutionGeneration = useRef(0);
+	// Retire pending lookups at commit/unmount, including navigation away and
+	// back to the same host/session before a lookup finishes.
+	useLayoutEffect(() => () => {
+		resolutionGeneration.current++;
+	}, [session?.id, hostId, active]);
 
 	return useCallback(
 		(uri: string) => {
@@ -76,8 +82,10 @@ export function useSessionBrowserLink(
 				// An absolute path whose tail matches a workspace file is not
 				// necessarily that file, so the daemon says which root owns it
 				// before anything is previewed.
+				const generation = resolutionGeneration.current;
 				void (async () => {
 					const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
+					if (resolutionGeneration.current !== generation) return;
 					if (resolved?.kind === "workspace") openPreview(resolved.path, resolved.path);
 					else if (resolved?.kind) onUnownedFile?.(reference);
 					// The daemon could not classify the path (an older build). Its
