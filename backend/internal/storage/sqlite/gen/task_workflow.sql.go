@@ -475,9 +475,9 @@ func (q *Queries) SnapshotTaskOperationMembers(ctx context.Context, arg Snapshot
 }
 
 const suppressStoppedTaskCallbacks = `-- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_state='unavailable',wake_error='Task archived',updated_at=?1
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=?1
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
- AND wake_state IN ('pending','dispatching','delivery_unknown')
+ AND wake_state<>'accepted' AND wake_suppressed=0
 `
 
 type SuppressStoppedTaskCallbacksParams struct {
@@ -518,7 +518,7 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN m
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
   (target_session_id IN members AND phase<>'finished') OR
-  (caller_session_id IN members AND (wake_state IN ('pending','dispatching','delivery_unknown')
+  (caller_session_id IN members AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
    -- A checkpoint delivery can create a failure callback while stopping.
    OR (phase<>'finished' AND wake_state='unavailable'
     AND COALESCE(json_extract(payload_json, '$.pauseId'), '')<>''

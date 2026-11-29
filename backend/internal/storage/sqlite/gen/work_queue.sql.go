@@ -769,7 +769,7 @@ func (q *Queries) ListActiveWorkQueueItems(ctx context.Context, projectID string
 }
 
 const listFailedWorkQueueInputs = `-- name: ListFailedWorkQueueInputs :many
-SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message FROM coordination_work_requests w
+SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message, w.wake_suppressed FROM coordination_work_requests w
 WHERE w.id IN (SELECT request_id FROM work_queue_unretired_failed_inputs WHERE item_id=?1)
 ORDER BY w.created_at,w.id LIMIT 1001
 `
@@ -808,6 +808,7 @@ func (q *Queries) ListFailedWorkQueueInputs(ctx context.Context, itemID string) 
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
+			&i.WakeSuppressed,
 		); err != nil {
 			return nil, err
 		}
@@ -1078,7 +1079,7 @@ func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]W
 }
 
 const listWorkQueueOwnedRequests = `-- name: ListWorkQueueOwnedRequests :many
-SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message FROM coordination_work_requests w
+SELECT w.id, w.request_hash, w.caller_session_id, w.operation, w.payload_json, w.target_session_id, w.target_mode, w.phase, w.target_turn_id, w.target_launch_id, w.target_native_id, w.target_provider_turn_id, w.outcome, w.result_excerpt, w.error_message, w.wake_state, w.wake_error, w.created_at, w.updated_at, w.accepted_at, w.completed_at, w.wake_accepted_at, w.dispatch_started_at, w.dispatch_message, w.wake_suppressed FROM coordination_work_requests w
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
 JOIN work_queue_items i ON i.id = ?1
@@ -1124,6 +1125,7 @@ func (q *Queries) ListWorkQueueOwnedRequests(ctx context.Context, itemID string)
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
+			&i.WakeSuppressed,
 		); err != nil {
 			return nil, err
 		}

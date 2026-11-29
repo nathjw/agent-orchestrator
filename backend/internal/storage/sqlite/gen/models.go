@@ -424,6 +424,7 @@ type CoordinationWorkRequest struct {
 	WakeAcceptedAt       sql.NullTime
 	DispatchStartedAt    sql.NullTime
 	DispatchMessage      string
+	WakeSuppressed       bool
 }
 
 type Cue struct {

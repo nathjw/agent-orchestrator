@@ -118,7 +118,12 @@ The production command adapter now stops lead and child execution, side chats,
 reviewers, previews, shells, and non-spared containers before committing stop
 receipts. Confirmed completion freezes execution. Archive of completed tasks
 commits without another runtime inventory. Explicit stop-and-archive settles
-owned pauses and callback obligations after shutdown. Restore reveals history;
+owned pauses and callback obligations after shutdown. This includes outbound
+checkpoint callbacks whose delivery to another task is still unfinished. A
+persisted suppression flag prevents late failures or dispatcher retries from
+reviving those callbacks, including after restore/reopen; the other task's
+admitted delivery and outcome remain intact. Normal completion still waits for
+unsuppressed callback obligations. Restore reveals history;
 explicit resume reopens a completed task and recreates a missing workspace.
 Runtime exit leaves worker lifecycle open; general session updates cannot change
 the archive projection. Stop retries retain the exact terminal handle until their

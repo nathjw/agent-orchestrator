@@ -68,7 +68,7 @@ func (q *Queries) AcceptCoordinationNativeTurn(ctx context.Context, arg AcceptCo
 const acceptCoordinationNativeWake = `-- name: AcceptCoordinationNativeWake :execrows
 UPDATE coordination_work_requests SET wake_state = 'accepted', wake_error = '',
     wake_accepted_at = ?1, updated_at = ?1
-WHERE id = ?2 AND caller_session_id = ?3 AND phase = 'finished' AND wake_state <> 'accepted'
+WHERE id = ?2 AND caller_session_id = ?3 AND phase = 'finished' AND wake_state <> 'accepted' AND wake_suppressed = 0
 `
 
 type AcceptCoordinationNativeWakeParams struct {
@@ -113,7 +113,7 @@ func (q *Queries) BeginCoordinationDispatch(ctx context.Context, arg BeginCoordi
 
 const beginCoordinationWake = `-- name: BeginCoordinationWake :execrows
 UPDATE coordination_work_requests SET wake_state = 'dispatching', wake_error = '', updated_at = ?
-WHERE id = ? AND phase = 'finished' AND wake_state = 'pending'
+WHERE id = ? AND phase = 'finished' AND wake_state = 'pending' AND wake_suppressed = 0
 `
 
 type BeginCoordinationWakeParams struct {
@@ -220,7 +220,7 @@ func (q *Queries) DeferCoordinationDispatch(ctx context.Context, arg DeferCoordi
 const finishCoordinationWork = `-- name: FinishCoordinationWork :execrows
 UPDATE coordination_work_requests SET phase = 'finished', outcome = ?1, result_excerpt = ?2, error_message = ?3,
     completed_at = ?4, updated_at = ?4,
-    wake_state = CASE WHEN wake_state = 'unavailable' AND (?1 = 'failed' OR ?1 = 'delivery_unknown')
+    wake_state = CASE WHEN wake_suppressed = 0 AND wake_state = 'unavailable' AND (?1 = 'failed' OR ?1 = 'delivery_unknown')
         AND COALESCE(json_extract(payload_json, '$.pauseId'), '') <> ''
         AND COALESCE(json_extract(payload_json, '$.pauseStage'), '') <> 'ready'
         THEN 'pending' ELSE wake_state END
@@ -261,7 +261,7 @@ func (q *Queries) GetCoordinationJoinMember(ctx context.Context, requestID strin
 }
 
 const getCoordinationWork = `-- name: GetCoordinationWork :one
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests WHERE id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests WHERE id = ?
 `
 
 func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (CoordinationWorkRequest, error) {
@@ -292,6 +292,7 @@ func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (Coordinat
 		&i.WakeAcceptedAt,
 		&i.DispatchStartedAt,
 		&i.DispatchMessage,
+		&i.WakeSuppressed,
 	)
 	return i, err
 }
@@ -344,7 +345,7 @@ func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordina
 }
 
 const listCoordinationWorkByCaller = `-- name: ListCoordinationWorkByCaller :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests WHERE caller_session_id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests WHERE caller_session_id = ?
 ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -387,6 +388,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
+			&i.WakeSuppressed,
 		); err != nil {
 			return nil, err
 		}
@@ -402,7 +404,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 }
 
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message FROM coordination_work_requests
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests
 WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
 ORDER BY updated_at, created_at, id LIMIT ?
 `
@@ -441,6 +443,7 @@ func (q *Queries) ListOutstandingCoordinationWork(ctx context.Context, limit int
 			&i.WakeAcceptedAt,
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
+			&i.WakeSuppressed,
 		); err != nil {
 			return nil, err
 		}
@@ -519,7 +522,7 @@ func (q *Queries) SetCoordinationTarget(ctx context.Context, arg SetCoordination
 const setCoordinationWakeState = `-- name: SetCoordinationWakeState :execrows
 UPDATE coordination_work_requests SET wake_state = ?, wake_error = ?,
     wake_accepted_at = ?, updated_at = ?
-WHERE id = ? AND phase = 'finished' AND wake_state <> 'accepted'
+WHERE id = ? AND phase = 'finished' AND wake_state <> 'accepted' AND wake_suppressed = 0
 `
 
 type SetCoordinationWakeStateParams struct {

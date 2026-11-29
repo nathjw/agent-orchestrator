@@ -71,7 +71,7 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN m
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
   (target_session_id IN members AND phase<>'finished') OR
-  (caller_session_id IN members AND (wake_state IN ('pending','dispatching','delivery_unknown')
+  (caller_session_id IN members AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
    -- A checkpoint delivery can create a failure callback while stopping.
    OR (phase<>'finished' AND wake_state='unavailable'
     AND COALESCE(json_extract(payload_json, '$.pauseId'), '')<>''
@@ -108,9 +108,9 @@ UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',err
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)) AND phase<>'finished';
 
 -- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_state='unavailable',wake_error='Task archived',updated_at=sqlc.arg(now)
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=sqlc.arg(now)
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
- AND wake_state IN ('pending','dispatching','delivery_unknown');
+ AND wake_state<>'accepted' AND wake_suppressed=0;
 
 -- name: RejectStoppedTaskEdits :exec
 UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)

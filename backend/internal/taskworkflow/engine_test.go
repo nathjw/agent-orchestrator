@@ -395,3 +395,87 @@ func TestConflictingRequestDoesNotPrepareExternalEffects(t *testing.T) {
 		})
 	}
 }
+
+func TestExplicitArchiveSuppressesOutboundCheckpointCallback(t *testing.T) {
+	for _, timing := range []string{"unfinished", "failure during stop", "failure after reopen"} {
+		t.Run(timing, func(t *testing.T) {
+			s, effect, req := fixture(t)
+			now := time.Now().UTC()
+			other, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "task", Kind: domain.KindWorker, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, _, err := s.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "outbound-checkpoint", CallerSessionID: req.TaskID, TargetSessionID: other.ID, Operation: "send", RequestHash: "checkpoint-hash", PayloadJSON: `{"pauseId":"checkpoint","pauseStage":"instruction"}`, WakeState: "unavailable", CreatedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			engine := taskworkflow.New(s, effect)
+			run := func(command domain.TaskCommand, requestID string) domain.TaskWorkflow {
+				t.Helper()
+				task, _, err := s.GetTaskWorkflow(t.Context(), req.TaskID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Command, req.RequestID, req.ExpectedRevision = command, requestID, task.Revision
+				task, err = engine.Run(t.Context(), req)
+				if err != nil || task.Operation != nil {
+					t.Fatalf("%s: %+v %v", command, task, err)
+				}
+				return task
+			}
+			if timing == "failure during stop" {
+				effect.afterStop = func() {
+					if err := s.FinishCoordinationWork(t.Context(), work.ID, "failed", "", "delivery failed", now); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			task := run(domain.TaskStopAndArchive, "archive-checkpoint-caller")
+			if task.Lifecycle != domain.TaskArchived {
+				t.Fatalf("archive: %+v", task)
+			}
+			assertSuppressed := func() domain.CoordinationWork {
+				t.Helper()
+				w, found, err := s.GetCoordinationWork(t.Context(), work.ID)
+				if err != nil || !found || w.WakeState != "unavailable" || w.WakeError != "Task archived" {
+					t.Fatalf("callback: %+v %v", w, err)
+				}
+				return w
+			}
+			w := assertSuppressed()
+			if timing != "failure during stop" && (w.Phase != "pending" || w.CompletedAt != nil) {
+				t.Fatalf("archive cancelled another task's delivery: %+v", w)
+			}
+			otherTask, _, err := s.GetTaskWorkflow(t.Context(), other.ID)
+			if err != nil || otherTask.Lifecycle != domain.TaskOpen || otherTask.Operation != nil {
+				t.Fatalf("target mutated: %+v %v", otherTask, err)
+			}
+			if timing == "failure after reopen" {
+				run(domain.TaskRestore, "restore-checkpoint-caller")
+				run(domain.TaskReopen, "reopen-checkpoint-caller")
+			}
+			outcome := "failed"
+			if timing == "unfinished" {
+				outcome = "delivery_unknown"
+			}
+			if err := s.FinishCoordinationWork(t.Context(), work.ID, outcome, "late outcome", "late delivery failure", now); err != nil {
+				t.Fatal(err)
+			}
+			w = assertSuppressed()
+			if w.Phase != "finished" || (timing != "failure during stop" && w.Outcome != outcome) {
+				t.Fatalf("lost target outcome: %+v", w)
+			}
+			// A stale dispatcher cannot undo suppression either, even after reopen.
+			if err := s.SetCoordinationWakeState(t.Context(), work.ID, "pending", "late retry", now); err != nil {
+				t.Fatal(err)
+			}
+			assertSuppressed()
+			if timing == "failure after reopen" {
+				began, err := s.BeginCoordinationWake(t.Context(), work.ID, now)
+				if err != nil || began {
+					t.Fatalf("suppressed callback dispatched: %v %v", began, err)
+				}
+			}
+		})
+	}
+}
