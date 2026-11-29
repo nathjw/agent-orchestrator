@@ -192,7 +192,7 @@ func TestTransitionOutboxMetadataReachesChatAfterRestart(t *testing.T) {
 }
 
 func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
-	for _, outcome := range []string{"late_receipt", "rollback_to_tui"} {
+	for _, outcome := range []string{"late_receipt", "rollback_to_tui", "chat_unconfirmed", "chat_accepted"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx := t.Context()
 			st, err := sqlite.Open(t.TempDir())
@@ -287,6 +287,68 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 			pending(second.ID, 1)
 			if requeued := outgoing("unconfirmed"); !reflect.DeepEqual(requeued, original) {
 				t.Fatalf("requeue changed attempted activity: before=%+v after=%+v", original, requeued)
+			}
+
+			if outcome == "chat_unconfirmed" || outcome == "chat_accepted" {
+				state := "unconfirmed"
+				if outcome == "chat_accepted" {
+					// Acceptance can arrive before the old outbox is acknowledged.
+					rec, _, err := st.GetSession(ctx, recipient.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if applied, err := st.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(ctx, rec, rec.Revision, "stable-delivery"); err != nil || !applied {
+						t.Fatalf("native receipt: %v %v", applied, err)
+					}
+					state = "sent"
+				}
+				beforeMove := outgoing(state)
+				recipientConversation, err := st.CreateConversation(ctx, "recipient", domain.ConversationScopeSession, "proj", recipient.ID, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if changed, err := st.CommitSessionControllerEpoch(ctx, recipient.ID, domain.SessionModeTUI, domain.SessionModeChat, "native", now); err != nil || !changed {
+					t.Fatalf("commit Chat epoch: %v %v", changed, err)
+				}
+				if changed, err := st.AdvanceSessionInterfaceTransition(ctx, second.ID, second.Phase, domain.SessionInterfaceTransitionCompleted, "native", "", "", now); err != nil || !changed {
+					t.Fatalf("complete transition: %v %v", changed, err)
+				}
+				rec, _, err := st.GetSession(ctx, recipient.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if changed, err := st.SetSessionHibernated(ctx, rec.ID, rec.Revision, &now); err != nil || !changed {
+					t.Fatalf("hibernate Chat: %v %v", changed, err)
+				}
+				// A real sleeping Chat would queue an instruction if replay reached it.
+				chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, NewID: uuid.NewString})
+				manager = New(Deps{Store: st, Messenger: messenger, Chat: transitionMetadataChat{service: chat}})
+				err = manager.deliverTransitionMessages(ctx, second)
+				if state == "unconfirmed" {
+					if !errors.Is(err, ErrDeliveryUnconfirmed) {
+						t.Fatalf("uncertain Chat replay: %v", err)
+					}
+					pending(second.ID, 1)
+				} else {
+					if err != nil {
+						t.Fatalf("accepted Chat replay: %v", err)
+					}
+					pending(second.ID, 0)
+				}
+				if afterMove := outgoing(state); !reflect.DeepEqual(afterMove, beforeMove) {
+					t.Fatalf("Chat changed native evidence: before=%+v after=%+v", beforeMove, afterMove)
+				}
+				if err := manager.send(ctx, recipient.ID, "conflicting content", "stable-delivery", ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); !errors.Is(err, domain.ErrClientMessageConflict) {
+					t.Fatalf("conflicting Chat replay: %v", err)
+				}
+				snapshot, err := st.LoadConversationSnapshot(ctx, recipientConversation.ID)
+				if err != nil || len(snapshot.Messages) != 0 || len(snapshot.Turns) != 0 {
+					t.Fatalf("Chat redispatched native instruction: %+v err=%v", snapshot, err)
+				}
+				if len(messenger.msgs) != 1 {
+					t.Fatalf("native writes=%d", len(messenger.msgs))
+				}
+				return
 			}
 
 			if outcome == "rollback_to_tui" {

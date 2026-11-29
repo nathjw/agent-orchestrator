@@ -5442,6 +5442,9 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 // SendSemanticWithOptions preserves the sender of explicitly tracked work while
 // retaining the same durable acceptance boundary as internal report delivery.
 func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
+	if handled, err := m.replayNativeOutgoing(ctx, id, domain.WrapReportDelivery(clientMessageID, message), clientMessageID, options); handled {
+		return err
+	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
@@ -5486,7 +5489,7 @@ func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.Session
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation); err != nil {
+	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation, true); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -5566,7 +5569,7 @@ func (m *Manager) InterruptTUI(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil, false)
 }
 
 func (m *Manager) sendWithConfirmationStop(
@@ -5575,6 +5578,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
+	trustedEnvelope bool,
 ) (sendErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
@@ -5584,6 +5588,11 @@ func (m *Manager) sendWithConfirmationStop(
 		return fmt.Errorf("send %s: interface transition: %w", id, err)
 	} else if queued {
 		return nil
+	}
+	// A native attempt survives interface changes. Read it before Chat can
+	// enqueue a second instruction or overwrite its original acceptance evidence.
+	if handled, err := m.replayNativeOutgoing(ctx, id, message, clientMessageID, options); handled {
+		return err
 	}
 	// Chat mode has no pane to type into, so it does not go through the messenger
 	// at all. Without this branch the send reached the runtime guard and was
@@ -5606,7 +5615,9 @@ func (m *Manager) sendWithConfirmationStop(
 	clientMessageID = key
 	writeAttempted := false
 	defer func() { finish(sendErr, writeAttempted) }()
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	// Semantic sends explicitly identify their daemon-added envelope. An authored
+	// agent body that resembles one must still get the reserved outer delivery ID.
+	if _, coordination := domain.CoordinationDeliveryID(message); (!coordination || (nativeOutgoingAuthor(options) && !trustedEnvelope)) && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()

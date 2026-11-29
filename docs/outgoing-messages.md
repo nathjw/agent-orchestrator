@@ -37,6 +37,9 @@ Different recipients and repeated intentional sends remain distinct.
 `transitionId`, `outboxId`) identify the underlying records. The source kind may
 change when a pending transition is accepted by Chat; the activity ID does not.
 Native attempts also retain `runtimeLaunchId`, fencing acceptance to that launch.
+For authored native content, including text that resembles an AO envelope, the
+dispatched outer envelope carries the reserved delivery ID. Trusted wrapping added
+by semantic sends retains its own known correlation key.
 
 ## Detail and evidence
 
@@ -79,7 +82,10 @@ existing activity triggers emit CDC once. There is no second durable ledger or
 manual change-log emission. Native sends reserve an activity before provider I/O;
 exact acceptance settles it inside the fenced session observation transaction.
 Accepted retries return the existing result. An unresolved reserved native
-identity cannot redispatch. Requeueing through another interface transition preserves
+identity cannot redispatch. Existing native facts are checked before dispatching
+to Chat after an interface change: unconfirmed attempts stay blocked, and confirmed
+attempts acknowledge the outbox without another Chat message or turn. Payload and
+sender conflicts remain errors. Requeueing through another interface transition preserves
 the attempted state, diagnostic and original runtime launch; rollback to TUI does
 not reset an uncertain attempt to pending. Only still-pending intake can update
 its transition/outbox association. A definite pre-acceptance rejection can retry safely.

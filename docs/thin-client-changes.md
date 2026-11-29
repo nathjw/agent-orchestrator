@@ -28,7 +28,9 @@ and recovery. Native activity/command success cannot manufacture Sent; exact
 receipts settle the existing event. Requeueing and TUI rollback preserve uncertain
 native attempts and launch evidence, preventing duplicate dispatch. Proven
 pre-write failures remain retryable, and unkeyed agent API steers receive durable
-attempt handles independent of notification subscriptions. Sender
+attempt handles independent of notification subscriptions. Native replay facts
+also gate dispatch after a move to Chat; envelope-like authored content retains
+the reserved outer delivery key. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 

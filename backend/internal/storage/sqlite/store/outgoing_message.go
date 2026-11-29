@@ -12,6 +12,35 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// NativeOutgoingState reads an existing native attempt before interface selection.
+// It never reserves a new attempt or changes a stored acceptance fact.
+func (s *Store) NativeOutgoingState(ctx context.Context, target domain.SessionID, deliveryID, text string, metadata *domain.MessageMetadata) (string, error) {
+	old, err := s.qr.OutgoingActivityByID(ctx, domain.OutgoingDeliveryActivityID(target, deliveryID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var detail domain.OutgoingMessageDetail
+	if err := json.Unmarshal([]byte(old.DetailJson), &detail); err != nil {
+		return "", err
+	}
+	if detail.DeliveryMode != "native" {
+		return "", nil
+	}
+	if !sameOutgoingRequest(detail, text, metadata) {
+		return "", domain.ErrClientMessageConflict
+	}
+	return detail.State, nil
+}
+
+func sameOutgoingRequest(d domain.OutgoingMessageDetail, text string, metadata *domain.MessageMetadata) bool {
+	return metadata != nil && metadata.Sender != nil && d.MessageMetadata != nil && d.MessageMetadata.Sender != nil &&
+		d.Text == text && d.MessageMetadata.Sender.SessionID == metadata.Sender.SessionID &&
+		d.MessageMetadata.Intent == metadata.Intent && d.MessageMetadata.Summary == metadata.Summary
+}
+
 // ReserveNativeOutgoing persists the sender's exact conversation and source
 // envelope before native I/O. Existing unresolved identities never redispatch.
 func (s *Store) ReserveNativeOutgoing(ctx context.Context, target domain.SessionID, deliveryID, launch, text string, metadata *domain.MessageMetadata, at time.Time) (string, error) {
@@ -29,7 +58,7 @@ func (s *Store) ReserveNativeOutgoing(ctx context.Context, target domain.Session
 			if err = json.Unmarshal([]byte(old.DetailJson), &d); err != nil {
 				return err
 			}
-			if d.MessageMetadata == nil || d.MessageMetadata.Sender == nil || d.Text != text || d.MessageMetadata.Sender.SessionID != metadata.Sender.SessionID || d.MessageMetadata.Intent != metadata.Intent || d.MessageMetadata.Summary != metadata.Summary {
+			if !sameOutgoingRequest(d, text, metadata) {
 				return domain.ErrClientMessageConflict
 			}
 			state = d.State

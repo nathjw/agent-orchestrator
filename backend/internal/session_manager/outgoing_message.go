@@ -13,13 +13,41 @@ type nativeOutgoingStore interface {
 	FailNativeOutgoing(context.Context, domain.SessionID, string, string, string, time.Time) error
 }
 
+func nativeOutgoingAuthor(options ports.MessageDeliveryOptions) bool {
+	if options.AuthoredByUser || options.SenderSessionID == "" {
+		return false
+	}
+	metadata := options.MessageMetadata
+	return metadata == nil || (metadata.Emitter.Kind == "session" && metadata.RequestID == "")
+}
+
+func (m *Manager) replayNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (bool, error) {
+	reader, ok := m.store.(interface {
+		NativeOutgoingState(context.Context, domain.SessionID, string, string, *domain.MessageMetadata) (string, error)
+	})
+	if !ok || key == "" || !nativeOutgoingAuthor(options) {
+		return false, nil
+	}
+	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, key, options.Purpose, domain.MessageIdentity{Kind: "session", SessionID: domain.SessionID(options.SenderSessionID)})
+	metadata.Sender = &metadata.Emitter
+	state, err := reader.NativeOutgoingState(ctx, target, key, text, metadata)
+	if err != nil {
+		return true, err
+	}
+	switch state {
+	case "sent":
+		return true, nil
+	case "", "pending", "failed":
+		return false, nil
+	default:
+		return true, ErrDeliveryUnconfirmed
+	}
+}
+
 func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error, bool), bool, error) {
 	noop := func(error, bool) {}
 	store, ok := m.store.(nativeOutgoingStore)
-	if !ok || options.AuthoredByUser || options.SenderSessionID == "" || text == "" {
-		return key, noop, false, nil
-	}
-	if metadata := options.MessageMetadata; metadata != nil && (metadata.Emitter.Kind != "session" || metadata.RequestID != "") {
+	if !ok || !nativeOutgoingAuthor(options) || text == "" {
 		return key, noop, false, nil
 	}
 	sender, found, err := m.store.GetSession(ctx, domain.SessionID(options.SenderSessionID))
