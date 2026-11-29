@@ -121,65 +121,87 @@ function failedChecks(text: string): FailedCheck[] | null {
 // Comment bodies are free text, so a body line can look like the next comment's
 // heading. Headings must number 1..N for the N the message announces; anything
 // else is not read as comments.
-function reviewComments(text: string, announced: number, batch = false): ReviewComment[] | null {
-	const closing = batch ? text.length : text.lastIndexOf("\n\nAddress each comment and push fixes.");
+function reviewComments(text: string, announced: number): ReviewComment[] | null {
+	const closing = text.lastIndexOf("\n\nAddress each comment and push fixes.");
 	const headings = [...text.matchAll(new RegExp(String.raw`\n\n(\d+)\. ([^\n]+) \(@(${LOGIN})\):\n`, "g"))];
 	if (closing < 0 || headings.length !== announced || headings.some((heading, index) => Number(heading[1]) !== index + 1)) return null;
 	return headings.map((heading, index) => {
 		const end = headings[index + 1]?.index ?? closing;
 		const lines = text.slice(heading.index! + heading[0].length, end).replace(/\s+$/, "").split("\n");
-		while (lines.length > 0 && /^ {3}(?:https?:\/\/\S+|Thread ID: .*|Comment ID: .*)$/.test(lines.at(-1)!)) lines.pop();
+		while (lines.length > 0 && /^ {3}(?:https?:\/\/\S+|Thread ID: .*)$/.test(lines.at(-1)!)) lines.pop();
 		const at = heading[2] === "(general)" ? undefined : /^(.*?)(?::(\d+))?$/.exec(heading[2]!);
 		return { path: at?.[1] || undefined, line: at?.[2] ? Number(at[2]) : undefined, author: heading[3]!, body: lines.join("\n").trim() };
 	});
 }
 
 // Read from the end: the review URL and ID follow the free-text body.
-function changesRequested(text: string, batch = false): { body: string; url?: string } | null {
-	const closing = batch ? text.length : text.lastIndexOf("\n\nAddress the requested changes and push.");
+function changesRequested(text: string): { body: string; url?: string } | null {
+	const closing = text.lastIndexOf("\n\nAddress the requested changes and push.");
 	if (closing < 0) return null;
 	let rest = text.slice(0, closing);
-	if (batch) rest = rest.replace(/\nReviewed commit: [^\n]*$/, "");
 	const id = /\nReview ID: [^\n]*$/.exec(rest);
 	if (id) rest = rest.slice(0, id.index);
 	const url = /\n\nReview URL: (\S+)$/.exec(rest);
 	if (url) rest = rest.slice(0, url.index);
-	if (batch && !new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n\nReview body:\n[\s\S]*)?$`).test(rest)) return null;
 	const bodyAt = rest.indexOf("\n\nReview body:\n");
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
 }
 
-// lifecycle sends comments and changes-requested summaries in one input. The
-// shared PR footer precedes its workflow guidance, and headings say "your PR".
+// New batches separate authored bodies from metadata in JSON fields. Persisted
+// prose batches retain their original text beneath a neutral PR heading.
 function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFeedback" }> | null {
+	const structured = /^Orchestrator review feedback \(v1\):\n([^\n]+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text);
+	if (structured) {
+		try {
+			const payload: unknown = JSON.parse(structured[1]!);
+			if (!feedbackObject(payload) || typeof payload.pr !== "string" || !Array.isArray(payload.comments) || !Array.isArray(payload.reviews)) return null;
+			const pr = feedbackPullRequest(payload.pr);
+			if (!pr) return null;
+			const comments: ReviewComment[] = [];
+			const events: ReviewFeedbackEvent[] = [];
+			for (const comment of payload.comments) {
+				if (!feedbackObject(comment) || typeof comment.author !== "string" || typeof comment.body !== "string"
+					|| (comment.path !== undefined && typeof comment.path !== "string")
+					|| (comment.line !== undefined && (typeof comment.line !== "number" || !Number.isSafeInteger(comment.line) || comment.line < 0))) return null;
+				comments.push({ author: comment.author, body: comment.body, path: comment.path as string | undefined, line: comment.line as number | undefined });
+			}
+			if (comments.length) events.push({ kind: "reviewComments", pr, comments });
+			for (const review of payload.reviews) {
+				if (!feedbackObject(review) || typeof review.author !== "string" || typeof review.body !== "string"
+					|| (review.url !== undefined && typeof review.url !== "string")) return null;
+				events.push({ kind: "changesRequested", pr: { ...pr, url: review.url as string | undefined || pr.url }, author: review.author, body: review.body });
+			}
+			return events.length ? { kind: "reviewFeedback", events } : null;
+		} catch {
+			return null;
+		}
+	}
 	const footerAt = text.lastIndexOf("\nPR: ");
 	const footer = /^\nPR: (https?:\/\/\S+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text.slice(footerAt));
 	if (!footer) return null;
-	let number: number;
-	try {
-		const path = new URL(footer[1]!).pathname;
-		number = Number(/\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(path)?.[1]);
-	} catch {
-		return null;
-	}
-	if (!Number.isSafeInteger(number) || number <= 0) return null;
-	const pr = { number, url: footer[1] };
+	const pr = feedbackPullRequest(footer[1]!);
+	if (!pr) return null;
 	const body = text.slice(0, footerAt).trimEnd();
 	const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(body);
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(body);
 	if (!announced && !reviewer) return null;
-	// Neither headings nor ID trailers delimit free-text bodies. A mixed batch
-	// is indistinguishable from a quoted batch fragment. Keep it as one PR
-	// snapshot without assigning identities to any embedded review headings.
-	if (/\n\nA changes-requested review from @/.test(body)) {
-		return { kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr, body }] };
+	// Prose metadata is indistinguishable from authored body lines. Preserve
+	// old payloads intact instead of inferring identities or stripping text.
+	return { kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr, body }] };
+}
+
+function feedbackObject(value: unknown): value is Record<string, unknown> {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function feedbackPullRequest(url: string): PullRequestRef | null {
+	try {
+		const parsed = new URL(url);
+		const number = Number(/\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(parsed.pathname)?.[1]);
+		return /^https?:$/.test(parsed.protocol) && Number.isSafeInteger(number) && number > 0 ? { number, url } : null;
+	} catch {
+		return null;
 	}
-	if (announced) {
-		const comments = reviewComments(body, Number(announced[1]), true);
-		return comments?.length ? { kind: "reviewFeedback", events: [{ kind: "reviewComments", pr, comments }] } : null;
-	}
-	const review = changesRequested(body, true);
-	return review ? { kind: "reviewFeedback", events: [{ kind: "changesRequested", pr: { ...pr, url: review.url ?? pr.url }, author: reviewer![1], body: review.body }] } : null;
 }
 
 function readPullRequestNudge(text: string): Automation | null {

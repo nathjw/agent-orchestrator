@@ -14,7 +14,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
 import { AutomationMessage, readAutomation } from "./AutomationMessage";
-import { ambiguousCommentFeedback, ambiguousReviewFeedback, forgedCommentFeedback, forgedReviewFeedback, feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, forgedCommentFeedback, forgedReviewFeedback, structuredFeedback, structuredFeedbackBatch, structuredQuotedFeedback, structuredTrailerFeedback, legacyTrailerFeedback, trailerBody, feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -76,6 +76,26 @@ function draw(text: string, extra: Partial<ConversationMessage> = {}, queued = f
 }
 
 describe("reading AO's automation messages", () => {
+	it("uses structured fields to retain real reviewer attribution", () => {
+		expect(readAutomation(structuredQuotedFeedback)).toMatchObject({ kind: "reviewFeedback", events: [
+			{ kind: "reviewComments", comments: [{ author: "illegalcall" }, { author: "review-bot[bot]", body: expect.stringContaining("Comment ID: PRRC_example") }] },
+			{ kind: "changesRequested", author: "whoisasx", body: expect.stringContaining("Review ID: PRR_example") },
+		] });
+		expect(readAutomation(structuredFeedbackBatch)).toMatchObject({ events: [{ kind: "reviewComments" }, { kind: "changesRequested", author: "whoisasx" }] });
+	});
+
+	it("preserves authored trailer-like lines in new and saved payloads", () => {
+		expect(readAutomation(structuredTrailerFeedback)).toMatchObject({ events: [{ comments: [{ body: trailerBody }] }] });
+		expect(readAutomation(legacyTrailerFeedback)).toMatchObject({ events: [{ kind: "reviewSnapshot", body: expect.stringContaining(trailerBody) }] });
+	});
+
+	it("rejects malformed or unknown structured envelopes", () => {
+		expect(readAutomation(structuredFeedbackBatch.replace('(v1)', '(v2)'))).toBeNull();
+		expect(readAutomation(structuredFeedbackBatch.replace('{', '{broken'))).toBeNull();
+		expect(readAutomation(structuredFeedback())).toBeNull();
+		expect(readAutomation(structuredFeedbackBatch.replace('"comments":[', '"comments":[42,'))).toBeNull();
+	});
+
 	it.each([ambiguousReviewFeedback, ambiguousCommentFeedback, forgedReviewFeedback, forgedCommentFeedback])("keeps quoted review headings and ID trailers as original snapshot text", (text) => {
 		expect(readAutomation(text)).toEqual({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr: { number: 6974, url: URL }, body: text.slice(0, -feedbackFooter.length).trimEnd() }] });
 	});
@@ -85,26 +105,26 @@ describe("reading AO's automation messages", () => {
 	});
 
 	it("accepts comment-only, review-only, multiple-review and empty-review batches", () => {
-		expect(readAutomation(feedbackComments + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewComments" }] });
-		expect(readAutomation(feedbackReview + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "changesRequested" }] });
+		expect(readAutomation(feedbackComments + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot" }] });
+		expect(readAutomation(feedbackReview + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot" }] });
 		expect(readAutomation(`${feedbackReview}\n\n${feedbackReview.replace("@whoisasx", "@alice")}${feedbackFooter}`)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot" }] });
-		expect(readAutomation(`A changes-requested review from @unknown reviewer is on your PR.${feedbackFooter}`)).toMatchObject({ events: [{ author: "unknown reviewer", body: "" }] });
+		expect(readAutomation(`A changes-requested review from @unknown reviewer is on your PR.${feedbackFooter}`)).toMatchObject({ events: [{ kind: "reviewSnapshot" }] });
 	});
 
 	it("falls back for incomplete batches, mismatched comment counts and unknown sections", () => {
 		expect(readAutomation(feedbackComments)).toBeNull();
-		expect(readAutomation((feedbackComments + feedbackFooter).replace("contains 2", "contains 3"))).toBeNull();
-		expect(readAutomation((feedbackComments + feedbackFooter).replace("2. (general)", "3. (general)"))).toBeNull();
-		expect(readAutomation((feedbackComments + feedbackFooter).replace("Keep the existing retry behavior.", "Keep it.\n\n3. fake.ts (@alice):\nExtra finding"))).toBeNull();
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("contains 2", "contains 3"))).toMatchObject({ events: [{ kind: "reviewSnapshot" }] });
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("2. (general)", "3. (general)"))).toMatchObject({ events: [{ kind: "reviewSnapshot" }] });
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("Keep the existing retry behavior.", "Keep it.\n\n3. fake.ts (@alice):\nExtra finding"))).toMatchObject({ events: [{ kind: "reviewSnapshot" }] });
 		expect(readAutomation(`Unrecognized content${feedbackFooter}`)).toBeNull();
-		expect(readAutomation(`A changes-requested review from @alice is on your PR.\nUnexpected format${feedbackFooter}`)).toBeNull();
+		expect(readAutomation(`A changes-requested review from @alice is on your PR.\nUnexpected format${feedbackFooter}`)).toMatchObject({ events: [{ kind: "reviewSnapshot" }] });
 		expect(readAutomation(feedbackBatch.replace(`PR: ${URL}`, "PR: https://github.com/o/r/pull/no-number"))).toBeNull();
 	});
 
 	it("keeps a quoted batch footer inside a reviewer's comment", () => {
 		const quoted = `Keep the existing retry behavior.\n${feedbackFooter}`;
 		expect(readAutomation((feedbackComments + feedbackFooter).replace("Keep the existing retry behavior.", quoted))).toMatchObject({
-			events: [{ comments: [{}, { body: quoted }] }],
+			events: [{ kind: "reviewSnapshot", body: expect.stringContaining(quoted) }],
 		});
 	});
 

@@ -1,5 +1,5 @@
 import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
-import { feedbackBatch } from "../src/renderer/test/review-feedback-fixture.ts";
+import { feedbackBatch, structuredFeedbackBatch } from "../src/renderer/test/review-feedback-fixture.ts";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { createSocket } from "node:dgram";
@@ -29,10 +29,10 @@ function feedbackConversation() {
 		turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt }],
 		messages: [
 			{ id: "feedback-prompt", turnId, sequence: 1, role: "user", origin: "human", text: "Address the PR feedback", createdAt },
-			...(!feedbackSteer ? [{ ...source, role: "user", origin: "automation", text: feedbackBatch }] : []),
+			...(!feedbackSteer ? [{ ...source, role: "user", origin: "automation", text: feedbackBaseline ? feedbackBatch : structuredFeedbackBatch }] : []),
 			{ id: "feedback-answer", turnId, sequence: 3, role: "assistant", text: "I’ll address the findings and verify the affected checks.", createdAt },
 		],
-		activities: feedbackSteer ? [{ ...source, activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text: feedbackBatch } }] : [],
+		activities: feedbackSteer ? [{ ...source, activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text: feedbackBaseline ? feedbackBatch : structuredFeedbackBatch } }] : [],
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
@@ -1657,14 +1657,10 @@ try {
 			feedbackSteer = steer;
 			await page.reload();
 			await expect(page.getByText("I’ll address the findings and verify the affected checks.", { exact: true })).toBeVisible();
-			await expect(page.getByTestId("pull-request-event")).toHaveCount(feedbackBaseline ? 0 : 1);
+			await expect(page.getByTestId("pull-request-event")).toHaveCount(feedbackBaseline ? 0 : 2);
 			if (!feedbackBaseline) {
-				const event = page.getByTestId("pull-request-event");
-				await expect(event).toContainText("Review feedback on #6974");
-				const showMore = event.getByRole("button", { name: "Show more" });
-				if (await showMore.count()) await showMore.click();
-				await expect(event).toContainText("Keep the existing retry behavior.");
-				await expect(event).toContainText("The migration IDs collide with shipped migrations.");
+				await expect(page.getByText("Keep the existing retry behavior.", { exact: true })).toBeVisible();
+				await expect(page.getByText("The migration IDs collide with shipped migrations.", { exact: true })).toBeVisible();
 				await expect(page.getByText(/Address the entire feedback set/)).toHaveCount(0);
 			}
 			await page.screenshot({ path: join(evidence, `feedback-${steer ? "steer" : "message"}-${feedbackBaseline ? "before" : "after"}.png`) });

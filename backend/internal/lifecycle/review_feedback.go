@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,6 +15,54 @@ import (
 // Feedback uses a stable handle so a lost acknowledgement/restart cannot turn
 // a retry into another provider input. Ordinary Send is deliberately not a fallback.
 type feedbackMessenger struct{ ports.AgentMessenger }
+
+// Producer fields are separate from reviewer-controlled bodies. The renderer
+// never needs to infer author boundaries or strip metadata from authored text.
+type reviewFeedbackComment struct {
+	Path     string `json:"path,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Author   string `json:"author"`
+	Body     string `json:"body"`
+	URL      string `json:"url,omitempty"`
+	ThreadID string `json:"threadId,omitempty"`
+	ID       string `json:"id,omitempty"`
+}
+type reviewFeedbackReview struct {
+	Author string `json:"author"`
+	Body   string `json:"body"`
+	URL    string `json:"url,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Commit string `json:"commit,omitempty"`
+}
+type reviewFeedbackPayload struct {
+	PR       string                  `json:"pr"`
+	Comments []reviewFeedbackComment `json:"comments"`
+	Reviews  []reviewFeedbackReview  `json:"reviews"`
+}
+
+func formatReviewFeedbackMessage(prURL string, comments []ports.PRCommentObservation, reviews []domain.PullRequestReview) string {
+	clean := domain.SanitizeControlChars
+	author := func(value string) string {
+		value = clean(value)
+		if strings.TrimSpace(value) == "" {
+			return "unknown reviewer"
+		}
+		return value
+	}
+	payload := reviewFeedbackPayload{PR: clean(prURL), Comments: []reviewFeedbackComment{}, Reviews: []reviewFeedbackReview{}}
+	for _, c := range comments {
+		line := c.Line
+		if c.File == "" || line < 0 {
+			line = 0
+		}
+		payload.Comments = append(payload.Comments, reviewFeedbackComment{Path: clean(c.File), Line: line, Author: author(c.Author), Body: clean(c.Body), URL: clean(c.URL), ThreadID: clean(c.ThreadID), ID: clean(c.ID)})
+	}
+	for _, r := range reviews {
+		payload.Reviews = append(payload.Reviews, reviewFeedbackReview{Author: author(r.Author), Body: clean(r.Body), URL: clean(r.URL), ID: clean(r.ID), Commit: clean(r.TargetSHA)})
+	}
+	encoded, _ := json.Marshal(payload)
+	return "Orchestrator review feedback (v1):\n" + string(encoded) + "\n\n" + domain.ReviewFeedbackGuidance
+}
 
 // SetReviewPublicationVerifier is wired before the SCM observer starts. It
 // resolves native results outside the provider's recent review-summary window.

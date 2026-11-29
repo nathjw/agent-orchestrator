@@ -31,7 +31,7 @@ func TestFeedbackMovingAnchorsKeepIdentityAndOriginalPayload(t *testing.T) {
 			if retrying {
 				want = 2
 			}
-			if len(msg.keys) != want || msg.keys[0] != msg.keys[want-1] || msg.inputs[0] != msg.inputs[want-1] || !strings.Contains(msg.inputs[want-1], "old.go:10") {
+			if len(msg.keys) != want || msg.keys[0] != msg.keys[want-1] || msg.inputs[0] != msg.inputs[want-1] || !strings.Contains(msg.inputs[want-1], `"path":"old.go","line":10`) {
 				t.Fatalf("retry changed: keys=%v inputs=%v", msg.keys, msg.inputs)
 			}
 			st.comments["pr1"][0].File = "renamed.go"
@@ -39,7 +39,7 @@ func TestFeedbackMovingAnchorsKeepIdentityAndOriginalPayload(t *testing.T) {
 				t.Fatalf("file move redelivered: %v %v", msg.keys, err)
 			}
 			st.comments["pr1"][0].Body = "updated feedback"
-			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil || len(msg.keys) != want+1 || msg.keys[want] == msg.keys[0] || !strings.Contains(msg.inputs[want], "renamed.go:20") {
+			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil || len(msg.keys) != want+1 || msg.keys[want] == msg.keys[0] || !strings.Contains(msg.inputs[want], `"path":"renamed.go","line":20`) {
 				t.Fatalf("new content lost: %v %v", msg.inputs, err)
 			}
 		})
