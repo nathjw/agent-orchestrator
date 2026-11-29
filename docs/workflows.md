@@ -22,6 +22,8 @@ Work queue items snapshot their execution settings at admission. Draft proposals
 
 Each lane can be paused from its options menu or with `ao work-queue lane pause <lane-id>` (`resume` releases it). A paused lane admits no new items or follow-up PR cycles, even after the project queue is stopped and started again. Already admitted work continues, and other lanes keep picking up work while the project queue is running.
 
+Completed and cancelled work lives in a system-owned Completed lane, opened from the Work queue footer. It accepts no new or draft items and does not count toward the editable lane limit. Completion history no longer prevents deleting an otherwise empty lane; the final execution lane is retained. Follow-up PR cycles return to their original lane and respect its pause and occupancy. If that lane has been removed, they wait for the first available unpaused execution lane.
+
 PR stacks retain branch/base relationships and head identity. Merge readiness is checked against the current provider facts and expected head SHA. Session completion does not itself authorize a merge.
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.

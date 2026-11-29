@@ -1072,6 +1072,7 @@ type WorkQueueItem struct {
 	RuntimeFailures         int64
 	PRCycle                 int64
 	FollowupFailureRevision int64
+	OriginalLaneID          string
 }
 
 type WorkQueueLane struct {
@@ -1081,6 +1082,7 @@ type WorkQueueLane struct {
 	Position  int64
 	CreatedAt time.Time
 	Paused    bool
+	Completed bool
 }
 
 type WorkQueuePause struct {

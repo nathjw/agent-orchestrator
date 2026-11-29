@@ -913,6 +913,16 @@ if(queueOriginFocus){
  queueBriefs.set(item.id,item);
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:0,autoReview:item.settings.autoReview,autoMerge:item.settings.autoMerge,mode:item.settings.mode});
 }
+const queueCompletedFocus = process.env.AO_THIN_SMOKE_QUEUE_COMPLETED_ONLY === "1";
+const queueCompletedBaseline = process.env.AO_THIN_SMOKE_QUEUE_COMPLETED_BASELINE === "1";
+if (queueCompletedFocus) {
+ queueFixture.lanes.push({id:"queue-lane-b",projectId:"smoke-project",name:"Next up",paused:false,position:2048,createdAt:"2026-11-27T10:00:00Z"});
+ for (const [index,title] of ["Fix reconnect behavior", "Improve queue cancellation"].entries()) {
+  const item={id:`completed-${index}`,projectId:"smoke-project",laneId:queueCompletedBaseline?"queue-lane-a":"completed-system",position:(index+1)*1024,title,category:index?"feature":"bug",prompt:`${title}. Preserve task history and saved settings.`,settings:queueSettingsFixture,state:"completed",phase:"completed",outcome:"completed",revision:2,cancelRequested:false,leadSessionId:"smoke-session",createdAt:"2026-11-27T10:00:00Z",updatedAt:`2026-11-28T1${index}:00:00Z`,completedAt:`2026-11-28T1${index}:00:00Z`};
+  queueBriefs.set(item.id,item);
+  queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:0,autoReview:false,autoMerge:false,mode:item.settings.mode});
+ }
+}
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
 if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
@@ -2428,7 +2438,7 @@ try {
    queueFixture.items.push(item);queueBriefs.set(item.id,{...item,prompt:saved.promptPreview,settings:queueSettingsFixture});
   }
   await page.reload();await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();
-  await page.getByText("Completed · 1",{exact:true}).click();
+  await page.getByRole("button",{name:"Completed items, 1",exact:true}).click();
   if(!baseline)for(const category of ["Feature","Bug","Chore","Other"])await expect(page.getByLabel(`Category: ${category}`,{exact:true})).toBeVisible();
   await page.screenshot({path:join(evidence,"category-board.png")});
   if(!baseline){
@@ -2993,6 +3003,44 @@ try {
   }
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work queue Draft",baseline:queueDraftBaseline,ok:true,osSandbox:sandbox.enabled,persistedAfterReload:true,pendingOnly:true,noAgentStarted:true,evidence,errors}));return;
  }
+ if(queueCompletedFocus){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();
+  await page.screenshot({path:join(evidence,"completed-board.png")});
+  const laneName=queueFixture.lanes[0].name;
+  await page.getByRole("button",{name:`${laneName} options`,exact:true}).click();
+  const remove=page.getByRole("menuitem",{name:"Delete empty lane",exact:true});
+  if(queueCompletedBaseline)await expect(remove).toBeDisabled();else await expect(remove).toBeEnabled();
+  await page.screenshot({path:join(evidence,"completed-lane-options.png")});
+  await page.keyboard.press("Escape");
+  if(queueCompletedBaseline){
+   await page.getByText("Completed · 2",{exact:true}).click();
+   await page.screenshot({path:join(evidence,"completed-history.png")});
+  }else{
+   const link=page.getByRole("button",{name:"Completed items, 2",exact:true});
+   await link.click();
+   const dialog=page.getByRole("dialog",{name:"Completed items",exact:true});
+   await expect(dialog).toBeVisible();
+   await expect(dialog.getByRole("link",{name:"Open task",exact:true})).toHaveCount(2);
+   await page.screenshot({path:join(evidence,"completed-history.png")});
+   await dialog.getByRole("textbox",{name:"Search completed items",exact:true}).fill("reconnect");
+   await expect(dialog.getByRole("button",{name:/Fix reconnect behavior/})).toBeVisible();
+   await expect(dialog.getByRole("button",{name:/Improve queue cancellation/})).toHaveCount(0);
+   await page.screenshot({path:join(evidence,"completed-search.png")});
+   await dialog.getByRole("button",{name:/Fix reconnect behavior/}).click();
+   const saved=page.getByRole("dialog",{name:"Work item",exact:true});
+   await expect(saved.getByRole("textbox",{name:"Work item prompt",exact:true})).toHaveAttribute("readonly","");
+   await expect(saved.getByRole("combobox",{name:"Work item lane",exact:true})).toHaveValue("completed-system");
+   await saved.getByRole("button",{name:"Close",exact:true}).click();
+   await expect(dialog).toBeVisible();
+   await page.keyboard.press("Escape");
+   await expect(link).toBeFocused();
+   await page.getByRole("button",{name:"Work item",exact:true}).click();
+   const editor=page.getByRole("dialog",{name:"New work item",exact:true});
+   await expect(editor.getByRole("combobox",{name:"Work item lane",exact:true}).getByRole("option")).toHaveCount(2);
+  }
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"completed work queue",baseline:queueCompletedBaseline,ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
+ }
  if(queueFocus){
   const queueNav=page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true});
   await queueNav.click();await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();await expect(queueNav).toHaveAttribute("aria-current","page");
@@ -3067,7 +3115,7 @@ try {
   await expect(pausedLane.getByText("Paused",{exact:true})).toHaveCount(0);
   assert.equal(queueFixture.lanes[0].paused,false);
   await page.screenshot({path:join(evidence,"work-queue-lanes.png")});await page.reload();await expect(page.getByRole("button",{name:"Stop queue",exact:true})).toBeVisible();await page.getByRole("button",{name:"Stop queue",exact:true}).click();await expect(page.getByRole("button",{name:"Start queue",exact:true})).toBeVisible();assert.equal(queueFixture.queue.running,false);
-  Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});Object.assign(queueBriefs.get(queueFixture.items[0].id),{state:"completed",phase:"completed",outcome:"completed"});await page.reload();await page.getByText("Completed · 1",{exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
+  Object.assign(queueFixture.items[0],{state:"completed",phase:"completed",outcome:"completed",autoMerge:true});Object.assign(queueBriefs.get(queueFixture.items[0].id),{state:"completed",phase:"completed",outcome:"completed"});await page.reload();await page.getByRole("button",{name:"Completed items, 1",exact:true}).click();await expect(page.getByText("Merged",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:/Implement cancellation without losing task history/}).click();const completedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly","");await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",titleSavedAndRestored:true,lanePauseResume:true,lanePauseSurvivesReloadAndQueueRestart:true,ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
  }

@@ -151,8 +151,8 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 
 func TestFollowupWaitsForLaneWithoutReplacingOtherWork(t *testing.T) {
 	s, st, rt, i := followupFixture(t)
-	next := add(t, s, "next", i.LaneID)
-	pending := add(t, s, "pending", i.LaneID)
+	next := add(t, s, "next", view(t, s).Lanes[0].ID)
+	pending := add(t, s, "pending", view(t, s).Lanes[0].ID)
 	sweep(t, s, 3)
 	followupPR(t, st, i, 2)
 	rt.ready[i.ID], rt.merged[i.ID] = false, false
@@ -322,5 +322,50 @@ func TestConcurrentFollowupReactivationAdmitsOnlyOneCycle(t *testing.T) {
 	stale.State, stale.Phase, stale.Outcome, stale.CompletedAt = "in_progress", "running", "", nil
 	if err := st.UpdateWorkQueueItem(t.Context(), stale); err == nil {
 		t.Fatal("previous completed revision overwrote the new cycle")
+	}
+}
+
+func TestFollowupUsesAvailableLaneAfterOriginalLaneDeleted(t *testing.T) {
+	s, st, rt, item := followupFixture(t)
+	original := view(t, s).Lanes[0].ID
+	fallback, err := s.AddLane(t.Context(), "p", "Fallback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteLane(t.Context(), "p", original); err != nil {
+		t.Fatal(err)
+	}
+	followupPR(t, st, item, 2)
+	rt.ready[item.ID], rt.merged[item.ID] = false, false
+	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if got := read(t, s, item.ID); got.State != "completed" {
+		t.Fatal("paused fallback admitted follow-up", got)
+	}
+	if err = s.SetLanePaused(t.Context(), "p", fallback.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	next := add(t, s, "occupying", fallback.ID)
+	q := view(t, s).Queue
+	if _, ok, err := st.ClaimWorkQueueItem(t.Context(), "p", "attempt", "dispatch", time.Now()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := st.ReopenWorkQueueItemForPR(t.Context(), item, q.Generation, time.Now()); err != nil || ok {
+		t.Fatal("occupied fallback admitted follow-up", ok, err)
+	}
+	next = read(t, s, next.ID)
+	now := time.Now()
+	next.State, next.Phase, next.Outcome, next.CompletedAt = "completed", "completed", "cancelled", &now
+	if err := st.UpdateWorkQueueItem(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.ReopenWorkQueueItemForPR(t.Context(), item, q.Generation, time.Now()); err != nil || !ok {
+		t.Fatal("free fallback did not admit follow-up", ok, err)
+	}
+	got := read(t, s, item.ID)
+	if got.LaneID != fallback.ID || got.State != "in_progress" || got.LeadSessionID != item.LeadSessionID || got.PRCycle != item.PRCycle+1 {
+		t.Fatal("follow-up ownership lost", got)
 	}
 }
