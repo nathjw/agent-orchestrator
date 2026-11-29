@@ -221,27 +221,29 @@ it("keeps colliding session and message IDs isolated during a host reconnect and
 });
 
 it.each([
-	{ split: false, windowLimit: 100, removed: false, branchChanged: false },
+	{ split: false, windowLimit: 100, removed: false, branchChanged: false, offset: 0 },
+	{ split: false, windowLimit: 100, removed: false, branchChanged: false, offset: 100 },
 	{ split: true, windowLimit: 1, removed: false, branchChanged: false },
 	{ split: true, windowLimit: 100, removed: true, branchChanged: false },
 	{ split: true, windowLimit: 100, removed: false, branchChanged: true },
-])("reconciles omitted unresolved windows and resumes one tail read: %j", async ({ split, windowLimit, removed, branchChanged }) => {
+])("reconciles omitted unresolved windows and resumes one tail read: %j", async ({ split, windowLimit, removed, branchChanged, offset = 0 }) => {
 	getMock.mockReset(); baseUrlMock.mockReturnValue("http://host");
 	const client = new QueryClient(); const key = conversationQueryKey("s1", "box");
 	const metadata = { version: 1, sourceKind: "agent_message", intent: "guidance", emitter: { kind: "session" } };
 	const pending = { version: 1, direction: "incoming" as const, metadata, source: { kind: "conversation_message" as const, id: "m2" }, text: { kind: "conversation_message" as const, id: "m2", field: "text" }, delivery: { state: "unconfirmed" as const } };
-	let messages = Array.from({ length: 100 }, (_, index) => ({ ...wireMessage(`m${index + 1}`, `t${index + 1}`, index + 1), ...([1, 59].includes(index) ? { presentation: { ...pending, source: { ...pending.source, id: `m${index + 1}` }, text: { ...pending.text, id: `m${index + 1}` }, delivery: { state: "processed", queuedAt: "2026-11-29T01:00:00Z", processedAt: "2026-11-29T01:01:00Z" } } } : {}) }));
+	let messages = Array.from({ length: 100 }, (_, index) => ({ ...wireMessage(`m${index + 1}`, `t${index + 1}`, index + 1 + offset), ...([1, 59].includes(index) ? { presentation: { ...pending, source: { ...pending.source, id: `m${index + 1}` }, text: { ...pending.text, id: `m${index + 1}` }, delivery: { state: "processed", queuedAt: "2026-11-29T01:00:00Z", processedAt: "2026-11-29T01:01:00Z" } } } : {}) }));
 	const cached = page(messages.map(row => turn(row.turnId, "completed")), messages.map(row => ({ ...message(row.id, row.turnId, row.sequence), ...(["m2", "m60"].includes(row.id) ? { presentation: { ...pending, source: { ...pending.source, id: row.id }, text: { ...pending.text, id: row.id } } } : {}) })));
 	const initial = split ? { pages: [
-		{ ...cached, items: cached.items.filter(row => row.sequence >= 71), oldestSequence: 71, hasMoreBefore: true },
-		{ ...cached, items: cached.items.filter(row => row.sequence < 71) },
+		{ ...cached, items: cached.items.filter(row => row.sequence >= 71 + offset), oldestSequence: 71 + offset, hasMoreBefore: true },
+		{ ...cached, items: cached.items.filter(row => row.sequence < 71 + offset) },
 	], pageParams: [undefined, 71] } : { pages: [cached], pageParams: [undefined] };
 	client.setQueryData(key, initial);
 	if (removed) messages = messages.filter(row => row.id !== "m2");
 	getMock.mockImplementation(async (_path, { params: { query } }) => {
+		if (query.afterSequence === 0) return { error: { code: "CONVERSATION_CURSOR_INVALID", message: "afterSequence must be positive" } };
 		const matching = messages.filter(row => row.sequence > (query.afterSequence ?? 0) && row.sequence < (query.beforeSequence ?? Infinity));
 		const rows = matching.slice(-Math.min(query.limit, query.beforeSequence ? windowLimit : query.limit));
-		return wire({ activeBranchId: branchChanged && query.beforeSequence ? "b2" : "b1", latestSequence: 100, afterSequence: query.afterSequence ?? 0, oldestSequence: rows[0]?.sequence ?? 0, hasMoreBefore: matching.length > rows.length, messages: rows, turns: rows.map(row => wireTurn(row.turnId, "completed")) });
+		return wire({ activeBranchId: branchChanged && query.beforeSequence ? "b2" : "b1", latestSequence: 100 + offset, afterSequence: query.afterSequence ?? 0, oldestSequence: rows[0]?.sequence ?? 0, hasMoreBefore: matching.length > rows.length, messages: rows, turns: rows.map(row => wireTurn(row.turnId, "completed")) });
 	});
 	if (branchChanged) {
 		await expect(refreshRemoteConversation(client, "s1", "box")).rejects.toThrow("Conversation history changed");
@@ -259,6 +261,6 @@ it.each([
 	getMock.mockClear();
 	await refreshRemoteConversation(client, "s1", "box");
 	expect(getMock).toHaveBeenCalledOnce();
-	expect(getMock.mock.calls[0][1].params.query.afterSequence).toBe(99);
+	expect(getMock.mock.calls[0][1].params.query.afterSequence).toBe(99 + offset);
 	client.clear();
 });

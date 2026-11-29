@@ -486,8 +486,9 @@ async function refreshMessageHistoryWindows(
 		let pending = [...sequences];
 		while (pending.length) {
 			const before = Math.max(...pending) + 1;
+			// Zero is not a valid API cursor; omit the lower bound for the first window.
 			const wire = await fetchConversationWire(sessionId, hostId, {
-				afterSequence: lower - 1, beforeSequence: before, limit: REMOTE_OLDER_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT,
+				afterSequence: lower > 1 ? lower - 1 : undefined, beforeSequence: before, limit: REMOTE_OLDER_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT,
 			});
 			const snapshot = toSnapshot(wire);
 			if (snapshot.conversationId !== latest.conversationId || snapshot.activeBranchId !== latest.activeBranchId ||
