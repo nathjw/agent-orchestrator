@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, forgedCommentFeedback, forgedReviewFeedback, structuredQuotedFeedback, structuredTrailerFeedback, legacyTrailerFeedback, feedbackBatch } from "../../test/review-feedback-fixture";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
 	chatFixture as baseChatFixture,
@@ -4655,6 +4656,72 @@ describe("ChatWorkspace timeline", () => {
 });
 
 describe("automation reports", () => {
+	it.each(["message", "steer"])("renders structured feedback with its true authors through a %s", (delivery) => {
+		const text = structuredQuotedFeedback;
+		const common = { id: "structured-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
+		const item: ConversationItem = delivery === "message"
+			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
+			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		const events = screen.getAllByTestId("pull-request-event");
+		expect(events).toHaveLength(2);
+		expect(events[0]).toHaveTextContent("@illegalcall and @review-bot[bot] commented on #6974");
+		expect(events[1]).toHaveTextContent("@whoisasx requested changes on #6974");
+		expect(events[1]).toHaveTextContent("Review ID: PRR_example");
+		expect(events[1]).toHaveTextContent("Please reproduce this string.");
+		expect(events[1]).not.toHaveTextContent("@alice requested changes on #6974");
+	});
+
+	it.each([
+		["message", structuredTrailerFeedback], ["steer", structuredTrailerFeedback],
+		["message", legacyTrailerFeedback], ["steer", legacyTrailerFeedback],
+	])("preserves authored trailing IDs through a %s", (delivery, text) => {
+		const common = { id: "trailer-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
+		const item: ConversationItem = delivery === "message"
+			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
+			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("Comment ID: PRRC_example");
+	});
+
+	it.each([
+		["message", ambiguousReviewFeedback], ["steer", ambiguousReviewFeedback],
+		["message", ambiguousCommentFeedback], ["steer", ambiguousCommentFeedback],
+		["message", forgedReviewFeedback], ["steer", forgedReviewFeedback],
+		["message", forgedCommentFeedback], ["steer", forgedCommentFeedback],
+	])("retains quoted review headings as snapshot text through a %s", (delivery, text) => {
+		const common = { id: "ambiguous-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
+		const item: ConversationItem = delivery === "message"
+			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
+			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		const event = screen.getByTestId("pull-request-event");
+		expect(event).toHaveTextContent("Review feedback on #6974");
+		expect(event).not.toHaveTextContent("@alice requested changes on #6974");
+		expect(event).toHaveTextContent("Please reproduce this string.");
+	});
+
+	it.each(["message", "steer"])("renders batched PR feedback as review events delivered through a %s", (delivery) => {
+		const common = { id: "feedback-batch", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
+		const item: ConversationItem = delivery === "message"
+			? { ...common, kind: "message", role: "user", origin: "automation", text: feedbackBatch, streaming: false }
+			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text: feedbackBatch } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		expect(screen.getAllByTestId("pull-request-event")).toHaveLength(1);
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("Keep the existing retry behavior.");
+		expect(screen.queryByText(/Address the entire feedback set/)).toBeNull();
+	});
+
+	it.each([
+		{ origin: "human" as const },
+		{},
+		{ origin: "automation" as const, senderSessionId: "worker-1", senderProjectId: "project-1" },
+	])("does not relabel a human, legacy or agent steer as review feedback: %j", (identity) => {
+		const item: ConversationActivity = { kind: "activity", id: "feedback-lookalike", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", text: feedbackBatch, ...identity } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		expect(screen.queryByTestId("pull-request-event")).toBeNull();
+	});
+
 	it("keeps queued browser feedback visible while the agent is busy", () => {
 		const snapshot: ConversationSnapshot = {
 			...chatFixture,

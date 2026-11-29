@@ -230,23 +230,16 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
 			sort.Slice(reviews, func(i, j int) bool { return reviews[i].ID < reviews[j].ID })
-			var bodies []string
 			var selectedReviews []domain.PullRequestReview
-			if len(selected) > 0 {
-				bodies = append(bodies, formatReviewCommentsMessage(selected))
-			}
 			if o.Review == domain.ReviewChangesRequest {
 				for _, review := range reviews {
 					if review.State == domain.ReviewChangesRequest && review.AutoInjectReview {
 						selectedReviews = append(selectedReviews, review)
-						bodies = append(bodies, formatReviewChangesRequestedMessage(review))
 					}
 				}
 			}
-			if len(bodies) > 0 {
-				msg := strings.Join(bodies, "\n\n")
-				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-				msg += "\n\n" + domain.ReviewFeedbackGuidance
+			if len(selected) > 0 || len(selectedReviews) > 0 {
+				msg := formatReviewFeedbackMessage(o.URL, selected, selectedReviews)
 				sig := reviewFeedbackSignature(selected, selectedReviews)
 				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge, feedbackItems: reviewFeedbackItems(selected, selectedReviews)})
 			}
@@ -853,67 +846,6 @@ func unresolvedReviewComments(comments []ports.PRCommentObservation) []ports.PRC
 		unresolved = append(unresolved, c)
 	}
 	return unresolved
-}
-
-func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string {
-	var msg strings.Builder
-	author := domain.SanitizeControlChars(review.Author)
-	if strings.TrimSpace(author) == "" {
-		author = "unknown reviewer"
-	}
-	fmt.Fprintf(&msg, "A changes-requested review from @%s is on your PR.", author)
-	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
-		fmt.Fprintf(&msg, "\n\nReview body:\n%s", body)
-	}
-	if review.URL != "" {
-		fmt.Fprintf(&msg, "\n\nReview URL: %s", domain.SanitizeControlChars(review.URL))
-	}
-	if review.ID != "" {
-		fmt.Fprintf(&msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
-	}
-	if review.TargetSHA != "" {
-		fmt.Fprintf(&msg, "\nReviewed commit: %s", domain.SanitizeControlChars(review.TargetSHA))
-	}
-
-	return msg.String()
-}
-
-func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
-	if len(comments) == 0 {
-		return "A reviewer left feedback on your PR. Address it and push. Fetch the review details only if you need additional context beyond what Orchestrator has provided here."
-	}
-	var msg strings.Builder
-	fmt.Fprintf(&msg, "This feedback snapshot contains %d unresolved review comment(s) for your PR. The complete selected set is included in this single input.\n", len(comments))
-	for i, c := range comments {
-		location := "(general)"
-		if c.File != "" {
-			location = domain.SanitizeControlChars(c.File)
-			if c.Line > 0 {
-				location = fmt.Sprintf("%s:%d", location, c.Line)
-			}
-		}
-		author := domain.SanitizeControlChars(c.Author)
-		if strings.TrimSpace(author) == "" {
-			author = "unknown reviewer"
-		}
-		// Comment bodies are attacker-influenced (anyone who can comment on the
-		// PR) and get pasted into the agent's live pane; strip control/escape
-		// chars before formatting them.
-		body := domain.SanitizeControlChars(c.Body)
-		fmt.Fprintf(&msg, "\n%d. %s (@%s):\n%s", i+1, location, author, body)
-		if c.URL != "" {
-			fmt.Fprintf(&msg, "\n   %s", domain.SanitizeControlChars(c.URL))
-		}
-		if c.ThreadID != "" {
-			fmt.Fprintf(&msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
-		}
-		if c.ID != "" {
-			fmt.Fprintf(&msg, "\n   Comment ID: %s", domain.SanitizeControlChars(c.ID))
-		}
-		msg.WriteString("\n")
-	}
-
-	return msg.String()
 }
 
 func markdownCodeFence(s string) string {

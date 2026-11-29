@@ -70,8 +70,12 @@ export type Automation =
 	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
 	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[] }
 	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string }
+	| { kind: "reviewFeedback"; events: ReviewFeedbackEvent[] }
+	| { kind: "reviewSnapshot"; pr: PullRequestRef; body: string }
 	| { kind: "mergeConflict"; pr: PullRequestRef }
 	| { kind: "notice"; notice: AutomationNotice };
+
+type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "changesRequested" | "reviewSnapshot" }>;
 
 /* -------------------------------------------------------------------------- */
 /* reading                                                                     */
@@ -141,6 +145,63 @@ function changesRequested(text: string): { body: string; url?: string } | null {
 	if (url) rest = rest.slice(0, url.index);
 	const bodyAt = rest.indexOf("\n\nReview body:\n");
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
+}
+
+// New batches separate authored bodies from metadata in JSON fields. Persisted
+// prose batches retain their original text beneath a neutral PR heading.
+function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFeedback" }> | null {
+	const structured = /^Orchestrator review feedback \(v1\):\n([^\n]+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text);
+	if (structured) {
+		try {
+			const payload: unknown = JSON.parse(structured[1]!);
+			if (!feedbackObject(payload) || typeof payload.pr !== "string" || !Array.isArray(payload.comments) || !Array.isArray(payload.reviews)) return null;
+			const pr = feedbackPullRequest(payload.pr);
+			if (!pr) return null;
+			const comments: ReviewComment[] = [];
+			const events: ReviewFeedbackEvent[] = [];
+			for (const comment of payload.comments) {
+				if (!feedbackObject(comment) || typeof comment.author !== "string" || typeof comment.body !== "string"
+					|| (comment.path !== undefined && typeof comment.path !== "string")
+					|| (comment.line !== undefined && (typeof comment.line !== "number" || !Number.isSafeInteger(comment.line) || comment.line < 0))) return null;
+				comments.push({ author: comment.author, body: comment.body, path: comment.path as string | undefined, line: comment.line as number | undefined });
+			}
+			if (comments.length) events.push({ kind: "reviewComments", pr, comments });
+			for (const review of payload.reviews) {
+				if (!feedbackObject(review) || typeof review.author !== "string" || typeof review.body !== "string"
+					|| (review.url !== undefined && typeof review.url !== "string")) return null;
+				events.push({ kind: "changesRequested", pr: { ...pr, url: review.url as string | undefined || pr.url }, author: review.author, body: review.body });
+			}
+			return events.length ? { kind: "reviewFeedback", events } : null;
+		} catch {
+			return null;
+		}
+	}
+	const footerAt = text.lastIndexOf("\nPR: ");
+	const footer = /^\nPR: (https?:\/\/\S+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text.slice(footerAt));
+	if (!footer) return null;
+	const pr = feedbackPullRequest(footer[1]!);
+	if (!pr) return null;
+	const body = text.slice(0, footerAt).trimEnd();
+	const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(body);
+	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(body);
+	if (!announced && !reviewer) return null;
+	// Prose metadata is indistinguishable from authored body lines. Preserve
+	// old payloads intact instead of inferring identities or stripping text.
+	return { kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr, body }] };
+}
+
+function feedbackObject(value: unknown): value is Record<string, unknown> {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function feedbackPullRequest(url: string): PullRequestRef | null {
+	try {
+		const parsed = new URL(url);
+		const number = Number(/\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(parsed.pathname)?.[1]);
+		return /^https?:$/.test(parsed.protocol) && Number.isSafeInteger(number) && number > 0 ? { number, url } : null;
+	} catch {
+		return null;
+	}
 }
 
 function readPullRequestNudge(text: string): Automation | null {
@@ -248,7 +309,7 @@ function readNotice(text: string): Automation | null {
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ?? readReviewFeedback(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says.
@@ -267,6 +328,7 @@ type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 export function AutomationMessage({ message, queued, fallback }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode }) {
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	if (automation.kind === "reviewFeedback") return <ReviewFeedbackEvents automation={automation} createdAt={message.createdAt} />;
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
 	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
 	return (
@@ -274,6 +336,18 @@ export function AutomationMessage({ message, queued, fallback }: { message: Conv
 			<UserActionBody action={automation} />
 		</YourAction>
 	);
+}
+
+function ReviewFeedbackEvents({ automation, createdAt }: { automation: Extract<Automation, { kind: "reviewFeedback" }>; createdAt: string }) {
+	return <div className="flex min-w-0 flex-col gap-3">{automation.events.map((event, index) => <PullRequestEvent key={index} automation={event} createdAt={createdAt} />)}</div>;
+}
+
+/** Automated feedback can arrive during a turn; human and agent steers keep their own attribution. */
+export function SteeredReviewFeedback({ activity, fallback }: { activity: ConversationActivity; fallback: ReactNode }) {
+	const detail = activity.detail;
+	const automation = detail?.origin === "automation" && !detail.senderSessionId && !detail.senderDisplayName
+		? readReviewFeedback((detail.text ?? "").trim()) : null;
+	return automation ? <ReviewFeedbackEvents automation={automation} createdAt={activity.createdAt} /> : <>{fallback}</>;
 }
 
 /** The Browser annotations a steer carried, or null for any other steer. */
@@ -476,7 +550,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 		pr: <ForgeLink url={pr.url} className="font-medium text-foreground" />,
 	};
 	// A narrow key keeps Trans's typing tractable; the full MessageKey union is too complex for it (TS2590).
-	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict"}`, author?: string) => (
+	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict" | "reviewSnapshot"}`, author?: string) => (
 		<Trans t={t} i18nKey={key} values={{ number: pr.number, author }} components={components} />
 	);
 	let tone = "text-status-in-review";
@@ -511,6 +585,10 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 			));
 			break;
 		}
+		case "reviewSnapshot":
+			heading = lead("chat.automation.reviewSnapshot");
+			detail = <Folded watch={automation.body}><ChatMarkdown text={automation.body} safeOrigin rehypePlugins={GITHUB_HTML} /></Folded>;
+			break;
 		case "changesRequested":
 			heading = lead("chat.automation.changesRequested", automation.author ? `@${automation.author}` : t("chat.automation.aoReviewer"));
 			detail = automation.body ? (

@@ -2334,11 +2334,11 @@ func TestPRObservation_ReviewCommentsNudgeAgent(t *testing.T) {
 		t.Fatalf("want review nudge, got %v", msg.msgs)
 	}
 	for _, want := range []string{
-		"snapshot contains 1 unresolved review comment(s)",
-		"foo.go:12 (@alice):",
+		"Orchestrator review feedback (v1):",
+		`"path":"foo.go","line":12,"author":"alice"`,
 		"fix this",
 		"https://github.com/o/r/pull/1#discussion_r1",
-		"Thread ID: T1",
+		`"threadId":"T1"`,
 		"reconcile ALL outstanding actionable feedback",
 	} {
 		if !strings.Contains(msg.msgs[0], want) {
@@ -2364,7 +2364,7 @@ func TestPRObservation_AnchoredBotReviewNudgesAgent(t *testing.T) {
 	if len(msg.msgs) != 1 {
 		t.Fatalf("want one actionable bot nudge, got %v", msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "src/App.tsx:42 (@react-doctor[bot]):") || !strings.Contains(msg.msgs[0], "avoid this pattern") {
+	if !strings.Contains(msg.msgs[0], `"path":"src/App.tsx","line":42,"author":"react-doctor[bot]"`) || !strings.Contains(msg.msgs[0], "avoid this pattern") {
 		t.Fatalf("anchored bot feedback missing from nudge: %q", msg.msgs[0])
 	}
 	if strings.Contains(msg.msgs[0], "summary chatter") {
@@ -2616,7 +2616,7 @@ func TestPRObservation_ChangesRequestedReviewUsesPersistedBodyAndDecision(t *tes
 		t.Fatalf("want one persisted review nudge, got %v", msg.msgs)
 	}
 	got := msg.msgs[0]
-	for _, want := range []string{"@alice", "please", "fix this", "https://github.com/o/r/pull/1#pullrequestreview-1", "Review ID: r1"} {
+	for _, want := range []string{`"author":"alice`, "please", "fix this", "https://github.com/o/r/pull/1#pullrequestreview-1", `"id":"r1"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("review nudge missing %q:\n%s", want, got)
 		}
@@ -4261,7 +4261,7 @@ func TestSCMObservation_AnchoredBotReviewNudgesAgent(t *testing.T) {
 	if err := m.ApplySCMObservation(ctx, "mer-1", obs); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "src/App.tsx:42") || !strings.Contains(msg.msgs[0], "avoid this pattern") {
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], `"path":"src/App.tsx","line":42`) || !strings.Contains(msg.msgs[0], "avoid this pattern") {
 		t.Fatalf("anchored bot feedback was not delivered through scm lifecycle: %v", msg.msgs)
 	}
 }

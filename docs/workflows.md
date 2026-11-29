@@ -83,7 +83,13 @@ Provider review IDs are canonicalized and verified against the PR before a nativ
 result becomes complete. Invalid or unverifiable submissions remain running so
 the reviewer can correct the ID and resubmit.
 
-The feedback includes the fix, verify, push and reconcile instructions. Routine
+The feedback includes the fix, verify, push and reconcile instructions. New
+feedback payloads encode comment/review bodies and metadata as separate JSON
+fields under a versioned header. Quoted headings and IDs stay in the authored body
+and cannot create reviewer identities or be stripped as transport metadata.
+Already-reserved payloads retain their original bytes; older prose batches render
+as a single neutral snapshot rather than guessing their boundaries. No delivery or review-readiness policy depends on this
+presentation envelope. Routine
 queue notifications tell the orchestrator that the daemon owns this work; they
 must not cause another instruction to the lead. Decisions and genuine blockers
 can still require intervention. Queue supervision checks each outstanding
