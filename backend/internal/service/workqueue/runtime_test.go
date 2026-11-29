@@ -3,8 +3,6 @@ package workqueue
 import (
 	"context"
 	"encoding/json"
-	"os/exec"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,57 +177,37 @@ func TestResumeRejectsUncertainDeliveryBeforeStartingAnyController(t *testing.T)
 	}
 }
 
-func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX executable quoting check")
-	}
+func TestStartedNoticeIsInformationalAndDurable(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	coord := coordination.New(coordination.Deps{Store: st})
-	path := "/runtime/with spaces 'quotes' $literal/ao"
-	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: path, Sessions: readySessions{}}
-	item := domain.WorkQueueItem{ID: "item", Attempt: "token", DispatchID: "queue-start-pin", OrchestratorID: coordinationActor(t, st)}
-	w, err := rt.Startup(t.Context(), item)
-	if err != nil {
+	rt := SessionRuntime{Store: st, Coordination: coord}
+	item := domain.WorkQueueItem{ID: "item", ProjectID: "project with spaces", Title: "Saved work", LeadSessionID: "lead", OrchestratorID: coordinationActor(t, st)}
+	if err := rt.NotifyStarted(t.Context(), item); err != nil {
 		t.Fatal(err)
 	}
-	var input coordination.Input
-	if err = json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
-		t.Fatal(err)
-	}
-	command := strings.Split(input.Message, "\n")[1]
-	parsed, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", "set -- "+command+"; printf '%s' \"$1\"").Output()
-	if err != nil || string(parsed) != path {
-		t.Fatal("startup used PATH or lost shell quoting", string(parsed), err)
-	}
-	rt.CLIPath = "/runtime/new-install/ao"
-	again, err := rt.Startup(t.Context(), item)
-	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash {
-		t.Fatal("upgrade changed an existing dispatch", err)
-	}
-}
-
-func TestCodexChatStartupUsesPinnedCLITransport(t *testing.T) {
-	st := sqlitetest.MustOpen(t)
-	coord := coordination.New(coordination.Deps{Store: st})
-	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: "/private/ao",
-		Sessions: readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat}}}
-	item := domain.WorkQueueItem{ID: "wq-saved", Attempt: "exact-attempt", DispatchID: "queue-start-mcp", OrchestratorID: coordinationActor(t, st)}
-	w, err := rt.Startup(t.Context(), item)
-	if err != nil {
-		t.Fatal(err)
+	w, found, err := st.GetCoordinationWork(t.Context(), "queue-started-item")
+	if err != nil || !found {
+		t.Fatal("missing FYI", w, err)
 	}
 	var input coordination.Input
 	if err := json.Unmarshal([]byte(w.PayloadJSON), &input); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(input.Message, "/private/ao") || !strings.Contains(input.Message, "work-queue launch wq-saved --attempt exact-attempt") || strings.Contains(input.Message, "work_queue_launch") {
-		t.Fatal("Codex Chat startup did not use the shared CLI transport", input.Message)
+	if !strings.Contains(input.Message, "NO ACTION NEEDED") || !strings.Contains(input.Message, "ao://sessions/project%20with%20spaces/lead") || strings.Contains(input.Message, "work-queue launch") || input.Spawn != nil || w.WakeState != "unavailable" || w.MessageMetadata.Intent != domain.MessageIntentProgress {
+		t.Fatal("startup FYI requested work or lost its context", w, input)
 	}
-	// A saved dispatch must remain byte-identical even if its interface changes.
-	rt.Sessions = readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI}}
-	again, err := rt.Startup(t.Context(), item)
-	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash {
-		t.Fatal("existing dispatch changed after an interface switch", err)
+	// Restarts retain the original bytes and receipt, even if the FYI failed.
+	if err := st.FinishCoordinationWork(t.Context(), w.ID, "failed", "", "notice failed", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	item.Title = "changed title"
+	rt = SessionRuntime{Store: st, Coordination: coordination.New(coordination.Deps{Store: st})}
+	if err := rt.NotifyStarted(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	again, _, err := st.GetCoordinationWork(t.Context(), w.ID)
+	if err != nil || again.PayloadJSON != w.PayloadJSON || again.RequestHash != w.RequestHash || again.Outcome != "failed" {
+		t.Fatal("notice retry changed its receipt", again, err)
 	}
 }
 
@@ -279,4 +257,34 @@ func coordinationActor(t *testing.T, st *sqlite.Store) domain.SessionID {
 		t.Fatal(err)
 	}
 	return rec.ID
+}
+
+func TestStartedNoticeIsNotOwnedExecution(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "notice-ownership", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 2)
+	i = read(t, s, i.ID)
+	i.OrchestratorID, i.LeadSessionID = coordinationActor(t, st), coordinationActor(t, st)
+	i.Phase, i.DispatchAccepted = "running", true
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	rt := SessionRuntime{Store: st, Coordination: coordination.New(coordination.Deps{Store: st})}
+	if err := rt.NotifyStarted(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	id := "queue-started-" + i.ID
+	if err := st.FinishCoordinationWork(t.Context(), id, "delivery_unknown", "", "FYI acceptance uncertain", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := st.ListFailedWorkQueueInputs(t.Context(), i.ID); err != nil || len(failed) != 0 {
+		t.Fatal("FYI failure became a task failure", failed, err)
+	}
+	if owned, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID); err != nil || len(owned) != 0 {
+		t.Fatal("FYI receipt gates task readiness", owned, err)
+	}
+	if uncertain, err := st.UncertainWorkQueueInput(t.Context(), i.ID); err != nil || uncertain != "" {
+		t.Fatal("FYI uncertainty gates task recovery", uncertain, err)
+	}
 }

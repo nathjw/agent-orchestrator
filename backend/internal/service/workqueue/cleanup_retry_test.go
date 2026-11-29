@@ -148,7 +148,7 @@ func TestCleanupRetryPreservesManualReasonBeforeStopFailure(t *testing.T) {
 	s, st, rt := fixture(t)
 	i := add(t, s, "starting-stop-fence", view(t, s).Lanes[0].ID)
 	start(t, s)
-	sweep(t, s, 3)
+	sweep(t, s, 2)
 	i = read(t, s, i.ID)
 	reason := manualInterventionPrefix + "review exhausted its retry budget"
 	i.Phase, i.Error = "stopping", reason

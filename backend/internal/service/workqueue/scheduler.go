@@ -113,7 +113,8 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 	return changed(err)
 }
 
-// Launch is called only by the saved startup's project orchestrator.
+// Launch explicitly reconciles a saved launch for its owning project orchestrator.
+// Ordinary queue admission launches directly from reconcileItem.
 func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.SessionID) (domain.WorkQueueItem, error) {
 	i, err := s.Item(ctx, "", id)
 	if err != nil {
@@ -187,6 +188,16 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	i, found, err := st.WorkQueueItemForRequest(ctx, w.ID)
 	if err != nil || !found {
 		return false, err
+	}
+	if w.ID == i.DispatchID {
+		// Older daemons asked the orchestrator to run a launch command. Never
+		// deliver that obsolete instruction now that the scheduler owns launch.
+		if w.Phase != "finished" {
+			if err := s.d.Store.FinishCoordinationWork(ctx, w.ID, "cancelled", "", "Startup is managed directly by the daemon", s.d.Now().UTC()); err != nil {
+				return true, err
+			}
+		}
+		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Startup is managed directly by the daemon", s.d.Now().UTC())
 	}
 	if historicalRootFailure(i, w) {
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
@@ -397,6 +408,12 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		return changedAny, err
 	}
 	for _, i := range items {
+		if i.DispatchAccepted && i.LeadSessionID != "" && i.OrchestratorID != "" {
+			// FYI delivery never spends the task's retry budget or gates progress.
+			if err := s.d.Runtime.NotifyStarted(ctx, i); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "work queue: started notice", "item", i.ID, "error", err)
+			}
+		}
 		s.notifyManualIntervention(ctx, i)
 		if i.State == "completed" {
 			continue
@@ -647,6 +664,12 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return false, err
 		}
 		i.Phase = "running"
+		// Stop can win after launch but before starting reconciliation saves
+		// acceptance. Restore it only from confirmed startup of this same lead.
+		if found && root.TargetSessionID == i.LeadSessionID &&
+			(root.Phase == "running" || root.Phase == "finished" && root.Outcome == "completed") {
+			i.DispatchAccepted = true
+		}
 		if found && (root.Phase == "pending" || root.Phase == "dispatching") {
 			active, err := s.d.Store.ListActiveWorkQueueItems(ctx, i.ProjectID)
 			if err != nil {
@@ -711,20 +734,10 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.OrchestratorID = id
 			return s.save(ctx, i)
 		}
-		dispatch, err := s.d.Runtime.Startup(ctx, i)
-		if err != nil {
-			return false, err
-		}
-		if dispatch.Phase == "finished" && !rootFound {
-			i.State = "pending"
-			i.Phase = "pending"
-			i.Error = "Orchestrator ended without starting this item. Retry to start it again."
-			if dispatch.ErrorMessage != "" {
-				i.Error += " " + domain.BoundCoordinationText(dispatch.ErrorMessage, 700)
-			}
-			return s.save(ctx, i)
-		}
-		return false, nil
+		// Launch uses the same durable root request on every reconciliation.
+		// Coordination performs queue/stop admission again before spawning.
+		_, err := s.d.Runtime.Launch(ctx, i)
+		return false, err
 	}
 	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 && i.PRCycle == 0 {
 		i.Phase = "blocked"

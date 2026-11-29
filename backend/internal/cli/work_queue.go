@@ -13,7 +13,7 @@ import (
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items, inspect queues or launch a saved assignment", Long: "The daemon schedules lanes and supplies exact launch commands to the project orchestrator. Authorized planning drafts may be read, edited and deleted with explicit revisions. Never rewrite an admitted or executable brief, poll a queue or manually spawn a replacement lead."}
+	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items and inspect or manage queue work", Long: "The daemon schedules lanes and starts saved assignments directly. The project orchestrator receives informational startup notices requiring no action. Authorized planning drafts may be read, edited and deleted with explicit revisions. Never rewrite an admitted or executable brief, poll a queue or manually spawn a replacement lead."}
 	var project string
 	cmd.PersistentFlags().StringVar(&project, "project", "", "Project ID (default AO_PROJECT_ID)")
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "Read the project queue without waking any agents", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -38,7 +38,7 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
-	launch.Flags().StringVar(&attempt, "attempt", "", "Exact saved startup attempt supplied by the daemon")
+	launch.Flags().StringVar(&attempt, "attempt", "", "Current saved startup attempt from queue inspection")
 	cmd.AddCommand(launch)
 	cmd.AddCommand(&cobra.Command{Use: "inspect <item-id>", Short: "Read this session's saved queue workflow, lead and receipts", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		var out any
@@ -111,7 +111,7 @@ func (c *commandContext) messageQueueItem(ctx context.Context, item, requestID, 
 func (c *commandContext) launchWorkQueueItem(ctx context.Context, item, attempt string) (any, error) {
 	caller := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if caller == "" || attempt == "" || item == "" {
-		return nil, usageError{fmt.Errorf("launch requires AO_SESSION_ID, an item ID and the exact attempt from the daemon startup message")}
+		return nil, usageError{fmt.Errorf("launch requires AO_SESSION_ID, an item ID and its current saved startup attempt")}
 	}
 	request := struct {
 		Attempt         string `json:"attempt"`

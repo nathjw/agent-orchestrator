@@ -40,7 +40,7 @@ func TestDraftItemsStayEditableAndDoNotBlockTheirLane(t *testing.T) {
 	later := add(t, s, "later", i.LaneID)
 	start(t, s)
 	sweep(t, s, 4)
-	if read(t, s, i.ID).State != "pending" || read(t, s, later.ID).State != "in_progress" || rt.launches != 0 {
+	if read(t, s, i.ID).State != "pending" || read(t, s, later.ID).State != "in_progress" || rt.launches != 1 {
 		t.Fatal("draft was admitted or blocked later work")
 	}
 	// Move the held item to a free lane, then explicitly release it.

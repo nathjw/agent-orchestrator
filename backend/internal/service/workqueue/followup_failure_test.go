@@ -101,7 +101,7 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 			s.d.Runtime = runtime
 			before := read(t, s, owner.ID)
 			q = view(t, s).Queue
-			for range 3 {
+			for range 6 {
 				if _, err := s.Reconcile(t.Context(), "p"); err != nil {
 					t.Errorf("owner failure escaped project reconciliation: %v", err)
 				}
@@ -136,7 +136,7 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 			}
 			wantAttempts := 1
 			if errors.Is(test.failure, errRecoveryPending) {
-				wantAttempts = 3
+				wantAttempts = 6
 			}
 			if runtime.attempts != wantAttempts {
 				t.Error("failed owner was lost or retried in a busy loop", runtime.attempts)

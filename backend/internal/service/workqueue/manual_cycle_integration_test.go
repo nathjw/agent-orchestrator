@@ -74,7 +74,7 @@ func TestCompletedManualFenceStaysQuietAndAllowsExplicitCancel(t *testing.T) {
 		t.Error("manual restoration invalidated shutdown", pause, err)
 	}
 	other := add(t, s, "unrelated-manual-fence", view(t, s).Lanes[0].ID)
-	sweep(t, s, 3)
+	sweep(t, s, 6)
 	if runtime.resumes != 0 || runtime.stops != 0 || read(t, s, other.ID).State != "in_progress" {
 		t.Error("completed manual owner restarted or blocked another lane", runtime.resumes, runtime.stops, read(t, s, other.ID))
 	}

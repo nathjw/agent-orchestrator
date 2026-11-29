@@ -240,6 +240,17 @@ func TestFailedCallbackFreeRetryAndResumeRequireHuman(t *testing.T) {
 				if blocked.Phase != "blocked" || !strings.HasPrefix(blocked.Error, manualInterventionPrefix) || blocked.LeadSessionID != root.TargetSessionID {
 					t.Fatal("failed retry/resume escaped the new manual fence", blocked)
 				}
+				if input == "resume" {
+					// Resume now recovers the previously unsaved startup acceptance.
+					// Settle its independent FYI before checking failed-input quietness.
+					notice, found, err := st.GetCoordinationWork(t.Context(), "queue-started-"+i.ID)
+					if err != nil || !found || notice.TargetSessionID != i.OrchestratorID || notice.MessageMetadata == nil || notice.MessageMetadata.Intent != domain.MessageIntentProgress || notice.WakeState != "unavailable" {
+						t.Fatal("resumed startup did not produce its independent FYI", notice, err)
+					}
+					if err := st.FinishCoordinationWork(t.Context(), notice.ID, "completed", "", "", time.Now()); err != nil {
+						t.Fatal(err)
+					}
+				}
 				seq, err := st.LatestSeq(t.Context())
 				if err != nil {
 					t.Fatal(err)

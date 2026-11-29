@@ -166,7 +166,7 @@ func TestFollowupWaitsForLaneWithoutReplacingOtherWork(t *testing.T) {
 	followupPR(t, st, i, 2)
 	rt.ready[i.ID], rt.merged[i.ID] = false, false
 	sweep(t, s, 3)
-	if read(t, s, i.ID).State != "completed" || read(t, s, next.ID).Phase != "starting" {
+	if read(t, s, i.ID).State != "completed" || read(t, s, next.ID).Phase != "running" {
 		t.Fatal("follow-up displaced occupied lane")
 	}
 	next = read(t, s, next.ID)
