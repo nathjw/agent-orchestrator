@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
 func draftContext(t *testing.T, actor domain.SessionID) context.Context {
@@ -250,5 +251,67 @@ func TestDraftStorageRequiresActualDraftEvenWithCurrentRevision(t *testing.T) {
 	}
 	if err := st.DeleteWorkQueueDraft(t.Context(), "p", item.ID, current.Revision, actor.ID, time.Now()); !errors.Is(err, domain.ErrWorkQueueConflict) {
 		t.Fatal(err)
+	}
+}
+
+func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
+	for _, history := range []string{"delete", "edit-delete", "edit-human-delete"} {
+		t.Run(history, func(t *testing.T) {
+			s, st, _ := fixture(t)
+			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+			in := AgentDraftInput{ClientRequestID: "retired", Description: "Original brief"}
+			item, err := s.Raise(t.Context(), "p", actor.ID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := draftContext(t, actor.ID)
+			if history != "delete" {
+				edited, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Edited")})
+				if err != nil {
+					t.Fatal(err)
+				}
+				item = edited.Item
+				// Existing-item create retries must still return the edited saved item.
+				replay, err := s.Raise(t.Context(), "p", actor.ID, in)
+				if err != nil || replay.Revision != item.Revision || replay.Title != item.Title {
+					t.Fatal("live retry changed", replay, err)
+				}
+			}
+			if history == "edit-human-delete" {
+				err = s.Delete(t.Context(), "p", item.ID, item.Revision)
+			} else {
+				_, err = s.DeleteDraft(ctx, "p", item.ID, actor.ID, item.Revision)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "other", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			other := queueActor(t, st, domain.SessionRecord{ProjectID: "other"})
+			for _, caller := range []domain.SessionRecord{actor, other} {
+				_, err := s.Raise(t.Context(), caller.ProjectID, caller.ID, in)
+				var apiError *apierr.Error
+				if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "WORK_QUEUE_ITEM_RETIRED" {
+					t.Fatal("retired ID was not an explicit conflict", err)
+				}
+			}
+			if _, found, err := st.GetWorkQueueItem(t.Context(), item.ID); err != nil || found {
+				t.Fatal("retired item resurrected", found, err)
+			}
+			// A newly authorized proposal with a fresh identity can be edited/deleted.
+			in.ClientRequestID = "fresh"
+			fresh, err := s.Raise(t.Context(), "p", actor.ID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edited, err := s.EditDraft(ctx, "p", fresh.ID, actor.ID, AgentDraftEdit{Revision: fresh.Revision, Title: draftString("New lifetime")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.DeleteDraft(ctx, "p", fresh.ID, actor.ID, edited.Item.Revision); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

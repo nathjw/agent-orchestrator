@@ -430,6 +430,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueItemRetired) {
+		return apierr.Conflict("WORK_QUEUE_ITEM_RETIRED", "This work item ID was retired. Use a new request ID for a new proposal.", nil)
+	}
 	if err != nil {
 		message := err.Error()
 		if strings.Contains(message, "UNIQUE constraint failed: work_queue_lanes.project_id, work_queue_lanes.name") {

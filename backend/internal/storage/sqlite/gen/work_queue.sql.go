@@ -1482,3 +1482,14 @@ func (q *Queries) UpdateWorkQueueItemWorkflow(ctx context.Context, arg UpdateWor
 	}
 	return result.RowsAffected()
 }
+
+const workQueueItemHasDraftHistory = `-- name: WorkQueueItemHasDraftHistory :one
+SELECT EXISTS(SELECT 1 FROM work_queue_draft_mutations WHERE item_id=?)
+`
+
+func (q *Queries) WorkQueueItemHasDraftHistory(ctx context.Context, itemID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workQueueItemHasDraftHistory, itemID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}

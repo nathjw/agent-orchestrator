@@ -58,6 +58,11 @@ func TestAgentDraftMutationAuditAndChangeEvents(t *testing.T) {
 	if err := s.DeleteWorkQueueDraft(t.Context(), p, item.ID, current.Revision, actor.ID, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
+	// A rejected reuse must retain both historical audit rows and emit no
+	// new item event; stale revision-based requests must not find a new item.
+	if _, err := s.CreateWorkQueueItem(t.Context(), item); !errors.Is(err, domain.ErrWorkQueueItemRetired) {
+		t.Fatal("retired identity was reused", err)
+	}
 	events, err = s.EventsAfter(t.Context(), seq, 100)
 	if err != nil {
 		t.Fatal(err)

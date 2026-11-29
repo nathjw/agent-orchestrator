@@ -60,7 +60,10 @@ The transport replays a cached response for an identical transport request.
 Repeating an edit command with the old revision conflicts after a successful
 edit; repeating deletion returns not found. Neither operation creates an item
 or resurrects a deleted draft. If the result was lost, read to reconcile before
-any further authorized change. Do not rerun `raise` to recover an edit/delete.
+any further authorized change. Do not rerun `raise` to recover an edit/delete. Once a deleted item has draft
+mutation history, its ID is retired across projects: creation with that request
+ID returns `WORK_QUEUE_ITEM_RETIRED` (409). Use a fresh request ID for a newly
+authorized proposal. Retained audit rows are never overwritten.
 
 These commands cannot change execution settings, promote, start, cancel or
 change queue running state. Human UI controls are required for draft approval,

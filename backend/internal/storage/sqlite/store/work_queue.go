@@ -198,6 +198,16 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		// IDs are host-wide. Once a deleted item has audit history, never
+		// restart its revision counter, even for a different project. Keep
+		// this check inside creation's transaction to fence deletion races.
+		retired, err := q.WorkQueueItemHasDraftHistory(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if retired {
+			return domain.ErrWorkQueueItemRetired
+		}
 		count, err := q.CountPendingWorkQueueItems(ctx, string(item.ProjectID))
 		if err != nil {
 			return err
