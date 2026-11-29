@@ -3638,7 +3638,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 ), page_candidates AS (
 SELECT conversation_messages.id, conversation_messages.sequence,
-       length(CAST(conversation_messages.text AS BLOB)) + length(CAST(conversation_messages.delivery_content_json AS BLOB)) AS row_bytes
+       length(CAST(conversation_messages.text AS BLOB)) + length(CAST(conversation_messages.delivery_content_json AS BLOB)) + length(CAST(conversation_messages.message_metadata_json AS BLOB)) AS row_bytes
 FROM conversation_messages
 JOIN active_path AS path ON path.branch_id = conversation_messages.branch_id
 WHERE conversation_messages.conversation_id = ?2

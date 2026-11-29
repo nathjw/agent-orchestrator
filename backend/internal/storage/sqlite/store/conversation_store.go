@@ -4289,7 +4289,7 @@ func (w *conversationPageWalk) peek() (*conversationPageRow, error) {
 	case message != nil && (activity == nil || message.Sequence > activity.Sequence):
 		return &conversationPageRow{
 			sequence: message.Sequence, turnID: message.TurnID, message: true,
-			size: len(message.Text) + len(message.DeliveryContentJson),
+			size: len(message.Text) + len(message.DeliveryContentJson) + len(message.MessageMetadataJson),
 		}, nil
 	case activity != nil:
 		return &conversationPageRow{
