@@ -131,3 +131,24 @@ Messaging 2/6 now records outgoing facts using the existing activity machinery;
 see [outgoing communication facts](outgoing-messages.md). Messaging 3/6 adds the [conversation read projection](message-presentation.md).
 The compact Chat presentation remains for later slices. A spawn captures its recipient snapshot atomically when its target is bound. Legacy reports have no creation-time name snapshot. Caller-generated
 reply associations beyond existing work callbacks are not added in this slice.
+
+## Specialized content (Messaging 5/6)
+
+Optional producer-owned v1 fields live in the existing metadata JSON; no migration,
+backfill or history rewrite is needed:
+
+- `result`: bounded response `text` and `diagnostic`, registered `artifacts` with
+  exact hrefs, and `children` with their existing request IDs and outcomes. The
+  callback producer copies these from the same work record used for the envelope.
+- `workflow`: saved task `title`, emission `state` (`start_requested`, `started`,
+  `followup`, `queue_state`) and the producer's actionable `reason`. Confirmed
+  startup comes only from the existing daemon startup notice. Follow-up text
+  excludes launch/retry instructions; the complete original envelope remains.
+- `pause`: protocol `id`, `state`, `checkpoint`, `reason` and optional
+  `continuation`, captured at emission. `resuming` is a resume request. The
+  separate `resumed` activity remains the protocol confirmation.
+
+Public writable purpose remains only intent/summary. New context does not grant
+callers provenance, change idempotency, request fingerprints, notification policy,
+queue priority or pause/release gates. Joined requests use a deterministic bounded
+excerpt of their authored synthesis instruction as the summary; no model is called.

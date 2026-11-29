@@ -51,6 +51,7 @@ func recordPauseNotice(store coordinationRecords) func(context.Context, domain.C
 		}
 		key := "ao-pause:" + p.ID + ":" + p.State
 		metadata := domain.NewMessageMetadata(domain.MessageSourcePause, key, domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
+		metadata.Pause = &domain.MessagePauseContext{ID: p.ID, State: p.State, Checkpoint: p.Checkpoint, Reason: p.Reason, Continuation: p.ResumeMessage}
 		subject := domain.SessionMessageIdentity(lead)
 		metadata.Subject = &subject
 		if recipient, found, _ := store.GetSession(ctx, target); found {

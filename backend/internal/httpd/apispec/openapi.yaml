@@ -23108,6 +23108,8 @@ components:
           type: string
         intent:
           type: string
+        pause:
+          $ref: '#/components/schemas/MessagePauseContext'
         recipient:
           $ref: '#/components/schemas/MessageIdentity'
         relatedRequestIds:
@@ -23124,6 +23126,8 @@ components:
           type: string
         requestedTurnOutcome:
           type: string
+        result:
+          $ref: '#/components/schemas/MessageResultContext'
         sender:
           $ref: '#/components/schemas/MessageIdentity'
         sourceKind:
@@ -23140,11 +23144,31 @@ components:
           type: integer
         workItemId:
           type: string
+        workflow:
+          $ref: '#/components/schemas/MessageWorkflowContext'
       required:
       - version
       - sourceKind
       - intent
       - emitter
+      type: object
+    MessagePauseContext:
+      properties:
+        checkpoint:
+          type: string
+        continuation:
+          type: string
+        id:
+          type: string
+        reason:
+          type: string
+        state:
+          type: string
+      required:
+      - id
+      - state
+      - checkpoint
+      - reason
       type: object
     MessagePresentation:
       properties:
@@ -23235,6 +23259,34 @@ components:
         summary:
           maxLength: 280
           type: string
+      type: object
+    MessageResultContext:
+      properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/CoordinationArtifact'
+          type: array
+        children:
+          items:
+            $ref: '#/components/schemas/CoordinationDependency'
+          type: array
+        diagnostic:
+          type: string
+        text:
+          type: string
+      required:
+      - text
+      type: object
+    MessageWorkflowContext:
+      properties:
+        reason:
+          type: string
+        state:
+          type: string
+        title:
+          type: string
+      required:
+      - state
       type: object
     MobileDeviceResponse:
       properties:

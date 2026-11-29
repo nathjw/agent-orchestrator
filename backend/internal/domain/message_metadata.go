@@ -83,23 +83,53 @@ type RequestedTurnOutcome string
 // MessageMetadata v1 records provenance without deriving delivery state/times.
 // ID uses the existing source/client ID. Contained sources retain their IDs.
 type MessageMetadata struct {
-	Version              int                  `json:"version"`
-	ID                   string               `json:"id,omitempty"`
-	SourceKind           MessageSourceKind    `json:"sourceKind"`
-	Intent               MessageIntent        `json:"intent"`
-	Summary              string               `json:"summary,omitempty"`
-	Emitter              MessageIdentity      `json:"emitter"`
-	Sender               *MessageIdentity     `json:"sender,omitempty"`
-	Recipient            *MessageIdentity     `json:"recipient,omitempty"`
-	Subject              *MessageIdentity     `json:"subject,omitempty"`
-	RequestID            string               `json:"requestId,omitempty"`
-	ReplyTo              string               `json:"replyTo,omitempty"`
-	ReportID             string               `json:"reportId,omitempty"`
-	WorkItemID           string               `json:"workItemId,omitempty"`
-	RelatedRequestIDs    []string             `json:"relatedRequestIds,omitempty"`
-	ReportState          ReportState          `json:"reportState,omitempty"`
-	RequestedTurnOutcome RequestedTurnOutcome `json:"requestedTurnOutcome,omitempty"`
-	Sources              []MessageMetadata    `json:"sources,omitempty"`
+	Version              int                     `json:"version"`
+	ID                   string                  `json:"id,omitempty"`
+	SourceKind           MessageSourceKind       `json:"sourceKind"`
+	Intent               MessageIntent           `json:"intent"`
+	Summary              string                  `json:"summary,omitempty"`
+	Emitter              MessageIdentity         `json:"emitter"`
+	Sender               *MessageIdentity        `json:"sender,omitempty"`
+	Recipient            *MessageIdentity        `json:"recipient,omitempty"`
+	Subject              *MessageIdentity        `json:"subject,omitempty"`
+	RequestID            string                  `json:"requestId,omitempty"`
+	ReplyTo              string                  `json:"replyTo,omitempty"`
+	ReportID             string                  `json:"reportId,omitempty"`
+	WorkItemID           string                  `json:"workItemId,omitempty"`
+	RelatedRequestIDs    []string                `json:"relatedRequestIds,omitempty"`
+	ReportState          ReportState             `json:"reportState,omitempty"`
+	RequestedTurnOutcome RequestedTurnOutcome    `json:"requestedTurnOutcome,omitempty"`
+	Result               *MessageResultContext   `json:"result,omitempty"`
+	Workflow             *MessageWorkflowContext `json:"workflow,omitempty"`
+	Pause                *MessagePauseContext    `json:"pause,omitempty"`
+	Sources              []MessageMetadata       `json:"sources,omitempty"`
+}
+
+// MessageResultContext retains the producer's bounded excerpt and exact references.
+// It describes an earlier response, never delivery of this notice.
+type MessageResultContext struct {
+	Text       string                   `json:"text"`
+	Diagnostic string                   `json:"diagnostic,omitempty"`
+	Artifacts  []CoordinationArtifact   `json:"artifacts,omitempty"`
+	Children   []CoordinationDependency `json:"children,omitempty"`
+}
+
+// MessageWorkflowContext describes a saved task and the reason for this notice.
+// State is a producer fact (start_requested, started, followup), not a UI inference.
+type MessageWorkflowContext struct {
+	Title  string `json:"title,omitempty"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// MessagePauseContext snapshots the cooperative protocol at emission.
+// resuming is a release request, not proof that the lead has resumed.
+type MessagePauseContext struct {
+	ID           string `json:"id"`
+	State        string `json:"state"`
+	Checkpoint   string `json:"checkpoint"`
+	Reason       string `json:"reason"`
+	Continuation string `json:"continuation,omitempty"`
 }
 
 // NewMessageMetadata constructs v1 producer metadata without delivery claims.

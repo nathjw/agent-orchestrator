@@ -15,6 +15,7 @@ func (s *Service) resultMetadata(ctx context.Context, w domain.CoordinationWork)
 	m.RequestID, m.ReplyTo = w.ID, domain.CoordinationWorkDeliveryID(w.ID)
 	m.RelatedRequestIDs = w.AfterRequests
 	m.RequestedTurnOutcome = domain.RequestedTurnOutcome(w.Outcome)
+	m.Result = &domain.MessageResultContext{Text: domain.BoundCoordinationText(w.ResultExcerpt, 1600), Diagnostic: domain.BoundCoordinationText(w.ErrorMessage, 1000), Artifacts: w.Artifacts, Children: w.Dependencies}
 	if rec, found, err := s.d.Store.GetSession(ctx, w.TargetSessionID); err == nil && found {
 		identity := domain.SessionMessageIdentity(rec)
 		m.Subject = &identity

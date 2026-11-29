@@ -335,6 +335,7 @@ func (s *Service) reservePauseDelivery(ctx context.Context, p domain.Cooperative
 	hash := sha256.Sum256(payload)
 	metadata := domain.NewMessageMetadata(domain.MessageSourcePause, domain.CoordinationWorkDeliveryID(id), domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
 	metadata.RequestID = id
+	metadata.Pause = &domain.MessagePauseContext{ID: p.ID, State: p.State, Checkpoint: p.Checkpoint, Reason: p.Reason, Continuation: p.ResumeMessage}
 	if rec, found, _ := s.d.Store.GetSession(ctx, target); found {
 		identity := domain.SessionMessageIdentity(rec)
 		metadata.Recipient = &identity

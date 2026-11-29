@@ -5,9 +5,12 @@ import { ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "../../ren
 import { cn } from "../../renderer/lib/utils";
 import type { MessageIdentity, MessagePresentation } from "./message-row";
 
+import { messageIntent, type IntentContent } from "./message-intent";
 import { MessageDetailsContext } from "./message-details-context";
 
 export interface MessageRowProps {
+	/** Retained carrier context, not an empty response or a per-report excerpt. */
+	reportProjectionMissing?: boolean;
 	id: string;
 	text: string;
 	originalText?: string;
@@ -22,6 +25,10 @@ export interface MessageRowProps {
 	diagnostic?: string;
 	children?: ReactNode;
 	notice?: ReactNode;
+ intentContent?: IntentContent;
+ legacyState?: string;
+ superseded?: boolean;
+ actions?: ReactNode;
 }
 
 /** Read-only delivery presentation. No provider/turn lifecycle inference or per-row requests. */
@@ -34,7 +41,7 @@ export function MessageRow(props: MessageRowProps) {
 	const p = props.presentation;
 	const outgoing = p?.direction === "outgoing";
 	const metadata = p?.metadata;
-	const identity = (outgoing ? metadata?.recipient : metadata?.sender ?? metadata?.emitter) ?? props.legacyIdentity;
+	const identity = (outgoing ? metadata?.recipient : metadata?.subject ?? metadata?.sender ?? metadata?.emitter) ?? props.legacyIdentity;
 	const candidates = identity?.sessionId ? workspaces.filter((workspace) => !identity.projectId || workspace.id === identity.projectId)
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === identity.sessionId)) : [];
 	const session = candidates.length === 1 ? candidates[0] : undefined;
@@ -51,11 +58,12 @@ export function MessageRow(props: MessageRowProps) {
 	const intentKeys = { request: "request", guidance: "guidance", decision_request: "decision", answer: "answer", progress: "progress", report: "report", response_result: "result", combined_result: "combined", task_start_request: "taskStart", workflow_followup: "followup" } as const;
 	const intentKey = Object.hasOwn(intentKeys, intent) ? intentKeys[intent as keyof typeof intentKeys] : "message";
 	const label = `${direction} ${name} · ${status}`;
-	const attention = ["failed", "unconfirmed", "cancelled"].includes(state) || intent === "decision_request";
+	const specialized = props.intentContent ?? (props.progress && !metadata ? { text: props.text } : messageIntent(props.text, metadata, props.legacyState));
+	const attention = (!props.superseded && specialized.attention) || ["failed", "unconfirmed", "cancelled"].includes(state) || intent === "decision_request";
 	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const questions = text.split(/\n+/).filter((line) => /[?？]/.test(line)).join("\n");
-	const preview = intent === "decision_request" ? text : metadata?.summary?.trim() || text;
+	const preview = props.reportProjectionMissing ? text : specialized.text;
 	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
 		: state === "recorded" ? [["recorded", delivery.recordedAt]]
 		: state === "queued" ? [["queued", delivery.queuedAt]]
@@ -67,6 +75,7 @@ export function MessageRow(props: MessageRowProps) {
 			<span>{direction}</span>
 			{href ? <SessionLabelLink href={href} className="font-medium text-foreground hover:underline">{name}</SessionLabelLink> : <span className="font-medium text-foreground">{name}</span>}
 			<span>{t(`chat.messageRow.${intentKey}` as "chat.messageRow.message")}</span>
+   {specialized.label && <span className={cn("font-medium", specialized.attention && !props.superseded && "text-status-needs-you")}>{t(specialized.label)}</span>}
 			<span className={cn("font-medium", attention && "text-status-needs-you")} title={state === "processed" ? t("chat.messageRow.processedHelp") : state === "recorded" ? t("chat.messageRow.recordedHelp") : undefined}>{status}</span>
 			<span className="ml-auto flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
 				{times.map(([kind, value]) => { const date = value ? new Date(value) : undefined; const valid = date && !Number.isNaN(date.valueOf()); return <span key={kind} className="inline-flex gap-1">
@@ -75,17 +84,28 @@ export function MessageRow(props: MessageRowProps) {
 				</span>; })}
 			</span>
 		</div>
-		<p className={cn("mt-1 whitespace-pre-wrap", intent !== "decision_request" && "line-clamp-2")}>{preview}</p>
-		{questions && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{questions}</p>}
+		{props.reportProjectionMissing && <p className="mt-1 text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
+		<p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>
+		{questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{questions}</p>}
 		{props.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{props.diagnostic.slice(0, 2000)}</p>}
-		{props.notice}
+		{specialized.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{specialized.diagnostic}</p>}
+  {specialized.explanation && <p className="mt-1 text-xs text-muted-foreground">{t(specialized.explanation)}</p>}
+  {props.superseded && <p className="mt-1 text-xs text-muted-foreground">{t("chat.intent.superseded")}</p>}
+  {specialized.children?.filter(child => child.outcome !== "completed").map(child => <p key={child.requestId} className="mt-1 text-status-needs-you">{t("chat.intent.childIssue", { outcome: child.outcome || t("chat.intent.outcomeUnknown") })}</p>)}
+  {specialized.childIssues?.map(issue => <p key={issue} className="mt-1 text-status-needs-you">{issue}</p>)}
+  {specialized.artifacts?.map(artifact => <div key={artifact.href} className="mt-1"><ChatMarkdown text={`[${artifact.path.replace(/[\[\]\\]/g, "\\$&")}](${artifact.href})`} safeOrigin /></div>)}
+  {specialized.artifactText && <ChatMarkdown text={specialized.artifactText} safeOrigin />}
+  {props.actions}
+  {props.notice}
 		<details open={open} onToggle={(event) => { const next = event.currentTarget.open; setExpanded({ id: props.id, scope: savedDetails, open: next }); savedDetails?.set(props.id, next); }} className="group/message mt-1 text-xs text-muted-foreground">
 			<summary aria-label={t("chat.messageRow.detailsLabel", { message: label })} className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/message:rotate-180" />{t("chat.messageRow.details")}</summary>
 			<div className="mt-2 space-y-2">
-				<ChatMarkdown text={text} safeOrigin className="text-sm" />
+				{specialized.requestId && <p>{t("chat.intent.exactResult")} <code>ao work result {specialized.requestId}</code></p>}
+    {specialized.children?.map(child => <p key={child.requestId}><code>ao work result {child.requestId}</code> · {child.outcome}</p>)}
+    <ChatMarkdown text={text} safeOrigin className="text-sm" />
 				{props.children}
 				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
-				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, identity, content: props.content, envelope: props.envelope }, null, 2)}</pre>
+				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
 			</div>
 		</details>
 	</article>;

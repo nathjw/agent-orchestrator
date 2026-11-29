@@ -37,10 +37,10 @@ afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 it("shows a queued resume without claiming the lead already resumed", () => {
 	const text = "[AO resume: checkpoint-1]\nCheckpoint: Before publication\nReason: Wait for a decision\nContinue from this checkpoint. Publish the change.";
 	const view = render(<CoordinationPost text={text} createdAt={createdAt} queued />);
-	expect(screen.getByLabelText("Resume queued")).toBeVisible();
-	expect(screen.queryByLabelText("Resumed")).not.toBeInTheDocument();
+	expect(screen.getByText("Resume requested")).toBeVisible();
+	expect(screen.queryByText("Resumed")).not.toBeInTheDocument();
 	view.rerender(<CoordinationPost text={text} createdAt={createdAt} />);
-	expect(screen.getByLabelText("Resumed")).toBeVisible();
+	expect(screen.getByText("Resume requested")).toBeVisible();
 });
 
 it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("reads the recorded %s outcome without claiming task completion", (outcome) => {
@@ -63,46 +63,47 @@ it.each([
 
 it("leads with the result, keeps identifiers collapsed and offers the artifact", async () => {
 	render(<CoordinationPost text={receipt()} createdAt={createdAt} name="Accessibility review" sessionId="proj-7" projectId="proj" />);
-	const card = screen.getByRole("article", { name: "Response finished from Accessibility review" });
-	expect(within(card).getByText("The accessibility check passed. Keyboard navigation works.")).toBeVisible();
-	expect(within(card).getByText(/wider task or pull request may still need work/)).toBeVisible();
+	const card = screen.getByRole("article", { name: "From Accessibility review · Delivery unknown" });
+	expect(within(card).getAllByText("The accessibility check passed. Keyboard navigation works.")[0]).toBeVisible();
+	expect(within(card).getByText(/wider task or PR may still need work/)).toBeVisible();
 	expect(within(card).getByRole("link", { name: "Accessibility review" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
-	expect(within(card).getByRole("link", { name: "report.md" })).toHaveAttribute("href", "ao://sessions/proj/proj-7/artifacts/report.md");
+	expect(within(card).getAllByRole("link", { name: "report.md" })[0]).toHaveAttribute("href", "ao://sessions/proj/proj-7/artifacts/report.md");
 	const raw = card.querySelector("pre")!;
 	expect(raw).toHaveTextContent(requestId);
 	expect(raw).not.toBeVisible();
-	await userEvent.click(within(card).getByText("Technical details"));
+	await userEvent.click(within(card).getByText("Details"));
 	expect(raw).toBeVisible();
 	expect(raw.textContent).toBe(receipt());
 });
 
 it.each([
 	["failed", "Response failed"], ["interrupted", "Response interrupted"],
-	["cancelled", "Request cancelled"], ["delivery_unknown", "Delivery unconfirmed"],
+	["cancelled", "Request cancelled"], ["delivery_unknown", "Response delivery unconfirmed"],
 	["future_status", "Outcome unavailable"],
 	["constructor", "Outcome unavailable"], ["toString", "Outcome unavailable"],
 ])("presents %s without a success label, including a missing response", (outcome, label) => {
 	render(<CoordinationPost text={receipt(outcome, false, "")} createdAt={createdAt} />);
-	expect(screen.getByRole("article")).toHaveAccessibleName(`${label} from Agent`);
+	expect(screen.getByText(label)).toBeVisible();
+ expect(screen.getByRole("article")).toHaveAccessibleName("From proj-7 · Delivery unknown");
 	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
 	expect(screen.queryByText("Response finished")).not.toBeInTheDocument();
 });
 
 it("keeps unsuccessful contributions visible even when a synthesis response finished", () => {
 	render(<CoordinationPost text={receipt("completed", true)} createdAt={createdAt} />);
-	expect(screen.getByText("Combined result · Response finished")).toBeVisible();
-	expect(screen.getByText(/1 contributing request did not finish successfully/)).toBeVisible();
+	expect(screen.getByText("Response finished")).toBeVisible();
+	expect(screen.getByText("Child child-request: failed (proj-8)")).toBeVisible();
 });
 
 it.each([
-	["Queued task start requested", queueStart], ["Queued task needs attention", queueAttention],
+	["Task start requested", queueStart], ["Follow-up", queueAttention],
 ])("presents %s with commands retained in details", (label, text) => {
 	render(<CoordinationPost text={text} createdAt={createdAt} />);
-	expect(screen.getByRole("article", { name: `${label} from Orchestrator` })).toBeVisible();
+	expect(screen.getByText(label)).toBeVisible();
 	expect(document.querySelector("pre")?.textContent).toBe(text);
 	expect(document.querySelector("pre")).not.toBeVisible();
 	if (text === queueStart) expect(screen.getByText(/does not confirm the task has started/)).toBeVisible();
-	else expect(screen.getByText("Review feedback still needs addressing.")).toBeVisible();
+	else expect(screen.getAllByText("Review feedback still needs addressing.")[0]).toBeVisible();
 });
 
 it.each([
@@ -123,7 +124,7 @@ it("keeps long content readable on demand and avoids automatic external images",
 
 it("renders an agent's robot marker as the card icon while retaining the recorded text", () => {
 	render(<CoordinationPost text={`:robot: ${receipt()}`} createdAt={createdAt} />);
-	expect(screen.getByRole("article", { name: "Response finished from Agent" })).toBeVisible();
+	expect(screen.getByRole("article", { name: "From proj-7 · Delivery unknown" })).toBeVisible();
 	expect(document.querySelector("pre")?.textContent).toBe(`:robot: ${receipt()}`);
 });
 
@@ -137,21 +138,21 @@ function chat(item: ConversationItem) {
 
 it.each(["worker", "orchestrator"] as const)("uses the readable card in the %s chat", async (sessionRole) => {
 	renderChat(<ChatWorkspace snapshot={chat(message(`[from proj-7 "Accessibility review"] ${receipt()}`))} sessionRole={sessionRole} />);
-	expect(await screen.findByRole("article", { name: "Response finished from Accessibility review" })).toBeVisible();
-	expect(screen.getAllByTestId("coordination-post")).toHaveLength(1);
+	expect(await screen.findByRole("article", { name: "From Accessibility review · Delivery unknown" })).toBeVisible();
+	expect(screen.getAllByTestId("message-row")).toHaveLength(1);
 });
 
 it("keeps human text that resembles a callback in the human message", () => {
 	renderChat(<ChatWorkspace snapshot={chat(message(receipt(), "human"))} />);
-	expect(screen.queryByTestId("coordination-post")).not.toBeInTheDocument();
+	expect(screen.queryByTestId("message-row")).not.toBeInTheDocument();
 	expect(screen.getByText(/\[AO completion\] Request/)).toBeVisible();
 });
 
 it("renders reports with a useful state and the report text when opened", async () => {
 	const item = { ...message("Reports since your previous turn:\n\n[needs_input] [Accessibility review](ao://sessions/proj/proj-7)\nShould we support the older keyboard shortcut?"), senderSessionId: undefined, senderDisplayName: undefined };
 	renderChat(<ChatWorkspace snapshot={chat(item)} sessionRole="orchestrator" />);
-	await userEvent.click(screen.getByTestId("worker-reports").querySelector("button")!);
-	expect(await screen.findByRole("article", { name: "Needs your input from Accessibility review" })).toBeVisible();
+	expect(screen.queryByTestId("worker-reports")).not.toBeInTheDocument();
+	expect(await screen.findByText("Needs your input")).toBeVisible();
 	expect(screen.getAllByText("Should we support the older keyboard shortcut?")[0]).toBeVisible();
 });
 
@@ -185,7 +186,7 @@ it("resolves a task name from the surrounding workspace and labels the orchestra
 	expect(await screen.findByRole("link", { name: "Accessibility review" })).toBeVisible();
 	expect(await screen.findByRole("link", { name: "Orchestrator" })).toBeVisible();
 	expect(screen.getByRole("article", { name: "From proj-404 · Delivery unknown" })).toBeVisible();
-	expect(screen.getByRole("link", { name: "View task: Accessibility review" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
+
 	client.clear();
 });
 
@@ -213,8 +214,8 @@ it("explains an older report and retains its original artifact metadata", () => 
 
 it.each(["future_state", "constructor"])("keeps an unfamiliar %s report state readable", (state) => {
 	render(<CoordinationPost text="Review the attached result" createdAt={createdAt} state={state} />);
-	expect(screen.getByRole("article", { name: "Agent report from Orchestrator" })).toBeVisible();
-	expect(screen.getByText(state)).not.toBeVisible();
+	expect(screen.getByText("Report", { exact: true })).toBeVisible();
+	expect(document.querySelector("pre:last-child")).toHaveTextContent(state);
 });
 
 // Work-queue launch delivers a deferred automation message with task-owned paths.

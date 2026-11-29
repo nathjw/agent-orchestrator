@@ -285,6 +285,9 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 	metadata.RequestID = input.RequestID
 	metadata.RelatedRequestIDs = input.AfterRequests
 	if len(input.AfterRequests) > 0 {
+		if metadata.Summary == "" {
+			metadata.Summary = domain.BoundCoordinationText(input.Message, 279)
+		}
 		metadata.SourceKind = domain.MessageSourceJoin
 		metadata.Emitter = domain.DaemonMessageIdentity()
 		metadata.Sender = nil

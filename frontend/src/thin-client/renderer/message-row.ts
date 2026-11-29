@@ -4,11 +4,11 @@ import type { ConversationItem, ConversationActivity, ConversationContentSummary
 export type MessagePresentation = components["schemas"]["MessagePresentation"];
 export type MessageIdentity = components["schemas"]["MessageIdentity"];
 
-/** Specialized incoming report/result/workflow surfaces are adopted in Messaging 5. */
+/** Supported producer families; future contracts retain their original text. */
 export function compactMessagePresentation(item: ConversationItem): MessagePresentation | undefined {
 	const p = item.presentation;
 	if (!p || p.version !== 1 || p.metadata?.version !== 1 || p.embedded) return undefined;
-	if (p.direction === "outgoing" || ["agent_message", "agent_progress"].includes(p.metadata.sourceKind)) return p;
+	if (p.direction === "outgoing" || ["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(p.metadata.sourceKind)) return p;
 	return undefined;
 }
 

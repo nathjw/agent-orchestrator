@@ -179,7 +179,7 @@ func (r SessionRuntime) Message(ctx context.Context, item domain.WorkQueueItem, 
 	if delivery == "steer" {
 		operation = "steer"
 	}
-	metadata := queueMessageMetadata(item, domain.MessageIntentWorkflowFollowup, id)
+	metadata := queueFollowupMetadata(item, id, message)
 	metadata.Sender = &domain.MessageIdentity{Kind: "session", SessionID: item.OrchestratorID}
 	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: metadata, RequestID: id, CallerSessionID: item.OrchestratorID,
 		NotificationPolicy: "on-completion", Operation: operation, TargetSessionID: item.LeadSessionID,
@@ -375,7 +375,11 @@ func (r SessionRuntime) NotifyAttention(ctx context.Context, item domain.WorkQue
 	if progress.Reason == reviewFeedbackAttention {
 		message = fmt.Sprintf("[AO project work queue: review feedback — NO ACTION NEEDED]\nItem %s, existing lead %s: review feedback is outstanding. The daemon owns complete feedback delivery and the re-review barrier. Do not message, steer, resume, or request a review for the lead in response to this notice. This notice does not assert that delivery succeeded or the findings were addressed. Escalate only a decision or blocker requiring human judgment.", item.ID, item.LeadSessionID)
 	}
-	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message, queueMessageMetadata(item, domain.MessageIntentWorkflowFollowup, id))
+	reason := progress.Reason
+	if progress.Reason == reviewFeedbackAttention {
+		reason = "Review feedback is outstanding. The daemon owns delivery and re-review; no action is needed unless a decision or blocker requires human judgment."
+	}
+	_, err = r.Coordination.TrackQueueInput(ctx, id, item.OrchestratorID, message, queueFollowupMetadata(item, id, reason))
 	if err != nil {
 		return err
 	}

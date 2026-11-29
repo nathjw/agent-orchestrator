@@ -1,3 +1,4 @@
+import { structuredReportUpdates } from "./WorkerUpdates";
 import { compactMessagePresentation, replacedMessageTools } from "../../../thin-client/renderer/message-row";
 import { MessageItemRow } from "../../../thin-client/renderer/MessageItemRow";
 import { GoalPanel } from "../../../thin-client/renderer/GoalPanel";
@@ -1877,7 +1878,7 @@ function ChatWorkspaceContent({
 	const composerQueuedDock = useMemo(
 		() =>
 			visibleQueuedMessages.length > 0 ? (
-				<QueuedMessageDock
+				<QueuedMessagesWithReports
 					messages={visibleQueuedMessages}
 					editingTurnId={queueEdit?.turnId}
 					disabled={Boolean(queueEdit?.clientMessageId)}
@@ -6417,7 +6418,21 @@ function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
 	);
 }
 
-function TimelineItem({
+/** Forward composer-injected queue controls to the dock, not a Fragment. */
+function QueuedMessagesWithReports(props: Parameters<typeof QueuedMessageDock>[0]) {
+	return <>
+		<QueuedMessageDock {...props} />
+		{import.meta.env.VITE_AO_THIN_CLIENT === "1" && props.messages.map(({ message }) => message.presentation?.embedded
+			? <WorkerUpdateRows key={message.id} updates={structuredReportUpdates(message) ?? []} /> : null)}
+	</>;
+}
+
+function TimelineItem(props: Parameters<typeof TimelineItemContent>[0]) {
+ const reports = import.meta.env.VITE_AO_THIN_CLIENT === "1" && props.item.presentation?.embedded ? structuredReportUpdates(props.item) : undefined;
+ return <><TimelineItemContent {...props} />{reports?.length ? <WorkerUpdateRows updates={reports} /> : null}</>;
+}
+
+function TimelineItemContent({
 	item,
 	sessionId,
 	apiBaseUrl,

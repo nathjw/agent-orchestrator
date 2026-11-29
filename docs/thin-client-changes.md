@@ -70,3 +70,25 @@ the actual sender; recovery preserves the original outgoing acceptance event.
 The [outgoing source contract](outgoing-messages.md) defines IDs, evidence and
 intentional exclusions for the next projection/UI slices. No renderer, transport,
 listener, model call, native-history rewrite or desktop capability is added.
+
+## Specialized internal message intent rows
+
+Messaging 5/6 moves reports, requested-response outcomes, mixed-success joins,
+queue workflow notices and cooperative pause notices onto the shared compact row.
+Urgent questions, blockers, child failures and artifact actions remain visible
+outside Details and Worked for. Human report carriers retain human authorship;
+retained source reports have no invented processing receipts. Producer metadata
+adds optional result/workflow/pause context to existing JSON, with regenerated API
+contracts. Original envelopes and conservative legacy readers remain available.
+
+Delivery, earlier requested-response outcome, report claims and authoritative task
+lifecycle stay independent. Task-start and resume requests do not claim confirmed
+startup/release. Passive progress and passive pause activities are Recorded.
+No execution protocol, listener, remote capability, polling, model call, queue
+priority, notification policy or security boundary changes. Locale keys, theme
+styles, keyboard Details and owning-host navigation use existing shared facilities.
+
+Missing bounded report projections now retain a visibly labelled original-notice
+fallback, including the blocker/question, rather than displaying an empty response.
+The fallback stays readable outside Details; this does not change delivery facts
+or the daemon's report read bounds.

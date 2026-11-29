@@ -3648,6 +3648,7 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	// Presentation includes producer-owned result/workflow/pause context, separate from delivery.
 	Presentation      *domain.MessagePresentation          `json:"presentation,omitempty"`
 	MessageMetadata   *domain.MessageMetadata              `json:"messageMetadata,omitempty"`
 	Kind              string                               `json:"kind" enum:"message"`

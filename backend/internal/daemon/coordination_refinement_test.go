@@ -111,6 +111,9 @@ func TestPauseNoticeSubjectRemainsLeadWhenDeliveryDirectionChanges(t *testing.T)
 			if metadata.Recipient == nil || *metadata.Recipient != domain.SessionMessageIdentity(recipient) || metadata.Emitter != domain.DaemonMessageIdentity() || metadata.SourceKind != domain.MessageSourcePause || metadata.Intent != domain.MessageIntentWorkflowFollowup {
 				t.Fatalf("notice provenance=%+v", metadata)
 			}
+			if metadata.Pause == nil || metadata.Pause.State != pause.State || metadata.Pause.Checkpoint != pause.Checkpoint || metadata.Pause.Reason != pause.Reason {
+				t.Fatalf("pause display facts=%+v", metadata.Pause)
+			}
 			if detail.LeadSessionID != lead.ID || detail.LeadProjectID != lead.ProjectID || detail.SenderSessionID != sender.ID || detail.SenderProjectID != sender.ProjectID || detail.SenderDisplayName != sender.DisplayName {
 				t.Fatalf("notice routing identities=%+v", detail)
 			}
