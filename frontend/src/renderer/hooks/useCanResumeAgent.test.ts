@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sessionInterfaceTransition } from "../test/interface-transition-fixtures";
 import type { WorkspaceSession } from "../types/workspace";
-import { canResumeAgent, resumeAgentError, resumeAgentErrorMessage, resumeOpenElsewhere } from "./useCanResumeAgent";
+import { canResumeAgent, canResumeAgentOnOpen, resumeAgentError, resumeAgentErrorMessage, resumeOpenElsewhere } from "./useCanResumeAgent";
 
 const exitedSession: WorkspaceSession = {
 	id: "session-1",
@@ -18,9 +18,19 @@ const exitedSession: WorkspaceSession = {
 };
 
 describe("canResumeAgent", () => {
-	it("does not automatically reopen completed tasks or interrupt owned operations", () => {
-		expect(canResumeAgent({ ...exitedSession, taskLifecycle: "completed" })).toBe(false);
-		expect(canResumeAgent({ ...exitedSession, taskLifecycle: "open", taskOperationId: "stopping" })).toBe(false);
+	it("allows explicit resume of completed history but prevents resume-on-open", () => {
+		const completed = { ...exitedSession, taskLifecycle: "completed" } as const;
+		expect(canResumeAgent(completed)).toBe(true);
+		expect(canResumeAgentOnOpen(completed)).toBe(false);
+		expect(canResumeAgentOnOpen(exitedSession)).toBe(true);
+	});
+
+	it("does not interrupt owned operations", () => {
+		for (const taskLifecycle of ["open", "completed"] as const) {
+			const owned = { ...exitedSession, taskLifecycle, taskOperationId: "stopping" };
+			expect(canResumeAgent(owned)).toBe(false);
+			expect(canResumeAgentOnOpen(owned)).toBe(false);
+		}
 	});
 
 	it("blocks resume while an interface transition is active", () => {

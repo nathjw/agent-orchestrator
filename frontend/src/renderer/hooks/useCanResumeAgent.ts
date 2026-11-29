@@ -59,10 +59,18 @@ export function canResumeAgent(
 	transition?: SessionInterfaceTransition,
 ): boolean {
 	return Boolean(
-		session && session.taskLifecycle !== "completed" && !session.taskOperationId &&
+		session && !session.taskOperationId &&
 			(session.needsResume && sessionIsActive(session) || sessionAgentExited(session)) &&
 			!interfaceTransitionIsActive(transition),
 	);
+}
+
+/** Opening history must not implicitly reopen accepted work. */
+export function canResumeAgentOnOpen(
+	session: WorkspaceSession | undefined,
+	transition?: SessionInterfaceTransition,
+): boolean {
+	return session?.taskLifecycle !== "completed" && canResumeAgent(session, transition);
 }
 
 export function useCanResumeAgent(session: WorkspaceSession | undefined, hostId?: string): boolean {

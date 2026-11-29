@@ -125,6 +125,8 @@ reviving those callbacks, including after restore/reopen; the other task's
 admitted delivery and outcome remain intact. Normal completion still waits for
 unsuppressed callback obligations. Restore reveals history;
 explicit resume reopens a completed task and recreates a missing workspace.
+The inspector keeps this manual Resume action available for completed history;
+opening that history does not automatically resume it.
 Runtime exit leaves worker lifecycle open; general session updates cannot change
 the archive projection. Stop retries retain the exact terminal handle until their
 receipt is durable. Review-panel, callback-dispatch and preparation claims also
@@ -178,7 +180,9 @@ A missing Docker executable is distinct from an unreachable endpoint: connection
 failures, timeouts and retained containers require recovery before completion or
 workspace cleanup. Opportunistic reaping retains its best-effort policy.
 Artifact output repair and version capture defer tasks with durable ownership
-instead of waiting under their shared reconciliation locks. Request replay checks
+instead of waiting under their shared reconciliation locks. Session Get/List
+responses keep successfully observed artifact files while that metadata repair
+is deferred; pending recovery does not make readable artifacts disappear. Request replay checks
 the original task and command fingerprint before preparation can cancel work.
 
 The previous bulk-archive eligibility walker has been removed. The conditional

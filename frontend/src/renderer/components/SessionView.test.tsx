@@ -927,6 +927,8 @@ describe("SessionView", () => {
 			delete session.previewRevision;
 			delete session.isTerminated;
 			delete session.needsResume;
+			delete session.taskLifecycle;
+			delete session.taskOperationId;
 			session.status = "working";
 			session.provider = "claude-code";
 			delete session.mode;
@@ -1131,6 +1133,18 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.filesSelection).toBeUndefined();
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("files");
 		expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
+	});
+
+	it("opens completed history without an automatic resume request", async () => {
+		const session = workerSession("sess-1");
+		session.mode = "chat";
+		session.taskLifecycle = "completed";
+		session.status = "exited";
+		session.activity = { state: "exited", lastActivityAt: "" };
+		render(<StrictMode><SessionView sessionId="sess-1" /></StrictMode>);
+		await act(async () => {});
+		expect(resumeAgentPostMock).not.toHaveBeenCalled();
+		expect(chatSurfaceTransitionRenders).not.toContain(true);
 	});
 
 	it.each(["idle", "exited"] as const)("automatically resumes imported history once on opening when activity is %s", async (state) => {

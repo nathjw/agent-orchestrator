@@ -1565,7 +1565,9 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		}
 	}
 	artifactFiles, err := s.listArtifacts(ctx, rec, artifactRows)
-	if err != nil {
+	// An owned task defers metadata repair, but Track still returns the
+	// successfully observed files. Keep them visible while recovery is pending.
+	if err != nil && !errors.Is(err, domain.ErrTaskOperationActive) {
 		// An unwalkable artifact root must not fail the session read (and with
 		// it the whole board); the artifact list is simply empty for this read.
 		if s.logger != nil {
