@@ -3,11 +3,14 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 func taskWorkflow(t *testing.T, s *sqlite.Store, id domain.SessionID) domain.TaskWorkflow {
@@ -346,4 +349,67 @@ func TestTaskOperationAdmissionAcrossStoreConnections(t *testing.T) {
 	if rec.Metadata.Model != "after-external-commit" {
 		t.Fatalf("model=%q", rec.Metadata.Model)
 	}
+}
+
+func TestTaskArchiveProjectionCannotBeWrittenAsRuntimeState(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.IsTerminated = true
+	rec.Activity.State = domain.ActivityExited
+	if err := s.UpdateSession(t.Context(), rec); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatalf("ordinary write archived task: %v", err)
+	}
+	rec = reloadSessionRecord(t, s, rec.ID)
+	manager := lifecycle.New(s, nil)
+	if err := manager.MarkTerminated(t.Context(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec = reloadSessionRecord(t, s, rec.ID)
+	if rec.IsTerminated || rec.Activity.State != domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
+		t.Fatalf("runtime exit changed lifecycle: %+v", rec)
+	}
+}
+
+// archiveTaskFixture uses the real workflow with an inert runtime adapter. The
+// storage fixtures have no external processes; the adapter records their stop.
+func archiveTaskFixture(t *testing.T, s *sqlite.Store, rec domain.SessionRecord) domain.SessionRecord {
+	t.Helper()
+	if rec.Kind == domain.KindOrchestrator || rec.TaskParentID != "" {
+		rec.IsTerminated = true
+		return rec
+	}
+	if err := s.UpdateSession(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	return transitionTaskFixture(t, s, rec, domain.TaskStopAndArchive)
+}
+
+func transitionTaskFixture(t *testing.T, s *sqlite.Store, rec domain.SessionRecord, command domain.TaskCommand) domain.SessionRecord {
+	t.Helper()
+	task := taskWorkflow(t, s, rec.ID)
+	engine := taskworkflow.New(s, fixtureTaskEffects{s})
+	if _, err := engine.Run(t.Context(), taskworkflow.Request{TaskID: rec.ID, RequestID: fmt.Sprintf("fixture-archive-%s-%d", rec.ID, task.Revision), Command: command, ExpectedRevision: task.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	return reloadSessionRecord(t, s, rec.ID)
+}
+
+type fixtureTaskEffects struct{ store *sqlite.Store }
+
+func (fixtureTaskEffects) Prepare(context.Context, domain.TaskWorkflow, domain.TaskCommand) (func(), error) {
+	return func() {}, nil
+}
+func (e fixtureTaskEffects) StopMember(ctx context.Context, _ domain.TaskOperation, member domain.TaskStoppedMember) error {
+	_, err := e.store.MutateSessionRecord(ctx, member.SessionID, func(rec *domain.SessionRecord) (bool, error) {
+		rec.Activity.State = domain.ActivityExited
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	return e.store.SetTaskAgentStopPending(ctx, member.SessionID, false)
 }

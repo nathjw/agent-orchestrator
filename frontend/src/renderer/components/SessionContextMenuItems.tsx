@@ -136,12 +136,13 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			onSelect: () => useAgentStopStore.getState().request({ scope: "task", hostId: session.hostId!, sessionId: session.id, label: session.title }) });
 	}
 
-	if (session.hostId && session.kind === "worker" && !session.taskParentId && session.taskLifecycle !== "archived") {
+	if (session.hostId && session.kind === "worker" && !session.taskParentId) {
 		const command = async (recover: boolean) => {
 			const client = clientForSessionHost(session.hostId);
 			const params = { path: { sessionId: session.id } };
 			const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/workflow", { params });
 			if (error || !data) throw apiErrorException(error);
+			if (recover && !data.task.operation) return;
 			const result = recover && data.task.operation
 				? await client.POST("/api/v1/sessions/{sessionId}/workflow/recover", { params, body: { operationId: data.task.operation.id } })
 				: await client.POST("/api/v1/sessions/{sessionId}/workflow", { params, body: { requestId: crypto.randomUUID(), command: "complete", reason: "accepted", expectedRevision: data.task.revision } });

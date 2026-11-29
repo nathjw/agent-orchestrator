@@ -527,7 +527,9 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			return cur, false
 		}
 		next := cur
-		next.IsTerminated = true
+		if cur.TaskLifecycle == "" || cur.TaskParentID != "" {
+			next.IsTerminated = true
+		}
 		next.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: timeOr(f.ObservedAt, now)}
 		// Reaper-driven death (crash/SIGKILL) never fires a session-end hook,
 		// so this is the last chance to release the session's tool-flight
@@ -1712,7 +1714,9 @@ func (m *Manager) changeControllerEpoch(
 	return true, nil
 }
 
-// MarkTerminated marks a session terminated. Runtime/workspace teardown is the
+// MarkTerminated records runtime exit. Worker roots retain their task lifecycle;
+// their archive flag is projected only by the task workflow. Other sessions
+// retain their independent termination state. Runtime/workspace teardown is the
 // caller's responsibility (see session_manager.Manager.Kill); this also reaps the
 // session's Docker containers via the optional ContainerReaper (#2652) as its one
 // built-in external side effect.
@@ -1755,7 +1759,9 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 			case cur.Revision != sessionRevision:
 				return cur, false
 			default:
-				cur.IsTerminated = true
+				if cur.TaskLifecycle == "" || cur.TaskParentID != "" {
+					cur.IsTerminated = true
+				}
 				cur.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: now}
 				delete(m.flights, id) // runs under m.mu (mutate holds it)
 				delete(m.steps, id)

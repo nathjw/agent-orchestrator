@@ -150,10 +150,10 @@ func boundedCoordinationLimit(limit int) int64 {
 
 // SetCoordinationTarget binds an idempotent spawn to its target session.
 func (s *Store) SetCoordinationTarget(ctx context.Context, id string, target domain.SessionID, mode domain.SessionMode, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
-	return n > 0, err
+	return taskExecutionWrite(ctx, s, target, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
+		return n > 0, err
+	})
 }
 
 // BindCoordinationSpawn commits a native launch's target and prompt intent
@@ -166,6 +166,9 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "bind native coordination launch", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, rec.ID); err != nil {
+			return err
+		}
 		w, err := q.GetCoordinationWork(ctx, id)
 		if err != nil {
 			return err
@@ -183,10 +186,14 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 
 // BeginCoordinationDispatch records intent before provider input is written.
 func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
-	return n > 0, err
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, domain.SessionID(work.TargetSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
+		return n > 0, err
+	})
 }
 
 // DeferCoordinationDispatch requeues only work not yet accepted by its provider.
@@ -245,10 +252,14 @@ func (s *Store) SetCoordinationWakeState(ctx context.Context, id, state, message
 
 // BeginCoordinationWake records callback dispatch before provider input is written.
 func (s *Store) BeginCoordinationWake(ctx context.Context, id string, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.BeginCoordinationWake(ctx, gen.BeginCoordinationWakeParams{ID: id, UpdatedAt: now})
-	return n > 0, err
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, domain.SessionID(work.CallerSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.BeginCoordinationWake(ctx, gen.BeginCoordinationWakeParams{ID: id, UpdatedAt: now})
+		return n > 0, err
+	})
 }
 
 // TouchCoordinationWork keeps recovery sweeps fair when older callers are locked.

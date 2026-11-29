@@ -390,8 +390,11 @@ func TestActivateConversationBranchRollsBackWhenSessionCannotMove(t *testing.T) 
 	if err := s.CreateConversationBranch(ctx, branch, testNow); err != nil {
 		t.Fatalf("CreateConversationBranch: %v", err)
 	}
+	if err := s.SettleOrphanedTurns(ctx, session.ID, testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
 	session = reloadSessionRecord(t, s, session.ID)
-	session.IsTerminated = true
+	session = archiveTaskFixture(t, s, session)
 	if err := s.UpdateSession(ctx, session); err != nil {
 		t.Fatalf("terminate session: %v", err)
 	}
@@ -543,6 +546,9 @@ func TestBeginEditProviderWorkUsesCurrentConversationOwner(t *testing.T) {
 			s := newTestStore(t)
 			seedProject(t, s, "edit-owner")
 			rec := sampleRecord("edit-owner")
+			if tt.scope == domain.ConversationScopeProject {
+				rec.Kind = domain.KindOrchestrator
+			}
 			rec.Mode = tt.mode
 			rec.Metadata.ControllerGeneration = "generation-source"
 			source, err := s.CreateSession(ctx, rec)

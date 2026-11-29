@@ -75,6 +75,10 @@ receipts. Confirmed completion freezes execution. Archive of completed tasks
 commits without another runtime inventory. Explicit stop-and-archive settles
 owned pauses and callback obligations after shutdown. Restore reveals history;
 explicit resume reopens a completed task and recreates a missing workspace.
+Runtime exit leaves worker lifecycle open; general session updates cannot change
+the archive projection. Stop retries retain the exact terminal handle until their
+receipt is durable. Review-panel, callback-dispatch and preparation claims also
+validate task admission in the writer transaction.
 Cleanup commits against its captured generation. Startup recovery resumes
 recorded intent after persistent-host reconciliation.
 

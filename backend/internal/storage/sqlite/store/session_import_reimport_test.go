@@ -24,7 +24,7 @@ func TestImportedConversationImportsAgainAfterTermination(t *testing.T) {
 	if err != nil || !fresh {
 		t.Fatalf("first import: %v %v", fresh, err)
 	}
-	first.IsTerminated = true
+	first = archiveTaskFixture(t, s, first)
 	if err := s.UpdateSession(ctx, first); err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestImportedSessionPreservesDeletedNumberFloor(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			previous.IsTerminated = true
+			previous = archiveTaskFixture(t, s, previous)
 			if err := s.UpdateSession(ctx, previous); err != nil {
 				t.Fatal(err)
 			}

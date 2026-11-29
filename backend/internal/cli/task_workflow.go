@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -13,7 +14,12 @@ import (
 func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 	var requestID, reason string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover]", Short: "Read or transition the durable task lifecycle", Args: cobra.RangeArgs(1, 2)}
+	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
+		if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
+			return usageError{err}
+		}
+		return nil
+	}}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		id, err := normalizeSessionID(args[0])
 		if err != nil {
@@ -32,6 +38,12 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 			if action == "complete" && reason != "accepted" && reason != "prs_settled" {
 				return taskWorkflowUsageError("complete requires --reason accepted or --reason prs_settled")
 			}
+		}
+		if cmd.Flags().Changed("request-id") && (strings.TrimSpace(requestID) == "" || len(requestID) > 200) {
+			return taskWorkflowUsageError("request-id must contain between 1 and 200 characters")
+		}
+		if reason != "" && reason != "accepted" && reason != "prs_settled" {
+			return taskWorkflowUsageError("unknown completion reason %q", reason)
 		}
 		if revision < 0 {
 			return taskWorkflowUsageError("revision must be nonnegative")

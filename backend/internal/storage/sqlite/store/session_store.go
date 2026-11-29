@@ -334,36 +334,36 @@ func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, 
 // PromoteTaskPreparation makes a hidden speculative row visible without
 // touching workspace facts that may be published by the preparation goroutine.
 func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	activity := normalActivity(rec.Activity, rec.UpdatedAt)
-	rows, err := s.qw.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
-		IssueID:             rec.IssueID,
-		Kind:                rec.Kind,
-		Harness:             rec.Harness,
-		AutoReviewEnabled:   rec.AutoReviewEnabled,
-		DisplayName:         rec.DisplayName,
-		DisplayNameExplicit: rec.DisplayNameExplicit,
-		ActivityState:       activity.State,
-		ActivityLastAt:      activity.LastActivityAt,
-		SessionMode:         domain.NormalizeSessionMode(rec.Mode),
-		Model:               rec.Metadata.Model,
-		Effort:              rec.Metadata.Effort,
-		SessionPermissions:  string(rec.Metadata.Permissions),
-		RequestedOutput:     string(rec.RequestedOutput),
-		CreatedAt:           rec.CreatedAt,
-		UpdatedAt:           rec.UpdatedAt,
-		AutoInjectReview:    rec.AutoInjectReview,
-		AutoInjectCI:        rec.AutoInjectCI,
-		ProvisionState:      rec.ProvisionState.WithDefault(),
-		ClientRequestID:     rec.ClientRequestID,
-		ClientRequestHash:   rec.ClientRequestHash,
-		ID:                  id,
+	return taskExecutionWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		activity := normalActivity(rec.Activity, rec.UpdatedAt)
+		rows, err := q.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
+			IssueID:             rec.IssueID,
+			Kind:                rec.Kind,
+			Harness:             rec.Harness,
+			AutoReviewEnabled:   rec.AutoReviewEnabled,
+			DisplayName:         rec.DisplayName,
+			DisplayNameExplicit: rec.DisplayNameExplicit,
+			ActivityState:       activity.State,
+			ActivityLastAt:      activity.LastActivityAt,
+			SessionMode:         domain.NormalizeSessionMode(rec.Mode),
+			Model:               rec.Metadata.Model,
+			Effort:              rec.Metadata.Effort,
+			SessionPermissions:  string(rec.Metadata.Permissions),
+			RequestedOutput:     string(rec.RequestedOutput),
+			CreatedAt:           rec.CreatedAt,
+			UpdatedAt:           rec.UpdatedAt,
+			AutoInjectReview:    rec.AutoInjectReview,
+			AutoInjectCI:        rec.AutoInjectCI,
+			ProvisionState:      rec.ProvisionState.WithDefault(),
+			ClientRequestID:     rec.ClientRequestID,
+			ClientRequestHash:   rec.ClientRequestHash,
+			ID:                  id,
+		})
+		if err != nil {
+			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		}
+		return rows > 0, nil
 	})
-	if err != nil {
-		return false, fmt.Errorf("promote task preparation %s: %w", id, err)
-	}
-	return rows > 0, nil
 }
 
 // DeleteTaskPreparation removes only a row that has not been claimed.
@@ -431,8 +431,17 @@ func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRec
 	if err != nil {
 		return err
 	}
+	if current.Revision != rec.Revision {
+		return domain.ErrSessionChanged
+	}
 	if current.Kind != storedSessionKind(rec.Kind) || domain.SessionID(current.TaskParentID.String) != rec.TaskParentID {
 		return errors.New("general session updates cannot change task identity or role")
+	}
+	// For worker roots this flag is a compatibility projection of the durable
+	// lifecycle. Only CommitTaskOperation may change it; runtime death is an
+	// activity observation, not an archive command.
+	if current.TaskLifecycle != "" && !current.TaskParentID.Valid && rec.IsTerminated != current.IsTerminated {
+		return domain.ErrTaskChanged
 	}
 	if current.TaskLifecycle != "" && current.TaskLifecycle != string(domain.TaskOpen) {
 		if rec.Activity.State != domain.ActivityExited || rec.Harness != current.Harness ||
@@ -530,24 +539,24 @@ func (s *Store) UpdateBrowserCapabilityVerifier(
 	expected domain.SessionControllerOwner,
 	verifier string,
 ) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateBrowserCapabilityVerifier(ctx, gen.UpdateBrowserCapabilityVerifierParams{
-		BrowserCapabilityVerifier:      verifier,
-		ID:                             id,
-		ExpectedHarness:                expected.Harness,
-		ExpectedSessionMode:            domain.NormalizeSessionMode(expected.Mode),
-		ExpectedIsTerminated:           expected.IsTerminated,
-		ExpectedRuntimeLaunchID:        expected.RuntimeLaunchID,
-		ExpectedAgentSessionID:         expected.AgentSessionID,
-		ExpectedAgentSessionIDLaunchID: expected.AgentSessionIDLaunchID,
-		ExpectedProviderConversationID: expected.ProviderConversationID,
-		ExpectedControllerGeneration:   expected.ControllerGeneration,
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		rows, err := q.UpdateBrowserCapabilityVerifier(ctx, gen.UpdateBrowserCapabilityVerifierParams{
+			BrowserCapabilityVerifier:      verifier,
+			ID:                             id,
+			ExpectedHarness:                expected.Harness,
+			ExpectedSessionMode:            domain.NormalizeSessionMode(expected.Mode),
+			ExpectedIsTerminated:           expected.IsTerminated,
+			ExpectedRuntimeLaunchID:        expected.RuntimeLaunchID,
+			ExpectedAgentSessionID:         expected.AgentSessionID,
+			ExpectedAgentSessionIDLaunchID: expected.AgentSessionIDLaunchID,
+			ExpectedProviderConversationID: expected.ProviderConversationID,
+			ExpectedControllerGeneration:   expected.ControllerGeneration,
+		})
+		if err != nil {
+			return false, fmt.Errorf("update browser capability verifier for %s: %w", id, err)
+		}
+		return rows > 0, nil
 	})
-	if err != nil {
-		return false, fmt.Errorf("update browser capability verifier for %s: %w", id, err)
-	}
-	return rows > 0, nil
 }
 
 // UpdateSessionFromActivitySignal projects activity-derived session metadata
@@ -669,17 +678,17 @@ func activitySignalProjectionParams(rec domain.SessionRecord, expectedRevision i
 // provenance. An unresolved Stop boundary remains until a canonical main-turn
 // hook supplies the missing boundary evidence.
 func (s *Store) RecordSessionLatestUserPrompt(ctx context.Context, id domain.SessionID, prompt string, updatedAt time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	rows, err := s.qw.RecordSessionLatestUserPrompt(ctx, gen.RecordSessionLatestUserPromptParams{
-		LatestUserPrompt: prompt,
-		UpdatedAt:        timeToNullTime(updatedAt),
-		ID:               id,
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		rows, err := q.RecordSessionLatestUserPrompt(ctx, gen.RecordSessionLatestUserPromptParams{
+			LatestUserPrompt: prompt,
+			UpdatedAt:        timeToNullTime(updatedAt),
+			ID:               id,
+		})
+		if err != nil {
+			return false, fmt.Errorf("record latest user prompt for session %s: %w", id, err)
+		}
+		return rows > 0, nil
 	})
-	if err != nil {
-		return false, fmt.Errorf("record latest user prompt for session %s: %w", id, err)
-	}
-	return rows > 0, nil
 }
 
 // ClaimChatControllerGeneration makes generation the only Chat controller that

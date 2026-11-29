@@ -706,6 +706,15 @@ func (m *Manager) ApplyTrackerFacts(ctx context.Context, id domain.SessionID, o 
 		return nil
 	}
 	if isTerminalTrackerState(o.Issue.State) {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil || !found {
+			return err
+		}
+		// A tracker outcome is delivery evidence, not proof that the task
+		// stopped. Worker completion is owned by the workflow executor.
+		if rec.TaskLifecycle != "" {
+			return nil
+		}
 		if m.sessionMutationInProgress(id) {
 			return nil
 		}

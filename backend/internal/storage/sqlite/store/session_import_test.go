@@ -89,7 +89,7 @@ func TestImportedWorkspacePublicationKeepsConcurrentSessionEdits(t *testing.T) {
 	if got.Metadata.WorkspacePath != "/workspace" || got.Metadata.DiffBaseSHA != "0123abcd" || got.Metadata.DiffBaseRef != "HEAD" {
 		t.Fatalf("workspace not recorded: %+v", got.Metadata)
 	}
-	got.IsTerminated = true
+	got = archiveTaskFixture(t, s, got)
 	if err := s.UpdateSession(ctx, got); err != nil {
 		t.Fatal(err)
 	}

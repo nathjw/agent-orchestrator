@@ -12,8 +12,6 @@ import (
 
 // UpsertSessionWorktree records or updates one repo worktree for a session.
 func (s *Store) UpsertSessionWorktree(ctx context.Context, row domain.SessionWorktreeRecord) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	// ponytail: session_worktrees.state is unused multi-repo scaffolding; no
 	// live code path sets domain.SessionWorktreeRecord.State, so it arrives
 	// here as "". The generated upsert includes state in the INSERT column list
@@ -24,16 +22,18 @@ func (s *Store) UpsertSessionWorktree(ctx context.Context, row domain.SessionWor
 	if state == "" {
 		state = "active"
 	}
-	return s.qw.UpsertSessionWorktree(ctx, gen.UpsertSessionWorktreeParams{
-		SessionID:    row.SessionID,
-		RepoName:     row.RepoName,
-		Branch:       row.Branch,
-		BaseSha:      row.BaseSHA,
-		BaseRef:      row.BaseRef,
-		CreationSha:  row.CreationSHA,
-		WorktreePath: row.WorktreePath,
-		PreservedRef: row.PreservedRef,
-		State:        state,
+	return s.taskWrite(ctx, row.SessionID, func(ctx context.Context, q *gen.Queries) error {
+		return q.UpsertSessionWorktree(ctx, gen.UpsertSessionWorktreeParams{
+			SessionID:    row.SessionID,
+			RepoName:     row.RepoName,
+			Branch:       row.Branch,
+			BaseSha:      row.BaseSHA,
+			BaseRef:      row.BaseRef,
+			CreationSha:  row.CreationSHA,
+			WorktreePath: row.WorktreePath,
+			PreservedRef: row.PreservedRef,
+			State:        state,
+		})
 	})
 }
 
@@ -64,9 +64,9 @@ func (s *Store) ListSessionWorktrees(ctx context.Context, sessionID domain.Sessi
 
 // DeleteSessionWorktrees deletes the per-repo worktree rows for a session.
 func (s *Store) DeleteSessionWorktrees(ctx context.Context, sessionID domain.SessionID) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.DeleteSessionWorktrees(ctx, sessionID)
+	return s.taskWrite(ctx, sessionID, func(ctx context.Context, q *gen.Queries) error {
+		return q.DeleteSessionWorktrees(ctx, sessionID)
+	})
 }
 
 func sessionWorktreeFromGen(row gen.SessionWorktree) domain.SessionWorktreeRecord {

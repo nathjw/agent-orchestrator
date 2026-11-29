@@ -251,7 +251,7 @@ func TestProvisionedWorkspaceRejectsTerminatedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created.IsTerminated = true
+	created = archiveTaskFixture(t, s, created)
 	if err := s.UpdateSession(ctx, created); err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +607,7 @@ func TestRecordSessionLatestUserPromptIsNarrowAndMonotonic(t *testing.T) {
 		t.Fatalf("pane prompt checkpoint or owner facts = %+v", current)
 	}
 
-	current.IsTerminated = true
+	current = archiveTaskFixture(t, s, current)
 	current.UpdatedAt = promptAt.Add(time.Second)
 	if err := s.UpdateSession(ctx, current); err != nil {
 		t.Fatalf("terminate session: %v", err)
@@ -1052,6 +1052,10 @@ func TestDeleteSessionOnlyRemovesSeedRows(t *testing.T) {
 			}
 			if tt.prepare != nil {
 				tt.prepare(&created)
+				if created.IsTerminated {
+					created.IsTerminated = false
+					created = archiveTaskFixture(t, s, created)
+				}
 				if err := s.UpdateSession(ctx, created); err != nil {
 					t.Fatalf("prepare session: %v", err)
 				}
@@ -1096,7 +1100,7 @@ func TestSessionRenameUpdatesDisplayName(t *testing.T) {
 	if got.DisplayName != "Generated title" {
 		t.Fatalf("conditional rename not persisted: %+v", got)
 	}
-	got.IsTerminated = true
+	got = archiveTaskFixture(t, s, got)
 	if err := s.UpdateSession(ctx, got); err != nil {
 		t.Fatalf("terminate session: %v", err)
 	}
@@ -1267,7 +1271,9 @@ func TestSessionUpdateActivityAndTermination(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
-	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	rec := sampleRecord("mer")
+	rec.Kind = domain.KindOrchestrator
+	r, _ := s.CreateSession(ctx, rec)
 
 	r.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: r.CreatedAt}
 	r.IsTerminated = true

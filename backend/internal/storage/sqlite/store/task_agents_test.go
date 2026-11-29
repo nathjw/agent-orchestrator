@@ -79,7 +79,7 @@ func TestTaskAgentAssociationAndStateSurviveStaleControllerWrites(t *testing.T) 
 	if blocked, err = s.TaskAgentInputBlocked(ctx, child.ID); err != nil || blocked {
 		t.Fatalf("unlocked restored gate: %v %v", blocked, err)
 	}
-	parent.IsTerminated = true
+	parent = archiveTaskFixture(t, s, parent)
 	if err := s.UpdateSession(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestStandaloneTaskAgentsPersistAndNeverReuseDeletedIDs(t *testing.T) {
 	if _, err := s.CreateSession(ctx, mismatch); err == nil {
 		t.Fatal("project agent accepted under standalone parent")
 	}
-	parent.IsTerminated = true
+	parent = archiveTaskFixture(t, s, parent)
 	if err := s.UpdateSession(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testi
 	if err := s.UpdateSession(ctx, child); err != nil {
 		t.Fatal(err)
 	}
-	parent.IsTerminated = true
+	parent = archiveTaskFixture(t, s, parent)
 	parent.Metadata.WorkspacePath = ""
 	if err := s.UpdateSession(ctx, parent); err != nil {
 		t.Fatal(err)

@@ -2746,7 +2746,7 @@ func (m *Manager) markSpawnFailedTerminated(ctx context.Context, id domain.Sessi
 func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context, id domain.SessionID) {
 	m.markSpawnFailedTerminated(ctx, id)
 	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
-		if !rec.IsTerminated {
+		if !rec.IsTerminated && !(rec.TaskLifecycle == domain.TaskOpen && rec.Activity.State == domain.ActivityExited) {
 			return false, domain.ErrSessionChanged
 		}
 		rec.Metadata.Branch = ""
@@ -4831,7 +4831,11 @@ func (m *Manager) RestoreAll(ctx context.Context) error {
 		return fmt.Errorf("restore-all: list sessions: %w", err)
 	}
 	for _, rec := range recs {
-		if !rec.IsTerminated {
+		if rec.TaskLifecycle != "" {
+			if rec.ExecutionBlocked() || rec.Activity.State != domain.ActivityExited || rec.TaskParentID != "" {
+				continue
+			}
+		} else if !rec.IsTerminated {
 			continue
 		}
 		m.restoreAllSession(ctx, rec)

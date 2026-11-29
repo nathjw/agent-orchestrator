@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -38,8 +39,18 @@ func (s *Service) RecoverTaskOperation(ctx context.Context, id domain.SessionID,
 	if err != nil {
 		return task, err
 	}
-	if task.Operation == nil || task.Operation.ID != operation {
-		return task, apierr.Conflict("TASK_CHANGED", "The operation no longer owns this task", nil)
+	reader, ok := s.store.(interface {
+		GetTaskOperation(context.Context, string) (domain.TaskOperation, bool, error)
+	})
+	if !ok {
+		return task, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Task workflow is unavailable", nil)
+	}
+	op, found, err := reader.GetTaskOperation(ctx, operation)
+	if err != nil {
+		return task, toAPIError(err)
+	}
+	if !found || op.TaskID != task.TaskID {
+		return task, apierr.Conflict("TASK_CHANGED", "The operation does not belong to this task", nil)
 	}
 	manager, ok := s.manager.(interface {
 		ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)

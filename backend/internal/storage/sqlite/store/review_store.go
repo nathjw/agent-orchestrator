@@ -74,32 +74,36 @@ func reviewParams(r domain.Review) gen.UpsertReviewParams {
 
 // SetReviewInterfaceMode persists the surface before its controller starts.
 func (s *Store) SetReviewInterfaceMode(ctx context.Context, id string, mode domain.ReviewerInterfaceMode, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.SetReviewInterfaceMode(ctx, gen.SetReviewInterfaceModeParams{
-		InterfaceMode: string(mode),
-		Column2:       string(mode),
-		Column3:       string(mode),
-		Column4:       string(mode),
-		UpdatedAt:     now,
-		ID:            id,
+	review, err := s.qr.GetReviewByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, review.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.SetReviewInterfaceMode(ctx, gen.SetReviewInterfaceModeParams{
+			InterfaceMode: string(mode),
+			Column2:       string(mode),
+			Column3:       string(mode),
+			Column4:       string(mode),
+			UpdatedAt:     now,
+			ID:            id,
+		})
+		return n > 0, err
 	})
-	return n > 0, err
 }
 
 // RestoreReviewLaunchState puts the previous reviewer back after a replacement
 // launch fails, including the identifiers cleared while changing surfaces.
 func (s *Store) RestoreReviewLaunchState(ctx context.Context, review domain.Review, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
-		PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
-		AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
-		ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
-		ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
-		UpdatedAt: now, ID: review.ID,
+	return taskExecutionWrite(ctx, s, review.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
+			PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
+			AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
+			ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
+			ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
+			UpdatedAt: now, ID: review.ID,
+		})
+		return n > 0, err
 	})
-	return n > 0, err
 }
 
 // GetReviewBySession returns the latest review row for a worker session,
@@ -631,7 +635,24 @@ func (s *Store) CreateReviewPanel(ctx context.Context, mainIDs []string, snapsho
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "create review panel", func(q *gen.Queries) error {
+		for _, row := range reviews {
+			if err := requireTaskExecution(ctx, q, row.SessionID); err != nil {
+				return err
+			}
+		}
+		for _, run := range runs {
+			if err := requireTaskExecution(ctx, q, run.SessionID); err != nil {
+				return err
+			}
+		}
 		for _, id := range mainIDs {
+			run, err := q.GetReviewRun(ctx, id)
+			if err != nil {
+				return err
+			}
+			if err := requireTaskExecution(ctx, q, run.SessionID); err != nil {
+				return err
+			}
 			n, err := q.SetReviewPanelSnapshot(ctx, gen.SetReviewPanelSnapshotParams{PanelSnapshot: snapshot, ID: id})
 			if err != nil {
 				return err
@@ -656,10 +677,14 @@ func (s *Store) CreateReviewPanel(ctx context.Context, mainIDs []string, snapsho
 
 // ClaimReviewPanel records the main reviewer dispatch intent once.
 func (s *Store) ClaimReviewPanel(ctx context.Context, id string) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.ClaimReviewPanel(ctx, id)
-	return n > 0, err
+	run, err := s.qr.GetReviewRun(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, run.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.ClaimReviewPanel(ctx, id)
+		return n > 0, err
+	})
 }
 
 // ListActiveReviewPanels returns panels awaiting a final main reviewer outcome.

@@ -18,6 +18,11 @@ const exitedSession: WorkspaceSession = {
 };
 
 describe("canResumeAgent", () => {
+	it("does not automatically reopen completed tasks or interrupt owned operations", () => {
+		expect(canResumeAgent({ ...exitedSession, taskLifecycle: "completed" })).toBe(false);
+		expect(canResumeAgent({ ...exitedSession, taskLifecycle: "open", taskOperationId: "stopping" })).toBe(false);
+	});
+
 	it("blocks resume while an interface transition is active", () => {
 		expect(canResumeAgent(exitedSession, sessionInterfaceTransition(exitedSession.id))).toBe(false);
 	});

@@ -1,0 +1,55 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestSessionWorkflowRejectsInvalidCommandsBeforeConnecting(t *testing.T) {
+	for _, args := range [][]string{
+		{}, {"demo-1", "unknown"}, {"demo-1", "complete"},
+		{"demo-1", "archive", "--revision", "-1"},
+		{"demo-1", "archive", "--request-id", " "},
+		{"demo-1", "complete", "--reason", "guess"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "workflow"}, args...)...)
+			var usage usageError
+			if !errors.As(err, &usage) {
+				t.Fatalf("expected usage error before connection: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionWorkflowPreservesExactRetryIdentity(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var posted map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/sessions/demo-1/workflow" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Error(err)
+			}
+		}
+		_, _ = io.WriteString(w, `{"task":{"taskId":"demo-1","lifecycle":"completed","revision":42,"epoch":1}}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "workflow", "demo-1", "complete", "--reason", "accepted", "--request-id", "same-request", "--revision", "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if posted["requestId"] != "same-request" || posted["expectedRevision"] != float64(7) || posted["reason"] != "accepted" || !strings.Contains(out, "completed") {
+		t.Fatalf("retry changed identity: body=%v out=%s", posted, out)
+	}
+}

@@ -173,6 +173,13 @@ func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) 
 		"review": func() error {
 			return s.UpsertReview(t.Context(), domain.Review{ID: "late-review", SessionID: id, Harness: domain.ReviewerCodex, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 		},
+		"review panel": func() error {
+			return s.CreateReviewPanel(t.Context(), nil, "snapshot", []domain.Review{{ID: "late-panel", SessionID: id, Harness: domain.ReviewerCodex}}, nil)
+		},
+		"review launch rollback": func() error {
+			_, err := s.RestoreReviewLaunchState(t.Context(), domain.Review{ID: "late-review", SessionID: id}, time.Now())
+			return err
+		},
 		"pause": func() error {
 			_, err := s.ReserveCooperativePause(t.Context(), domain.CooperativePause{ID: "late-pause", TargetSessionID: id, CallerSessionID: id, CreatedAt: time.Now()})
 			return err

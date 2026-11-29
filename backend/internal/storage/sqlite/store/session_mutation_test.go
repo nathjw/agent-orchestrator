@@ -22,7 +22,7 @@ func TestGeneralSessionUpdateCannotOverwriteConcurrentPin(t *testing.T) {
 	if changed, err := s.SetSessionPinned(t.Context(), rec.ID, true, &now, now); err != nil || !changed {
 		t.Fatalf("pin: changed=%v error=%v", changed, err)
 	}
-	rec.IsTerminated = true
+	rec.Activity.State = domain.ActivityExited
 	if err := s.UpdateSession(t.Context(), rec); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatalf("stale update: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestGeneralSessionUpdateCannotOverwriteConcurrentPin(t *testing.T) {
 	if err != nil || !found || !current.IsPinned || current.IsTerminated {
 		t.Fatalf("conflict changed state: %+v, found=%v error=%v", current, found, err)
 	}
-	current.IsTerminated = true
+	current.Activity.State = domain.ActivityExited
 	if err := s.UpdateSession(t.Context(), current); err != nil {
 		t.Fatal(err)
 	}

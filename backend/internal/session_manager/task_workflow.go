@@ -192,11 +192,12 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 		if current.Metadata.RuntimeLaunchID != member.RuntimeLaunchID || current.Metadata.ControllerGeneration != member.ControllerGeneration {
 			return false, domain.ErrTaskChanged
 		}
-		if current.Activity.State == domain.ActivityExited && !current.TaskAgentStopPending && current.Metadata.RuntimeHandleID == "" {
+		if current.Activity.State == domain.ActivityExited && !current.TaskAgentStopPending {
 			return false, nil
 		}
 		current.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: m.clock()}
-		current.Metadata.RuntimeHandleID = ""
+		// Keep the exact terminal handle until the stop receipt commits. A
+		// crash after this write must still permit an idempotent stop retry.
 		return true, nil
 	})
 	if err != nil {
