@@ -6747,6 +6747,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "message";
+            messageMetadata?: components["schemas"]["MessageMetadata"];
             /** @enum {string} */
             origin: "human" | "automation" | "daemon" | "provider";
             /** Format: int64 */
@@ -7002,6 +7003,7 @@ export interface components {
             id: string;
             message: string;
             senderSessionId: string;
+            summary?: string;
             targetSessionId: string;
         };
         CoordinationProgressResponse: {
@@ -7050,6 +7052,7 @@ export interface components {
             errorMessage?: string;
             id: string;
             joinedBy?: string;
+            messageMetadata?: components["schemas"]["MessageMetadata"];
             operation: string;
             outcome?: string;
             phase: string;
@@ -7713,6 +7716,35 @@ export interface components {
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
         };
+        MessageIdentity: {
+            displayName?: string;
+            kind: string;
+            projectId?: string;
+            sessionId?: string;
+        };
+        MessageMetadata: {
+            emitter: components["schemas"]["MessageIdentity"];
+            id?: string;
+            intent: string;
+            recipient?: components["schemas"]["MessageIdentity"];
+            relatedRequestIds?: string[];
+            replyTo?: string;
+            reportId?: string;
+            reportState?: string;
+            requestId?: string;
+            requestedTurnOutcome?: string;
+            sender?: components["schemas"]["MessageIdentity"];
+            sourceKind: string;
+            sources?: components["schemas"]["MessageMetadata"][];
+            subject?: components["schemas"]["MessageIdentity"];
+            summary?: string;
+            version: number;
+            workItemId?: string;
+        };
+        MessagePurpose: {
+            intent?: string;
+            summary?: string;
+        };
         MobileDeviceResponse: {
             /** Format: date-time */
             createdAt: string;
@@ -8104,6 +8136,7 @@ export interface components {
             createdAt: string;
             id: string;
             message?: string;
+            messageMetadata?: components["schemas"]["MessageMetadata"];
             note?: string;
             outputs?: components["schemas"]["ReportOutputResponse"][];
             projectId: string;
@@ -8263,6 +8296,7 @@ export interface components {
             message: string;
             /** @enum {string} */
             notificationPolicy?: "none" | "on-completion";
+            purpose?: components["schemas"]["MessagePurpose"];
             senderSessionId?: string;
             userAuthored?: boolean;
         };
@@ -9184,6 +9218,7 @@ export interface components {
             clientMessageId?: string;
             /** @enum {string} */
             notificationPolicy?: "none" | "on-completion";
+            purpose?: components["schemas"]["MessagePurpose"];
             recoverOnly?: boolean;
             senderSessionId?: string;
             text: string;
@@ -9229,6 +9264,7 @@ export interface components {
             notificationPolicy: "on-completion";
             /** @enum {string} */
             operation: "spawn" | "send" | "steer";
+            purpose?: components["schemas"]["MessagePurpose"];
             requestId: string;
             spawn?: components["schemas"]["CoordinationSpawnSpec"];
             targetSessionId?: string;

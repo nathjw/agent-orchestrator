@@ -21,7 +21,7 @@ type followupDelivery struct {
 	human        bool
 }
 
-func (d *followupDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID) error {
+func (d *followupDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
 	d.calls++
 	now := time.Now()
 	origin := domain.MessageOriginAutomation
@@ -37,7 +37,7 @@ func (d *followupDelivery) Submit(ctx context.Context, target domain.SessionID, 
 	}
 	return d.store.AppendAssistantDelta(ctx, d.conversation, id+"-reply", id+"-provider", "retained follow-up output", id+"-assistant", now)
 }
-func (*followupDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (*followupDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected steer")
 }
 
@@ -156,7 +156,7 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 			var w domain.CoordinationWork
 			if test.direct {
 				delivery.human = true
-				err = delivery.Submit(t.Context(), i.LeadSessionID, "human follow-up", "direct-human", "")
+				err = delivery.Submit(t.Context(), i.LeadSessionID, "human follow-up", "direct-human", "", nil)
 			} else {
 				w, err = runtime.Message(t.Context(), i, "delivered", "Implement follow-up", "queue")
 			}

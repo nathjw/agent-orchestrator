@@ -20459,6 +20459,8 @@ components:
           enum:
           - message
           type: string
+        messageMetadata:
+          $ref: '#/components/schemas/MessageMetadata'
         origin:
           enum:
           - human
@@ -21127,6 +21129,9 @@ components:
           type: string
         senderSessionId:
           type: string
+        summary:
+          maxLength: 280
+          type: string
         targetSessionId:
           type: string
       required:
@@ -21242,6 +21247,8 @@ components:
           type: string
         joinedBy:
           type: string
+        messageMetadata:
+          $ref: '#/components/schemas/MessageMetadata'
         operation:
           type: string
         outcome:
@@ -22950,6 +22957,73 @@ components:
       - status
       - stateChangedAt
       type: object
+    MessageIdentity:
+      properties:
+        displayName:
+          type: string
+        kind:
+          type: string
+        projectId:
+          type: string
+        sessionId:
+          type: string
+      required:
+      - kind
+      type: object
+    MessageMetadata:
+      properties:
+        emitter:
+          $ref: '#/components/schemas/MessageIdentity'
+        id:
+          type: string
+        intent:
+          type: string
+        recipient:
+          $ref: '#/components/schemas/MessageIdentity'
+        relatedRequestIds:
+          items:
+            type: string
+          type: array
+        replyTo:
+          type: string
+        reportId:
+          type: string
+        reportState:
+          type: string
+        requestId:
+          type: string
+        requestedTurnOutcome:
+          type: string
+        sender:
+          $ref: '#/components/schemas/MessageIdentity'
+        sourceKind:
+          type: string
+        sources:
+          items:
+            $ref: '#/components/schemas/MessageMetadata'
+          type: array
+        subject:
+          $ref: '#/components/schemas/MessageIdentity'
+        summary:
+          type: string
+        version:
+          type: integer
+        workItemId:
+          type: string
+      required:
+      - version
+      - sourceKind
+      - intent
+      - emitter
+      type: object
+    MessagePurpose:
+      properties:
+        intent:
+          type: string
+        summary:
+          maxLength: 280
+          type: string
+      type: object
     MobileDeviceResponse:
       properties:
         createdAt:
@@ -23963,6 +24037,8 @@ components:
           type: string
         message:
           type: string
+        messageMetadata:
+          $ref: '#/components/schemas/MessageMetadata'
         note:
           type: string
         outputs:
@@ -24368,6 +24444,8 @@ components:
           - none
           - on-completion
           type: string
+        purpose:
+          $ref: '#/components/schemas/MessagePurpose'
         senderSessionId:
           type: string
         userAuthored:
@@ -26694,6 +26772,8 @@ components:
           - none
           - on-completion
           type: string
+        purpose:
+          $ref: '#/components/schemas/MessagePurpose'
         recoverOnly:
           type: boolean
         senderSessionId:
@@ -26812,6 +26892,8 @@ components:
           - send
           - steer
           type: string
+        purpose:
+          $ref: '#/components/schemas/MessagePurpose'
         requestId:
           maxLength: 96
           minLength: 1

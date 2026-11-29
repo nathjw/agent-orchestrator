@@ -59,12 +59,12 @@ func (c *blockedResumeConversation) SendTurn(ctx context.Context, msg ports.Chat
 
 type checkpointMessenger struct{ service *chatsvc.Service }
 
-func (m checkpointMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, caller domain.SessionID) error {
+func (m checkpointMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, caller domain.SessionID, metadata *domain.MessageMetadata) error {
 	_, err := m.service.Send(ctx, target, ports.ChatUserMessage{Text: text, ClientMessageID: key, Origin: domain.MessageOriginAutomation, SenderSessionID: string(caller)})
 	return err
 }
 
-func (checkpointMessenger) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (checkpointMessenger) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected steering during resume test")
 }
 

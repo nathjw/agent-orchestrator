@@ -28,6 +28,7 @@ import (
 
 // SubmitCoordinationRequest explicitly registers one turn-completion callback.
 type SubmitCoordinationRequest struct {
+	Purpose            domain.MessagePurpose     `json:"purpose,omitempty"`
 	RequestID          string                    `json:"requestId" minLength:"1" maxLength:"96"`
 	CallerSessionID    domain.SessionID          `json:"callerSessionId"`
 	NotificationPolicy string                    `json:"notificationPolicy" enum:"on-completion"`
@@ -61,7 +62,7 @@ type CoordinationSpawnRequest struct {
 }
 
 func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
-	out := coordinationsvc.Input{RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
+	out := coordinationsvc.Input{Purpose: r.Purpose, RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
 	if p := r.Spawn; p != nil {
 		out.Spawn = &coordinationsvc.SpawnSpec{TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
 	}
@@ -159,15 +160,16 @@ type ReportOutputResponse struct {
 
 // ReportResponse is one persisted worker claim, independent of delivery state.
 type ReportResponse struct {
-	ID          string                 `json:"id"`
-	SessionID   string                 `json:"sessionId"`
-	ProjectID   string                 `json:"projectId"`
-	State       string                 `json:"state,omitempty"`
-	Note        string                 `json:"note,omitempty"`
-	Message     string                 `json:"message,omitempty"`
-	Outputs     []ReportOutputResponse `json:"outputs,omitempty"`
-	CreatedAt   time.Time              `json:"createdAt"`
-	RepeatCount int64                  `json:"repeatCount"`
+	MessageMetadata *domain.MessageMetadata `json:"messageMetadata,omitempty"`
+	ID              string                  `json:"id"`
+	SessionID       string                  `json:"sessionId"`
+	ProjectID       string                  `json:"projectId"`
+	State           string                  `json:"state,omitempty"`
+	Note            string                  `json:"note,omitempty"`
+	Message         string                  `json:"message,omitempty"`
+	Outputs         []ReportOutputResponse  `json:"outputs,omitempty"`
+	CreatedAt       time.Time               `json:"createdAt"`
+	RepeatCount     int64                   `json:"repeatCount"`
 }
 
 // ListReportsResponse contains a project's ordered persisted reports.
@@ -1485,7 +1487,8 @@ type CleanupSessionsResponse struct {
 
 // SendSessionMessageRequest is the body of POST /api/v1/sessions/{sessionId}/send.
 type SendSessionMessageRequest struct {
-	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
+	Purpose            domain.MessagePurpose `json:"purpose,omitempty"`
+	NotificationPolicy string                `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// SenderSessionID is cooperative loopback attribution, not authentication.
 	SenderSessionID string `json:"senderSessionId,omitempty"`
 	Message         string `json:"message" minLength:"1" maxLength:"4096"`
@@ -3303,7 +3306,8 @@ type SendConversationMessageResponse struct {
 
 // SteerConversationRequest is guidance for a turn that is already running.
 type SteerConversationRequest struct {
-	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
+	Purpose            domain.MessagePurpose `json:"purpose,omitempty"`
+	NotificationPolicy string                `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// Text is the correction to hand the agent mid-turn.
 	Text string `json:"text"`
 	// SenderSessionID identifies the AO session that authored an automation steer.
@@ -3644,6 +3648,7 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	MessageMetadata   *domain.MessageMetadata              `json:"messageMetadata,omitempty"`
 	Kind              string                               `json:"kind" enum:"message"`
 	ID                string                               `json:"id"`
 	TurnID            string                               `json:"turnId,omitempty"`

@@ -33,6 +33,7 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 		CreatedAt: now, DeliveryState: domain.ReportPending,
 		AvailableAt: now.Add(domain.ReportBatchFallback), RepeatCount: 1,
 	}
+	want.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceReport, want.ID, domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.SessionMessageIdentity(sess))
 	if _, err = s.CreateReport(ctx, want); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +46,9 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	}
 	defer s.Close()
 	got, ok, err := s.GetReport(ctx, want.ID)
+	if got.MessageMetadata.JSON() != want.MessageMetadata.JSON() {
+		t.Fatalf("report metadata lost across restart: %+v", got.MessageMetadata)
+	}
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}

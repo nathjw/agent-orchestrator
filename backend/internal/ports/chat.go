@@ -470,6 +470,8 @@ func IsInternalReplayContent(content ChatContent) bool {
 
 // ChatUserMessage is one inbound request to the agent.
 type ChatUserMessage struct {
+	Purpose         domain.MessagePurpose
+	MessageMetadata *domain.MessageMetadata
 	// InteractionAt preserves initial acceptance across transition outbox replay.
 	InteractionAt time.Time
 	Text          string
@@ -510,7 +512,9 @@ type ChatUserMessage struct {
 // MessageDeliveryOptions describes facts about the message independent of the
 // mechanism AO uses to deliver it.
 type MessageDeliveryOptions struct {
-	InteractionAt time.Time
+	Purpose         domain.MessagePurpose
+	MessageMetadata *domain.MessageMetadata
+	InteractionAt   time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
 	AuthoredByUser  bool

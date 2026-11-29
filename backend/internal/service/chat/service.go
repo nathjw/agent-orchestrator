@@ -1465,6 +1465,9 @@ func (s *Service) Send(
 			return domain.ConversationTurn{}, fmt.Errorf("prepare worker reports: %w", err)
 		}
 		msg.Text = reports.AppendToUserMessage(msg.Text)
+		if len(reports.Reports) > 0 {
+			msg.MessageMetadata = reports.Metadata(record)
+		}
 	}
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
@@ -3254,9 +3257,10 @@ func (s *Service) relayChatTurn(
 ) (string, error) {
 	msg := s.resolveSteerSender(ctx, ports.ChatUserMessage{
 		Text: text, ClientMessageID: clientMessageID,
-		SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
+		Purpose: options.Purpose, MessageMetadata: options.MessageMetadata, SenderSessionID: options.SenderSessionID, InteractionAt: options.InteractionAt,
 		Origin: domain.MessageOriginAutomation, AuthoredByUser: options.AuthoredByUser,
 	})
+	msg = s.resolveMessageMetadata(ctx, id, msg)
 	// A relay never wakes a sleeping session inline: it queues and wakes in the
 	// background, as a user's send does. Waking here would hold the caller
 	// through the provider start, and a caller holding the session's input

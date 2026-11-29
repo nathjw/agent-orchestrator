@@ -46,7 +46,7 @@ func (d *ownedInputDriver) Spawn(ctx context.Context, cfg ports.SpawnConfig) (do
 	return domain.Session{SessionRecord: rec, StatusReadiness: "ready"}, 0, 0, nil
 }
 
-func (d *ownedInputDriver) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID) error {
+func (d *ownedInputDriver) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
 	d.submits++
 	if _, exists := d.turns[key]; exists {
 		return nil
@@ -69,7 +69,7 @@ func (d *ownedInputDriver) Submit(ctx context.Context, target domain.SessionID, 
 	return nil
 }
 
-func (*ownedInputDriver) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (*ownedInputDriver) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected owned-input steer")
 }
 
@@ -194,7 +194,7 @@ func TestFailedCallbackFreeRetryAndResumeRequireHuman(t *testing.T) {
 					if err := st.SetCoordinationWakeState(t.Context(), root.ID, "accepted", "", time.Now()); err != nil {
 						t.Fatal(err)
 					}
-					if err := d.Submit(t.Context(), i.LeadSessionID, "paused follow-up", "paused-owned-input", i.LeadSessionID); err != nil {
+					if err := d.Submit(t.Context(), i.LeadSessionID, "paused follow-up", "paused-owned-input", i.LeadSessionID, nil); err != nil {
 						t.Fatal(err)
 					}
 					pausedTurn := d.turns["paused-owned-input"]

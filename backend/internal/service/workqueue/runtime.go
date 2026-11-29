@@ -110,7 +110,7 @@ func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (do
 		return domain.CoordinationWork{}, err
 	}
 	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\n%s work-queue launch %s --attempt %s\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", command, i.ID, i.Attempt)
-	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message)
+	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message, queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, i.DispatchID))
 }
 
 func (r SessionRuntime) cliCommand() (string, error) {
@@ -153,7 +153,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -363,7 +363,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			continue
 		}
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", i.ID, id, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable."); err != nil {
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable.", queueMessageMetadata(i, domain.MessageIntentWorkflowFollowup, "queue-resume-"+hex.EncodeToString(hash[:20]))); err != nil {
 			return err
 		}
 	}
@@ -373,7 +373,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention."); err != nil {
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueMessageMetadata(i, domain.MessageIntentWorkflowFollowup, "queue-retry-"+hex.EncodeToString(hash[:20]))); err != nil {
 			return err
 		}
 	}
@@ -628,4 +628,10 @@ func (r SessionRuntime) Starting(ctx context.Context, item string) (bool, error)
 		}
 	}
 	return false, nil
+}
+
+func queueMessageMetadata(item domain.WorkQueueItem, intent domain.MessageIntent, requestID string) *domain.MessageMetadata {
+	m := domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(requestID), domain.MessagePurpose{Intent: intent}, domain.DaemonMessageIdentity())
+	m.RequestID, m.WorkItemID = requestID, item.ID
+	return m
 }

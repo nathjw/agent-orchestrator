@@ -316,7 +316,7 @@ func TestPartialFollowupResumeCanBeStoppedAgain(t *testing.T) {
 					t.Fatal(err)
 				}
 				delivery := &followupDelivery{store: st, conversation: conv.ID, human: true}
-				if err := delivery.Submit(t.Context(), owner.LeadSessionID, "Follow-up", "partial-resume-input", ""); err != nil {
+				if err := delivery.Submit(t.Context(), owner.LeadSessionID, "Follow-up", "partial-resume-input", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", TaskParentID: owner.LeadSessionID, Kind: domain.KindWorker, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityActive}, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {

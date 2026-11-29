@@ -115,6 +115,7 @@ func (s *Service) queueWithoutController(
 		SenderSessionID:     msg.SenderSessionID,
 		SenderProjectID:     msg.SenderProjectID,
 		SenderDisplayName:   msg.SenderDisplayName,
+		MessageMetadata:     msg.MessageMetadata,
 		AuthoredByUser:      msg.AuthoredByUser,
 		Continuation:        msg.Continuation,
 		InteractionAt:       msg.InteractionAt,

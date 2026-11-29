@@ -46,7 +46,7 @@ type DeliveryStore interface {
 
 // Delivery submits accepted semantic context and interrupts active work.
 type Delivery interface {
-	Submit(context.Context, domain.SessionID, string, string) error
+	Submit(context.Context, domain.SessionID, string, string, *domain.MessageMetadata) error
 	Interrupt(context.Context, domain.SessionID) error
 }
 
@@ -190,7 +190,7 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 			return deferErr
 		}
 	}
-	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey()); err != nil {
+	if err := c.delivery.Submit(ctx, target.ID, batch.Render(), batch.IdempotencyKey(), batch.Metadata(target)); err != nil {
 		if errors.Is(err, ErrOrchestratorBusy) {
 			// Released, the batch would stay the earliest due and every retry would
 			// stop RunDue before any other project's reports. Back off instead.
@@ -426,4 +426,20 @@ func reportKey(report domain.ReportRecord) string {
 		fmt.Fprintf(&b, "\x00%s\x00%s\x00%s", output.Kind, output.Reference, output.Label)
 	}
 	return b.String()
+}
+
+// Metadata describes the daemon carrier and preserves each report's authored
+// source envelope, even when reports piggyback on a human message.
+func (b PreparedBatch) Metadata(target domain.SessionRecord) *domain.MessageMetadata {
+	m := domain.NewMessageMetadata(domain.MessageSourceReport, b.IdempotencyKey(), domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.DaemonMessageIdentity())
+	recipient := domain.SessionMessageIdentity(target)
+	m.Recipient = &recipient
+	for _, report := range b.Reports {
+		if report.MessageMetadata != nil {
+			source := *report.MessageMetadata
+			source.Recipient = &recipient
+			m.Sources = append(m.Sources, source)
+		}
+	}
+	return m
 }

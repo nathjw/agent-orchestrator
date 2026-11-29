@@ -41,6 +41,10 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if err := req.Purpose.Validate(); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_MESSAGE_PURPOSE", err.Error(), nil)
+		return
+	}
 	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
 		return
 	}
@@ -57,7 +61,7 @@ func (c *ConversationsController) steerOrSend(w http.ResponseWriter, r *http.Req
 		domain.SessionID(chi.URLParam(r, "sessionId")),
 		ports.ChatUserMessage{
 			Text: req.Text, Content: content, ClientMessageID: req.ClientMessageID,
-			SenderSessionID: req.SenderSessionID, Origin: domain.MessageOriginHuman,
+			SenderSessionID: req.SenderSessionID, Purpose: req.Purpose, Origin: domain.MessageOriginHuman,
 		},
 		req.RecoverOnly,
 	)
@@ -99,6 +103,10 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	if err := req.Purpose.Validate(); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_MESSAGE_PURPOSE", err.Error(), nil)
+		return
+	}
 	if !legacyNotificationPolicy(w, r, req.SenderSessionID, req.NotificationPolicy, req.RecoverOnly) {
 		return
 	}
@@ -127,8 +135,8 @@ func (c *ConversationsController) steer(w http.ResponseWriter, r *http.Request) 
 			Text:            req.Text,
 			Content:         content,
 			ClientMessageID: req.ClientMessageID,
-			SenderSessionID: req.SenderSessionID,
-			Origin:          domain.MessageOriginHuman,
+			SenderSessionID: req.SenderSessionID, Purpose: req.Purpose,
+			Origin: domain.MessageOriginHuman,
 		})
 	if err != nil {
 		writeSteerError(w, r, err)

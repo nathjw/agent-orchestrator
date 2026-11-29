@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
@@ -19,7 +20,7 @@ type reportDeliverySession struct {
 	sendErr     error
 }
 
-func (s *reportDeliverySession) SendSemantic(_ context.Context, id domain.SessionID, message, key string) error {
+func (s *reportDeliverySession) SendSemanticWithOptions(_ context.Context, id domain.SessionID, message, key string, options ports.MessageDeliveryOptions) error {
 	s.sentID, s.sentMessage, s.sentKey = id, message, key
 	return s.sendErr
 }
@@ -43,7 +44,7 @@ func TestReportSemanticDeliveryUsesAcceptedTUIBoundary(t *testing.T) {
 			ID: "ao-1", Mode: domain.SessionModeTUI,
 		}},
 	}
-	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); err != nil {
+	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123", nil); err != nil {
 		t.Fatal(err)
 	}
 	if sessions.sentID != "ao-1" || sessions.sentMessage != "report context" || sessions.sentKey != "report-batch:abc123" {
@@ -62,13 +63,13 @@ func TestReportSemanticDeliveryMarksAComposerDraftAsBusy(t *testing.T) {
 	// of every other project, so the draft refusal must reach it as busy.
 	sessions := &reportDeliverySession{sendErr: fmt.Errorf("send ao-1: %w", sessionmanager.ErrComposerBusy)}
 	delivery := reportSemanticDelivery{sessions: sessions}
-	err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123")
+	err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123", nil)
 	if !errors.Is(err, reportsvc.ErrOrchestratorBusy) || !errors.Is(err, sessionmanager.ErrComposerBusy) {
 		t.Fatalf("Submit error = %v, want ErrOrchestratorBusy wrapping ErrComposerBusy", err)
 	}
 
 	sessions.sendErr = sessionmanager.ErrTerminated
-	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123"); errors.Is(err, reportsvc.ErrOrchestratorBusy) {
+	if err := delivery.Submit(context.Background(), "ao-1", "report context", "report-batch:abc123", nil); errors.Is(err, reportsvc.ErrOrchestratorBusy) {
 		t.Fatalf("Submit error = %v, want other failures left as they are", err)
 	}
 }

@@ -123,7 +123,7 @@ func (s *Service) Steer(
 	if strings.TrimSpace(msg.Text) == "" {
 		return SteerResult{}, ErrSteerTextRequired
 	}
-	msg = s.resolveSteerSender(ctx, msg)
+	msg = s.resolveMessageMetadata(ctx, id, s.resolveSteerSender(ctx, msg))
 	if msg.SenderSessionID != "" {
 		msg.Origin = domain.MessageOriginAutomation
 	}
@@ -169,7 +169,7 @@ func (s *Service) SteerOrSend(
 	if msg.ClientMessageID == "" {
 		return SteerOrSendResult{}, ErrSteerDeliveryUncertain
 	}
-	msg = s.resolveSteerSender(ctx, msg)
+	msg = s.resolveMessageMetadata(ctx, id, s.resolveSteerSender(ctx, msg))
 	// A cross-session steer that finds no active turn falls through to the normal
 	// send path. Keep that message attributed as automation so idle and busy
 	// targets render the same way.
@@ -285,6 +285,7 @@ func (c *Controller) PromoteQueuedTurn(
 		AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 		SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
 		SenderDisplayName: queued.SenderDisplayName,
+		MessageMetadata:   queued.MessageMetadata,
 	}
 	providerMessage := excerptDeliveryMessage(msg)
 	if len(batch) > 1 {
@@ -687,6 +688,7 @@ func (c *Controller) SteerOrSend(
 }
 
 type steerDeliveryRequest struct {
+	Purpose         domain.MessagePurpose   `json:"purpose,omitzero"`
 	Text            string                  `json:"text"`
 	Content         []ports.ChatContent     `json:"content,omitempty"`
 	Origin          domain.MessageOrigin    `json:"origin"`
@@ -695,7 +697,7 @@ type steerDeliveryRequest struct {
 }
 
 func encodeSteerDeliveryRequest(msg ports.ChatUserMessage) (string, error) {
-	encoded, err := json.Marshal(steerDeliveryRequest{
+	encoded, err := json.Marshal(steerDeliveryRequest{Purpose: msg.Purpose,
 		Text: msg.Text, Content: msg.Content, Origin: normalizeOrigin(msg.Origin),
 		SenderSessionID: msg.SenderSessionID,
 		Settings: deliveryRequestSettings{
@@ -835,6 +837,9 @@ func makeSteerActivity(
 		"event":  "steer",
 		"text":   msg.Text,
 		"origin": string(normalizeOrigin(msg.Origin)),
+	}
+	if msg.MessageMetadata != nil {
+		detail["messageMetadata"] = msg.MessageMetadata
 	}
 	if msg.SenderSessionID != "" {
 		detail["senderSessionId"] = msg.SenderSessionID

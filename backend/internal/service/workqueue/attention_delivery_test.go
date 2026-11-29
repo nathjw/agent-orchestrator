@@ -208,7 +208,7 @@ func TestPendingAttentionPreservesRunningRetry(t *testing.T) {
 	}
 }
 
-func (m *attentionDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID) error {
+func (m *attentionDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
 	m.calls++
 	now := time.Now().UTC()
 	if _, err := m.store.AppendUserMessage(ctx, m.conversation, target, "attention-generation", domain.ConversationMessage{
@@ -219,7 +219,7 @@ func (m *attentionDelivery) Submit(ctx context.Context, target domain.SessionID,
 	return m.store.BindTurnToProvider(ctx, "attention-turn", "attention-provider-turn", now)
 }
 
-func (*attentionDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (*attentionDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected attention steer")
 }
 

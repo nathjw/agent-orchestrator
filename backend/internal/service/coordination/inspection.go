@@ -105,6 +105,7 @@ func (s *Service) inspect(ctx context.Context, w domain.CoordinationWork) (domai
 
 // ProgressInput attributes a passive notice to a sender and Chat recipient.
 type ProgressInput struct {
+	Summary         string           `json:"summary,omitempty" maxLength:"280"`
 	ID              string           `json:"id"`
 	SenderSessionID domain.SessionID `json:"senderSessionId"`
 	TargetSessionID domain.SessionID `json:"targetSessionId"`
@@ -120,6 +121,9 @@ type ProgressResult struct {
 // Progress records a timeline notice through a storage-only adapter. It never
 // calls Messenger, Spawner or a Chat controller, including for hibernated agents.
 func (s *Service) Progress(ctx context.Context, in ProgressInput) (ProgressResult, error) {
+	if err := (domain.MessagePurpose{Summary: in.Summary}).Validate(); err != nil {
+		return ProgressResult{}, apierr.Invalid("INVALID_MESSAGE_PURPOSE", err.Error(), nil)
+	}
 	if !domain.ValidCoordinationRequestID(in.ID) || in.SenderSessionID == "" || in.TargetSessionID == "" || strings.TrimSpace(in.Message) == "" || len(in.Message) > 4096 {
 		return ProgressResult{}, apierr.Invalid("INVALID_PROGRESS", "A safe ID, sender, target and message of at most 4096 bytes are required", nil)
 	}

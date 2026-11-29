@@ -9,6 +9,7 @@ import (
 // CoordinationWork is one explicitly requested turn and its durable callback.
 // PayloadJSON and RequestHash are internal replay data, never exposed by the API.
 type CoordinationWork struct {
+	MessageMetadata      *MessageMetadata         `json:"messageMetadata,omitempty"`
 	ID                   string                   `json:"id"`
 	RequestHash          string                   `json:"-"`
 	CallerSessionID      SessionID                `json:"callerSessionId"`

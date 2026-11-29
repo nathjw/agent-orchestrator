@@ -277,6 +277,7 @@ type ConversationMessage struct {
 	SenderDisplayName   string
 	Continuation        int64
 	AuthoredByUser      int64
+	MessageMetadataJson string
 }
 
 type ConversationMessagesFt struct {
@@ -425,6 +426,7 @@ type CoordinationWorkRequest struct {
 	DispatchStartedAt    sql.NullTime
 	DispatchMessage      string
 	WakeSuppressed       bool
+	MessageMetadataJson  string
 }
 
 type Cue struct {
@@ -634,23 +636,24 @@ type ProjectWorkQueue struct {
 }
 
 type Report struct {
-	ID                 string
-	SessionID          string
-	ProjectID          string
-	State              string
-	Note               string
-	Message            string
-	CreatedAt          time.Time
-	DeliveryState      string
-	AvailableAt        time.Time
-	SettlementDeadline sql.NullTime
-	RepeatCount        int64
-	ClaimToken         string
-	ClaimedAt          sql.NullTime
-	DeliveryAttempts   int64
-	AcknowledgedAt     sql.NullTime
-	LastError          string
-	DeliveryBatchID    string
+	ID                  string
+	SessionID           string
+	ProjectID           string
+	State               string
+	Note                string
+	Message             string
+	CreatedAt           time.Time
+	DeliveryState       string
+	AvailableAt         time.Time
+	SettlementDeadline  sql.NullTime
+	RepeatCount         int64
+	ClaimToken          string
+	ClaimedAt           sql.NullTime
+	DeliveryAttempts    int64
+	AcknowledgedAt      sql.NullTime
+	LastError           string
+	DeliveryBatchID     string
+	MessageMetadataJson string
 }
 
 type ReportOutput struct {

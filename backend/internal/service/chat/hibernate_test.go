@@ -1349,7 +1349,7 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	interactionAt := h.now().Add(-time.Minute)
 
 	turnID, err := h.svc.RelaySessionChatTurn(ctx, testSession, "please rebase", "relay-sender-1", ports.MessageDeliveryOptions{
-		SenderSessionID: string(sender.ID), InteractionAt: interactionAt,
+		SenderSessionID: string(sender.ID), InteractionAt: interactionAt, Purpose: domain.MessagePurpose{Intent: domain.MessageIntentGuidance, Summary: "Rebase"},
 	})
 	if err != nil || turnID == "" {
 		t.Fatalf("cold relay = %q, %v", turnID, err)
@@ -1361,6 +1361,9 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	message, found, err := h.st.ConversationMessageByClientID(ctx, conversation.ID, "relay-sender-1")
 	if err != nil || !found {
 		t.Fatalf("queued message found=%v err=%v", found, err)
+	}
+	if m := message.MessageMetadata; m == nil || m.SourceKind != domain.MessageSourceAgent || m.Intent != domain.MessageIntentGuidance || m.Summary != "Rebase" || m.Sender.SessionID != sender.ID || m.Recipient.SessionID != testSession {
+		t.Fatalf("cold relay metadata=%+v", m)
 	}
 	if message.SenderSessionID != string(sender.ID) || message.SenderProjectID != string(testProject) || message.SenderDisplayName != "Project orchestrator" {
 		t.Fatalf("queued message sender = %q/%q/%q, want %s/%s/Project orchestrator",

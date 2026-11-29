@@ -143,11 +143,11 @@ type rejectedCompletedResume struct {
 	calls   int
 }
 
-func (m *rejectedCompletedResume) Submit(context.Context, domain.SessionID, string, string, domain.SessionID) error {
+func (m *rejectedCompletedResume) Submit(context.Context, domain.SessionID, string, string, domain.SessionID, *domain.MessageMetadata) error {
 	m.calls++
 	return m.failure
 }
-func (*rejectedCompletedResume) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (*rejectedCompletedResume) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected steer")
 }
 
