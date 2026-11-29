@@ -223,6 +223,7 @@ export interface QueuedMessageEditOptions {
 }
 
 export interface ConversationMessage {
+	presentation?: components["schemas"]["MessagePresentation"];
 	kind: "message";
 	id: string;
 	turnId?: string;
@@ -692,6 +693,7 @@ export function activityPlan(activity: ConversationActivity): ConversationPlan |
 }
 
 export interface ConversationActivity {
+	presentation?: components["schemas"]["MessagePresentation"];
 	kind: "activity";
 	id: string;
 	turnId?: string;

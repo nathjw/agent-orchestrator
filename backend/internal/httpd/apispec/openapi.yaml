@@ -20051,6 +20051,8 @@ components:
           enum:
           - activity
           type: string
+        presentation:
+          $ref: '#/components/schemas/MessagePresentation'
         providerItemId:
           type: string
         requestId:
@@ -20468,6 +20470,8 @@ components:
           - daemon
           - provider
           type: string
+        presentation:
+          $ref: '#/components/schemas/MessagePresentation'
         revision:
           format: int64
           type: integer
@@ -22957,6 +22961,48 @@ components:
       - status
       - stateChangedAt
       type: object
+    MessageDelivery:
+      properties:
+        carrierTurnId:
+          type: string
+        evidence:
+          type: string
+        processedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        queuedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        recordedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        sentAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        state:
+          enum:
+          - queued
+          - processed
+          - sent
+          - recorded
+          - unknown
+          - unconfirmed
+          - cancelled
+          - failed
+          type: string
+        steerActivityId:
+          type: string
+      required:
+      - state
+      type: object
     MessageIdentity:
       properties:
         displayName:
@@ -23015,6 +23061,88 @@ components:
       - sourceKind
       - intent
       - emitter
+      type: object
+    MessagePresentation:
+      properties:
+        content:
+          $ref: '#/components/schemas/MessagePresentationReference'
+        delivery:
+          $ref: '#/components/schemas/MessageDelivery'
+        direction:
+          enum:
+          - incoming
+          - outgoing
+          type: string
+        embedded:
+          type: boolean
+        metadata:
+          anyOf:
+          - type: "null"
+          - $ref: '#/components/schemas/MessageMetadata'
+            type: object
+        reports:
+          items:
+            $ref: '#/components/schemas/MessagePresentationReport'
+          type: array
+        reportsTruncated:
+          type: boolean
+        source:
+          $ref: '#/components/schemas/MessagePresentationReference'
+        text:
+          $ref: '#/components/schemas/MessagePresentationReference'
+        version:
+          type: integer
+      required:
+      - version
+      - direction
+      - metadata
+      - source
+      - text
+      - delivery
+      type: object
+    MessagePresentationOutput:
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        reference:
+          type: string
+      required:
+      - kind
+      - reference
+      type: object
+    MessagePresentationReference:
+      properties:
+        field:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+          - conversation_message
+          - conversation_activity
+          - report
+          type: string
+      required:
+      - kind
+      - id
+      type: object
+    MessagePresentationReport:
+      properties:
+        id:
+          type: string
+        outputs:
+          items:
+            $ref: '#/components/schemas/MessagePresentationOutput'
+          type: array
+        outputsTruncated:
+          type: boolean
+        text:
+          type: string
+      required:
+      - id
+      - text
       type: object
     MessagePurpose:
       properties:

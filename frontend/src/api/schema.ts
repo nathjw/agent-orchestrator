@@ -6588,6 +6588,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "activity";
+            presentation?: components["schemas"]["MessagePresentation"];
             providerItemId?: string;
             requestId?: string;
             /** Format: int64 */
@@ -6750,6 +6751,7 @@ export interface components {
             messageMetadata?: components["schemas"]["MessageMetadata"];
             /** @enum {string} */
             origin: "human" | "automation" | "daemon" | "provider";
+            presentation?: components["schemas"]["MessagePresentation"];
             /** Format: int64 */
             revision: number;
             /** @enum {string} */
@@ -7716,6 +7718,21 @@ export interface components {
             /** @enum {string} */
             status: "merged" | "enqueued" | "pending";
         };
+        MessageDelivery: {
+            carrierTurnId?: string;
+            evidence?: string;
+            /** Format: date-time */
+            processedAt?: null | string;
+            /** Format: date-time */
+            queuedAt?: null | string;
+            /** Format: date-time */
+            recordedAt?: null | string;
+            /** Format: date-time */
+            sentAt?: null | string;
+            /** @enum {string} */
+            state: "queued" | "processed" | "sent" | "recorded" | "unknown" | "unconfirmed" | "cancelled" | "failed";
+            steerActivityId?: string;
+        };
         MessageIdentity: {
             displayName?: string;
             kind: string;
@@ -7740,6 +7757,36 @@ export interface components {
             summary?: string;
             version: number;
             workItemId?: string;
+        };
+        MessagePresentation: {
+            content?: components["schemas"]["MessagePresentationReference"];
+            delivery: components["schemas"]["MessageDelivery"];
+            /** @enum {string} */
+            direction: "incoming" | "outgoing";
+            embedded?: boolean;
+            metadata: null | components["schemas"]["MessageMetadata"];
+            reports?: components["schemas"]["MessagePresentationReport"][];
+            reportsTruncated?: boolean;
+            source: components["schemas"]["MessagePresentationReference"];
+            text: components["schemas"]["MessagePresentationReference"];
+            version: number;
+        };
+        MessagePresentationOutput: {
+            kind: string;
+            label?: string;
+            reference: string;
+        };
+        MessagePresentationReference: {
+            field?: string;
+            id: string;
+            /** @enum {string} */
+            kind: "conversation_message" | "conversation_activity" | "report";
+        };
+        MessagePresentationReport: {
+            id: string;
+            outputs?: components["schemas"]["MessagePresentationOutput"][];
+            outputsTruncated?: boolean;
+            text: string;
         };
         MessagePurpose: {
             intent?: string;

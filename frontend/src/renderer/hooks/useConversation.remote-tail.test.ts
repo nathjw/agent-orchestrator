@@ -105,6 +105,15 @@ describe("refreshRemoteConversation", () => {
 		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, page([], [])], pageParams: [undefined, 1] });
 	});
 
+
+ it("carries message and activity presentation from the owning host response", async () => {
+  const presentation = {version:1,direction:"incoming",metadata:{version:1,sourceKind:"agent_progress",intent:"progress",emitter:{kind:"session",sessionId:"sender"}},source:{kind:"conversation_activity",id:"progress"},text:{kind:"conversation_activity",id:"progress",field:"detail.text"},delivery:{state:"recorded",recordedAt:"2026-11-29T01:00:00Z"}};
+  getMock.mockResolvedValue(wire({messages:[{...wireMessage("m","t1",1),presentation:{...presentation,direction:"incoming",delivery:{state:"queued"}}}],activities:[{kind:"activity",id:"progress",sequence:2,revision:1,activityKind:"system",status:"completed",summary:"Progress",createdAt:"",presentation}]}));
+  const fresh = new QueryClient();
+  const data = await fresh.fetchInfiniteQuery({...conversationQueryOptions("s1","box"),retry:false});
+  expect(data.pages[0].items[0].presentation?.delivery.state).toBe("queued");
+  expect(data.pages[0].items[1].presentation).toEqual(presentation);
+ });
  it.each([{pageParam:undefined,cleared:true},{pageParam:1,cleared:false}])("clears stale refresh failures only for a successful live-page query %j",async ({pageParam,cleared})=>{
   const fresh=new QueryClient();const errorKey=["remote-conversation-refresh-error","box","s1"];
   fresh.setQueryData(errorKey,true);getMock.mockResolvedValue(wire({}));

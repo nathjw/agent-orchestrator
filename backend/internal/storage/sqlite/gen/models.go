@@ -255,6 +255,12 @@ type ConversationEditDelivery struct {
 	ProviderWorkStarted int64
 }
 
+type ConversationInputReceipt struct {
+	TurnID         string
+	ProviderTurnID string
+	AcceptedAt     time.Time
+}
+
 type ConversationMessage struct {
 	ID                  string
 	ConversationID      string

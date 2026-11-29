@@ -20,6 +20,7 @@ func TestConversationPageSQLByteBudget(t *testing.T) {
 	for _, tc := range []struct{ table, column string }{
 		{"conversation_messages", "text"},
 		{"conversation_messages", "delivery_content_json"},
+		{"conversation_messages", "message_metadata_json"},
 		{"conversation_activities", "summary"},
 		{"conversation_activities", "detail_json"},
 		{"conversation_activities", "command_output"},

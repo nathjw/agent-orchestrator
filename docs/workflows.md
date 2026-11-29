@@ -14,6 +14,8 @@ The executable CLI guide is [using-ao](../backend/internal/skillassets/using-ao/
 
 The [message metadata contract](message-metadata.md) defines producer provenance,
 declared purpose, correlation and the evidence required for delivery labels.
+The [conversation presentation contract](message-presentation.md) defines delivery
+states, timestamp provenance and unavailable-data rules for Chat consumers.
 
 ## Cooperative checkpoint pauses
 

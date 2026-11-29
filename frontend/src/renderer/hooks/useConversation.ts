@@ -2214,6 +2214,7 @@ function toMessage(wire: WireMessage): ConversationMessage {
 		senderDisplayName: wire.senderDisplayName,
 		clientMessageId: wire.clientMessageId,
 		createdAt: wire.createdAt,
+		presentation: wire.presentation,
 	};
 }
 
@@ -2237,6 +2238,7 @@ function toActivity(wire: WireActivity): ConversationActivity {
 		inputResponse: wire.activityKind === "user_input" ? readInputResponse(detail) : undefined,
 		detail: detail as ConversationActivity["detail"],
 		createdAt: wire.createdAt,
+		presentation: wire.presentation,
 	};
 }
 
