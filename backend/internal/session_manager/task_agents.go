@@ -71,16 +71,21 @@ func (m *Manager) taskAgentExecutionAllowed(ctx context.Context, id domain.Sessi
 // A failed stop keeps that denial in place; retry confirms shutdown before any
 // unlock/restore is allowed. Neither operation launches or replays a turn.
 func (m *Manager) ManageTaskAgent(ctx context.Context, id domain.SessionID, action, name string) (domain.SessionRecord, error) {
-	store, ok := m.store.(taskAgentStore)
-	if !ok {
-		return domain.SessionRecord{}, fmt.Errorf("task agents unavailable")
-	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTeardownBudget)
 	defer cancel()
 	if err := m.beginAgentOperation(ctx, id, agentOperationTaskAgent); err != nil {
 		return domain.SessionRecord{}, err
 	}
 	defer m.endAgentOperation(id, agentOperationTaskAgent)
+	return m.manageTaskAgentLocked(ctx, id, action)
+}
+
+// The caller holds this agent's operation fence through the entire stop.
+func (m *Manager) manageTaskAgentLocked(ctx context.Context, id domain.SessionID, action string) (domain.SessionRecord, error) {
+	store, ok := m.store.(taskAgentStore)
+	if !ok {
+		return domain.SessionRecord{}, fmt.Errorf("task agents unavailable")
+	}
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return rec, err

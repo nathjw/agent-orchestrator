@@ -518,7 +518,8 @@ type Manager struct {
 	inputDrained              map[domain.SessionID]chan struct{}
 	// inputLeaseSince is when a session's current run of input leases began,
 	// for diagnosing an operation that cannot drain them.
-	inputLeaseSince map[domain.SessionID]time.Time
+	inputLeaseSince     map[domain.SessionID]time.Time
+	terminalSubmissions map[domain.SessionID]terminalSubmission
 	// backgroundContext owns asynchronous agent-switch execution independently
 	// of the admitting request. The daemon cancels it before waiting for workers.
 	backgroundContext        context.Context
@@ -2878,20 +2879,23 @@ type KillResult struct {
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, false)
+	result, err := m.kill(ctx, id, false, "")
 	return result.Freed, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, true)
+	return m.kill(ctx, id, true, "")
 }
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool) (KillResult, error) {
+func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool, completedProjectID domain.ProjectID) (KillResult, error) {
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
+		if completedProjectID != "" {
+			return KillResult{}, ErrTaskNotSafelyCompleted
+		}
 		_, err := m.ManageTaskAgent(ctx, id, "archive", "")
 		return KillResult{}, err
 	}
@@ -2911,8 +2915,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	}
 	ctx, cancelTeardown := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancelTeardown()
-	if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
-		return KillResult{}, fmt.Errorf("kill %s: cancel provisioning: %w", id, err)
+	if completedProjectID == "" {
+		if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
+			return KillResult{}, fmt.Errorf("kill %s: cancel provisioning: %w", id, err)
+		}
 	}
 
 	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
@@ -2940,7 +2946,18 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
-	if err := m.archiveTaskAgents(ctx, rec); err != nil {
+	if completedProjectID != "" {
+		release, agents, err := m.fenceCompletedTask(ctx, rec, completedProjectID)
+		if err != nil {
+			return KillResult{}, err
+		}
+		defer release()
+		for _, agent := range agents {
+			if _, err := m.manageTaskAgentLocked(ctx, agent.ID, "archive"); err != nil {
+				return KillResult{}, err
+			}
+		}
+	} else if err := m.archiveTaskAgents(ctx, rec); err != nil {
 		return KillResult{}, err
 	}
 	m.stopPreviewBestEffort(ctx, id)

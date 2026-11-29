@@ -1424,6 +1424,12 @@ type KillSessionRequest struct {
 	CallerSessionID domain.SessionID `json:"callerSessionId,omitempty"`
 }
 
+// ArchiveCompletedSessionRequest scopes a conditional archive to its project.
+// The daemon requires merged SCM facts and verified inactive lead/child agents.
+type ArchiveCompletedSessionRequest struct {
+	ProjectID domain.ProjectID `json:"projectId"`
+}
+
 // KillSessionResponse is the body of POST /api/v1/sessions/{sessionId}/kill.
 type KillSessionResponse struct {
 	OK               bool             `json:"ok"`

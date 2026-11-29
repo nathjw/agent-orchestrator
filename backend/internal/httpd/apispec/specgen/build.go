@@ -3841,6 +3841,19 @@ func sessionOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/archive-completed", id: "archiveCompletedSession", tag: "sessions",
+			summary:    "Archive a merged task only while its lead and additional agents are verified inactive",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.ArchiveCompletedSessionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.KillSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/kill", id: "killSession", tag: "sessions",
 			summary:         "Mark a session terminated and tear down runtime/workspace resources",
 			pathParams:      []any{controllers.SessionIDParam{}},

@@ -489,12 +489,13 @@ export function useRemoteProjectQuery(hostId: string, projectId: string) {
 
 /** Every project on one remote host, from the same cache as the board's
  * project query. The archive modal reads it, only while it is open. */
-export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceSubscriptionOptions = {}) {
+export function useRemoteHostWorkspacesQuery(hostId: string, options: WorkspaceSubscriptionOptions & { refetchOnMount?: boolean | "always" } = {}) {
 	return useQuery({
 		queryKey: remoteWorkspaceQueryKey(hostId),
 		queryFn: () => fetchRemoteWorkspaces(hostId),
 		enabled: Boolean(hostId) && options.enabled !== false,
 		subscribed: options.subscribed,
+		...(options.refetchOnMount !== undefined ? { refetchOnMount: options.refetchOnMount } : {}),
 		retry: 1,
 	});
 }

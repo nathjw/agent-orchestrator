@@ -689,7 +689,13 @@ var _ interface {
 	ArmChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
+	FenceIdleChat(context.Context, domain.SessionID) (func(), error)
 } = chatLauncher{}
+
+// FenceIdleChat retains Chat's intake/dispatch boundary through conditional archival.
+func (c chatLauncher) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(), error) {
+	return c.svc.FenceIdleChat(ctx, id)
+}
 
 func (c chatLauncher) SupportsChat(harness domain.AgentHarness) bool {
 	return c.svc.SupportsChat(harness)

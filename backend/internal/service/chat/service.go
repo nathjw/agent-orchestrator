@@ -107,6 +107,8 @@ type Service struct {
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
 	handoffInterrupted map[domain.SessionID]string
+	archiveFences      map[domain.SessionID]bool
+	archiveQueueGates  map[domain.SessionID]*sync.RWMutex
 	gateMu             sync.Mutex
 	gates              map[domain.ConversationOwner]controllerGate
 	probeMu            sync.Mutex
@@ -398,6 +400,11 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 		return nil, err
 	}
 	defer gate.unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		if s.archiveIntakeFenced(cfg.SessionID) {
+			return nil, ErrControllerHandoff
+		}
+	}
 	return s.startLocked(ctx, cfg)
 }
 

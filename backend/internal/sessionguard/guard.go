@@ -467,8 +467,18 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	if err := ctx.Err(); err != nil {
 		return SuppressedUnknown, fmt.Errorf("guard %s: %w", id, err)
 	}
-	if err := g.messenger.Send(ctx, id, msg); err != nil {
-		return Sent, fmt.Errorf("guard %s: send: %w", id, err)
+	sendErr := g.messenger.Send(ctx, id, msg)
+	// Keep the barrier newer than any idle observation made during the write.
+	// A failed write may still have submitted bytes; record it before admission
+	// is released and wait for fresh provider proof in either case.
+	g.leaseMu.RLock()
+	observer, observes := g.lease.(interface{ RecordTerminalSubmission(domain.SessionRecord) })
+	g.leaseMu.RUnlock()
+	if observes && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		observer.RecordTerminalSubmission(rec)
+	}
+	if sendErr != nil {
+		return Sent, fmt.Errorf("guard %s: send: %w", id, sendErr)
 	}
 	return Sent, nil
 }

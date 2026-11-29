@@ -7,8 +7,9 @@ import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { ThinShell } from "./Shell";
 import { saveWorkItemDefaults, readWorkItemDefaults } from "./work-item-defaults";
+import type { WorkspaceSummary } from "../../renderer/types/workspace";
 
-const defaultsMocks = vi.hoisted(() => ({get:vi.fn(),post:vi.fn(),host:vi.fn()}));
+const defaultsMocks = vi.hoisted(() => ({get:vi.fn(),post:vi.fn(),host:vi.fn(),workspaces:[] as WorkspaceSummary[]}));
 vi.mock("../../renderer/lib/host-clients", () => {
 	const client = (host: string) => { defaultsMocks.host(host); return { GET: defaultsMocks.get, POST: defaultsMocks.post }; };
 	return { clientForHost: client, clientForSessionHost: client };
@@ -34,8 +35,10 @@ vi.mock("./useHosts", () => ({ useHosts: () => ({
 	listed: true, error: "", refresh: vi.fn(),
 }) }));
 vi.mock("../../renderer/hooks/useWorkspaceQuery", () => ({
-	useRemoteWorkspaces: () => ({ data: [], failedHostIds: [] }),
+	useRemoteWorkspaces: () => ({ data: defaultsMocks.workspaces, failedHostIds: [] }),
 	remoteWorkspaceQueryKey: (hostId: string) => ["workspaces", hostId],
+	remoteSessionsQueryKey: (hostId: string) => ["workspaces", hostId, "sessions"],
+	useRemoteHostWorkspacesQuery: (hostId: string) => ({ data: defaultsMocks.workspaces.filter((item) => item.hostId === hostId), isPending: false, isFetching: false, isError: false, refetch: vi.fn() }),
 }));
 vi.mock("../../renderer/lib/event-transport", () => ({ createEventTransport: () => ({ connect: () => vi.fn() }) }));
 vi.mock("../../renderer/hooks/useRemoteNotifications", () => ({ connectRemoteNotificationStreams: () => vi.fn() }));
@@ -43,11 +46,12 @@ vi.mock("../../renderer/hooks/useRemoveProject", () => ({ useRemoveProject: () =
 vi.mock("./Sidebar", () => ({
 	// Deliberately leave these triggers enabled: the Shell guard must also
 	// reject stale/programmatic callbacks, independently of the real sidebar.
-	ThinSidebar: ({ onSettings, onCreateProject }: { onSettings: () => void; onCreateProject: (hostId: string) => void }) => <>
+	ThinSidebar: ({ onSettings, onCreateProject, onArchiveCompleted }: { onSettings: () => void; onCreateProject: (hostId: string) => void; onArchiveCompleted: (projectId: string, hostId: string) => void }) => <>
 		<button onClick={onSettings}>Settings</button>
 		<button onClick={() => onCreateProject("host-a")}>New project on Host A</button>
 		<button onClick={() => onCreateProject("host-b")}>New project on Host B</button>
 		<button onClick={() => onCreateProject("host-b")}>Add project on Host B</button>
+		<button onClick={() => onArchiveCompleted("shared-project", "host-b")}>Archive completed on Host B</button>
 	</>,
 }));
 vi.mock("./ProjectSettings", () => ({
@@ -102,8 +106,27 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 	} };
 });
 
-beforeEach(() => { vi.resetAllMocks(); defaultsMocks.get.mockResolvedValue({ data: { workQueueDefaultsSupported: true } }); });
+beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-agents") ? { agents: [] } : { workQueueDefaultsSupported: true } })); });
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false }); });
+
+it("opens the full completed task count for the menu's project and host", async () => {
+	defaultsMocks.workspaces = ["host-a", "host-b"].map((hostId) => ({
+		id: "shared-project", name: `Project on ${hostId}`, hostId, path: "/project",
+		sessions: (hostId === "host-b" ? ["done-one", "done-two"] : ["other-host"]).map((id) => ({
+			id, title: id, hostId, workspaceId: "shared-project", workspaceName: "Project",
+			provider: "codex", status: "merged", statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "" },
+			prs: [], updatedAt: "2026-11-29T00:00:00Z",
+		})),
+	}));
+	const client = new QueryClient();
+	client.setQueryData(["workspaces", "host-b"], defaultsMocks.workspaces.filter((item) => item.hostId === "host-b"));
+	render(<QueryClientProvider client={client}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	await userEvent.click(screen.getByRole("button", { name: "Archive completed on Host B" }));
+	await waitFor(() => expect(screen.getByRole("dialog", { name: "Archive all completed tasks?" })).toHaveTextContent("Archive 2 completed tasks in Project on host-b on Host B?"));
+	expect(defaultsMocks.post).not.toHaveBeenCalled();
+	await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	expect(screen.queryByRole("dialog", { name: "Archive all completed tasks?" })).not.toBeInTheDocument();
+});
 
 it("shares saved chat width with portaled documents and updates it from Settings", async () => {
 	localStorage.setItem("ao.thin.chat-width.v1", "normal");

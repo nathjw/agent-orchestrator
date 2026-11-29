@@ -6,6 +6,7 @@ import { TooltipProvider } from "../../renderer/components/ui/tooltip";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../renderer/types/workspace";
 import { ThinSidebar } from "./Sidebar";
 import { useUiStore } from "../../renderer/stores/ui-store";
+import userEvent from "@testing-library/user-event";
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); useUiStore.setState({ projectCreationPending: false }); });
@@ -54,6 +55,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onProjectSettings: vi.fn(),
 		onArchiveProject: vi.fn(),
 		onSessionArchive: vi.fn(),
+		onArchiveCompleted: vi.fn(),
 		onRetry: vi.fn(),
 		onCreateProject: vi.fn(),
 		...overrides,
@@ -204,7 +206,7 @@ it("puts board, work queue, artifacts and the orchestrator before status-ordered
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
 	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).map(row => row.textContent)).toEqual([
-		"Board", "Work queue", "Artifacts", "Orchestrator", "Active task", "Pinned task", "Ready to merge", "Completed (1)",
+		"Board", "Work queue", "Artifacts", "Orchestrator", "Active task", "Pinned task", "Ready to merge", "Completed (1)", "",
 	]);
 	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
 	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();
@@ -496,4 +498,25 @@ it("disables both creation entry points while project setup is pending and resto
 	expect(create).not.toHaveAttribute("aria-disabled");
 	fireEvent.click(create);
 	expect(props.onCreateProject).toHaveBeenCalledExactlyOnceWith("b");
+});
+
+it("opens a host-scoped completed task menu without expanding the group, including during search", async () => {
+	const done = (hostId: string): WorkspaceSession => ({ id: "done", title: "Finished task", workspaceId: "shared-id", workspaceName: "Project", hostId, provider: "codex", status: "merged", updatedAt: "2026-11-29T00:00:00Z", prs: [] });
+	const props = setup({ workspaces: ["a", "b"].map((hostId) => ({ id: "shared-id", name: "Project", hostId, path: "/p", sessions: [done(hostId)] })) });
+	const user = userEvent.setup();
+	await user.click(screen.getByRole("button", { name: "Completed task actions in Project on Host B" }));
+	expect(screen.queryByRole("button", { name: "Finished task" })).not.toBeInTheDocument();
+	await user.click(screen.getByRole("menuitem", { name: "Archive all completed tasks" }));
+	expect(props.onArchiveCompleted).toHaveBeenCalledExactlyOnceWith("shared-id", "b");
+	await user.click(screen.getByRole("button", { name: "Search" }));
+	await user.type(screen.getByRole("textbox", { name: "Search projects and sessions" }), "Finished task");
+	await user.click(screen.getByRole("button", { name: "Completed task actions in Project on Host A" }));
+	await user.click(screen.getByRole("menuitem", { name: "Archive all completed tasks" }));
+	expect(props.onArchiveCompleted).toHaveBeenLastCalledWith("shared-id", "a");
+});
+
+it("disables archiving completed tasks on an offline host", async () => {
+	setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }], workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [{ id: "done", title: "Done", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", updatedAt: "", prs: [] }] }] });
+	await userEvent.click(screen.getByRole("button", { name: "Completed task actions in P on Host B" }));
+	expect(screen.getByRole("menuitem", { name: "Archive all completed tasks" })).toHaveAttribute("aria-disabled", "true");
 });
