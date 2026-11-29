@@ -34,7 +34,9 @@ the reserved outer delivery key. Native writes validate the reserved launch unde
 input admission, so a concurrent relaunch causes a safe retry instead of a receipt
 that cannot match its outgoing record. Missing optional recipient metadata skips
 message/steer/transition outgoing projections without aborting delivery or
-advancing the sender timeline. Sender
+advancing the sender timeline. An unresolved attempt belonging to a replaced
+native runtime remains retained and unconfirmed without blocking later ready
+transition input; same-runtime uncertainty still preserves queue order. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 

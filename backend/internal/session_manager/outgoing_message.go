@@ -14,6 +14,10 @@ type nativeOutgoingStore interface {
 	FailNativeOutgoing(context.Context, domain.SessionID, string, string, string, time.Time) error
 }
 
+// A retained attempt from a replaced runtime is never replayable, but need not
+// block later outbox input once the current controller is ready for delivery.
+var errRetiredNativeOutgoing = fmt.Errorf("%w: original native runtime was replaced", ErrDeliveryUnconfirmed)
+
 func nativeOutgoingAuthor(options ports.MessageDeliveryOptions) bool {
 	if options.AuthoredByUser || options.SenderSessionID == "" {
 		return false
@@ -24,14 +28,14 @@ func nativeOutgoingAuthor(options ports.MessageDeliveryOptions) bool {
 
 func (m *Manager) replayNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (bool, error) {
 	reader, ok := m.store.(interface {
-		NativeOutgoingState(context.Context, domain.SessionID, string, string, *domain.MessageMetadata) (string, error)
+		NativeOutgoingState(context.Context, domain.SessionID, string, string, *domain.MessageMetadata) (string, string, error)
 	})
 	if !ok || key == "" || !nativeOutgoingAuthor(options) {
 		return false, nil
 	}
 	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, key, options.Purpose, domain.MessageIdentity{Kind: "session", SessionID: domain.SessionID(options.SenderSessionID)})
 	metadata.Sender = &metadata.Emitter
-	state, err := reader.NativeOutgoingState(ctx, target, key, text, metadata)
+	state, launch, err := reader.NativeOutgoingState(ctx, target, key, text, metadata)
 	if err != nil {
 		return true, err
 	}
@@ -40,6 +44,15 @@ func (m *Manager) replayNativeOutgoing(ctx context.Context, target domain.Sessio
 		return true, nil
 	case "", "pending", "failed":
 		return false, nil
+	case "unconfirmed":
+		current, found, err := m.store.GetSession(ctx, target)
+		if err != nil {
+			return true, err
+		}
+		if found && launch != "" && current.Metadata.RuntimeLaunchID != launch {
+			return true, errRetiredNativeOutgoing
+		}
+		return true, ErrDeliveryUnconfirmed
 	default:
 		return true, ErrDeliveryUnconfirmed
 	}

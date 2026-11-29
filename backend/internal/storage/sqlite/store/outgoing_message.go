@@ -14,25 +14,25 @@ import (
 
 // NativeOutgoingState reads an existing native attempt before interface selection.
 // It never reserves a new attempt or changes a stored acceptance fact.
-func (s *Store) NativeOutgoingState(ctx context.Context, target domain.SessionID, deliveryID, text string, metadata *domain.MessageMetadata) (string, error) {
+func (s *Store) NativeOutgoingState(ctx context.Context, target domain.SessionID, deliveryID, text string, metadata *domain.MessageMetadata) (string, string, error) {
 	old, err := s.qr.OutgoingActivityByID(ctx, domain.OutgoingDeliveryActivityID(target, deliveryID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", "", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var detail domain.OutgoingMessageDetail
 	if err := json.Unmarshal([]byte(old.DetailJson), &detail); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if detail.DeliveryMode != "native" {
-		return "", nil
+		return "", "", nil
 	}
 	if !sameOutgoingRequest(detail, text, metadata) {
-		return "", domain.ErrClientMessageConflict
+		return "", "", domain.ErrClientMessageConflict
 	}
-	return detail.State, nil
+	return detail.State, detail.RuntimeLaunchID, nil
 }
 
 func sameOutgoingRequest(d domain.OutgoingMessageDetail, text string, metadata *domain.MessageMetadata) bool {

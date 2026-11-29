@@ -1572,15 +1572,23 @@ func (m *Manager) deliverTransitionMessages(
 	// held above means no keystroke can land meanwhile, and a refusal returns an
 	// error that leaves the message pending in this durable outbox for the next
 	// delivery attempt, so nothing is lost or concatenated.
+	var retainedErr error
 	for _, message := range messages {
 		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{Purpose: message.Purpose, MessageMetadata: message.MessageMetadata, AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, InteractionAt: message.CreatedAt}); err != nil {
-			return fmt.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
+			deliveryErr := fmt.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
+			if errors.Is(err, errRetiredNativeOutgoing) {
+				// Keep the original row pending and its activity unconfirmed. The
+				// durable launch mismatch forbids replay, not later retained input.
+				retainedErr = errors.Join(retainedErr, deliveryErr)
+				continue
+			}
+			return errors.Join(retainedErr, deliveryErr)
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
-			return fmt.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err)
+			return errors.Join(retainedErr, fmt.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err))
 		}
 	}
-	return nil
+	return retainedErr
 }
 
 func (m *Manager) waitForTransitionDeliveryReady(

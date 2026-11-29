@@ -195,7 +195,8 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 	for _, outcome := range []string{"late_receipt", "rollback_to_tui", "chat_unconfirmed", "chat_accepted"} {
 		t.Run(outcome, func(t *testing.T) {
 			ctx := t.Context()
-			st, err := sqlite.Open(t.TempDir())
+			dataDir := t.TempDir()
+			st, err := sqlite.Open(dataDir)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -289,6 +290,14 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				t.Fatalf("requeue changed attempted activity: before=%+v after=%+v", original, requeued)
 			}
 
+			if outcome == "late_receipt" || outcome == "rollback_to_tui" {
+				// Keep later human input behind the original uncertain attempt.
+				if err := manager.send(ctx, recipient.ID, "human followup", "human-followup", ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+					t.Fatal(err)
+				}
+				pending(second.ID, 2)
+			}
+
 			if outcome == "chat_unconfirmed" || outcome == "chat_accepted" {
 				state := "unconfirmed"
 				if outcome == "chat_accepted" {
@@ -366,13 +375,32 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				if err := st.UpdateSession(ctx, rec); err != nil {
 					t.Fatal(err)
 				}
+				// Recovery must make the same decision from durable facts after restart.
+				if err := st.Close(); err != nil {
+					t.Fatal(err)
+				}
+				st, err = sqlite.Open(dataDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				messenger.err = nil
+				manager = New(Deps{Store: st, Messenger: messenger})
 			}
 			failTransition(second)
 			if err := manager.deliverTransitionMessages(ctx, second); !errors.Is(err, ErrDeliveryUnconfirmed) {
 				t.Fatalf("uncertain replay: %v", err)
 			}
-			pending(second.ID, 1)
-			outgoing("unconfirmed")
+			if outcome == "late_receipt" {
+				pending(second.ID, 2)
+				if len(messenger.msgs) != 1 {
+					t.Fatal("same-runtime uncertainty did not preserve input order")
+				}
+			} else {
+				pending(second.ID, 1)
+			}
+			if current := outgoing("unconfirmed"); !reflect.DeepEqual(current, original) {
+				t.Fatalf("retained attempt changed: before=%+v after=%+v", original, current)
+			}
 
 			// Exact receipts settle only the original launch; a replacement TUI
 			// launch cannot take credit for its predecessor's uncertain write.
@@ -385,6 +413,7 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				t.Fatalf("late receipt: %v %v", applied, err)
 			}
 			if outcome == "late_receipt" {
+				messenger.err = nil
 				outgoing("sent")
 				if err := manager.deliverTransitionMessages(ctx, second); err != nil {
 					t.Fatalf("accepted replay: %v", err)
@@ -393,8 +422,22 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 			} else {
 				outgoing("unconfirmed")
 			}
-			if len(messenger.msgs) != 1 {
-				t.Fatalf("requeue redispatched uncertain instruction: writes=%d", len(messenger.msgs))
+			wantWrites := 1
+			if outcome == "rollback_to_tui" || outcome == "late_receipt" {
+				wantWrites = 2
+				if len(messenger.msgs) != wantWrites || messenger.msgs[1] != "human followup" {
+					t.Fatalf("retired attempt blocked or replaced human input: %v", messenger.msgs)
+				}
+			}
+			if outcome == "rollback_to_tui" {
+				if err := manager.deliverTransitionMessages(ctx, second); !errors.Is(err, ErrDeliveryUnconfirmed) {
+					t.Fatalf("retained unresolved replay: %v", err)
+				}
+				pending(second.ID, 1)
+				outgoing("unconfirmed")
+			}
+			if len(messenger.msgs) != wantWrites {
+				t.Fatalf("requeue redispatched retained input: writes=%d want=%d", len(messenger.msgs), wantWrites)
 			}
 		})
 	}

@@ -88,7 +88,12 @@ Accepted retries return the existing result. An unresolved reserved native
 identity cannot redispatch. Existing native facts are checked before dispatching
 to Chat after an interface change: unconfirmed attempts stay blocked, and confirmed
 attempts acknowledge the outbox without another Chat message or turn. Payload and
-sender conflicts remain errors. Requeueing through another interface transition preserves
+sender conflicts remain errors. When the stored unconfirmed attempt belongs to a
+known launch that differs from the current runtime, transition draining retains
+that row as pending/unconfirmed and reports its uncertainty, but proceeds with
+later retained input under the usual readiness and admission gates. This decision
+survives daemon restart through the existing attempt and session launch facts.
+Same-runtime uncertainty and fresh write failures still stop the drain. Requeueing through another interface transition preserves
 the attempted state, diagnostic and original runtime launch; rollback to TUI does
 not reset an uncertain attempt to pending. Only still-pending intake can update
 its transition/outbox association. A definite pre-acceptance rejection can retry safely.
@@ -107,8 +112,10 @@ them or piggybacks on human input; the human message is not an agent send.
 Human feedback, provider/native history, shell/help/inspection commands, quoted
 commands, metadata-free legacy rows and unsupported metadata versions create no
 outgoing rows. Direct-message, steer and transition sources missing a recipient
-session ID retain their source records, but skip the outgoing projection; optional
-identity lookup failure cannot abort delivery or advance the sender timeline.
+session ID retain their source records, but skip the outgoing projection. Missing
+optional recipient metadata cannot make these projections abort the source
+transaction or advance the sender timeline; other lookup/admission errors still
+propagate normally.
 Requests rejected before a durable source or native attempt can be
 reserved retain their API error without inventing a sent event. This slice does
 not rewrite history or implement the unified read projection or Chat renderer.
