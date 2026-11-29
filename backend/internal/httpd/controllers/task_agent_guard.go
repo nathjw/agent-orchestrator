@@ -80,7 +80,7 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 					return
 				}
 				resumeHeld := len(parts) == 5 && parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
-				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && !resumeHeld {
+				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && !resumeHeld && (!deleteHistory || !rec.WorkQueueHeld) {
 					next.ServeHTTP(w, r)
 					return
 				}

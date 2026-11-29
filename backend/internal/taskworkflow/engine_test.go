@@ -258,3 +258,46 @@ func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) 
 		t.Fatalf("reopen: %+v", opened)
 	}
 }
+
+func TestCheckpointDeliveryObligationPreventsCompletionBeforeFailureCallback(t *testing.T) {
+	s, effect, req := fixture(t)
+	now := time.Now().UTC()
+	other, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "task", Kind: domain.KindWorker, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, _, err := s.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "checkpoint-delivery", CallerSessionID: req.TaskID, TargetSessionID: other.ID, Operation: "send", RequestHash: "checkpoint-hash", PayloadJSON: `{"pauseId":"checkpoint","pauseStage":"instruction"}`, WakeState: "unavailable", CreatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := taskworkflow.New(s, effect)
+	complete := func() (domain.TaskWorkflow, error) {
+		t.Helper()
+		task, _, err := s.GetTaskWorkflow(t.Context(), req.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ExpectedRevision = task.Revision
+		return engine.Run(t.Context(), req)
+	}
+	// Previously Begin succeeded here and failure during StopMember changed this
+	// receipt to pending. Admission must account for that future callback first.
+	for _, stage := range []string{"before delivery failure", "pending failure callback"} {
+		task, err := complete()
+		if !errors.Is(err, domain.ErrTaskUnsettled) || task.Operation != nil || effect.stopped != 0 {
+			t.Fatalf("%s: task=%+v stop=%d err=%v", stage, task, effect.stopped, err)
+		}
+		if stage == "before delivery failure" {
+			if err := s.FinishCoordinationWork(t.Context(), work.ID, "failed", "", "target delivery failed", now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.SetCoordinationWakeState(t.Context(), work.ID, "accepted", "", now); err != nil {
+		t.Fatal(err)
+	}
+	task, err := complete()
+	if err != nil || task.Lifecycle != domain.TaskCompleted || effect.stopped != 1 {
+		t.Fatalf("settled callback: %+v %v", task, err)
+	}
+}

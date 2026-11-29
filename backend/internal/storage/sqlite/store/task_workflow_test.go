@@ -469,7 +469,6 @@ func TestTaskMetadataWritersWaitForOwnerAndHonorCancellation(t *testing.T) {
 		"imported history": func(ctx context.Context) error {
 			return s.ReplaceImportedMessages(ctx, rec.ID, []domain.ImportedMessage{{Role: domain.MessageRoleUser, Text: "history"}})
 		},
-		"history deletion": func(ctx context.Context) error { _, err := s.DeleteTerminatedSession(ctx, rec.ID); return err },
 	}
 	for name, write := range writers {
 		t.Run(name, func(t *testing.T) {
@@ -477,6 +476,21 @@ func TestTaskMetadataWritersWaitForOwnerAndHonorCancellation(t *testing.T) {
 			defer cancel()
 			if err := write(ctx); !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("writer bypassed owner: %v", err)
+			}
+		})
+	}
+	for name, write := range map[string]func(context.Context) error{
+		"history deletion": func(ctx context.Context) error { _, err := s.DeleteTerminatedSession(ctx, rec.ID); return err },
+		"branch observation": func(ctx context.Context) error {
+			_, err := s.SetSessionBranchState(ctx, rec.ID, domain.SessionBranchState{Branch: "new"})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := write(ctx); !errors.Is(err, domain.ErrTaskOperationActive) {
+				t.Fatalf("writer waited for durable owner: %v", err)
 			}
 		})
 	}

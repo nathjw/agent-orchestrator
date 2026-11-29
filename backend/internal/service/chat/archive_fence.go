@@ -174,16 +174,9 @@ func (s *Service) fenceTaskChat(ctx context.Context, id domain.SessionID, idleOn
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return fail(ErrNotChatMode)
 	}
-	// ActivityExited also describes a lost attachment to a surviving provider.
-	// HibernatedAt is a shutdown intent, written before provider shutdown. Neither
-	// proves quiescence without live inventory. A read-only child is different:
-	// ManageTaskAgent clears stop-pending only after confirmed shutdown, and its
-	// lock/archive state prevents another provider from starting afterward.
-	confirmedStoppedChild := rec.TaskParentID != "" && (rec.TaskAgentLocked || rec.TaskAgentArchived) &&
-		!rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
-	if !confirmedStoppedChild {
-		return fail(fmt.Errorf("%w: detached Chat provider has no confirmed shutdown", ports.ErrChatRecoveryInconclusive))
-	}
+	// Missing/stopped controllers are eligible for an intake fence, not proof
+	// of shutdown. Completion must still call StopTaskChat and confirm all owned
+	// providers; an unknown live host keeps durable recovery ownership.
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
 		return release, nil

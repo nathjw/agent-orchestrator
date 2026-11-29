@@ -86,7 +86,7 @@ func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
 				allowed      bool
 			}{
 				{http.MethodPost, "kill", true},
-				{http.MethodDelete, "", record.TaskParentID == ""},
+				{http.MethodDelete, "", record.TaskParentID == "" && !record.WorkQueueHeld},
 				{http.MethodPost, "archive-completed", record.TaskParentID == "" && record.Kind == domain.KindWorker},
 				{http.MethodPost, "exit-agent", true},
 				{http.MethodPost, "send", false},

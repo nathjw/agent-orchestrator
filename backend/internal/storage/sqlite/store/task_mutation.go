@@ -111,6 +111,22 @@ func (s *Store) AcquireTaskMutation(ctx context.Context, id domain.SessionID) (c
 	}
 }
 
+// TryAcquireTaskMutation serializes short writes but never waits for a durable
+// operation to finish. Callers holding local service leases and shared pollers
+// must return/retry on ErrTaskOperationActive. Writers still validate ownership
+// in their transaction, including against other database connections.
+func (s *Store) TryAcquireTaskMutation(ctx context.Context, id domain.SessionID) (context.Context, func(), error) {
+	scoped, release, err := s.acquireTaskPhysical(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := verifyTaskMutation(scoped, s.qr, id); err != nil {
+		release()
+		return nil, nil, err
+	}
+	return scoped, release, nil
+}
+
 // AcquireTaskObservation admits only callbacks for the current execution
 // generation. These acknowledgements must progress while a durable operation
 // drains/stops that execution. They cannot publish facts into a closed task.

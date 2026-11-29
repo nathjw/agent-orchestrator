@@ -325,7 +325,7 @@ func (s *Store) SetSessionProvisionSteps(
 // SetSessionBranchState records the branch-state reconcile's latest facts. It writes
 // only its own column, so a stale session read cannot replay other fields.
 func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, state domain.SessionBranchState) (bool, error) {
-	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (bool, error) {
 		raw, err := json.Marshal(state)
 		if err != nil {
 			return false, fmt.Errorf("encode branch state for %s: %w", id, err)
@@ -1044,7 +1044,7 @@ var sessionDeleteDrains = []string{
 //
 // Returns deleted=false when id does not name a terminated session.
 func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID) (bool, error) {
-	ctx, release, err := s.AcquireTaskMutation(ctx, id)
+	ctx, release, err := s.TryAcquireTaskMutation(ctx, id)
 	if err != nil {
 		return false, err
 	}

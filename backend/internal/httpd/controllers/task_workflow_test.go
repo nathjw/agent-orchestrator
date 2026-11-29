@@ -21,10 +21,11 @@ type workflowHTTPService struct {
 	request   taskworkflow.Request
 	recovered string
 	conflict  bool
+	queueHeld bool
 }
 
 func (s *workflowHTTPService) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	return domain.SessionRecord{ID: id, Kind: domain.KindWorker, TaskLifecycle: domain.TaskArchived, IsTerminated: true}, nil
+	return domain.SessionRecord{ID: id, Kind: domain.KindWorker, TaskLifecycle: domain.TaskArchived, IsTerminated: true, WorkQueueHeld: s.queueHeld}, nil
 }
 func (s *workflowHTTPService) TaskAgentMutationAllowed(context.Context, domain.SessionID) error {
 	return domain.ErrTaskAgentReadOnly
@@ -85,5 +86,17 @@ func TestTaskWorkflowHTTPArchivedRootDeletionReachesHistoryChecks(t *testing.T) 
 	body, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1?cleanup=true", "")
 	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
 		t.Fatalf("deletion safety check bypassed: %d %s", status, body)
+	}
+}
+
+func TestTaskWorkflowHTTPArchivedQueueHeldRootCannotDeleteHistory(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService(), queueHeld: true}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	for _, suffix := range []string{"", "?cleanup=true"} {
+		body, status, _ := doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1"+suffix, "")
+		if status != http.StatusConflict || !strings.Contains(string(body), "TASK_AGENT_READ_ONLY") || len(svc.deleted) != 0 {
+			t.Fatalf("queue hold bypassed: %d %s deleted=%v", status, body, svc.deleted)
+		}
 	}
 }

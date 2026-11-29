@@ -501,7 +501,11 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN m
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
   (target_session_id IN members AND phase<>'finished') OR
-  (caller_session_id IN members AND wake_state IN ('pending','dispatching','delivery_unknown')))
+  (caller_session_id IN members AND (wake_state IN ('pending','dispatching','delivery_unknown')
+   -- A checkpoint delivery can create a failure callback while stopping.
+   OR (phase<>'finished' AND wake_state='unavailable'
+    AND COALESCE(json_extract(payload_json, '$.pauseId'), '')<>''
+    AND COALESCE(json_extract(payload_json, '$.pauseStage'), '')<>'ready'))))
  OR EXISTS(SELECT 1 FROM session_interface_transitions WHERE session_id IN members AND phase NOT IN ('completed','failed','cancelled'))
  AS unsettled
 `

@@ -3,11 +3,14 @@ package scm
 import (
 	"context"
 	"errors"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -168,13 +171,26 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
-	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
+	repo := t.TempDir()
+	worktree := filepath.Join(t.TempDir(), "task")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "initial")
+	git("worktree", "add", "-b", "feat/task", worktree)
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: repo, RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	var sessions []domain.SessionRecord
 	provider := &fakeProvider{observations: map[string]ports.SCMObservation{}}
 	for _, num := range []int{1, 2} {
-		rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{Branch: "feat/task"}, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+		rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{Branch: "feat/task", WorkspacePath: worktree, DiffBaseRef: "main"}, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +217,7 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	observer := New(provider, store, nil, Config{Logger: quietSlog(), Clock: func() time.Time { return now.Add(time.Minute) }})
+	observer := New(provider, store, nil, Config{BranchStates: sessionsvc.NewWithDeps(sessionsvc.Deps{Store: store}), Logger: quietSlog(), Clock: func() time.Time { return now.Add(time.Minute) }})
 	if err := observer.Poll(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +225,13 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 		t.Fatalf("one task stalled the poll: %v", err)
 	}
 	for i, rec := range sessions {
+		fresh, found, err := store.GetSession(ctx, rec.ID)
+		if err != nil || !found {
+			t.Fatalf("session: %v %v", found, err)
+		}
+		if (fresh.BranchState != nil) != (i == 1) {
+			t.Fatalf("task %s branch observation: %+v", rec.ID, fresh.BranchState)
+		}
 		prs, err := store.ListPRsBySession(ctx, rec.ID)
 		if err != nil || len(prs) != 1 {
 			t.Fatalf("PRs: %+v %v", prs, err)

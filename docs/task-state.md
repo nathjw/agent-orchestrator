@@ -15,7 +15,9 @@ evidence; none independently establishes this invariant. Uncertain runtime or
 delivery evidence cannot establish completion.
 
 All mutations resolve the root task and enter the same context-aware mutation
-coordinator. Competing mutations wait and revalidate after admission. Reads see
+coordinator. Commands may wait and revalidate after admission. Shared observers
+and callers retaining service leases reject an active durable owner and retry
+later; they must not wait for recovery while holding another resource. Reads see
 committed state without waiting for external effects. Different tasks progress
 independently. Narrow database writes use revision and generation conditions.
 
@@ -54,7 +56,17 @@ that cutoff, using the same typed-time predicate for candidate selection and
 command validation. Refreshing or discovering an older merged PR does not accept
 new work. Explicit acceptance remains available. Background SCM observations
 return a retryable ownership conflict instead of waiting for an uncertain task
-stop, allowing unrelated tasks to keep refreshing.
+stop, allowing unrelated tasks to keep refreshing. Branch-state reconciliation
+and runtime reaping follow the same skip-and-retry policy, retaining generation
+and transaction-time ownership checks. History deletion returns an ownership
+conflict and preserves queue holds.
+
+Completion counts outstanding checkpoint delivery callbacks before taking
+ownership, even when their wake receipt is initially unavailable. A later
+delivery failure cannot turn that ignored obligation into a callback blocked
+by its own completion operation. Stopped or missing Chat controllers may pass
+the intake/queue fence, but completion still requires confirmed provider
+shutdown; unavailable host evidence retains recovery ownership.
 
 ## Verification
 
@@ -106,7 +118,9 @@ shared-history and cleanup checks. It does not inspect every agent or infer comp
 | Session metadata, artifacts, import/workspace facts | Root gate; transaction-time operation ownership; fresh reducer or revision CAS |
 | Child creation, input, controller/provider replacement, native review and preview starts | Execution admission rejects completed/archived roots and active operations; generation checks retain specialist ownership |
 | Chat delivery reservations, coordination dispatch and interface handoff | Existing specialist CAS plus task execution checks in the claim transaction |
-| Runtime/provider observations | Root gate and matching launch/controller generation; closed tasks ignore late projections |
+| Runtime reaper observations | Nonwaiting durable-owner admission, then matching launch/revision checks; busy tasks retry next tick |
+| Provider observations | Root gate and matching launch/controller generation; closed tasks ignore late projections |
+| SCM/branch-state observations and history deletion | Short root gate and transaction-time ownership; reject durable owners without waiting, preserve independent deletion checks |
 | Review, pause and coordination settlement receipts | Short physical gate and existing receipt CAS; may drain admitted work while an operation owns the task |
 | PR ownership transfer | Ordered gates for both task roots, then identity and operation checks in one transaction |
 | History deletion | Root gate and operation checks in each bounded transaction; final archive/shared-history check |

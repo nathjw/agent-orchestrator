@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -115,7 +116,7 @@ func (s *Service) reconcileBranchStates(ctx context.Context, writer branchStateW
 			continue
 		}
 		for _, target := range targets {
-			if err := s.reconcileBranchTarget(ctx, writer, target, tips); err != nil {
+			if err := s.reconcileBranchTarget(ctx, writer, target, tips); err != nil && !errors.Is(err, domain.ErrTaskOperationActive) {
 				return err
 			}
 		}

@@ -389,8 +389,12 @@ func (m *Manager) finishLaunchLocked(id domain.SessionID, launchID string) {
 }
 
 func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domain.SessionRecord, time.Time) (domain.SessionRecord, bool)) error {
+	return m.mutateWithAdmission(ctx, id, m.acquireTaskMutation, fn)
+}
+
+func (m *Manager) mutateWithAdmission(ctx context.Context, id domain.SessionID, acquire func(context.Context, domain.SessionID) (context.Context, func(), error), fn func(domain.SessionRecord, time.Time) (domain.SessionRecord, bool)) error {
 	notificationCtx := ctx
-	ctx, releaseMutation, err := m.acquireTaskMutation(ctx, id)
+	ctx, releaseMutation, err := acquire(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -483,7 +487,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		terminationRevision int64
 		shouldTerminate     bool
 	)
-	if err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
+	if err := m.mutateRuntimeObservation(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || !matchesLaunch(cur) {
 			return cur, false
 		}
@@ -520,7 +524,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
 
 	terminated := false
-	err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
+	err := m.mutateRuntimeObservation(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || cur.Revision != terminationRevision ||
 			cur.Metadata.RuntimeLaunchID != terminationLaunch || !matchesLaunch(cur) ||
 			!runtimeClearlyDead(f, cur.Activity, now, m.window) || m.sessionMutationInProgress(id) {
