@@ -1,3 +1,4 @@
+import { MessageDetailsContext } from "../../../thin-client/renderer/message-details-context";
 import type { Element as HastElement } from "hast";
 import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excerpt-source";
 import { pageHidden } from "../../lib/page-hidden";
@@ -195,15 +196,18 @@ export function ChatLinkProvider({
 	// links nothing to an artifact rather than throwing.
 	const hasQueryClient = useContext(QueryClientContext) !== undefined;
 	const [linkWorkspacesDemanded, setLinkWorkspacesDemanded] = useState(false);
-	const [linkWorkspaces, setLinkWorkspaces] = useState(EMPTY_LINK_WORKSPACES);
+	const [loadedLinkWorkspaces, setLinkWorkspaces] = useState({ hostId: sessionLinkHostId, workspaces: EMPTY_LINK_WORKSPACES });
+	const linkWorkspaces = loadedLinkWorkspaces.hostId === sessionLinkHostId ? loadedLinkWorkspaces.workspaces : EMPTY_LINK_WORKSPACES;
+	const updateLinkWorkspaces = useCallback((workspaces: WorkspaceSummary[]) => setLinkWorkspaces({ hostId: sessionLinkHostId, workspaces }), [sessionLinkHostId]);
 	const demandLinkWorkspaces = useCallback(() => setLinkWorkspacesDemanded(true), []);
+	const messageDetails = useMemo(() => new Map<string, boolean>(), [sessionId, sessionLinkHostId]);
 	const linkWorkspacesValue = useMemo(() => ({ workspaces: linkWorkspaces, demand: demandLinkWorkspaces }), [linkWorkspaces, demandLinkWorkspaces]);
 	return <ChatPathMenuContext.Provider value={pathMenuValue}>
 		<OpenChatLink.Provider value={value}>
-			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}>{children}</ChatLinkWorkspaces.Provider>
+			<ChatLinkWorkspaces.Provider value={linkWorkspacesValue}><MessageDetailsContext.Provider value={messageDetails}>{children}</MessageDetailsContext.Provider></ChatLinkWorkspaces.Provider>
 		</OpenChatLink.Provider>
 		{hasQueryClient && linkWorkspacesDemanded
-			? <ChatLinkWorkspacesSource key={sessionLinkHostId ?? ""} hostId={sessionLinkHostId} onWorkspaces={setLinkWorkspaces} />
+			? <ChatLinkWorkspacesSource key={sessionLinkHostId ?? ""} hostId={sessionLinkHostId} onWorkspaces={updateLinkWorkspaces} />
 			: null}
 	</ChatPathMenuContext.Provider>;
 }

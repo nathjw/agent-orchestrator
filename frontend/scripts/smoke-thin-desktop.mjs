@@ -1,3 +1,4 @@
+import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { createSocket } from "node:dgram";
@@ -145,10 +146,13 @@ function pauseConversation() {
  messages:passive?[]:[...(pausePhase===8?[{id:"prior-user",turnId:"prior-turn",role:"user",origin:"human",sequence:1,text:"Run the focused checks before publication.",createdAt:at},{id:"prior-response",turnId:"prior-turn",role:"assistant",sequence:2,text:"Focused checks passed. Paused at the requested checkpoint.",createdAt:at}]:[]),{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:pausePhase===8?3:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
  activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project",senderDisplayName:"Checkpoint task"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
 }
-const coordinationFocus = process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
+const messageRowsFocus = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_ONLY === "1";
+const messageRowsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE === "1";
+const coordinationFocus = messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
 let coordinationPhase = 0;
 function coordinationConversation() {
+	if (messageRowsFocus) return messageRowsConversation(coordinationPhase);
 	const request = "smoke-parent-accessibility-review-3e134c71-86fa-469a-b23b-f6b46bd3c155";
 	const joined = coordinationPhase === 2;
 	const outcome = coordinationPhase === 1 ? "failed" : "completed";
@@ -978,7 +982,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1576,7 +1580,7 @@ try {
    pausePhase=phase;await page.reload();
    if (pauseBaseline) {await expect(page.getByTestId("checkpoint-pause")).toHaveCount(0);await expect(page.getByText(phase%2===1?/^Checkpoint pause:/:/After focused checks/).first()).toBeVisible();}
    else {
-    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();if ([1,5,7].includes(phase)) await expect(card.getByText("Checkpoint task",{exact:true})).toBeVisible();await expect(card.locator("pre")).not.toBeVisible();
+    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();if ([1,5,7].includes(phase)) await expect(card.getByText("Checkpoint task",{exact:true})).toBeVisible();await expect(card.locator("pre").first()).not.toBeVisible();
    }
    await page.screenshot({path:join(evidence,`pause-${phase}-${pauseBaseline?"before":"after"}.png`)});
    if (!pauseBaseline&&phase===0) {await page.getByText("Pause details",{exact:true}).click();await expect(page.getByTestId("checkpoint-pause").locator("pre")).toContainText("ao work pause ack publication-checkpoint");await page.screenshot({path:join(evidence,"pause-details-after.png")});}
@@ -1585,6 +1589,13 @@ try {
   console.log(JSON.stringify({scope:"Cooperative checkpoint pause Chat notices",baseline:pauseBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
 
+	if (messageRowsFocus) {
+		await verifyMessageRows({ page, app, expect, evidence, join, baseline: messageRowsBaseline, setPhase: phase => { coordinationPhase = phase; } });
+		assert.equal(requests.some(([method,path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Compact message rows", baseline: messageRowsBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	if (coordinationFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
 		for (const [phase, name] of ["completion", "failure", "combined-result", "progress", "message", "steer", "report", "queue-start", "queue-attention"].entries()) {
@@ -1601,13 +1612,12 @@ try {
 				if (await row.count()) await row.getByRole("button").first().click();
 				await expect(page.getByText(phase >= 7 ? /\[AO project work queue/ : phase === 3 ? "Recorded without waking the agent" : phase === 5 ? /Please include the settings dialog/ : phase === 6 ? /Should the settings dialog/ : phase === 4 ? /Please review the two/ : /\[AO (completion|assignment result)\]/).first()).toBeVisible();
 			} else {
-				const card = page.getByTestId("coordination-post");
+				const card = page.getByTestId([3, 4, 5].includes(phase) ? "message-row" : "coordination-post");
 				await expect(card).toBeVisible();
-				const labels = ["Response finished", "Response failed", "Combined result · Response finished", "Progress update", "Orchestrator message", "Agent message", "Needs your input", "Queued task start requested", "Queued task needs attention"];
+				const labels = ["Response finished", "Response failed", "Combined result · Response finished", "Recorded", "Delivery unknown", "Delivery unknown", "Needs your input", "Queued task start requested", "Queued task needs attention"];
 				await expect(card.getByText(labels[phase], {exact:true})).toBeVisible();
 				await expect(card.locator("pre")).not.toBeVisible();
 				if (phase === 2) await expect(card.getByText(/1 contributing request did not finish successfully/)).toBeVisible();
-				if (phase === 5) await expect(card.getByText("Delivered while the agent was working")).toBeVisible();
 			}
 			await page.screenshot({path:join(evidence,`coordination-${name}-${coordinationBaseline ? "before" : "after"}.png`)});
 			if (!coordinationBaseline && phase === 0) {

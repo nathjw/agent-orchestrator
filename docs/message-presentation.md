@@ -106,3 +106,44 @@ references over 2048 characters are omitted and labels are capped at 280. `repor
 Overlong references are omitted rather than converted into incorrect links. Full source IDs
 remain available for explicit Details inspection. Text is bounded by the existing
 report contract; message/activity full text is reused rather than copied.
+
+## Compact Chat row (Messaging 4/6)
+
+The thin renderer adopts v1 direct `agent_message` / `agent_progress` inputs and
+all structured outgoing activities. `MessageItemRow` adapts their retained text,
+content and diagnostics to `MessageRow`. Incoming reports, requested-response
+results, joined requests, queue notices and checkpoint pauses retain their
+existing specialized renderers for Messaging 5. Embedded report context never
+relabels its human carrier. Unsupported presentations retain the existing history.
+
+`MessageRow` is presentation-only. Its props are a stable source `id`, useful
+`text`, `originalText`, optional `presentation`, retained `content`/`envelope`,
+bounded visible `diagnostic`, optional urgent `notice`, and attachment `children`.
+For old hosts, `legacyIdentity`, positive `queued`/`progress` flags and `createdAt`
+provide conservative fallback: queue and passive recording have times; missing
+state is unknown, never processed. Structured facts always take precedence.
+Outgoing rows never display recipient processing times. Known states without
+exact times say “Time unavailable”. Questions and failure diagnostics remain
+outside Details even when the normal preview is clamped to two lines.
+
+Recorded identity names take precedence over current names. Missing names resolve
+only against `ChatLinkProvider`'s owning-host workspaces and an unambiguous session;
+otherwise the original ID is displayed. Explicit project/session IDs form exact
+canonical links through that provider, including artifact links in full text.
+Attachment files use the receiving Chat's session and host API. Native Details
+starts closed and its state lives in that Chat's host/session-scoped context,
+keyed by source identity, surviving row refresh/remount without writing storage.
+
+Outgoing events remain outside Worked for and activity folds. A completed single
+CLI send with an exact request ID (explicit flag or recorded CLI receipt) and a
+matching recipient, if named, is replaced by the structured row. Its original
+tool data moves into Details. Compound commands, failed tools, uncorrelated or
+ambiguous calls remain available. Absence of a tool correlation never hides an
+outgoing event and tool exit status never supplies a delivery fact.
+
+Verification fixtures: `AO_THIN_SMOKE_MESSAGE_ROWS_ONLY=1` runs the production
+thin desktop against disposable data; `AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE=1`
+captures the same cases on the base renderer. Install the separate checkout's
+own dependencies and package it first. The fixture covers desktop/narrow widths,
+light/dark themes, native Enter/Space disclosure controls and no prompt POSTs.
+No API/storage generation changes are required by this renderer-only slice.
