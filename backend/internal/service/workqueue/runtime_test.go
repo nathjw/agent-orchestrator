@@ -196,6 +196,9 @@ func TestStartedNoticeIsInformationalAndDurable(t *testing.T) {
 	if !strings.Contains(input.Message, "NO ACTION NEEDED") || !strings.Contains(input.Message, "ao://sessions/project%20with%20spaces/lead") || strings.Contains(input.Message, "work-queue launch") || input.Spawn != nil || w.WakeState != "unavailable" || w.MessageMetadata.Intent != domain.MessageIntentProgress {
 		t.Fatal("startup FYI requested work or lost its context", w, input)
 	}
+	if m := w.MessageMetadata; m.Workflow == nil || m.Workflow.State != "started" || m.Workflow.Title != item.Title || m.Workflow.Reason == "" || m.Subject == nil || m.Subject.SessionID != item.LeadSessionID || m.Subject.ProjectID != item.ProjectID {
+		t.Fatalf("started notice lost display facts: %+v", m)
+	}
 	// Restarts retain the original bytes and receipt, even if the FYI failed.
 	if err := st.FinishCoordinationWork(t.Context(), w.ID, "failed", "", "notice failed", time.Now()); err != nil {
 		t.Fatal(err)
@@ -286,5 +289,17 @@ func TestStartedNoticeIsNotOwnedExecution(t *testing.T) {
 	}
 	if uncertain, err := st.UncertainWorkQueueInput(t.Context(), i.ID); err != nil || uncertain != "" {
 		t.Fatal("FYI uncertainty gates task recovery", uncertain, err)
+	}
+}
+
+func TestQueueNoticeDisplayContext(t *testing.T) {
+	item := domain.WorkQueueItem{ID: "saved", Title: "Saved task", ProjectID: "project", LeadSessionID: "lead"}
+	start := queueMessageMetadata(item, domain.MessageIntentTaskStartRequest, "start")
+	if start.Workflow.State != "start_requested" {
+		t.Fatal("request claims started")
+	}
+	followup := queueFollowupMetadata(item, "followup", "Review feedback still needs addressing")
+	if followup.Workflow.State != "followup" || followup.Workflow.Reason != "Review feedback still needs addressing" || followup.Subject.SessionID != "lead" {
+		t.Fatalf("followup=%+v", followup)
 	}
 }

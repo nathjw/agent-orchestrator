@@ -126,7 +126,7 @@ it("uses structured provenance for agent opening prompts and preserves native/hu
 	renderChat(<ChatWorkspace snapshot={snapshot([item])} />);
 	expect(screen.getByRole("article", { name: /From Keyboard review/ })).toBeVisible();
 	delete item.presentation; expect(compactMessagePresentation(item)).toBeUndefined();
-	item.presentation = presentation(); item.presentation.metadata!.sourceKind = "work_result";
+	item.presentation = presentation(); item.presentation.metadata!.sourceKind = "future_source";
 	expect(compactMessagePresentation(item)).toBeUndefined();
 	item.presentation.embedded = true; expect(compactMessagePresentation(item)).toBeUndefined();
 });

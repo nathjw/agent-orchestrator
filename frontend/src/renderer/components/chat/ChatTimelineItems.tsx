@@ -1,3 +1,5 @@
+import { MessageRow } from "../../../thin-client/renderer/MessageRow";
+import { messageIntent } from "../../../thin-client/renderer/message-intent";
 import { compactMessagePresentation } from "../../../thin-client/renderer/message-row";
 import { MessageItemRow } from "../../../thin-client/renderer/MessageItemRow";
 import { useKeepThinkingCollapsed } from "../../../thin-client/renderer/thinking-display";
@@ -1377,7 +1379,7 @@ export function OriginMessage({ message, sessionId, queued, apiBaseUrl = getApiB
 	// though the message is attributed to the project orchestrator.
 	const files = <StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Assignment attachments" className="mt-2" />;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
-		<CoordinationPost id={message.id} queued={queued} text={body} originalText={message.text} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel}>
+		<CoordinationPost presentation={message.presentation} id={message.id} queued={queued} text={body} originalText={message.text} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel}>
 			{files}
 		</CoordinationPost>
 	);
@@ -1805,11 +1807,15 @@ export function ActivityRow({
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
-	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = (
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
+  <MessageRow id={activity.id} text={activity.summary} envelope={activity.detail} progress createdAt={activity.createdAt}
+   legacyIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
+   intentContent={messageIntent(activity.summary, { version: 1, sourceKind: "pause_notice", intent: "workflow_followup", emitter: { kind: "daemon" }, pause: { id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" } })} />
+ ) : (
 		<CheckpointPausePost pause={{ id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" }} createdAt={activity.createdAt} sessionId={activity.detail.pauseLeadSessionId} projectId={activity.detail.pauseLeadProjectId} name={activity.detail.pauseState === "paused" ? undefined : activity.detail.senderDisplayName} />
 	);
 	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
-		<div data-testid="agent-progress-notice"><CoordinationPost id={activity.id} progress text={activity.detail.text ?? activity.summary} createdAt={activity.createdAt} sessionId={activity.detail.senderSessionId} projectId={activity.detail.senderProjectId} name={activity.detail.senderDisplayName} /></div>
+		<div data-testid="agent-progress-notice"><CoordinationPost presentation={activity.presentation} id={activity.id} progress text={activity.detail.text ?? activity.summary} createdAt={activity.createdAt} sessionId={activity.detail.senderSessionId} projectId={activity.detail.senderProjectId} name={activity.detail.senderDisplayName} /></div>
 	) : (
 		<div className="my-2 flex items-start gap-2 text-sm text-muted-foreground" data-testid="agent-progress-notice">
 			<Bot className="mt-0.5 size-4 shrink-0" />
@@ -3621,7 +3627,7 @@ export function SteerMessage({
 		</>
 	);
 	if (automationSteer && import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
-		<CoordinationPost id={activity.id} originalText={activity.detail?.text ?? activity.summary} text={body} createdAt={activity.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={activity.detail?.senderDisplayName} midTurn notice={activity.detail?.deliveredBeforeDelete && <p className="mt-2 text-xs text-muted-foreground">The agent received this before it could be deleted.</p>}>
+		<CoordinationPost presentation={activity.presentation} id={activity.id} originalText={activity.detail?.text ?? activity.summary} text={body} createdAt={activity.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={activity.detail?.senderDisplayName} midTurn notice={activity.detail?.deliveredBeforeDelete && <p className="mt-2 text-xs text-muted-foreground">The agent received this before it could be deleted.</p>}>
 			{annotationSummary}
 			<StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Steered attachments" className="mt-2" />
 			<ConversationContentItems content={remainingContent} ariaLabel="Steered content" imageLabel="Image" imageAlt={(position) => `Steered attachment ${position}`} className="mt-2" />

@@ -234,6 +234,15 @@ func compactNoticeName(name string) string {
 
 func (r SessionRuntime) NotifyQueueState(ctx context.Context, notice domain.WorkQueueStateNotice) error {
 	metadata := domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(notice.RequestID), domain.MessagePurpose{Intent: domain.MessageIntentProgress}, domain.DaemonMessageIdentity())
+	reason := "The work queue is stopping. Shutdown is not yet confirmed; queue work must not continue."
+	if notice.Running {
+		reason = "The work queue started or resumed. Eligible saved work can continue automatically; no manual restart or messages are needed."
+	} else if notice.Stage == noticeSettled {
+		reason = "Queue-owned work is stopped; no queue work should continue."
+	} else if notice.Stage == noticeStopFailed {
+		reason = "Queue shutdown is not confirmed. Some work may still be running; a person must resolve the shutdown failure."
+	}
+	metadata.Workflow = &domain.MessageWorkflowContext{State: "queue_state", Reason: reason}
 	metadata.Recipient = &domain.MessageIdentity{Kind: "session", SessionID: notice.TargetSessionID, ProjectID: notice.ProjectID}
 	_, err := r.Coordination.TrackQueueInput(ctx, notice.RequestID, notice.TargetSessionID, notice.Message, metadata)
 	return err

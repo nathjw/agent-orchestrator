@@ -36,7 +36,18 @@ func TestWorkMetadataPersistsPurposeOwnershipAndCallbackProvenance(t *testing.T)
 	}
 	saved.Outcome = "delivery_unknown"
 	saved.AfterRequests = []string{"child"}
+	saved.ResultExcerpt = "Useful result"
+	saved.ErrorMessage = "Provider rejected input"
+	saved.Dependencies = []domain.CoordinationDependency{{RequestID: "child", Outcome: "failed"}}
+	saved.Artifacts = []domain.CoordinationArtifact{{Path: "report.md", Href: "ao://sessions/coord/target/artifacts/report.md"}}
 	result := svc.resultMetadata(t.Context(), saved)
+	if result.Result == nil || result.Result.Text != saved.ResultExcerpt || result.Result.Diagnostic != saved.ErrorMessage || len(result.Result.Children) != 1 || result.Result.Children[0].Outcome != "failed" || len(result.Result.Artifacts) != 1 || result.Result.Artifacts[0] != saved.Artifacts[0] {
+		t.Fatalf("result content=%+v", result.Result)
+	}
+	roundtrip := domain.ParseMessageMetadata(result.JSON())
+	if roundtrip.Result == nil || roundtrip.Result.Text != saved.ResultExcerpt {
+		t.Fatal("lost result context on persistence")
+	}
 	if result.SourceKind != domain.MessageSourceResult || result.Intent != domain.MessageIntentCombinedResult || result.Emitter.Kind != "daemon" || result.Subject.SessionID != target || result.Recipient.SessionID != caller || result.Sender != nil || result.ReplyTo != domain.CoordinationWorkDeliveryID(saved.ID) || result.RequestedTurnOutcome != "delivery_unknown" {
 		t.Fatalf("callback=%+v", result)
 	}

@@ -78,19 +78,3 @@ export function readCompletionPost(text: string): CompletionPost | undefined {
 		artifacts: tail.replace(/^\nArtifact: /gm, "\n").trim(),
 	};
 }
-
-export const postOutcomes: Record<string, { label: string; explanation: string; attention?: boolean }> = {
-	completed: { label: "Response finished", explanation: "This response has ended. The wider task or pull request may still need work." },
-	failed: { label: "Response failed", explanation: "The agent could not finish this response. Check the details below.", attention: true },
-	interrupted: { label: "Response interrupted", explanation: "The agent stopped before finishing this response.", attention: true },
-	cancelled: { label: "Request cancelled", explanation: "This request was cancelled.", attention: true },
-	delivery_unknown: { label: "Delivery unconfirmed", explanation: "The request may have reached the agent. Its outcome is unknown.", attention: true },
-};
-
-export const reportStates: Record<string, { label: string; explanation: string; attention?: boolean }> = {
-	done: { label: "Task reported complete", explanation: "The agent reports its assignment is complete. Review its result below." },
-	needs_input: { label: "Needs your input", explanation: "The agent needs a decision or information to continue.", attention: true },
-	stuck: { label: "Blocked", explanation: "The agent cannot continue. Its report explains what is blocking it.", attention: true },
-	checkpoint: { label: "Progress update", explanation: "An update on the agent’s work." },
-	information: { label: "Agent update", explanation: "An update from this agent." },
-};

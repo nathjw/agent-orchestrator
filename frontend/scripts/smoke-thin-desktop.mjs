@@ -1,3 +1,4 @@
+import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
 import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -146,12 +147,15 @@ function pauseConversation() {
  messages:passive?[]:[...(pausePhase===8?[{id:"prior-user",turnId:"prior-turn",role:"user",origin:"human",sequence:1,text:"Run the focused checks before publication.",createdAt:at},{id:"prior-response",turnId:"prior-turn",role:"assistant",sequence:2,text:"Focused checks passed. Paused at the requested checkpoint.",createdAt:at}]:[]),{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:pausePhase===8?3:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
  activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project",senderDisplayName:"Checkpoint task"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
 }
+const messageIntentsFocus = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY === "1";
+const messageIntentsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE === "1";
 const messageRowsFocus = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_ONLY === "1";
 const messageRowsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE === "1";
-const coordinationFocus = messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
+const coordinationFocus = messageIntentsFocus || messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
 let coordinationPhase = 0;
 function coordinationConversation() {
+ if (messageIntentsFocus) return messageIntentsConversation(coordinationPhase);
 	if (messageRowsFocus) return messageRowsConversation(coordinationPhase);
 	const request = "smoke-parent-accessibility-review-3e134c71-86fa-469a-b23b-f6b46bd3c155";
 	const joined = coordinationPhase === 2;
@@ -982,7 +986,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1596,6 +1600,12 @@ try {
 		console.log(JSON.stringify({ scope: "Compact message rows", baseline: messageRowsBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
+ if (messageIntentsFocus) {
+  await verifyMessageIntents({ page, app, expect, evidence, join, baseline: messageIntentsBaseline, setPhase: phase => { coordinationPhase = phase; } });
+  if (errors.length) throw new Error(JSON.stringify(errors));
+  console.log(JSON.stringify({ scope: "message intents", evidence, baseline: messageIntentsBaseline, errors }));
+  return;
+ }
 	if (coordinationFocus) {
 		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
 		for (const [phase, name] of ["completion", "failure", "combined-result", "progress", "message", "steer", "report", "queue-start", "queue-attention"].entries()) {

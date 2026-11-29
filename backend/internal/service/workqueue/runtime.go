@@ -112,7 +112,10 @@ func (r SessionRuntime) NotifyStarted(ctx context.Context, i domain.WorkQueueIte
 		return err
 	}
 	message := fmt.Sprintf("NO ACTION NEEDED — The daemon started work queue item %s (%s). Lead: ao://sessions/%s/%s. The saved prompt and agent settings were applied automatically. This is an FYI; do not send startup instructions, run a launch command, or spawn another lead. The daemon owns queue progress and will report decisions or blockers separately. Existing queue stop, pause and cancellation controls still apply.", i.ID, compactNoticeName(i.Title), url.PathEscape(string(i.ProjectID)), url.PathEscape(string(i.LeadSessionID)))
-	_, err := r.Coordination.TrackQueueInput(ctx, id, i.OrchestratorID, message, queueMessageMetadata(i, domain.MessageIntentProgress, id))
+	metadata := queueMessageMetadata(i, domain.MessageIntentProgress, id)
+	metadata.Workflow.State = "started"
+	metadata.Workflow.Reason = "The daemon started the saved task with its saved prompt and agent settings. No action is needed."
+	_, err := r.Coordination.TrackQueueInput(ctx, id, i.OrchestratorID, message, metadata)
 	return err
 }
 
@@ -366,7 +369,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			continue
 		}
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", i.ID, id, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable.", queueMessageMetadata(i, domain.MessageIntentWorkflowFollowup, "queue-resume-"+hex.EncodeToString(hash[:20]))); err != nil {
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-resume-"+hex.EncodeToString(hash[:20]), id, "[AO work queue resumed] Continue your existing assignment from its saved state. The queue paused your previous turn. Preserve completed work and continue toward its original deliverable.", queueFollowupMetadata(i, "queue-resume-"+hex.EncodeToString(hash[:20]), "Continue the existing assignment from its saved state after the queue pause.")); err != nil {
 			return err
 		}
 	}
@@ -376,7 +379,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
-		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueMessageMetadata(i, domain.MessageIntentWorkflowFollowup, "queue-retry-"+hex.EncodeToString(hash[:20]))); err != nil {
+		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
 			return err
 		}
 	}
@@ -636,5 +639,18 @@ func (r SessionRuntime) Starting(ctx context.Context, item string) (bool, error)
 func queueMessageMetadata(item domain.WorkQueueItem, intent domain.MessageIntent, requestID string) *domain.MessageMetadata {
 	m := domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(requestID), domain.MessagePurpose{Intent: intent}, domain.DaemonMessageIdentity())
 	m.RequestID, m.WorkItemID = requestID, item.ID
+	m.Workflow = &domain.MessageWorkflowContext{Title: item.Title, State: "followup"}
+	if intent == domain.MessageIntentTaskStartRequest {
+		m.Workflow.State = "start_requested"
+	}
+	if item.LeadSessionID != "" {
+		m.Subject = &domain.MessageIdentity{Kind: "session", SessionID: item.LeadSessionID, ProjectID: item.ProjectID}
+	}
+	return m
+}
+
+func queueFollowupMetadata(item domain.WorkQueueItem, requestID, reason string) *domain.MessageMetadata {
+	m := queueMessageMetadata(item, domain.MessageIntentWorkflowFollowup, requestID)
+	m.Workflow.Reason = reason
 	return m
 }

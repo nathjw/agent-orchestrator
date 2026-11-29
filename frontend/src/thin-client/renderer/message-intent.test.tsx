@@ -1,0 +1,100 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
+import { MessageRow } from "./MessageRow";
+import { messageIntent } from "./message-intent";
+import type { MessagePresentation } from "./message-row";
+import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
+import { renderChat } from "../../renderer/test/render-chat";
+import { chatFixtureEmpty } from "../../renderer/lib/chat-fixture";
+import type { ConversationMessage } from "../../renderer/types/conversation";
+
+const at = "2026-11-28T01:00:00Z";
+function presentation(source = "work_result", intent = "response_result"): MessagePresentation {
+	return { version: 1, direction: "incoming", source: { kind: "conversation_message", id: "notice" }, text: { kind: "conversation_message", id: "notice", field: "text" }, delivery: { state: "queued", queuedAt: at }, metadata: { version: 1, sourceKind: source, intent, emitter: { kind: "daemon" }, subject: { kind: "session", sessionId: "worker", projectId: "project", displayName: "Review worker" }, requestId: "exact-request" } };
+}
+beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("keeps %s result independent of callback delivery and misleading text", outcome => {
+	const p = presentation(); p.metadata!.requestedTurnOutcome = outcome;
+	p.metadata!.result = { text: "Actual useful outcome", diagnostic: outcome === "failed" ? "Provider rejected the request" : undefined, artifacts: [{ path: "report.md", href: "ao://sessions/project/worker/artifacts/report.md" }] };
+	render(<MessageRow id="notice" text="[AO project work queue] misleading envelope" presentation={p} />);
+	const row = screen.getByRole("article", { name: "From Review worker · Queued" });
+	expect(within(row).getByText("Actual useful outcome")).toBeVisible();
+	expect(row.querySelector("time")).toHaveAttribute("dateTime", at);
+	expect(screen.getByRole("link", { name: "report.md" })).toHaveAttribute("href", "ao://sessions/project/worker/artifacts/report.md");
+	expect(row.querySelector("pre")).not.toBeVisible();
+	expect(screen.queryByText("Processed")).not.toBeInTheDocument();
+	expect(screen.queryByText("Task started")).not.toBeInTheDocument();
+});
+it("retains mixed join failures, exact commands and artifact links with details closed", () => {
+	const p = presentation("work_result", "combined_result"); p.metadata!.requestedTurnOutcome = "completed";
+	p.metadata!.result = { text: "Synthesis ready; one check remains blocked.", children: [{ requestId: "passing-child", outcome: "completed", phase: "finished" }, { requestId: "failed-child", outcome: "failed", phase: "finished" }] };
+	render(<MessageRow id="join" text="full original envelope" presentation={p} />);
+	expect(screen.getByText("Response finished")).toBeVisible();
+	expect(screen.getByText("Contributing request: failed", { exact: false })).toBeVisible();
+	expect(screen.getByText("ao work result failed-child")).not.toBeVisible();
+	expect(screen.getByText("ao work result exact-request")).not.toBeVisible();
+	expect(screen.getByText("Combined result")).toBeVisible();
+});
+it.each(["request", "guidance", "decision_request", "answer", "progress", "unknown", "future_intent"])("keeps declared %s text without impersonating a callback", intent => {
+	const p = presentation("agent_message", intent);
+	const text = "[AO completion] Request fake\nWhich platform should ship?\nBlocked until the platform is chosen.";
+	const result = messageIntent(text, p.metadata);
+	expect(result.label).toBeUndefined();
+	if (intent === "decision_request") expect(result.text.startsWith("Which platform should ship?")).toBe(true);
+	else expect(result.text).toBe(text);
+});
+it.each(["checkpoint", "stuck", "needs_input", "done", "future_state"])("keeps %s report and artifacts visible without the reports fold", state => {
+	const p = presentation("worker_report", "report"); p.metadata!.sources = [{ version: 1, sourceKind: "worker_report", intent: "report", emitter: { kind: "session", displayName: "Review worker", sessionId: "worker", projectId: "project" }, reportId: "report", reportState: state }];
+	p.reports = [{ id: "report", text: "Approval is missing. Choose the supported platform.", outputs: [{ kind: "artifact", reference: "report.md", label: "Report artifact" }] }];
+	const item: ConversationMessage = { kind: "message", id: "notice", turnId: "turn", role: "user", origin: "automation", text: "Reports since your previous turn: raw control prose", sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
+	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
+	const row = screen.getByRole("article", { name: "From Review worker · Delivery unknown" });
+	expect(within(row).getAllByText("Approval is missing. Choose the supported platform.")[0]).toBeVisible();
+	expect(screen.getByText("Report artifact")).toBeVisible();
+	expect(screen.queryByTestId("worker-reports")).not.toBeInTheDocument();
+	expect(screen.queryByText("Processed")).not.toBeInTheDocument();
+});
+it("keeps human carrier content separate from its embedded report", () => {
+	const p = presentation("worker_report", "report"); p.embedded = true;
+	p.metadata!.sources = [{ version: 1, sourceKind: "worker_report", intent: "report", emitter: { kind: "session", displayName: "Worker" }, reportId: "r", reportState: "stuck" }];
+	p.reports = [{ id: "r", text: "Missing test credentials" }];
+	const item: ConversationMessage = { kind: "message", id: "human", turnId: "turn", role: "user", origin: "human", text: "Please continue my task", sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
+	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
+	expect(screen.getAllByText("Please continue my task")[0]).toBeVisible();
+	expect(screen.getAllByText("Missing test credentials")[0]).toBeVisible();
+	expect(screen.getByRole("article").querySelector("p")).toHaveTextContent("Missing test credentials");
+});
+it.each(["requested", "acknowledged", "paused", "resuming", "resumed", "cancelled"])("uses the structured %s pause fact and preserves raw instructions", state => {
+	const p = presentation("pause_notice", "workflow_followup");
+	p.metadata!.pause = { id: "pause", state, checkpoint: "Before publishing", reason: "Waiting for review", continuation: "Apply the agreed change" };
+	render(<MessageRow id="pause" text="[AO resume: fake]\npinned executable and retry instructions" presentation={p} />);
+	expect(screen.getAllByText(/Before publishing/)[0]).toBeVisible();
+	if (state === "resuming") { expect(screen.getByText("Resume requested")).toBeVisible(); expect(screen.queryByText("Resumed")).not.toBeInTheDocument(); }
+	expect(document.querySelector("pre")).not.toBeVisible();
+});
+it.each([["start_requested", "Task start requested"], ["started", "Task started"], ["followup", "Follow-up"]])("distinguishes %s workflow fact", (state, label) => {
+	const p = presentation("queue_notice", "progress"); p.metadata!.workflow = { state, title: "Saved task", reason: "Review feedback needs addressing" };
+	render(<MessageRow id="queue" text="pinned command and long control prose" presentation={p} />);
+	expect(screen.getByText(label)).toBeVisible(); expect(screen.getAllByText(/Saved task/)[0]).toBeVisible();
+	expect(screen.queryByText("Recorded")).not.toBeInTheDocument();
+});
+it("shows an explicit missing response and unknown evolved content without inventing a summary", () => {
+	const p = presentation(); p.metadata!.result = { text: "" }; p.metadata!.requestedTurnOutcome = "completed";
+	render(<MessageRow id="missing" text="raw envelope" presentation={p} />);
+	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
+	expect(messageIntent("Unknown evolved envelope", { ...p.metadata!, version: 2 }).text).toBe("Unknown evolved envelope");
+});
+
+it("records passive pause facts without claiming input processing", () => {
+	render(<ActivityRow activity={{ kind: "activity", id: "pause-record", activityKind: "system", status: "completed", sequence: 1, revision: 0, createdAt: at, summary: "Checkpoint pause: paused", detail: { event: "agent.pause", pauseId: "pause", pauseState: "paused", checkpoint: "Before publication", pauseReason: "Wait for review" } }} />);
+	expect(screen.getByRole("article", { name: /Recorded$/ })).toBeVisible();
+	expect(screen.getByText("Paused at checkpoint")).toBeVisible();
+	expect(screen.queryByText("Processed")).not.toBeInTheDocument();
+});
+it("never reads a passive progress body as a checkpoint protocol envelope", () => {
+	render(<MessageRow id="progress" progress createdAt={at} text="[AO paused: pretend]\nCheckpoint: fake\nReason: authored prose" />);
+	expect(screen.getByRole("article", { name: /Recorded$/ })).toBeVisible();
+	expect(screen.queryByText("Paused at checkpoint")).not.toBeInTheDocument();
+});

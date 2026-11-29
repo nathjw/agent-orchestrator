@@ -7743,6 +7743,7 @@ export interface components {
             emitter: components["schemas"]["MessageIdentity"];
             id?: string;
             intent: string;
+            pause?: components["schemas"]["MessagePauseContext"];
             recipient?: components["schemas"]["MessageIdentity"];
             relatedRequestIds?: string[];
             replyTo?: string;
@@ -7750,6 +7751,7 @@ export interface components {
             reportState?: string;
             requestId?: string;
             requestedTurnOutcome?: string;
+            result?: components["schemas"]["MessageResultContext"];
             sender?: components["schemas"]["MessageIdentity"];
             sourceKind: string;
             sources?: components["schemas"]["MessageMetadata"][];
@@ -7757,6 +7759,14 @@ export interface components {
             summary?: string;
             version: number;
             workItemId?: string;
+            workflow?: components["schemas"]["MessageWorkflowContext"];
+        };
+        MessagePauseContext: {
+            checkpoint: string;
+            continuation?: string;
+            id: string;
+            reason: string;
+            state: string;
         };
         MessagePresentation: {
             content?: components["schemas"]["MessagePresentationReference"];
@@ -7791,6 +7801,17 @@ export interface components {
         MessagePurpose: {
             intent?: string;
             summary?: string;
+        };
+        MessageResultContext: {
+            artifacts?: components["schemas"]["CoordinationArtifact"][];
+            children?: components["schemas"]["CoordinationDependency"][];
+            diagnostic?: string;
+            text: string;
+        };
+        MessageWorkflowContext: {
+            reason?: string;
+            state: string;
+            title?: string;
         };
         MobileDeviceResponse: {
             /** Format: date-time */

@@ -150,3 +150,49 @@ captures the same cases on the base renderer. Install the separate checkout's
 own dependencies and package it first. The fixture covers desktop/narrow widths,
 light/dark themes, native Enter/Space disclosure controls and no prompt POSTs.
 No API/storage generation changes are required by this renderer-only slice.
+
+## Intent presentation (Messaging 5/6)
+
+The thin client uses `MessageRow` for supported incoming specialized producers as
+well as outgoing rows. The header separates intent/result/report claim from the
+message's delivery label and clocks. A completed response can still be Queued;
+report Done says “Task reported complete”, never authoritative task/PR completion.
+Non-successful join children stay visible with exact request IDs, and Details
+retains each `ao work result` command. Registered artifact actions stay visible
+and use the owning Chat host's existing artifact handling.
+
+Decision requests lead with exact question lines and a declared summary or first
+remaining context line, preserving full text in Details. Reports needing input or
+blocked reports retain their full cause/question outside the fold. Other previews
+use producer context, a declared summary, or original text clamped to two lines.
+Unknown versions/kinds/intents keep readable original text. New typed provenance
+wins over misleading envelope prefixes. Legacy completion/queue readers recognize
+only their exact known envelopes; evolved legacy envelopes remain ordinary prose.
+
+Report carriers expand into top-level source rows with retained report texts and
+outputs; there is no Agent Reports disclosure in the thin client. A human carrier
+keeps its own message, including in the queued-prompt dock. Each coalesced source
+has unknown delivery because carrier processing does not prove every retained
+source was included. Outgoing single-report rows keep their own Sent facts. Older
+reports retain supersession context and their original text. Nothing deletes or
+rewrites duplicates in native history.
+
+Cooperative pause inputs use captured protocol facts; resume inputs say Resume
+requested, independent of queued/processed delivery. Timeline-only `agent.pause`
+activities use their existing structured fields and Recorded creation time, never
+Processed. Legacy resume envelopes prove only a request. Queue startup requests
+and daemon-confirmed startup use distinct labels. Queue notices with progress
+intent still use their real input delivery: intent alone never implies passive
+recording. Existing protocol, stop/lock/archive gates and agent wakes are unchanged.
+
+Native/legacy limits: absent structured receipts remain unknown; unsupported
+versions and evolved envelopes retain raw text; report read limits and truncated
+outputs from Messaging 3 remain in force. Exact response commands are inspectable
+in Details rather than new executable UI controls. No per-message request or
+polling was added. Full original content, metadata and commands remain inspectable.
+
+Disposable desktop coverage: `AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY=1` runs 19 intent
+fixtures through production thin Electron at 980px/light and 390px/dark, with
+keyboard Details toggling, collapsed urgent content and overflow checks. Set
+`AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE=1` against the base assets for before
+captures. Fixtures contain no real agents, paid prompts or production state.
