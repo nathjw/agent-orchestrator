@@ -13,10 +13,14 @@ import (
 type completeReviewProvider struct {
 	*fakeProvider
 	completeCalls int
+	result        *ports.SCMReviewObservation
 }
 
 func (p *completeReviewProvider) FetchCompleteReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
 	p.completeCalls++
+	if p.result != nil {
+		return *p.result, nil
+	}
 	return ports.SCMReviewObservation{Decision: string(domain.ReviewChangesRequest), Threads: []ports.SCMReviewThreadObservation{{ID: "older", Comments: []ports.SCMReviewCommentObservation{{ID: "finding", Body: "required"}}}}}, nil
 }
 
@@ -133,5 +137,59 @@ func TestPollPendingFeedbackRefreshesWithoutChangesRequested(t *testing.T) {
 				t.Fatal("acknowledged snapshot was fetched or delivered again")
 			}
 		})
+	}
+}
+
+func TestPollRunningPanelRetriesCIWithoutRefreshingReviewHistory(t *testing.T) {
+	store := testStoreWithSession()
+	local := knownPR(1)
+	store.prs["p-1"] = []domain.PullRequest{local}
+	observation := testObs(1)
+	observation.CI.Summary = string(domain.CIPending)
+	provider := &completeReviewProvider{fakeProvider: &fakeProvider{
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): observation},
+	}}
+	lc := &fakeLifecycle{err: domain.ErrReviewFeedbackPanelPending}
+	now := time.Unix(100, 0).UTC()
+	obs := newTestObserver(store, provider.fakeProvider, lc, now)
+	provider.result = &ports.SCMReviewObservation{Decision: string(domain.ReviewNone), Threads: []ports.SCMReviewThreadObservation{{ID: "finding"}}}
+	obs.provider = provider
+	obs.clock = func() time.Time { return now }
+	poll := func() {
+		t.Helper()
+		if err := obs.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(store.writes) == 0 {
+			t.Fatal("CI lifecycle retry was lost")
+		}
+		store.prs["p-1"] = []domain.PullRequest{store.writes[len(store.writes)-1].pr}
+		now = now.Add(30 * time.Second)
+	}
+	for range 4 {
+		before := len(store.writes)
+		poll()
+		if len(store.writes) <= before || store.prs["p-1"][0].CIHash != local.CIHash {
+			t.Fatal("running panel must keep lifecycle unacknowledged for retry")
+		}
+		if provider.completeCalls != 0 {
+			t.Fatalf("running panel fetched complete history %d times", provider.completeCalls)
+		}
+	}
+	// Completion switches lifecycle to the freshness gate. The next poll must
+	// request a complete fetch even though the provider metadata did not change.
+	lc.err = domain.ErrReviewFeedbackSnapshotPending
+	poll()
+	if provider.completeCalls != 0 {
+		t.Fatal("fetch preceded completion signal")
+	}
+	lc.err = nil
+	poll()
+	if provider.completeCalls != 1 || len(lc.observed) != 1 || len(lc.observed[0].Review.Threads) != 1 {
+		t.Fatalf("completion did not release fresh snapshot: fetches=%d observations=%+v", provider.completeCalls, lc.observed)
+	}
+	poll()
+	if provider.completeCalls != 1 || len(lc.observed) != 1 {
+		t.Fatal("acknowledged feedback repeated")
 	}
 }

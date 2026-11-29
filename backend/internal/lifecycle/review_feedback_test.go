@@ -195,3 +195,25 @@ func TestReviewBodyDoesNotRedeliverAfterPush(t *testing.T) {
 		t.Fatalf("unchanged review body redelivered after push: %v", msg.msgs)
 	}
 }
+
+func TestRunningPanelWaitDoesNotRequestSnapshotRefresh(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		st := &feedbackStore{fakeStore: newFakeStore(), runs: []domain.ReviewRun{{PRURL: "pr1", Status: domain.ReviewRunRunning}}}
+		st.sessions["mer-1"] = working("mer-1")
+		st.prs["mer-1"] = []domain.PullRequest{{URL: "pr1", ReviewPartial: partial, ReviewObservedAt: time.Now()}}
+		m := New(st, &feedbackRecorder{})
+		o := ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIPassing}
+		for range 3 {
+			if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackPanelPending) {
+				t.Fatalf("running panel (partial=%v): got %v, want panel wait", partial, err)
+			}
+		}
+		st.runs[0].Status = domain.ReviewRunComplete
+		st.runs[0].Verdict = domain.VerdictChangesRequested
+		st.runs[0].GithubReviewID = "123"
+		m.SetReviewPublicationVerifier(func(context.Context, domain.PullRequest, string) (bool, error) { return true, nil })
+		if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+			t.Fatalf("completed panel: got %v, want snapshot refresh", err)
+		}
+	}
+}

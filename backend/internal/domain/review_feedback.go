@@ -31,9 +31,13 @@ func ReviewMatchesPublishedID(publishedID, summaryID, summaryURL string) bool {
 // not a second orchestrator request queued behind the lead's active turn.
 const ReviewFeedbackGuidance = "Address the entire feedback set, including any feedback received while working. Reproduce required findings, fix them, run the affected checks, push, and reply to and resolve addressed threads with evidence. Before requesting another review, reconcile ALL outstanding actionable feedback on this PR; do not treat completion of one finding as completion of the review. The daemon blocks re-review while feedback remains outstanding. If a finding needs a human decision, report that blocker instead of resolving it without addressing it. Continue the authorized workflow; this message does not authorize merging."
 
+// ErrReviewFeedbackPanelPending keeps lifecycle unacknowledged while a native
+// panel runs, without requesting an extra provider snapshot.
+var ErrReviewFeedbackPanelPending = errors.New("review feedback is pending panel completion")
+
 // ErrReviewFeedbackSnapshotPending asks the observer for another complete review
 // fetch before lifecycle can acknowledge the current observation.
-var ErrReviewFeedbackSnapshotPending = errors.New("review feedback snapshot is pending panel completion or a complete provider observation")
+var ErrReviewFeedbackSnapshotPending = errors.New("review feedback snapshot is pending a complete provider observation")
 
 // ErrReviewFeedbackDeliveryBlocked means the saved delivery cannot safely be
 // retried under another handle. A person must reconcile the provider outcome.
