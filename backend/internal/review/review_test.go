@@ -3467,3 +3467,15 @@ func TestRecoverChatReviewerRetainsIdentityAndAppliesOnlyMatchingReviewerApprova
 		})
 	}
 }
+
+func (f *fakeStore) SetReviewLaunchConfig(_ context.Context, id, launchID string, config domain.AgentConfig, _ time.Time) (bool, error) {
+	for harness, row := range f.reviews {
+		if row.ID != id || row.ReviewerLaunchID != launchID {
+			continue
+		}
+		row.AgentConfig = config
+		f.reviews[harness], f.review = row, &row
+		return true, nil
+	}
+	return false, nil
+}

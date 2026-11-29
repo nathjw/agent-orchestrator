@@ -4678,3 +4678,9 @@ type TaskWorkflowResponse struct {
 type RecoverTaskOperationRequest struct {
 	OperationID string `json:"operationId" minLength:"1"`
 }
+
+// TaskReviewerSettingsResponse is the editable, resolved roster for a task.
+type TaskReviewerSettingsResponse = domain.TaskReviewerSettings
+
+// SetTaskReviewerSettingsRequest preserves roster identities; primary cannot be disabled.
+type SetTaskReviewerSettingsRequest = domain.TaskReviewerSettings

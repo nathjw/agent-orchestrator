@@ -615,21 +615,34 @@ func TestTriggerRequestedEnablesAutoInjectOnlyAfterAPassStarts(t *testing.T) {
 }
 
 func TestTriggerRequestedLeavesAutoInjectWhenTheTriggerIsRejected(t *testing.T) {
-	off := false
-	st := &fakeStore{sessionAutoInjectReview: &off}
-	svc := New(nil, st)
-	svc.engineTrigger = func(_ context.Context, _ domain.SessionID, _ reviewcore.TriggerOptions) (reviewcore.TriggerResult, error) {
-		return reviewcore.TriggerResult{}, fmt.Errorf("%w: PR #1 head abc was already reviewed", reviewcore.ErrHeadAlreadyReviewed)
+	for _, tc := range []struct {
+		name  string
+		req   TriggerRequest
+		cause error
+		want  error
+	}{
+		{"reviewed", TriggerRequest{RejectReviewedHead: true}, reviewcore.ErrHeadAlreadyReviewed, ErrHeadAlreadyReviewed},
+		{"running", TriggerRequest{RejectReviewedHead: true}, reviewcore.ErrReviewAlreadyRunning, ErrReviewAlreadyRunning},
+		{"running-rerun", TriggerRequest{Rerun: true}, reviewcore.ErrReviewAlreadyRunning, ErrReviewAlreadyRunning},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			off := false
+			st := &fakeStore{sessionAutoInjectReview: &off}
+			svc := New(nil, st)
+			svc.engineTrigger = func(_ context.Context, _ domain.SessionID, _ reviewcore.TriggerOptions) (reviewcore.TriggerResult, error) {
+				return reviewcore.TriggerResult{}, fmt.Errorf("%w: PR #1 head abc is covered", tc.cause)
+			}
+			tc.req.Source = domain.ReviewTriggerAgent
+			tc.req.EnableAutoInject = true
+			_, err := svc.TriggerRequested(context.Background(), "worker-1", tc.req)
+			if !errors.Is(err, tc.want) || !errors.Is(err, ErrConflict) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if len(st.autoInjectSets) != 0 {
+				t.Fatalf("a rejected trigger changed auto-inject: %v", st.autoInjectSets)
+			}
+		})
 	}
-
-	_, err := svc.TriggerRequested(context.Background(), "worker-1", TriggerRequest{Source: domain.ReviewTriggerAgent, RejectReviewedHead: true, EnableAutoInject: true})
-	if !errors.Is(err, ErrHeadAlreadyReviewed) || !errors.Is(err, ErrConflict) {
-		t.Fatalf("err = %v, want ErrHeadAlreadyReviewed", err)
-	}
-	if len(st.autoInjectSets) != 0 {
-		t.Fatalf("a rejected trigger changed auto-inject: %v", st.autoInjectSets)
-	}
-
 }
 
 func TestTriggerRequestedRejectsDaemonOnlySourceAndContradictoryPolicy(t *testing.T) {

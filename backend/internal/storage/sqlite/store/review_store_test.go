@@ -1035,3 +1035,33 @@ func TestReviewCleanupFailsOnlyAbandonedOwnedBatches(t *testing.T) {
 		})
 	}
 }
+
+func TestSetReviewLaunchConfigPreservesRuntimeAndRejectsStaleLaunch(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "review-config")
+	session, err := s.CreateSession(ctx, sampleRecord("review-config"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	review := domain.Review{ID: "review-config", SessionID: session.ID, ProjectID: session.ProjectID,
+		Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat,
+		ReviewerHandleID: "review-chat:review-config", AgentSessionID: "provider",
+		ReviewerLaunchID: "current", ProviderConversationID: "provider", ControllerGeneration: "generation",
+		ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
+	if err := s.UpsertReview(ctx, review); err != nil {
+		t.Fatal(err)
+	}
+	config := domain.AgentConfig{Model: "custom"}
+	if ok, err := s.SetReviewLaunchConfig(ctx, review.ID, "current", config, now.Add(time.Second)); err != nil || !ok {
+		t.Fatalf("record config: ok=%v error=%v", ok, err)
+	}
+	if ok, err := s.SetReviewLaunchConfig(ctx, review.ID, "stale", domain.AgentConfig{}, now.Add(2*time.Second)); err != nil || ok {
+		t.Fatalf("stale update: ok=%v error=%v", ok, err)
+	}
+	got, _, err := s.GetReviewByID(ctx, review.ID)
+	if err != nil || got.AgentConfig != config || got.ControllerGeneration != review.ControllerGeneration || got.AgentSessionID != review.AgentSessionID || got.ReviewerActivityState != review.ReviewerActivityState || got.ReviewerLaunchID != "current" {
+		t.Fatalf("launch update changed runtime state: %+v error=%v", got, err)
+	}
+}

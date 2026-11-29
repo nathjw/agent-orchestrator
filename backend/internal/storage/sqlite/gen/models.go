@@ -1024,6 +1024,11 @@ type TaskOperationMember struct {
 	Stopped              bool
 }
 
+type TaskReviewerSetting struct {
+	SessionID    string
+	SettingsJson string
+}
+
 type TaskTerminalInput struct {
 	ID              string
 	SessionID       string

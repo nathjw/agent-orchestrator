@@ -783,3 +783,20 @@ func (s *Store) RecordReviewPanelDispatch(ctx context.Context, batchID, snapshot
 	defer s.writeMu.Unlock()
 	return s.qw.RecordReviewPanelDispatch(ctx, gen.RecordReviewPanelDispatchParams{PanelSnapshot: snapshot, BatchID: batchID})
 }
+
+// SetReviewLaunchConfig records only a successfully launched configuration,
+// without overwriting runtime hooks or a newer launch's state.
+func (s *Store) SetReviewLaunchConfig(ctx context.Context, id, launchID string, config domain.AgentConfig, now time.Time) (bool, error) {
+	row, err := s.qr.GetReviewByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, row.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.SetReviewLaunchConfig(ctx, gen.SetReviewLaunchConfigParams{ID: id, ReviewerLaunchID: launchID, AgentConfigJson: string(encoded), UpdatedAt: now})
+		return n > 0, err
+	})
+}

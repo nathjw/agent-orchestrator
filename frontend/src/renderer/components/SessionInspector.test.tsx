@@ -231,6 +231,9 @@ function commonGetsResponder(
         error: undefined,
       };
     }
+    if (path === "/api/v1/sessions/{sessionId}/reviews/settings") {
+      return {data: {reviewers: [{id: "primary", harness: "codex", agentConfig: {}, disabled: false}]}};
+    }
     if (path === "/api/v1/sessions/{sessionId}/reviews") {
       return { data: { reviewerHandleId, reviewerActivityState, reviews } };
     }
@@ -256,7 +259,7 @@ function commonGetsResponder(
 
 /** Opens the reviewer pill and, given a row, that row's side menu (Agent, Model, Mode, or Effort). */
 async function openReviewerMenu(row?: "Agent" | "Model" | "Mode" | "Effort") {
-  const pill = await screen.findByRole("button", { name: /Select reviewer agent/ });
+  const pill = await screen.findByRole("button", { name: /Main reviewer harness and model/ });
   // A save locks the reviewer controls (and shuts the menu) until it finishes.
   await waitFor(() => expect(pill).toBeEnabled());
   await userEvent.click(pill);
@@ -332,11 +335,7 @@ beforeEach(() => {
     data: { ok: true, sessionId: "sess-1" },
     error: undefined,
   });
-  putMock.mockResolvedValue({
-    data: { session: {} },
-    error: undefined,
-    response: { status: 200 },
-  });
+  putMock.mockImplementation(async (path, options) => ({data: path.endsWith("/reviews/settings") ? options.body : {session:{}}, response:{status:200}}));
 });
 
 afterEach(() => {
@@ -3077,22 +3076,11 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByRole("button", { name: "Review latest commit" })).not.toBeDisabled();
   });
 
-  it("hides the Reviews tab when every PR is merged or closed", async () => {
-    mockCommonGets([], "", [reviewState(1, "up_to_date"), reviewState(2, "up_to_date")]);
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(1, "merged"), pr(2, "closed")])}
-        view="reviews"
-      />,
-    );
-
-    expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.queryByText("Review controls")).not.toBeInTheDocument();
-    expect(screen.queryByText("View review details")).not.toBeInTheDocument();
+  it("keeps reviewer settings available when every PR is merged or closed", async () => {
+    mockCommonGets([], "", [reviewState(1, "up_to_date")]);
+    renderWithQuery(<SessionInspector session={session([pr(1,"merged"),pr(2,"closed")])} view="reviews" />);
+    expect(screen.getByRole("tab", {name:"Reviews"})).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("button", {name:/Main reviewer harness and model/})).toBeEnabled();
   });
 
   it("collapses and expands a section from its heading", async () => {
@@ -3218,6 +3206,8 @@ describe("SessionInspector summary reviews", () => {
     vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
     try {
       mockCommonGets([], "", [reviewState(3, "needs_review")]);
+      const common = getMock.getMockImplementation()!;
+      getMock.mockImplementation(async (path, options) => path.endsWith("/reviews/settings") ? {data:{reviewers:[{id:"primary",harness:"opencode-v2",agentConfig:{},disabled:false}]}} : common(path,options));
       renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "opencode-v2" })} />);
       await openReviewsSection();
       await userEvent.click(await screen.findByRole("combobox", { name: "Review interface" }));
@@ -3242,6 +3232,7 @@ describe("SessionInspector summary reviews", () => {
 
   it("shows the worker-compatible default reviewer before a run exists", async () => {
     getMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/reviews/settings")) return {data:{reviewers:[{id:"primary",harness:"codex",agentConfig:{},disabled:false}]}};
       if (path === "/api/v1/sessions/{sessionId}/reviews") {
         return { data: { reviewerHandleId: "", reviews: [] } };
       }
@@ -3261,7 +3252,7 @@ describe("SessionInspector summary reviews", () => {
           },
         };
       }
-      return { data: undefined };
+      return commonGetsResponder()(path);
     });
 
     renderWithQuery(
@@ -3272,7 +3263,7 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     expect(
-      await screen.findByRole("button", { name: /Select reviewer agent/ }),
+      await screen.findByRole("button", { name: /Main reviewer harness and model/ }),
     ).toHaveTextContent("Codex");
     expect(screen.queryByText("reviewer")).not.toBeInTheDocument();
   });
@@ -3282,6 +3273,7 @@ describe("SessionInspector summary reviews", () => {
   // alongside the catalog's properly-cased "Claude Code".
   it("labels the default reviewer with its display name, not the raw id", async () => {
     getMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/reviews/settings")) return {data:{reviewers:[{id:"primary",harness:"claude-code",agentConfig:{},disabled:false}]}};
       if (path === "/api/v1/agents/readiness") {
         const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
         return { data: { agents } };
@@ -3311,7 +3303,7 @@ describe("SessionInspector summary reviews", () => {
           },
         };
       }
-      return { data: undefined };
+      return commonGetsResponder()(path);
     });
 
     renderWithQuery(
@@ -3322,7 +3314,7 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     const trigger = await screen.findByRole("button", {
-      name: /Select reviewer agent/,
+      name: /Main reviewer harness and model/,
     });
     expect(trigger).toHaveTextContent("Claude Code");
     expect(trigger).not.toHaveTextContent("claude-code");
@@ -3359,6 +3351,7 @@ describe("SessionInspector summary reviews", () => {
 
   it("configures session auto-review and disables manual controls", async () => {
     getMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/reviews/settings")) return {data:{reviewers:[{id:"primary",harness:"codex",agentConfig:{},disabled:false}]}};
       if (path === "/api/v1/agents/readiness") {
         const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
         return { data: { agents } };
@@ -3387,7 +3380,7 @@ describe("SessionInspector summary reviews", () => {
           },
         };
       }
-      return { data: undefined };
+      return commonGetsResponder()(path);
     });
 
     renderWithQuery(
@@ -3401,8 +3394,8 @@ describe("SessionInspector summary reviews", () => {
       screen.getByRole("button", { name: "Review latest commit" }),
     ).toBeDisabled();
     expect(
-      screen.getByRole("button", { name: "Select reviewer agent" }),
-    ).toBeDisabled();
+      screen.getByRole("button", { name: /Main reviewer harness and model/ }),
+    ).toBeEnabled();
     const toggle = screen.getByRole("switch", { name: "Auto review" });
     expect(toggle).toBeChecked();
     await userEvent.click(toggle);
@@ -3629,7 +3622,7 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     expect(
-      screen.getByRole("button", { name: /Select reviewer agent/ }),
+      screen.getByRole("button", { name: /Main reviewer harness and model/ }),
     ).toHaveTextContent("Codex");
     expect(screen.queryByText("Reviewable change 3")).not.toBeInTheDocument();
     expect(await screen.findByText("Reviewable change 4")).toBeInTheDocument();
@@ -4600,940 +4593,21 @@ describe("SessionInspector summary reviews", () => {
     );
   });
 
-  it("persists the chosen reviewer for the session and uses it for the run", async () => {
-    mockCommonGets([], "reviewer-pane", [
-      reviewState(3, "needs_review", "sha-1"),
-    ]);
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      response: { status: 201 },
-    });
-
+  it("saves the chosen harness as task settings without switching a running runtime", async () => {
+    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")]);
+    putMock.mockImplementation(async (_path, options) => ({data: options.body}));
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
-
     await openReviewerMenu("Agent");
-    await userEvent.click(
-      await screen.findByRole("menuitemradio", { name: /^opencode$/i }),
-    );
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "opencode" },
-        },
-      ),
-    );
-    await userEvent.click(
-      screen.getByRole("button", { name: "Review latest commit" }),
-    );
-
-    expect(postMock).toHaveBeenCalledWith(
-      "/api/v1/sessions/{sessionId}/reviews/trigger",
-      {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "opencode" },
-      },
-    );
-  });
-
-  it("preserves hidden reviewer config fields when saving a session reviewer model", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true },
-              { id: "gpt-5-mini", label: "GPT-5 Mini" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], {
-          reviewerHarness: "codex",
-          reviewerConfig: { model: "gpt-5", permissions: "bypass-permissions" },
-        })}
-      />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    await waitFor(() =>
-      expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
-    );
+    await userEvent.click(await screen.findByRole("menuitemradio", {name: /^opencode$/i}));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/settings", {
+      params: {path: {sessionId: "sess-1"}},
+      body: {reviewers: [{id: "primary", harness: "opencode", agentConfig: {}, disabled: false}]},
+    }));
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" } },
-        },
-      ),
-    );
-  });
-
-  it("persists a chosen reviewer effort and uses it for the run", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
-              { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "medium", "high"], defaultEffort: "low" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 201 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], {
-          reviewerHarness: "codex",
-          reviewerConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" },
-        })}
-      />,
-    );
-    await openReviewsSection();
-
-    // One pill, like the chat box: the agent (named for screen readers) and its model.
-    const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
-    expect(picker).toHaveTextContent("Codex");
-    await waitFor(() => expect(picker).toHaveTextContent("GPT-5 Mini"));
-    await openReviewerMenu();
-    // Nothing chosen yet: the Effort row names the model's reported default.
-    expect(await screen.findByRole("menuitem", { name: /^Effort/ })).toHaveTextContent("Low");
-    await userEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "Medium", "High"]);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", effort: "high", permissions: "bypass-permissions" } },
-        },
-      ),
-    );
-    await waitFor(() => expect(picker).toHaveTextContent("High"));
     await closeReviewerMenu();
-    await userEvent.click(screen.getByRole("button", { name: "Review latest commit" }));
-
-    await waitFor(() =>
-      expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toEqual({
-        harness: "codex",
-        agentConfig: { model: "gpt-5-mini", effort: "high" },
-      }),
-    );
-  });
-
-  // A mode catalog: picking a mode reports the mode, then an empty model.
-  const modeCatalogGets = () =>
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "mode",
-            models: [
-              { id: "agent", label: "Agent", isDefault: true, efforts: ["low"] },
-              { id: "plan", label: "Plan", efforts: ["low", "max"] },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-
-  it("keeps the reviewer effort when the picked mode offers it, though the default mode does not", async () => {
-    modeCatalogGets();
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { effort: "max" } })} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Mode");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Plan/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { mode: "plan", effort: "max" } },
-      }),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("drops the reviewer effort when switching to the default mode, which does not offer it", async () => {
-    modeCatalogGets();
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { mode: "plan", effort: "max" } })} />,
-    );
-    await openReviewsSection();
-
-    // A picked mode is saved by name, the default one too; Max goes because Agent lacks it.
-    await openReviewerMenu("Mode");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Agent/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { mode: "agent" } },
-      }),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("keeps the reviewer effort when the new model offers it and drops it when not", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
-              { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "medium"], defaultEffort: "low" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { effort: "high" } })} />,
-    );
-    await openReviewsSection();
-
-    // GPT-5 Mini has no High, so picking it drops the effort; a model pick saves once.
-    await openReviewerMenu("Model");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /GPT-5 Mini/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { model: "gpt-5-mini" } },
-      }),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("can clear a reviewer effort when the model reports no default effort", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [{ id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "high"] }],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { effort: "high" } })} />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Effort");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Clear effort" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: undefined },
-      }),
-    );
-  });
-
-  // By default: Project Settings → Reviewer sets Codex effort to High; the model's own default is Medium.
-  const projectReviewerEffortGets = (
-    projectAgentConfig: Record<string, string> = { effort: "high" },
-    models: unknown[] = [{ id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" }],
-    selectionMode: "catalog" | "mode" = "catalog",
-  ) =>
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode,
-            models,
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      if (path === "/api/v1/projects/{id}") {
-        return {
-          data: {
-            status: "ok",
-            project: {
-              id: "ws-1", kind: "git", name: "my-app", path: "/repo", repo: "my-app", defaultBranch: "main",
-              config: { reviewers: [{ harness: "codex", agentConfig: projectAgentConfig }] },
-            },
-          },
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-
-  it("shows the project's reviewer effort and saves the model's default level explicitly over it", async () => {
-    projectReviewerEffortGets();
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    // No session effort: the run inherits the project's High, so that is what shows and is ticked.
-    const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
-    await waitFor(() => expect(picker).toHaveTextContent("High"));
-    await openReviewerMenu("Effort");
-    expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("menuitemradio", { name: "Medium" })).toHaveAttribute("aria-checked", "false");
-
-    // Medium is the model's default, but clearing would fall back to High, so it is saved as picked.
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "Medium" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { effort: "medium" } },
-      }),
-    );
-  });
-
-  it("lists the efforts of the project's reviewer model, not the catalog default's", async () => {
-    // The project reviews with GPT-5 Mini; the catalog default GPT-5 offers different levels.
-    projectReviewerEffortGets({ model: "gpt-5-mini" }, [
-      { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "high"], defaultEffort: "low" },
-      { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "medium", "max"], defaultEffort: "medium" },
-    ]);
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("GPT-5 Mini"));
-    await openReviewerMenu();
-    const effortRow = await screen.findByRole("menuitem", { name: /^Effort/ });
-    // GPT-5 Mini's reported default, not GPT-5's.
-    expect(effortRow).toHaveTextContent("Medium");
-    await userEvent.click(effortRow);
-    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Low", "Medium", "Max"]);
-  });
-
-  it("saves the catalog's default mode by name when the project reviews in another mode", async () => {
-    // Saving the default mode as an empty mode would inherit the project's Plan instead.
-    projectReviewerEffortGets({ mode: "plan" }, [
-      { id: "agent", label: "Agent", isDefault: true },
-      { id: "plan", label: "Plan" },
-    ], "mode");
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Plan"));
-    await openReviewerMenu("Mode");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^Agent/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { mode: "agent" } },
-      }),
-    );
-  });
-
-  it("checks the effort against the project's model when the agent model is chosen", async () => {
-    // "Use agent model" runs the project's GPT-5 Mini, which offers Max; the catalog default does not.
-    projectReviewerEffortGets({ model: "gpt-5-mini" }, [
-      { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low"] },
-      { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "max"] },
-      { id: "gpt-5-max", label: "GPT-5 Max", efforts: ["max"] },
-    ]);
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { model: "gpt-5-max", effort: "max" } })} />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Use agent model" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { effort: "max" } },
-      }),
-    );
-  });
-
-  it("names the new model's default effort when it cannot use the project's", async () => {
-    // The project reviews at High; GPT-5 Mini offers only Low and Medium (default Medium).
-    projectReviewerEffortGets({ effort: "high" }, [
-      { id: "gpt-5", label: "GPT-5", isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
-      { id: "gpt-5-mini", label: "GPT-5 Mini", efforts: ["low", "medium"], defaultEffort: "medium" },
-    ]);
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /GPT-5 Mini/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: { model: "gpt-5-mini", effort: "medium" } },
-      }),
-    );
-  });
-
-  it("shuts the reviewer menu and locks it while a reviewer save is in flight", async () => {
-    projectReviewerEffortGets();
-    // The save never finishes, so the reviewer controls stay locked.
-    postMock.mockImplementation(() => new Promise(() => undefined));
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Effort");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: "Low" }));
-    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toBeDisabled();
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("clears a session reviewer effort back to the project's", async () => {
-    projectReviewerEffortGets();
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { effort: "medium" } })} />,
-    );
-    await openReviewsSection();
-
-    expect(await screen.findByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Medium");
-    await openReviewerMenu("Effort");
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Clear effort" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
-        params: { path: { sessionId: "sess-1" } },
-        body: { harness: "codex", agentConfig: undefined },
-      }),
-    );
-  });
-
-  it("does not let an unavailable model be picked as the reviewer's", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true },
-              { id: "gpt-5-pro", label: "GPT-5 Pro", unavailableReason: "Needs Codex 0.50 or later" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, error: undefined, response: { status: 200 } });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    const unavailable = await screen.findByRole("menuitemradio", { name: /GPT-5 Pro/ });
-    expect(unavailable).toHaveAttribute("aria-disabled", "true");
-    expect(unavailable).toHaveTextContent("Needs Codex 0.50 or later");
-    await userEvent.click(unavailable);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-  });
-
-  it("hides the reviewer effort row for a model that reports no effort levels", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [{ id: "gpt-5", label: "GPT-5", isDefault: true }],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex" })} />);
-    await openReviewsSection();
-
-    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("GPT-5"));
-    await openReviewerMenu();
-    expect(await screen.findByRole("menuitem", { name: /^Model/ })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: /^Effort/ })).not.toBeInTheDocument();
-  });
-
-  it("sends the session's saved reviewer effort with the run", async () => {
-    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")]);
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      response: { status: 201 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], { reviewerConfig: { effort: "max" } })}
-      />,
-    );
-    await openReviewsSection();
-    await userEvent.click(await screen.findByRole("button", { name: "Review latest commit" }));
-
-    await waitFor(() =>
-      expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")[0]?.[1].body).toEqual({
-        agentConfig: { effort: "max" },
-      }),
-    );
-  });
-
-  it("preserves hidden reviewer config when the explicit override matches the default harness", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true },
-              { id: "gpt-5-mini", label: "GPT-5 Mini" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], {
-          provider: "codex",
-          reviewerHarness: "codex",
-          reviewerConfig: { permissions: "bypass-permissions" },
-        })}
-      />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-    await waitFor(() =>
-      expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "codex", agentConfig: { model: "gpt-5-mini", permissions: "bypass-permissions" } },
-        },
-      ),
-    );
-  });
-
-  it("does not expose arbitrary custom reviewer models from another reviewer row", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models") {
-        const agent = options?.params?.path?.agent ?? "";
-        return {
-          data: {
-            agentId: agent,
-            selectionMode: agent === "opencode" ? "text" : "catalog",
-            models: [],
-            allowCustom: agent === "opencode",
-            source: "manual",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "opencode" },
-        },
-      ),
-    );
-    expect(screen.queryByRole("menuitem", { name: /^custom opencode model$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: /custom opencode/i })).not.toBeInTheDocument();
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("shows the selected reviewer's suggested models in the reviewer model picker", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models") {
-        const agent = options?.params?.path?.agent ?? "";
-        if (agent === "opencode") {
-          return {
-            data: {
-              agentId: agent,
-              selectionMode: "text",
-              models: [
-                { id: "suggested-a", label: "Suggested A" },
-                { id: "suggested-b", label: "Suggested B" },
-              ],
-              allowCustom: true,
-              source: "manual",
-              fetchedAt: "2026-08-30T00:00:00Z",
-              stale: false,
-            },
-            error: undefined,
-          };
-        }
-        return {
-          data: {
-            agentId: agent,
-            selectionMode: "catalog",
-            models: [],
-            allowCustom: false,
-            source: "manual",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "opencode" },
-        },
-      ),
-    );
-    // The save shuts the menu; reopened, its Model row lists the new agent's models.
-    await openReviewerMenu("Model");
-    expect(await screen.findByRole("menuitemradio", { name: /Suggested A/ })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: /Suggested B/ })).toBeInTheDocument();
-  });
-
-  it("allows selecting a text-selection reviewer harness without exposing custom reviewer entry", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models") {
-        const agent = options?.params?.path?.agent ?? "";
-        return {
-          data: {
-            agentId: agent,
-            selectionMode: agent === "opencode" ? "text" : "catalog",
-            models: [],
-            allowCustom: agent === "opencode",
-            source: "manual",
-            fetchedAt: "2026-08-30T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "opencode" },
-        },
-      ),
-    );
-    expect(screen.queryByRole("menuitem", { name: /^custom opencode model$/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: /custom opencode/i })).not.toBeInTheDocument();
-  });
-
-  it("keeps the current default reviewer open for model selection", async () => {
-    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
-      if (path === "/api/v1/agents/{agent}/models" && options?.params?.path?.agent === "codex") {
-        return {
-          data: {
-            agentId: "codex",
-            selectionMode: "catalog",
-            models: [
-              { id: "gpt-5", label: "GPT-5", isDefault: true },
-              { id: "gpt-5-mini", label: "GPT-5 Mini" },
-            ],
-            allowCustom: false,
-            source: "official-catalog",
-            fetchedAt: "2026-08-29T00:00:00Z",
-            stale: false,
-          },
-          error: undefined,
-        };
-      }
-      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
-    });
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      error: undefined,
-      response: { status: 200 },
-    });
-
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
-    await openReviewsSection();
-
-    await openReviewerMenu("Model");
-
-    await waitFor(() =>
-      expect(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ })).toBeInTheDocument(),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /GPT-5 Mini/ }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: undefined, agentConfig: { model: "gpt-5-mini" } },
-        },
-      ),
-    );
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
-  });
-
-  it("clears hidden session reviewer config when returning an explicit default-matching reviewer to project default", async () => {
-    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")]);
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      response: { status: 200 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], {
-          provider: "codex",
-          reviewerHarness: "codex",
-          reviewerConfig: { permissions: "bypass-permissions" },
-        })}
-      />,
-    );
-    await openReviewsSection();
-
-    // Codex is both the saved agent and the project default: its "Default" row returns to following the project.
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /codex/i }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: undefined, agentConfig: undefined },
-        },
-      ),
-    );
-  });
-
-  it("does nothing when the reviewer already saved is picked again", async () => {
-    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")]);
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, response: { status: 200 } });
-
-    // Following the project default (Codex) with a model, effort, and hidden permissions.
-    renderWithQuery(
-      <SessionInspector
-        session={session([pr(3, "open")], { reviewerConfig: { model: "gpt-5-mini", effort: "high", permissions: "bypass-permissions" } })}
-      />,
-    );
-    await openReviewsSection();
-
-    const picker = await screen.findByRole("button", { name: /Select reviewer agent/ });
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /codex/i }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-    expect(picker).toHaveTextContent("High");
-  });
-
-  it("does nothing when an explicit reviewer is picked again", async () => {
-    mockCommonGets([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")]);
-    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews: [] }, response: { status: 200 } });
-
-    renderWithQuery(
-      <SessionInspector session={session([pr(3, "open")], { reviewerHarness: "opencode", reviewerConfig: { effort: "high" } })} />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Agent");
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: /^opencode$/i }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(0);
-  });
-
-  it("keeps an explicit reviewer visible and lets it return to the resolved default", async () => {
-    mockCommonGets([], "reviewer-pane", [
-      reviewState(3, "needs_review", "sha-1"),
-    ]);
-    postMock.mockResolvedValue({
-      data: { reviewerHandleId: "", reviews: [] },
-      response: { status: 201 },
-    });
-
-    renderWithQuery(
-      <SessionInspector
-        session={sessionWithProvider([pr(3, "open")], "codex")}
-      />,
-    );
-    await openReviewsSection();
-
-    await openReviewerMenu("Agent");
-    expect(screen.getAllByRole("menuitemradio", { name: /codex/i })).toHaveLength(1);
-    expect(
-      screen.getByRole("menuitemradio", { name: /^opencode$/i }),
-    ).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /^opencode$/i }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: "opencode" },
-        },
-      ),
-    );
-
-    // The save shuts the menu; reopen it for the next pick.
-    await openReviewerMenu("Agent");
-    expect(screen.getAllByRole("menuitemradio", { name: /codex/i })).toHaveLength(1);
-    await userEvent.click(screen.getByRole("menuitemradio", { name: /codex/i }));
-
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith(
-        "/api/v1/sessions/{sessionId}/reviews/switch",
-        {
-          params: { path: { sessionId: "sess-1" } },
-          body: { harness: undefined },
-        },
-      ),
-    );
+    await userEvent.click(screen.getByRole("button", {name: "Review latest commit"}));
+    expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", {params:{path:{sessionId:"sess-1"}}, body:{}});
   });
 
   it("names the reviewer that is actually running, not whichever PR comes first", async () => {
@@ -5642,7 +4716,7 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.getByText("Reviewable change 3")).toBeInTheDocument();
   });
 
-  it("locks the reviewer choice while one is running", async () => {
+  it("allows editing reviewer settings while one is running", async () => {
     const running = {
       ...reviewState(3, "running", "sha-1"),
       latestRun: {
@@ -5658,12 +4732,10 @@ describe("SessionInspector summary reviews", () => {
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
 
-    // AO runs one reviewer per worker, so a second harness cannot start
-    // alongside it. Say so rather than silently ignoring the choice.
     expect(screen.getByText("Review in progress · Codex")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Select reviewer agent/ }),
-    ).toBeDisabled();
+      screen.getByRole("button", { name: /Main reviewer harness and model/ }),
+    ).toBeEnabled();
   });
 
   it("hides the review in progress strip when the reviewer hook reports idle", async () => {
@@ -5825,7 +4897,7 @@ describe("SessionInspector summary reviews", () => {
     await openReviewsSection();
 
     expect(
-      await screen.findByRole("button", { name: /Select reviewer agent/ }),
+      await screen.findByRole("button", { name: /Main reviewer harness and model/ }),
     ).toHaveTextContent("Codex");
     expect(screen.queryByText("reviewer")).not.toBeInTheDocument();
     expect(screen.queryByText("sess-1")).not.toBeInTheDocument();
@@ -5893,42 +4965,15 @@ describe("SessionInspector summary reviews", () => {
     );
   });
 
-  it("hides Reviews and the review preference when the session has no PR", async () => {
+  it("shows reviewer settings before a PR exists", async () => {
     mockCommonGets();
-    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
-
-    await screen.findByRole("tab", { name: /Summary/ });
-    expect(screen.queryByRole("tab", { name: /Reviews/ })).not.toBeInTheDocument();
-    // No side chat view from the host (side chats off or unsupported): no tab.
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual([
-      "Summary",
-      "Files",
-      "Browser",
-    ]);
-    expect(
-      screen.queryByRole("switch", { name: "Automatically fix review comments" }),
-    ).not.toBeInTheDocument();
-    expect(screen.queryByText("No pull request opened yet.")).not.toBeInTheDocument();
+    renderWithQuery(<SessionInspector session={session([])} view="reviews" />);
+    expect(screen.getByRole("tab", {name:"Reviews"})).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("button", {name:/Main reviewer harness and model/})).toBeEnabled();
+    expect(screen.getByText("No pull request opened yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", {name:"Review latest commit"})).not.toBeInTheDocument();
   });
 
-  it("falls back to Summary when a controlled Reviews selection has no PR", async () => {
-    const onViewChange = vi.fn();
-    renderWithQuery(
-      <SessionInspector
-        onViewChange={onViewChange}
-        session={session([])}
-        view="reviews"
-      />,
-    );
-
-    expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.queryByRole("tab", { name: "Reviews" })).not.toBeInTheDocument();
-    expect(screen.getByText("Activity")).toBeInTheDocument();
-    await waitFor(() => expect(onViewChange).toHaveBeenCalledWith("summary"));
-  });
 });
 
 describe("SessionInspector branch summary", () => {

@@ -909,6 +909,13 @@ func (s *Store) SetSessionReviewerConfig(
 		if err != nil {
 			return false, fmt.Errorf("set reviewer config for %s: %w", id, err)
 		}
+		if rows > 0 {
+			// Both public primary setters use this transaction. Keep supporting
+			// choices but let the primary follow the saved session preference.
+			if err := q.UseSessionPrimaryReviewerSettings(ctx, string(id)); err != nil {
+				return false, err
+			}
+		}
 		return rows > 0, nil
 	})
 }

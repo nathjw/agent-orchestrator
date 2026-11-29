@@ -97,3 +97,14 @@ disputed finding requires a decision, not an unsupported resolution.
 ## Artifacts and inspection
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.
+
+Task reviewers can be managed from the inspector's Reviews tab before a PR exists
+or while a review is running. The task roster starts with its queue snapshot or
+project defaults; editing it saves task-local choices. Harness, model and effort
+changes apply to subsequent launches, including normal failed-review retries,
+without replacing current attempts. The primary reviewer is always required.
+Supporting reviewers can be skipped or required again for future reviews. Skipping
+also releases their reports from a primary reviewer that is still waiting; the
+synthesis receives an explicit skipped report, never an approval. Requiring a
+reviewer again does not reopen a report already skipped in the current panel.
+Existing retry limits and stopped-task execution boundaries still apply.

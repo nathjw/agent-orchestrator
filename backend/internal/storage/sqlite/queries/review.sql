@@ -260,3 +260,26 @@ SELECT EXISTS (
 
 -- name: RecordReviewPanelDispatch :exec
 UPDATE review_run SET panel_snapshot = ? WHERE batch_id = ? AND parent_run_id = '' AND status = 'running' AND panel_dispatched = TRUE;
+
+-- name: GetTaskReviewerSettings :one
+SELECT settings_json FROM task_reviewer_settings WHERE session_id = ?;
+
+-- name: SaveTaskReviewerSettings :exec
+INSERT INTO task_reviewer_settings(session_id, settings_json) VALUES (?, ?)
+ON CONFLICT(session_id) DO UPDATE SET settings_json = excluded.settings_json;
+
+-- name: SkipWaitingPanelReports :exec
+UPDATE review_run SET status = 'cancelled', verdict = '', body = 'Skipped by user; this supporting reviewer is no longer required.'
+WHERE review_run.review_id = ? AND review_run.parent_run_id != ''
+ AND review_run.status IN ('running', 'failed', 'cancelled')
+ AND EXISTS (SELECT 1 FROM review_run parent WHERE parent.id = review_run.parent_run_id
+   AND parent.status = 'running' AND parent.panel_dispatched = FALSE);
+
+-- name: UseSessionPrimaryReviewerSettings :exec
+UPDATE task_reviewer_settings
+SET settings_json = json_set(settings_json, '$.primaryFromSession', json('true'))
+WHERE session_id = ?;
+
+-- name: SetReviewLaunchConfig :execrows
+UPDATE review SET agent_config_json = ?, updated_at = ?
+WHERE id = ? AND reviewer_launch_id = ?;

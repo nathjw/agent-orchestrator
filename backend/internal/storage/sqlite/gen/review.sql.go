@@ -434,6 +434,17 @@ func (q *Queries) GetReviewRunBySessionPRSHAAndHarness(ctx context.Context, arg 
 	return i, err
 }
 
+const getTaskReviewerSettings = `-- name: GetTaskReviewerSettings :one
+SELECT settings_json FROM task_reviewer_settings WHERE session_id = ?
+`
+
+func (q *Queries) GetTaskReviewerSettings(ctx context.Context, sessionID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getTaskReviewerSettings, sessionID)
+	var settings_json string
+	err := row.Scan(&settings_json)
+	return settings_json, err
+}
+
 const insertReviewRun = `-- name: InsertReviewRun :exec
 INSERT INTO review_run (id, review_id, session_id, batch_id, harness, trigger_source, pr_url, target_sha, status, verdict, body, github_review_id, created_at, auto_inject_review, parent_run_id, panel_snapshot, panel_dispatched)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1137,6 +1148,21 @@ func (q *Queries) ReviewPanelDispatchExists(ctx context.Context, arg ReviewPanel
 	return exists, err
 }
 
+const saveTaskReviewerSettings = `-- name: SaveTaskReviewerSettings :exec
+INSERT INTO task_reviewer_settings(session_id, settings_json) VALUES (?, ?)
+ON CONFLICT(session_id) DO UPDATE SET settings_json = excluded.settings_json
+`
+
+type SaveTaskReviewerSettingsParams struct {
+	SessionID    string
+	SettingsJson string
+}
+
+func (q *Queries) SaveTaskReviewerSettings(ctx context.Context, arg SaveTaskReviewerSettingsParams) error {
+	_, err := q.db.ExecContext(ctx, saveTaskReviewerSettings, arg.SessionID, arg.SettingsJson)
+	return err
+}
+
 const setReviewInterfaceMode = `-- name: SetReviewInterfaceMode :execrows
 UPDATE review SET interface_mode = ?, reviewer_handle_id = CASE WHEN ? = 'chat' THEN '' ELSE reviewer_handle_id END,
     provider_conversation_id = CASE WHEN ? = 'tui' THEN '' ELSE provider_conversation_id END,
@@ -1168,6 +1194,31 @@ func (q *Queries) SetReviewInterfaceMode(ctx context.Context, arg SetReviewInter
 	return result.RowsAffected()
 }
 
+const setReviewLaunchConfig = `-- name: SetReviewLaunchConfig :execrows
+UPDATE review SET agent_config_json = ?, updated_at = ?
+WHERE id = ? AND reviewer_launch_id = ?
+`
+
+type SetReviewLaunchConfigParams struct {
+	AgentConfigJson  string
+	UpdatedAt        time.Time
+	ID               string
+	ReviewerLaunchID string
+}
+
+func (q *Queries) SetReviewLaunchConfig(ctx context.Context, arg SetReviewLaunchConfigParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setReviewLaunchConfig,
+		arg.AgentConfigJson,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ReviewerLaunchID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setReviewPanelSnapshot = `-- name: SetReviewPanelSnapshot :execrows
 UPDATE review_run SET panel_snapshot = ? WHERE id = ? AND status = 'running' AND parent_run_id = ''
 `
@@ -1183,6 +1234,19 @@ func (q *Queries) SetReviewPanelSnapshot(ctx context.Context, arg SetReviewPanel
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const skipWaitingPanelReports = `-- name: SkipWaitingPanelReports :exec
+UPDATE review_run SET status = 'cancelled', verdict = '', body = 'Skipped by user; this supporting reviewer is no longer required.'
+WHERE review_run.review_id = ? AND review_run.parent_run_id != ''
+ AND review_run.status IN ('running', 'failed', 'cancelled')
+ AND EXISTS (SELECT 1 FROM review_run parent WHERE parent.id = review_run.parent_run_id
+   AND parent.status = 'running' AND parent.panel_dispatched = FALSE)
+`
+
+func (q *Queries) SkipWaitingPanelReports(ctx context.Context, reviewID string) error {
+	_, err := q.db.ExecContext(ctx, skipWaitingPanelReports, reviewID)
+	return err
 }
 
 const supersedeStaleRunningReviewRuns = `-- name: SupersedeStaleRunningReviewRuns :execrows
@@ -1353,5 +1417,16 @@ func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) erro
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const useSessionPrimaryReviewerSettings = `-- name: UseSessionPrimaryReviewerSettings :exec
+UPDATE task_reviewer_settings
+SET settings_json = json_set(settings_json, '$.primaryFromSession', json('true'))
+WHERE session_id = ?
+`
+
+func (q *Queries) UseSessionPrimaryReviewerSettings(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, useSessionPrimaryReviewerSettings, sessionID)
 	return err
 }

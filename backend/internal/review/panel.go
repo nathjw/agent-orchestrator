@@ -22,13 +22,32 @@ type panelStore interface {
 }
 
 type panelSnapshot struct {
-	Main            LaunchSpec
-	ExpectedReports int
-	Parallel        bool
-	SynthesisSent   bool
+	Main             LaunchSpec
+	ExpectedReports  int
+	Parallel         bool
+	SynthesisSent    bool
+	MemberSettings   map[string]string
+	SkippedReviewers map[string]bool
 }
 
 func (e *Engine) additionalReviewers(ctx context.Context, worker domain.SessionRecord) ([]domain.ReviewerConfig, error) {
+	settings, found, err := e.savedTaskReviewerSettings(ctx, worker.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return e.defaultAdditionalReviewers(ctx, worker)
+	}
+	var roster []domain.ReviewerConfig
+	for _, member := range settings.Reviewers[1:] {
+		if !member.Disabled {
+			roster = append(roster, domain.ReviewerConfig{Harness: member.Harness, AgentConfig: member.AgentConfig})
+		}
+	}
+	return roster, nil
+}
+
+func (e *Engine) defaultAdditionalReviewers(ctx context.Context, worker domain.SessionRecord) ([]domain.ReviewerConfig, error) {
 	if worker.WorkQueueOwned {
 		store, ok := e.store.(panelStore)
 		if !ok {
@@ -84,10 +103,17 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	}
 	mainSpec := reviewLaunchSpec(worker, main.Harness, config, runs[0], reviewQueue(runs), "", e.newID())
 	mainSpec.InterfaceMode = mode
-	snapshot, err := json.Marshal(panelSnapshot{Main: mainSpec, ExpectedReports: (len(roster) + 1) * len(runs), Parallel: true})
+	settings, err := e.taskReviewerSettings(ctx, worker)
 	if err != nil {
 		return TriggerResult{}, err
 	}
+	var enabledIDs []string
+	for _, member := range settings.Reviewers {
+		if !member.Disabled {
+			enabledIDs = append(enabledIDs, member.ID)
+		}
+	}
+	snapshot := panelSnapshot{Main: mainSpec, ExpectedReports: (len(roster) + 1) * len(runs), Parallel: true, MemberSettings: map[string]string{}}
 	var rows []domain.Review
 	var reports []domain.ReviewRun
 	var specs []LaunchSpec
@@ -100,6 +126,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 			row = main
 			row.ReviewerLaunchID = mainSpec.LaunchID
 		}
+		snapshot.MemberSettings[row.ID] = enabledIDs[index]
 		var tasks []domain.ReviewRun
 		for _, run := range runs {
 			report := domain.ReviewRun{ID: e.newID(), ReviewID: row.ID, SessionID: worker.ID, BatchID: e.newID(), ParentRunID: runs[0].ID, Harness: member.Harness, TriggerSource: run.TriggerSource, PRURL: run.PRURL, TargetSHA: run.TargetSHA, Status: domain.ReviewRunRunning, CreatedAt: e.clock()}
@@ -136,7 +163,11 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 			return TriggerResult{}, err
 		}
 	}
-	if err := store.CreateReviewPanel(ctx, ids, string(snapshot), rows, reports); err != nil {
+	encodedSnapshot, err := json.Marshal(snapshot)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	if err := store.CreateReviewPanel(ctx, ids, string(encodedSnapshot), rows, reports); err != nil {
 		return TriggerResult{}, err
 	}
 	// Spawns may block on harness startup; dispatch every member independently.
@@ -340,7 +371,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		if run.Status == domain.ReviewRunRunning {
 			continue
 		}
-		if run.Status != domain.ReviewRunComplete {
+		if run.Status != domain.ReviewRunComplete && !snapshot.SkippedReviewers[run.ReviewID] {
 			failure = "a primary draft or additional reviewer failed or was cancelled; rerun the review panel"
 		}
 	}
@@ -374,7 +405,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		return nil
 	}
 	for _, report := range reports {
-		if report.Status == domain.ReviewRunRunning {
+		if report.Status == domain.ReviewRunRunning && !snapshot.SkippedReviewers[report.ReviewID] {
 			return nil
 		}
 	}

@@ -44,6 +44,7 @@ export function ReviewerPicker({
 	inherited = {},
 	hostId,
 	disabled = false,
+    allowInherit = true,
 	ariaLabel,
 	onAgentChange,
 	onConfigChange,
@@ -61,6 +62,7 @@ export function ReviewerPicker({
 	inherited?: ReviewerModelConfig;
 	hostId?: string;
 	disabled?: boolean;
+    allowInherit?: boolean;
 	ariaLabel: string;
 	/** Saves a new reviewer agent, with its model and effort reset. */
 	onAgentChange: (harness: string) => void;
@@ -80,7 +82,7 @@ export function ReviewerPicker({
 		fallbackAgents,
 	});
 	const selectable = hostId ? isLaunchableAgent : isReadyAgent;
-	const otherAgents = ranked.filter((agent) => agent.id !== defaultHarness && (agents === undefined || selectable(agent)));
+	const otherAgents = ranked.filter((agent) => (!allowInherit || agent.id !== defaultHarness) && (agents === undefined || selectable(agent)));
 	const needsSetup = agents !== undefined && !ranked.some((agent) => agent.id === harness && selectable(agent));
 	const management = useAgentManagementMenu(needsSetup ? harness : undefined, hostId);
 
@@ -200,11 +202,11 @@ export function ReviewerPicker({
 								<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
-										<OptionMenuItem active={value === ""} radio onSelect={() => pickAgent("")} className="text-xs text-foreground">
+										{allowInherit && <OptionMenuItem active={value === ""} radio onSelect={() => pickAgent("")} className="text-xs text-foreground">
 											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
 											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
-										</OptionMenuItem>
+										</OptionMenuItem>}
 										{otherAgents.map((agent) => (
 											<OptionMenuItem
 												key={agent.id}
