@@ -576,18 +576,25 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			}
 			return s.save(ctx, i)
 		}
+		pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+		if err != nil {
+			return false, err
+		}
 		if i.Phase == "paused" && !i.CancelRequested {
-			pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
-			if err != nil {
-				return false, err
-			}
 			// Recovery can mark a live controller paused before any shutdown.
 			if !found || paused && pause.Stopped {
 				return false, nil
 			}
 		}
+		generation := q.Generation
+		if paused {
+			// Partial restoration retains the original owners and assignments.
+			// A new intent epoch must not recapture only the restored subset,
+			// including when a failed second Stop is retried in phase stopping.
+			generation = pause.Generation
+		}
 		if found {
-			if err := s.d.Runtime.Stop(ctx, i, q.Generation); err != nil {
+			if err := s.d.Runtime.Stop(ctx, i, generation); err != nil {
 				return false, fmt.Errorf("stop task: %w", err)
 			}
 		}
