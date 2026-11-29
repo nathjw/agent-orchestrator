@@ -49,21 +49,6 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			return
 		}
 
-		// Explicit root lifecycle commands must reach the workflow even when normal
-		// input is closed. Child locks still apply; the manager enforces queue holds
-		// and the operation/revision policy before it can reopen execution.
-		lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && parts[5] == "recover"))
-		if lifecycleCommand {
-			rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
-			if err != nil {
-				envelope.WriteError(w, r, err)
-				return
-			}
-			if rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
-				next.ServeHTTP(w, r)
-				return
-			}
-		}
 		if len(parts) > 4 {
 			switch parts[4] {
 			case "activity", "usage":
@@ -79,11 +64,27 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			return
 		}
 		if err := guard.TaskAgentMutationAllowed(r.Context(), domain.SessionID(id)); err != nil {
-			if errors.Is(err, domain.ErrTaskAgentReadOnly) {
-				envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_AGENT_READ_ONLY", err.Error(), nil)
-			} else {
+			if !errors.Is(err, domain.ErrTaskAgentReadOnly) {
 				envelope.WriteError(w, r, err)
+				return
 			}
+			// Closed task input must not prevent explicit lifecycle commands.
+			// Resume still respects queue/agent holds; only completion's execution
+			// fence can be reopened here. The workflow validates the transition.
+			lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && parts[5] == "recover"))
+			if lifecycleCommand {
+				rec, readErr := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
+				if readErr != nil {
+					envelope.WriteError(w, r, readErr)
+					return
+				}
+				resumeHeld := parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
+				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && !resumeHeld {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_AGENT_READ_ONLY", err.Error(), nil)
 			return
 		}
 		next.ServeHTTP(w, r)

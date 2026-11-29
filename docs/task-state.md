@@ -30,7 +30,7 @@ Archiving a completed task uses its lifecycle guarantee. Explicitly archiving
 an open task first stops its work. History and artifacts survive archival.
 Workspace cleanup is independent, generation-scoped, and preserves dirty
 worktrees. Restore reveals a task without launching execution; resume is a
-separate command. New human work can reopen and submit atomically. Automation
+separate command. New human work explicitly reopens a completed task before submission. Automation
 must retain queue, pause, lock, and correlation ownership when requesting a new
 work epoch.
 
