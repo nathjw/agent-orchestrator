@@ -57,7 +57,9 @@ retain their membership and payload until their original receipt is reconciled.
 The first rendered payload is saved before delivery, so moving diff anchors keep
 the same retry identity and bytes. A native result releases delivery only after a
 complete snapshot fetched later than its publication verification; a failed
-refresh cannot release cached pre-completion findings. Deferred delivery still
+refresh cannot release cached pre-completion findings. A pending snapshot requests
+a new review fetch on the next observer poll, even when the aggregate provider
+review decision is `none` and the PR metadata has not changed. Deferred delivery still
 reconciles stale ready-to-merge notifications. An idle TUI lead with feedback is
 shown as requiring manual intervention because automatic feedback requires Chat.
 Permanent steering refusals and uncertain receipts are saved as delivery blockers;

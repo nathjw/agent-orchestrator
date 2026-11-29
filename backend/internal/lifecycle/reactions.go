@@ -219,7 +219,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		if err != nil {
 			feedbackErr = err
 		} else if !ready {
-			feedbackErr = fmt.Errorf("review feedback snapshot is pending panel completion or a complete provider observation")
+			feedbackErr = domain.ErrReviewFeedbackSnapshotPending
 		}
 		if ready {
 			var selected []ports.PRCommentObservation

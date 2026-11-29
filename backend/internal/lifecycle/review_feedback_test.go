@@ -73,7 +73,7 @@ func TestReviewBatchWaitsForPanelAndSurvivesRetry(t *testing.T) {
 		t.Fatal("delivered before provider observed final review")
 	}
 	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "PRR_kwDOV2jm3c8AAAABa8MvnA", URL: "https://github.com/o/r/pull/76#pullrequestreview-6102896316"}}
-	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); err == nil || len(msg.keys) != 0 {
+	if err := m.ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) || len(msg.keys) != 0 {
 		t.Fatal("publication must wait for a later complete snapshot")
 	}
 	st.prs["mer-1"][0].ReviewObservedAt = time.Now().Add(time.Second)

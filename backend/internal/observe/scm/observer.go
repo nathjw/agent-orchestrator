@@ -197,7 +197,8 @@ type ObserverCache struct {
 	CommitChecksETag map[string]string
 	// LastReviewPollAt maps PR keys to the last review-thread fetch timestamp.
 	LastReviewPollAt map[string]time.Time
-	// ReviewRefreshFailed marks PRs whose review-thread refresh failed; the
+	// ReviewRefreshFailed marks PRs whose review-thread refresh failed or whose
+	// lifecycle needs a newer snapshot to release feedback; the
 	// next poll retries regardless of the normal review cadence/status rules.
 	ReviewRefreshFailed map[string]bool
 	// LastPRFetchAt maps PR keys to the last time the PR was successfully fetched from the provider.
@@ -756,6 +757,14 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			err := o.lifecycle.ApplySCMObservation(lifecycleCtx, subj.session.ID, prepared)
 			cancel()
 			if err != nil {
+				if errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+					// Lifecycle requires a post-publication snapshot. A native
+					// author review can leave the aggregate decision at none,
+					// so neither that decision nor unchanged PR metadata will
+					// schedule the fetch. Retry through the normal refresh path,
+					// retaining provider cooldowns and complete-snapshot gates.
+					o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, key, true)
+				}
 				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
 				markRepoRefreshFailed(subj.repo)
 				continue

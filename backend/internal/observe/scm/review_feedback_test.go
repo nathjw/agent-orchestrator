@@ -2,6 +2,7 @@ package scm
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -40,5 +41,97 @@ func TestPollUsesCompleteFeedbackSnapshot(t *testing.T) {
 	written := store.writes[0]
 	if written.pr.ReviewPartial || written.reviewMode != ports.ReviewWriteReplace || len(written.comments) != 1 || written.comments[0].Body != "required" {
 		t.Fatalf("incomplete durable snapshot: %+v", written)
+	}
+}
+
+// GitHub reviews submitted by the PR author can contain findings while the
+// aggregate decision stays none. Publication verification must still cause a
+// later complete fetch, without a push, manual refresh or another worker turn.
+func TestPollPendingFeedbackRefreshesWithoutChangesRequested(t *testing.T) {
+	for _, recovery := range []string{"normal", "failed fetch", "partial fetch", "restart"} {
+		t.Run(recovery, func(t *testing.T) {
+			store := testStoreWithSession()
+			local := knownPR(1)
+			local.ReviewHash = "before-findings"
+			store.prs["p-1"] = []domain.PullRequest{local}
+			observation := testObs(1)
+			observation.PR.UpdatedAtProvider = time.Unix(90, 0).UTC()
+			provider := &fakeProvider{
+				observations: map[string]ports.SCMObservation{prKey(testRepo, 1): observation},
+				reviews: map[string]ports.SCMReviewObservation{prKey(testRepo, 1): {
+					Decision: string(domain.ReviewNone),
+					Threads:  []ports.SCMReviewThreadObservation{{ID: "thread", Comments: []ports.SCMReviewCommentObservation{{ID: "finding", Body: "fix this"}}}},
+				}},
+			}
+			lc := &fakeLifecycle{err: fmt.Errorf("publication verified: %w", domain.ErrReviewFeedbackSnapshotPending)}
+			now := time.Unix(100, 0).UTC()
+			obs := newTestObserver(store, provider, lc, now)
+			poll := func() {
+				t.Helper()
+				if err := obs.Poll(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if len(store.writes) > 0 {
+					store.prs["p-1"] = []domain.PullRequest{store.writes[len(store.writes)-1].pr}
+				}
+			}
+			poll()
+			if provider.reviewCalls != 1 {
+				t.Fatalf("initial review calls = %d", provider.reviewCalls)
+			}
+			first := store.prs["p-1"][0].ReviewObservedAt
+			// The provider timestamp and decision stay unchanged. Only the lifecycle
+			// request can schedule another fetch after publication verification.
+			now = now.Add(30 * time.Second)
+			obs.clock = func() time.Time { return now }
+			wantCalls := 2
+			switch recovery {
+			case "failed fetch":
+				provider.reviewErr = fmt.Errorf("provider unavailable")
+				poll()
+				if !store.prs["p-1"][0].ReviewObservedAt.Equal(first) {
+					t.Fatal("failed fetch advanced snapshot freshness")
+				}
+				provider.reviewErr = nil
+				wantCalls++
+			case "partial fetch":
+				review := provider.reviews[prKey(testRepo, 1)]
+				review.Partial = true
+				provider.reviews[prKey(testRepo, 1)] = review
+				poll()
+				if !store.prs["p-1"][0].ReviewPartial {
+					t.Fatal("partial snapshot lost its gate")
+				}
+				review.Partial = false
+				provider.reviews[prKey(testRepo, 1)] = review
+				wantCalls++
+			case "restart":
+				obs = newTestObserver(store, provider, lc, now)
+				poll() // The unacknowledged durable hashes re-run lifecycle and rearm refresh.
+				if provider.reviewCalls != 1 {
+					t.Fatal("restart unexpectedly fetched before lifecycle rearmed refresh")
+				}
+			}
+			if len(lc.observed) != 0 {
+				t.Fatal("pending snapshot acknowledged")
+			}
+			now = now.Add(30 * time.Second)
+			obs.clock = func() time.Time { return now }
+			lc.err = nil
+			poll()
+			if provider.reviewCalls != wantCalls {
+				t.Fatalf("pending publication did not refresh: review calls = %d, want %d", provider.reviewCalls, wantCalls)
+			}
+			if !store.prs["p-1"][0].ReviewObservedAt.After(first) {
+				t.Fatal("fresh snapshot was not persisted")
+			}
+			if len(lc.observed) != 1 || len(lc.observed[0].Review.Threads) != 1 {
+				t.Fatalf("complete feedback not delivered: %+v", lc.observed)
+			}
+			poll()
+			if provider.reviewCalls != wantCalls || len(lc.observed) != 1 {
+				t.Fatal("acknowledged snapshot was fetched or delivered again")
+			}
+		})
 	}
 }
