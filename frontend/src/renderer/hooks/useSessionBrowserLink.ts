@@ -39,7 +39,7 @@ export function useSessionBrowserLink(
 			const openPreview = (target: string, workspacePath: string | undefined) => {
 				const uiKey = sessionUiKey(sessionId, hostId);
 				setInspectorView(uiKey, "browser");
-				setInspectorOpen(uiKey, true);
+				setInspectorOpen(true);
 				// Local workspace paths must go through the daemon preview resolver first.
 				// Passing an absolute worktree path directly to BrowserView opens an empty
 				// tab because Chromium cannot navigate to the filesystem path.

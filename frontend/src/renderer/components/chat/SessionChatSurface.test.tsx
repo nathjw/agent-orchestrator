@@ -928,8 +928,8 @@ describe("SessionChatSurface link routing", () => {
 		);
 		await user.click(screen.getByRole("button", { name: "Open chat link" }));
 
+		expect(useUiStore.getState().isInspectorOpen).toBe(true);
 		expect(useUiStore.getState().inspectorSessions[session.id]).toMatchObject({
-			isOpen: true,
 			view: "browser",
 		});
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", {
@@ -979,7 +979,8 @@ describe("SessionChatSurface link routing", () => {
 			);
 			await user.click(screen.getByRole("button", { name: "Open chat link" }));
 
-			expect(useUiStore.getState().inspectorSessions[orchestratorSession.id]).toMatchObject({ isOpen: true, view: "browser" });
+			expect(useUiStore.getState().inspectorSessions[orchestratorSession.id]).toMatchObject({ view: "browser" });
+			expect(useUiStore.getState().isInspectorOpen).toBe(true);
 			expect(openInNewTab).toHaveBeenCalledWith(LINK);
 			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
 		} finally {
@@ -1024,7 +1025,8 @@ describe("SessionChatSurface link routing", () => {
 
 		await user.click(screen.getByRole("button", { name: "Open chat link" }));
 		expect(openInBrowser).toHaveBeenCalledWith(LINK);
-		expect(useUiStore.getState().inspectorSessions[localSession.id]).toMatchObject({ isOpen: true, view: "browser" });
+		expect(useUiStore.getState().inspectorSessions[localSession.id]).toMatchObject({ view: "browser" });
+		expect(useUiStore.getState().isInspectorOpen).toBe(true);
 	});
 
 	it("opens each plain Chat link in a new AO Browser tab", async () => {

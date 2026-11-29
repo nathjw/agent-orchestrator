@@ -169,7 +169,7 @@ beforeEach(() => {
 	xtermUnmounts.value = 0;
 	xtermFocusRequests.value = 0;
 	visibleContentCallback.value = undefined;
-	useUiStore.setState({ inspectorSessions: {} });
+	useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
 });
 
 describe("TerminalPane reviewer connections", () => {
@@ -1240,8 +1240,8 @@ describe("terminal link preview", () => {
 		const view = renderPane(worker);
 		try {
 			act(() => terminalLinkHandler?.("https://example.com/pull/42"));
+			expect(useUiStore.getState().isInspectorOpen).toBe(true);
 			expect(useUiStore.getState().inspectorSessions[worker.id]).toMatchObject({
-				isOpen: true,
 				view: "browser",
 			});
 			await waitFor(() =>

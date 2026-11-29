@@ -17,7 +17,7 @@ import { PageTopbarSurface } from "./PageTopbar";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey } from "../hooks/useConversation";
-import { inspectorIsOpen, rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
+import { rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
@@ -830,8 +830,8 @@ function testInterfaceTransition(
 	};
 }
 
-function inspectorOpen(sessionId: string): boolean {
-	return inspectorIsOpen(useUiStore.getState().inspectorSessions, sessionId);
+function inspectorOpen(): boolean {
+	return useUiStore.getState().isInspectorOpen;
 }
 
 function browserUnseen(sessionId: string): boolean {
@@ -942,13 +942,12 @@ describe("SessionView", () => {
 			activeShellTerminalHandleId: null,
 			prView: false,
 			workspaceFileOpenRequest: null,
-			// Opening a session leaves the inspector closed (covered by the
-			// "keeps the inspector closed" test); most tests here exercise the
-			// open rail, so start the workers the way a user left them: open.
+			// Most tests exercise the open rail; navigation preserves this preference.
+			isInspectorOpen: true,
 			inspectorSessions: {
-				"sess-1": { isOpen: true, view: "summary" },
-				"sess-2": { isOpen: true, view: "summary" },
-				"sess-cross-project": { isOpen: true, view: "summary" },
+				"sess-1": { view: "summary" },
+				"sess-2": { view: "summary" },
+				"sess-cross-project": { view: "summary" },
 			},
 			isSidebarOpen: true,
 			visibleTerminalKindBySession: {},
@@ -1113,7 +1112,7 @@ describe("SessionView", () => {
 		expect(screen.getByText("artifacts view")).toBeInTheDocument();
 		expect(screen.getByText("selected report.html")).toBeInTheDocument();
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 
 		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
 		expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
@@ -1329,7 +1328,7 @@ describe("SessionView", () => {
 
 	it("reopens the most recently closed file tab, newest first, and does nothing once the stack is empty", () => {
 		workerSession("sess-1").mode = "chat";
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
@@ -1374,14 +1373,14 @@ describe("SessionView", () => {
 
 	it("ignores session shortcuts while the global Settings page covers the session", async () => {
 		const copy = vi.spyOn(aoBridge.editorHandoff, "copyWorkspacePath").mockResolvedValue(undefined);
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 		act(() => useUiStore.setState({ settingsModal: { scope: "global", section: "general" } as never }));
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 		act(() => appShortcutBus.emit({ id: "copy-session-path" }));
 
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(copy).not.toHaveBeenCalled();
 		act(() => useUiStore.setState({ settingsModal: null }));
 	});
@@ -1881,7 +1880,7 @@ describe("SessionView", () => {
 	it("keeps a tree-opened file tab's request across session navigation", async () => {
 		workerSession("sess-1").mode = "chat";
 		workerSession("sess-2").mode = "chat";
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		const view = render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -1916,7 +1915,7 @@ describe("SessionView", () => {
 	// is hijacked into the remembered Rich preview.
 	it("never lets a remembered display mode capture a new request after a remount", async () => {
 		workerSession("sess-1").mode = "chat";
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		const first = render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
@@ -1936,7 +1935,7 @@ describe("SessionView", () => {
 
 	it("opens Edit as an editor, not a remembered Rich preview, after a remount", async () => {
 		workerSession("sess-1").mode = "chat";
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		const first = render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
@@ -3798,17 +3797,17 @@ describe("SessionView", () => {
 	});
 
 	it("keeps the inspector closed when a session opens, then opens it on Summary", () => {
-		useUiStore.setState({ inspectorSessions: {} });
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
 		render(<SessionView sessionId="sess-1" />);
 
 		expect(screen.getByText("terminal center")).toBeInTheDocument();
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("inert");
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 	});
@@ -3855,7 +3854,7 @@ describe("SessionView", () => {
 	});
 
 	it("mounts collapsed and inert when the store says closed", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 
 		const pane = screen.getByTestId("panel-inspector");
@@ -3867,11 +3866,11 @@ describe("SessionView", () => {
 	});
 
 	it("keeps inspector chrome visible from the first render of the opening transition", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 		const renderCountBeforeOpening = inspectorVisibilityRenders.length;
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 
 		const openingRenders = inspectorVisibilityRenders.slice(renderCountBeforeOpening);
 		expect(openingRenders.length).toBeGreaterThan(0);
@@ -3882,7 +3881,7 @@ describe("SessionView", () => {
 		render(<SessionView sessionId="sess-1" />);
 		const rendersBeforeToggle = chatSurfaceRenders.length;
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 
 		expect(chatSurfaceRenders).toHaveLength(rendersBeforeToggle);
 	});
@@ -3919,7 +3918,7 @@ describe("SessionView", () => {
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 	});
 
@@ -3948,10 +3947,10 @@ describe("SessionView", () => {
 	it("keeps inspector labels expanded at the default width throughout the opening transition", () => {
 		vi.useFakeTimers();
 		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+			act(() => useUiStore.getState().setInspectorOpen(false));
 			render(<SessionView sessionId="sess-1" />);
 
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+			act(() => useUiStore.getState().setInspectorOpen(true));
 
 			const split = screen.getByTestId("panel-group");
 			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
@@ -3978,10 +3977,10 @@ describe("SessionView", () => {
 				return this.dataset.testid === "panel-group" ? 640 : 640;
 			});
 		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+			act(() => useUiStore.getState().setInspectorOpen(false));
 			render(<SessionView sessionId="sess-1" />);
 
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+			act(() => useUiStore.getState().setInspectorOpen(true));
 
 			const split = screen.getByTestId("panel-group");
 			expect(split).toHaveAttribute("data-inspector-label-mode", "compact");
@@ -3993,7 +3992,7 @@ describe("SessionView", () => {
 	});
 
 	it("keeps StrictMode mount from expanding, then expands on the first user toggle", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(
 			<StrictMode>
 				<SessionView sessionId="sess-1" />
@@ -4004,43 +4003,43 @@ describe("SessionView", () => {
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 	});
 
 	it("toggles the inspector from the main-process shortcut", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 
 		// The sidebar toggle is a different command — the inspector must not react.
 		act(() => appShortcutBus.emit({ id: "toggle-sidebar" }));
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 	});
 
 	it("opens the changed-files diff with the diff shortcut and closes it on the second press", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "toggle-diff" }));
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("files");
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.filesChangedOnly ?? true).toBe(true);
 
 		act(() => appShortcutBus.emit({ id: "toggle-diff" }));
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 	});
 
 	it("shows the changed-files diff, not the full tree, when the diff shortcut finds the Files view in full-tree mode", () => {
 		act(() => {
-			useUiStore.getState().setInspectorOpen("sess-1", true);
+			useUiStore.getState().setInspectorOpen(true);
 			useUiStore.getState().setInspectorView("sess-1", "files");
 			useUiStore.getState().setFilesChangedOnly("sess-1", false);
 		});
@@ -4048,26 +4047,26 @@ describe("SessionView", () => {
 
 		act(() => appShortcutBus.emit({ id: "toggle-diff" }));
 
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.filesChangedOnly).toBe(true);
 	});
 
 	it("reopens the inspector on the tab it last showed", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		// Mounting applies the "entering a session" defaults, so pick the tab afterwards.
 		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("browser");
 	});
 
 	it("keeps the inspector toggle and trailing notification pinned while the panel changes state", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		const actions = screen.getByTestId("panel-topbar-controls");
 		const toggle = within(actions).getByRole("button", { name: "Close inspector panel" });
@@ -4078,7 +4077,7 @@ describe("SessionView", () => {
 
 		fireEvent.click(toggle);
 
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByTestId("panel-topbar-controls")).toBe(actions);
 		expect(screen.getByRole("button", { name: "Notifications" })).toBe(notification);
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toBe(toggle);
@@ -4088,7 +4087,7 @@ describe("SessionView", () => {
 	it("keeps session chrome expanded when Browser is active", () => {
 		useUiStore.setState({
 			isSidebarOpen: true,
-			inspectorSessions: { "sess-1": { initialized: true, isOpen: true, view: "browser" } },
+			inspectorSessions: { "sess-1": { initialized: true, view: "browser" } },
 		});
 
 		render(<SessionView sessionId="sess-1" />);
@@ -4115,7 +4114,7 @@ describe("SessionView", () => {
 
 	it("restores and clamps the persisted inspector width in pixels", () => {
 		window.localStorage.setItem("ao.inspector.widthPx", "240");
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		expect(inspectorWidthVariable()).toBe("340px");
 	});
@@ -4295,34 +4294,52 @@ describe("SessionView", () => {
 		await waitFor(() => expect(useUiStore.getState().isSidebarOpen).toBe(true));
 	});
 
-	it.each([[false, true], [true, false]])(
-		"restores the inspector immediately when navigating from %s to %s",
-		(from, to) => {
-			act(() => {
-				useUiStore.getState().setInspectorOpen("sess-1", from);
-				useUiStore.getState().setInspectorOpen("sess-2", to);
-			});
-			const { rerender } = render(<SessionView sessionId="sess-1" />);
-			rerender(<SessionView sessionId="sess-2" />);
-
+	it.each([false, true])("preserves inspector visibility (%s) across task navigation", (isOpen) => {
+		useUiStore.getState().setInspectorOpen(isOpen);
+		const { rerender } = render(<SessionView sessionId="sess-1" />);
+		for (const sessionId of ["sess-2", "sess-cross-project", "sess-1"]) {
+			rerender(<SessionView sessionId={sessionId} />);
 			const pane = screen.getByTestId("panel-inspector");
-			expect(pane).toHaveAttribute("data-state", to ? "expanded" : "collapsed");
-			if (to) expect(pane).not.toHaveAttribute("hidden");
+			expect(pane).toHaveAttribute("data-state", isOpen ? "expanded" : "collapsed");
+			if (isOpen) expect(pane).not.toHaveAttribute("hidden");
 			else {
 				expect(pane).toHaveAttribute("hidden");
 				expect(pane).toHaveAttribute("inert");
 			}
 			expect(screen.getByTestId("panel-group")).not.toHaveAttribute("data-workspace-resizing");
-			expect(inspectorOpen("sess-1")).toBe(from);
-			expect(inspectorOpen("sess-2")).toBe(to);
-		},
-	);
+		}
+	});
+
+	it("keeps the chat inspector open across standalone remounts until explicitly closed", () => {
+		const standalone: WorkspaceSession = {
+			...workerSession("sess-1"), id: "standalone", workspaceId: "__standalone__", mode: "chat",
+		};
+		workerSession("sess-1").mode = "chat";
+		workspaceQueryState.data = [...workspaces, {
+			id: "__standalone__", name: "Standalone", path: "", type: "main", kind: "standalone", sessions: [standalone],
+		}];
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
+		const view = render(<SessionView key="sess-1" sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
+		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
+		view.rerender(<SessionView key="standalone" sessionId="standalone" />);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
+		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+		view.rerender(<SessionView key="sess-1" sessionId="sess-1" />);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
+		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
+		fireEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
+		for (const sessionId of ["standalone", "sess-2", "sess-1"]) {
+			view.rerender(<SessionView key={sessionId} sessionId={sessionId} />);
+			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		}
+	});
 
 	it("mounts the inspector in sync when navigating from an orchestrator session", () => {
 		const { rerender } = render(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
+		expect(inspectorOpen()).toBe(true);
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		rerender(<SessionView sessionId="sess-1" />);
 
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
@@ -4330,29 +4347,30 @@ describe("SessionView", () => {
 	});
 
 	it("expands on the first toggle after a closed worker inspector remounts", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-2", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		rerender(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-2", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		rerender(<SessionView sessionId="sess-2" />);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
-		expect(inspectorOpen("sess-2")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 	});
 
 	it("starts the orchestrator inspector closed on Summary and opens it with the inspector shortcut", () => {
+		useUiStore.getState().setInspectorOpen(false);
 		render(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen("sess-orch")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen("sess-orch")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByRole("button", { name: "Close inspector panel" })).toHaveAttribute("aria-pressed", "true");
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
 	});
@@ -4365,7 +4383,7 @@ describe("SessionView", () => {
 			act(() => {
 				useUiStore.getState().setSubagentsAvailable("sess-orch", true);
 				useUiStore.getState().setInspectorView("sess-orch", "browser");
-				useUiStore.getState().setInspectorOpen("sess-orch", true);
+				useUiStore.getState().setInspectorOpen(true);
 			});
 			const split = screen.getByTestId("panel-group");
 			expect(split).toHaveAttribute("data-workspace-mode", "browser");
@@ -4377,7 +4395,7 @@ describe("SessionView", () => {
 			expect(split).toHaveAttribute("data-workspace-resizing", "true");
 			expect(split).toHaveAttribute("data-workspace-mode", "utility");
 			expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("subagents");
-			expect(inspectorOpen("sess-orch")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -4468,7 +4486,7 @@ describe("SessionView", () => {
 
 			expect(await screen.findByText("selected data.parquet")).toBeInTheDocument();
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 		} finally {
 			delete worker.artifactFiles;
 		}
@@ -4520,14 +4538,14 @@ describe("SessionView", () => {
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
 			act(() => {
-				useUiStore.getState().setInspectorOpen("sess-1", true);
+				useUiStore.getState().setInspectorOpen(true);
 				useUiStore.getState().setInspectorView("sess-1", "browser");
 			});
 			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
 			view.rerender(<SessionView sessionId="sess-1" />);
 
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("browser");
-			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
 			expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
 		} finally {
@@ -4542,7 +4560,7 @@ describe("SessionView", () => {
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
 			act(() => {
-				useUiStore.getState().setInspectorOpen("sess-1", true);
+				useUiStore.getState().setInspectorOpen(true);
 				useUiStore.getState().setInspectorView("sess-1", "browser");
 			});
 			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
@@ -4560,7 +4578,7 @@ describe("SessionView", () => {
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
 			act(() => {
-				useUiStore.getState().setInspectorOpen("sess-1", true);
+				useUiStore.getState().setInspectorOpen(true);
 				useUiStore.getState().setInspectorView("sess-1", "files");
 			});
 			worker.artifactFiles = [{ id: "a1", kind: "file", name: "shot.png", path: "shot.png", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
@@ -4580,7 +4598,7 @@ describe("SessionView", () => {
 		try {
 			const view = render(<SessionView sessionId="sess-1" />);
 			act(() => {
-				useUiStore.getState().setInspectorOpen("sess-1", true);
+				useUiStore.getState().setInspectorOpen(true);
 				useUiStore.getState().setInspectorView("sess-1", "files");
 			});
 			worker.artifactFiles = [{ id: "a1", kind: "file", name: "shot.png", path: "shot.png", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
@@ -4655,11 +4673,12 @@ describe("SessionView", () => {
 	});
 
 	it("opens orchestrator chat files in the center without revealing Browser", async () => {
+		useUiStore.getState().setInspectorOpen(false);
 		workerSession("sess-orch").mode = "chat";
 		render(<SessionView sessionId="sess-orch" />);
 		fireEvent.click(screen.getByRole("button", { name: "open chat basename" }));
 		await waitFor(() => expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument());
-		expect(inspectorOpen("sess-orch")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
 	});
 
@@ -4676,7 +4695,7 @@ describe("SessionView", () => {
 			toJSON: () => ({}),
 		} as DOMRect;
 		const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(dockRect);
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		try {
 			render(<SessionView sessionId="sess-1" />);
 
@@ -4705,7 +4724,7 @@ describe("SessionView", () => {
 
 	it("does not reserve the traffic-light band during native macOS fullscreen", () => {
 		nativeFullScreenMock.mockReturnValue(true);
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
@@ -4726,7 +4745,7 @@ describe("SessionView", () => {
 	});
 
 	it("opens the files view in the inspector rail first", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -4739,7 +4758,7 @@ describe("SessionView", () => {
 	});
 
 	it("opens a selected tree file in a center tab while retaining the right-side tree", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -4757,7 +4776,7 @@ describe("SessionView", () => {
 	});
 
  it("keeps a workspace file mounted when opening the same path from a historical source",()=>{
-  act(()=>useUiStore.getState().setInspectorOpen("sess-1",true));
+  act(()=>useUiStore.getState().setInspectorOpen(true));
   render(<SessionView sessionId="sess-1"/>);
   fireEvent.click(screen.getByRole("button",{name:"open files"}));
   fireEvent.click(screen.getByRole("button",{name:"select src/App.tsx"}));
@@ -4772,7 +4791,7 @@ describe("SessionView", () => {
  });
 
 	it("toggles the header whole-file feedback composer on repeat", async () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -4786,7 +4805,7 @@ describe("SessionView", () => {
 	});
 
 	it("applies the Files split preference to a diff opened in the center", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -4799,7 +4818,7 @@ describe("SessionView", () => {
 	});
 
 	it("opens a review file target directly in center without opening Files", async () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByText("view review file"));
@@ -4809,7 +4828,7 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("session-file-workspace")).toHaveTextContent("src/panel.tsx");
 		expect(screen.getByTestId("session-file-workspace")).toHaveAttribute("data-mode", "diff");
 		expect(screen.getByText("terminal center")).toBeInTheDocument();
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(screen.queryByRole("button", { name: "files center" })).not.toBeInTheDocument();
 	});
 
@@ -4874,7 +4893,7 @@ describe("SessionView", () => {
 
 			expect(screen.getByText("selected out/report.md")).toBeInTheDocument();
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		} finally {
 			delete worker.artifactFiles;
@@ -4893,7 +4912,7 @@ describe("SessionView", () => {
 			expect(screen.getByText("selected report.html")).toBeInTheDocument();
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
 			expect(chatViewPostMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
-			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		} finally {
 			delete worker.artifactFiles;
@@ -4913,7 +4932,7 @@ describe("SessionView", () => {
 
 			expect(screen.getByText(`selected ${path}`)).toBeInTheDocument();
 			expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("artifacts");
-			expect(inspectorOpen("sess-orch")).toBe(true);
+			expect(inspectorOpen()).toBe(true);
 			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		} finally {
 			delete orchestrator.artifactFiles;
@@ -4947,7 +4966,7 @@ describe("SessionView", () => {
 			return { data: { reviewerHandleId: "", reviews: [], runs: [] }, error: undefined };
 		});
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "view review basename" }));
@@ -4985,7 +5004,7 @@ describe("SessionView", () => {
 			return { data: { reviewerHandleId: "", reviews: [], runs: [] }, error: undefined };
 		});
 
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open chat basename" }));
@@ -4993,12 +5012,12 @@ describe("SessionView", () => {
 		await screen.findByTestId("session-file-workspace");
 		expect(screen.getByTestId("session-file-workspace")).toHaveTextContent("docs/notes.txt");
 		expect(screen.getByTestId("session-file-workspace")).toHaveAttribute("data-line", "120");
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 	});
 
 	it("does not carry a maximized Files view into the next session", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-		act(() => useUiStore.getState().setInspectorOpen("sess-2", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		const view = render(<SessionView sessionId="sess-1" />);
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
 		fireEvent.click(within(screen.getByTestId("panel-inspector")).getByRole("button", { name: "files rail" }));
@@ -5010,7 +5029,7 @@ describe("SessionView", () => {
 	});
 
 	it("maximizes files over the whole app window and returns to the rail", () => {
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -5040,7 +5059,7 @@ describe("SessionView", () => {
 
 	it("does not reserve the traffic-light band for maximized files during native macOS fullscreen", () => {
 		nativeFullScreenMock.mockReturnValue(true);
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 
 		fireEvent.click(screen.getByRole("button", { name: "open files" }));
@@ -5059,7 +5078,7 @@ describe("SessionView", () => {
 		rerender(<SessionView sessionId="sess-1" />);
 
 		expect(screen.getByText("terminal center")).toBeInTheDocument();
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
 		expect(browserUnseen("sess-1")).toBe(false);
 		expect(navigateMock).not.toHaveBeenCalled();
@@ -5067,14 +5086,14 @@ describe("SessionView", () => {
 
 	it("opens a collapsed inspector on Browser when a new live preview arrives", () => {
 		const worker = workerSession("sess-1");
-		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+		act(() => useUiStore.getState().setInspectorOpen(false));
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
 
 		worker.previewUrl = "http://localhost:5173/";
 		worker.previewRevision = 1;
 		rerender(<SessionView sessionId="sess-1" />);
 
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
 		expect(browserUnseen("sess-1")).toBe(false);
 	});
@@ -5175,7 +5194,7 @@ describe("SessionView", () => {
 		workspaceQueryState.isLoading = false;
 		rerender(<SessionView sessionId="sess-2" />);
 
-		expect(inspectorOpen("sess-2")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).not.toHaveAttribute("inert");
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(browserUnseen("sess-2")).toBe(false);
@@ -5189,9 +5208,8 @@ describe("SessionView", () => {
 		act(() => {
 			useUiStore.setState({
 				inspectorSessions: {
-					"sess-1": { isOpen: true, view: "summary" },
+					"sess-1": { view: "summary" },
 					"sess-2": {
-						isOpen: true,
 						view: "summary",
 						browserContentRevealed: true,
 					},
@@ -5220,14 +5238,14 @@ describe("SessionView", () => {
 
 		act(() => {
 			useUiStore.getState().setInspectorView("sess-1", "summary");
-			useUiStore.getState().setInspectorOpen("sess-1", false);
+			useUiStore.getState().setInspectorOpen(false);
 		});
 
 		worker.previewUrl = undefined;
 		worker.previewRevision = 2;
 		rerender(<SessionView sessionId="sess-1" />);
 
-		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(inspectorOpen()).toBe(false);
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 		expect(browserUnseen("sess-1")).toBe(false);
 
@@ -5235,7 +5253,7 @@ describe("SessionView", () => {
 		worker.previewRevision = 3;
 		rerender(<SessionView sessionId="sess-1" />);
 
-		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(inspectorOpen()).toBe(true);
 		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
 		expect(browserUnseen("sess-1")).toBe(false);
 	});

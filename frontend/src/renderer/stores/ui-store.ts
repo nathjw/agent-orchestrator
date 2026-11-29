@@ -60,7 +60,6 @@ export type WorkbenchTab = "changes" | "files" | "terminal";
 export type InspectorView = "summary" | "reviews" | "browser" | "sideChat" | "subagents" | "files" | "artifacts";
 
 export type InspectorSessionState = {
-	isOpen: boolean;
 	view: InspectorView;
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
@@ -187,6 +186,8 @@ export type UiState = {
 	workbenchTab: WorkbenchTab;
 	/** The user's durable sidebar preference. */
 	isSidebarOpen: boolean;
+	/** Shared across task and standalone navigation; tab content remains session-scoped. */
+	isInspectorOpen: boolean;
 	inspectorSessions: Record<string, InspectorSessionState>;
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
@@ -326,8 +327,8 @@ export type UiState = {
 	/** Refresh resolvedTheme from OS without writing light/dark to storage. */
 	syncSystemTheme: () => void;
 	toggleSidebar: () => void;
-	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
-	toggleInspector: (sessionId: string) => void;
+	setInspectorOpen: (isOpen: boolean) => void;
+	toggleInspector: () => void;
 	setInspectorView: (sessionId: string, view: InspectorView) => void;
 	/**
 	 * Runs the "entering this session" defaults — Summary tab, baseline browser
@@ -449,13 +450,7 @@ function loginTaken(state: UiState, waiting: LoginReturn): Partial<UiState> {
 }
 
 function inspectorState(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorSessionState {
-	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
-}
-
-/** Opening a session keeps the inspector closed until the user (or a browser
- *  reveal) opens it; read every open check through here so that default can't drift. */
-export function inspectorIsOpen(sessions: Record<string, InspectorSessionState>, sessionId: string): boolean {
-	return sessions[sessionId]?.isOpen ?? false;
+	return sessions[sessionId] ?? { view: "summary" };
 }
 
 /**
@@ -489,6 +484,7 @@ const initialDeveloperModeValue = initialDeveloperMode();
 export const useUiStore = create<UiState>((set, get) => ({
 	workbenchTab: "changes",
 	isSidebarOpen: initialSidebarOpen(),
+	isInspectorOpen: false,
 	inspectorSessions: {},
 	isCommandPaletteOpen: false,
 	newChatSending: false,
@@ -691,26 +687,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 			getLocalStorage()?.setItem(sidebarStorageKey, String(isSidebarOpen));
 			return { isSidebarOpen };
 		}),
-	setInspectorOpen: (sessionId, isOpen) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, isOpen },
-				},
-			};
-		}),
-	toggleInspector: (sessionId) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, isOpen: !current.isOpen },
-				},
-			};
-		}),
+	setInspectorOpen: (isInspectorOpen) => set({ isInspectorOpen }),
+	toggleInspector: () => set((state) => ({ isInspectorOpen: !state.isInspectorOpen })),
 	setInspectorView: (sessionId, view) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);

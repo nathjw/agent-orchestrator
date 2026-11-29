@@ -1940,7 +1940,7 @@ describe("SessionsBoard", () => {
 
 describe("SessionsBoard artifacts", () => {
 	beforeEach(() => {
-		useUiStore.setState({ inspectorSessions: {}, workspaceFileOpenRequest: null });
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {}, workspaceFileOpenRequest: null });
 	});
 
 	const artifact = (name: string, updatedAt: string, kind: "html" | "markdown" = "markdown") => ({
@@ -2024,8 +2024,9 @@ describe("SessionsBoard artifacts", () => {
 			await userEvent.click(within(list).getByRole("button", { name: "Open in inspector" }));
 			// SessionView initializes the inspector when navigation mounts a session.
 			useUiStore.getState().initializeInspectorSession("s-art", false, true);
+			expect(useUiStore.getState().isInspectorOpen).toBe(true);
 			expect(useUiStore.getState().inspectorSessions["s-art"]).toMatchObject({
-				initialized: true, isOpen: true, view: "artifacts",
+				initialized: true, view: "artifacts",
 			});
 			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 			expect(navigateMock).toHaveBeenCalledTimes(1);

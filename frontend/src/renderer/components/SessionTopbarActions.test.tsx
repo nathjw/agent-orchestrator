@@ -589,7 +589,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 
 describe("SessionTopbarActions panel controls", () => {
 	it("leaves inspector and notification controls to the panel", () => {
-		useUiStore.setState({ inspectorSessions: { "sess-1": { isOpen: true, view: "summary" } } });
+		useUiStore.setState({ isInspectorOpen: true, inspectorSessions: { "sess-1": { view: "summary" } } });
 		renderTopbarSessions([worker], "sess-1");
 
 		expect(screen.queryByRole("button", { name: "Close inspector panel" })).not.toBeInTheDocument();

@@ -168,7 +168,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		const uiKey = sessionUiKey(session.id, hostId);
 		useUiStore.getState().initializeInspectorSession(uiKey, Boolean(session.previewUrl), true);
 		useUiStore.getState().setInspectorView(uiKey, "artifacts");
-		useUiStore.getState().setInspectorOpen(uiKey, true);
+		useUiStore.getState().setInspectorOpen(true);
 		openSession(session);
 	}, [openSession, hostId]);
 

@@ -578,7 +578,7 @@ function TaskAgentSurface({
 		const state = useUiStore.getState();
 		const key = sessionUiKey(fileSessionId, hostId);
 		state.setInspectorView(key, "files");
-		state.setInspectorOpen(key, true);
+		state.setInspectorOpen(true);
 		if (typeof path === "string" && path) onOpenFile(path);
 	}, [fileSessionId, hostId, onOpenFile]);
 	const client = clientForSessionHost(hostId);

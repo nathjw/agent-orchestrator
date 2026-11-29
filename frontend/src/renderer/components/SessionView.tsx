@@ -144,7 +144,7 @@ import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/te
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { focusAfterPaint, useSessionShortcut } from "../hooks/useAppShortcut";
 import { openComposerModelPicker } from "../lib/composer-shortcuts";
-import { inspectorIsOpen, useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
+import { useResolvedTheme, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useSideChatsAvailable } from "../lib/side-chats";
 import {
 	INSPECTOR_SEPARATOR_RESERVE_PX,
@@ -194,8 +194,8 @@ function previewRevealKey(previewUrl?: string, previewRevision?: number): string
 
 function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
 	if (browserPoppedOut) return true;
-	const { inspectorSessions } = useUiStore.getState();
-	return inspectorIsOpen(inspectorSessions, sessionId) && (inspectorSessions[sessionId]?.view ?? "summary") === "browser";
+	const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
+	return isInspectorOpen && (inspectorSessions[sessionId]?.view ?? "summary") === "browser";
 }
 
 // workingReviewerSurface is the live reviewer to show when the selected one is
@@ -323,7 +323,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// The session's own organization decides whether it can be shared (feature=share).
 	const theme = useResolvedTheme();
 	const browserOnly = Boolean(session && isOrchestratorSession(session));
-	const isInspectorOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
+	const isInspectorOpen = useUiStore((state) => state.isInspectorOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
 	const [subagentContainer, setSubagentContainer] = useState<HTMLDivElement | null>(null);
@@ -331,7 +331,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const subagentsAvailable = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.subagentsAvailable));
 	const inspectorView = useUiStore((state) => state.inspectorSessions[uiSessionId]?.view ?? "summary");
 	const browserUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen));
-	const setInspectorOpenForSession = useUiStore((state) => state.setInspectorOpen);
+	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const toggleInspector = useUiStore((state) => state.toggleInspector);
 	const setInspectorViewForSession = useUiStore((state) => state.setInspectorView);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -1933,8 +1933,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		setFilesPoppedOut(false);
 		setFilesChangedOnly(uiSessionId, true);
 		transitionInspectorView("files");
-		setInspectorOpenForSession(uiSessionId, true);
-	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpenForSession, transitionInspectorView]);
+		setInspectorOpen(true);
+	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpen, transitionInspectorView]);
 
 	const fetchWorkspaceFiles = useCallback(async () => {
 		return queryClient.fetchQuery(
@@ -1947,13 +1947,13 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
-			setInspectorOpenForSession(uiSessionId, true);
+			setInspectorOpen(true);
 			setArtifactRequestsBySession((current) => ({
 				...current,
 				[uiSessionId]: { feedback: target.feedback, path: target.path, key: (current[uiSessionId]?.key ?? 0) + 1 },
 			}));
 		},
-		[sessionId, setInspectorOpenForSession, transitionInspectorView, uiSessionId],
+		[sessionId, setInspectorOpen, transitionInspectorView, uiSessionId],
 	);
 
 	// A deliverable the agent registers with `ao artifact add` while the user
@@ -1993,9 +1993,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		);
 		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
-		const inspector = useUiStore.getState().inspectorSessions[uiSessionId];
+		const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
+		const inspector = inspectorSessions[uiSessionId];
 		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
-			|| Boolean(inspector?.isOpen && (inspector.view === "files" || (inspector.view === "browser" && hasBrowserContent)));
+			|| Boolean(isInspectorOpen && (inspector?.view === "files" || (inspector?.view === "browser" && hasBrowserContent)));
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
@@ -2141,9 +2142,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			if (next) setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(next);
 			transitionInspectorView("files");
-			setInspectorOpenForSession(uiSessionId, true);
+			setInspectorOpen(true);
 		},
-		[sessionId, uiSessionId, setInspectorOpenForSession, transitionInspectorView],
+		[sessionId, uiSessionId, setInspectorOpen, transitionInspectorView],
 	);
 
 	const handleToggleBrowserPopOut = useCallback(
@@ -2190,8 +2191,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// resizes the inspector to the utility width instead of snapping to it.
 	const revealSubagentsPanel = useCallback(() => {
 		transitionInspectorView("subagents");
-		setInspectorOpenForSession(uiSessionId, true);
-	}, [setInspectorOpenForSession, transitionInspectorView, uiSessionId]);
+		setInspectorOpen(true);
+	}, [setInspectorOpen, transitionInspectorView, uiSessionId]);
 
 	const revealBrowserPanel = useCallback(() => {
 		setBrowserContentRevealed(uiSessionId, true);
@@ -2199,8 +2200,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		if (browserIsVisible(uiSessionId, browserPoppedOut)) return;
 		setFilesPoppedOut(false);
 		transitionInspectorView("browser");
-		setInspectorOpenForSession(uiSessionId, true);
-	}, [browserPoppedOut, uiSessionId, setBrowserContentRevealed, setBrowserUnseen, transitionInspectorView, setInspectorOpenForSession]);
+		setInspectorOpen(true);
+	}, [browserPoppedOut, uiSessionId, setBrowserContentRevealed, setBrowserUnseen, transitionInspectorView, setInspectorOpen]);
 
 	useEffect(() => {
 		if (!hasInspector) return;
@@ -2237,7 +2238,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const handleToggleInspector = useCallback(() => {
 		if (browserOnly && inspectorView === "browser") setBrowserContentRevealed(uiSessionId, true);
-		toggleInspector(uiSessionId);
+		toggleInspector();
 	}, [browserOnly, inspectorView, uiSessionId, toggleInspector, setBrowserContentRevealed]);
 
 	// Keyboard commands scoped to the session on screen. The main process matches
@@ -2254,7 +2255,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				isInspectorOpen &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
-			if (showingDiff) setInspectorOpenForSession(uiSessionId, false);
+			if (showingDiff) setInspectorOpen(false);
 			else prepareFilesInspector();
 		},
 		hasInspector,
