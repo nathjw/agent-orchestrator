@@ -47,6 +47,12 @@ func TestNativeOutgoingManagerRequiresExactAcceptance(t *testing.T) {
 	if len(store.failures) != 2 || store.failures[0] != "failed" || store.failures[1] != "unconfirmed" {
 		t.Fatalf("failures=%v", store.failures)
 	}
+	// A quoted/generated-looking body is still a real send at this boundary.
+	beforeEnvelope := store.reservations
+	store.state = "sent"
+	if err := m.send(t.Context(), "target", domain.WrapSessionDelivery("quoted-id", "quoted body"), "quoted-send", opts); err != nil || store.reservations != beforeEnvelope+1 {
+		t.Fatalf("envelope-like body bypassed recording: %v", err)
+	}
 	store.state = "unconfirmed"
 	// No messenger/runtime is configured: a replay must return before either.
 	if err := m.send(t.Context(), "target", "original", "stable", opts); !errors.Is(err, ErrDeliveryUnconfirmed) {

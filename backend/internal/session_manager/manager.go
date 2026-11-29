@@ -5595,17 +5595,16 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 
 	untrackedDelivery := clientMessageID == ""
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination {
-		key, finish, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
-		if err != nil {
-			return err
-		}
-		if duplicate {
-			return nil
-		}
-		clientMessageID = key
-		defer func() { finish(sendErr) }()
+	// Logging uses trusted provenance, not envelope-like text in the body.
+	key, finish, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
+	if err != nil {
+		return err
 	}
+	if duplicate {
+		return nil
+	}
+	clientMessageID = key
+	defer func() { finish(sendErr) }()
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
