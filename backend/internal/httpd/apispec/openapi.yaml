@@ -28184,7 +28184,6 @@ components:
       - position
       - promptPreview
       - lead
-      - reviewer
       - taskAgentCount
       - autoReview
       - mode
@@ -28194,6 +28193,7 @@ components:
       - revision
       - createdAt
       - updatedAt
+      - reviewer
       type: object
     WorkQueueLane:
       properties:
