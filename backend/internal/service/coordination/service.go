@@ -29,16 +29,19 @@ var (
 
 // Input is the normalized request saved before any provider I/O.
 type Input struct {
-	PauseID            string           `json:"pauseId,omitempty"`
-	PauseStage         string           `json:"pauseStage,omitempty"`
-	RequestID          string           `json:"requestId" minLength:"1" maxLength:"96"`
-	CallerSessionID    domain.SessionID `json:"callerSessionId"`
-	NotificationPolicy string           `json:"notificationPolicy" enum:"on-completion"`
-	Operation          string           `json:"operation" enum:"spawn,send,steer"`
-	TargetSessionID    domain.SessionID `json:"targetSessionId,omitempty"`
-	Message            string           `json:"message,omitempty" maxLength:"102400"`
-	Spawn              *SpawnSpec       `json:"spawn,omitempty"`
-	AfterRequests      []string         `json:"afterRequests,omitempty" maxItems:"16"`
+	// ProducerMetadata is internal-only; public DTOs cannot supply provenance.
+	ProducerMetadata   *domain.MessageMetadata `json:"-"`
+	Purpose            domain.MessagePurpose   `json:"purpose,omitzero"`
+	PauseID            string                  `json:"pauseId,omitempty"`
+	PauseStage         string                  `json:"pauseStage,omitempty"`
+	RequestID          string                  `json:"requestId" minLength:"1" maxLength:"96"`
+	CallerSessionID    domain.SessionID        `json:"callerSessionId"`
+	NotificationPolicy string                  `json:"notificationPolicy" enum:"on-completion"`
+	Operation          string                  `json:"operation" enum:"spawn,send,steer"`
+	TargetSessionID    domain.SessionID        `json:"targetSessionId,omitempty"`
+	Message            string                  `json:"message,omitempty" maxLength:"102400"`
+	Spawn              *SpawnSpec              `json:"spawn,omitempty"`
+	AfterRequests      []string                `json:"afterRequests,omitempty" maxItems:"16"`
 }
 
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
@@ -121,8 +124,8 @@ type Spawner interface {
 // Messenger preserves the native protocol's semantic acceptance and idempotency
 // contracts. Steer returns the actual AO turn that absorbed the guidance.
 type Messenger interface {
-	Submit(context.Context, domain.SessionID, string, string, domain.SessionID) error
-	Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error)
+	Submit(context.Context, domain.SessionID, string, string, domain.SessionID, *domain.MessageMetadata) error
+	Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error)
 }
 
 // InputGate fences new delegation against locking or replacing its caller.
@@ -175,6 +178,9 @@ func New(d Deps) *Service {
 // Submit reserves the callback first. A fast child can finish while this call
 // is still returning and its durable outcome remains observable.
 func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationWork, error) {
+	if err := input.Purpose.Validate(); err != nil {
+		return domain.CoordinationWork{}, apierr.Invalid("INVALID_MESSAGE_PURPOSE", err.Error(), nil)
+	}
 	if input.NotificationPolicy != "on-completion" {
 		return domain.CoordinationWork{}, apierr.Invalid("NOTIFICATION_POLICY_REQUIRED", "Choose --notify on-completion or --notify none explicitly", nil)
 	}
@@ -246,11 +252,14 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 	if err := s.requireNativeProtocol(ctx, caller); err != nil {
 		return domain.CoordinationWork{}, err
 	}
+	var recipient *domain.MessageIdentity
 	if input.TargetSessionID != "" {
 		target, err := s.requireSession(ctx, input.TargetSessionID)
 		if err != nil {
 			return domain.CoordinationWork{}, err
 		}
+		identity := domain.SessionMessageIdentity(target)
+		recipient = &identity
 		if input.Operation == "steer" && domain.NormalizeSessionMode(target.Mode) != domain.SessionModeChat {
 			return domain.CoordinationWork{}, apierr.Invalid("WORK_STEER_REQUIRES_CHAT", "Steering requires a Chat target; use a normal send for Terminal", nil)
 		}
@@ -261,7 +270,36 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 			return domain.CoordinationWork{}, err
 		}
 	}
-	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: input.RequestID,
+	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, domain.CoordinationWorkDeliveryID(input.RequestID), input.Purpose, domain.SessionMessageIdentity(caller))
+	metadata.Sender = &metadata.Emitter
+	if input.ProducerMetadata != nil {
+		captured := *input.ProducerMetadata
+		metadata = &captured
+		if metadata.Sender != nil && metadata.Sender.SessionID == caller.ID {
+			identity := domain.SessionMessageIdentity(caller)
+			metadata.Sender = &identity
+		}
+	}
+	metadata.RequestID = input.RequestID
+	metadata.RelatedRequestIDs = input.AfterRequests
+	if len(input.AfterRequests) > 0 {
+		metadata.SourceKind = domain.MessageSourceJoin
+		metadata.Emitter = domain.DaemonMessageIdentity()
+		metadata.Sender = nil
+		metadata.Intent = domain.MessageIntentRequest
+	}
+	if input.PauseID != "" {
+		metadata.SourceKind = domain.MessageSourcePause
+		metadata.Emitter = domain.DaemonMessageIdentity()
+		metadata.Sender = nil
+		metadata.Intent = domain.MessageIntentWorkflowFollowup
+	}
+
+	if input.Operation == "spawn" && input.Purpose.Intent == "" {
+		metadata.Intent = domain.MessageIntentTaskStartRequest
+	}
+	metadata.Recipient = recipient
+	w, _, err := s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{MessageMetadata: metadata, ID: input.RequestID,
 		CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation,
 		RequestHash: fingerprint, PayloadJSON: string(payload), CreatedAt: s.d.Now().UTC()})
 	if err != nil {
@@ -635,13 +673,13 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	}
 	key := domain.CoordinationWorkDeliveryID(w.ID)
 	if w.Operation == "steer" {
-		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, sender, recovering)
+		turnID, err := s.d.Messenger.Steer(ctx, target.ID, input.Message, key, sender, recovering, w.MessageMetadata)
 		if err != nil {
 			return s.dispatchError(ctx, w, mode, err)
 		}
 		return s.d.Store.AcceptCoordinationChatTurn(ctx, w.ID, turnID, s.d.Now().UTC())
 	}
-	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender)
+	err = s.d.Messenger.Submit(ctx, target.ID, input.Message, key, sender, w.MessageMetadata)
 	if err != nil {
 		return s.dispatchError(ctx, w, mode, err)
 	}
@@ -802,7 +840,7 @@ func (s *Service) deliverWake(ctx context.Context, w domain.CoordinationWork) er
 			return err
 		}
 	}
-	err = s.d.Messenger.Submit(ctx, caller.ID, completionMessage(w), domain.CoordinationWakeDeliveryID(w.ID), w.TargetSessionID)
+	err = s.d.Messenger.Submit(ctx, caller.ID, completionMessage(w), domain.CoordinationWakeDeliveryID(w.ID), w.TargetSessionID, s.resultMetadata(ctx, w))
 	if err == nil {
 		return s.d.Store.SetCoordinationWakeState(ctx, w.ID, "accepted", "", s.d.Now().UTC())
 	}

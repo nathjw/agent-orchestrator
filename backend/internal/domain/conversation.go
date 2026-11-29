@@ -682,8 +682,9 @@ type ConversationDiffFile struct {
 // delivered, so the queue survives a daemon restart as data rather than living
 // only in a controller's memory.
 type QueuedTurn struct {
-	TurnID string
-	Text   string
+	MessageMetadata *MessageMetadata
+	TurnID          string
+	Text            string
 	// ClientMessageID is carried through to the provider so a dispatch retried
 	// after a crash cannot produce a second provider turn.
 	ClientMessageID string
@@ -713,6 +714,7 @@ type RetryPrompt struct {
 
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
+	MessageMetadata *MessageMetadata `json:"messageMetadata,omitempty"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.
 	InteractionAt  time.Time `json:"-"`
 	ID             string    `json:"id"`

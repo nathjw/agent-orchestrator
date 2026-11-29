@@ -24,7 +24,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 		var err error
 		row, err = q.CreateReport(ctx, gen.CreateReportParams{
 			ID: rec.ID, SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID),
-			State: string(rec.State), Note: rec.Note, Message: rec.Message,
+			MessageMetadataJson: rec.MessageMetadata.JSON(), State: string(rec.State), Note: rec.Note, Message: rec.Message,
 			CreatedAt: rec.CreatedAt, AvailableAt: rec.AvailableAt,
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 		})
@@ -313,7 +313,8 @@ func orderedReportRows(rows []gen.Report) []gen.Report {
 
 func reportFromGen(r gen.Report) domain.ReportRecord {
 	return domain.ReportRecord{
-		ID: r.ID, SessionID: domain.SessionID(r.SessionID), ProjectID: domain.ProjectID(r.ProjectID),
+		MessageMetadata: domain.ParseMessageMetadata(r.MessageMetadataJson),
+		ID:              r.ID, SessionID: domain.SessionID(r.SessionID), ProjectID: domain.ProjectID(r.ProjectID),
 		State: domain.ReportState(r.State), Note: r.Note, Message: r.Message, CreatedAt: r.CreatedAt,
 		DeliveryState: domain.ReportDeliveryState(r.DeliveryState), AvailableAt: r.AvailableAt,
 		SettlementDeadline: timeFromNull(r.SettlementDeadline), RepeatCount: r.RepeatCount,

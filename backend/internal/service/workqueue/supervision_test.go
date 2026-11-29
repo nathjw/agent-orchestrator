@@ -231,11 +231,11 @@ func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
 
 type queueMessageSink struct{ calls int }
 
-func (m *queueMessageSink) Submit(context.Context, domain.SessionID, string, string, domain.SessionID) error {
+func (m *queueMessageSink) Submit(context.Context, domain.SessionID, string, string, domain.SessionID, *domain.MessageMetadata) error {
 	m.calls++
 	return nil
 }
-func (m *queueMessageSink) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (m *queueMessageSink) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	m.calls++
 	return "steered-turn", nil
 }

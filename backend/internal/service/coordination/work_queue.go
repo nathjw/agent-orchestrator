@@ -19,12 +19,23 @@ type queueContinuationStore interface {
 
 // TrackQueueInput records daemon-owned input without a completion callback.
 // Unlike public self-send, it never holds the target's input lease while sending.
-func (s *Service) TrackQueueInput(ctx context.Context, id string, target domain.SessionID, message string) (domain.CoordinationWork, error) {
+func (s *Service) TrackQueueInput(ctx context.Context, id string, target domain.SessionID, message string, metadata ...*domain.MessageMetadata) (domain.CoordinationWork, error) {
 	if !domain.ValidCoordinationRequestID(id) || target == "" || message == "" || len(message) > 4096 {
 		return domain.CoordinationWork{}, fmt.Errorf("invalid queue startup input")
 	}
 	input := Input{RequestID: id, CallerSessionID: target, TargetSessionID: target, Operation: "send", Message: message}
 	w := internalQueueWork(input, s.d.Now().UTC())
+	if len(metadata) > 0 {
+		w.MessageMetadata = metadata[0]
+	}
+	if w.MessageMetadata == nil {
+		w.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(id), domain.MessagePurpose{Intent: domain.MessageIntentUnknown}, domain.DaemonMessageIdentity())
+	}
+	w.MessageMetadata.RequestID = id
+	if rec, found, err := s.d.Store.GetSession(ctx, target); err == nil && found {
+		identity := domain.SessionMessageIdentity(rec)
+		w.MessageMetadata.Recipient = &identity
+	}
 	out, _, err := s.d.Store.ReserveCoordinationWork(ctx, w)
 	s.Wake()
 	return out, err
@@ -33,7 +44,9 @@ func (s *Service) TrackQueueInput(ctx context.Context, id string, target domain.
 func internalQueueWork(input Input, nowTime time.Time) domain.CoordinationWork {
 	payload, _ := json.Marshal(input)
 	hash := sha256.Sum256(payload)
-	return domain.CoordinationWork{ID: input.RequestID, RequestHash: hex.EncodeToString(hash[:]), PayloadJSON: string(payload), CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation, WakeState: "unavailable", CreatedAt: nowTime}
+	metadata := domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(input.RequestID), domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
+	metadata.RequestID = input.RequestID
+	return domain.CoordinationWork{MessageMetadata: metadata, ID: input.RequestID, RequestHash: hex.EncodeToString(hash[:]), PayloadJSON: string(payload), CallerSessionID: input.CallerSessionID, TargetSessionID: input.TargetSessionID, Operation: input.Operation, WakeState: "unavailable", CreatedAt: nowTime}
 }
 
 // ContinueQueueWork replaces only a proven interrupted requested turn. The saved
@@ -66,7 +79,10 @@ func (s *Service) ContinueQueueWork(ctx context.Context, item string, generation
 	hash := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", item, w.ID, generation)))
 	id := "queue-resume-" + hex.EncodeToString(hash[:20])
 	input := Input{RequestID: id, CallerSessionID: w.CallerSessionID, TargetSessionID: w.TargetSessionID, Operation: "send", Message: "[AO work queue resumed] Continue your existing assignment from its saved state. The queue was paused and its running turn was interrupted. Preserve existing work and finish the assignment; do not repeat completed work. Normal AO completion reporting remains active."}
-	_, err := st.ReserveWorkQueueContinuation(ctx, w.ID, item, generation, internalQueueWork(input, s.d.Now().UTC()))
+	continuation := internalQueueWork(input, s.d.Now().UTC())
+	continuation.MessageMetadata.WorkItemID = item
+	continuation.MessageMetadata.ReplyTo = domain.CoordinationWorkDeliveryID(w.ID)
+	_, err := st.ReserveWorkQueueContinuation(ctx, w.ID, item, generation, continuation)
 	s.Wake()
 	return err == nil, err
 }

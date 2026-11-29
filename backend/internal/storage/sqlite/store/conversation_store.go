@@ -1501,6 +1501,7 @@ func (s *Store) appendUserMessage(
 			SenderSessionID:     msg.SenderSessionID,
 			SenderProjectID:     msg.SenderProjectID,
 			SenderDisplayName:   msg.SenderDisplayName,
+			MessageMetadataJson: messageMetadataJSON(msg),
 			CreatedAt:           now,
 			UpdatedAt:           now,
 		}); err != nil {
@@ -2753,6 +2754,7 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		MessageMetadata:     domain.ParseMessageMetadata(row.MessageMetadataJson),
 	}, nil
 }
 
@@ -2775,6 +2777,7 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 			Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, DeliveryContentJSON: row.DeliveryContentJson,
 			SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 			SenderDisplayName: row.SenderDisplayName,
+			MessageMetadata:   domain.ParseMessageMetadata(row.MessageMetadataJson),
 		})
 	}
 	return batch, nil
@@ -2816,6 +2819,7 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 				Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName,
+				MessageMetadata:   domain.ParseMessageMetadata(row.MessageMetadataJson),
 			})
 		}
 		if dispatch && len(batch) > 0 {
@@ -2962,6 +2966,7 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 				Origin: row.Origin, DeliveryContentJSON: row.DeliveryContentJson,
 				SenderSessionID: row.SenderSessionID, SenderProjectID: row.SenderProjectID,
 				SenderDisplayName: row.SenderDisplayName,
+				MessageMetadata:   domain.ParseMessageMetadata(row.MessageMetadataJson),
 			})
 		}
 		// Preserve the selected message's user-authored relay eligibility.
@@ -5193,6 +5198,7 @@ func messageToDomain(row gen.ConversationMessage) domain.ConversationMessage {
 		SenderSessionID:     row.SenderSessionID,
 		SenderProjectID:     row.SenderProjectID,
 		SenderDisplayName:   row.SenderDisplayName,
+		MessageMetadata:     domain.ParseMessageMetadata(row.MessageMetadataJson),
 		CreatedAt:           row.CreatedAt,
 		UpdatedAt:           row.UpdatedAt,
 	}

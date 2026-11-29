@@ -457,11 +457,31 @@ func TestReservedSteerStaysUncertainAcrossRetryAndRestart(t *testing.T) {
 		return flaky
 	})
 	msg := ports.ChatUserMessage{Text: "narrow the search", ClientMessageID: "steer-unknown"}
+	msg.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceAgent, msg.ClientMessageID, domain.MessagePurpose{Intent: domain.MessageIntentGuidance}, domain.MessageIdentity{Kind: "session", SessionID: "author", DisplayName: "Original name"})
 
 	_, err := h.svc.Steer(context.Background(), testSession, msg)
 	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("first Steer error = %v, want ErrSteerDeliveryUncertain", err)
 	}
+
+	conversation, readErr := h.st.ConversationForSession(t.Context(), testSession)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	receipt, found, readErr := h.st.SteerDelivery(t.Context(), conversation.ID, msg.ClientMessageID)
+	if readErr != nil || !found {
+		t.Fatal(found, readErr)
+	}
+	var source struct {
+		Metadata *domain.MessageMetadata `json:"messageMetadata"`
+	}
+	if readErr := json.Unmarshal([]byte(receipt.RequestJSON), &source); readErr != nil {
+		t.Fatal(readErr)
+	}
+	if source.Metadata == nil || source.Metadata.Emitter.DisplayName != "Original name" || receipt.State != domain.ConversationSteerReserved {
+		t.Fatalf("uncertain source lost: %+v", receipt)
+	}
+	msg.MessageMetadata.Emitter.DisplayName = "Renamed after reservation"
 	_, err = h.svc.Steer(context.Background(), testSession, msg)
 	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) {
 		t.Fatalf("same-process retry error = %v, want ErrSteerDeliveryUncertain", err)

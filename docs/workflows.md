@@ -12,6 +12,9 @@ Choose completion notification behavior explicitly. A queued message, transport 
 
 The executable CLI guide is [using-ao](../backend/internal/skillassets/using-ao/SKILL.md); read only the relevant command document. Keep detailed command syntax there rather than duplicating it in project history logs.
 
+The [message metadata contract](message-metadata.md) defines producer provenance,
+declared purpose, correlation and the evidence required for delivery labels.
+
 ## Cooperative checkpoint pauses
 
 A pause is a persisted request to a named lead, not termination or a task lock. The lead must explicitly acknowledge it and its active turn must finish before readiness is reported. Only the original requester releases or cancels that pause ID. Resume becomes effective after durable provider acceptance/start evidence; queue admission alone is insufficient. Retained automated follow-ups remain held until the protocol releases them.

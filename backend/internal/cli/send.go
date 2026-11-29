@@ -10,9 +10,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sendOptions struct {
+	intent          string
+	summary         string
 	session         string
 	message         string
 	steer           bool
@@ -26,20 +30,22 @@ type sendOptions struct {
 // POST /api/v1/sessions/{id}/send. The CLI keeps its own copy so it need not
 // import httpd.
 type sendAPIRequest struct {
-	UserAuthored       bool   `json:"userAuthored,omitempty"`
-	SenderSessionID    string `json:"senderSessionId,omitempty"`
-	Message            string `json:"message"`
-	NotificationPolicy string `json:"notificationPolicy,omitempty"`
+	Purpose            domain.MessagePurpose `json:"purpose,omitzero"`
+	UserAuthored       bool                  `json:"userAuthored,omitempty"`
+	SenderSessionID    string                `json:"senderSessionId,omitempty"`
+	Message            string                `json:"message"`
+	NotificationPolicy string                `json:"notificationPolicy,omitempty"`
 }
 
 // The steering DTOs mirror the daemon conversation API without coupling the
 // thin CLI to the HTTP controller package.
 type conversationMessageAPIRequest struct {
-	Text               string `json:"text"`
-	ClientMessageID    string `json:"clientMessageId"`
-	SenderSessionID    string `json:"senderSessionId,omitempty"`
-	RecoverOnly        bool   `json:"recoverOnly,omitempty"`
-	NotificationPolicy string `json:"notificationPolicy,omitempty"`
+	Purpose            domain.MessagePurpose `json:"purpose,omitzero"`
+	Text               string                `json:"text"`
+	ClientMessageID    string                `json:"clientMessageId"`
+	SenderSessionID    string                `json:"senderSessionId,omitempty"`
+	RecoverOnly        bool                  `json:"recoverOnly,omitempty"`
+	NotificationPolicy string                `json:"notificationPolicy,omitempty"`
 }
 
 type steerOrSendAPIResponse struct {
@@ -71,11 +77,20 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.progress, "progress", false, "Record progress in the recipient's Chat timeline without waking its model (requires --notify none)")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
+	cmd.Flags().StringVar(&opts.intent, "intent", "", "Declared purpose: request, guidance, decision_request, answer, progress, report, response_result, combined_result, task_start_request, workflow_followup or unknown")
+	cmd.Flags().StringVar(&opts.summary, "summary", "", "Optional concise message summary (at most 280 characters)")
 	opts.notification.flags(cmd.Flags())
 	return cmd
 }
 
 func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) error {
+	purpose := domain.MessagePurpose{Intent: domain.MessageIntent(opts.intent), Summary: opts.summary}
+	if err := purpose.Validate(); err != nil {
+		return usageError{err}
+	}
+	if opts.progress && opts.intent != "" && opts.intent != "progress" {
+		return usageError{errors.New("--progress has intent progress")}
+	}
 	if err := opts.notification.validate(opts.recoverOnly); err != nil {
 		return err
 	}
@@ -108,11 +123,12 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 			return usageError{errors.New("--progress requires AO_SESSION_ID to identify its sender")}
 		}
 		request := struct {
+			Summary string `json:"summary,omitempty"`
 			ID      string `json:"id"`
 			Sender  string `json:"senderSessionId"`
 			Target  string `json:"targetSessionId"`
 			Message string `json:"message"`
-		}{uuid.NewString(), sender, session, opts.message}
+		}{opts.summary, uuid.NewString(), sender, session, opts.message}
 		if err := c.postJSON(ctx, "work-progress", request, nil); err != nil {
 			return err
 		}
@@ -137,25 +153,30 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 		if opts.steer {
 			operation = "steer"
 		}
-		_, err := c.submitWork(ctx, opts.notification, workAPIRequest{Operation: operation, TargetSessionID: session, Message: message})
+		_, err := c.submitWork(ctx, opts.notification, workAPIRequest{Purpose: purpose, Operation: operation, TargetSessionID: session, Message: message})
 		return err
 	}
 	if !opts.steer {
-		return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == "", NotificationPolicy: opts.notification.policy}, nil)
+		return c.postJSON(ctx, path+"/send", sendAPIRequest{Purpose: purpose, Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == "", NotificationPolicy: opts.notification.policy}, nil)
 	}
-	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
+	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, purpose)
 }
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
 	sessionPath, message, clientMessageID string,
 	recoverOnly bool,
+	purposes ...domain.MessagePurpose,
 ) error {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
 	}
+	var purpose domain.MessagePurpose
+	if len(purposes) > 0 {
+		purpose = purposes[0]
+	}
 	var result steerOrSendAPIResponse
-	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{
+	err := c.postJSON(ctx, sessionPath+"/conversation/steer-or-send", conversationMessageAPIRequest{Purpose: purpose,
 		Text: message, ClientMessageID: clientMessageID, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), RecoverOnly: recoverOnly,
 		NotificationPolicy: "none",
 	}, &result)

@@ -52,6 +52,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 			Text: queued.Text, Origin: queued.Origin, AuthoredByUser: queued.AuthoredByUser, ClientMessageID: queued.ClientMessageID,
 			SenderSessionID: queued.SenderSessionID, SenderProjectID: queued.SenderProjectID,
 			SenderDisplayName: queued.SenderDisplayName,
+			MessageMetadata:   queued.MessageMetadata,
 		}
 		combined.AuthoredByUser = combined.AuthoredByUser || queued.AuthoredByUser
 		if queued.DeliveryContentJSON != "" {

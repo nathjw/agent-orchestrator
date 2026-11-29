@@ -418,7 +418,7 @@ type coordinatorDelivery struct {
 	submitErrFor map[domain.SessionID]error
 }
 
-func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string) error {
+func (d *coordinatorDelivery) Submit(_ context.Context, target domain.SessionID, message, key string, metadata *domain.MessageMetadata) error {
 	if d.submitErr != nil {
 		return d.submitErr
 	}

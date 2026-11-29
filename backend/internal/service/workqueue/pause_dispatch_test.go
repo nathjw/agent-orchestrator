@@ -25,7 +25,7 @@ type blockedQueueDelivery struct {
 	stopped          chan struct{}
 }
 
-func (m *blockedQueueDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID) error {
+func (m *blockedQueueDelivery) Submit(ctx context.Context, target domain.SessionID, text, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
 	now := time.Now().UTC()
 	if _, err := m.store.AppendUserMessage(ctx, m.conversation, target, "delivery-generation", domain.ConversationMessage{
 		ID: "delivery-message", Text: text, ClientMessageID: key, Origin: domain.MessageOriginAutomation,
@@ -53,7 +53,7 @@ func (m *blockedQueueDelivery) Submit(ctx context.Context, target domain.Session
 	}
 }
 
-func (*blockedQueueDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool) (string, error) {
+func (*blockedQueueDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
 	return "", errors.New("unexpected steer")
 }
 

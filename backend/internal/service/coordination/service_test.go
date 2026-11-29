@@ -68,7 +68,7 @@ type testMessenger struct {
 	recoveredSteer bool
 }
 
-func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, sender domain.SessionID) error {
+func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, text, key string, sender domain.SessionID, metadata *domain.MessageMetadata) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.seen[key] {
@@ -99,12 +99,12 @@ func (m *testMessenger) Submit(ctx context.Context, target domain.SessionID, tex
 	return err
 }
 
-func (m *testMessenger) Steer(ctx context.Context, target domain.SessionID, text, key string, caller domain.SessionID, recoverOnly bool) (string, error) {
+func (m *testMessenger) Steer(ctx context.Context, target domain.SessionID, text, key string, caller domain.SessionID, recoverOnly bool, metadata *domain.MessageMetadata) (string, error) {
 	m.recoveredSteer = recoverOnly
 	if m.steerErr != nil {
 		return "", m.steerErr
 	}
-	if err := m.Submit(ctx, target, text, key, caller); err != nil {
+	if err := m.Submit(ctx, target, text, key, caller, metadata); err != nil {
 		return "", err
 	}
 	id, _ := domain.CoordinationWorkID(key)

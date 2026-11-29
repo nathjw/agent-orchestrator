@@ -77,7 +77,7 @@ func (s *Store) ReserveWorkQueueContinuation(ctx context.Context, original, item
 		if prior.Phase == "finished" {
 			return domain.ErrWorkQueueConflict
 		}
-		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{ID: w.ID, RequestHash: w.RequestHash, CallerSessionID: string(w.CallerSessionID), TargetSessionID: string(w.TargetSessionID), Operation: w.Operation, PayloadJson: w.PayloadJSON, CreatedAt: w.CreatedAt, UpdatedAt: w.CreatedAt}); err != nil {
+		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{ID: w.ID, RequestHash: w.RequestHash, CallerSessionID: string(w.CallerSessionID), TargetSessionID: string(w.TargetSessionID), MessageMetadataJson: w.MessageMetadata.JSON(), Operation: w.Operation, PayloadJson: w.PayloadJSON, CreatedAt: w.CreatedAt, UpdatedAt: w.CreatedAt}); err != nil {
 			return err
 		}
 		if err := q.SuppressWorkQueueCallback(ctx, w.ID); err != nil {

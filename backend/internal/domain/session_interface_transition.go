@@ -139,12 +139,14 @@ func (t SessionInterfaceTransition) AccountMoveAwaitsTarget() bool {
 // SessionInterfaceTransitionMessage is an automation/lifecycle message held
 // while neither controller is allowed to accept work.
 type SessionInterfaceTransitionMessage struct {
-	SenderSessionID string    `json:"senderSessionId,omitempty"`
-	AuthoredByUser  bool      `json:"authoredByUser,omitempty"`
-	ID              int64     `json:"id"`
-	TransitionID    string    `json:"transitionId"`
-	ClientMessageID string    `json:"clientMessageId"`
-	Message         string    `json:"message"`
-	CreatedAt       time.Time `json:"createdAt"`
-	DeliveredAt     time.Time `json:"deliveredAt,omitempty"`
+	Purpose         MessagePurpose   `json:"purpose,omitzero"`
+	MessageMetadata *MessageMetadata `json:"messageMetadata,omitempty"`
+	SenderSessionID string           `json:"senderSessionId,omitempty"`
+	AuthoredByUser  bool             `json:"authoredByUser,omitempty"`
+	ID              int64            `json:"id"`
+	TransitionID    string           `json:"transitionId"`
+	ClientMessageID string           `json:"clientMessageId"`
+	Message         string           `json:"message"`
+	CreatedAt       time.Time        `json:"createdAt"`
+	DeliveredAt     time.Time        `json:"deliveredAt,omitempty"`
 }

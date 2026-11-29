@@ -88,7 +88,7 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}
 		if err := q.InsertCoordinationWork(ctx, gen.InsertCoordinationWorkParams{
 			ID: work.ID, RequestHash: work.RequestHash, CallerSessionID: string(work.CallerSessionID),
-			Operation: work.Operation, PayloadJson: work.PayloadJSON, TargetSessionID: string(work.TargetSessionID),
+			MessageMetadataJson: work.MessageMetadata.JSON(), Operation: work.Operation, PayloadJson: work.PayloadJSON, TargetSessionID: string(work.TargetSessionID),
 			CreatedAt: work.CreatedAt, UpdatedAt: work.CreatedAt,
 		}); err != nil {
 			return err
@@ -166,6 +166,9 @@ func boundedCoordinationLimit(limit int) int64 {
 func (s *Store) SetCoordinationTarget(ctx context.Context, id string, target domain.SessionID, mode domain.SessionMode, now time.Time) (bool, error) {
 	return taskExecutionWrite(ctx, s, target, func(ctx context.Context, q *gen.Queries) (bool, error) {
 		n, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
+		if err == nil && n > 0 {
+			err = captureCoordinationRecipient(ctx, q, id, target)
+		}
 		return n > 0, err
 	})
 }
@@ -197,6 +200,9 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 			return domain.ErrCoordinationRequestConflict
 		}
 		if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(rec.ID), TargetMode: string(domain.SessionModeTUI), UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := captureCoordinationRecipient(ctx, q, id, rec.ID); err != nil {
 			return err
 		}
 		_, err = q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(domain.SessionModeTUI), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
@@ -470,7 +476,7 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 
 func coordinationFromGen(row gen.CoordinationWorkRequest) domain.CoordinationWork {
 	return domain.CoordinationWork{ID: row.ID, RequestHash: row.RequestHash, CallerSessionID: domain.SessionID(row.CallerSessionID),
-		Operation: row.Operation, PayloadJSON: row.PayloadJson, DispatchMessage: row.DispatchMessage, TargetSessionID: domain.SessionID(row.TargetSessionID),
+		MessageMetadata: domain.ParseMessageMetadata(row.MessageMetadataJson), Operation: row.Operation, PayloadJSON: row.PayloadJson, DispatchMessage: row.DispatchMessage, TargetSessionID: domain.SessionID(row.TargetSessionID),
 		TargetMode: domain.SessionMode(row.TargetMode), Phase: row.Phase, TargetTurnID: row.TargetTurnID,
 		TargetLaunchID: row.TargetLaunchID, TargetNativeID: row.TargetNativeID, TargetProviderTurnID: row.TargetProviderTurnID,
 		Outcome: row.Outcome, ResultExcerpt: row.ResultExcerpt, ErrorMessage: row.ErrorMessage, WakeState: row.WakeState, WakeError: row.WakeError,
@@ -484,4 +490,27 @@ func coordinationRows(rows []gen.CoordinationWorkRequest) []domain.CoordinationW
 		result = append(result, coordinationFromGen(row))
 	}
 	return result
+}
+
+// Capture the recipient when an initially unbound spawn acquires its identity.
+// Never rewrite a snapshot already captured, or backfill legacy work.
+func captureCoordinationRecipient(ctx context.Context, q *gen.Queries, id string, target domain.SessionID) error {
+	work, err := q.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	m := domain.ParseMessageMetadata(work.MessageMetadataJson)
+	if m == nil || m.Recipient != nil {
+		return nil
+	}
+	rec, err := q.GetSession(ctx, target)
+	if err != nil {
+		return err
+	}
+	identity := domain.MessageIdentity{Kind: "session", SessionID: target, DisplayName: rec.DisplayName}
+	if rec.ProjectID != nil {
+		identity.ProjectID = *rec.ProjectID
+	}
+	m.Recipient = &identity
+	return q.SetCoordinationMessageMetadata(ctx, gen.SetCoordinationMessageMetadataParams{ID: id, MessageMetadataJson: m.JSON()})
 }

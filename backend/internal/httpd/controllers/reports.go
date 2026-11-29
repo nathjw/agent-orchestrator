@@ -57,7 +57,7 @@ func (c *ReportsController) list(w http.ResponseWriter, r *http.Request) {
 		for j, output := range record.Outputs {
 			outputs[j] = ReportOutputResponse{Kind: string(output.Kind), Reference: output.Reference, Label: output.Label}
 		}
-		response.Reports[i] = ReportResponse{
+		response.Reports[i] = ReportResponse{MessageMetadata: record.MessageMetadata,
 			ID: record.ID, SessionID: string(record.SessionID), ProjectID: string(record.ProjectID),
 			State: string(record.State), Note: record.Note, Message: record.Message,
 			Outputs: outputs, CreatedAt: record.CreatedAt, RepeatCount: record.RepeatCount,

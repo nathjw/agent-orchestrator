@@ -39,12 +39,25 @@ func recordPauseNotice(store coordinationRecords) func(context.Context, domain.C
 		if err != nil || !found {
 			return err
 		}
+		// Delivery direction changes for the paused receipt; its subject is
+		// always the lead whose checkpoint state the daemon is describing.
+		lead, found, err := store.GetSession(ctx, p.TargetSessionID)
+		if err != nil || !found {
+			return err
+		}
 		conversation, err := store.ConversationForSession(ctx, target)
 		if err != nil {
 			return err
 		}
 		key := "ao-pause:" + p.ID + ":" + p.State
-		detail, err := json.Marshal(map[string]string{"event": "agent.pause", "pauseId": p.ID, "pauseState": p.State, "checkpoint": p.Checkpoint, "pauseReason": p.Reason, "pauseLeadSessionId": string(p.TargetSessionID), "pauseLeadProjectId": string(rec.ProjectID), "senderSessionId": string(sender), "senderProjectId": string(rec.ProjectID), "senderDisplayName": rec.DisplayName})
+		metadata := domain.NewMessageMetadata(domain.MessageSourcePause, key, domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
+		subject := domain.SessionMessageIdentity(lead)
+		metadata.Subject = &subject
+		if recipient, found, _ := store.GetSession(ctx, target); found {
+			identity := domain.SessionMessageIdentity(recipient)
+			metadata.Recipient = &identity
+		}
+		detail, err := json.Marshal(map[string]any{"messageMetadata": metadata, "event": "agent.pause", "pauseId": p.ID, "pauseState": p.State, "checkpoint": p.Checkpoint, "pauseReason": p.Reason, "pauseLeadSessionId": string(p.TargetSessionID), "pauseLeadProjectId": string(lead.ProjectID), "senderSessionId": string(sender), "senderProjectId": string(rec.ProjectID), "senderDisplayName": rec.DisplayName})
 		if err != nil {
 			return err
 		}
@@ -62,7 +75,11 @@ func recordCoordinationProgress(store coordinationRecords) func(context.Context,
 			return "", errors.New("progress target no longer owns this conversation")
 		}
 		key := "ao-progress:" + string(sender.ID) + ":" + in.ID
-		detail, err := json.Marshal(map[string]string{"event": "agent.progress", "text": domain.BoundCoordinationText(in.Message, 4096), "senderSessionId": string(sender.ID), "senderProjectId": string(sender.ProjectID), "senderDisplayName": sender.DisplayName})
+		metadata := domain.NewMessageMetadata(domain.MessageSourceProgress, key, domain.MessagePurpose{Intent: domain.MessageIntentProgress, Summary: in.Summary}, domain.SessionMessageIdentity(sender))
+		metadata.Sender = &metadata.Emitter
+		recipient := domain.SessionMessageIdentity(target)
+		metadata.Recipient = &recipient
+		detail, err := json.Marshal(map[string]any{"messageMetadata": metadata, "event": "agent.progress", "text": in.Message, "senderSessionId": string(sender.ID), "senderProjectId": string(sender.ProjectID), "senderDisplayName": sender.DisplayName})
 		if err != nil {
 			return "", err
 		}
@@ -117,13 +134,13 @@ type coordinationDelivery struct {
 	}
 }
 
-func (d coordinationDelivery) Submit(ctx context.Context, id domain.SessionID, message, key string, caller domain.SessionID) error {
-	err := d.sessions.SendSemanticWithOptions(ctx, id, message, key, ports.MessageDeliveryOptions{SenderSessionID: string(caller)})
+func (d coordinationDelivery) Submit(ctx context.Context, id domain.SessionID, message, key string, caller domain.SessionID, metadata *domain.MessageMetadata) error {
+	err := d.sessions.SendSemanticWithOptions(ctx, id, message, key, ports.MessageDeliveryOptions{SenderSessionID: string(caller), MessageMetadata: metadata})
 	return coordinationDeliveryError(err)
 }
 
-func (d coordinationDelivery) Steer(ctx context.Context, id domain.SessionID, message, key string, caller domain.SessionID, recoverOnly bool) (string, error) {
-	result, err := d.chat.SteerOrSend(ctx, id, ports.ChatUserMessage{Text: message, ClientMessageID: key, SenderSessionID: string(caller)}, recoverOnly)
+func (d coordinationDelivery) Steer(ctx context.Context, id domain.SessionID, message, key string, caller domain.SessionID, recoverOnly bool, metadata *domain.MessageMetadata) (string, error) {
+	result, err := d.chat.SteerOrSend(ctx, id, ports.ChatUserMessage{Text: message, ClientMessageID: key, SenderSessionID: string(caller), MessageMetadata: metadata}, recoverOnly)
 	if err != nil {
 		return "", coordinationDeliveryError(err)
 	}

@@ -100,3 +100,19 @@ ao send --session mer-3 --steer --message "The issue is in session_manager.go li
 # Send a separate message (queued behind a running Chat turn)
 ao send --session mer-3 --message "When you finish, also update the changelog." --notify on-completion
 ```
+
+## Declared message purpose
+
+Use optional `--intent` and `--summary` when they clarify the message:
+
+```sh
+ao send --session ID --message 'Use the existing feature branch and rerun the focused tests.' --intent guidance --summary 'Continue on the existing branch' --notify none
+```
+
+Supported intents: `request`, `guidance`, `decision_request`, `answer`, `progress`,
+`report`, `response_result`, `combined_result`, `task_start_request`,
+`workflow_followup`, `unknown`. Omission stays unknown; the daemon does not guess
+from prose. Summary is optional and limited to 280 characters. The full message
+is retained. These options work with plain send, `--steer`, and either notification
+choice. Passive `--progress` accepts summary and always has progress intent.
+Intent is an authored claim, not proof of delivery, completed work or daemon origin.

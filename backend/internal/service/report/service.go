@@ -135,6 +135,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1,
 	}
+	rec.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceReport, rec.ID, domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.SessionMessageIdentity(session))
+	rec.MessageMetadata.Sender = &rec.MessageMetadata.Emitter
+	rec.MessageMetadata.ReportID, rec.MessageMetadata.ReportState = rec.ID, rec.State
 	created, err := s.store.CreateReport(ctx, rec)
 	if err != nil {
 		return created, err

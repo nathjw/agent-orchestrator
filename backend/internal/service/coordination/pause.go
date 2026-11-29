@@ -333,6 +333,16 @@ func (s *Service) reservePauseDelivery(ctx context.Context, p domain.Cooperative
 		return err
 	}
 	hash := sha256.Sum256(payload)
-	_, _, err = s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{ID: id, RequestHash: hex.EncodeToString(hash[:]), CallerSessionID: caller, TargetSessionID: target, Operation: operation, PayloadJSON: string(payload), WakeState: "unavailable", CreatedAt: s.d.Now().UTC()})
+	metadata := domain.NewMessageMetadata(domain.MessageSourcePause, domain.CoordinationWorkDeliveryID(id), domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
+	metadata.RequestID = id
+	if rec, found, _ := s.d.Store.GetSession(ctx, target); found {
+		identity := domain.SessionMessageIdentity(rec)
+		metadata.Recipient = &identity
+	}
+	if rec, found, _ := s.d.Store.GetSession(ctx, p.TargetSessionID); found {
+		identity := domain.SessionMessageIdentity(rec)
+		metadata.Subject = &identity
+	}
+	_, _, err = s.d.Store.ReserveCoordinationWork(ctx, domain.CoordinationWork{MessageMetadata: metadata, ID: id, RequestHash: hex.EncodeToString(hash[:]), CallerSessionID: caller, TargetSessionID: target, Operation: operation, PayloadJSON: string(payload), WakeState: "unavailable", CreatedAt: s.d.Now().UTC()})
 	return err
 }

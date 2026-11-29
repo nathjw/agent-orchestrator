@@ -261,7 +261,7 @@ func (q *Queries) GetCoordinationJoinMember(ctx context.Context, requestID strin
 }
 
 const getCoordinationWork = `-- name: GetCoordinationWork :one
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests WHERE id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests WHERE id = ?
 `
 
 func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (CoordinationWorkRequest, error) {
@@ -293,6 +293,7 @@ func (q *Queries) GetCoordinationWork(ctx context.Context, id string) (Coordinat
 		&i.DispatchStartedAt,
 		&i.DispatchMessage,
 		&i.WakeSuppressed,
+		&i.MessageMetadataJson,
 	)
 	return i, err
 }
@@ -314,20 +315,21 @@ func (q *Queries) InsertCoordinationJoinMember(ctx context.Context, arg InsertCo
 
 const insertCoordinationWork = `-- name: InsertCoordinationWork :exec
 INSERT INTO coordination_work_requests (
-    id, request_hash, caller_session_id, operation, payload_json, target_session_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    id, request_hash, caller_session_id, operation, payload_json, target_session_id, created_at, updated_at, message_metadata_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING
 `
 
 type InsertCoordinationWorkParams struct {
-	ID              string
-	RequestHash     string
-	CallerSessionID string
-	Operation       string
-	PayloadJson     string
-	TargetSessionID string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	ID                  string
+	RequestHash         string
+	CallerSessionID     string
+	Operation           string
+	PayloadJson         string
+	TargetSessionID     string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	MessageMetadataJson string
 }
 
 func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordinationWorkParams) error {
@@ -340,12 +342,13 @@ func (q *Queries) InsertCoordinationWork(ctx context.Context, arg InsertCoordina
 		arg.TargetSessionID,
 		arg.CreatedAt,
 		arg.UpdatedAt,
+		arg.MessageMetadataJson,
 	)
 	return err
 }
 
 const listCoordinationWorkByCaller = `-- name: ListCoordinationWorkByCaller :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests WHERE caller_session_id = ?
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests WHERE caller_session_id = ?
 ORDER BY created_at DESC, id DESC LIMIT ?
 `
 
@@ -389,6 +392,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
 			&i.WakeSuppressed,
+			&i.MessageMetadataJson,
 		); err != nil {
 			return nil, err
 		}
@@ -404,7 +408,7 @@ func (q *Queries) ListCoordinationWorkByCaller(ctx context.Context, arg ListCoor
 }
 
 const listOutstandingCoordinationWork = `-- name: ListOutstandingCoordinationWork :many
-SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed FROM coordination_work_requests
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests
 WHERE phase <> 'finished' OR wake_state IN ('pending', 'dispatching')
 ORDER BY updated_at, created_at, id LIMIT ?
 `
@@ -444,6 +448,7 @@ func (q *Queries) ListOutstandingCoordinationWork(ctx context.Context, limit int
 			&i.DispatchStartedAt,
 			&i.DispatchMessage,
 			&i.WakeSuppressed,
+			&i.MessageMetadataJson,
 		); err != nil {
 			return nil, err
 		}
@@ -492,6 +497,20 @@ func (q *Queries) SetCoordinationJoinMessage(ctx context.Context, arg SetCoordin
 	var dispatch_message string
 	err := row.Scan(&dispatch_message)
 	return dispatch_message, err
+}
+
+const setCoordinationMessageMetadata = `-- name: SetCoordinationMessageMetadata :exec
+UPDATE coordination_work_requests SET message_metadata_json = ? WHERE id = ?
+`
+
+type SetCoordinationMessageMetadataParams struct {
+	MessageMetadataJson string
+	ID                  string
+}
+
+func (q *Queries) SetCoordinationMessageMetadata(ctx context.Context, arg SetCoordinationMessageMetadataParams) error {
+	_, err := q.db.ExecContext(ctx, setCoordinationMessageMetadata, arg.MessageMetadataJson, arg.ID)
+	return err
 }
 
 const setCoordinationTarget = `-- name: SetCoordinationTarget :execrows

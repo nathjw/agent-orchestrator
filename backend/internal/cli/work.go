@@ -47,13 +47,14 @@ func (o *notificationOptions) validate(recoverOnly bool) error {
 
 // The CLI mirrors this wire contract without depending on daemon controllers.
 type workAPIRequest struct {
-	RequestID          string          `json:"requestId"`
-	CallerSessionID    string          `json:"callerSessionId"`
-	NotificationPolicy string          `json:"notificationPolicy"`
-	Operation          string          `json:"operation"`
-	TargetSessionID    string          `json:"targetSessionId,omitempty"`
-	Message            string          `json:"message,omitempty"`
-	Spawn              json.RawMessage `json:"spawn,omitempty"`
+	Purpose            domain.MessagePurpose `json:"purpose,omitzero"`
+	RequestID          string                `json:"requestId"`
+	CallerSessionID    string                `json:"callerSessionId"`
+	NotificationPolicy string                `json:"notificationPolicy"`
+	Operation          string                `json:"operation"`
+	TargetSessionID    string                `json:"targetSessionId,omitempty"`
+	Message            string                `json:"message,omitempty"`
+	Spawn              json.RawMessage       `json:"spawn,omitempty"`
 }
 
 type workAPIRecord struct {

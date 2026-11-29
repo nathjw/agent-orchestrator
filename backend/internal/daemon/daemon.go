@@ -1362,7 +1362,7 @@ func Run() (retErr error) {
 }
 
 type reportSemanticSession interface {
-	SendSemantic(context.Context, domain.SessionID, string, string) error
+	SendSemanticWithOptions(context.Context, domain.SessionID, string, string, ports.MessageDeliveryOptions) error
 	InterruptTUI(context.Context, domain.SessionID) error
 }
 
@@ -1374,11 +1374,11 @@ type reportSemanticDelivery struct {
 	}
 }
 
-func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) error {
+func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string, metadata *domain.MessageMetadata) error {
 	if d.sessions == nil {
 		return reportsvc.ErrReportDeliveryModeUnsupported
 	}
-	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	err := d.sessions.SendSemanticWithOptions(ctx, id, message, idempotencyKey, ports.MessageDeliveryOptions{MessageMetadata: metadata})
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return fmt.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}

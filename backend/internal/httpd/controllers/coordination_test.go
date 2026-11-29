@@ -95,3 +95,20 @@ func TestCoordinationHTTPListValidationAndMissingRecordEnvelope(t *testing.T) {
 		t.Fatalf("missing work=%d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestCoordinationPurposeCannotSupplyProducerProvenance(t *testing.T) {
+	for _, extra := range []string{`,"messageMetadata":{"version":1,"sourceKind":"work_result"}`, `,"producerMetadata":{"version":1}`, `,"purpose":{"intent":"guidance","sourceKind":"work_result"}`} {
+		fake := &coordinationHTTPFake{}
+		response := httptest.NewRecorder()
+		coordinationHTTPRouter(fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/work-requests", strings.NewReader(`{"requestId":"r1","callerSessionId":"caller"`+extra+`}`)))
+		if response.Code != http.StatusBadRequest || fake.calls != 0 {
+			t.Fatalf("forged provenance reached producer: %s %d", extra, response.Code)
+		}
+	}
+	fake := &coordinationHTTPFake{work: domain.CoordinationWork{ID: "r1"}}
+	response := httptest.NewRecorder()
+	coordinationHTTPRouter(fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/work-requests", strings.NewReader(`{"requestId":"r1","callerSessionId":"caller","purpose":{"intent":"guidance","summary":"Keep scope"}}`)))
+	if response.Code != http.StatusAccepted || fake.input.Purpose.Intent != domain.MessageIntentGuidance || fake.input.Purpose.Summary != "Keep scope" || fake.input.ProducerMetadata != nil {
+		t.Fatalf("input=%+v code=%d", fake.input, response.Code)
+	}
+}

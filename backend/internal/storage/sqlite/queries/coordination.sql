@@ -1,7 +1,7 @@
 -- name: InsertCoordinationWork :exec
 INSERT INTO coordination_work_requests (
-    id, request_hash, caller_session_id, operation, payload_json, target_session_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    id, request_hash, caller_session_id, operation, payload_json, target_session_id, created_at, updated_at, message_metadata_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO NOTHING;
 
 -- name: GetCoordinationJoinMember :one
@@ -108,3 +108,6 @@ SELECT t.id, t.state, t.error_message, t.requested_at, t.started_at, t.completed
 FROM delivered_turn JOIN conversation_turns t ON t.id = delivered_turn.id
 WHERE t.batched_input = 0 OR t.promoted_to_turn_id IS NULL
 ORDER BY delivered_turn.depth DESC LIMIT 1;
+
+-- name: SetCoordinationMessageMetadata :exec
+UPDATE coordination_work_requests SET message_metadata_json = ? WHERE id = ?;

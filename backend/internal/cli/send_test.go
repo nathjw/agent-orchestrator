@@ -639,3 +639,72 @@ func TestSendCarriesCooperativeSessionIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestSendPurposeWithoutNotification(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "author")
+	cfg := setConfigEnv(t)
+	srv, capture := sendServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	_, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "--session", "recipient", "--message", "Full original content", "--notify", "none", "--intent", "guidance", "--summary", "Use the saved branch")
+	if err != nil {
+		t.Fatal(err, errOut)
+	}
+	var req struct {
+		Message string `json:"message"`
+		Sender  string `json:"senderSessionId"`
+		Purpose struct {
+			Intent  string `json:"intent"`
+			Summary string `json:"summary"`
+		} `json:"purpose"`
+	}
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Message != "[from author] Full original content" || req.Sender != "author" || req.Purpose.Intent != "guidance" || req.Purpose.Summary != "Use the saved branch" {
+		t.Fatal(capture.body)
+	}
+}
+
+func TestSendPurposeAcrossTrackedSteerAndProgress(t *testing.T) {
+	for _, mode := range []string{"tracked", "steer", "progress"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "author")
+			cfg := setConfigEnv(t)
+			var body, path string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, "/internal/") {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				raw, _ := io.ReadAll(r.Body)
+				body, path = string(raw), r.URL.Path
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"request":{"id":"request","phase":"pending"},"outcome":"steered","activityId":"progress"}`)
+			}))
+			defer srv.Close()
+			writeRunFileFor(t, cfg, srv)
+			args := []string{"send", "--session", "recipient", "--message", "full content", "--summary", "Concise"}
+			wantPath := "/api/v1/work-requests"
+			switch mode {
+			case "tracked":
+				args = append(args, "--notify", "on-completion", "--intent", "request")
+			case "steer":
+				args = append(args, "--notify", "none", "--steer", "--intent", "guidance")
+				wantPath = "/api/v1/sessions/recipient/conversation/steer-or-send"
+			case "progress":
+				args = append(args, "--notify", "none", "--progress")
+				wantPath = "/api/v1/work-progress"
+			}
+			_, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+			if err != nil {
+				t.Fatal(err, stderr)
+			}
+			if path != wantPath || !strings.Contains(body, `"summary":"Concise"`) {
+				t.Fatal(path, body)
+			}
+			if mode != "progress" && !strings.Contains(body, `"purpose":`) {
+				t.Fatal(body)
+			}
+		})
+	}
+}
