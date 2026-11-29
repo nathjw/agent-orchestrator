@@ -14,6 +14,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
 import { AutomationMessage, readAutomation } from "./AutomationMessage";
+import { feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -75,6 +76,43 @@ function draw(text: string, extra: Partial<ConversationMessage> = {}, queued = f
 }
 
 describe("reading AO's automation messages", () => {
+	it("reads a complete feedback batch with every finding and review summary", () => {
+		expect(readAutomation(feedbackBatch)).toEqual({
+			kind: "reviewFeedback",
+			events: [
+				{ kind: "reviewComments", pr: { number: 6974, url: URL }, comments: [
+					{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." },
+					{ path: undefined, line: undefined, author: "review-bot[bot]", body: "Keep the existing retry behavior." },
+				] },
+				{ kind: "changesRequested", pr: { number: 6974, url: `${URL}#pullrequestreview-1` }, author: "whoisasx", body: "The migration IDs collide with shipped migrations." },
+			],
+		});
+	});
+
+	it("accepts comment-only, review-only, multiple-review and empty-review batches", () => {
+		expect(readAutomation(feedbackComments + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewComments" }] });
+		expect(readAutomation(feedbackReview + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "changesRequested" }] });
+		expect(readAutomation(`${feedbackReview}\n\n${feedbackReview.replace("@whoisasx", "@alice")}${feedbackFooter}`)).toMatchObject({ kind: "reviewFeedback", events: [{ author: "whoisasx" }, { author: "alice" }] });
+		expect(readAutomation(`A changes-requested review from @unknown reviewer is on your PR.${feedbackFooter}`)).toMatchObject({ events: [{ author: "unknown reviewer", body: "" }] });
+	});
+
+	it("falls back for incomplete batches, mismatched comment counts and unknown sections", () => {
+		expect(readAutomation(feedbackComments)).toBeNull();
+		expect(readAutomation(feedbackBatch.replace("contains 2", "contains 3"))).toBeNull();
+		expect(readAutomation(feedbackBatch.replace("2. (general)", "3. (general)"))).toBeNull();
+		expect(readAutomation(feedbackBatch.replace("Keep the existing retry behavior.", "Keep it.\n\n3. fake.ts (@alice):\nExtra finding"))).toBeNull();
+		expect(readAutomation(`Unrecognized content${feedbackFooter}`)).toBeNull();
+		expect(readAutomation(`A changes-requested review from @alice is on your PR.\nUnexpected format${feedbackFooter}`)).toBeNull();
+		expect(readAutomation(feedbackBatch.replace(`PR: ${URL}`, "PR: https://github.com/o/r/pull/no-number"))).toBeNull();
+	});
+
+	it("keeps a quoted batch footer inside a reviewer's comment", () => {
+		const quoted = `Keep the existing retry behavior.\n${feedbackFooter}`;
+		expect(readAutomation(feedbackBatch.replace("Keep the existing retry behavior.", quoted))).toMatchObject({
+			events: [{ comments: [{}, { body: quoted }] }, { kind: "changesRequested" }],
+		});
+	});
+
 	it("reads file feedback from the message the file view sends", () => {
 		const one = formatFileAnnotationMessage(
 			{ source: "Workspace", path: "backend/internal/sessionguard/guard.go", side: "new", line: 131, newLine: 131, lineText: "const slowLeaseHold = 5 * time.Second", scope: "committed", workspaceVersion: "f138c8", fileFingerprint: "1182ac" },
@@ -168,6 +206,20 @@ describe("reading AO's automation messages", () => {
 });
 
 describe("drawing AO's automation messages", () => {
+	it("draws a batched input as PR events with Markdown and links", () => {
+		draw(feedbackBatch);
+		const events = screen.getAllByTestId("pull-request-event");
+		expect(events).toHaveLength(2);
+		expect(events[0]).toHaveTextContent("@illegalcall and @review-bot[bot] commented on #6974");
+		expect(events[0]).toHaveTextContent("ThisComputerAccess.tsx:97");
+		expect(within(events[0]!).getByText("off").tagName).toBe("STRONG");
+		expect(within(events[0]!).getByRole("link", { name: "#6974" })).toHaveAttribute("href", URL);
+		expect(events[1]).toHaveTextContent("@whoisasx requested changes on #6974");
+		expect(events[1]).toHaveTextContent("The migration IDs collide");
+		expect(screen.queryByText(/Comment ID:|Review ID:|Reviewed commit:|Address the entire feedback/)).toBeNull();
+		expect(screen.queryByText("card")).toBeNull();
+	});
+
 	it("draws file feedback as the user's own words under the file it is about", () => {
 		draw(formatFileAnnotationMessage({ path: "backend/guard.go", side: "new", line: 131, newLine: 131, workspaceVersion: "f138c8" }, "why is this required?"));
 

@@ -1,0 +1,30 @@
+// Matches lifecycle's complete feedback payload, including its shared footer.
+export const feedbackPR = "https://github.com/o/r/pull/6974";
+export const feedbackComments = `This feedback snapshot contains 2 unresolved review comment(s) for your PR. The complete selected set is included in this single input.
+
+1. frontend/src/ThisComputerAccess.tsx:97 (@illegalcall):
+A failed turn-on does not undo what it started.
+
+The switch then shows **off**.
+   https://github.com/o/r/pull/6974#discussion_r1
+   Thread ID: PRRT_1
+   Comment ID: PRRC_1
+
+2. (general) (@review-bot[bot]):
+Keep the existing retry behavior.
+   https://github.com/o/r/pull/6974#discussion_r2
+   Thread ID: PRRT_2
+   Comment ID: PRRC_2
+`;
+export const feedbackReview = `A changes-requested review from @whoisasx is on your PR.
+
+Review body:
+The migration IDs collide with shipped migrations.
+
+Review URL: https://github.com/o/r/pull/6974#pullrequestreview-1
+Review ID: PRR_1
+Reviewed commit: abc123`;
+export const feedbackFooter = `\nPR: ${feedbackPR}
+
+Address the entire feedback set, including any feedback received while working. Reproduce required findings, fix them, run the affected checks, push, and reply to and resolve addressed threads with evidence. Before requesting another review, reconcile ALL outstanding actionable feedback on this PR; do not treat completion of one finding as completion of the review. The daemon blocks re-review while feedback remains outstanding. If a finding needs a human decision, report that blocker instead of resolving it without addressing it. Continue the authorized workflow; this message does not authorize merging.`;
+export const feedbackBatch = `${feedbackComments}\n\n${feedbackReview}${feedbackFooter}`;

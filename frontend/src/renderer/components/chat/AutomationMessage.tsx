@@ -70,8 +70,11 @@ export type Automation =
 	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
 	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[] }
 	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string }
+	| { kind: "reviewFeedback"; events: ReviewFeedbackEvent[] }
 	| { kind: "mergeConflict"; pr: PullRequestRef }
 	| { kind: "notice"; notice: AutomationNotice };
+
+type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "changesRequested" }>;
 
 /* -------------------------------------------------------------------------- */
 /* reading                                                                     */
@@ -117,30 +120,65 @@ function failedChecks(text: string): FailedCheck[] | null {
 // Comment bodies are free text, so a body line can look like the next comment's
 // heading. Headings must number 1..N for the N the message announces; anything
 // else is not read as comments.
-function reviewComments(text: string, announced: number): ReviewComment[] | null {
-	const closing = text.lastIndexOf("\n\nAddress each comment and push fixes.");
+function reviewComments(text: string, announced: number, batch = false): ReviewComment[] | null {
+	const closing = batch ? text.length : text.lastIndexOf("\n\nAddress each comment and push fixes.");
 	const headings = [...text.matchAll(new RegExp(String.raw`\n\n(\d+)\. ([^\n]+) \(@(${LOGIN})\):\n`, "g"))];
 	if (closing < 0 || headings.length !== announced || headings.some((heading, index) => Number(heading[1]) !== index + 1)) return null;
 	return headings.map((heading, index) => {
 		const end = headings[index + 1]?.index ?? closing;
 		const lines = text.slice(heading.index! + heading[0].length, end).replace(/\s+$/, "").split("\n");
-		while (lines.length > 0 && /^ {3}(?:https?:\/\/\S+|Thread ID: .*)$/.test(lines.at(-1)!)) lines.pop();
+		while (lines.length > 0 && /^ {3}(?:https?:\/\/\S+|Thread ID: .*|Comment ID: .*)$/.test(lines.at(-1)!)) lines.pop();
 		const at = heading[2] === "(general)" ? undefined : /^(.*?)(?::(\d+))?$/.exec(heading[2]!);
 		return { path: at?.[1] || undefined, line: at?.[2] ? Number(at[2]) : undefined, author: heading[3]!, body: lines.join("\n").trim() };
 	});
 }
 
 // Read from the end: the review URL and ID follow the free-text body.
-function changesRequested(text: string): { body: string; url?: string } | null {
-	const closing = text.lastIndexOf("\n\nAddress the requested changes and push.");
+function changesRequested(text: string, batch = false): { body: string; url?: string } | null {
+	const closing = batch ? text.length : text.lastIndexOf("\n\nAddress the requested changes and push.");
 	if (closing < 0) return null;
 	let rest = text.slice(0, closing);
+	if (batch) rest = rest.replace(/\nReviewed commit: [^\n]*$/, "");
 	const id = /\nReview ID: [^\n]*$/.exec(rest);
 	if (id) rest = rest.slice(0, id.index);
 	const url = /\n\nReview URL: (\S+)$/.exec(rest);
 	if (url) rest = rest.slice(0, url.index);
+	if (batch && !new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n\nReview body:\n[\s\S]*)?$`).test(rest)) return null;
 	const bodyAt = rest.indexOf("\n\nReview body:\n");
 	return { body: bodyAt < 0 ? "" : rest.slice(bodyAt + "\n\nReview body:\n".length).trim(), url: url?.[1] };
+}
+
+// lifecycle sends comments and changes-requested summaries in one input. The
+// shared PR footer precedes its workflow guidance, and headings say "your PR".
+function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFeedback" }> | null {
+	const footerAt = text.lastIndexOf("\nPR: ");
+	const footer = /^\nPR: (https?:\/\/\S+)\n\nAddress the entire feedback set, including any feedback received while working\.[\s\S]*$/.exec(text.slice(footerAt));
+	if (!footer) return null;
+	let number: number;
+	try {
+		const path = new URL(footer[1]!).pathname;
+		number = Number(/\/(?:pull|merge_requests)\/(\d+)\/?$/.exec(path)?.[1]);
+	} catch {
+		return null;
+	}
+	if (!Number.isSafeInteger(number) || number <= 0) return null;
+	const pr = { number, url: footer[1] };
+	const sections = text.slice(0, footerAt).trimEnd().split(/\n\n(?=A changes-requested review from @)/);
+	const events: ReviewFeedbackEvent[] = [];
+	for (const [index, section] of sections.entries()) {
+		const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(section);
+		if (announced && index === 0) {
+			const comments = reviewComments(section, Number(announced[1]), true);
+			if (!comments?.length) return null;
+			events.push({ kind: "reviewComments", pr, comments });
+			continue;
+		}
+		const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(section);
+		const review = reviewer ? changesRequested(section, true) : null;
+		if (!review) return null;
+		events.push({ kind: "changesRequested", pr: { ...pr, url: review.url ?? pr.url }, author: reviewer![1], body: review.body });
+	}
+	return events.length ? { kind: "reviewFeedback", events } : null;
 }
 
 function readPullRequestNudge(text: string): Automation | null {
@@ -248,7 +286,7 @@ function readNotice(text: string): Automation | null {
 /** What an automation message is, read from the text AO wrote for it; null when it is none of the known kinds. */
 export function readAutomation(text: string): Automation | null {
 	const trimmed = text.trim();
-	return readUserAction(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
+	return readUserAction(trimmed) ?? readReviewFeedback(trimmed) ?? readPullRequestNudge(trimmed) ?? readNotice(trimmed);
 }
 
 // A message an agent sent is the agent's, whatever its text says.
@@ -267,6 +305,7 @@ type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 export function AutomationMessage({ message, queued, fallback }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode }) {
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
+	if (automation.kind === "reviewFeedback") return <ReviewFeedbackEvents automation={automation} createdAt={message.createdAt} />;
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
 	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
 	return (
@@ -274,6 +313,18 @@ export function AutomationMessage({ message, queued, fallback }: { message: Conv
 			<UserActionBody action={automation} />
 		</YourAction>
 	);
+}
+
+function ReviewFeedbackEvents({ automation, createdAt }: { automation: Extract<Automation, { kind: "reviewFeedback" }>; createdAt: string }) {
+	return <div className="flex min-w-0 flex-col gap-3">{automation.events.map((event, index) => <PullRequestEvent key={index} automation={event} createdAt={createdAt} />)}</div>;
+}
+
+/** Automated feedback can arrive during a turn; human and agent steers keep their own attribution. */
+export function SteeredReviewFeedback({ activity, fallback }: { activity: ConversationActivity; fallback: ReactNode }) {
+	const detail = activity.detail;
+	const automation = detail?.origin === "automation" && !detail.senderSessionId && !detail.senderDisplayName
+		? readReviewFeedback((detail.text ?? "").trim()) : null;
+	return automation ? <ReviewFeedbackEvents automation={automation} createdAt={activity.createdAt} /> : <>{fallback}</>;
 }
 
 /** The Browser annotations a steer carried, or null for any other steer. */

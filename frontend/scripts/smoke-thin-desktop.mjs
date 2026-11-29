@@ -1,4 +1,5 @@
 import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
+import { feedbackBatch } from "../src/renderer/test/review-feedback-fixture.ts";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { createSocket } from "node:dgram";
@@ -16,6 +17,25 @@ const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY =
 const reviewerSettingsBaseline = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_BASELINE === "1";
 const reviewerSettingsRunning = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_RUNNING === "1";
 let taskReviewerSettings;
+const feedbackFocus = process.env.AO_THIN_SMOKE_FEEDBACK_ONLY === "1";
+const feedbackBaseline = process.env.AO_THIN_SMOKE_FEEDBACK_BASELINE === "1";
+let feedbackSteer = false;
+function feedbackConversation() {
+	const createdAt = "2026-11-30T00:00:00Z";
+	const turnId = "feedback-turn";
+	const source = { id: "feedback-input", turnId, sequence: 2, revision: 0, createdAt };
+	return {
+		conversationId: "feedback-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 3, activeBranchId: "root",
+		turns: [{ id: turnId, state: "completed", requestedAt: createdAt, startedAt: createdAt, completedAt: createdAt }],
+		messages: [
+			{ id: "feedback-prompt", turnId, sequence: 1, role: "user", origin: "human", text: "Address the PR feedback", createdAt },
+			...(!feedbackSteer ? [{ ...source, role: "user", origin: "automation", text: feedbackBatch }] : []),
+			{ id: "feedback-answer", turnId, sequence: 3, role: "assistant", text: "I’ll address the findings and verify the affected checks.", createdAt },
+		],
+		activities: feedbackSteer ? [{ ...source, activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text: feedbackBatch } }] : [],
+		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	};
+}
 const prStacksFocus = process.env.AO_THIN_SMOKE_PR_STACKS_ONLY === "1";
 const prStacksBaseline = process.env.AO_THIN_SMOKE_PR_STACKS_BASELINE === "1";
 const stackPR = (number, state = "open", repo = "repo") => ({
@@ -747,6 +767,7 @@ const server = createServer(async (req, res) => {
 		queuedPrompts = queuedPrompts.filter(value => value !== id);
 		res.writeHead(204); res.end(); return;
 	}
+	if (feedbackFocus && path.endsWith("/conversation")) return send(feedbackConversation());
 	if (noticesFocus && path.endsWith("/conversation")) return send(noticesConversation());
 	if (pauseFocus && path.endsWith("/conversation")) return send(pauseConversation());
 	if (coordinationFocus && path.endsWith("/conversation")) return send(coordinationConversation());
@@ -1629,6 +1650,26 @@ try {
   console.log(JSON.stringify({scope:"Cooperative checkpoint pause Chat notices",baseline:pauseBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
 
+	if (feedbackFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1400, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		for (const steer of [false, true]) {
+			feedbackSteer = steer;
+			await page.reload();
+			await expect(page.getByText("I’ll address the findings and verify the affected checks.", { exact: true })).toBeVisible();
+			await expect(page.getByTestId("pull-request-event")).toHaveCount(feedbackBaseline ? 0 : 2);
+			if (!feedbackBaseline) {
+				await expect(page.getByText("Keep the existing retry behavior.", { exact: true })).toBeVisible();
+				await expect(page.getByText("The migration IDs collide with shipped migrations.", { exact: true })).toBeVisible();
+				await expect(page.getByText(/Address the entire feedback set/)).toHaveCount(0);
+			}
+			await page.screenshot({ path: join(evidence, `feedback-${steer ? "steer" : "message"}-${feedbackBaseline ? "before" : "after"}.png`) });
+		}
+		assert.equal(requests.some(([method, path]) => method === "POST" && /\/conversation\/(messages|steer)$/.test(path)), false);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Batched PR feedback", baseline: feedbackBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
 	if (messageRowsFocus) {
 		await verifyMessageRows({ page, app, expect, evidence, join, baseline: messageRowsBaseline, setPhase: phase => { coordinationPhase = phase; } });
 		assert.equal(requests.some(([method,path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
