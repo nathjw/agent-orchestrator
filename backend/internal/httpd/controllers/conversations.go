@@ -1519,6 +1519,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 
 	for _, msg := range s.Messages {
 		message := ConversationMessageResponse{
+			Presentation:      msg.Presentation,
 			Kind:              "message",
 			ID:                msg.ID,
 			TurnID:            msg.TurnID,
@@ -1549,6 +1550,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 
 	for _, activity := range s.Activities {
 		out.Activities = append(out.Activities, ConversationActivityResponse{
+			Presentation:   activity.Presentation,
 			Kind:           "activity",
 			ID:             activity.ID,
 			TurnID:         activity.TurnID,
@@ -1584,11 +1586,12 @@ func branchMaterializationPayload(branch domain.ConversationBranch) *Conversatio
 }
 
 func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationContentSummaryResponse, bool) {
-	if msg.Role != domain.MessageRoleUser || msg.Origin != domain.MessageOriginHuman {
+	editable := msg.Role == domain.MessageRoleUser && msg.Origin == domain.MessageOriginHuman
+	if !editable && msg.Presentation == nil {
 		return nil, false
 	}
 	if msg.DeliveryContentJSON == "" {
-		return nil, true
+		return nil, editable
 	}
 	var content []ports.ChatContent
 	if err := json.Unmarshal([]byte(msg.DeliveryContentJSON), &content); err != nil {
@@ -1640,7 +1643,7 @@ func conversationContentSummary(msg domain.ConversationMessage) ([]ConversationC
 		}
 		summaries = append(summaries, summary)
 	}
-	return summaries, true
+	return summaries, editable
 }
 
 // usagePayload maps the conversation's token position onto the wire shape. A nil

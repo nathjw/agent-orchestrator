@@ -35,7 +35,7 @@ func TestPendingTransitionOutboxMigrationRetainsUnconfirmedEvidence(t *testing.T
 		if err := db.QueryRow(`SELECT detail_json FROM conversation_activities`).Scan(&after); err != nil || after != original {
 			t.Fatalf("migration changed uncertainty/diagnostic: %s err=%v", after, err)
 		}
-		if err := goose.Down(db, "migrations"); err != nil {
+		if err := goose.DownTo(db, "migrations", 20261129085612581); err != nil {
 			t.Fatal(err)
 		}
 		forkCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name='pending_session_interface_transition_messages'`, 0)

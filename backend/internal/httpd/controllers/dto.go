@@ -3648,6 +3648,7 @@ type ConversationDiffFileResponse struct {
 
 // ConversationMessageResponse is one readable block of text.
 type ConversationMessageResponse struct {
+	Presentation      *domain.MessagePresentation          `json:"presentation,omitempty"`
 	MessageMetadata   *domain.MessageMetadata              `json:"messageMetadata,omitempty"`
 	Kind              string                               `json:"kind" enum:"message"`
 	ID                string                               `json:"id"`
@@ -3678,11 +3679,12 @@ type ConversationMessageResponse struct {
 
 // ConversationActivityResponse is one non-message timeline entry.
 type ConversationActivityResponse struct {
-	Kind     string `json:"kind" enum:"activity"`
-	ID       string `json:"id"`
-	TurnID   string `json:"turnId,omitempty"`
-	Sequence int64  `json:"sequence"`
-	Revision int64  `json:"revision"`
+	Presentation *domain.MessagePresentation `json:"presentation,omitempty"`
+	Kind         string                      `json:"kind" enum:"activity"`
+	ID           string                      `json:"id"`
+	TurnID       string                      `json:"turnId,omitempty"`
+	Sequence     int64                       `json:"sequence"`
+	Revision     int64                       `json:"revision"`
 	// ActivityKind discriminates the payload in Detail.
 	//
 	// mcp_tool is not command: an MCP call has a server, a tool name, structured

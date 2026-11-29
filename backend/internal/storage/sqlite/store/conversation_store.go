@@ -4627,6 +4627,9 @@ func (s *Store) loadConversationSnapshotRange(
 			snapshot.Activities = append(snapshot.Activities, activityToDomain(activityRows[i]))
 		}
 	}
+	if err := s.projectMessages(ctx, &snapshot); err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("project messages: %w", err)
+	}
 	return snapshot, nil
 }
 
@@ -4791,6 +4794,9 @@ func (s *Store) LoadConversationSnapshot(
 	}
 	for _, row := range activityRows {
 		snapshot.Activities = append(snapshot.Activities, activityToDomain(row))
+	}
+	if err := s.projectMessages(ctx, &snapshot); err != nil {
+		return ConversationSnapshot{}, fmt.Errorf("project messages: %w", err)
 	}
 	return snapshot, nil
 }

@@ -714,7 +714,8 @@ type RetryPrompt struct {
 
 // ConversationMessage is one readable block of text.
 type ConversationMessage struct {
-	MessageMetadata *MessageMetadata `json:"messageMetadata,omitempty"`
+	Presentation    *MessagePresentation `json:"presentation,omitempty"`
+	MessageMetadata *MessageMetadata     `json:"messageMetadata,omitempty"`
 	// InteractionAt is an internal write fact, independent of history CreatedAt.
 	InteractionAt  time.Time `json:"-"`
 	ID             string    `json:"id"`
@@ -757,13 +758,14 @@ type ConversationMessage struct {
 // ConversationActivity is one non-message timeline entry: a command, a diff, a
 // plan, an approval request, a usage report, an error.
 type ConversationActivity struct {
-	ID             string         `json:"id"`
-	ConversationID string         `json:"conversationId"`
-	TurnID         string         `json:"turnId,omitempty"`
-	Sequence       int64          `json:"sequence"`
-	Revision       int64          `json:"revision"`
-	Kind           ActivityKind   `json:"kind"`
-	Status         ActivityStatus `json:"status"`
+	Presentation   *MessagePresentation `json:"presentation,omitempty"`
+	ID             string               `json:"id"`
+	ConversationID string               `json:"conversationId"`
+	TurnID         string               `json:"turnId,omitempty"`
+	Sequence       int64                `json:"sequence"`
+	Revision       int64                `json:"revision"`
+	Kind           ActivityKind         `json:"kind"`
+	Status         ActivityStatus       `json:"status"`
 	// Summary is the one-line label a client renders when collapsed.
 	Summary string `json:"summary"`
 	// Detail is the typed provider-neutral payload for this kind, as JSON. It

@@ -2115,6 +2115,19 @@ func (c *Controller) dispatch(
 		return domain.ConversationTurn{}, fmt.Errorf("bind turn: %w", err)
 	}
 
+	// Eager SendTurn returns only after provider admission. Deferred ACP returns
+	// a local reservation; neither its binding nor synthetic start is a receipt.
+	if !hasDeferredStart {
+		if recorder, ok := c.store.(interface {
+			RecordConversationInputReceipt(context.Context, string, string, time.Time) error
+		}); ok {
+			if err := recorder.RecordConversationInputReceipt(context.WithoutCancel(ctx), turnID, ref.ProviderTurnID, c.now()); err != nil {
+				// Delivery already occurred. Preserve uncertainty without retrying input.
+				c.log.Error("record input acceptance", "turn", turnID, "error", err)
+			}
+		}
+	}
+
 	c.mu.Lock()
 	c.pendingTurnID = ref.ProviderTurnID
 	if c.dispatchingTurnID == turnID {

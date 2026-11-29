@@ -990,3 +990,26 @@ func TestConversationFileAnnotationsRoundTripAndValidateOwnership(t *testing.T) 
 		t.Fatalf("cross-session status %d", rejected.StatusCode)
 	}
 }
+
+func TestConversationSnapshotPresentationIsOptionalAndKeepsAutomatedContent(t *testing.T) {
+	at := time.Date(2026, 11, 29, 1, 0, 0, 0, time.UTC)
+	p := &domain.MessagePresentation{Version: 1, Direction: "incoming", Metadata: domain.NewMessageMetadata(domain.MessageSourceAgent, "source", domain.MessagePurpose{Intent: domain.MessageIntentGuidance}, domain.MessageIdentity{Kind: "session", SessionID: "sender"}), Source: domain.MessagePresentationReference{Kind: "conversation_message", ID: "m"}, Text: domain.MessagePresentationReference{Kind: "conversation_message", ID: "m", Field: "text"}, Delivery: domain.MessageDelivery{State: "queued", QueuedAt: &at}}
+	body := conversationSnapshotBody(t, chatsvc.Snapshot{Conversation: domain.ConversationRecord{ID: "c"}, Messages: []domain.ConversationMessage{
+		{ID: "m", Role: domain.MessageRoleUser, Origin: domain.MessageOriginAutomation, Text: "guidance", CreatedAt: at, Presentation: p, DeliveryContentJSON: `[{"type":"resource_link","uri":"ao://sessions/p/s/artifacts/report.md","name":"Report"}]`},
+		{ID: "legacy", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "legacy", CreatedAt: at},
+	}, Activities: []domain.ConversationActivity{{ID: "activity", Kind: domain.ActivityKindAOAction, CreatedAt: at, Presentation: p}}})
+	messages := body["messages"].([]any)
+	first := messages[0].(map[string]any)
+	if first["presentation"].(map[string]any)["delivery"].(map[string]any)["state"] != "queued" {
+		t.Fatal(first)
+	}
+	if first["editAvailable"] != false || len(first["content"].([]any)) != 1 {
+		t.Fatal(first)
+	}
+	if _, exists := messages[1].(map[string]any)["presentation"]; exists {
+		t.Fatal("legacy acquired presentation")
+	}
+	if body["activities"].([]any)[0].(map[string]any)["presentation"] == nil {
+		t.Fatal("activity lost presentation")
+	}
+}

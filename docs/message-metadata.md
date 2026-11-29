@@ -128,7 +128,6 @@ text and may not assume they understand a newer contract. New authored inputs
 reject unsupported intents. Raw persisted JSON remains available for future code.
 
 Messaging 2/6 now records outgoing facts using the existing activity machinery;
-see [outgoing communication facts](outgoing-messages.md). Still missing by design:
-a unified lifecycle read projection, recipient processing status, and the new
-presentation. A spawn captures its recipient snapshot atomically when its target is bound. Legacy reports have no creation-time name snapshot. Caller-generated
+see [outgoing communication facts](outgoing-messages.md). Messaging 3/6 adds the [conversation read projection](message-presentation.md).
+The compact Chat presentation remains for later slices. A spawn captures its recipient snapshot atomically when its target is bound. Legacy reports have no creation-time name snapshot. Caller-generated
 reply associations beyond existing work callbacks are not added in this slice.
