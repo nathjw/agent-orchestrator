@@ -12,15 +12,25 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
-// Fail the next session read after reservation: prepareOutboundMessage owns it.
+// Inject a read failure or runtime relaunch after reservation but before admission.
 type outgoingPrewriteFailureStore struct {
 	*sqlite.Store
 	failure      error
 	failNextRead bool
+	relaunch     bool
 }
 
 func (s *outgoingPrewriteFailureStore) ReserveNativeOutgoing(ctx context.Context, target domain.SessionID, delivery, launch, text string, metadata *domain.MessageMetadata, at time.Time) (string, error) {
 	state, err := s.Store.ReserveNativeOutgoing(ctx, target, delivery, launch, text, metadata, at)
+	if err == nil && state == "" && s.relaunch {
+		s.relaunch, s.failure = false, nil
+		rec, _, err := s.Store.GetSession(ctx, target)
+		if err != nil {
+			return "", err
+		}
+		rec.Metadata.RuntimeLaunchID = "launch-2"
+		return state, s.Store.UpdateSession(ctx, rec)
+	}
 	if err == nil && state == "" && s.failure != nil {
 		s.failNextRead = true
 	}
@@ -37,7 +47,7 @@ func (s *outgoingPrewriteFailureStore) GetSession(ctx context.Context, id domain
 }
 
 func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
-	for _, failure := range []error{errors.New("transient session read failure"), context.DeadlineExceeded} {
+	for _, failure := range []error{errors.New("transient session read failure"), context.DeadlineExceeded, ErrOperationInProgress} {
 		t.Run(failure.Error(), func(t *testing.T) {
 			ctx := t.Context()
 			st, err := sqlite.Open(t.TempDir())
@@ -75,11 +85,21 @@ func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if failure == ErrOperationInProgress {
+					if rec.Metadata.RuntimeLaunchID != "launch-2" {
+						t.Fatalf("write reached wrong launch: %+v", rec.Metadata)
+					}
+					stale := rec
+					stale.Metadata.RuntimeLaunchID = "launch"
+					if applied, err := st.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(ctx, stale, stale.Revision, key); err != nil || applied {
+						t.Fatalf("stale launch receipt accepted: %v %v", applied, err)
+					}
+				}
 				if applied, err := st.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(ctx, rec, rec.Revision, key); err != nil || !applied {
 					t.Fatalf("receipt: %v %v", applied, err)
 				}
 			}}
-			manager := New(Deps{Store: &outgoingPrewriteFailureStore{Store: st, failure: failure}, Messenger: messenger})
+			manager := New(Deps{Store: &outgoingPrewriteFailureStore{Store: st, failure: failure, relaunch: failure == ErrOperationInProgress}, Messenger: messenger})
 			for _, key := range []string{"first", "second"} {
 				if err := manager.send(ctx, recipient.ID, key+" instruction", key, ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); err != nil {
 					t.Fatal(err)
@@ -104,6 +124,15 @@ func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
 					var d domain.OutgoingMessageDetail
 					if err := json.Unmarshal(a.Detail, &d); err != nil {
 						t.Fatal(err)
+					}
+					if failure == ErrOperationInProgress && d.State != "pending" {
+						wantLaunch := "launch"
+						if d.State == "sent" {
+							wantLaunch = "launch-2"
+						}
+						if d.RuntimeLaunchID != wantLaunch {
+							t.Fatalf("reservation launch=%q want=%q", d.RuntimeLaunchID, wantLaunch)
+						}
 					}
 					if d.State != states[i] || d.MessageMetadata.Sender.SessionID != sender.ID || d.MessageMetadata.Recipient.SessionID != recipient.ID {
 						t.Fatalf("activity=%+v", d)

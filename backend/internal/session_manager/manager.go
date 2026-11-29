@@ -5605,7 +5605,7 @@ func (m *Manager) sendWithConfirmationStop(
 
 	untrackedDelivery := clientMessageID == ""
 	// Logging uses trusted provenance, not envelope-like text in the body.
-	key, finish, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
+	key, finish, preWrite, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
 	if err != nil {
 		return err
 	}
@@ -5692,7 +5692,7 @@ func (m *Manager) sendWithConfirmationStop(
 	if message != "" && encoder != nil {
 		terminalMessage = encoder.EncodeTerminalMessage(message)
 	}
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, terminalMessage, composerBusy, afterWrite)
+	outcome, err := m.messenger.DeliverChecked(ctx, id, terminalMessage, preWrite, composerBusy, afterWrite)
 	// The guard returns Sent once native I/O is attempted, even on write errors.
 	// Preparation and guard failures before that boundary remain safe to retry.
 	writeAttempted = outcome == sessionguard.Sent

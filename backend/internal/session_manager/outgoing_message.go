@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -44,25 +45,25 @@ func (m *Manager) replayNativeOutgoing(ctx context.Context, target domain.Sessio
 	}
 }
 
-func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error, bool), bool, error) {
+func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error, bool), func(context.Context, domain.SessionRecord) error, bool, error) {
 	noop := func(error, bool) {}
 	store, ok := m.store.(nativeOutgoingStore)
 	if !ok || !nativeOutgoingAuthor(options) || text == "" {
-		return key, noop, false, nil
+		return key, noop, nil, false, nil
 	}
 	sender, found, err := m.store.GetSession(ctx, domain.SessionID(options.SenderSessionID))
 	if err != nil {
-		return key, noop, false, err
+		return key, noop, nil, false, err
 	}
 	if !found {
-		return key, noop, false, nil
+		return key, noop, nil, false, nil
 	}
 	recipient, found, err := m.store.GetSession(ctx, target)
 	if err != nil {
-		return key, noop, false, err
+		return key, noop, nil, false, err
 	}
 	if !found {
-		return key, noop, false, nil
+		return key, noop, nil, false, nil
 	}
 	if key == "" {
 		key = "session-send:" + m.newLaunchID()
@@ -73,13 +74,13 @@ func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.Sessi
 	metadata.Recipient = &identity
 	state, err := store.ReserveNativeOutgoing(ctx, target, key, recipient.Metadata.RuntimeLaunchID, text, metadata, m.clock())
 	if err != nil {
-		return key, noop, false, err
+		return key, noop, nil, false, err
 	}
 	if state == "sent" {
-		return key, noop, true, nil
+		return key, noop, nil, true, nil
 	}
 	if state != "" {
-		return key, noop, false, ErrDeliveryUnconfirmed
+		return key, noop, nil, false, ErrDeliveryUnconfirmed
 	}
 	finish := func(sendErr error, writeAttempted bool) {
 		if sendErr == nil {
@@ -93,7 +94,13 @@ func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.Sessi
 			m.logger.Warn("record outgoing native attempt", "err", err)
 		}
 	}
-	return key, finish, false, nil
+	preWrite := func(_ context.Context, current domain.SessionRecord) error {
+		if domain.NormalizeSessionMode(current.Mode) != domain.SessionModeTUI || current.Metadata.RuntimeLaunchID != recipient.Metadata.RuntimeLaunchID {
+			return fmt.Errorf("%w: native delivery runtime changed before write", ErrOperationInProgress)
+		}
+		return nil
+	}
+	return key, finish, preWrite, false, nil
 }
 
 // initialMessageMetadata attributes agent-created prompts without classifying

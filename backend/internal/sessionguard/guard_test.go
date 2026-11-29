@@ -673,3 +673,53 @@ func TestGuardRejectsInputWhenReceiptCannotBeStored(t *testing.T) {
 		t.Fatalf("unrecorded input: %v %v %v", got, err, messenger.sent)
 	}
 }
+
+func TestGuard_DeliverCheckedFencesProofBeforeNativeIO(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		t.Run(map[bool]string{false: "accepted", true: "refused"}[refused], func(t *testing.T) {
+			msgr := &fakeMessenger{}
+			rec := record(domain.ActivityIdle, false)
+			rec.Metadata.RuntimeLaunchID = "current-launch"
+			g := New(&fakeStore{rec: rec, ok: true}, msgr, nil)
+			lease := &observedInputLease{acquired: make(chan struct{}), released: make(chan struct{})}
+			g.SetInputLease(lease)
+			refusal := errors.New("reservation launch changed")
+			checked, composed, recorded := false, false, false
+			outcome, err := g.DeliverChecked(t.Context(), "s1", "instruction",
+				func(_ context.Context, current domain.SessionRecord) error {
+					if !isClosed(lease.acquired) || isClosed(lease.released) || len(msgr.sent) != 0 || current.Metadata.RuntimeLaunchID != "current-launch" {
+						t.Fatal("proof did not run under admission before write")
+					}
+					checked = true
+					if refused {
+						return refusal
+					}
+					return nil
+				},
+				func(context.Context, domain.SessionRecord) (bool, func()) {
+					if !checked || isClosed(lease.released) {
+						t.Fatal("composer ran before admitted proof")
+					}
+					composed = true
+					return false, nil
+				},
+				func(context.Context) error {
+					if !composed || len(msgr.sent) != 1 || isClosed(lease.released) {
+						t.Fatal("after-write callback escaped admission")
+					}
+					recorded = true
+					return nil
+				})
+			if !checked || !isClosed(lease.released) {
+				t.Fatal("proof or release missing")
+			}
+			if refused {
+				if !errors.Is(err, refusal) || outcome != SuppressedUnknown || composed || recorded || len(msgr.sent) != 0 {
+					t.Fatalf("refused proof reached I/O: %v %v %v", outcome, err, msgr.sent)
+				}
+			} else if err != nil || outcome != Sent || !recorded {
+				t.Fatalf("accepted proof failed: %v %v", outcome, err)
+			}
+		})
+	}
+}

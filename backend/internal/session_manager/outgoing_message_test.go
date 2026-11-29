@@ -34,7 +34,7 @@ func TestNativeOutgoingManagerRequiresExactAcceptance(t *testing.T) {
 	store.sessions["target"] = domain.SessionRecord{ID: "target", Mode: domain.SessionModeTUI, DisplayName: "Target", Metadata: domain.SessionMetadata{RuntimeLaunchID: "launch"}}
 	m := New(Deps{Store: store})
 	opts := ports.MessageDeliveryOptions{SenderSessionID: "sender", Purpose: domain.MessagePurpose{Intent: domain.MessageIntentGuidance}}
-	_, finish, duplicate, err := m.reserveNativeOutgoing(t.Context(), "target", "original", "stable", opts)
+	_, finish, _, duplicate, err := m.reserveNativeOutgoing(t.Context(), "target", "original", "stable", opts)
 	if err != nil || duplicate || store.metadata.Recipient.SessionID != "target" || store.metadata.Intent != domain.MessageIntentGuidance {
 		t.Fatalf("reserve=%v %v %+v", duplicate, err, store.metadata)
 	}
@@ -64,7 +64,7 @@ func TestNativeOutgoingManagerRequiresExactAcceptance(t *testing.T) {
 	}
 	before := store.reservations
 	opts.AuthoredByUser = true
-	if _, _, _, err := m.reserveNativeOutgoing(t.Context(), "target", "human", "other", opts); err != nil || store.reservations != before {
+	if _, _, _, _, err := m.reserveNativeOutgoing(t.Context(), "target", "human", "other", opts); err != nil || store.reservations != before {
 		t.Fatal("human send became agent activity")
 	}
 }

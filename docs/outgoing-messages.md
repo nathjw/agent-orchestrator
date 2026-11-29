@@ -37,6 +37,9 @@ Different recipients and repeated intentional sends remain distinct.
 `transitionId`, `outboxId`) identify the underlying records. The source kind may
 change when a pending transition is accepted by Chat; the activity ID does not.
 Native attempts also retain `runtimeLaunchId`, fencing acceptance to that launch.
+The reserved launch and TUI mode are revalidated under the guard’s input lease
+before native I/O. A changed runtime refuses the write as a retryable pre-write
+failure; retry reserves the current launch without weakening receipt matching.
 For authored native content, including text that resembles an AO envelope, the
 dispatched outer envelope carries the reserved delivery ID. Trusted wrapping added
 by semantic sends retains its own known correlation key.

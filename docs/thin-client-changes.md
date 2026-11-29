@@ -30,7 +30,9 @@ native attempts and launch evidence, preventing duplicate dispatch. Proven
 pre-write failures remain retryable, and unkeyed agent API steers receive durable
 attempt handles independent of notification subscriptions. Native replay facts
 also gate dispatch after a move to Chat; envelope-like authored content retains
-the reserved outer delivery key. Sender
+the reserved outer delivery key. Native writes validate the reserved launch under
+input admission, so a concurrent relaunch causes a safe retry instead of a receipt
+that cannot match its outgoing record. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 
