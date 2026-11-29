@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessageRow } from "./MessageRow";
@@ -102,6 +102,23 @@ it("retains ambiguous, compound, failed, other-recipient and uncorrelated tools"
 	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
 	tool.status = "completed";
 	expect(replacedMessageTools([tool, outgoing(), { ...outgoing(), id: "second" }]).size).toBe(0);
+});
+
+it.each(["\n", "\r\n", "\r"])("keeps newline-separated shell work out of message deduplication (%j)", async (separator) => {
+	const command = `ao send --session recipient --request-id request-1 --message test${separator}cat unrelated.txt`;
+	const tool: ConversationActivity = { ...outgoing(), id: "multiline-tool", presentation: undefined, sequence: 2, activityKind: "command", summary: "Send and read", detail: { command, output: "Unrelated file content" } };
+	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
+	renderChat(<ChatWorkspace snapshot={snapshot([message(), tool, outgoing()], "completed")} />);
+	const row = screen.getByRole("article", { name: "To Task lead · Sent" });
+	expect(row).toBeVisible();
+	// The unrelated shell output remains on its own activity, never in message Details.
+	expect(within(row).queryByText(/Unrelated file content/)).toBeNull();
+	const fold = screen.queryByRole("button", { name: /Worked/ });
+	if (fold) await userEvent.click(fold);
+	const activity = document.querySelector<HTMLElement>('[data-chat-activity-id="multiline-tool"]')!;
+	expect(activity).toBeInTheDocument();
+	await userEvent.click(within(activity).getAllByRole("button")[0]!);
+	await waitFor(() => expect(within(activity).getByText("Unrelated file content")).toBeVisible());
 });
 
 it("uses structured provenance for agent opening prompts and preserves native/human and specialized messages", () => {

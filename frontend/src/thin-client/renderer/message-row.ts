@@ -19,7 +19,9 @@ export function replacedMessageTools(items: readonly ConversationItem[]): Readon
 	for (const item of items) {
 		if (item.kind !== "activity" || item.activityKind !== "command" || item.status !== "completed") continue;
 		const command = item.detail?.command;
-		if (!command) continue;
+		// A newline can separate shell commands even without an explicit operator.
+		// Keep all multiline calls rather than guessing which newlines are quoted.
+		if (!command || /[\r\n]/.test(command)) continue;
 		// Deliberately bounded grammar: quoted content may contain punctuation, but
 		// shell substitutions, operators and multiple commands are never suppressed.
 		const tokens = command.match(/"[^"`$]*"|'[^']*'|[^\s'";&|<>`$()]+/g);
