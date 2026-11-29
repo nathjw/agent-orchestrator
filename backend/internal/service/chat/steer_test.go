@@ -1291,3 +1291,41 @@ func withoutReplay(r chatsvc.SteerResult) chatsvc.SteerResult {
 	r.Replayed = false
 	return r
 }
+
+func TestSteerOrSendRefusalAndUncertaintyRemainBlockedAfterTurnEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		providerErr, want error
+	}{
+		{"refused during compaction", ports.ErrChatTurnNotSteerable, chatsvc.ErrTurnNotSteerable},
+		{"uncertain transport", errors.New("lost acknowledgement"), chatsvc.ErrSteerDeliveryUncertain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, provider := steerHarness(t)
+			provider.failWith(tc.providerErr)
+			msg := ports.ChatUserMessage{Text: "complete review feedback", ClientMessageID: "review-feedback-fixed", Origin: domain.MessageOriginAutomation}
+			if _, err := h.svc.SteerOrSend(t.Context(), testSession, msg, false); !errors.Is(err, tc.want) {
+				t.Fatal(err)
+			}
+			provider.failWith(nil)
+			provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+			h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return turnStateByText(t, s)["do the long thing"] == domain.TurnStateCompleted
+			})
+			if _, err := h.svc.SteerOrSend(t.Context(), testSession, msg, false); !errors.Is(err, tc.want) {
+				t.Fatalf("idle retry lost durable outcome: %v", err)
+			}
+			if len(provider.steers()) != 1 || provider.sendCallCount() != 1 {
+				t.Fatal("receipt was redispatched or queued")
+			}
+			restartedProvider := newSteerRecorder()
+			restarted := restartSteerService(t, h, restartedProvider)
+			if _, err := restarted.SteerOrSend(t.Context(), testSession, msg, false); !errors.Is(err, tc.want) {
+				t.Fatalf("restart lost durable outcome: %v", err)
+			}
+			if len(restartedProvider.steers()) != 0 || restartedProvider.sendCallCount() != 0 {
+				t.Fatal("restart redispatched receipt")
+			}
+		})
+	}
+}

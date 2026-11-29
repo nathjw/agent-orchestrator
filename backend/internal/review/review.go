@@ -32,6 +32,7 @@ var (
 	ErrConflict = errors.New("review: conflict")
 
 	ErrReviewAlreadyRunning = fmt.Errorf("%w: review already running", ErrConflict)
+	ErrFeedbackOutstanding  = fmt.Errorf("%w: outstanding review feedback", ErrConflict)
 	ErrHeadAlreadyReviewed  = fmt.Errorf("%w: head already reviewed", ErrConflict)
 	// ErrPROwnedElsewhere means a named PR belongs to another active session,
 	// which a review trigger never takes over.
@@ -94,6 +95,8 @@ type Projects interface {
 
 // Deps wires the engine.
 type Deps struct {
+	// FeedbackCheck verifies fresh provider feedback at the launch boundary.
+	FeedbackCheck func(stdctx.Context, domain.PullRequest) error
 	// HarnessUse, when set, is held across each reviewer launch.
 	HarnessUse HarnessUseGate
 	Store      Store
@@ -111,14 +114,15 @@ type Deps struct {
 
 // Engine is the core code-review engine.
 type Engine struct {
-	harnessUse HarnessUseGate
-	store      Store
-	sessions   Sessions
-	prs        PRs
-	projects   Projects
-	launcher   Launcher
-	clock      func() time.Time
-	newID      func() string
+	feedbackCheck func(stdctx.Context, domain.PullRequest) error
+	harnessUse    HarnessUseGate
+	store         Store
+	sessions      Sessions
+	prs           PRs
+	projects      Projects
+	launcher      Launcher
+	clock         func() time.Time
+	newID         func() string
 
 	chatRecoveryDone <-chan struct{}
 
@@ -145,16 +149,17 @@ func New(d Deps) *Engine {
 		newID = uuid.NewString
 	}
 	return &Engine{
-		store:        d.Store,
-		harnessUse:   d.HarnessUse,
-		sessions:     d.Sessions,
-		prs:          d.PRs,
-		projects:     d.Projects,
-		launcher:     d.Launcher,
-		clock:        clock,
-		newID:        newID,
-		triggerLocks: make(map[domain.SessionID]*sync.Mutex),
-		resumedChats: make(map[string]string),
+		store:         d.Store,
+		feedbackCheck: d.FeedbackCheck,
+		harnessUse:    d.HarnessUse,
+		sessions:      d.Sessions,
+		prs:           d.PRs,
+		projects:      d.Projects,
+		launcher:      d.Launcher,
+		clock:         clock,
+		newID:         newID,
+		triggerLocks:  make(map[domain.SessionID]*sync.Mutex),
+		resumedChats:  make(map[string]string),
 
 		chatRecoveryDone: d.ChatRecoveryDone,
 	}
@@ -485,6 +490,58 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	due := func(reviewState PRReviewState) bool {
+		// A PR that is already up to date has nothing due — unless the caller asked
+		// for a different reviewer than the one that produced that verdict. Picking
+		// another agent is precisely a request for a second opinion on this commit,
+		// so refusing it makes the reviewer choice inert exactly when it is most
+		// useful. Ineligible PRs stay excluded: nothing can review those.
+		eligible := reviewState.Status == ReviewStateNeedsReview || (source != domain.ReviewTriggerAuto && reviewState.Status == ReviewStateChangesRequested) || (opts.Rerun && reviewState.Status != ReviewStateIneligible)
+		if source == domain.ReviewTriggerAuto && autoReviewHeadBlocked(runs, reviewState.PRURL, reviewState.TargetSHA, harness) {
+			eligible = false
+		}
+		switch {
+		case reviewState.Status == ReviewStateIneligible:
+			return false
+		case opts.Rerun:
+			// An explicit rerun reviews the head again, except that one reviewer
+			// is never started twice on the same head concurrently.
+			if headRunningForHarness(runs, reviewState.PRURL, reviewState.TargetSHA, harness) {
+				return false
+			}
+		case opts.RejectReviewedHead:
+			// Any pass on this head, running or complete, by any reviewer, means
+			// it is not due; the caller asked to hear about that, not reuse it.
+			if headHasReview(runs, reviewState.PRURL, reviewState.TargetSHA) {
+				return false
+			}
+		case !eligible && !secondOpinionWanted(reviewState, hasHarnessOverride, secondOpinionOverride, harness):
+			return false
+		}
+		return true
+	}
+	// Validate the entire requested batch before creating any running rows.
+	// A blocked second PR must not strand a phantom run for the first.
+	for _, reviewState := range reviews {
+		if !due(reviewState) {
+			continue
+		}
+		if e.feedbackCheck != nil {
+			for _, prior := range runs {
+				if prior.PRURL == reviewState.PRURL && prior.ParentRunID == "" && prior.Status == domain.ReviewRunRunning && prior.TargetSHA != reviewState.TargetSHA {
+					return TriggerResult{}, fmt.Errorf("%w: preceding review %s is still running; wait for its complete feedback", ErrFeedbackOutstanding, prior.ID)
+				}
+			}
+			for _, pr := range prs {
+				if pr.URL == reviewState.PRURL {
+					if err := e.feedbackCheck(ctx, pr); err != nil {
+						return TriggerResult{}, err
+					}
+				}
+			}
+		}
+	}
+
 	now := e.clock()
 	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)
 	if err != nil {
@@ -500,33 +557,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	var restarted []domain.ReviewRun
 	batchID := ""
 	for _, reviewState := range reviews {
-		// A PR that is already up to date has nothing due — unless the caller asked
-		// for a different reviewer than the one that produced that verdict. Picking
-		// another agent is precisely a request for a second opinion on this commit,
-		// so refusing it makes the reviewer choice inert exactly when it is most
-		// useful. Ineligible PRs stay excluded: nothing can review those.
-		eligible := reviewState.Status == ReviewStateNeedsReview || (source != domain.ReviewTriggerAuto && reviewState.Status == ReviewStateChangesRequested) || (opts.Rerun && reviewState.Status != ReviewStateIneligible)
-		if source == domain.ReviewTriggerAuto && autoReviewHeadBlocked(runs, reviewState.PRURL, reviewState.TargetSHA, harness) {
-			eligible = false
-		}
-		switch {
-		case reviewState.Status == ReviewStateIneligible:
-			continue
-		case opts.Rerun:
-			// An explicit rerun reviews the head again, except that one reviewer
-			// is never started twice on the same head concurrently.
-			if headRunningForHarness(runs, reviewState.PRURL, reviewState.TargetSHA, harness) {
-				continue
-			}
-		case opts.RejectReviewedHead:
-			// Any pass on this head, running or complete, by any reviewer, means
-			// it is not due; the caller asked to hear about that, not reuse it.
-			if headHasReview(runs, reviewState.PRURL, reviewState.TargetSHA) {
-				continue
-			}
-		case !eligible && !secondOpinionWanted(reviewState, hasHarnessOverride, secondOpinionOverride, harness):
+		if !due(reviewState) {
 			continue
 		}
+
 		if hasConfigOverride {
 			pendingSupersedes = append(pendingSupersedes, staleSupersede{prURL: reviewState.PRURL, targetSHA: reviewState.TargetSHA})
 			if reviewState.LatestRun != nil && reviewState.LatestRun.Status == domain.ReviewRunRunning && (reviewState.LatestRun.Harness == harness || reviewState.LatestRun.Harness == "") {

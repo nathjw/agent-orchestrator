@@ -38,6 +38,50 @@ PR stacks retain branch/base relationships and head identity. Merge readiness is
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
 
+The daemon delivers review feedback as one complete selected snapshot, after the
+native review panel finishes and its published result is observed. Feedback steers
+an active Chat turn or starts an idle turn through the same idempotent receipt
+path. Unsupported steering and uncertain acceptance never fall back to queued
+delivery. Stop, lock, archive, permission and pause boundaries still apply.
+Incomplete provider snapshots remain pending instead of delivering a partial set.
+GitHub feedback reads follow every thread and comment page, including resolved
+history. Publication evidence survives the recent review-summary window; missing
+native results are looked up directly. Feedback identity uses selected review
+content and IDs, so pushing a new head alone does not deliver it again. Feedback
+transport errors do not suppress independent conflict nudges. Accepted finding
+content is remembered, so resolving a subset does not resend the remainder. New
+or edited feedback still delivers the complete selected set. Reserved batches
+retain their membership and payload until their original receipt is reconciled.
+The first rendered payload is saved before delivery, so moving diff anchors keep
+the same retry identity and bytes. A native result releases delivery only after a
+complete snapshot fetched later than its publication verification; a failed
+refresh cannot release cached pre-completion findings. Deferred delivery still
+reconciles stale ready-to-merge notifications. An idle TUI lead with feedback is
+shown as requiring manual intervention because automatic feedback requires Chat.
+Permanent steering refusals and uncertain receipts are saved as delivery blockers;
+restarting or editing a finding does not bypass them with another input handle.
+Provider review IDs are canonicalized and verified against the PR before a native
+result becomes complete. Invalid or unverifiable submissions remain running so
+the reviewer can correct the ID and resubmit.
+
+The feedback includes the fix, verify, push and reconcile instructions. Routine
+queue notifications tell the orchestrator that the daemon owns this work; they
+must not cause another instruction to the lead. Decisions and genuine blockers
+can still require intervention. Queue supervision checks each outstanding
+finding’s saved injection policy and delivery blockers before issuing a no-action
+notice. Disabled delivery requires manual attention rather than silently enabling
+injection. Feedback attention remains in scheduler reconciliation, so later work,
+CI failures and exhausted reviews replace stale attention reasons.
+
+Review coverage and readiness are distinct: `needs_review` means the published
+head lacks a review, not that it is ready for one. Both automatic and requested
+review launches refresh provider feedback at admission. Open actionable threads,
+incomplete or unavailable feedback, a preceding running review, an unobserved
+published native result, or a changed head block launch. The API reports
+`REVIEW_FEEDBACK_OUTSTANDING` with the reason and available thread links. Resolve
+addressed feedback after pushing fixes before requesting another review; a
+disputed finding requires a decision, not an unsupported resolution.
+
 ## Artifacts and inspection
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.

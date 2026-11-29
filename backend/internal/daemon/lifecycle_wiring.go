@@ -251,6 +251,28 @@ type sessionLifecycle interface {
 // attachment-aware send path only exists at the HTTP /send endpoint.
 type sessionLifecycleMessenger struct {
 	sessionLifecycle
+	feedback interface {
+		SteerOrSend(context.Context, domain.SessionID, ports.ChatUserMessage, bool) (chatsvc.SteerOrSendResult, error)
+	}
+}
+
+func (m sessionLifecycleMessenger) SteerFeedback(ctx context.Context, id domain.SessionID, message, key string) error {
+	if m.feedback == nil {
+		return fmt.Errorf("review feedback steering is unavailable")
+	}
+	_, err := m.feedback.SteerOrSend(ctx, id, ports.ChatUserMessage{Text: message, ClientMessageID: key, Origin: domain.MessageOriginAutomation}, false)
+
+	// These outcomes are durable refusals or uncertain receipts. Replaying their
+	// handle cannot recover automatically; a new handle could duplicate input.
+	for _, blocked := range []error{chatsvc.ErrTurnNotSteerable, chatsvc.ErrSteerUnsupported,
+		chatsvc.ErrSteerDeliveryUncertain, chatsvc.ErrSteerIdempotencyConflict,
+		chatsvc.ErrSteerContentUnsupported, chatsvc.ErrSteerTextRequired,
+		chatsvc.ErrProviderRefused, chatsvc.ErrNotChatMode, domain.ErrClientMessageConflict} {
+		if errors.Is(err, blocked) {
+			return fmt.Errorf("%w: %w", domain.ErrReviewFeedbackDeliveryBlocked, err)
+		}
+	}
+	return err
 }
 
 func (m sessionLifecycleMessenger) Send(ctx context.Context, id domain.SessionID, message string) error {
@@ -315,6 +337,11 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	})
 	mgr.SetAgentReadiness(agentReadiness)
 	scmProvider := newMultiSCMProvider(cfg.GitLab, log)
+	if lcm != nil {
+		lcm.SetReviewPublicationVerifier(func(ctx context.Context, pr domain.PullRequest, id string) (bool, error) {
+			return reviewPublished(ctx, scmProvider, pr, id)
+		})
+	}
 	deps := sessionsvc.Deps{
 		Manager:           mgr,
 		Store:             store,
@@ -348,6 +375,16 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	}
 	reviewerChat, _ := chat.(reviewcore.ReviewerChatController)
 	reviewEngine := reviewcore.New(reviewcore.Deps{
+		FeedbackCheck: func(ctx context.Context, pr domain.PullRequest) error {
+			if scmProvider == nil {
+				return checkReviewFeedback(ctx, nil, pr)
+			}
+			runs, err := store.ListReviewRunsBySession(ctx, pr.SessionID)
+			if err != nil {
+				return fmt.Errorf("%w: cannot read review rounds: %v", reviewcore.ErrFeedbackOutstanding, err)
+			}
+			return checkReviewFeedback(ctx, scmProvider, pr, runs...)
+		},
 		// The manager's installer gate is bound after the installer is built.
 		HarnessUse: mgr,
 		Store:      store,
@@ -365,6 +402,23 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	reviewOpts := []reviewsvc.Option{
 		reviewsvc.WithNotificationSink(notifications),
 		reviewsvc.WithCodexAccountOperationGate(codexOperationGate),
+		reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string) error {
+			pr, found, err := store.GetPR(ctx, run.PRURL)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return fmt.Errorf("review PR is not tracked")
+			}
+			published, err := reviewPublished(ctx, scmProvider, pr, id)
+			if err != nil {
+				return err
+			}
+			if !published {
+				return fmt.Errorf("review is not published on this PR")
+			}
+			return nil
+		}),
 	}
 	if scmProvider != nil {
 		reviewOpts = append(reviewOpts,
@@ -534,7 +588,7 @@ func (m *modeAwareMessenger) Bind(target ports.AgentMessenger) {
 	m.once.Do(func() { close(m.ready) })
 }
 
-func (m *modeAwareMessenger) Send(ctx context.Context, id domain.SessionID, message string) error {
+func (m *modeAwareMessenger) targetFor(ctx context.Context) (ports.AgentMessenger, error) {
 	m.mu.RLock()
 	target := m.target
 	m.mu.RUnlock()
@@ -542,16 +596,38 @@ func (m *modeAwareMessenger) Send(ctx context.Context, id domain.SessionID, mess
 		select {
 		case <-m.ready:
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 		m.mu.RLock()
 		target = m.target
 		m.mu.RUnlock()
 	}
 	if target == nil {
-		return fmt.Errorf("mode-aware lifecycle messenger bound without a target")
+		return nil, fmt.Errorf("mode-aware lifecycle messenger bound without a target")
+	}
+	return target, nil
+}
+
+func (m *modeAwareMessenger) Send(ctx context.Context, id domain.SessionID, message string) error {
+	target, err := m.targetFor(ctx)
+	if err != nil {
+		return err
 	}
 	return target.Send(ctx, id, message)
+}
+
+func (m *modeAwareMessenger) SteerFeedback(ctx context.Context, id domain.SessionID, message, key string) error {
+	target, err := m.targetFor(ctx)
+	if err != nil {
+		return err
+	}
+	sender, ok := target.(interface {
+		SteerFeedback(context.Context, domain.SessionID, string, string) error
+	})
+	if !ok {
+		return fmt.Errorf("review feedback steering is unavailable")
+	}
+	return sender.SteerFeedback(ctx, id, message, key)
 }
 
 // buildAgentRegistry returns a registry populated with the agent adapters the

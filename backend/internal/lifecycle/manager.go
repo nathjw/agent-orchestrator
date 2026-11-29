@@ -219,7 +219,8 @@ func WithUrgentNudgeGate(pred func(domain.AgentHarness) bool) Option {
 // Manager reduces runtime, activity, spawn, and termination observations into durable session facts.
 // It also owns agent nudges caused by PR observations, including merge-conflict, CI-failure, and review-feedback prompts.
 type Manager struct {
-	store sessionStore
+	store                     sessionStore
+	reviewPublicationVerifier func(context.Context, domain.PullRequest, string) (bool, error)
 	// reconcileMu serializes ReconcileSessionOutputType calls so an older scan
 	// can never persist over a newer one. It is separate from mu, so a slow
 	// artifact walk never blocks lifecycle mutations.
@@ -245,10 +246,11 @@ type Manager struct {
 	// sessions rows created before session_output_type/artifact_dir existed.
 	dataDir string
 
-	mu     sync.Mutex
-	window time.Duration
-	clock  func() time.Time
-	react  reactionState
+	mu            sync.Mutex
+	window        time.Duration
+	clock         func() time.Time
+	react         reactionState
+	feedbackGuard *sessionguard.Guard
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
@@ -296,12 +298,14 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 	}
 	if messenger != nil {
 		m.guard = sessionguard.New(store, messenger, nil)
+		m.feedbackGuard = sessionguard.New(store, feedbackMessenger{messenger}, nil)
 	}
 	for _, opt := range opts {
 		opt(m)
 	}
 	if m.guard != nil {
 		m.guard.SetStartupSignalGate(m.startupSignalGatesInput)
+		m.feedbackGuard.SetStartupSignalGate(m.startupSignalGatesInput)
 	}
 	return m
 }

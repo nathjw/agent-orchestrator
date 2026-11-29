@@ -685,7 +685,7 @@ func Run() (retErr error) {
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
 	sessMgr.SetImportArchiveRefresher(sessionImportSvc)
-	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessMgr})
+	lifecycleMessenger.Bind(sessionLifecycleMessenger{sessionLifecycle: sessMgr, feedback: chatSvc})
 	lcStack.LCM.SetCompletionTerminator(sessMgr)
 	// Lifecycle reactions deliberately do not hold Session Manager's input
 	// lease: they reach the agent through sessMgr.Send, which leases its own

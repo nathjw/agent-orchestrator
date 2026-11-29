@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,7 @@ var (
 	ErrNotFound             = reviewcore.ErrNotFound
 	ErrConflict             = reviewcore.ErrConflict
 	ErrReviewAlreadyRunning = reviewcore.ErrReviewAlreadyRunning
+	ErrFeedbackOutstanding  = reviewcore.ErrFeedbackOutstanding
 	ErrHeadAlreadyReviewed  = reviewcore.ErrHeadAlreadyReviewed
 	ErrPROwnedElsewhere     = reviewcore.ErrPROwnedElsewhere
 	ErrAgentBinaryNotFound  = ports.ErrAgentBinaryNotFound
@@ -57,15 +59,16 @@ type Manager interface {
 
 // Service is the API-facing review service. It delegates to the core engine.
 type Service struct {
-	engine             *reviewcore.Engine
-	store              Store
-	requester          ports.SCMReviewRequester
-	resolver           ports.SCMReviewResolver
-	clock              func() time.Time
-	codexOperationGate ports.CodexOperationGate
-	notifications      reviewNotificationSink
-	prRefresher        PRRefresher
-	reviewRefresher    ThreadRefresher
+	engine              *reviewcore.Engine
+	store               Store
+	requester           ports.SCMReviewRequester
+	resolver            ports.SCMReviewResolver
+	clock               func() time.Time
+	codexOperationGate  ports.CodexOperationGate
+	notifications       reviewNotificationSink
+	prRefresher         PRRefresher
+	reviewRefresher     ThreadRefresher
+	publicationVerifier func(context.Context, domain.ReviewRun, string) error
 	// engineTrigger indirects the engine's source-tagged trigger so the
 	// instrumented path can be exercised without standing up a full engine and
 	// its eighteen-method store. Defaulted in New; only tests replace it.
@@ -164,6 +167,12 @@ func WithReviewRequester(requester ports.SCMReviewRequester) Option {
 // WithReviewResolver wires provider-backed review-thread resolution.
 func WithReviewResolver(resolver ports.SCMReviewResolver) Option {
 	return func(s *Service) { s.resolver = resolver }
+}
+
+// WithPublicationVerifier confirms a canonical provider review ID belongs to
+// this run's PR before making the result immutable.
+func WithPublicationVerifier(verify func(context.Context, domain.ReviewRun, string) error) Option {
+	return func(s *Service) { s.publicationVerifier = verify }
 }
 
 // WithNotificationSink publishes durable review results after their run has
@@ -812,7 +821,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	runID := review.RunID
 	verdict := review.Verdict
 	body := review.Body
-	githubReviewID := review.GithubReviewID
+	githubReviewID := strings.TrimSpace(review.GithubReviewID)
 	if runID == "" {
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run id is required", ErrInvalid)
 	}
@@ -839,8 +848,26 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	if run.PanelSnapshot != "" && !run.PanelDispatched {
 		return domain.ReviewRun{}, fmt.Errorf("%w: main reviewer is waiting for additional reports", ErrConflict)
 	}
+	if githubReviewID != "" && (run.Status == domain.ReviewRunRunning || run.Status == domain.ReviewRunComplete) {
+		id, err := strconv.ParseUint(githubReviewID, 10, 64)
+		if err != nil || id == 0 {
+			return domain.ReviewRun{}, fmt.Errorf("%w: GitHub review ID must be the positive numeric REST review id; correct it and resubmit this running run", ErrInvalid)
+		}
+		githubReviewID = strconv.FormatUint(id, 10)
+	}
 	switch run.Status {
 	case domain.ReviewRunRunning:
+		if githubReviewID != "" {
+			if s.publicationVerifier == nil {
+				return domain.ReviewRun{}, fmt.Errorf("%w: provider review validation is unavailable; result remains running", ErrInvalid)
+			}
+			verifyCtx, cancel := context.WithTimeout(ctx, prRefreshTimeout)
+			err := s.publicationVerifier(verifyCtx, run, githubReviewID)
+			cancel()
+			if err != nil {
+				return domain.ReviewRun{}, fmt.Errorf("%w: cannot verify review %s for %s: %v; correct the ID or retry validation before resubmitting this running run", ErrInvalid, githubReviewID, run.PRURL, err)
+			}
+		}
 		session, found, err := s.store.GetSession(ctx, workerID)
 		if err != nil {
 			return domain.ReviewRun{}, err

@@ -79,6 +79,12 @@ ao review submit [worker-session-id] [flags]
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
 
+A supplied review ID must be the positive numeric REST ID of a published review
+on this run's PR. It is canonicalized and verified before the result becomes
+complete. A malformed, wrong-PR or temporarily unverifiable ID leaves the run
+running: correct the ID, or wait for provider verification to recover, then
+resubmit the same run. Do not omit the ID to bypass a failed validation.
+
 If the local daemon is restarting when a result is submitted, Orchestrator retains the
 parsed result in memory and retries the same idempotent request for up to 30
 seconds. Validation errors return immediately. If the daemon remains unavailable,
@@ -153,6 +159,15 @@ again: the command exits 1 with `REVIEW_ALREADY_RUNNING` or
 `REVIEW_HEAD_ALREADY_REVIEWED` and says what to do. Push new commits, or pass
 `--rerun`. The trigger re-reads the PR from the provider first; if you
 just pushed and it still says already reviewed, wait a few seconds and retry. The same reviewer agent never runs twice on one head at the same time.
+
+Before requesting a new pass, address and reconcile the complete outstanding
+feedback set, not just the latest message. `needs_review` describes coverage of
+the current head; it does not establish readiness. The daemon checks fresh
+provider feedback before admitting automatic or requested reviews and returns
+`REVIEW_FEEDBACK_OUTSTANDING` if actionable threads remain, feedback is incomplete
+or unavailable, the head changed, or a preceding review has not finished. A new
+commit or `--rerun` does not bypass this barrier. Resolve addressed threads after
+pushing fixes; report disputed findings for a decision.
 
 By default the command turns on the worker session's review auto-inject. The
 reviewer posts an inline GitHub comment for each change it requires, and Orchestrator

@@ -44,6 +44,9 @@ type Runtime interface {
 }
 
 type runtimeStore interface {
+	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
+	ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error)
+	GetPRLastNudgeSignature(context.Context, string) (string, error)
 	GetProject(context.Context, string) (domain.ProjectRecord, bool, error)
 	GetWorkQueue(context.Context, domain.ProjectID) (domain.ProjectWorkQueue, bool, error)
 	GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error)

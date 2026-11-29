@@ -207,6 +207,28 @@ func (m *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	return p.FetchReviewThreads(ctx, ref)
 }
 
+func (m *Provider) FetchCompleteReviewThreads(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	p, err := m.resolve(ref.Repo.Provider)
+	if err != nil {
+		return ports.SCMReviewObservation{}, err
+	}
+	if complete, ok := p.(ports.SCMCompleteReviewProvider); ok {
+		return complete.FetchCompleteReviewThreads(ctx, ref)
+	}
+	return p.FetchReviewThreads(ctx, ref)
+}
+
+func (m *Provider) HasPublishedReview(ctx context.Context, ref ports.SCMPRRef, id string) (bool, error) {
+	p, err := m.resolve(ref.Repo.Provider)
+	if err != nil {
+		return false, err
+	}
+	if verifier, ok := p.(ports.SCMReviewPublicationVerifier); ok {
+		return verifier.HasPublishedReview(ctx, ref, id)
+	}
+	return false, ports.ErrSCMUnsupported
+}
+
 // RequestReview delegates to the sub-provider matching request.PR.Repo.Provider
 // when that provider supports review-request mutations.
 func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewRequest) error {

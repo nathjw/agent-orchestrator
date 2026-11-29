@@ -126,7 +126,10 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 		{"CI failed", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{CI: domain.CIFailing}} }, "needs_attention"},
 		{"draft PR", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{Draft: true}} }, "needs_attention"},
 		{"closed unmerged PR", func(s *readySessions, _ *progressStore) { s.task.PRs = []domain.PRFacts{{Closed: true}} }, "needs_attention"},
-		{"changes requested", func(s *readySessions, _ *progressStore) {
+		{"changes requested", func(s *readySessions, st *progressStore) {
+			s.task.Mode = domain.SessionModeChat
+			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
+			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{Review: domain.ReviewChangesRequest}}
 		}, "needs_attention"},
 		{"merge conflicts", func(s *readySessions, _ *progressStore) {
@@ -148,6 +151,9 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunFailed, FailedAutoRuns: domain.AutoReviewFailedRetryLimit}}
 		}, "manual_intervention"},
 		{"review requests changes", func(s *readySessions, st *progressStore) {
+			s.task.Mode = domain.SessionModeChat
+			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
+			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}
@@ -369,5 +375,53 @@ func TestSupervisionRejectsForeignCallersAndStoppedQueue(t *testing.T) {
 	}
 	if rt.messages != 1 {
 		t.Fatal("Stop did not fence correction", rt.messages)
+	}
+}
+
+func TestReviewAttentionNeverAsksOrchestratorToMessageLead(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	i.OrchestratorID = coordinationActor(t, st)
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	rt := SessionRuntime{Store: eligibleFeedbackStore(st), Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat, PRs: []domain.PRFacts{{URL: "pr", ReviewComments: true}}}},
+		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
+	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "review", Reason: reviewFeedbackAttention}); !errors.Is(err, errRecoveryPending) {
+		t.Fatal(err)
+	}
+	work, found, err := st.GetCoordinationWork(t.Context(), "queue-attention-"+i.ID+"-review")
+	if err != nil || !found {
+		t.Fatal(work, found, err)
+	}
+	var input coordination.Input
+	if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(input.Message, "NO ACTION NEEDED") || !strings.Contains(input.Message, "Do not message") || strings.Contains(input.Message, "work-queue message") || strings.Contains(input.Message, "Then guide") {
+		t.Fatal(input.Message)
+	}
+}
+
+func TestIdleTUIReviewFeedbackRequiresManualIntervention(t *testing.T) {
+	for _, nativeOnly := range []bool{false, true} {
+		task := domain.Session{StatusReadiness: "ready", SessionRecord: domain.SessionRecord{ID: "lead", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}, PRs: []domain.PRFacts{{ReviewComments: true}}}
+		st := progressStore{}
+		if nativeOnly {
+			task.PRs[0].ReviewComments = false
+			task.AutoReviewEnabled = true
+			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}
+		}
+		rt := SessionRuntime{Sessions: readySessions{task: task}, Store: st}
+		got, err := rt.Progress(t.Context(), domain.WorkQueueItem{ID: "item", LeadSessionID: "lead"})
+		if err != nil || got.State != "manual_intervention" || !strings.Contains(got.Reason, "requires a Chat lead") {
+			t.Fatalf("unsupported feedback hidden: %+v %v", got, err)
+		}
+		if err := rt.NotifyAttention(t.Context(), domain.WorkQueueItem{ID: "item", LeadSessionID: "lead"}, Progress{Reason: reviewFeedbackAttention}); err == nil || !strings.Contains(err.Error(), "requires a Chat lead") {
+			t.Fatalf("TUI received routine no-action notice: %v", err)
+		}
 	}
 }

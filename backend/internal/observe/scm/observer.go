@@ -1805,7 +1805,11 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 			continue
 		}
 		started := time.Now()
-		review, err := o.provider.FetchReviewThreads(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
+		fetchReviews := o.provider.FetchReviewThreads
+		if complete, ok := o.provider.(ports.SCMCompleteReviewProvider); ok {
+			fetchReviews = complete.FetchCompleteReviewThreads
+		}
+		review, err := fetchReviews(ctx, ports.SCMPRRef{Repo: s.repo, Number: s.known.Number, URL: s.known.URL})
 		o.logProviderRequest("fetch_review_threads", repoFullName(s.repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: review refresh failed", "pr", s.known.URL, "err", err)

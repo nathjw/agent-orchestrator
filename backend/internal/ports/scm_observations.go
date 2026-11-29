@@ -304,6 +304,19 @@ type SCMReviewObservation struct {
 	Partial bool
 }
 
+// SCMCompleteReviewProvider supplies every review thread for admission and
+// atomic feedback, rather than a bounded polling window. Incomplete reads must
+// return an error or Partial=true.
+type SCMCompleteReviewProvider interface {
+	FetchCompleteReviewThreads(context.Context, SCMPRRef) (SCMReviewObservation, error)
+}
+
+// SCMReviewPublicationVerifier checks one native result that may have aged out
+// of the provider's recent summary window.
+type SCMReviewPublicationVerifier interface {
+	HasPublishedReview(context.Context, SCMPRRef, string) (bool, error)
+}
+
 // SCMReviewSummaryObservation is one submitted review with its provider summary URL.
 type SCMReviewSummaryObservation struct {
 	// ID is the provider's stable submitted-review identifier.

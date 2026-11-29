@@ -279,6 +279,10 @@ func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string)
 	return nil
 }
 
+func (f *fakeMessenger) SteerFeedback(ctx context.Context, id domain.SessionID, msg, key string) error {
+	return f.Send(ctx, id, msg)
+}
+
 func newManager(opts ...Option) (*Manager, *fakeStore, *fakeMessenger) {
 	st := newFakeStore()
 	msg := &fakeMessenger{}
@@ -2299,26 +2303,6 @@ func TestPRObservation_CIFailureNotInjectedWhenPRPolicyDisabled(t *testing.T) {
 	}
 }
 
-func TestReviewCommentsSignatureUsesStableIDs(t *testing.T) {
-	original := []ports.PRCommentObservation{
-		{ID: "c1", ThreadID: "t1", Author: "alice", File: "old.go", Line: 10, Body: "old", URL: "https://old"},
-		{ID: "c2", ThreadID: "t2", Author: "bob", File: "old.go", Line: 20, Body: "old", URL: "https://old"},
-	}
-	editedAndReordered := []ports.PRCommentObservation{
-		{ID: "c2", ThreadID: "t2", Author: "bob", File: "new.go", Line: 99, Body: "edited", URL: "https://new"},
-		{ID: "c1", ThreadID: "t1", Author: "alice", File: "new.go", Line: 42, Body: "edited", URL: "https://new"},
-	}
-	if got, want := reviewCommentsSignature(editedAndReordered), reviewCommentsSignature(original); got != want {
-		t.Fatalf("signature changed after edit/reorder\n got %q\nwant %q", got, want)
-	}
-
-	withNewComment := append([]ports.PRCommentObservation(nil), original...)
-	withNewComment = append(withNewComment, ports.PRCommentObservation{ID: "c3", ThreadID: "t2", Body: "new comment in same thread"})
-	if got, old := reviewCommentsSignature(withNewComment), reviewCommentsSignature(original); got == old {
-		t.Fatalf("new comment id should change signature, got %q", got)
-	}
-}
-
 func TestFormatCIFailureMessageUsesNonMutatingFence(t *testing.T) {
 	logTail := "start\n```\ninner\n````\nend"
 	msg := formatCIFailureMessage([]ports.PRCheckObservation{{
@@ -2350,12 +2334,12 @@ func TestPRObservation_ReviewCommentsNudgeAgent(t *testing.T) {
 		t.Fatalf("want review nudge, got %v", msg.msgs)
 	}
 	for _, want := range []string{
-		"The following 1 unresolved review comment(s)",
+		"snapshot contains 1 unresolved review comment(s)",
 		"foo.go:12 (@alice):",
 		"fix this",
 		"https://github.com/o/r/pull/1#discussion_r1",
 		"Thread ID: T1",
-		"re-fetch review data unless you need additional context",
+		"reconcile ALL outstanding actionable feedback",
 	} {
 		if !strings.Contains(msg.msgs[0], want) {
 			t.Fatalf("review nudge missing %q:\n%s", want, msg.msgs[0])
@@ -2435,8 +2419,8 @@ func TestPRObservation_PRAuthorRepliesAreNotInjected(t *testing.T) {
 			t.Fatalf("missing %q from nudges:\n%s", want, all)
 		}
 	}
-	if len(msg.msgs) != 5 {
-		t.Fatalf("want 5 per-comment nudges, got %d:\n%s", len(msg.msgs), all)
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one complete snapshot, got %d:\n%s", len(msg.msgs), all)
 	}
 }
 
@@ -2445,7 +2429,7 @@ func TestWithoutPRAuthorRepliesKeepsEverythingWhenAuthorUnknown(t *testing.T) {
 		{ID: "1", ThreadID: "T1", Author: "alice"},
 		{ID: "2", ThreadID: "T1", Author: "worker-account"},
 	}
-	if got := withoutPRAuthorReplies(comments, " "); len(got) != 2 {
+	if got := domain.WithoutPRAuthorReviewReplies(comments, " "); len(got) != 2 {
 		t.Fatalf("withoutPRAuthorReplies with no author = %v, want both comments", got)
 	}
 }
@@ -3156,11 +3140,18 @@ func TestPRObservation_NeedsInputSessionStillWithholdsOtherNudges(t *testing.T) 
 				Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 				Review:  domain.ReviewChangesRequest,
 			}
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-				t.Fatal(err)
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+				t.Fatal("suppressed feedback must remain unacknowledged for retry")
 			}
 			if len(msg.msgs) != 0 {
 				t.Fatalf("needs-input session should not receive CI/review nudges, got %v", msg.msgs)
+			}
+			st.sessions["mer-1"] = working("mer-1")
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+				t.Fatal(err)
+			}
+			if len(msg.msgs) == 0 || !strings.Contains(strings.Join(msg.msgs, "\n"), "fix this") {
+				t.Fatalf("resumed session lost deferred feedback: %v", msg.msgs)
 			}
 		})
 	}
@@ -3589,7 +3580,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 				Activity: domain.Activity{State: domain.ActivityIdle},
 			}
 
-			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false)
+			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false, nil)
 			if err != nil {
 				t.Fatalf("sendOnce: %v", err)
 			}
@@ -4988,11 +4979,8 @@ func TestActivitySignalRetryPreservesToolPermissionCorrelation(t *testing.T) {
 	}
 }
 
-// Each unresolved comment gets its own dedup slot. Sharing one key per PR made
-// every poll re-send whichever comments were not the most recent signature
-// written, and made them share the reviewMaxNudge budget so a PR with more
-// comments than that could never deliver the last of them.
-func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
+// A complete snapshot consumes one delivery regardless of the number of findings.
+func TestPRObservation_ReviewSnapshotDedup(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	comments := make([]domain.PullRequestComment, 0, reviewMaxNudge+2)
@@ -5013,8 +5001,8 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 {
+		t.Fatalf("first poll sent %d nudges, want one atomic snapshot", len(msg.msgs))
 	}
 	for _, c := range comments {
 		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {

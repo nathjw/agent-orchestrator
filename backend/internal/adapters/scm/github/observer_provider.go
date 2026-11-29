@@ -370,6 +370,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: latest}, nil
 	}
 	out := latest
+	partial := true
 	startCursor := str(pi["startCursor"])
 	// GitHub returns nodes in connection order even when selecting last:N, so
 	// latest[0] is the oldest thread in the latest window. If that boundary
@@ -389,6 +390,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			combined = append(combined, older...)
 			combined = append(combined, latest...)
 			out = combined
+			partial = boolv(olderPI["hasPreviousPage"])
 			if boolv(olderPI["hasPreviousPage"]) {
 				p.logger.Warn("github scm: review thread page limit reached",
 					"repo", repoFullName(ref.Repo), "pr", ref.Number,
@@ -396,7 +398,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			}
 		}
 	}
-	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Partial: true}, nil
+	return ports.SCMReviewObservation{Decision: decision, Reviews: reviews, Threads: out, Partial: partial}, nil
 }
 
 type restListPull struct {
@@ -811,7 +813,11 @@ func mergeabilityObservation(providerMergeable, providerMergeState, ci, review s
 }
 
 func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
-	query := buildReviewThreadsQuery(ref, beforeCursor, includeReviews)
+	return p.fetchReviewThreadPageWithComments(ctx, ref, beforeCursor, includeReviews, false)
+}
+
+func (p *Provider) fetchReviewThreadPageWithComments(ctx context.Context, ref ports.SCMPRRef, beforeCursor string, includeReviews, complete bool) ([]ports.SCMReviewThreadObservation, []ports.SCMReviewSummaryObservation, string, map[string]any, error) {
+	query := buildReviewThreadsQueryWithComments(ref, beforeCursor, includeReviews, complete)
 	data, err := p.client.doGraphQL(ctx, query, nil)
 	if err != nil {
 		return nil, nil, "", nil, err
@@ -834,6 +840,11 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 	threads, _ := pr["reviewThreads"].(map[string]any)
 	out := make([]ports.SCMReviewThreadObservation, 0, len(nodes(threads["nodes"])))
 	for _, th := range nodes(threads["nodes"]) {
+		if complete {
+			if err := p.completeThreadComments(ctx, th); err != nil {
+				return nil, nil, "", nil, err
+			}
+		}
 		out = append(out, scmThreadFromGraphQL(th))
 	}
 	pi, _ := threads["pageInfo"].(map[string]any)
@@ -841,6 +852,10 @@ func (p *Provider) fetchReviewThreadPage(ctx context.Context, ref ports.SCMPRRef
 }
 
 func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews bool) string {
+	return buildReviewThreadsQueryWithComments(ref, beforeCursor, includeReviews, false)
+}
+
+func buildReviewThreadsQueryWithComments(ref ports.SCMPRRef, beforeCursor string, includeReviews, complete bool) string {
 	before := "null"
 	if beforeCursor != "" {
 		before = graphQLString(beforeCursor)
@@ -849,12 +864,17 @@ func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeRev
 	if includeReviews {
 		reviewSelection = fmt.Sprintf(" reviewSummaries: reviews(last:%d, states:[APPROVED,CHANGES_REQUESTED,COMMENTED]){ nodes{ id state url submittedAt body commit{ oid } author{ login __typename } } }", githubReviewSummaryLimit)
 	}
+	commentLimit, commentPageInfo := githubReviewCommentLimitPerThread, ""
+	if complete {
+		commentLimit = 100
+		commentPageInfo = " pageInfo{ hasNextPage endCursor }"
+	}
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
   id isResolved path line
-  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
+  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } }%s }
 } pageInfo{ hasPreviousPage startCursor } } } }
-}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
+}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, commentLimit, commentPageInfo)
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {
