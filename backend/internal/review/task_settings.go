@@ -22,6 +22,13 @@ func (e *Engine) savedTaskReviewerSettings(ctx context.Context, id domain.Sessio
 
 func (e *Engine) taskReviewerSettings(ctx context.Context, worker domain.SessionRecord) (domain.TaskReviewerSettings, error) {
 	if settings, found, err := e.savedTaskReviewerSettings(ctx, worker.ID); found || err != nil {
+		if err == nil && settings.PrimaryFromSession {
+			harness, config, err := e.defaultReviewerSelection(ctx, worker)
+			if err != nil {
+				return domain.TaskReviewerSettings{}, err
+			}
+			settings.Reviewers[0].Harness, settings.Reviewers[0].AgentConfig = harness, config
+		}
 		return settings, err
 	}
 	harness, config, err := e.defaultReviewerSelection(ctx, worker)
@@ -134,5 +141,6 @@ func (e *Engine) SaveTaskReviewerSettings(ctx context.Context, id domain.Session
 	if err := store.SaveTaskReviewerSettings(ctx, id, settings, snapshots, skipped); err != nil {
 		return domain.TaskReviewerSettings{}, err
 	}
+	settings.PrimaryFromSession = false
 	return settings, nil
 }

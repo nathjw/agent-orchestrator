@@ -19,9 +19,13 @@ func (s *Store) GetTaskReviewerSettings(ctx context.Context, id domain.SessionID
 	if err != nil {
 		return domain.TaskReviewerSettings{}, false, err
 	}
-	var settings domain.TaskReviewerSettings
-	err = json.Unmarshal([]byte(encoded), &settings)
-	return settings, err == nil, err
+	var stored struct {
+		domain.TaskReviewerSettings
+		PrimaryFromSession bool `json:"primaryFromSession"`
+	}
+	err = json.Unmarshal([]byte(encoded), &stored)
+	stored.TaskReviewerSettings.PrimaryFromSession = stored.PrimaryFromSession
+	return stored.TaskReviewerSettings, err == nil, err
 }
 
 // Preferences and waiting-panel skip decisions commit together. No runtime is

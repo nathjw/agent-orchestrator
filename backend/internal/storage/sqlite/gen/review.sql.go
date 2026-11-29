@@ -1194,6 +1194,31 @@ func (q *Queries) SetReviewInterfaceMode(ctx context.Context, arg SetReviewInter
 	return result.RowsAffected()
 }
 
+const setReviewLaunchConfig = `-- name: SetReviewLaunchConfig :execrows
+UPDATE review SET agent_config_json = ?, updated_at = ?
+WHERE id = ? AND reviewer_launch_id = ?
+`
+
+type SetReviewLaunchConfigParams struct {
+	AgentConfigJson  string
+	UpdatedAt        time.Time
+	ID               string
+	ReviewerLaunchID string
+}
+
+func (q *Queries) SetReviewLaunchConfig(ctx context.Context, arg SetReviewLaunchConfigParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setReviewLaunchConfig,
+		arg.AgentConfigJson,
+		arg.UpdatedAt,
+		arg.ID,
+		arg.ReviewerLaunchID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setReviewPanelSnapshot = `-- name: SetReviewPanelSnapshot :execrows
 UPDATE review_run SET panel_snapshot = ? WHERE id = ? AND status = 'running' AND parent_run_id = ''
 `
@@ -1392,5 +1417,16 @@ func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) erro
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
+	return err
+}
+
+const useSessionPrimaryReviewerSettings = `-- name: UseSessionPrimaryReviewerSettings :exec
+UPDATE task_reviewer_settings
+SET settings_json = json_set(settings_json, '$.primaryFromSession', json('true'))
+WHERE session_id = ?
+`
+
+func (q *Queries) UseSessionPrimaryReviewerSettings(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, useSessionPrimaryReviewerSettings, sessionID)
 	return err
 }

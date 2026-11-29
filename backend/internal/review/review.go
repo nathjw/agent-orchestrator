@@ -52,6 +52,7 @@ type HarnessUseGate interface {
 // Store is the persistence surface the engine needs. *sqlite.Store satisfies it
 // in production; tests use a fake.
 type Store interface {
+	SetReviewLaunchConfig(ctx stdctx.Context, id, launchID string, config domain.AgentConfig, now time.Time) (bool, error)
 	UpsertReview(ctx stdctx.Context, r domain.Review) error
 	ArchiveReviewsBySession(ctx stdctx.Context, workerID domain.SessionID, now time.Time) error
 	SetReviewInterfaceMode(ctx stdctx.Context, id string, mode domain.ReviewerInterfaceMode, updatedAt time.Time) (bool, error)
@@ -409,6 +410,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		for _, run := range runs {
 			if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning {
+				if opts.RejectReviewedHead || opts.Rerun && source == domain.ReviewTriggerAgent {
+					return TriggerResult{}, nothingToReviewError(Plan(prs, runs), runs, run.Harness, opts.Rerun, noOpenPR)
+				}
 				result := TriggerResult{Run: run, Runs: runs, Reviews: Plan(prs, runs)}
 				for _, row := range rows {
 					if row.ID == run.ReviewID {
@@ -692,6 +696,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	deferInitialMessage := modeChanging && previousHandleID != ""
 	handleID := ""
 	previousStopped := false
+	spawned := false
 	rollbackReplacement := func(cause error) error {
 		rollbackNow := e.clock()
 		if handleID != "" {
@@ -795,6 +800,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(fmt.Errorf("launch reviewer: %w", err))
 		}
+		spawned = true
 		handleID = launch.HandleID
 		if launch.LaunchID != "" {
 			reviewRow.ReviewerLaunchID = launch.LaunchID
@@ -864,6 +870,16 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("notify replacement reviewer: %w", err))
 			}
 		}
+	}
+	if spawned {
+		saved, err := e.store.SetReviewLaunchConfig(ctx, reviewRow.ID, reviewRow.ReviewerLaunchID, config, e.clock())
+		if err != nil {
+			return TriggerResult{}, rollbackReplacement(err)
+		}
+		if !saved {
+			return TriggerResult{}, rollbackReplacement(fmt.Errorf("%w: reviewer launch changed before saving config", ErrConflict))
+		}
+		reviewRow.AgentConfig = config
 	}
 	for i := range created {
 		created[i].ReviewID = reviewRow.ID
@@ -2218,7 +2234,7 @@ func (e *Engine) reviewerSelection(ctx stdctx.Context, worker domain.SessionReco
 	if err != nil {
 		return "", domain.AgentConfig{}, err
 	}
-	if found && len(settings.Reviewers) > 0 {
+	if found && !settings.PrimaryFromSession && len(settings.Reviewers) > 0 {
 		return settings.Reviewers[0].Harness, settings.Reviewers[0].AgentConfig, nil
 	}
 	return e.defaultReviewerSelection(ctx, worker)
