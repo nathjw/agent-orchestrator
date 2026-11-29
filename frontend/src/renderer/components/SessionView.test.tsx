@@ -4473,6 +4473,55 @@ describe("SessionView", () => {
 		}
 	});
 
+	describe.each(["session", "host", "unmount", "return"] as const)("pending file reveal after %s navigation", (navigation) => {
+		it.each(["artifact", "linked_worktree", "artifact-refresh", "artifact-refresh-missing"] as const)("retires the %s continuation", async (resultKind) => {
+			vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+			const worker = workerSession("sess-1");
+			worker.mode = "chat";
+			const artifact = { kind: "markdown" as const, name: "report.md", path: "out/report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" };
+			worker.artifactFiles = resultKind === "artifact" ? [artifact] : [];
+			let finish!: () => void;
+			const pending = new Promise<void>((resolve) => { finish = resolve; });
+			const refreshPending = resultKind.startsWith("artifact-refresh");
+			const resolved = { data: { sessionId: "sess-1", kind: resultKind === "linked_worktree" ? "linked_worktree" : "artifact", path: artifact.path } };
+			mockAbsolutePathLookup(refreshPending ? resolved : pending.then(() => resolved));
+			let view = render(<SessionView sessionId="sess-1" />);
+			try {
+				// Settle mount-time Chat registration before holding the artifact refresh.
+				await act(async () => {});
+				const refresh = vi.spyOn(view.client, "invalidateQueries").mockImplementation(async () => {
+					if (refreshPending) await pending;
+				});
+				fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
+				await waitFor(() => expect(reviewGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", expect.anything()));
+				if (refreshPending) {
+					await waitFor(() => expect(refresh).toHaveBeenCalledWith({ queryKey: ["workspaces"] }));
+					view.client.setQueryData(["workspaces"], [{ ...workspaces[0], sessions: [{ ...worker, artifactFiles: resultKind === "artifact-refresh" ? [artifact] : [] }] }]);
+				}
+
+				if (navigation === "unmount") {
+					view.unmount();
+					view = render(<SessionView sessionId="sess-2" />);
+				} else {
+					view.rerender(<SessionView sessionId={navigation === "host" ? "sess-1" : "sess-2"} hostId={navigation === "host" ? "box-b" : undefined} />);
+					if (navigation === "return") view.rerender(<SessionView sessionId="sess-1" />);
+				}
+				act(() => useUiStore.getState().setInspectorOpen(false));
+				const tabs = useUiStore.getState().inspectorSessions;
+				await act(async () => { finish(); await pending; });
+
+				expect(inspectorOpen()).toBe(false);
+				expect(useUiStore.getState().inspectorSessions).toBe(tabs);
+				expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+				expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
+			} finally {
+				finish();
+				delete worker.artifactFiles;
+				vi.unstubAllEnvs();
+			}
+		});
+	});
+
 	it("opens a newly registered artifact of any file type in the Artifacts view", async () => {
 		const worker = workerSession("sess-1");
 		worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "old.md", path: "old.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];

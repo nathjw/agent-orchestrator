@@ -254,6 +254,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiSessionId = sessionUiKey(sessionId, hostId);
+	const fileRevealGeneration = useRef(0);
+	// A delayed file lookup belongs to this visit, not a later session (or a
+	// later visit to the same session). Retire it before navigation paints.
+	useLayoutEffect(() => () => {
+		fileRevealGeneration.current++;
+	}, [uiSessionId]);
 	const sessionTopbarRoute = useMemo(() => ({ hostId, projectId, sessionId }), [hostId, projectId, sessionId]);
 	const { baseUrl: remoteBase, label: hostLabel } = useHostConnection(hostId);
 	const refreshWorkspaces = useCallback(
@@ -2026,10 +2032,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// the cached session, and the Files inspector can only show listed
 	// artifacts. Refresh once before deciding it cannot be opened.
 	const revealResolvedArtifact = useCallback(
-		async (path: string) => {
+		async (path: string, generation: number) => {
 			const listed = (artifacts: SessionArtifact[] | undefined) => artifactAtPath(artifacts, path) !== undefined;
 			if (!listed(session?.artifactFiles)) {
 				await refreshWorkspaces();
+				if (fileRevealGeneration.current !== generation) return false;
 				const refreshed = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
 					?.flatMap((workspace) => workspace.sessions)
 					.find((candidate) => candidate.id === sessionId);
@@ -2043,16 +2050,19 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const revealResolvedWorkspaceFile = useCallback(
 		async (rawPath: string, options?: FileOpenOptions, sourceSessionId = sessionId) => {
+			const generation = fileRevealGeneration.current;
 			if (sourceSessionId !== sessionId) options = { ...options, sourceSessionId };
 			const reference = normalizeWorkspaceFileReference(rawPath);
 			if (!isAbsoluteFileReference(reference)) {
 				const data = await fetchWorkspaceFiles();
+				if (fileRevealGeneration.current !== generation) return;
 				openCenterFile(matchWorkspaceFilePath(rawPath, data.files ?? []), options);
 				return;
 			}
 			// The renderer is never told where a session's worktree lives, so the
 			// daemon decides which root an absolute path belongs to.
 			const resolved = await resolveSessionWorkspacePath(sourceSessionId, reference, hostId);
+			if (fileRevealGeneration.current !== generation) return;
 			if (resolved?.kind === "workspace") {
 				setLinkedWorktreePath(undefined);
 				openCenterFile(resolved.path, options);
@@ -2068,7 +2078,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				prepareFilesInspector();
 				return;
 			}
-			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
+			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path, generation)) return;
+			if (fileRevealGeneration.current !== generation) return;
 			// Outside the session, or the daemon could not say. Nothing shows the
 			// path belongs here, so open it as written and let the file pane say
 			// so, rather than a workspace file that happens to share its name.
@@ -2085,7 +2096,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		setLinkedWorktreePath(undefined);
 		prepareFilesInspector();
 		if (typeof path === "string" && path && isAbsoluteFileReference(normalizeWorkspaceFileReference(path))) {
+			const generation = fileRevealGeneration.current;
 			void resolveSessionWorkspacePath(sessionId, path, hostId).then(resolved => {
+				if (fileRevealGeneration.current !== generation) return;
 				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") setLinkedWorktreePath(path);
 			});
 		}
