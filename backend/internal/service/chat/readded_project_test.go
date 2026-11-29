@@ -38,6 +38,7 @@ func TestReaddedProjectOrchestratorOwnsFreshProviderBoundary(t *testing.T) {
 				}, now); err != nil {
 					t.Fatal(err)
 				}
+				old = freshSessionRecord(t, st, old.ID)
 				old.IsTerminated = true
 				if err := st.UpdateSession(ctx, old); err != nil {
 					t.Fatal(err)
@@ -76,6 +77,7 @@ func TestReaddedProjectOrchestratorOwnsFreshProviderBoundary(t *testing.T) {
 						if result.ProviderBoundary == nil {
 							return chatsvc.ControllerCommit{}, fmt.Errorf("new orchestrator did not reserve its own provider branch")
 						}
+						fresh = freshSessionRecord(t, st, fresh.ID)
 						fresh.ProvisionState = domain.SessionProvisionReady
 						fresh.Metadata.ProviderConversationID = result.ProviderConversationID
 						fresh.Metadata.ControllerGeneration = result.ControllerGeneration

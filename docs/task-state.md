@@ -36,7 +36,7 @@ work epoch.
 
 ## Implementation sequence
 
-- [ ] Inventory writers and characterize existing concurrency guarantees.
+- [x] Inventory writers and characterize existing concurrency guarantees.
 - [ ] Introduce task mutation ownership and eliminate stale general updates.
 - [ ] Persist task lifecycle, operation progress, and generation-scoped effects.
 - [ ] Route agent/input/review/queue/recovery mutations through admission.
@@ -58,3 +58,25 @@ unknown probes preserve uncertainty. Inject failure before and after each
 external effect and durable commit. Verify exact retries and stale-generation
 rejection. A completed task must have no path that can start work without first
 committing its reopen transition.
+
+## Migration progress
+
+The foundation adds a root-task FIFO gate, revision-checked session writes,
+transactional session reducers, and durable workflow/operation/member records.
+Lifecycle activity observations use generation-checked admission so the owning
+operation can drain execution without deadlocking on its acknowledgements.
+Operation requests are idempotent, only one active operation may own a task,
+and uncertain stops retain ownership for recovery. Stop receipts name the
+reserved runtime/controller generation and are revalidated at commit.
+
+The durable lifecycle is not yet exposed or used to replace archive decisions.
+The remaining migration must connect production commands and recovery, admit
+all task-affecting specialist writers, fence new execution after completion,
+and make `is_terminated` a projection of archival. Until that migration is
+complete, the existing archive guards remain necessary.
+
+Lock order is task admission, service lifecycle mutex, then storage writer
+mutex. Waiting for a launch publication happens before task admission. Provider
+I/O, runtime stops, and notification delivery must not run under the short task
+lock. Durable ownership contexts are checked on every acquisition; retaining
+one after operation completion does not authorize another write.

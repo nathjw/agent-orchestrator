@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestTaskAgentAssociationAndStateSurviveStaleControllerWrites(t *testing.T) 
 		t.Fatal(err)
 	}
 	stale.Activity.State = domain.ActivityExited
-	if err := s.UpdateSession(ctx, stale); err != nil {
+	if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	saved, _, err := s.GetSession(ctx, child.ID)
@@ -183,6 +184,7 @@ func TestStandaloneTaskAgentsPersistAndNeverReuseDeletedIDs(t *testing.T) {
 		if err := s.SetTaskAgentState(ctx, child.ID, false, true, time.Now()); err != nil {
 			t.Fatal(err)
 		}
+		child = reloadSessionRecord(t, s, child.ID)
 		child.Activity.State = domain.ActivityExited
 		if err := s.UpdateSession(ctx, child); err != nil {
 			t.Fatal(err)
@@ -229,6 +231,7 @@ func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testi
 	if err := s.SetTaskAgentTerminalOutput(ctx, child.ID, "kept across daemon replacement", "terminal-launch"); err != nil {
 		t.Fatal(err)
 	}
+	child = reloadSessionRecord(t, s, child.ID)
 	child.Activity.State = domain.ActivityExited
 	if err := s.UpdateSession(ctx, child); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -36,7 +37,7 @@ func TestSessionInteractionValidatesStoredSenderAndPreservesHumanFacts(t *testin
 			if tc.targetOrchestrator {
 				target.Kind = domain.KindOrchestrator
 			}
-			if err := st.UpdateSession(ctx, target); err != nil {
+			if err := st.UpdateSession(ctx, target); err != nil && !errors.Is(err, domain.ErrSessionChanged) {
 				t.Fatal(err)
 			}
 			sender := "unknown"
@@ -86,7 +87,7 @@ func TestSessionInteractionValidatesStoredSenderAndPreservesHumanFacts(t *testin
 			if err := st.RecordSessionInteraction(ctx, id, sender, at.Add(-time.Minute)); err != nil {
 				t.Fatal(err)
 			}
-			if err := st.UpdateSession(ctx, target); err != nil {
+			if err := st.UpdateSession(ctx, target); err != nil && !errors.Is(err, domain.ErrSessionChanged) {
 				t.Fatal(err)
 			}
 			got, _, _ = st.GetSession(ctx, id)

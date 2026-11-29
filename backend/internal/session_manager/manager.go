@@ -1741,14 +1741,18 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		metadata.DiffBaseSHA, metadata.DiffBaseRef = resolveSpawnDiffBase(ctx, ws.Path, ws.BaseRef)
 	}
 	if cfg.AutomationRunID != nil {
-		rec.Metadata = metadata
-		rec.UpdatedAt = m.clock()
-		if err := m.store.UpdateSession(ctx, rec); err != nil {
+		published, err := m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+			current.Metadata = domain.MergeLaunchMetadata(current.Metadata, metadata)
+			current.UpdatedAt = m.clock()
+			return true, nil
+		})
+		if err != nil {
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
+		rec = published
 	}
 	if err := m.lcm.MarkSpawned(ctx, id, metadata); err != nil {
 		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
@@ -1784,19 +1788,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 }
 
 func (m *Manager) markAutomationLaunchCompleted(ctx context.Context, id domain.SessionID) error {
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("spawn: automation session %s disappeared before launch completion", id)
-	}
-	if rec.AutomationRunID == nil || rec.AutomationLaunchCompleted {
-		return nil
-	}
-	rec.AutomationLaunchCompleted = true
-	rec.UpdatedAt = m.clock()
-	return m.store.UpdateSession(ctx, rec)
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		if rec.AutomationRunID == nil || rec.AutomationLaunchCompleted {
+			return false, nil
+		}
+		rec.AutomationLaunchCompleted = true
+		rec.UpdatedAt = m.clock()
+		return true, nil
+	})
+	return err
 }
 
 func replayClientRequest(rec domain.SessionRecord, hash string) (domain.SessionRecord, error) {
@@ -2525,23 +2525,17 @@ func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.Ses
 }
 
 func (m *Manager) preserveFailedSpawnWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo, runtimeDestroyed bool) {
-	rec, ok, err := m.store.GetSession(ctx, id)
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		rec.Metadata.Branch = ws.Branch
+		rec.Metadata.WorkspacePath = ws.Path
+		rec.Metadata.WorkspaceRepoPath = ws.RepoPath
+		if runtimeDestroyed {
+			rec.Metadata.RuntimeHandleID = ""
+			rec.Metadata.RuntimeLaunchID = ""
+		}
+		return true, nil
+	})
 	if err != nil {
-		m.logger.Warn("spawn rollback: failed to load session for preserved workspace", "sessionID", id, "workspacePath", ws.Path, "error", err)
-		return
-	}
-	if !ok {
-		m.logger.Warn("spawn rollback: session missing for preserved workspace", "sessionID", id, "workspacePath", ws.Path)
-		return
-	}
-	rec.Metadata.Branch = ws.Branch
-	rec.Metadata.WorkspacePath = ws.Path
-	rec.Metadata.WorkspaceRepoPath = ws.RepoPath
-	if runtimeDestroyed {
-		rec.Metadata.RuntimeHandleID = ""
-		rec.Metadata.RuntimeLaunchID = ""
-	}
-	if err := m.store.UpdateSession(ctx, rec); err != nil {
 		m.logger.Warn("spawn rollback: failed to record preserved workspace", "sessionID", id, "workspacePath", ws.Path, "error", err)
 	}
 }
@@ -2744,15 +2738,19 @@ func (m *Manager) markSpawnFailedTerminated(ctx context.Context, id domain.Sessi
 // from treating a removed worktree as reusable state.
 func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context, id domain.SessionID) {
 	m.markSpawnFailedTerminated(ctx, id)
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil || !ok {
-		return
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		if !rec.IsTerminated {
+			return false, domain.ErrSessionChanged
+		}
+		rec.Metadata.Branch = ""
+		rec.Metadata.WorkspacePath = ""
+		rec.Metadata.RuntimeHandleID = ""
+		rec.Metadata.AgentSessionID = ""
+		return true, nil
+	})
+	if err != nil {
+		m.logger.Warn("spawn rollback: clear destroyed resources", "sessionID", id, "error", err)
 	}
-	rec.Metadata.Branch = ""
-	rec.Metadata.WorkspacePath = ""
-	rec.Metadata.RuntimeHandleID = ""
-	rec.Metadata.AgentSessionID = ""
-	_ = m.store.UpdateSession(ctx, rec)
 }
 
 // rollbackSpawnSeedRow best-effort removes the row of a spawn that failed
@@ -3349,11 +3347,13 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 		// terminated, so that runtime is gone; keeping the ids would make every
 		// later open refuse with "agent not exited".
 		if meta.RuntimeHandleID != "" {
-			stale, err := m.getRecord(ctx, id)
-			if err == nil {
-				stale.Metadata.RuntimeHandleID = ""
-				err = m.store.UpdateSession(ctx, stale)
-			}
+			_, err := m.mutateSession(ctx, id, func(current *domain.SessionRecord) (bool, error) {
+				if current.Metadata.RuntimeHandleID != meta.RuntimeHandleID {
+					return false, domain.ErrSessionChanged
+				}
+				current.Metadata.RuntimeHandleID = ""
+				return true, nil
+			})
 			if err != nil {
 				return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 			}
@@ -4192,10 +4192,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if rec.NeedsImportResume() {
 		// Terminal providers redraw native history themselves. There is no Chat
 		// replay boundary, and adoption follows successful native initialization.
-		adopted := *updated.Metadata.ImportSource
-		adopted.Adopted = true
-		updated.Metadata.ImportSource = &adopted
-		if err := m.store.UpdateSession(ctx, updated); err != nil {
+		updated, err = m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+			if current.Metadata.ImportSource == nil {
+				return false, domain.ErrSessionChanged
+			}
+			adopted := *current.Metadata.ImportSource
+			adopted.Adopted = true
+			current.Metadata.ImportSource = &adopted
+			return true, nil
+		})
+		if err != nil {
 			m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			return RestoreResult{}, relaunchFailed("adopt import", err)
 		}

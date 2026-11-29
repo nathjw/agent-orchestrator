@@ -284,6 +284,14 @@ func coordinationChatTurnResult(row gen.CoordinationChatTurnRow, err error) (dom
 // boundary only if the existing revision/controller/launch projection wins.
 // A crash cannot leave the activity accepted but its completion receipt lost.
 func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context.Context, rec domain.SessionRecord, revision int64, acceptedDeliveryID string, signal ports.ActivitySignal) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskObservation(ctx, rec.ID, rec.Metadata.RuntimeLaunchID, rec.Metadata.ControllerGeneration)
+	if errors.Is(mutationErr, domain.ErrSessionChanged) || errors.Is(mutationErr, domain.ErrTaskExecutionClosed) {
+		return false, nil
+	}
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	params := activitySignalProjectionParams(rec, revision)

@@ -974,6 +974,40 @@ type ShellTerminal struct {
 	AppTitle                  string
 }
 
+type TaskOperation struct {
+	ID          string
+	TaskID      string
+	RequestID   string
+	RequestHash string
+	Command     string
+	Phase       string
+	Epoch       int64
+	Revision    int64
+	Reason      string
+	Error       string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type TaskOperationMember struct {
+	OperationID          string
+	SessionID            string
+	RuntimeLaunchID      string
+	ControllerGeneration string
+	Stopped              bool
+}
+
+type TaskWorkflow struct {
+	TaskID            string
+	Lifecycle         string
+	PreviousLifecycle string
+	Epoch             int64
+	Revision          int64
+	CompletionReason  string
+	CompletedAt       sql.NullTime
+	UpdatedAt         time.Time
+}
+
 type UsageBinding struct {
 	ID             int64
 	SessionID      domain.SessionID

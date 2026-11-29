@@ -279,6 +279,11 @@ func (s *Store) commitSessionControllerEpoch(
 	restore bool,
 	now time.Time,
 ) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)

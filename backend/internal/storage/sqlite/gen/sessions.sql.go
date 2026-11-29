@@ -2067,7 +2067,7 @@ func (q *Queries) UpdateBrowserCapabilityVerifier(ctx context.Context, arg Updat
 	return result.RowsAffected()
 }
 
-const updateSession = `-- name: UpdateSession :exec
+const updateSession = `-- name: UpdateSession :execrows
 UPDATE sessions SET
     issue_id = ?, kind = ?, harness = ?, reviewer_harness = ?, reviewer_agent_config = ?, auto_review_enabled = ?,
     activity_state = ?, activity_last_at = ?, first_signal_at = ?, is_terminated = ?,
@@ -2082,7 +2082,7 @@ UPDATE sessions SET
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
     is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
     automation_launch_completed = ?
-WHERE id = ?
+WHERE id = ? AND revision = ?50
 `
 
 type UpdateSessionParams struct {
@@ -2135,12 +2135,13 @@ type UpdateSessionParams struct {
 	AutoInjectCI                     bool
 	AutomationLaunchCompleted        bool
 	ID                               domain.SessionID
+	ExpectedRevision                 int64
 }
 
 // The title has narrow writers only, and a renamed task's temporary branch is
 // never written back, so a write from an older read cannot undo either.
-func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) error {
-	_, err := q.db.ExecContext(ctx, updateSession,
+func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSession,
 		arg.IssueID,
 		arg.Kind,
 		arg.Harness,
@@ -2190,8 +2191,12 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 		arg.AutoInjectCI,
 		arg.AutomationLaunchCompleted,
 		arg.ID,
+		arg.ExpectedRevision,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateSessionArtifactOutput = `-- name: UpdateSessionArtifactOutput :execrows

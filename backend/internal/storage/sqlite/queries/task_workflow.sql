@@ -1,0 +1,72 @@
+-- name: GetTaskWorkflow :one
+SELECT * FROM task_workflows WHERE task_id = (
+ SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id = sqlc.arg(session_id)
+);
+
+-- name: GetTaskOperation :one
+SELECT * FROM task_operations WHERE id = ?;
+
+-- name: GetTaskOperationByRequest :one
+SELECT * FROM task_operations WHERE request_id = ?;
+
+-- name: GetActiveTaskOperation :one
+SELECT * FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled');
+
+-- name: ListActiveTaskOperations :many
+SELECT * FROM task_operations WHERE phase NOT IN ('succeeded','failed','cancelled') ORDER BY created_at,id;
+
+-- name: InsertTaskOperation :one
+INSERT INTO task_operations(id,task_id,request_id,request_hash,command,phase,epoch,reason,created_at,updated_at)
+VALUES(?,?,?,?,?,'requested',?,?,?,?) RETURNING *;
+
+-- name: AdvanceTaskOperation :one
+UPDATE task_operations SET phase = sqlc.arg(phase), error = sqlc.arg(error),
+ revision = revision+1,updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND revision = sqlc.arg(expected_revision)
+RETURNING *;
+
+-- name: UpdateTaskWorkflow :one
+UPDATE task_workflows SET lifecycle=sqlc.arg(lifecycle),previous_lifecycle=sqlc.arg(previous_lifecycle),
+ epoch=sqlc.arg(epoch),revision=revision+1,completion_reason=sqlc.arg(completion_reason),
+ completed_at=sqlc.narg(completed_at),updated_at=sqlc.arg(updated_at)
+WHERE task_id=sqlc.arg(task_id) AND revision=sqlc.arg(expected_revision)
+RETURNING *;
+
+-- name: SnapshotTaskOperationMembers :exec
+INSERT INTO task_operation_members(operation_id,session_id,runtime_launch_id,controller_generation)
+SELECT sqlc.arg(operation_id),id,runtime_launch_id,controller_generation FROM sessions
+WHERE id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id);
+
+-- name: ListTaskOperationMembers :many
+SELECT * FROM task_operation_members WHERE operation_id = ? ORDER BY session_id;
+
+-- name: ConfirmTaskOperationMemberStopped :execrows
+UPDATE task_operation_members SET stopped = 1
+WHERE operation_id = sqlc.arg(operation_id) AND session_id = sqlc.arg(session_id)
+ AND task_operation_members.runtime_launch_id = sqlc.arg(runtime_launch_id)
+ AND task_operation_members.controller_generation = sqlc.arg(controller_generation)
+ AND EXISTS(SELECT 1 FROM sessions WHERE sessions.id=task_operation_members.session_id
+   AND sessions.runtime_launch_id=task_operation_members.runtime_launch_id
+   AND sessions.controller_generation=task_operation_members.controller_generation
+   AND sessions.activity_state='exited' AND sessions.task_agent_stop_pending=0);
+
+-- name: TaskOperationMembersStopped :one
+SELECT NOT EXISTS (
+ SELECT 1 FROM sessions s LEFT JOIN task_operation_members m
+ ON m.session_id=s.id AND m.operation_id=sqlc.arg(operation_id)
+ WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
+ AND (m.session_id IS NULL OR m.stopped=0 OR m.runtime_launch_id<>s.runtime_launch_id
+  OR m.controller_generation<>s.controller_generation OR s.activity_state<>'exited'
+  OR s.task_agent_stop_pending<>0)
+) AND EXISTS(SELECT 1 FROM task_operation_members WHERE operation_id=sqlc.arg(operation_id)) AS stopped;
+
+-- name: TaskHasUnsettledWork :one
+WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE handled_by_session_id IN members AND state IN ('queued','running'))
+ OR EXISTS(SELECT 1 FROM review_run WHERE session_id IN members AND status='running')
+ OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
+ OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
+  (target_session_id IN members AND phase<>'finished') OR
+  (caller_session_id IN members AND wake_state IN ('pending','dispatching','delivery_unknown')))
+ OR EXISTS(SELECT 1 FROM session_interface_transitions WHERE session_id IN members AND phase NOT IN ('completed','failed','cancelled'))
+ AS unsettled;

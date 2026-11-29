@@ -87,6 +87,7 @@ func TestSessionHibernationMarkerUsesRevisionAndSurvivesOrdinaryUpdate(t *testin
 	if err != nil || !ok || waking.HibernatedAt == nil || !waking.HibernatedAt.Equal(when) {
 		t.Fatalf("hibernated session = %+v, %v, %v", waking.HibernatedAt, ok, err)
 	}
+	current = reloadSessionRecord(t, s, created.ID)
 	current.DisplayName = "another update"
 	if err := s.UpdateSession(ctx, current); err != nil {
 		t.Fatal(err)

@@ -390,6 +390,7 @@ func TestActivateConversationBranchRollsBackWhenSessionCannotMove(t *testing.T) 
 	if err := s.CreateConversationBranch(ctx, branch, testNow); err != nil {
 		t.Fatalf("CreateConversationBranch: %v", err)
 	}
+	session = reloadSessionRecord(t, s, session.ID)
 	session.IsTerminated = true
 	if err := s.UpdateSession(ctx, session); err != nil {
 		t.Fatalf("terminate session: %v", err)
@@ -1092,6 +1093,7 @@ func TestCommitChatSpawnMovesOnlyUndispatchedIntakeToProviderBoundary(t *testing
 	appendTurn(session.ID, "", "turn-intake", "opening brief")
 
 	committedAt := testNow.Add(time.Minute)
+	session = reloadSessionRecord(t, s, session.ID)
 	session.ProvisionState = domain.SessionProvisionReady
 	session.Metadata.ProviderConversationID = "thread-fresh"
 	session.Metadata.ControllerGeneration = "generation-fresh"

@@ -369,10 +369,16 @@ WHERE session_id = ?
 // provisioning state is owned by SetSessionProvisionState so stale lifecycle
 // snapshots cannot overwrite asynchronous start progress.
 func (s *Store) UpdateSession(ctx context.Context, rec domain.SessionRecord) error {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, rec.ID)
+	if mutationErr != nil {
+		return mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if source := rec.Metadata.ImportSource; source == nil || !source.Adopted {
-		return s.qw.UpdateSession(ctx, recordToUpdate(rec))
+		return updateSessionRow(ctx, s.qw, rec)
 	}
 	return s.inTx(ctx, "update session", func(q *gen.Queries) error { return updateSessionRow(ctx, q, rec) })
 }
@@ -380,8 +386,12 @@ func (s *Store) UpdateSession(ctx context.Context, rec domain.SessionRecord) err
 // updateSessionRow writes the general session state plus, once, an import's
 // adoption. Other import facts change only through SetSessionImportWorkspace.
 func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
-	if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
+	rows, err := q.UpdateSession(ctx, recordToUpdate(rec))
+	if err != nil {
 		return err
+	}
+	if rows != 1 {
+		return domain.ErrSessionChanged
 	}
 	if source := rec.Metadata.ImportSource; source != nil && source.Adopted {
 		return q.AdoptSessionImport(ctx, gen.AdoptSessionImportParams{ID: rec.ID, ImportSource: marshalImportSource(source)})
@@ -421,6 +431,12 @@ func (s *Store) SetSessionRuntimeReleased(ctx context.Context, id domain.Session
 // UpdateSessionModel changes only the selected model, leaving concurrent
 // lifecycle and controller ownership updates intact.
 func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, model string) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.UpdateSessionModel(ctx, gen.UpdateSessionModelParams{
@@ -512,6 +528,14 @@ func (s *Store) UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
 }
 
 func (s *Store) updateSessionFromActivitySignal(ctx context.Context, id domain.SessionID, params gen.UpdateSessionFromActivitySignalParams) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskObservation(ctx, id, params.ExpectedRuntimeLaunchID, params.ExpectedControllerGeneration)
+	if errors.Is(mutationErr, domain.ErrSessionChanged) || errors.Is(mutationErr, domain.ErrTaskExecutionClosed) {
+		return false, nil
+	}
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.UpdateSessionFromActivitySignal(ctx, params)
@@ -624,6 +648,12 @@ func (s *Store) ClaimChatControllerGeneration(
 // sessions_cdc_update trigger fans out a session_updated CDC event when the
 // display name actually changes.
 func (s *Store) RenameSession(ctx context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.RenameSession(ctx, gen.RenameSessionParams{
@@ -645,6 +675,12 @@ func (s *Store) RenameSessionIfDisplayName(
 	currentDisplayName, displayName string,
 	updatedAt time.Time,
 ) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.RenameSessionIfDisplayName(ctx, gen.RenameSessionIfDisplayNameParams{
@@ -661,6 +697,12 @@ func (s *Store) RenameSessionIfDisplayName(
 
 // SetSessionPinned updates the pinned status of a session.
 func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPinned bool, pinnedAt *time.Time, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionPinned(ctx, gen.SetSessionPinnedParams{
@@ -680,6 +722,12 @@ func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPin
 // sessions_cdc_update trigger fans out a session_updated CDC event when the
 // preview URL actually changes.
 func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionPreviewURL(ctx, gen.SetSessionPreviewURLParams{
@@ -696,6 +744,12 @@ func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, p
 // SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
 // policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionTerminateOnPRMerge(ctx, gen.SetSessionTerminateOnPRMergeParams{
@@ -711,6 +765,12 @@ func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.Sess
 
 // SetSessionAutoInjectReview persists a session's automatic review-injection policy.
 func (s *Store) SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionAutoInjectReview(ctx, gen.SetSessionAutoInjectReviewParams{
@@ -728,6 +788,12 @@ func (s *Store) SetSessionAutoInjectReview(ctx context.Context, id domain.Sessio
 // session and every PR currently owned by it. Future PRs still inherit this
 // value from the session row when first observed.
 func (s *Store) SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var updated bool
@@ -766,6 +832,12 @@ func (s *Store) SetSessionReviewerConfig(
 	config domain.AgentConfig,
 	updatedAt time.Time,
 ) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	encoded, err := marshalAgentConfig(config)
@@ -786,6 +858,12 @@ func (s *Store) SetSessionReviewerConfig(
 
 // SetSessionAutoReview persists the daemon-side review automation toggle.
 func (s *Store) SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.SetSessionAutoReview(ctx, gen.SetSessionAutoReviewParams{
@@ -1380,6 +1458,7 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 	activity := normalActivity(rec.Activity, rec.UpdatedAt)
 	return gen.UpdateSessionParams{
+		ExpectedRevision:                 rec.Revision,
 		ID:                               rec.ID,
 		IssueID:                          rec.IssueID,
 		Kind:                             storedSessionKind(rec.Kind),

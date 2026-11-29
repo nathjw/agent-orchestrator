@@ -1,0 +1,170 @@
+package domain
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+// TaskLifecycle describes a durable task outcome, independently of its agents'
+// activity, PR presentation, and workspace cleanup.
+type TaskLifecycle string
+
+const (
+	TaskOpen      TaskLifecycle = "open"
+	TaskCompleted TaskLifecycle = "completed"
+	TaskArchived  TaskLifecycle = "archived"
+)
+
+type TaskCommand string
+
+const (
+	TaskComplete       TaskCommand = "complete"
+	TaskArchive        TaskCommand = "archive"
+	TaskStopAndArchive TaskCommand = "stop_and_archive"
+	TaskReopen         TaskCommand = "reopen"
+	TaskRestore        TaskCommand = "restore"
+)
+
+type TaskOperationPhase string
+
+const (
+	TaskOperationRequested  TaskOperationPhase = "requested"
+	TaskOperationDraining   TaskOperationPhase = "draining"
+	TaskOperationStopping   TaskOperationPhase = "stopping"
+	TaskOperationCommitting TaskOperationPhase = "committing"
+	TaskOperationRecovery   TaskOperationPhase = "recovery_required"
+	TaskOperationSucceeded  TaskOperationPhase = "succeeded"
+	TaskOperationFailed     TaskOperationPhase = "failed"
+	TaskOperationCancelled  TaskOperationPhase = "cancelled"
+)
+
+func (p TaskOperationPhase) Terminal() bool {
+	return p == TaskOperationSucceeded || p == TaskOperationFailed || p == TaskOperationCancelled
+}
+
+var (
+	ErrTaskChanged         = errors.New("task changed since it was read")
+	ErrTaskOperationActive = errors.New("another task operation owns this task")
+	ErrTaskRequestConflict = errors.New("task request id was already used for different work")
+	ErrTaskNotCompleted    = errors.New("task is not completed")
+	ErrTaskStopUnconfirmed = errors.New("task execution has not been confirmed stopped")
+	ErrTaskExecutionClosed = errors.New("task execution is closed; reopen the task before starting work")
+)
+
+type TaskWorkflow struct {
+	TaskID            SessionID      `json:"taskId"`
+	Lifecycle         TaskLifecycle  `json:"lifecycle" enum:"open,completed,archived"`
+	PreviousLifecycle TaskLifecycle  `json:"-"`
+	Epoch             int64          `json:"epoch"`
+	Revision          int64          `json:"revision"`
+	CompletionReason  string         `json:"completionReason,omitempty"`
+	CompletedAt       *time.Time     `json:"completedAt,omitempty"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
+	Operation         *TaskOperation `json:"operation,omitempty"`
+}
+
+type TaskOperation struct {
+	ID          string             `json:"id"`
+	TaskID      SessionID          `json:"taskId"`
+	RequestID   string             `json:"requestId"`
+	RequestHash string             `json:"-"`
+	Command     TaskCommand        `json:"command" enum:"complete,archive,stop_and_archive,reopen,restore"`
+	Phase       TaskOperationPhase `json:"phase" enum:"requested,draining,stopping,committing,recovery_required,succeeded,failed,cancelled"`
+	Epoch       int64              `json:"epoch"`
+	Revision    int64              `json:"revision"`
+	Reason      string             `json:"reason,omitempty"`
+	Error       string             `json:"error,omitempty"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	UpdatedAt   time.Time          `json:"updatedAt"`
+}
+
+// TaskTransition is a pure plan. Quiescence is a required proof before commit,
+// never an instruction to assume that idle agents have already stopped.
+type TaskTransition struct {
+	Next           TaskLifecycle
+	RequireStopped bool
+	NewEpoch       bool
+	Noop           bool
+}
+
+func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition, error) {
+	if task.Lifecycle != TaskOpen && task.Lifecycle != TaskCompleted && task.Lifecycle != TaskArchived {
+		return TaskTransition{}, fmt.Errorf("unknown task lifecycle %q", task.Lifecycle)
+	}
+	switch command {
+	case TaskComplete:
+		if task.Lifecycle == TaskCompleted {
+			return TaskTransition{Next: TaskCompleted, Noop: true}, nil
+		}
+		if task.Lifecycle == TaskOpen {
+			return TaskTransition{Next: TaskCompleted, RequireStopped: true}, nil
+		}
+	case TaskArchive:
+		if task.Lifecycle == TaskArchived {
+			return TaskTransition{Next: TaskArchived, Noop: true}, nil
+		}
+		if task.Lifecycle != TaskCompleted {
+			return TaskTransition{}, ErrTaskNotCompleted
+		}
+		return TaskTransition{Next: TaskArchived}, nil
+	case TaskStopAndArchive:
+		if task.Lifecycle == TaskArchived {
+			return TaskTransition{Next: TaskArchived, Noop: true}, nil
+		}
+		return TaskTransition{Next: TaskArchived, RequireStopped: task.Lifecycle == TaskOpen}, nil
+	case TaskReopen:
+		if task.Lifecycle == TaskOpen {
+			return TaskTransition{Next: TaskOpen, Noop: true}, nil
+		}
+		if task.Lifecycle == TaskCompleted {
+			return TaskTransition{Next: TaskOpen, NewEpoch: true}, nil
+		}
+	case TaskRestore:
+		if task.Lifecycle != TaskArchived {
+			return TaskTransition{Next: task.Lifecycle, Noop: true}, nil
+		}
+		next := task.PreviousLifecycle
+		if next != TaskCompleted {
+			next = TaskOpen
+		}
+		return TaskTransition{Next: next, NewEpoch: true}, nil
+	default:
+		return TaskTransition{}, fmt.Errorf("unknown task command %q", command)
+	}
+	return TaskTransition{}, fmt.Errorf("cannot %s a task that is %s", command, task.Lifecycle)
+}
+
+// TaskStoppedMember is the reserved resource identity and its durable stop
+// acknowledgement. A receipt for one generation cannot settle another launch.
+type TaskStoppedMember struct {
+	OperationID          string
+	SessionID            SessionID
+	RuntimeLaunchID      string
+	ControllerGeneration string
+	Stopped              bool
+}
+
+// ValidateTaskOperationAdvance guards operation progress independently of the
+// lifecycle transition. Succeeded is reserved for the atomic lifecycle commit.
+// Once stopping began, uncertainty retains ownership until recovery proves the
+// outcome; cancellation cannot simply release a possibly live external effect.
+func ValidateTaskOperationAdvance(from, to TaskOperationPhase) error {
+	valid := false
+	switch from {
+	case TaskOperationRequested:
+		valid = to == TaskOperationDraining || to == TaskOperationFailed || to == TaskOperationCancelled
+	case TaskOperationDraining:
+		valid = to == TaskOperationStopping || to == TaskOperationCommitting || to == TaskOperationFailed || to == TaskOperationCancelled
+	case TaskOperationStopping:
+		valid = to == TaskOperationCommitting || to == TaskOperationRecovery
+	case TaskOperationCommitting:
+		valid = to == TaskOperationRecovery
+	case TaskOperationRecovery:
+		valid = to == TaskOperationStopping || to == TaskOperationCommitting
+	}
+	if !valid {
+		return fmt.Errorf("invalid task operation phase %s -> %s", from, to)
+	}
+	return nil
+}

@@ -389,7 +389,44 @@ func (m *Manager) finishLaunchLocked(id domain.SessionID, launchID string) {
 }
 
 func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domain.SessionRecord, time.Time) (domain.SessionRecord, bool)) error {
+	notificationCtx := ctx
+	ctx, releaseMutation, err := m.acquireTaskMutation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer releaseMutation()
 	m.mu.Lock()
+	if store, ok := m.store.(interface {
+		MutateSessionRecord(context.Context, domain.SessionID, func(*domain.SessionRecord) (bool, error)) (domain.SessionRecord, error)
+	}); ok {
+		var prev, next domain.SessionRecord
+		var changed bool
+		now := m.clock()
+		flight := cloneToolFlight(m.flights[id])
+		steps := m.stepsSnapshotLocked(id)
+		_, err := store.MutateSessionRecord(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+			prev = *rec
+			next, changed = fn(*rec, now)
+			if changed {
+				next.UpdatedAt = now
+				*rec = next
+			}
+			return changed, nil
+		})
+		if err != nil {
+			m.restoreToolFlightLocked(id, flight)
+			m.restoreStepsLocked(id, steps)
+		}
+		m.mu.Unlock()
+		releaseMutation()
+		if errors.Is(err, ports.ErrSessionNotFound) {
+			return nil
+		}
+		if err == nil && changed {
+			m.resolveNotifications(notificationCtx, needsInputResolutions(prev, next, now)...)
+		}
+		return err
+	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil || !ok {
 		m.mu.Unlock()
@@ -409,7 +446,8 @@ func (m *Manager) mutate(ctx context.Context, id domain.SessionID, fn func(domai
 	m.mu.Unlock()
 	// Notification side effects run outside the reducer lock, like the activity
 	// path does: a slow notification store must never stall lifecycle writes.
-	m.resolveNotifications(ctx, needsInputResolutions(rec, next, now)...)
+	releaseMutation()
+	m.resolveNotifications(notificationCtx, needsInputResolutions(rec, next, now)...)
 	return nil
 }
 
@@ -599,21 +637,41 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 		return nil
 	}
 	var intent *ports.NotificationIntent
-	m.mu.Lock()
+	notificationCtx := ctx
+	var releaseMutation func()
 	for {
-		pending, ok := m.pendingLaunches[id]
-		if !ok || s.LaunchID == "" || pending.launchID != s.LaunchID {
+		// Never wait for launch publication while owning the task: MarkSpawned
+		// needs that ownership to publish the generation and close ready.
+		m.mu.Lock()
+		pending, waiting := m.pendingLaunches[id]
+		waiting = waiting && s.LaunchID != "" && pending.launchID == s.LaunchID
+		m.mu.Unlock()
+		if waiting {
+			select {
+			case <-pending.ready:
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		var admissionErr error
+		ctx, releaseMutation, admissionErr = m.acquireActivityMutation(notificationCtx, id, s)
+		if errors.Is(admissionErr, domain.ErrSessionChanged) || errors.Is(admissionErr, domain.ErrTaskExecutionClosed) {
+			return nil
+		}
+		if admissionErr != nil {
+			return admissionErr
+		}
+		m.mu.Lock()
+		pending, waiting = m.pendingLaunches[id]
+		if !waiting || s.LaunchID == "" || pending.launchID != s.LaunchID {
 			break
 		}
-		ready := pending.ready
 		m.mu.Unlock()
-		select {
-		case <-ready:
-			m.mu.Lock()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+		releaseMutation()
+		ctx = notificationCtx
 	}
+	defer releaseMutation()
 	projectionAttempts := 0
 	terminalTurnRecorded := false
 	originalSignal := s
@@ -1113,12 +1171,13 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
 	m.mu.Unlock()
+	releaseMutation()
 	if nativeSessionChanged {
-		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
+		reactivateSessionUsage(notificationCtx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
 	}
 
-	m.emitNotification(ctx, intent)
-	m.resolveNotifications(ctx, resolutions...)
+	m.emitNotification(notificationCtx, intent)
+	m.resolveNotifications(notificationCtx, resolutions...)
 	return nil
 }
 
@@ -1449,6 +1508,11 @@ func (m *Manager) markSpawned(
 	handoff *domain.ChatProviderHandoff,
 	prepare func(context.Context) error,
 ) error {
+	ctx, releaseMutation, err := m.acquireTaskMutation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer releaseMutation()
 	launchID := strings.TrimSpace(metadata.RuntimeLaunchID)
 	reactivator, err := func() (sessionUsageReactivator, error) {
 		m.mu.Lock()
@@ -1471,7 +1535,7 @@ func (m *Manager) markSpawned(
 		// a relaunch with broken hooks degrades to no_signal instead of inheriting
 		// a stale "signals worked once" fact.
 		rec.FirstSignalAt = time.Time{}
-		rec.Metadata = mergeMetadata(rec.Metadata, metadata)
+		rec.Metadata = domain.MergeLaunchMetadata(rec.Metadata, metadata)
 		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
 			strings.TrimSpace(metadata.ControllerGeneration) != "" {
 			// A committed Chat controller is the sole session owner. Clear any
@@ -1571,6 +1635,13 @@ func (m *Manager) changeControllerEpoch(
 		return false, fmt.Errorf("lifecycle: controller epoch persistence is unavailable")
 	}
 
+	notificationCtx := ctx
+	ctx, releaseMutation, err := m.acquireTaskMutation(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer releaseMutation()
+
 	m.mu.Lock()
 	previous, found, err := m.store.GetSession(ctx, id)
 	if err != nil {
@@ -1636,7 +1707,8 @@ func (m *Manager) changeControllerEpoch(
 	resolutions := needsInputResolutions(previous, next, now)
 	m.mu.Unlock()
 
-	m.resolveNotifications(ctx, resolutions...)
+	releaseMutation()
+	m.resolveNotifications(notificationCtx, resolutions...)
 	return true, nil
 }
 
@@ -1787,52 +1859,6 @@ func reactivateSessionUsage(
 // transition, which is the timestamp a UI actually wants.
 func sameActivity(a, b domain.Activity) bool {
 	return a.State == b.State
-}
-
-func mergeMetadata(base, in domain.SessionMetadata) domain.SessionMetadata {
-	if in.ImportSource != nil {
-		source := *in.ImportSource
-		base.ImportSource = &source
-	}
-	set := func(dst *string, v string) {
-		if v != "" {
-			*dst = v
-		}
-	}
-	set(&base.Branch, in.Branch)
-	set(&base.WorkspacePath, in.WorkspacePath)
-	set(&base.WorkspaceRepoPath, in.WorkspaceRepoPath)
-	set(&base.DiffBaseSHA, in.DiffBaseSHA)
-	set(&base.DiffBaseRef, in.DiffBaseRef)
-	set(&base.RuntimeHandleID, in.RuntimeHandleID)
-	base.RuntimeLaunchID = in.RuntimeLaunchID
-	set(&base.AgentSessionID, in.AgentSessionID)
-	set(&base.AgentSessionIDLaunchID, in.AgentSessionIDLaunchID)
-	set(&base.Prompt, in.Prompt)
-	set(&base.LatestUserPrompt, in.LatestUserPrompt)
-	if !in.LatestUserPromptAt.IsZero() {
-		base.LatestUserPromptAt = in.LatestUserPromptAt
-	}
-	if !in.LatestAssistantUpdateAt.IsZero() {
-		base.LatestAssistantUpdateAt = in.LatestAssistantUpdateAt
-	}
-	if !in.NativeIdentityObservedAt.IsZero() {
-		base.NativeIdentityObservedAt = in.NativeIdentityObservedAt
-	}
-	set(&base.LatestAssistantUpdate, in.LatestAssistantUpdate)
-	set(&base.NativeTranscriptPath, in.NativeTranscriptPath)
-	set(&base.Model, in.Model)
-	set(&base.Effort, in.Effort)
-	set(&base.BrowserCapabilityVerifier, in.BrowserCapabilityVerifier)
-	// The chat controller's resume handle. Without this a restart has no thread to
-	// resume and the conversation is stranded — the provider still holds it, but
-	// AO no longer knows its id.
-	set(&base.ProviderConversationID, in.ProviderConversationID)
-	// Assigned rather than set: a relaunch rotates the generation, and the whole
-	// point is that the new value replaces the old one so events from the
-	// controller this one superseded can be told apart.
-	base.ControllerGeneration = in.ControllerGeneration
-	return base
 }
 
 func applyActivityMetadata(meta *domain.SessionMetadata, signal ports.ActivitySignal) {

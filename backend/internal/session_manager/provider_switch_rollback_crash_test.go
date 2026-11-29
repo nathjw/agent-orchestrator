@@ -20,11 +20,11 @@ type rollbackCrashStore struct {
 	publishes int
 }
 
-func (s *rollbackCrashStore) UpdateSessionWithLaunchOptions(ctx context.Context, rec domain.SessionRecord, options domain.AgentLaunchOptions) error {
+func (s *rollbackCrashStore) MutateSessionRecordWithLaunchOptions(ctx context.Context, id domain.SessionID, mutate func(*domain.SessionRecord) (bool, error), options domain.AgentLaunchOptions) (domain.SessionRecord, error) {
 	if s.publishes++; s.publishes > 1 {
 		panic(rollbackCrash)
 	}
-	return s.Store.UpdateSessionWithLaunchOptions(ctx, rec, options)
+	return s.Store.MutateSessionRecordWithLaunchOptions(ctx, id, mutate, options)
 }
 
 func (s *rollbackCrashStore) SetSessionLaunchOptions(context.Context, domain.SessionID, domain.AgentLaunchOptions) error {

@@ -30,6 +30,7 @@ func TestChangeLogRetentionPrunesByAge(t *testing.T) {
 	if err := s.UpdateSession(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
+	rec = reloadSessionRecord(t, s, rec.ID)
 	rec.Activity.State = domain.ActivityActive
 	rec.UpdatedAt = now
 	if err := s.UpdateSession(ctx, rec); err != nil {
@@ -69,6 +70,7 @@ func TestChangeLogRetentionPrunesToMaxRowsInBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
+		rec = reloadSessionRecord(t, s, rec.ID)
 		if rec.Activity.State == domain.ActivityActive {
 			rec.Activity.State = domain.ActivityIdle
 		} else {

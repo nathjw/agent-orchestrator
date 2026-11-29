@@ -206,7 +206,7 @@ func (s *Store) SetPreparedImportIdentity(ctx context.Context, id domain.Session
 			rec.Metadata.AgentSessionID, rec.Metadata.ProviderConversationID = next.ResumeNativeID, next.ResumeNativeID
 			rec.Metadata.AgentSessionIDLaunchID = ""
 			rec.UpdatedAt = now
-			if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
+			if err := updateSessionRow(ctx, q, rec); err != nil {
 				return err
 			}
 			if db == nil {

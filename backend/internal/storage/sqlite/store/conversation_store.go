@@ -590,9 +590,18 @@ func (s *Store) CreateAndActivateConversationBranch(
 // target harness/controller metadata. Provider startup happens before this
 // method; until it commits, the old branch remains the durable owner.
 func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity) error {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, rec.ID)
+	if mutationErr != nil {
+		return mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit provider switch", func(q *gen.Queries) error {
+		if err := updateSessionRow(ctx, q, rec); err != nil {
+			return fmt.Errorf("update switched session: %w", err)
+		}
 		if err := insertAndActivateConversationBranchTx(ctx, q, branch, rec.UpdatedAt); err != nil {
 			return err
 		}
@@ -603,9 +612,6 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 			return fmt.Errorf("move session controller: %w", err)
 		} else if sessionRows != 1 {
 			return fmt.Errorf("move session controller: live chat session %s not found", rec.ID)
-		}
-		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
-			return fmt.Errorf("update switched session: %w", err)
 		}
 		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
 			Model: nullableString(settings.Model), ReasoningEffort: nullableString(settings.ReasoningEffort),
@@ -721,6 +727,12 @@ func (s *Store) commitChatSpawn(
 	handoff *domain.ChatProviderHandoff,
 	prepare func(context.Context) error,
 ) error {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, rec.ID)
+	if mutationErr != nil {
+		return mutationErr
+	}
+	defer releaseMutation()
+
 	if rec.ID == "" || branch.ID == "" || branch.ConversationID == "" ||
 		branch.SessionID != rec.ID || branch.ParentBranchID == "" ||
 		branch.ProviderConversationID == "" ||
@@ -735,6 +747,9 @@ func (s *Store) commitChatSpawn(
 		owner, err := q.GetSession(ctx, rec.ID)
 		if err != nil {
 			return fmt.Errorf("select Chat session %s: %w", rec.ID, err)
+		}
+		if owner.Revision != rec.Revision {
+			return domain.ErrSessionChanged
 		}
 		if domain.NormalizeSessionMode(owner.SessionMode) != domain.SessionModeChat {
 			return fmt.Errorf("session %s is not in Chat mode", rec.ID)
@@ -823,6 +838,14 @@ func (s *Store) commitChatSpawn(
 			if err := prepare(txCtx); err != nil {
 				return fmt.Errorf("project native provider history: %w", err)
 			}
+			// Our own projection advanced the row inside this transaction. The
+			// initial revision check rejected external stale snapshots; writeMu
+			// and the transaction exclude other writers until publication.
+			current, err := q.GetSession(ctx, rec.ID)
+			if err != nil {
+				return err
+			}
+			rec.Revision = current.Revision
 		}
 		if err := updateSessionRow(ctx, q, rec); err != nil {
 			return fmt.Errorf("commit Chat session owner: %w", err)

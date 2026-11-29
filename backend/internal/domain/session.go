@@ -79,6 +79,10 @@ var ErrTaskAgentStopPending = errors.New("stop and archive additional agents bef
 // ErrTaskAgentReadOnly refuses execution in locked or archived task agents.
 var ErrTaskAgentReadOnly = errors.New("task agent is locked or archived; explicitly unlock or restore it first")
 
+// ErrSessionChanged rejects a stale read-modify-write. The caller must reduce
+// its command against a fresh record, never retry the old record unchanged.
+var ErrSessionChanged = errors.New("session changed since it was read")
+
 // SessionOutputType is the durable summary of what kind of output a session
 // currently owns.
 type SessionOutputType string

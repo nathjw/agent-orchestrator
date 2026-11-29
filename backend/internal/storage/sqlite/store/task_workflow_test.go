@@ -1,0 +1,299 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+func taskWorkflow(t *testing.T, s *sqlite.Store, id domain.SessionID) domain.TaskWorkflow {
+	t.Helper()
+	task, found, err := s.GetTaskWorkflow(t.Context(), id)
+	if err != nil || !found {
+		t.Fatalf("workflow: found=%v err=%v", found, err)
+	}
+	return task
+}
+func advanceTask(t *testing.T, s *sqlite.Store, op domain.TaskOperation, phase domain.TaskOperationPhase) domain.TaskOperation {
+	t.Helper()
+	next, err := s.AdvanceTaskOperation(t.Context(), op.ID, op.Revision, phase, "", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return next
+}
+
+func TestTaskOperationOwnsRootAndRetriesExactRequest(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	parent, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := sampleRecord("task")
+	child.TaskParentID = parent.ID
+	child, err = s.CreateSession(t.Context(), child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := taskWorkflow(t, s, parent.ID)
+	if got := taskWorkflow(t, s, child.ID); got.TaskID != parent.ID {
+		t.Fatalf("child task: %+v", got)
+	}
+	if _, err = s.UpdateSessionModel(t.Context(), child.ID, "new-model"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.BeginTaskOperation(t.Context(), parent.ID, "stale", domain.TaskComplete, "accepted", before.Revision, time.Now()); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatalf("stale aggregate: %v", err)
+	}
+	before = taskWorkflow(t, s, parent.ID)
+	op, created, err := s.BeginTaskOperation(t.Context(), child.ID, "request", domain.TaskComplete, "accepted", before.Revision, time.Now())
+	if err != nil || !created {
+		t.Fatalf("begin: created=%v err=%v", created, err)
+	}
+	retry, created, err := s.BeginTaskOperation(t.Context(), parent.ID, "request", domain.TaskComplete, "accepted", before.Revision, time.Now())
+	if err != nil || created || retry.ID != op.ID {
+		t.Fatalf("retry: %+v created=%v err=%v", retry, created, err)
+	}
+	if _, _, err = s.BeginTaskOperation(t.Context(), parent.ID, "request", domain.TaskStopAndArchive, "accepted", before.Revision, time.Now()); !errors.Is(err, domain.ErrTaskRequestConflict) {
+		t.Fatalf("changed retry: %v", err)
+	}
+	current := taskWorkflow(t, s, parent.ID)
+	if current.Operation == nil || current.Operation.ID != op.ID {
+		t.Fatalf("owner: %+v", current)
+	}
+	if _, _, err = s.BeginTaskOperation(t.Context(), parent.ID, "other", domain.TaskComplete, "accepted", current.Revision, time.Now()); !errors.Is(err, domain.ErrTaskOperationActive) {
+		t.Fatalf("competing owner: %v", err)
+	}
+	members, err := s.ListTaskOperationMembers(t.Context(), op.ID)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("members=%+v err=%v", members, err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	op = advanceTask(t, s, op, domain.TaskOperationRecovery)
+	if _, err = s.AdvanceTaskOperation(t.Context(), op.ID, op.Revision, domain.TaskOperationCancelled, "", time.Now()); err == nil {
+		t.Fatal("cancel released uncertain stop")
+	}
+	owners, err := s.ListActiveTaskOperations(t.Context())
+	if err != nil || len(owners) != 1 || owners[0].ID != op.ID {
+		t.Fatalf("recoverable owners=%+v err=%v", owners, err)
+	}
+}
+
+func TestTaskCompletionRequiresReceiptsForEveryGeneration(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec := sampleRecord("task")
+	rec.Metadata.RuntimeLaunchID = "launch-1"
+	rec, err := s.CreateSession(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, s, rec.ID)
+	op, _, err := s.BeginTaskOperation(t.Context(), rec.ID, "complete", domain.TaskComplete, "accepted", task.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	ownerCtx, err := s.TaskOperationContext(t.Context(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members, err := s.ListTaskOperationMembers(t.Context(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ConfirmTaskMemberStopped(t.Context(), members[0], op.Revision); !errors.Is(err, domain.ErrTaskStopUnconfirmed) {
+		t.Fatalf("active receipt: %v", err)
+	}
+	rec = reloadSessionRecord(t, s, rec.ID)
+	rec.Activity.State = domain.ActivityExited
+	if err = s.UpdateSession(ownerCtx, rec); err != nil {
+		t.Fatal(err)
+	}
+	wrong := members[0]
+	wrong.RuntimeLaunchID = "launch-0"
+	if err = s.ConfirmTaskMemberStopped(t.Context(), wrong, op.Revision); !errors.Is(err, domain.ErrTaskStopUnconfirmed) {
+		t.Fatalf("old receipt: %v", err)
+	}
+	if err = s.ConfirmTaskMemberStopped(t.Context(), members[0], op.Revision); err != nil {
+		t.Fatal(err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationCommitting)
+	// Even a receipt that was valid when recorded cannot settle another launch.
+	rec = reloadSessionRecord(t, s, rec.ID)
+	rec.Metadata.RuntimeLaunchID = "launch-2"
+	if err = s.UpdateSession(ownerCtx, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CommitTaskOperation(t.Context(), op.ID, op.Revision, time.Now()); !errors.Is(err, domain.ErrTaskStopUnconfirmed) {
+		t.Fatalf("changed generation committed: %v", err)
+	}
+	if task = taskWorkflow(t, s, rec.ID); task.Lifecycle != domain.TaskOpen || task.Operation == nil {
+		t.Fatalf("failed commit released owner: %+v", task)
+	}
+}
+
+func TestTaskLifecycleCompleteArchiveRestoreReopen(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec := sampleRecord("task")
+	rec.Activity.State = domain.ActivityExited
+	rec, err := s.CreateSession(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, s, rec.ID)
+	for _, command := range []domain.TaskCommand{domain.TaskComplete, domain.TaskArchive, domain.TaskRestore, domain.TaskReopen} {
+		before := task
+		op, created, err := s.BeginTaskOperation(t.Context(), rec.ID, string(command), command, "accepted", task.Revision, time.Now())
+		if err != nil || !created {
+			t.Fatalf("%s: created=%v err=%v", command, created, err)
+		}
+		op = advanceTask(t, s, op, domain.TaskOperationDraining)
+		if command == domain.TaskComplete {
+			op = advanceTask(t, s, op, domain.TaskOperationStopping)
+			members, err := s.ListTaskOperationMembers(t.Context(), op.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, member := range members {
+				if err = s.ConfirmTaskMemberStopped(t.Context(), member, op.Revision); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		op = advanceTask(t, s, op, domain.TaskOperationCommitting)
+		task, err = s.CommitTaskOperation(t.Context(), op.ID, op.Revision, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if task.Operation != nil {
+			t.Fatalf("committed owner %+v", task)
+		}
+		retry, created, err := s.BeginTaskOperation(t.Context(), rec.ID, string(command), command, "accepted", before.Revision, time.Now())
+		if err != nil || created || retry.Phase != domain.TaskOperationSucceeded {
+			t.Fatalf("committed retry: %+v %v %v", retry, created, err)
+		}
+		switch command {
+		case domain.TaskComplete:
+			if task.Lifecycle != domain.TaskCompleted || task.CompletedAt == nil {
+				t.Fatalf("completion: %+v", task)
+			}
+		case domain.TaskArchive:
+			if task.Lifecycle != domain.TaskArchived {
+				t.Fatalf("archive: %+v", task)
+			}
+		case domain.TaskRestore:
+			if task.Lifecycle != domain.TaskCompleted || task.Epoch != before.Epoch+1 {
+				t.Fatalf("restore: %+v", task)
+			}
+		case domain.TaskReopen:
+			if task.Lifecycle != domain.TaskOpen || task.CompletedAt != nil || task.Epoch != before.Epoch+1 {
+				t.Fatalf("reopen: %+v", task)
+			}
+		}
+	}
+}
+
+func TestTaskOperationWaitersAndAcknowledgements(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec := sampleRecord("task")
+	rec.Metadata.RuntimeLaunchID = "owned-launch"
+	rec, err := s.CreateSession(t.Context(), rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, s, rec.ID)
+	op, _, err := s.BeginTaskOperation(t.Context(), rec.ID, "hold", domain.TaskComplete, "accepted", task.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCtx, err := s.TaskOperationContext(t.Context(), op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A waiting writer must honour cancellation without interfering with owner.
+	waitCtx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err = s.UpdateSessionModel(waitCtx, rec.ID, "blocked-model"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("competing write: %v", err)
+	}
+	current := reloadSessionRecord(t, s, rec.ID)
+	current.Activity.State = domain.ActivityIdle
+	if applied, err := s.UpdateSessionFromActivitySignal(t.Context(), current, current.Revision); err != nil || !applied {
+		t.Fatalf("matching observation blocked: %v %v", applied, err)
+	}
+	stale := current
+	stale.Metadata.RuntimeLaunchID = "stale-launch"
+	if applied, err := s.UpdateSessionFromActivitySignal(t.Context(), stale, stale.Revision); err != nil || applied {
+		t.Fatalf("stale observation applied: %v %v", applied, err)
+	}
+	waitingCtx, stopWait := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopWait()
+	result := make(chan error, 1)
+	go func() { _, err := s.UpdateSessionModel(waitingCtx, rec.ID, "after-owner"); result <- err }()
+	op = advanceTask(t, s, op, domain.TaskOperationCancelled)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UpdateSessionModel(ownerCtx, rec.ID, "expired-owner"); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatalf("expired operation context: %v", err)
+	}
+	current = reloadSessionRecord(t, s, rec.ID)
+	if current.Metadata.Model != "after-owner" {
+		t.Fatalf("model=%q", current.Metadata.Model)
+	}
+}
+
+func TestTaskOperationOwnershipSurvivesReopenOfDatabase(t *testing.T) {
+	dir := t.TempDir()
+	s, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedProject(t, s, "task")
+	rec, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, s, rec.ID)
+	op, _, err := s.BeginTaskOperation(t.Context(), rec.ID, "restart", domain.TaskComplete, "accepted", task.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	current := taskWorkflow(t, s, rec.ID)
+	if current.Operation == nil || current.Operation.ID != op.ID || current.Operation.Phase != domain.TaskOperationStopping {
+		t.Fatalf("lost restart owner: %+v", current)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	if _, err = s.UpdateSessionModel(ctx, rec.ID, "must-wait"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("restart admission: %v", err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationRecovery)
+	if _, err = s.AdvanceTaskOperation(t.Context(), op.ID, op.Revision, domain.TaskOperationCancelled, "", time.Now()); err == nil {
+		t.Fatal("restart uncertainty released ownership")
+	}
+}

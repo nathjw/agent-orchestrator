@@ -326,6 +326,7 @@ func TestReleasedArchivedSessionsCarryWhenTheyWereArchived(t *testing.T) {
 	}
 	restored := terminalSession(t, s, "ret", 0)
 	upsertFacts(t, s, domain.SessionCleanupRecord{SessionID: restored.ID, WorkspaceDisposition: domain.DispositionRemoved})
+	restored = reloadSessionRecord(t, s, restored.ID)
 	restored.IsTerminated = false
 	mustNoError(t, s.UpdateSession(ctx, restored))
 	if terminatedAt(restored.ID).Valid {

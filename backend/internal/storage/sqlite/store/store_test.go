@@ -320,14 +320,14 @@ func TestUpdateSessionPreservesConcurrentProvisionState(t *testing.T) {
 				t.Fatalf("published provision state: session=%+v ok=%v err=%v", published, ok, err)
 			}
 			stale.Metadata.Model = "lifecycle update"
-			if err := s.UpdateSession(ctx, stale); err != nil {
+			if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 				t.Fatal(err)
 			}
 			got, ok, err := s.GetSession(ctx, created.ID)
 			if err != nil || !ok {
 				t.Fatalf("get updated session: %v, %v", ok, err)
 			}
-			if got.Metadata.Model != stale.Metadata.Model || got.ProvisionState != tc.state || got.ProvisionError != tc.cause {
+			if got.Metadata.Model == stale.Metadata.Model || got.ProvisionState != tc.state || got.ProvisionError != tc.cause {
 				t.Fatalf("stale lifecycle update overwrote provisioning facts: model=%q state=%q error=%q", got.Metadata.Model, got.ProvisionState, got.ProvisionError)
 			}
 		})
@@ -2692,15 +2692,15 @@ func TestUpdateSessionDoesNotOverwriteArtifactOutputColumns(t *testing.T) {
 		t.Fatalf("narrow write: %v, %v", applied, err)
 	}
 	stale.Metadata.Model = "stale full-row write"
-	if err := s.UpdateSession(ctx, stale); err != nil {
+	if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetSession(ctx, created.ID)
 	if err != nil || !ok {
 		t.Fatalf("get session: %v, %v", ok, err)
 	}
-	if got.Metadata.Model != stale.Metadata.Model {
-		t.Fatalf("model = %q, want the full-row write applied", got.Metadata.Model)
+	if got.Metadata.Model == stale.Metadata.Model {
+		t.Fatalf("stale full-row write applied: model = %q", got.Metadata.Model)
 	}
 	if got.OutputType != domain.SessionOutputArtifact || got.Metadata.ArtifactDir != "/data/artifacts/x" {
 		t.Fatalf("stale UpdateSession clobbered output columns: type=%q dir=%q", got.OutputType, got.Metadata.ArtifactDir)

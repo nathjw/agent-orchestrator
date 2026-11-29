@@ -40,7 +40,7 @@ SELECT id, client_request_hash, client_request_committed FROM sessions WHERE cli
 -- name: CommitClientRequestSession :execrows
 UPDATE sessions SET client_request_committed = 1 WHERE id = ? AND client_request_id <> '';
 
--- name: UpdateSession :exec
+-- name: UpdateSession :execrows
 -- The title has narrow writers only, and a renamed task's temporary branch is
 -- never written back, so a write from an older read cannot undo either.
 UPDATE sessions SET
@@ -57,7 +57,7 @@ UPDATE sessions SET
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
     is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
     automation_launch_completed = ?
-WHERE id = ?;
+WHERE id = ? AND revision = sqlc.arg(expected_revision);
 
 -- name: UpdateSessionModel :execrows
 UPDATE sessions

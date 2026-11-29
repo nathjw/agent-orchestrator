@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -130,11 +131,11 @@ func TestTaskRenameSurvivesStaleRowWrites(t *testing.T) {
 		t.Fatalf("title = %v, %v", ok, err)
 	}
 	stale.Metadata.Model = "lifecycle write"
-	if err := s.UpdateSession(ctx, stale); err != nil {
+	if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	got, _, _ := s.GetSession(ctx, created.ID)
-	if got.Metadata.Branch != "ao/login/root" || got.DisplayName != "Fix login" || got.BranchNaming || got.Metadata.Model != "lifecycle write" {
+	if got.Metadata.Branch != "ao/login/root" || got.DisplayName != "Fix login" || got.BranchNaming || got.Metadata.Model == "lifecycle write" {
 		t.Fatalf("after a stale write = %+v", got)
 	}
 	got.Metadata.Branch = ""
