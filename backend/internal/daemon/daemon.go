@@ -730,6 +730,12 @@ func Run() (retErr error) {
 				workQueueSvc.Wake()
 			}
 		},
+		QueueNoticeGate: func(ctx context.Context, w domain.CoordinationWork) (func(), bool, error) {
+			if workQueueSvc == nil {
+				return func() {}, true, nil
+			}
+			return workQueueSvc.QueueNoticeGate(ctx, w)
+		},
 		HoldWork: func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
 			if workQueueSvc == nil {
 				return false, nil

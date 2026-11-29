@@ -19,6 +19,12 @@ type cleanupRetryRuntime struct {
 	stops, resumes int
 }
 
+// State-notice delivery has dedicated integration coverage; this fixture
+// isolates retirement of the original workflow-attention receipt.
+func (*cleanupRetryRuntime) NotifyQueueState(context.Context, domain.WorkQueueStateNotice) error {
+	return nil
+}
+
 func (r *cleanupRetryRuntime) Stop(context.Context, domain.WorkQueueItem, int64) error {
 	r.stops++
 	return r.stopError

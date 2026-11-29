@@ -22,6 +22,10 @@ import (
 
 // Store is the queue's transactional persistence boundary.
 type Store interface {
+	GetWorkQueueStateNotice(context.Context, domain.ProjectID) (domain.WorkQueueStateNotice, bool, error)
+	PrepareWorkQueueStateNotice(context.Context, domain.WorkQueueStateNotice) error
+	PublishWorkQueueStateNotice(context.Context, domain.ProjectID, string) error
+	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	SetCoordinationWakeState(context.Context, string, string, string, time.Time) error
 	ListFailedWorkQueueInputs(context.Context, string) ([]domain.CoordinationWork, error)
 	UncertainWorkQueueInput(context.Context, string) (string, error)
@@ -77,6 +81,7 @@ type Deps struct {
 type Service struct {
 	d               Deps
 	wake            chan struct{}
+	noticeLocks     sync.Map
 	mergeMu         sync.Mutex
 	attachmentLocks [64]sync.Mutex
 	mergeAfter      map[string]time.Time

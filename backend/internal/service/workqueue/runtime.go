@@ -23,6 +23,7 @@ import (
 
 // Runtime delegates all process and requested-turn work to existing services.
 type Runtime interface {
+	NotifyQueueState(context.Context, domain.WorkQueueStateNotice) error
 	Capture(context.Context, domain.WorkQueueItem, int64) error
 	Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error)
 	Startup(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)

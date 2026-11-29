@@ -23,6 +23,13 @@ A pause is a persisted request to a named lead, not termination or a task lock. 
 
 Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval. Authorized project agents can read, partially edit and delete unadmitted planning drafts using explicit revisions, including drafts from earlier sessions. Omitted attachments are preserved; use stable saved references for file changes. Conflicts require reviewing the latest state, and a repeated deletion reports not found. See the [draft command reference](../backend/internal/skillassets/using-ao/commands/work-queue.md).
 
+Queue stop/start transitions send concise `NO ACTION NEEDED` notices to the project's
+existing Orchestrator. Stop notices identify queue-owned tasks and agents, distinguish
+pending or failed shutdown from confirmed shutdown, and prohibit manual messages or
+restarts. These informational notices can arrive while ordinary queue callbacks remain
+held; they do not release locks, lane pauses or other execution safeguards. Superseded
+undelivered notices are retired, and retries retain the original delivery identity.
+
 Each lane can be paused from its options menu or with `ao work-queue lane pause <lane-id>` (`resume` releases it). A paused lane admits no new items or follow-up PR cycles, even after the project queue is stopped and started again. Already admitted work continues, and other lanes keep picking up work while the project queue is running.
 
 Completed and cancelled work lives in a system-owned Completed lane, opened from the Work queue footer. It accepts no new or draft items and does not count toward the editable lane limit. Completion history no longer prevents deleting an otherwise empty lane; the final execution lane is retained. Follow-up PR cycles return to their original lane and respect its pause and occupancy. If that lane has been removed, they wait for the first available unpaused execution lane.

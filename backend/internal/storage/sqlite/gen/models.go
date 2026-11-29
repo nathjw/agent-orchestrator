@@ -1156,6 +1156,18 @@ type WorkQueueRetiredItem struct {
 	DeletedAt time.Time
 }
 
+type WorkQueueStateNotice struct {
+	ProjectID       string
+	Generation      int64
+	Running         bool
+	Stage           int64
+	RequestID       string
+	TargetSessionID string
+	Message         string
+	AffectedJson    string
+	Published       bool
+}
+
 type WorkQueueUnretiredFailedInput struct {
 	ItemID    string
 	RequestID string
