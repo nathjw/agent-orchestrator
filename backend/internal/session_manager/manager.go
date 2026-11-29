@@ -2752,6 +2752,8 @@ func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context,
 		rec.Metadata.Branch = ""
 		rec.Metadata.WorkspacePath = ""
 		rec.Metadata.RuntimeHandleID = ""
+		rec.Metadata.RuntimeLaunchID = ""
+		rec.Metadata.RuntimeReleasedLaunchID = ""
 		rec.Metadata.AgentSessionID = ""
 		return true, nil
 	})

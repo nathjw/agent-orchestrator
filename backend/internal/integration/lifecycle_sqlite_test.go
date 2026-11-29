@@ -337,6 +337,14 @@ func TestMergedPRUsesSessionManagerOnlyWhenOptedIn(t *testing.T) {
 	if ok, err := st.store.SetSessionTerminateOnPRMerge(ctx, sess2.ID, true, time.Now().UTC()); err != nil || !ok {
 		t.Fatalf("enable terminate-on-merge: ok=%v err=%v", ok, err)
 	}
+	// The merge policy must observe real quiescence rather than treating the
+	// initial idle projection of a just-spawned terminal as completion.
+	if err := st.lcm.ApplyActivitySignal(ctx, sess2.ID, ports.ActivitySignal{
+		Valid: true, State: domain.ActivityIdle, Event: "stop",
+		LaunchID: sess2.Metadata.RuntimeLaunchID, Timestamp: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.prm.ApplyObservation(ctx, sess2.ID, ports.PRObservation{Fetched: true, URL: "pr2", Number: 2, Merged: true}); err != nil {
 		t.Fatal(err)
 	}

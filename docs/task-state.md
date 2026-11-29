@@ -54,7 +54,9 @@ SQLite triggers continue to own change-log emission.
 Reopening records a delivery cutoff. Automatic completion requires a merge after
 that cutoff, using the same typed-time predicate for candidate selection and
 command validation. Refreshing or discovering an older merged PR does not accept
-new work. Explicit acceptance remains available. Background SCM observations
+new work. Automatic merge archival runs the same aggregate completion command
+before archiving; it never substitutes an unconditional stop for acceptance.
+Explicit acceptance remains available. Background SCM observations
 return a retryable ownership conflict instead of waiting for an uncertain task
 stop, allowing unrelated tasks to keep refreshing. Branch-state reconciliation
 and runtime reaping follow the same skip-and-retry policy, retaining generation
@@ -67,6 +69,15 @@ delivery failure cannot turn that ignored obligation into a callback blocked
 by its own completion operation. Stopped or missing Chat controllers may pass
 the intake/queue fence, but completion still requires confirmed provider
 shutdown; unavailable host evidence retains recovery ownership.
+
+Explicit stop drains admitted provisioning and its rollback before claiming
+durable task ownership, so rollback writes cannot deadlock on that owner. A
+versioned command whose preparation changes the aggregate revision must be
+retried with fresh facts. Confirmed stop receipts close their execution generation
+to late activity/provider callbacks while remaining members stop. Already-reaped
+children skip unavailable terminal-history capture but still require shutdown
+confirmation. A successful spawn rollback clears obsolete launch identity only
+after both runtime and workspace destruction are confirmed.
 
 Terminal sends and raw terminal frames persist a generation-scoped input receipt
 before bytes leave the daemon. Returning from the write records a timestamp but

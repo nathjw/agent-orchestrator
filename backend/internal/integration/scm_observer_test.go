@@ -169,7 +169,7 @@ type lifecycleMarkTerminator struct {
 	lcm *lifecycle.Manager
 }
 
-func (t lifecycleMarkTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (t lifecycleMarkTerminator) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
 	return true, t.lcm.MarkTerminated(ctx, id)
 }
 
@@ -178,7 +178,7 @@ type failOnceTerminator struct {
 	calls int
 }
 
-func (t *failOnceTerminator) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
+func (t *failOnceTerminator) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
 	t.calls++
 	if t.calls == 1 {
 		return false, errors.New("transient runtime teardown failure")

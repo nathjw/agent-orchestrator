@@ -47,7 +47,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	m := e.m
 	// This closes pane input before draining leases. Physical task mutation locks
 	// are acquired only by the individual storage transactions below the engine.
-	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill); err != nil {
+	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill, command == domain.TaskStopAndArchive && task.Operation == nil); err != nil {
 		return nil, err
 	}
 	releases := []func(){func() { m.endAgentOperation(task.TaskID, agentOperationKill) }}
@@ -94,7 +94,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
 	for _, member := range members {
 		id := member.ID
-		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent); err != nil {
+		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent, command == domain.TaskStopAndArchive && task.Operation == nil); err != nil {
 			return fail(err)
 		}
 		releases = append(releases, func() { m.endAgentOperation(id, agentOperationTaskAgent) })
@@ -166,8 +166,10 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 			return err
 		}
 	} else if rec.Metadata.RuntimeHandleID != "" {
-		if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
-			return err
+		if !rec.IsTerminated {
+			if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
+				return err
+			}
 		}
 		if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 			return err
@@ -301,10 +303,57 @@ func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) 
 	return domain.ErrTaskExecutionClosed
 }
 
+// ArchiveCompletedDelivery is the automatic merge policy entry point. A merge
+// is a candidate, never authorization to cancel admitted work or ignore epochs.
+func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if rec.TaskParentID != "" {
+		rec, err = m.getRecord(ctx, rec.TaskParentID)
+		if err != nil {
+			return false, err
+		}
+		if !rec.TerminateOnPRMerge {
+			return false, nil
+		}
+	}
+	if rec.Kind != domain.KindWorker {
+		return m.Kill(ctx, rec.ID)
+	}
+	task, err := m.taskState(ctx, rec.ID)
+	if err != nil {
+		return false, err
+	}
+	if task.Lifecycle == domain.TaskArchived {
+		return false, nil
+	}
+	if task.Lifecycle == domain.TaskOpen {
+		task, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "prs_settled", ExpectedRevision: task.Revision})
+		if err != nil {
+			return false, err
+		}
+	}
+	result, err := m.commitTaskArchive(ctx, rec, false, domain.TaskArchive, task.Revision)
+	return result.Freed, err
+}
+
 func (m *Manager) archiveTask(ctx context.Context, rec domain.SessionRecord, background bool, completedProjectID domain.ProjectID) (KillResult, error) {
 	task, err := m.taskState(ctx, rec.ID)
 	if err != nil {
 		return KillResult{}, err
+	}
+	if completedProjectID == "" && task.Lifecycle != domain.TaskCompleted && task.Operation == nil {
+		if err := m.cancelTaskProvisioning(ctx, rec); err != nil {
+			return KillResult{}, err
+		}
+		// Cancellation can publish rollback/workspace facts. Bind the command to
+		// that settled revision, rather than the row captured before setup drained.
+		task, err = m.taskState(ctx, rec.ID)
+		if err != nil {
+			return KillResult{}, err
+		}
 	}
 	command := domain.TaskStopAndArchive
 	if completedProjectID != "" {
@@ -315,15 +364,19 @@ func (m *Manager) archiveTask(ctx context.Context, rec domain.SessionRecord, bac
 	} else if task.Lifecycle == domain.TaskCompleted {
 		command = domain.TaskArchive
 	}
-	// The runtime operation records failure or recovery before releasing intent.
+	return m.commitTaskArchive(ctx, rec, background, command, task.Revision)
+}
+
+func (m *Manager) commitTaskArchive(ctx context.Context, rec domain.SessionRecord, background bool, command domain.TaskCommand, revision int64) (KillResult, error) {
 	// Cleanup starts only after the lifecycle commit and uses its own generation.
-	if _, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: uuid.NewString(), Command: command, ExpectedRevision: task.Revision}); err != nil {
+	if _, err := m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: uuid.NewString(), Command: command, ExpectedRevision: revision}); err != nil {
 		return KillResult{}, err
 	}
-	rec, err = m.getRecord(ctx, rec.ID)
+	current, err := m.getRecord(ctx, rec.ID)
 	if err != nil {
 		return KillResult{}, err
 	}
+	rec = current
 	if rec.Metadata.WorkspacePath == "" {
 		return KillResult{}, m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
 	}
@@ -423,8 +476,15 @@ func (m *Manager) CompleteSettledTasks(ctx context.Context) error {
 // Task commands wait outside storage and service locks for a previously
 // admitted local operation. The engine revalidates the aggregate revision when
 // it claims durable ownership, so waiting never authorizes a stale transition.
-func (m *Manager) waitTaskAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind) error {
+func (m *Manager) waitTaskAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind, cancelProvisioning bool) error {
 	for {
+		// Provisioning has its own durable progress/rollback. Drain it before the
+		// task operation claims storage, or its rollback writes could wait on us.
+		if cancelProvisioning {
+			if err := m.cancelAsyncChatSpawn(ctx, id); err != nil {
+				return err
+			}
+		}
 		err := m.beginAgentOperation(ctx, id, kind)
 		if !errors.Is(err, errAgentOperationInProgress) {
 			return err

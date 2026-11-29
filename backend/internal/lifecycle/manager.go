@@ -131,7 +131,7 @@ type projectConfigLoader interface {
 }
 
 type sessionTerminator interface {
-	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
 type sessionUsageFinalizer interface {
@@ -306,8 +306,8 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 	return m
 }
 
-// SetCompletionTerminator wires merge completion to the same teardown path as
-// an explicit user kill.
+// SetCompletionTerminator wires merge candidates to authoritative task
+// completion before archival. Explicit user stop remains a separate command.
 func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

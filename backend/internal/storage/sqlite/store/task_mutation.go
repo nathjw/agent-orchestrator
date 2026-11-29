@@ -145,12 +145,8 @@ func (s *Store) AcquireTaskObservation(ctx context.Context, id domain.SessionID,
 			err = domain.ErrSessionChanged
 		}
 	}
-	if err == nil && row.Kind != domain.KindOrchestrator {
-		task, taskErr := s.qr.GetTaskWorkflow(scoped, id)
-		err = taskErr
-		if err == nil && task.Lifecycle != string(domain.TaskOpen) {
-			err = domain.ErrTaskExecutionClosed
-		}
+	if err == nil {
+		err = requireTaskObservation(scoped, s.qr, id)
 	}
 	if err != nil {
 		release()
@@ -290,6 +286,15 @@ func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.Sessi
 		return err
 	}
 	if task.Lifecycle != string(domain.TaskOpen) {
+		return domain.ErrTaskExecutionClosed
+	}
+	// A stop receipt closes this generation even while other members are still
+	// stopping. Late activity/provider callbacks cannot revive confirmed work.
+	stopped, err := q.TaskGenerationStopConfirmed(ctx, id)
+	if err != nil {
+		return err
+	}
+	if stopped {
 		return domain.ErrTaskExecutionClosed
 	}
 	return nil

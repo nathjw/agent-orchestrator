@@ -119,3 +119,12 @@ WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conv
 -- name: RejectStoppedTaskSteers :exec
 UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
+
+-- name: TaskGenerationStopConfirmed :one
+SELECT EXISTS (
+ SELECT 1 FROM task_operation_members m JOIN task_operations o ON o.id=m.operation_id
+ JOIN sessions s ON s.id=m.session_id
+ WHERE s.id=sqlc.arg(session_id) AND m.stopped=1
+ AND o.phase NOT IN ('succeeded','failed','cancelled')
+ AND m.runtime_launch_id=s.runtime_launch_id AND m.controller_generation=s.controller_generation
+) AS stopped;

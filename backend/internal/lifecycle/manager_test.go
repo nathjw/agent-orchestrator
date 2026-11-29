@@ -259,7 +259,7 @@ type fakeCompletionTerminator struct {
 	err   error
 }
 
-func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
+func (f *fakeCompletionTerminator) ArchiveCompletedDelivery(_ context.Context, _ domain.SessionID) (bool, error) {
 	f.calls++
 	return true, f.err
 }

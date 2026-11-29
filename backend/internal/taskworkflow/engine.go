@@ -29,8 +29,9 @@ type Store interface {
 
 // Effects must not hold the storage mutation lock during external I/O.
 // Prepare closes local admission and drains already-admitted operations before
-// durable ownership is claimed. It may acquire local leases, but must not stop
-// resources or change persistent execution state. Its release is idempotent.
+// durable ownership is claimed. Explicit stop may cancel/drain admitted setup,
+// whose own provisioning journal records rollback before task ownership begins.
+// It must not stop established runtime resources. Its release is idempotent.
 // For recovery, ctx already carries the recorded operation's authority.
 type Effects interface {
 	Prepare(context.Context, domain.TaskWorkflow, domain.TaskCommand) (release func(), err error)
@@ -100,6 +101,10 @@ func (e *Engine) Run(ctx context.Context, request Request) (domain.TaskWorkflow,
 	}
 	if task.Operation != nil && task.Operation.RequestID != request.RequestID {
 		return task, domain.ErrTaskOperationActive
+	}
+	// Reject stale intent before preparation can cancel admitted provisioning.
+	if !exists && request.ExpectedRevision != task.Revision {
+		return task, domain.ErrTaskChanged
 	}
 	effectCtx := ctx
 	if task.Operation != nil {

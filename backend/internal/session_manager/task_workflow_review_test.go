@@ -1,0 +1,253 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+func workflowReviewFixture(t *testing.T) (*Manager, *sqlite.Store, *lifecycle.Manager, *fakeRuntime, domain.SessionRecord) {
+	t.Helper()
+	s := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := s.UpsertProject(t.Context(), domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, TerminateOnPRMerge: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	life := lifecycle.New(s, nil)
+	rt := &fakeRuntime{}
+	m := New(Deps{Store: s, Lifecycle: life, Runtime: rt, Workspace: &fakeWorkspace{path: t.TempDir()}, DataDir: t.TempDir(), Agents: fakeAgents{}, Messenger: &fakeMessenger{}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+	life.SetCompletionTerminator(m)
+	m.statusRecoveries[r.ID] = statusRecovery{}
+	return m, s, life, rt, r
+}
+
+func TestMergeObservationRequiresCurrentAggregateAcceptance(t *testing.T) {
+	m, s, life, _, r := workflowReviewFixture(t)
+	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: r.ID, Number: 1, Provider: "github", Host: "github.com", Repo: "o/r", Merged: true, MergedAtProvider: time.Now().UTC().Add(-time.Hour), UpdatedAt: time.Now().UTC()}
+	observe := func() error {
+		t.Helper()
+		if err := s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+		return life.ApplyPRObservation(t.Context(), r.ID, ports.PRObservation{Fetched: true, Merged: true, URL: pr.URL})
+	}
+	state := func(want domain.TaskLifecycle) {
+		t.Helper()
+		task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
+		if err != nil || task.Lifecycle != want || task.Operation != nil {
+			t.Fatalf("task=%+v err=%v", task, err)
+		}
+	}
+	if err := observe(); err != nil {
+		t.Fatal(err)
+	}
+	state(domain.TaskArchived)
+	if _, err := m.RestoreWithMode(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ReopenTaskForResume(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := observe(); !errors.Is(err, domain.ErrTaskDeliveryUnaccepted) {
+		t.Fatalf("old delivery: %v", err)
+	}
+	state(domain.TaskOpen)
+	// Explicit resume has recreated the parent's shared checkout.
+	workspace := t.TempDir()
+	if _, err := s.MutateSessionRecord(t.Context(), r.ID, func(rec *domain.SessionRecord) (bool, error) {
+		rec.Metadata.WorkspacePath = workspace
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "mer", TaskParentID: r.ID, Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: time.Now().UTC()}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.statusRecoveries[child.ID] = statusRecovery{}
+	pr.URL, pr.Number, pr.MergedAtProvider = "https://github.com/o/r/pull/2", 2, time.Now().UTC().Add(time.Second)
+	if err := observe(); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+		t.Fatalf("active child: %v", err)
+	}
+	state(domain.TaskOpen)
+	if _, err := s.MutateSessionRecord(t.Context(), child.ID, func(r *domain.SessionRecord) (bool, error) {
+		r.Activity.State = domain.ActivityExited
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := observe(); err != nil {
+		t.Fatal(err)
+	}
+	state(domain.TaskArchived)
+}
+
+func TestWorkflowStopsAlreadyReapedTerminalChild(t *testing.T) {
+	for _, sweep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "archive", true: "completion sweep"}[sweep], func(t *testing.T) {
+			m, s, _, rt, r := workflowReviewFixture(t)
+			rt.outputErr = errors.New("terminal no longer exists")
+			child, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "mer", TaskParentID: r.ID, Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, IsTerminated: true, TaskAgentLocked: true, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: time.Now().UTC()}, Metadata: domain.SessionMetadata{RuntimeHandleID: "reaped-child", RuntimeLaunchID: "reaped-launch"}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.statusRecoveries[child.ID] = statusRecovery{}
+			want := domain.TaskArchived
+			if sweep {
+				pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: r.ID, Number: 1, Provider: "github", Host: "github.com", Repo: "o/r", Merged: true, MergedAtProvider: time.Now(), UpdatedAt: time.Now()}
+				if err := s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					t.Fatal(err)
+				}
+				err = m.CompleteSettledTasks(t.Context())
+				want = domain.TaskCompleted
+			} else {
+				_, err = m.Kill(t.Context(), r.ID)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
+			if err != nil || task.Lifecycle != want || task.Operation != nil {
+				t.Fatalf("task=%+v err=%v", task, err)
+			}
+			if rt.outputCalls != 0 || rt.destroyed != 1 {
+				t.Fatalf("history reads=%d destroy confirmations=%d", rt.outputCalls, rt.destroyed)
+			}
+		})
+	}
+}
+
+func TestPromptFailureRollbackPreservesConclusiveStop(t *testing.T) {
+	for _, stopFails := range []bool{false, true} {
+		t.Run(map[bool]string{false: "confirmed", true: "uncertain"}[stopFails], func(t *testing.T) {
+			m, s, _, rt, _ := workflowReviewFixture(t)
+			m.agents = singleAgent{agent: afterStartAgent{recordingAgent: &recordingAgent{}}}
+			m.messenger = sessionguard.New(s, &fakeMessenger{err: errors.New("prompt send failed")}, m.logger)
+			m.messenger.SetInputLease(m)
+			if stopFails {
+				rt.destroyErr = errors.New("runtime stop unknown")
+			}
+			_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI, Prompt: "work"})
+			if !errors.Is(err, ErrSpawnDeliverPrompt) {
+				t.Fatalf("spawn: %v", err)
+			}
+			rows, err := s.ListSessions(t.Context(), "mer")
+			if err != nil || len(rows) != 2 {
+				t.Fatalf("rows=%+v err=%v", rows, err)
+			}
+			r := rows[0]
+			for _, row := range rows {
+				if row.Metadata.Prompt == "work" {
+					r = row
+				}
+			}
+			if stopFails {
+				if r.Metadata.RuntimeHandleID == "" || r.Metadata.RuntimeLaunchID == "" {
+					t.Fatalf("uncertain stop lost runtime evidence: %+v", r.Metadata)
+				}
+				_, err = m.Kill(t.Context(), r.ID)
+				task, _, readErr := s.GetTaskWorkflow(t.Context(), r.ID)
+				if err == nil || readErr != nil || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+					t.Fatalf("unknown stop task=%+v err=%v read=%v", task, err, readErr)
+				}
+				rt.destroyErr = nil
+				if _, err = m.ResumeTaskOperation(t.Context(), task.Operation.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if r.Metadata.RuntimeHandleID != "" || r.Metadata.RuntimeLaunchID != "" {
+					t.Fatalf("confirmed rollback retained obsolete generation: %+v", r.Metadata)
+				}
+				if _, err = m.Kill(t.Context(), r.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
+			if err != nil || task.Lifecycle != domain.TaskArchived || task.Operation != nil {
+				t.Fatalf("task=%+v err=%v", task, err)
+			}
+		})
+	}
+}
+
+type pausedTaskWorkspace struct {
+	*fakeWorkspace
+	entered chan context.Context
+	release chan struct{}
+}
+
+func (w *pausedTaskWorkspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	info, err := w.fakeWorkspace.Create(ctx, cfg)
+	w.entered <- ctx
+	<-w.release
+	return info, err
+}
+
+func TestTaskArchiveDrainsAsyncProvisioningBeforeOwnership(t *testing.T) {
+	m, s, _, _, _ := archiveChatFixture(t)
+	close(s.proceed)
+	ws := &pausedTaskWorkspace{fakeWorkspace: &fakeWorkspace{path: t.TempDir()}, entered: make(chan context.Context, 1), release: make(chan struct{})}
+	m.workspace = ws
+	deferred := deferredBackground(m)
+	r, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: "queued opening work", Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.asyncChatSpawnsMu.Lock()
+	run := m.asyncChatSpawns[r.ID]
+	m.asyncChatSpawnsMu.Unlock()
+	go (*deferred)[0]()
+	workerCtx := <-ws.entered
+	killCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() { _, err := m.Kill(killCtx, r.ID); finished <- err }()
+	select {
+	case <-workerCtx.Done():
+	case err := <-finished:
+		t.Fatalf("archive returned before cancelling setup: %v", err)
+	case <-killCtx.Done():
+		t.Fatal("archive failed to cancel setup")
+	}
+	select {
+	case err := <-finished:
+		t.Fatalf("archive did not drain setup: %v", err)
+	default:
+	}
+	task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
+	if err != nil || task.Operation != nil {
+		t.Fatalf("ownership claimed before rollback drained: %+v %v", task, err)
+	}
+	close(ws.release)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-run.done:
+	default:
+		t.Fatal("archive returned before provisioning ended")
+	}
+	rec, _, err := s.GetSession(t.Context(), r.ID)
+	if err != nil || !rec.IsTerminated || rec.Metadata.WorkspacePath != "" || rec.ProvisionState.IsProvisioning() {
+		t.Fatalf("archive=%+v err=%v", rec, err)
+	}
+	if ws.destroyed != 1 {
+		t.Fatalf("workspace rollback count=%d", ws.destroyed)
+	}
+	task, _, err = s.GetTaskWorkflow(t.Context(), r.ID)
+	if err != nil || task.Lifecycle != domain.TaskArchived || task.Operation != nil {
+		t.Fatalf("task=%+v err=%v", task, err)
+	}
+}

@@ -490,6 +490,23 @@ func (q *Queries) SuppressStoppedTaskCallbacks(ctx context.Context, arg Suppress
 	return err
 }
 
+const taskGenerationStopConfirmed = `-- name: TaskGenerationStopConfirmed :one
+SELECT EXISTS (
+ SELECT 1 FROM task_operation_members m JOIN task_operations o ON o.id=m.operation_id
+ JOIN sessions s ON s.id=m.session_id
+ WHERE s.id=?1 AND m.stopped=1
+ AND o.phase NOT IN ('succeeded','failed','cancelled')
+ AND m.runtime_launch_id=s.runtime_launch_id AND m.controller_generation=s.controller_generation
+) AS stopped
+`
+
+func (q *Queries) TaskGenerationStopConfirmed(ctx context.Context, sessionID domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskGenerationStopConfirmed, sessionID)
+	var stopped bool
+	err := row.Scan(&stopped)
+	return stopped, err
+}
+
 const taskHasUnsettledWork = `-- name: TaskHasUnsettledWork :one
 WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1),
 owned_reviews AS (SELECT id FROM review WHERE session_id IN members),

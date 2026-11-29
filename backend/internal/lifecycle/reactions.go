@@ -321,7 +321,7 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 	if terminator == nil {
 		return fmt.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
-	_, err := terminator.Kill(ctx, id)
+	_, err := terminator.ArchiveCompletedDelivery(ctx, id)
 	if err != nil {
 		return fmt.Errorf("terminate completed session %s: %w", id, err)
 	}

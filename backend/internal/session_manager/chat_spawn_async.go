@@ -689,3 +689,23 @@ func (m *Manager) clearProvisionedWorkspace(ctx context.Context, id domain.Sessi
 		m.logger.Warn("spawn: clear removed workspace", "sessionID", id, "error", err)
 	}
 }
+
+// cancelTaskProvisioning drains admitted parent/child setup before task stop
+// ownership is created. Its rollback may still need ordinary task writes.
+func (m *Manager) cancelTaskProvisioning(ctx context.Context, root domain.SessionRecord) error {
+	rows, err := m.store.ListSessions(ctx, root.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := m.cancelAsyncChatSpawn(ctx, root.ID); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.TaskParentID == root.ID {
+			if err := m.cancelAsyncChatSpawn(ctx, row.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

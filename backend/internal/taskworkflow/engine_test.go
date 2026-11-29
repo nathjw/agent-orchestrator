@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
@@ -299,5 +301,54 @@ func TestCheckpointDeliveryObligationPreventsCompletionBeforeFailureCallback(t *
 	task, err := complete()
 	if err != nil || task.Lifecycle != domain.TaskCompleted || effect.stopped != 1 {
 		t.Fatalf("settled callback: %+v %v", task, err)
+	}
+}
+
+type lateStopObservationStore struct {
+	*sqlite.Store
+	afterReceipt func(domain.TaskStoppedMember) error
+}
+
+func (s *lateStopObservationStore) ConfirmTaskMemberStopped(ctx context.Context, member domain.TaskStoppedMember, revision int64) error {
+	if err := s.Store.ConfirmTaskMemberStopped(ctx, member, revision); err != nil {
+		return err
+	}
+	return s.afterReceipt(member)
+}
+
+func TestConfirmedStopRejectsLateActivityBeforeRecovery(t *testing.T) {
+	s, e, req := fixture(t)
+	life := lifecycle.New(s, nil)
+	injected := errors.New("crash after stop receipt")
+	wrapped := &lateStopObservationStore{Store: s}
+	wrapped.afterReceipt = func(member domain.TaskStoppedMember) error {
+		// The process's final hook arrives after its conclusive stop receipt.
+		if err := life.ApplyActivitySignal(t.Context(), member.SessionID, ports.ActivitySignal{Valid: true, State: domain.ActivityActive, Event: "user-prompt-submit", LatestUserPrompt: "late input", LaunchID: member.RuntimeLaunchID, Timestamp: time.Now().UTC()}); err != nil {
+			return err
+		}
+		return injected
+	}
+	task, err := taskworkflow.New(wrapped, e).Run(t.Context(), req)
+	if !errors.Is(err, injected) || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+		t.Fatalf("receipt interruption: %+v %v", task, err)
+	}
+	rec, _, err := s.GetSession(t.Context(), req.TaskID)
+	if err != nil || rec.Activity.State != domain.ActivityExited || rec.Metadata.LatestUserPrompt != "" {
+		t.Fatalf("late hook revived stopped generation: %+v %v", rec, err)
+	}
+	completed, err := taskworkflow.New(s, e).Resume(t.Context(), task.Operation.ID)
+	if err != nil || completed.Lifecycle != domain.TaskCompleted || e.stopped != 1 {
+		t.Fatalf("recovery: %+v stops=%d err=%v", completed, e.stopped, err)
+	}
+}
+
+func TestStaleCommandDoesNotPrepareExternalEffects(t *testing.T) {
+	s, e, req := fixture(t)
+	req.ExpectedRevision--
+	if _, err := taskworkflow.New(s, e).Run(t.Context(), req); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatal(err)
+	}
+	if e.prepared != 0 {
+		t.Fatal("stale command prepared external effects")
 	}
 }
