@@ -1,3 +1,4 @@
+import { MessageRow } from "./MessageRow";
 import { useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "../../renderer/components/app-icons";
 import { ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "../../renderer/components/chat/ChatMarkdown";
@@ -8,6 +9,8 @@ import { usePlainReferences } from "../../renderer/components/chat/agent-prose";
 import { CheckpointPausePost, readCheckpointPause } from "../../renderer/components/chat/CheckpointPausePost";
 
 interface CoordinationPostProps {
+	id?: string;
+	notice?: ReactNode;
 	text: string;
 	createdAt: string;
 	sessionId?: string;
@@ -46,6 +49,10 @@ export function CoordinationPost(props: CoordinationPostProps) {
 			: session?.title && session.title !== sessionId ? session.title
 				: sessionId ? "Agent" : savedName || "Orchestrator";
 	if (pause) return <CheckpointPausePost pause={pause} originalText={props.originalText ?? props.text} createdAt={props.createdAt} sessionId={sessionId} projectId={projectId} name={session?.title} />;
+	if (!props.state && !completion && !notice) return <MessageRow id={props.id ?? `${props.sessionId ?? "unknown"}:${props.createdAt}`} text={displayText} originalText={props.originalText ?? props.text}
+		notice={props.notice} legacyIdentity={{ kind: "session", sessionId: props.sessionId, projectId: props.projectId, displayName: props.name }} queued={props.queued} progress={props.progress} createdAt={props.createdAt}>
+		{props.artifacts}{props.children}
+	</MessageRow>;
 	const outcome = completion && Object.hasOwn(postOutcomes, completion.outcome) ? postOutcomes[completion.outcome] : undefined;
 	const report = props.state && Object.hasOwn(reportStates, props.state) ? reportStates[props.state] : undefined;
 	const status = completion

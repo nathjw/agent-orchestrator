@@ -117,8 +117,8 @@ it("keeps long content readable on demand and avoids automatic external images",
 	const text = "Long update. ".repeat(100) + "![tracking](https://example.com/tracker.png)";
 	render(<CoordinationPost text={text} createdAt={createdAt} />);
 	expect(document.querySelector("img")).toBeNull();
-	await userEvent.click(screen.getByRole("button", { name: "Read full message" }));
-	expect(screen.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+	await userEvent.click(screen.getByText("Details"));
+	expect(document.querySelector("details")).toHaveAttribute("open");
 });
 
 it("renders an agent's robot marker as the card icon while retaining the recorded text", () => {
@@ -158,16 +158,18 @@ it("renders reports with a useful state and the report text when opened", async 
 it.each(["worker", "orchestrator"] as const)("labels a steer and retains attachments and delete-delivery warnings in the %s chat", async (sessionRole) => {
 	const item: ConversationItem = { kind: "activity", id: "steer", turnId: "turn", sequence: 2, revision: 0, activityKind: "system", status: "completed", summary: "Steer", createdAt, detail: { event: "steer", text: '[from proj-7 "Accessibility review"] Please check focus order.', senderSessionId: "proj-7", senderProjectId: "proj", senderDisplayName: "Accessibility review", deliveredBeforeDelete: true, content: [{ type: "resource", name: "Extra context", uri: "file:///fixture/context.txt" }] } };
 	renderChat(<ChatWorkspace snapshot={chat(item)} sessionRole={sessionRole} />);
-	expect(await screen.findByText("Delivered while the agent was working")).toBeVisible();
+	expect(await screen.findByRole("article", { name: /· Delivery unknown$/ })).toBeVisible();
 	expect(screen.getAllByText("Please check focus order.")[0]).toBeVisible();
 	expect(screen.getByText("The agent received this before it could be deleted.")).toBeVisible();
+	expect(screen.getByText("Extra context")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Details"));
 	expect(screen.getByText("Extra context")).toBeVisible();
 });
 
 it("presents passive progress without adding execution controls", () => {
 	render(<ActivityRow activity={{ kind: "activity", id: "progress", activityKind: "system", status: "completed", sequence: 1, revision: 0, summary: "Agent progress", createdAt, detail: { event: "agent.progress", text: "Reviewing keyboard navigation", senderSessionId: "unavailable" } }} />);
-	expect(screen.getByRole("article", { name: "Progress update from Agent" })).toBeVisible();
-	expect(screen.getByText(/receiving agent was not interrupted/)).toBeVisible();
+	expect(screen.getByRole("article", { name: "From unavailable · Recorded" })).toBeVisible();
+	expect(screen.getAllByText("Recorded")[0]).toHaveAttribute("title", "Timeline only; the agent was not woken.");
 	expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -182,7 +184,7 @@ it("resolves a task name from the surrounding workspace and labels the orchestra
 	</ChatLinkProvider></TooltipProvider></QueryClientProvider>);
 	expect(await screen.findByRole("link", { name: "Accessibility review" })).toBeVisible();
 	expect(await screen.findByRole("link", { name: "Orchestrator" })).toBeVisible();
-	expect(screen.getByRole("article", { name: "Agent message from Agent" })).toBeVisible();
+	expect(screen.getByRole("article", { name: "From proj-404 · Delivery unknown" })).toBeVisible();
 	expect(screen.getByRole("link", { name: "View task: Accessibility review" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	client.clear();
 });
@@ -223,6 +225,7 @@ it.each([["1", true], ["1", false], ["0", false]] as const)("shows queued assign
 	const assignment = sender ? message(text) : { ...message(text), senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined };
 	const snapshot = { ...chat(assignment), sessionId: "receiving-task" };
 	renderChat(<ChatWorkspace snapshot={snapshot} assetBaseUrl="https://task-host.example" />);
+	if (thin === "1") await userEvent.click(screen.getByText("Details"));
 	const files = await screen.findByRole("list", { name: "Assignment attachments" });
 	expect(files).toBeVisible();
 	expect(within(files).getByText("attachment-1.txt")).toBeVisible();

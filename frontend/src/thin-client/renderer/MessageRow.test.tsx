@@ -1,0 +1,188 @@
+import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MessageRow } from "./MessageRow";
+import { MessageDetailsContext } from "./message-details-context";
+import { compactMessagePresentation, replacedMessageTools, type MessagePresentation } from "./message-row";
+import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
+import { OriginMessage } from "../../renderer/components/chat/ChatTimelineItems";
+import { chatFixtureEmpty } from "../../renderer/lib/chat-fixture";
+import { renderChat } from "../../renderer/test/render-chat";
+import type { ConversationMessage, ConversationActivity, ConversationSnapshot } from "../../renderer/types/conversation";
+
+const queuedAt = "2026-11-28T01:01:00Z";
+const processedAt = "2026-11-28T01:02:00Z";
+function presentation(direction: "incoming" | "outgoing" = "incoming", state: MessagePresentation["delivery"]["state"] = "queued"): MessagePresentation {
+	return { version: 1, direction, source: { kind: "conversation_message", id: "message" }, text: { kind: "conversation_message", id: "message", field: "text" }, metadata: { version: 1, sourceKind: "agent_message", intent: "request", requestId: "request-1", emitter: { kind: "session" }, sender: { kind: "session", sessionId: "sender", projectId: "project", displayName: "Keyboard review" }, recipient: { kind: "session", sessionId: "recipient", projectId: "project", displayName: "Task lead" } }, delivery: { state, queuedAt, processedAt: state === "processed" ? processedAt : undefined, sentAt: state === "sent" ? processedAt : undefined } };
+}
+function message(): ConversationMessage { return { kind: "message", id: "message", turnId: "turn", role: "user", origin: "automation", senderSessionId: "sender", text: "Check the focus order.", sequence: 1, revision: 0, streaming: false, createdAt: queuedAt, presentation: presentation() }; }
+function outgoing(): ConversationActivity { return { kind: "activity", id: "outgoing", turnId: "turn", activityKind: "ao_action", status: "completed", summary: "Outgoing message", detail: { text: "Check the focus order.", action: "message.outgoing" }, sequence: 3, revision: 0, createdAt: queuedAt, presentation: presentation("outgoing", "sent") }; }
+function snapshot(items: ConversationSnapshot["items"], state: "queued" | "completed" = "queued"): ConversationSnapshot { return { ...chatFixtureEmpty, items, latestSequence: 5, turns: [{ id: "turn", state, requestedAt: queuedAt, ...(state === "completed" ? { completedAt: processedAt } : {}) }] }; }
+beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+
+it.each(["orchestrator", "worker"] as const)("retains exact queued facts in the %s direct-message path", (sessionRole) => {
+	renderChat(<ChatWorkspace snapshot={snapshot([message()])} sessionRole={sessionRole} />);
+	const row = screen.getByRole("article", { name: "From Keyboard review · Queued" });
+	expect(row.querySelector("time")).toHaveAttribute("dateTime", queuedAt);
+	expect(within(row).getAllByText("Check the focus order.")[0]).toBeVisible();
+	expect(row.querySelector("details")).not.toHaveAttribute("open");
+});
+
+it("shows recorded processing alongside the original enqueue time despite turn failure/completion", () => {
+	const p = presentation("incoming", "processed");
+	render(<MessageRow id="message" text="Check focus" presentation={p} />);
+	expect(screen.getByRole("article")).toHaveAccessibleName("From Keyboard review · Processed");
+	expect([...document.querySelectorAll("time")].map((node) => node.dateTime)).toEqual([queuedAt, processedAt]);
+});
+
+it.each(["sent", "failed", "unconfirmed", "unknown", "recorded"] as const)("renders outgoing %s using only its own boundary", (state) => {
+	const p = presentation("outgoing", state); p.delivery.processedAt = queuedAt; p.delivery.recordedAt = processedAt;
+	render(<MessageRow id="outgoing" text="Check focus" presentation={p} diagnostic={state === "failed" ? "Recipient locked" : undefined} />);
+	const row = screen.getByTestId("message-row");
+	expect(row).toHaveAccessibleName(new RegExp("^To Task lead"));
+	expect(row.querySelectorAll("time")).toHaveLength(["sent", "recorded"].includes(state) ? 1 : 0);
+	expect(within(row).queryByText("Processed")).toBeNull();
+	if (state !== "sent") expect(within(row).queryByText("Sent")).toBeNull();
+	if (state === "failed") expect(within(row).getByText("Recipient locked")).toBeVisible();
+});
+
+it("never substitutes creation time for a missing receipt, and legacy missing state remains unknown", () => {
+	const p = presentation("outgoing", "sent"); delete p.delivery.sentAt;
+	render(<><MessageRow id="outgoing" text="Check focus" createdAt={queuedAt} presentation={p} /><MessageRow id="old" text="Old message" /></>);
+	expect(screen.getByText("Time unavailable")).toBeVisible();
+	expect(screen.getByRole("article", { name: "From Unknown agent · Delivery unknown" })).toBeVisible();
+	expect(document.querySelector("time")).toBeNull();
+});
+
+it("propagates legacy queue state through OriginMessage", () => {
+	const item = message(); delete item.presentation; delete item.senderSessionId;
+	render(<OriginMessage message={item} queued sessionId="receiver" />);
+	expect(screen.getByRole("article", { name: /· Queued$/ })).toBeVisible();
+});
+
+it("keeps urgent questions visible and full original text collapsed, with keyboard-focusable details", async () => {
+	const text = "Context.\n".repeat(30) + "Which platform should we support?";
+	const p = presentation(); p.metadata!.summary = "Need a decision";
+	render(<MessageRow id="question" text={text} originalText={`[from sender]\n${text}`} presentation={p} />);
+	expect(screen.getByText("Which platform should we support?")).toBeVisible();
+	const summary = screen.getByText("Details");
+	summary.focus(); expect(summary).toHaveFocus();
+	await userEvent.click(summary);
+	expect(document.querySelector("details")).toHaveAttribute("open");
+	expect(document.querySelector("pre")?.textContent).toBe(`[from sender]\n${text}`);
+});
+
+it("preserves disclosure across refresh, name change and row remount within one Chat", async () => {
+	const state = new Map<string, boolean>();
+	const view = (p: MessagePresentation, show = true) => <MessageDetailsContext.Provider value={state}>{show && <MessageRow id="stable" text="Check focus" presentation={p} />}</MessageDetailsContext.Provider>;
+	const p = presentation(); const rendered = render(view(p));
+	await userEvent.click(screen.getByText("Details"));
+	const next = presentation("incoming", "processed"); next.metadata!.sender!.displayName = "Renamed review";
+	rendered.rerender(view(next)); expect(document.querySelector("details")).toHaveAttribute("open");
+	rendered.rerender(view(next, false)); rendered.rerender(view(next));
+	expect(document.querySelector("details")).toHaveAttribute("open");
+});
+
+it("shows accepted outgoing communication outside work folds and replaces only the correlated single command", async () => {
+	const tool: ConversationActivity = { ...outgoing(), id: "tool", presentation: undefined, sequence: 2, activityKind: "command", summary: "ao send", detail: { command: "ao send --session recipient --request-id request-1 --message 'Check the focus order.' --notify none", output: "Accepted" } };
+	const other = { ...tool, id: "other", sequence: 4, detail: { command: "cat unrelated.txt", output: "Unrelated work" } };
+	renderChat(<ChatWorkspace snapshot={snapshot([message(), tool, outgoing(), other], "completed")} />);
+	const row = screen.getByRole("article", { name: "To Task lead · Sent" }); expect(row).toBeVisible();
+	expect(screen.queryByText("Messaged session")).toBeNull();
+	await userEvent.click(within(row).getByText("Details"));
+	expect(within(row).getAllByText(/--request-id request-1/).length).toBeGreaterThan(0);
+	expect(screen.getByRole("button", { name: /Worked/ })).toBeVisible();
+});
+
+it("retains ambiguous, compound, failed, other-recipient and uncorrelated tools", () => {
+	const tool: ConversationActivity = { ...outgoing(), id: "tool", presentation: undefined, activityKind: "command", detail: { command: "ao send --request-id request-1 --message test && cat unrelated.txt" } };
+	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
+	tool.detail = { command: "ao send --request-id request-1 --message test" }; tool.status = "failed";
+	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
+	tool.status = "completed";
+	expect(replacedMessageTools([tool, outgoing(), { ...outgoing(), id: "second" }]).size).toBe(0);
+});
+
+it.each(["\n", "\r\n", "\r"])("keeps newline-separated shell work out of message deduplication (%j)", async (separator) => {
+	const command = `ao send --session recipient --request-id request-1 --message test${separator}cat unrelated.txt`;
+	const tool: ConversationActivity = { ...outgoing(), id: "multiline-tool", presentation: undefined, sequence: 2, activityKind: "command", summary: "Send and read", detail: { command, output: "Unrelated file content" } };
+	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
+	renderChat(<ChatWorkspace snapshot={snapshot([message(), tool, outgoing()], "completed")} />);
+	const row = screen.getByRole("article", { name: "To Task lead · Sent" });
+	expect(row).toBeVisible();
+	// The unrelated shell output remains on its own activity, never in message Details.
+	expect(within(row).queryByText(/Unrelated file content/)).toBeNull();
+	const fold = screen.queryByRole("button", { name: /Worked/ });
+	if (fold) await userEvent.click(fold);
+	const activity = document.querySelector<HTMLElement>('[data-chat-activity-id="multiline-tool"]')!;
+	expect(activity).toBeInTheDocument();
+	await userEvent.click(within(activity).getAllByRole("button")[0]!);
+	await waitFor(() => expect(within(activity).getByText("Unrelated file content")).toBeVisible());
+});
+
+it("uses structured provenance for agent opening prompts and preserves native/human and specialized messages", () => {
+	const item = message(); item.origin = "human";
+	renderChat(<ChatWorkspace snapshot={snapshot([item])} />);
+	expect(screen.getByRole("article", { name: /From Keyboard review/ })).toBeVisible();
+	delete item.presentation; expect(compactMessagePresentation(item)).toBeUndefined();
+	item.presentation = presentation(); item.presentation.metadata!.sourceKind = "work_result";
+	expect(compactMessagePresentation(item)).toBeUndefined();
+	item.presentation.embedded = true; expect(compactMessagePresentation(item)).toBeUndefined();
+});
+
+it("leaves full-desktop presentation unchanged", () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
+	renderChat(<ChatWorkspace snapshot={snapshot([message(), outgoing()], "completed")} />);
+	expect(screen.queryByTestId("message-row")).toBeNull();
+});
+
+it.each(["steer", "agent.progress"])("uses structured %s delivery and keeps resource content in Details", async (event) => {
+	const item: ConversationActivity = { ...outgoing(), presentation: presentation("incoming", event === "steer" ? "processed" : "recorded"), activityKind: "system", detail: { event: event as "steer", text: "Please check focus order.", senderSessionId: "sender", deliveredBeforeDelete: event === "steer", content: [{ type: "resource", name: "Checklist", uri: "file:///fixture/checklist.txt" }] } };
+	item.presentation!.delivery.recordedAt = processedAt;
+	renderChat(<ChatWorkspace snapshot={snapshot([item], "completed")} />);
+	const row = screen.getByRole("article", { name: event === "steer" ? "From Keyboard review · Processed" : "From Keyboard review · Recorded" });
+	if (event === "steer") expect(screen.getByText("Received before it could be deleted.")).toBeVisible();
+	expect(within(row).getByText("Checklist")).not.toBeVisible();
+	await userEvent.click(within(row).getByText("Details"));
+	expect(within(row).getByText("Checklist")).toBeVisible();
+});
+
+it("correlates generated request receipts without hiding other recipients", () => {
+	const tool: ConversationActivity = { ...outgoing(), id: "tool", presentation: undefined, activityKind: "command", detail: { command: "ao send --session recipient --message test", output: "Work request request-1; inspect with: ao work get request-1\n" } };
+	expect(replacedMessageTools([tool, outgoing()]).get("outgoing")?.[0]).toBe(tool);
+	tool.detail!.command = "ao send --session someone-else --message test";
+	expect(replacedMessageTools([tool, outgoing()]).size).toBe(0);
+});
+
+it("replaces reports by the exact report receipt and preserves future opaque content", () => {
+	const row = outgoing(); row.presentation!.metadata!.reportId = "report-1";
+	const tool: ConversationActivity = { ...row, id: "report-tool", presentation: undefined, activityKind: "command", detail: { command: "ao report --checkpoint --note 'Checks passed'", output: "Recorded report report-1. Queued for the project orchestrator; do not resend. Inspect saved reports with ao report list.\n" } };
+	expect(replacedMessageTools([tool, row]).get(row.id)).toEqual([tool]);
+	row.detail = { ...row.detail, content: { future: "request payload" } as never };
+	renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	expect(screen.getByRole("article", { name: "To Task lead · Sent" })).toBeVisible();
+});
+
+it("opens exact encoded session and artifact links through the owning Chat", async () => {
+	const { ChatLinkProvider } = await import("../../renderer/components/chat/ChatMarkdown");
+	const onOpen = vi.fn(); const p = presentation();
+	p.metadata!.sender = { kind: "session", sessionId: "agent-a", projectId: "project-b", displayName: "Captured name" };
+	render(<ChatLinkProvider remoteHost sessionId="viewer" sessionLinkHostId="owning-host" onSessionLinkOpen={onOpen}>
+		<MessageRow id="links" text="[Checklist](ao://sessions/project-b/agent-a/artifacts/check%20list.md)" presentation={p} />
+	</ChatLinkProvider>);
+	await userEvent.click(screen.getByRole("link", { name: "Captured name" }));
+	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a");
+	await userEvent.click(screen.getByText("Details"));
+	await userEvent.click(screen.getByRole("link", { name: "Checklist" }));
+	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a/artifacts/check%20list.md");
+});
+
+it.each([false, true])("renders retained outgoing attachment JSON (request envelope=%s)", async (envelope) => {
+	const content = [{ type: "resource", name: "Outgoing checklist", uri: "file:///fixture/checklist.txt" }];
+	const row = outgoing(); row.detail = { ...row.detail, content: JSON.stringify(envelope ? { text: "Check focus", content } : content) as never };
+	renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	expect(screen.getByText("Outgoing checklist")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.getByText("Outgoing checklist")).toBeVisible();
+});

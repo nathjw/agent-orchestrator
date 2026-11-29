@@ -33,6 +33,7 @@ export interface WorkerUpdate {
 	sessionId?: string;
 	projectId?: string;
 	body: string;
+	originalText?: string;
 	createdAt: string;
 }
 
@@ -107,6 +108,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			sessionId: sender,
 			projectId: item.detail?.senderProjectId,
 			body: stripSteerSenderPrefix(item.detail?.text ?? item.summary, sender).trim(),
+			originalText: item.detail?.text ?? item.summary,
 			createdAt: item.createdAt,
 		}];
 	}
@@ -120,6 +122,7 @@ export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
 			sessionId: sender,
 			projectId: item.senderProjectId,
 			body: stripSteerSenderPrefix(item.text, sender).trim(),
+			originalText: item.text,
 			createdAt: item.createdAt,
 		}];
 	}
@@ -330,7 +333,7 @@ function WorkerUpdateRow({ update, queued }: { update: WorkerUpdate; queued?: bo
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
-		<CoordinationPost text={text} originalText={update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
+		<CoordinationPost id={update.key} text={text} originalText={update.originalText ?? update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
 			artifacts={artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined} />
 	);
 	return (
@@ -477,7 +480,7 @@ export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {
 		const text = update?.body ?? via!.body;
 		const { body, attachments } = stagedAttachmentParts(text);
 		return (
-			<CoordinationPost text={body} originalText={text} createdAt={item.createdAt} sessionId={update?.sessionId} projectId={update?.projectId} name={update?.name ?? via?.name} queued={queued} midTurn={item.kind === "activity"}>
+			<CoordinationPost id={item.id} text={body} originalText={item.kind === "message" ? item.text : item.detail?.text ?? text} createdAt={item.createdAt} sessionId={update?.sessionId} projectId={update?.projectId} name={update?.name ?? via?.name} queued={queued} midTurn={item.kind === "activity"}>
 				<StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Assignment attachments" className="mt-2" />
 			</CoordinationPost>
 		);

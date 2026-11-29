@@ -693,6 +693,8 @@ export function activityPlan(activity: ConversationActivity): ConversationPlan |
 }
 
 export interface ConversationActivity {
+	/** Thin timeline only: correlated tool rows retained in message Details. */
+	messageTools?: ConversationActivity[];
 	presentation?: components["schemas"]["MessagePresentation"];
 	kind: "activity";
 	id: string;
@@ -1077,6 +1079,7 @@ export function activeTurn(
  * words AO relayed as automation, such as Browser-panel annotations.
  */
 export function isUserQueuePrompt(item: ConversationItem): item is ConversationMessage {
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.presentation?.version === 1 && item.presentation.metadata?.version === 1 && !item.presentation.embedded && item.presentation.direction === "incoming" && ["agent_message", "agent_progress"].includes(item.presentation.metadata.sourceKind)) return false;
 	return item.kind === "message" && item.role === "user" &&
 		(item.origin === "human" || (item.origin === "automation" && Boolean(item.authoredByUser)));
 }

@@ -1,3 +1,5 @@
+import { compactMessagePresentation, replacedMessageTools } from "../../../thin-client/renderer/message-row";
+import { MessageItemRow } from "../../../thin-client/renderer/MessageItemRow";
 import { GoalPanel } from "../../../thin-client/renderer/GoalPanel";
 import { RunningCommandsPanel } from "../../../thin-client/renderer/RunningCommandsPanel";
 import { ThinkingDisplayToggle } from "../../../thin-client/renderer/thinking-display";
@@ -2783,7 +2785,10 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
 			.map((item) => item.turnId),
 	);
+	const messageTools = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? replacedMessageTools(snapshot.items) : new Map<string, ConversationActivity[]>();
+	const replaced = new Set([...messageTools.values()].flat().map((item) => item.id));
 	return snapshot.items.filter((item) => {
+		if (replaced.has(item.id)) return false;
 		if (item.kind !== "activity") return true;
 		if (isBackgroundTaskEvent(item)) return false;
 		if (item.activityKind === "usage") return false;
@@ -2806,7 +2811,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			item.turnId && pendingQuestionTurns.has(item.turnId)
 		) return false;
 		return true;
-	});
+	}).map((item) => item.kind === "activity" && messageTools.has(item.id) ? { ...item, messageTools: messageTools.get(item.id) } : item);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -6216,7 +6221,7 @@ const TurnGroup = memo(function TurnGroup({
 			return run === thoughts[0] ? <ThinkingGroup key={`${group.key}:thoughts:${run.key}`} activities={thoughts.map((thought) => thought.items[0] as ConversationActivity)} /> : null;
 		}
 		const item = run.kind === "single" ? run.items[0] : undefined;
-		if (!workerUpdates || !item) return renderRun(run);
+		if (!workerUpdates || !item || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && compactMessagePresentation(item))) return renderRun(run);
 		const updates = workerUpdatesOf(item);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
@@ -6483,6 +6488,7 @@ function TimelineItem({
 	/** Where a human message stands, leading the row under its bubble. */
 	status?: ReactNode;
 }) {
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && compactMessagePresentation(item)) return <MessageItemRow item={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />;
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
@@ -6536,7 +6542,7 @@ function TimelineItem({
 		}
 		return (
 			<FromAgent item={item} queued={queued} sessionId={sessionId} apiBaseUrl={apiBaseUrl}>
-				<AutomationMessage message={item} queued={queued} fallback={<OriginMessage message={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />} />
+				<AutomationMessage message={item} queued={queued} fallback={<OriginMessage message={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} queued={queued} />} />
 			</FromAgent>
 		);
 	}
