@@ -38,12 +38,12 @@ func TestNativeOutgoingManagerRequiresExactAcceptance(t *testing.T) {
 	if err != nil || duplicate || store.metadata.Recipient.SessionID != "target" || store.metadata.Intent != domain.MessageIntentGuidance {
 		t.Fatalf("reserve=%v %v %+v", duplicate, err, store.metadata)
 	}
-	finish(nil)
+	finish(nil, true)
 	if len(store.failures) != 0 {
 		t.Fatal("command success manufactured an outcome")
 	}
-	finish(ErrComposerBusy)
-	finish(context.DeadlineExceeded)
+	finish(ErrComposerBusy, false)
+	finish(context.DeadlineExceeded, true)
 	if len(store.failures) != 2 || store.failures[0] != "failed" || store.failures[1] != "unconfirmed" {
 		t.Fatalf("failures=%v", store.failures)
 	}

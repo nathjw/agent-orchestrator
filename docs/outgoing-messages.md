@@ -23,8 +23,11 @@ sources are not backfilled on migration or on later updates.
 | Worker report | `report:<reportId>` | `worker_report`; `reportId` and `outputsSource` |
 
 For Chat, `deliveryId` is the client message ID, falling back to the message ID.
-A steer uses its client message ID; native sends use the existing session-send
-handle. Transition replay retains its client message ID across mode changes.
+A steer uses its client message ID. An agent-authored API steer without one gets
+a fresh daemon `steer:<id>` handle before dispatch and uses the same reservation
+and acceptance path; separate unkeyed calls remain distinct attempts. Native sends
+use the existing session-send handle. Transition replay retains its client message
+ID across mode changes.
 Agent-created initial Chat prompts use `spawn:<accepted-child-sessionId>`.
 Tracked deliveries use only the work activity, never a duplicate Chat/steer row.
 Different recipients and repeated intentional sends remain distinct.
@@ -80,6 +83,9 @@ identity cannot redispatch. Requeueing through another interface transition pres
 the attempted state, diagnostic and original runtime launch; rollback to TUI does
 not reset an uncertain attempt to pending. Only still-pending intake can update
 its transition/outbox association. A definite pre-acceptance rejection can retry safely.
+Session/protocol reads and guard failures proven to precede native I/O record a
+retryable failed attempt. Once the guard attempts a write, an error remains
+unconfirmed unless an exact acceptance receipt has already settled it.
 
 Daemon-generated callbacks retain `work-wake:<requestId>`, `replyTo`, subject and
 requested-turn outcome on their recipient records. Their original work activity

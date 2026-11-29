@@ -2,7 +2,6 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -14,8 +13,8 @@ type nativeOutgoingStore interface {
 	FailNativeOutgoing(context.Context, domain.SessionID, string, string, string, time.Time) error
 }
 
-func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error), bool, error) {
-	noop := func(error) {}
+func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error, bool), bool, error) {
+	noop := func(error, bool) {}
 	store, ok := m.store.(nativeOutgoingStore)
 	if !ok || options.AuthoredByUser || options.SenderSessionID == "" || text == "" {
 		return key, noop, false, nil
@@ -54,12 +53,12 @@ func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.Sessi
 	if state != "" {
 		return key, noop, false, ErrDeliveryUnconfirmed
 	}
-	finish := func(sendErr error) {
+	finish := func(sendErr error, writeAttempted bool) {
 		if sendErr == nil {
 			return
 		} // Exit success is not exact-message acceptance.
 		state := "unconfirmed"
-		if errors.Is(sendErr, ErrComposerBusy) || errors.Is(sendErr, ErrNotFound) || errors.Is(sendErr, ErrTerminated) || errors.Is(sendErr, ErrAgentExited) || errors.Is(sendErr, ErrAwaitingDecision) || errors.Is(sendErr, ErrStartupPending) || errors.Is(sendErr, ErrOperationInProgress) {
+		if !writeAttempted {
 			state = "failed"
 		}
 		if err := store.FailNativeOutgoing(context.WithoutCancel(ctx), target, key, state, sendErr.Error(), m.clock()); err != nil {

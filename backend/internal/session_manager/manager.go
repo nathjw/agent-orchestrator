@@ -5604,7 +5604,8 @@ func (m *Manager) sendWithConfirmationStop(
 		return nil
 	}
 	clientMessageID = key
-	defer func() { finish(sendErr) }()
+	writeAttempted := false
+	defer func() { finish(sendErr, writeAttempted) }()
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
@@ -5681,6 +5682,9 @@ func (m *Manager) sendWithConfirmationStop(
 		terminalMessage = encoder.EncodeTerminalMessage(message)
 	}
 	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, terminalMessage, composerBusy, afterWrite)
+	// The guard returns Sent once native I/O is attempted, even on write errors.
+	// Preparation and guard failures before that boundary remain safe to retry.
+	writeAttempted = outcome == sessionguard.Sent
 	if err != nil {
 		return fmt.Errorf("send %s: %w", id, err)
 	}

@@ -26,7 +26,9 @@ structured sends, steers, passive progress, reports, initial requests and queue
 follow-ups. Source transactions preserve one logical event through acceptance
 and recovery. Native activity/command success cannot manufacture Sent; exact
 receipts settle the existing event. Requeueing and TUI rollback preserve uncertain
-native attempts and launch evidence, preventing duplicate dispatch. Sender
+native attempts and launch evidence, preventing duplicate dispatch. Proven
+pre-write failures remain retryable, and unkeyed agent API steers receive durable
+attempt handles independent of notification subscriptions. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 
