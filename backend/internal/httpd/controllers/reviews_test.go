@@ -526,7 +526,7 @@ func TestReviewsTriggerMapsSameCommitConflictsTo409(t *testing.T) {
 		assertErrorCode(t, body, status, http.StatusConflict, tc.code)
 		var got errorBody
 		mustJSON(t, body, &got)
-		if !strings.Contains(got.Message, "PR #1 head abc") {
+		if got.Message != tc.err.Error() {
 			t.Fatalf("message = %q, want the actionable explanation", got.Message)
 		}
 	}

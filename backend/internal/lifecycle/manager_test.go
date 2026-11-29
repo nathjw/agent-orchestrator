@@ -3140,11 +3140,18 @@ func TestPRObservation_NeedsInputSessionStillWithholdsOtherNudges(t *testing.T) 
 				Checks:  []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
 				Review:  domain.ReviewChangesRequest,
 			}
-			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-				t.Fatal(err)
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
+				t.Fatal("suppressed feedback must remain unacknowledged for retry")
 			}
 			if len(msg.msgs) != 0 {
 				t.Fatalf("needs-input session should not receive CI/review nudges, got %v", msg.msgs)
+			}
+			st.sessions["mer-1"] = working("mer-1")
+			if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
+				t.Fatal(err)
+			}
+			if len(msg.msgs) == 0 || !strings.Contains(strings.Join(msg.msgs, "\n"), "fix this") {
+				t.Fatalf("resumed session lost deferred feedback: %v", msg.msgs)
 			}
 		})
 	}

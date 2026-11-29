@@ -168,7 +168,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	var ciPolicyErr error
 	var feedbackErr error
 
-	if !needsInput {
+	{
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
 		if err != nil {
 			return fmt.Errorf("list persisted reviews for %s: %w", o.URL, err)
@@ -186,7 +186,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 		o.Comments = prCommentObservations(withoutPRAuthorReplies(comments, prAuthor))
 
-		if o.CI == domain.CIFailing {
+		if !needsInput && o.CI == domain.CIFailing {
 			pr, ok, err := m.store.GetPR(ctx, o.URL)
 			switch {
 			case err != nil:
@@ -306,8 +306,12 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// other deferred read errors.
 
 	for _, n := range nudges {
-		if _, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent); err != nil {
+		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent)
+		if err != nil {
 			return err
+		}
+		if outcome == sendOnceSuppressed && strings.HasPrefix(n.key, "feedback:") {
+			feedbackErr = fmt.Errorf("review feedback delivery is deferred by the session guard")
 		}
 	}
 	// Surface deferred policy/parent-stack read errors only after independent
