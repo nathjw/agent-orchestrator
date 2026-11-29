@@ -369,7 +369,9 @@ BEGIN
          json(NEW.message_metadata_json), 'text', NEW.message, 'deliveryMode', 'transition',
          'state', 'pending', 'acceptedAt', NULL, 'recordedAt', NULL, 'transitionId', NEW.transition_id,
          'outboxId', NEW.id, 'clientMessageId', NEW.client_message_id)
-      AND (json_extract(detail_json, '$.state') NOT IN ('sent', 'recorded') OR ('pending') IN ('sent', 'recorded'));
+      -- Requeueing is intake, not a new attempt. Preserve native launch evidence
+      -- and attempted outcomes so an uncertain write can never become retryable.
+      AND json_extract(detail_json, '$.state') = 'pending';
 END;
 -- +goose StatementEnd
 

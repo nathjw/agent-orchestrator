@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -185,6 +186,153 @@ func TestTransitionOutboxMetadataReachesChatAfterRestart(t *testing.T) {
 			pending, err := st.ListPendingSessionInterfaceTransitionMessages(ctx, transition.ID)
 			if err != nil || len(pending) != 0 {
 				t.Fatalf("pending after replay: %+v err=%v", pending, err)
+			}
+		})
+	}
+}
+
+func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
+	for _, outcome := range []string{"late_receipt", "rollback_to_tui"} {
+		t.Run(outcome, func(t *testing.T) {
+			ctx := t.Context()
+			st, err := sqlite.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = st.Close() })
+			now := time.Now().UTC()
+			if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "proj", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			createSession := func(mode domain.SessionMode) domain.SessionRecord {
+				t.Helper()
+				rec, err := st.CreateSession(ctx, domain.SessionRecord{
+					ProjectID: "proj", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+					Mode: mode, CreatedAt: now, UpdatedAt: now, FirstSignalAt: now,
+					Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
+					Metadata: domain.SessionMetadata{RuntimeLaunchID: "original-launch"},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rec
+			}
+			sender, recipient := createSession(domain.SessionModeChat), createSession(domain.SessionModeTUI)
+			conversation, err := st.CreateConversation(ctx, "sender", domain.ConversationScopeSession, "proj", sender.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outgoing := func(state string) domain.ConversationActivity {
+				t.Helper()
+				snapshot, err := st.LoadConversationSnapshot(ctx, conversation.ID)
+				if err != nil || len(snapshot.Activities) != 1 {
+					t.Fatalf("sender activities=%+v err=%v", snapshot.Activities, err)
+				}
+				a := snapshot.Activities[0]
+				var d domain.OutgoingMessageDetail
+				if err := json.Unmarshal(a.Detail, &d); err != nil {
+					t.Fatal(err)
+				}
+				if d.State != state || d.RuntimeLaunchID != "original-launch" || d.DeliveryMode != "native" {
+					t.Fatalf("lost attempted state or launch: %+v", d)
+				}
+				return a
+			}
+			createTransition := func(id string) domain.SessionInterfaceTransition {
+				t.Helper()
+				tr, created, err := st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
+					ID: id, SessionID: recipient.ID, SourceMode: domain.SessionModeTUI, TargetMode: domain.SessionModeChat,
+					Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
+					Phase: domain.SessionInterfaceTransitionRequested, CreatedAt: now, UpdatedAt: now,
+				})
+				if err != nil || !created {
+					t.Fatalf("create transition: %v %v", created, err)
+				}
+				return tr
+			}
+			failTransition := func(tr domain.SessionInterfaceTransition) {
+				t.Helper()
+				if changed, err := st.AdvanceSessionInterfaceTransition(ctx, tr.ID, tr.Phase, domain.SessionInterfaceTransitionFailed, "native", "", "", now); err != nil || !changed {
+					t.Fatalf("fail transition: %v %v", changed, err)
+				}
+			}
+			pending := func(id string, count int) {
+				t.Helper()
+				messages, err := st.ListPendingSessionInterfaceTransitionMessages(ctx, id)
+				if err != nil || len(messages) != count {
+					t.Fatalf("pending %s: %+v err=%v", id, messages, err)
+				}
+			}
+			messenger := &fakeMessenger{err: ErrDeliveryUnconfirmed}
+			manager := New(Deps{Store: st, Messenger: messenger})
+			first := createTransition("first")
+			if err := manager.send(ctx, recipient.ID, "original instruction", "stable-delivery", ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); err != nil {
+				t.Fatal(err)
+			}
+			failTransition(first)
+			if err := manager.deliverTransitionMessages(ctx, first); !errors.Is(err, ErrDeliveryUnconfirmed) {
+				t.Fatalf("first native attempt: %v", err)
+			}
+			if len(messenger.msgs) != 1 {
+				t.Fatalf("native writes=%d", len(messenger.msgs))
+			}
+			pending(first.ID, 1)
+			original := outgoing("unconfirmed")
+
+			second := createTransition("second")
+			if err := manager.deliverTransitionMessages(ctx, first); err != nil {
+				t.Fatalf("requeue during second transition: %v", err)
+			}
+			pending(first.ID, 0)
+			pending(second.ID, 1)
+			if requeued := outgoing("unconfirmed"); !reflect.DeepEqual(requeued, original) {
+				t.Fatalf("requeue changed attempted activity: before=%+v after=%+v", original, requeued)
+			}
+
+			if outcome == "rollback_to_tui" {
+				if changed, err := st.CommitSessionControllerEpoch(ctx, recipient.ID, domain.SessionModeTUI, domain.SessionModeChat, "native", now); err != nil || !changed {
+					t.Fatalf("commit Chat epoch: %v %v", changed, err)
+				}
+				if changed, err := st.RestoreSessionControllerEpoch(ctx, recipient.ID, domain.SessionModeChat, domain.SessionModeTUI, "native", now); err != nil || !changed {
+					t.Fatalf("rollback to TUI: %v %v", changed, err)
+				}
+				rec, _, err := st.GetSession(ctx, recipient.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.Metadata.RuntimeLaunchID = "replacement-launch"
+				if err := st.UpdateSession(ctx, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failTransition(second)
+			if err := manager.deliverTransitionMessages(ctx, second); !errors.Is(err, ErrDeliveryUnconfirmed) {
+				t.Fatalf("uncertain replay: %v", err)
+			}
+			pending(second.ID, 1)
+			outgoing("unconfirmed")
+
+			// Exact receipts settle only the original launch; a replacement TUI
+			// launch cannot take credit for its predecessor's uncertain write.
+			rec, _, err := st.GetSession(ctx, recipient.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.UpdatedAt = now.Add(time.Minute)
+			if applied, err := st.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(ctx, rec, rec.Revision, "stable-delivery"); err != nil || !applied {
+				t.Fatalf("late receipt: %v %v", applied, err)
+			}
+			if outcome == "late_receipt" {
+				outgoing("sent")
+				if err := manager.deliverTransitionMessages(ctx, second); err != nil {
+					t.Fatalf("accepted replay: %v", err)
+				}
+				pending(second.ID, 0)
+			} else {
+				outgoing("unconfirmed")
+			}
+			if len(messenger.msgs) != 1 {
+				t.Fatalf("requeue redispatched uncertain instruction: writes=%d", len(messenger.msgs))
 			}
 		})
 	}

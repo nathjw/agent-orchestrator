@@ -76,7 +76,10 @@ existing activity triggers emit CDC once. There is no second durable ledger or
 manual change-log emission. Native sends reserve an activity before provider I/O;
 exact acceptance settles it inside the fenced session observation transaction.
 Accepted retries return the existing result. An unresolved reserved native
-identity cannot redispatch. A definite pre-acceptance rejection can retry safely.
+identity cannot redispatch. Requeueing through another interface transition preserves
+the attempted state, diagnostic and original runtime launch; rollback to TUI does
+not reset an uncertain attempt to pending. Only still-pending intake can update
+its transition/outbox association. A definite pre-acceptance rejection can retry safely.
 
 Daemon-generated callbacks retain `work-wake:<requestId>`, `replyTo`, subject and
 requested-turn outcome on their recipient records. Their original work activity
