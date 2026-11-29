@@ -129,6 +129,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 		{"changes requested", func(s *readySessions, st *progressStore) {
 			s.task.Mode = domain.SessionModeChat
 			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
+			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{Review: domain.ReviewChangesRequest}}
 		}, "needs_attention"},
 		{"merge conflicts", func(s *readySessions, _ *progressStore) {
@@ -152,6 +153,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 		{"review requests changes", func(s *readySessions, st *progressStore) {
 			s.task.Mode = domain.SessionModeChat
 			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
+			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}
@@ -386,7 +388,7 @@ func TestReviewAttentionNeverAsksOrchestratorToMessageLead(t *testing.T) {
 	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
 		t.Fatal(err)
 	}
-	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat}},
+	rt := SessionRuntime{Store: eligibleFeedbackStore(st), Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat, PRs: []domain.PRFacts{{URL: "pr", ReviewComments: true}}}},
 		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
 	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "review", Reason: reviewFeedbackAttention}); !errors.Is(err, errRecoveryPending) {
 		t.Fatal(err)

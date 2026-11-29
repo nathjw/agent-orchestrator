@@ -48,13 +48,18 @@ GitHub feedback reads follow every thread and comment page, including resolved
 history. Publication evidence survives the recent review-summary window; missing
 native results are looked up directly. Feedback identity uses selected review
 content and IDs, so pushing a new head alone does not deliver it again. Feedback
-transport failures remain pending without suppressing independent conflict nudges.
+transport errors do not suppress independent conflict nudges. Accepted finding
+content is remembered, so resolving a subset does not resend the remainder. New
+or edited feedback still delivers the complete selected set. Reserved batches
+retain their membership and payload until their original receipt is reconciled.
 The first rendered payload is saved before delivery, so moving diff anchors keep
 the same retry identity and bytes. A native result releases delivery only after a
 complete snapshot fetched later than its publication verification; a failed
 refresh cannot release cached pre-completion findings. Deferred delivery still
 reconciles stale ready-to-merge notifications. An idle TUI lead with feedback is
 shown as requiring manual intervention because automatic feedback requires Chat.
+Permanent steering refusals and uncertain receipts are saved as delivery blockers;
+restarting or editing a finding does not bypass them with another input handle.
 Provider review IDs are canonicalized and verified against the PR before a native
 result becomes complete. Invalid or unverifiable submissions remain running so
 the reviewer can correct the ID and resubmit.
@@ -62,7 +67,11 @@ the reviewer can correct the ID and resubmit.
 The feedback includes the fix, verify, push and reconcile instructions. Routine
 queue notifications tell the orchestrator that the daemon owns this work; they
 must not cause another instruction to the lead. Decisions and genuine blockers
-can still require intervention.
+can still require intervention. Queue supervision checks each outstanding
+finding’s saved injection policy and delivery blockers before issuing a no-action
+notice. Disabled delivery requires manual attention rather than silently enabling
+injection. Feedback attention remains in scheduler reconciliation, so later work,
+CI failures and exhausted reviews replace stale attention reasons.
 
 Review coverage and readiness are distinct: `needs_review` means the published
 head lacks a review, not that it is ready for one. Both automatic and requested

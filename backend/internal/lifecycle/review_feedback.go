@@ -130,3 +130,14 @@ func reviewFeedbackSignature(comments []ports.PRCommentObservation, reviews []do
 	raw, _ := json.Marshal(items)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
+
+func reviewFeedbackItems(comments []ports.PRCommentObservation, reviews []domain.PullRequestReview) []domain.ReviewFeedbackItem {
+	items := make([]domain.ReviewFeedbackItem, 0, len(comments)+len(reviews))
+	for _, c := range comments {
+		items = append(items, domain.ReviewFeedbackItem{Kind: "comment", ID: c.ID, ThreadID: c.ThreadID, ReviewID: c.ReviewID, Body: c.Body})
+	}
+	for _, r := range reviews {
+		items = append(items, domain.ReviewFeedbackItem{Kind: "review", ID: r.ID, Body: r.Body})
+	}
+	return items
+}

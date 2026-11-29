@@ -261,6 +261,17 @@ func (m sessionLifecycleMessenger) SteerFeedback(ctx context.Context, id domain.
 		return fmt.Errorf("review feedback steering is unavailable")
 	}
 	_, err := m.feedback.SteerOrSend(ctx, id, ports.ChatUserMessage{Text: message, ClientMessageID: key, Origin: domain.MessageOriginAutomation}, false)
+
+	// These outcomes are durable refusals or uncertain receipts. Replaying their
+	// handle cannot recover automatically; a new handle could duplicate input.
+	for _, blocked := range []error{chatsvc.ErrTurnNotSteerable, chatsvc.ErrSteerUnsupported,
+		chatsvc.ErrSteerDeliveryUncertain, chatsvc.ErrSteerIdempotencyConflict,
+		chatsvc.ErrSteerContentUnsupported, chatsvc.ErrSteerTextRequired,
+		chatsvc.ErrProviderRefused, chatsvc.ErrNotChatMode, domain.ErrClientMessageConflict} {
+		if errors.Is(err, blocked) {
+			return fmt.Errorf("%w: %w", domain.ErrReviewFeedbackDeliveryBlocked, err)
+		}
+	}
 	return err
 }
 

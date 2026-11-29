@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -22,6 +23,7 @@ type reactionState struct {
 	seen             map[string]string
 	attempts         map[string]int
 	feedbackPayloads map[string]string
+	feedbackStates   map[string]domain.ReviewFeedbackDeliveryState
 	// loaded tracks PR URLs whose persisted dedup payload has been merged into
 	// seen/attempts during this process. Lazy: we only pay the DB read on the
 	// first reaction touching each PR after startup.
@@ -36,16 +38,17 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, feedbackPayloads: map[string]string{}, feedbackStates: map[string]domain.ReviewFeedbackDeliveryState{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}}
 }
 
 // reactionPayload is the JSON document persisted in pr.last_nudge_signature.
 // Keeping the schema explicit (and stable) lets the daemon restart and resume
 // the existing dedup state without re-nudging an agent.
 type reactionPayload struct {
-	Seen             map[string]string `json:"seen,omitempty"`
-	Attempts         map[string]int    `json:"attempts,omitempty"`
-	FeedbackPayloads map[string]string `json:"feedbackPayloads,omitempty"`
+	Feedback         domain.ReviewFeedbackDeliveryState `json:"feedback,omitempty"`
+	Seen             map[string]string                  `json:"seen,omitempty"`
+	Attempts         map[string]int                     `json:"attempts,omitempty"`
+	FeedbackPayloads map[string]string                  `json:"feedbackPayloads,omitempty"`
 }
 
 // pendingNudge is one actionable PR nudge queued by ApplyPRObservation. Queuing
@@ -53,10 +56,11 @@ type reactionPayload struct {
 // conditions independent — none can suppress another — and centralizes the
 // send + dedup in a single loop.
 type pendingNudge struct {
-	key         string
-	sig         string
-	msg         string
-	maxAttempts int
+	feedbackItems []domain.ReviewFeedbackItem
+	key           string
+	sig           string
+	msg           string
+	maxAttempts   int
 	// urgent routes the send through sessionguard.NudgeUrgent instead of
 	// Nudge: it still reaches a session idle at a needs-input prompt instead
 	// of being suppressed until the agent resumes. Reserved for the
@@ -185,7 +189,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
 			prAuthor = pr.Author
 		}
-		o.Comments = prCommentObservations(withoutPRAuthorReplies(comments, prAuthor))
+		o.Comments = prCommentObservations(domain.WithoutPRAuthorReviewReplies(comments, prAuthor))
 
 		if !needsInput && o.CI == domain.CIFailing {
 			pr, ok, err := m.store.GetPR(ctx, o.URL)
@@ -244,7 +248,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
 				msg += "\n\n" + domain.ReviewFeedbackGuidance
 				sig := reviewFeedbackSignature(selected, selectedReviews)
-				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge})
+				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge, feedbackItems: reviewFeedbackItems(selected, selectedReviews)})
 			}
 		}
 	}
@@ -298,7 +302,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// other deferred read errors.
 
 	for _, n := range nudges {
-		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent)
+		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent, n.feedbackItems)
 		if err != nil {
 			if strings.HasPrefix(n.key, "feedback:") {
 				feedbackErr = err
@@ -307,7 +311,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			return err
 		}
 		if outcome == sendOnceSuppressed && strings.HasPrefix(n.key, "feedback:") {
-			feedbackErr = fmt.Errorf("review feedback delivery is deferred by the session guard")
+			feedbackErr = fmt.Errorf("review feedback delivery is pending session readiness or receipt reconciliation")
 		}
 	}
 	// Surface deferred policy/parent-stack read errors only after independent
@@ -626,40 +630,6 @@ func scmToPRObservation(o ports.SCMObservation) ports.PRObservation {
 	return pr
 }
 
-// withoutPRAuthorReplies drops the PR author's replies in review threads.
-// The worker uses the author's account, so a reply by the author is the
-// worker answering feedback (or the author answering it), not feedback for
-// the worker. A thread the author starts is kept: that is the author
-// reviewing their own PR, which the worker should act on. Comments arrive
-// oldest first, so a thread's first comment is its root.
-func withoutPRAuthorReplies(comments []domain.PullRequestComment, prAuthor string) []domain.PullRequestComment {
-	author := normalizeCommentAuthor(prAuthor)
-	if author == "" {
-		return comments
-	}
-	seenThread := make(map[string]bool, len(comments))
-	out := make([]domain.PullRequestComment, 0, len(comments))
-	for _, comment := range comments {
-		thread := strings.TrimSpace(comment.ThreadID)
-		reply := thread != "" && seenThread[thread]
-		if thread != "" {
-			seenThread[thread] = true
-		}
-		if reply && normalizeCommentAuthor(comment.Author) == author {
-			continue
-		}
-		out = append(out, comment)
-	}
-	return out
-}
-
-// normalizeCommentAuthor compares logins as GitHub does: case-insensitive,
-// with a leading "@" ignored. "[bot]" stays, so an app named after the
-// author is still a different author.
-func normalizeCommentAuthor(login string) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(login), "@"))
-}
-
 func prCommentObservations(comments []domain.PullRequestComment) []ports.PRCommentObservation {
 	out := make([]ports.PRCommentObservation, 0, len(comments))
 	for _, comment := range comments {
@@ -739,7 +709,7 @@ func (m *Manager) ApplyTrackerFacts(ctx context.Context, id domain.SessionID, o 
 			// the PR-row signature load/persist is skipped, so the dedup
 			// survives only for the lifetime of this Manager. Cross-restart
 			// persistence ships with #35.
-			_, err := m.sendOnce(ctx, id, "", "tracker-bot:"+o.Issue.URL, strings.Join(ids, ","), msg, 0, false)
+			_, err := m.sendOnce(ctx, id, "", "tracker-bot:"+o.Issue.URL, strings.Join(ids, ","), msg, 0, false, nil)
 			return err
 		}
 	}
@@ -983,7 +953,7 @@ const (
 	sendOnceSuppressed
 )
 
-func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool) (sendOnceOutcome, error) {
+func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key, sig, msg string, maxAttempts int, urgent bool, feedbackItems []domain.ReviewFeedbackItem) (sendOnceOutcome, error) {
 	if m.guard == nil {
 		return sendOnceAccounted, nil
 	}
@@ -997,6 +967,39 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		m.react.loaded[prURL] = true
 	}
 
+	feedback := m.react.feedbackStates[prURL]
+	reconcileSelection := false
+	if len(feedbackItems) > 0 {
+		if reason := feedback.Blocker(feedbackItems); reason != "" {
+			// Retry a failed durable blocker write, but never redispatch the input.
+			if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+				return sendOnceSuppressed, err
+			}
+			return sendOnceSuppressed, fmt.Errorf("%w: %s", domain.ErrReviewFeedbackDeliveryBlocked, reason)
+		}
+		// Recover the reserved receipt before permitting a changed selection to
+		// create another handle. The exact original payload is loaded below.
+		pendingKeys := make([]string, 0, len(feedback.Pending))
+		for pendingKey := range feedback.Pending {
+			pendingKeys = append(pendingKeys, pendingKey)
+		}
+		sort.Strings(pendingKeys)
+		for _, pendingKey := range pendingKeys {
+			batch := feedback.Pending[pendingKey]
+			if domain.ReviewFeedbackOverlaps(batch.Items, feedbackItems) {
+				reconcileSelection = pendingKey != key
+				key, sig, feedbackItems = pendingKey, batch.Signature, batch.Items
+				break
+			}
+		}
+		covered := true
+		for _, item := range feedbackItems {
+			covered = covered && feedback.Accepted[item.Key()]
+		}
+		if covered {
+			return sendOnceAccounted, m.persistPRSignaturesLocked(ctx, prURL)
+		}
+	}
 	if m.react.seen[key] == sig {
 		return sendOnceAccounted, nil
 	}
@@ -1025,8 +1028,14 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 			// Reserve the exact bytes before any provider input. A line-only
 			// update must reuse both the receipt identity and its original payload.
 			m.react.feedbackPayloads[key] = msg
+			if feedback.Pending == nil {
+				feedback.Pending = map[string]domain.ReviewFeedbackBatch{}
+			}
+			feedback.Pending[key] = domain.ReviewFeedbackBatch{Signature: sig, Items: feedbackItems}
+			m.react.feedbackStates[prURL] = feedback
 			if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 				delete(m.react.feedbackPayloads, key)
+				delete(feedback.Pending, key)
 				return sendOnceSuppressed, err
 			}
 		}
@@ -1044,6 +1053,18 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	}
 	outcome, err := nudge(ctx, id, msg)
 	if err != nil {
+		if len(feedbackItems) > 0 && errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) {
+			if feedback.Blocked == nil {
+				feedback.Blocked = map[string]string{}
+			}
+			for _, item := range feedbackItems {
+				feedback.Blocked[item.Identity()] = domain.BoundCoordinationText(err.Error(), 700)
+			}
+			delete(feedback.Pending, key)
+			m.react.feedbackStates[prURL] = feedback
+			return sendOnceSuppressed, errors.Join(err, m.persistPRSignaturesLocked(ctx, prURL))
+		}
+
 		if outcome != sessionguard.Sent {
 			return sendOnceSuppressed, err
 		}
@@ -1058,12 +1079,25 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// in-memory dedup). A persist failure that survives until a daemon restart
 	// degrades to one extra nudge — preferred over the inverse (persist before
 	// send, then crash mid-call) which would silently lose a real nudge.
+	if len(feedbackItems) > 0 {
+		if feedback.Accepted == nil {
+			feedback.Accepted = map[string]bool{}
+		}
+		for _, item := range feedbackItems {
+			feedback.Accepted[item.Key()] = true
+		}
+		delete(feedback.Pending, key)
+		m.react.feedbackStates[prURL] = feedback
+	}
 	m.react.seen[key] = sig
 	m.react.attempts[key] = attempts + 1
 	if prURL != "" {
 		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 			return sendOnceAccounted, err
 		}
+	}
+	if reconcileSelection {
+		return sendOnceSuppressed, nil
 	}
 	return sendOnceAccounted, nil
 }
@@ -1078,10 +1112,13 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 	if raw == "" {
 		return nil
 	}
-	// A corrupt persisted payload must not crash the lifecycle write path;
-	// the worst case from a swallow is re-firing a nudge once.
+	// Corrupt delivery state cannot safely establish whether an input landed.
+	// Fail closed rather than bypassing a saved blocker or receipt identity.
 	var p reactionPayload
-	_ = json.Unmarshal([]byte(raw), &p)
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return fmt.Errorf("load review feedback delivery state: %w", err)
+	}
+	m.react.feedbackStates[prURL] = p.Feedback
 	for k, v := range p.Seen {
 		if _, ok := m.react.seen[k]; !ok {
 			m.react.seen[k] = v
@@ -1105,7 +1142,7 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
+	payload := reactionPayload{Feedback: m.react.feedbackStates[prURL], Seen: map[string]string{}, Attempts: map[string]int{}, FeedbackPayloads: map[string]string{}}
 	for k, v := range m.react.feedbackPayloads {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.FeedbackPayloads[k] = v

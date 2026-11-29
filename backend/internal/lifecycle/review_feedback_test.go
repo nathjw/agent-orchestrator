@@ -25,13 +25,17 @@ type feedbackRecorder struct {
 	keys   []string
 	inputs []string
 	fail   bool
+	err    error
 }
 
 func (m *feedbackRecorder) SteerFeedback(ctx context.Context, id domain.SessionID, msg, key string) error {
 	m.keys = append(m.keys, key)
 	m.inputs = append(m.inputs, msg)
+	if m.err != nil {
+		return m.err
+	}
 	if m.fail {
-		return errors.New("acceptance uncertain")
+		return errors.New("receipt read temporarily unavailable")
 	}
 	return m.fakeMessenger.Send(ctx, id, msg)
 }

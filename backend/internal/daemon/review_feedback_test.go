@@ -81,7 +81,7 @@ func TestLifecycleFeedbackUsesSteeringWithoutQueueFallback(t *testing.T) {
 	chat := &feedbackChat{err: chatsvc.ErrSteerDeliveryUncertain}
 	m := sessionLifecycleMessenger{feedback: chat}
 	err := m.SteerFeedback(t.Context(), "lead", "first finding\nsecond finding", "batch")
-	if !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) || chat.calls != 1 || chat.msg.ClientMessageID != "batch" || !strings.Contains(chat.msg.Text, "second finding") || chat.msg.Origin != domain.MessageOriginAutomation {
+	if !errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) || !errors.Is(err, chatsvc.ErrSteerDeliveryUncertain) || chat.calls != 1 || chat.msg.ClientMessageID != "batch" || !strings.Contains(chat.msg.Text, "second finding") || chat.msg.Origin != domain.MessageOriginAutomation {
 		t.Fatalf("steering = %+v, %v", chat, err)
 	}
 }
@@ -130,5 +130,19 @@ func TestReviewBarrierUsesCompleteHistory(t *testing.T) {
 	p.complete.Threads[0].Resolved = false
 	if err := checkReviewFeedback(t.Context(), p, pr); !errors.Is(err, reviewcore.ErrFeedbackOutstanding) {
 		t.Fatalf("older unresolved thread ignored: %v", err)
+	}
+}
+
+func TestFeedbackReceiptBlockerClassification(t *testing.T) {
+	for _, cause := range []error{chatsvc.ErrTurnNotSteerable, chatsvc.ErrSteerUnsupported, chatsvc.ErrSteerDeliveryUncertain, chatsvc.ErrProviderRefused, domain.ErrClientMessageConflict} {
+		messenger := sessionLifecycleMessenger{feedback: &feedbackChat{err: cause}}
+		if err := messenger.SteerFeedback(t.Context(), "lead", "feedback", "batch"); !errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) || !errors.Is(err, cause) {
+			t.Fatal(err)
+		}
+	}
+	cause := errors.New("temporary storage failure before reservation")
+	messenger := sessionLifecycleMessenger{feedback: &feedbackChat{err: cause}}
+	if err := messenger.SteerFeedback(t.Context(), "lead", "feedback", "batch"); errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) || !errors.Is(err, cause) {
+		t.Fatal(err)
 	}
 }

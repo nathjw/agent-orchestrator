@@ -2429,7 +2429,7 @@ func TestWithoutPRAuthorRepliesKeepsEverythingWhenAuthorUnknown(t *testing.T) {
 		{ID: "1", ThreadID: "T1", Author: "alice"},
 		{ID: "2", ThreadID: "T1", Author: "worker-account"},
 	}
-	if got := withoutPRAuthorReplies(comments, " "); len(got) != 2 {
+	if got := domain.WithoutPRAuthorReviewReplies(comments, " "); len(got) != 2 {
 		t.Fatalf("withoutPRAuthorReplies with no author = %v, want both comments", got)
 	}
 }
@@ -3580,7 +3580,7 @@ func TestLifecycleNudgeStartupGateUsesAdapterCapability(t *testing.T) {
 				Activity: domain.Activity{State: domain.ActivityIdle},
 			}
 
-			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false)
+			outcome, err := m.sendOnce(ctx, "mer-1", "", "tracker-comment:1", "1", "review this", 0, false, nil)
 			if err != nil {
 				t.Fatalf("sendOnce: %v", err)
 			}

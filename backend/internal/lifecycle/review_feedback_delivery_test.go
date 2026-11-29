@@ -12,14 +12,14 @@ import (
 )
 
 func TestFeedbackMovingAnchorsKeepIdentityAndOriginalPayload(t *testing.T) {
-	for _, uncertain := range []bool{false, true} {
-		t.Run(map[bool]string{false: "accepted", true: "uncertain"}[uncertain], func(t *testing.T) {
+	for _, retrying := range []bool{false, true} {
+		t.Run(map[bool]string{false: "accepted", true: "receipt recovery pending"}[retrying], func(t *testing.T) {
 			st := newFakeStore()
 			st.sessions["mer-1"] = working("mer-1")
 			st.comments["pr1"] = []domain.PullRequestComment{{ID: "comment", ThreadID: "thread", ReviewID: "review", File: "old.go", Line: 10, Body: "fix this", AutoInjectReview: true}}
-			msg := &feedbackRecorder{fail: uncertain}
+			msg := &feedbackRecorder{fail: retrying}
 			o := ports.PRObservation{Fetched: true, URL: "pr1"}
-			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); (err != nil) != uncertain {
+			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); (err != nil) != retrying {
 				t.Fatal(err)
 			}
 			st.comments["pr1"][0].Line = 20
@@ -28,7 +28,7 @@ func TestFeedbackMovingAnchorsKeepIdentityAndOriginalPayload(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := 1
-			if uncertain {
+			if retrying {
 				want = 2
 			}
 			if len(msg.keys) != want || msg.keys[0] != msg.keys[want-1] || msg.inputs[0] != msg.inputs[want-1] || !strings.Contains(msg.inputs[want-1], "old.go:10") {
@@ -115,6 +115,98 @@ func TestDeferredFeedbackResolvesStaleReadyNotification(t *testing.T) {
 			}
 			if len(msg.keys) != 0 || len(sink.resolutions) != 1 || sink.resolutions[0].Type != domain.NotificationReadyToMerge {
 				t.Fatalf("stale ready notification: %v", sink.resolutions)
+			}
+		})
+	}
+}
+
+func TestFeedbackResolutionSubsetsDoNotRedeliverAcceptedFindings(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{{ID: "A", Body: "first finding", AutoInjectReview: true}, {ID: "B", Body: "second finding", AutoInjectReview: true}}
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "R", State: domain.ReviewChangesRequest, Body: "summary", AutoInjectReview: true}}
+	msg := &feedbackRecorder{}
+	o := ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}
+	apply := func(want int) {
+		t.Helper()
+		if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil {
+			t.Fatal(err)
+		}
+		if len(msg.inputs) != want {
+			t.Fatalf("inputs=%v, want %d", msg.inputs, want)
+		}
+	}
+	apply(1)
+	st.comments["pr1"][0].Resolved = true
+	apply(1)
+	st.comments["pr1"][1].Resolved = true
+	apply(1)
+	st.comments["pr1"] = append(st.comments["pr1"], domain.PullRequestComment{ID: "C", Body: "new finding", AutoInjectReview: true})
+	apply(2)
+	if !strings.Contains(msg.inputs[1], "new finding") || !strings.Contains(msg.inputs[1], "summary") {
+		t.Fatal("new finding did not deliver the complete selected set")
+	}
+	st.reviews["pr1"][0].Body = "edited summary"
+	apply(3)
+	if !strings.Contains(msg.inputs[2], "new finding") || !strings.Contains(msg.inputs[2], "edited summary") {
+		t.Fatal("edit did not deliver complete set")
+	}
+}
+
+func TestFeedbackPermanentReceiptBlockerSurvivesRestartAndEdits(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{{ID: "A", Body: "first", AutoInjectReview: true}, {ID: "B", Body: "second", AutoInjectReview: true}}
+	msg := &feedbackRecorder{err: domain.ErrReviewFeedbackDeliveryBlocked}
+	o := ports.PRObservation{Fetched: true, URL: "pr1"}
+	if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) {
+		t.Fatal(err)
+	}
+	st.comments["pr1"][0].Resolved = true
+	st.comments["pr1"][1].Body = "edited second"
+	st.comments["pr1"][1].Line = 20
+	msg.err = nil
+	for range 2 {
+		if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); !errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) {
+			t.Fatal(err)
+		}
+	}
+	if len(msg.inputs) != 1 {
+		t.Fatalf("saved blocker retried: %v", msg.inputs)
+	}
+	// Resolving the blocked findings does not block an unrelated later finding.
+	st.comments["pr1"][1].Resolved = true
+	st.comments["pr1"] = append(st.comments["pr1"], domain.PullRequestComment{ID: "C", Body: "new", AutoInjectReview: true})
+	if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err != nil || len(msg.inputs) != 2 {
+		t.Fatalf("unrelated feedback held: %v %v", msg.inputs, err)
+	}
+}
+
+func TestFeedbackChangedSubsetRecoversOriginalReservation(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "accepted receipt", true: "permanent receipt"}[blocked], func(t *testing.T) {
+			st := newFakeStore()
+			st.sessions["mer-1"] = working("mer-1")
+			st.comments["pr1"] = []domain.PullRequestComment{{ID: "A", Body: "first", AutoInjectReview: true}, {ID: "B", Body: "second", AutoInjectReview: true}}
+			msg := &feedbackRecorder{fail: true}
+			o := ports.PRObservation{Fetched: true, URL: "pr1"}
+			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+				t.Fatal("expected interrupted receipt reconciliation")
+			}
+			st.comments["pr1"][0].Resolved = true
+			msg.fail = false
+			if blocked {
+				msg.err = domain.ErrReviewFeedbackDeliveryBlocked
+			}
+			if err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o); err == nil {
+				t.Fatal("changed selection must be reconciled after original receipt")
+			}
+			if len(msg.keys) != 2 || msg.keys[0] != msg.keys[1] || msg.inputs[0] != msg.inputs[1] {
+				t.Fatalf("changed subset replaced reservation: %v", msg.inputs)
+			}
+			err := New(st, msg).ApplyPRObservation(t.Context(), "mer-1", o)
+			if errors.Is(err, domain.ErrReviewFeedbackDeliveryBlocked) != blocked || len(msg.keys) != 2 {
+				t.Fatalf("settled receipt retried: %v %v", msg.keys, err)
 			}
 		})
 	}
