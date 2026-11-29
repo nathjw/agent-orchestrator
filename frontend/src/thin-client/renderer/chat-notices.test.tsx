@@ -203,7 +203,12 @@ it.each(["outgoing", "progress"] as const)("keeps a turnless %s row between the 
 	const data = snapshot([row], "running");
 	data.items = data.items.filter(item => item.id !== "routine-before" && item.id !== "routine-after");
 	data.items.splice(1, 0, { kind: "message", id: "before", turnId, sequence: 2, revision: 0, role: "assistant", origin: "provider", text: "Work before communication", streaming: false, createdAt });
-	const view = renderChat(<ChatWorkspace snapshot={data} />);
+	const queued = { ...data.items[0]!, id: "queued-later", turnId: "queued-later", sequence: 2.5, text: "Waiting for the current work" } as ConversationItem;
+	const liveTail: ConversationSnapshot = { ...data, items: [...data.items.filter(item => item.id !== "answer"), queued].sort((a, b) => a.sequence - b.sequence), turns: [...data.turns, { id: "queued-later", state: "queued", requestedAt: createdAt }] };
+	if (queued.kind === "message") { queued.origin = "automation"; }
+	const view = renderChat(<ChatWorkspace snapshot={liveTail} />);
+	expect(screen.getByRole("article", { name: kind === "outgoing" ? /· Sent$/ : /· Recorded$/ }).compareDocumentPosition(screen.getAllByText("Waiting for the current work")[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	view.rerender(<ChatWorkspace snapshot={data} />);
 	const assertOrder = (settled = false) => {
 		const row = screen.getByTestId("message-row");
 		if (!settled) expect(screen.getByText("Work before communication").compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

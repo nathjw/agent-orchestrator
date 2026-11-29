@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), baseUrlMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryOptions, conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
+import { conversationQueryOptions, conversationQueryKey, mergeConversationPages, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"], extra: Partial<ConversationTurn> = {}): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z`, ...extra });
@@ -217,5 +217,48 @@ it("keeps colliding session and message IDs isolated during a host reconnect and
 	await expect(refreshRemoteConversation(client, "s1", "host-b")).rejects.toThrow("host disconnected");
 	expect(client.getQueryData(a)).toEqual(original);
 	expect(client.getQueryData(b)).toEqual(updated);
+	client.clear();
+});
+
+it.each([
+	{ split: false, windowLimit: 100, removed: false, branchChanged: false },
+	{ split: true, windowLimit: 1, removed: false, branchChanged: false },
+	{ split: true, windowLimit: 100, removed: true, branchChanged: false },
+	{ split: true, windowLimit: 100, removed: false, branchChanged: true },
+])("reconciles omitted unresolved windows and resumes one tail read: %j", async ({ split, windowLimit, removed, branchChanged }) => {
+	getMock.mockReset(); baseUrlMock.mockReturnValue("http://host");
+	const client = new QueryClient(); const key = conversationQueryKey("s1", "box");
+	const metadata = { version: 1, sourceKind: "agent_message", intent: "guidance", emitter: { kind: "session" } };
+	const pending = { version: 1, direction: "incoming" as const, metadata, source: { kind: "conversation_message" as const, id: "m2" }, text: { kind: "conversation_message" as const, id: "m2", field: "text" }, delivery: { state: "unconfirmed" as const } };
+	let messages = Array.from({ length: 100 }, (_, index) => ({ ...wireMessage(`m${index + 1}`, `t${index + 1}`, index + 1), ...([1, 59].includes(index) ? { presentation: { ...pending, source: { ...pending.source, id: `m${index + 1}` }, text: { ...pending.text, id: `m${index + 1}` }, delivery: { state: "processed", queuedAt: "2026-11-29T01:00:00Z", processedAt: "2026-11-29T01:01:00Z" } } } : {}) }));
+	const cached = page(messages.map(row => turn(row.turnId, "completed")), messages.map(row => ({ ...message(row.id, row.turnId, row.sequence), ...(["m2", "m60"].includes(row.id) ? { presentation: { ...pending, source: { ...pending.source, id: row.id }, text: { ...pending.text, id: row.id } } } : {}) })));
+	const initial = split ? { pages: [
+		{ ...cached, items: cached.items.filter(row => row.sequence >= 71), oldestSequence: 71, hasMoreBefore: true },
+		{ ...cached, items: cached.items.filter(row => row.sequence < 71) },
+	], pageParams: [undefined, 71] } : { pages: [cached], pageParams: [undefined] };
+	client.setQueryData(key, initial);
+	if (removed) messages = messages.filter(row => row.id !== "m2");
+	getMock.mockImplementation(async (_path, { params: { query } }) => {
+		const matching = messages.filter(row => row.sequence > (query.afterSequence ?? 0) && row.sequence < (query.beforeSequence ?? Infinity));
+		const rows = matching.slice(-Math.min(query.limit, query.beforeSequence ? windowLimit : query.limit));
+		return wire({ activeBranchId: branchChanged && query.beforeSequence ? "b2" : "b1", latestSequence: 100, afterSequence: query.afterSequence ?? 0, oldestSequence: rows[0]?.sequence ?? 0, hasMoreBefore: matching.length > rows.length, messages: rows, turns: rows.map(row => wireTurn(row.turnId, "completed")) });
+	});
+	if (branchChanged) {
+		await expect(refreshRemoteConversation(client, "s1", "box")).rejects.toThrow("Conversation history changed");
+		expect(client.getQueryData(key)).toEqual(initial);
+		client.clear(); return;
+	}
+	await refreshRemoteConversation(client, "s1", "box");
+	const refreshed = mergeConversationPages(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages)!;
+	if (removed) expect(refreshed.items.find(row => row.id === "m2")).toBeUndefined();
+	else expect(refreshed.items.find(row => row.id === "m2")?.presentation?.delivery).toMatchObject({ state: "processed", processedAt: "2026-11-29T01:01:00Z" });
+	expect(refreshed.items.find(row => row.id === "m60")?.presentation?.delivery.state).toBe("processed");
+	expect(new Set(refreshed.items.map(row => row.id)).size).toBe(removed ? 99 : 100);
+	expect(getMock.mock.calls.filter(([, { params: { query } }]) => query.beforeSequence === undefined)).toHaveLength(1);
+	expect(getMock.mock.calls.filter(([, { params: { query } }]) => query.beforeSequence !== undefined)).toHaveLength(windowLimit === 1 ? 2 : 1);
+	getMock.mockClear();
+	await refreshRemoteConversation(client, "s1", "box");
+	expect(getMock).toHaveBeenCalledOnce();
+	expect(getMock.mock.calls[0][1].params.query.afterSequence).toBe(99);
 	client.clear();
 });

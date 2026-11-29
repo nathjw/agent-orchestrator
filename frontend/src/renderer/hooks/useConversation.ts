@@ -432,7 +432,7 @@ export function remoteConversationFloor(page: ConversationSnapshot): number {
 	let floor = page.latestSequence;
 	for (const item of page.items) {
 		const unsettled = (item.kind === "activity" && (item.status === "running" || item.status === "pending")) ||
-			(item.presentation?.version === 1 && (item.presentation.delivery.state === "queued" || item.presentation.delivery.state === "unconfirmed"));
+			unresolvedMessage(item);
 		if (unsettled || (item.turnId && live.has(item.turnId))) floor = Math.min(floor, item.sequence - 1);
 	}
 	return floor;
@@ -461,10 +461,79 @@ export function mergeRemoteConversationTail(prior: ConversationSnapshot, tail: C
 	return mergeConversationPages([tail, { ...prior, items: kept, turns: prior.turns.filter((turn) => keptTurnIds.has(turn.id)) }]);
 }
 
-/** Refresh only the live page; refetching an infinite query downloads all older history. */
+function unresolvedMessage(item: ConversationItem): boolean {
+	return item.presentation?.version === 1 && (item.presentation.delivery.state === "queued" || item.presentation.delivery.state === "unconfirmed");
+}
+
+type MessageHistoryWindow = { from: number; before: number; snapshot: ConversationSnapshot };
+
+/** Refresh omitted mutable history in page-sized ranges, never one receipt request per row. */
+async function refreshMessageHistoryWindows(
+	pages: ConversationSnapshot[], latest: ConversationSnapshot, sessionId: string, hostId: string,
+): Promise<MessageHistoryWindow[]> {
+	const groups = new Map<number, Set<number>>();
+	for (const page of pages) {
+		if (page.conversationId !== latest.conversationId || page.activeBranchId !== latest.activeBranchId) continue;
+		for (const item of page.items) {
+			if (!unresolvedMessage(item) || item.sequence >= latest.oldestSequence) continue;
+			const from = Math.floor((item.sequence - 1) / REMOTE_OLDER_PAGE_SIZE) * REMOTE_OLDER_PAGE_SIZE + 1;
+			if (!groups.has(from)) groups.set(from, new Set());
+			groups.get(from)!.add(item.sequence);
+		}
+	}
+	const windows: MessageHistoryWindow[] = [];
+	for (const [lower, sequences] of groups) {
+		let pending = [...sequences];
+		while (pending.length) {
+			const before = Math.max(...pending) + 1;
+			const wire = await fetchConversationWire(sessionId, hostId, {
+				afterSequence: lower - 1, beforeSequence: before, limit: REMOTE_OLDER_PAGE_SIZE, outputLimit: REMOTE_OUTPUT_LIMIT,
+			});
+			const snapshot = toSnapshot(wire);
+			if (snapshot.conversationId !== latest.conversationId || snapshot.activeBranchId !== latest.activeBranchId ||
+				snapshot.compactedAt !== latest.compactedAt || snapshot.nativeForkAvailableAfterSequence !== latest.nativeForkAvailableAfterSequence) {
+				throw new Error("Conversation history changed during message refresh");
+			}
+			// The byte budget can trim even a small row range. Only reconcile the
+			// covered suffix, then read the remaining unresolved part of this page.
+			const from = snapshot.hasMoreBefore ? Math.max(lower, snapshot.oldestSequence) : lower;
+			if (from >= before) throw new Error("Message history refresh did not reach its requested range");
+			windows.push({ from, before, snapshot });
+			pending = pending.filter(sequence => sequence < from);
+		}
+	}
+	return windows;
+}
+
+function reconcileMessageHistory(page: ConversationSnapshot, windows: MessageHistoryWindow[]): ConversationSnapshot {
+	for (const { from, before, snapshot } of windows) {
+		if (page.conversationId !== snapshot.conversationId || page.activeBranchId !== snapshot.activeBranchId) continue;
+		const fresh = new Map(snapshot.items.map(item => [`${item.kind}:${item.id}`, item]));
+		const touchedTurns = new Set<string>();
+		const items = page.items.flatMap(item => {
+			if (item.sequence < from || item.sequence >= before) return [item];
+			if (item.turnId) touchedTurns.add(item.turnId);
+			const replacement = fresh.get(`${item.kind}:${item.id}`);
+			return replacement ? [replacement.revision >= item.revision ? replacement : item] : [];
+		});
+		const retainedTurns = new Set(items.map(item => item.turnId));
+		const freshTurns = new Map(snapshot.turns.map(turn => [turn.id, turn]));
+		const deliveries = new Map((page.batchedDeliveries ?? []).map(delivery => [delivery.turnId, delivery]));
+		for (const delivery of snapshot.batchedDeliveries ?? []) deliveries.set(delivery.turnId, delivery);
+		page = { ...page, items,
+			turns: page.turns.filter(turn => !touchedTurns.has(turn.id) || retainedTurns.has(turn.id) || freshTurns.has(turn.id))
+				.map(turn => touchedTurns.has(turn.id) ? freshTurns.get(turn.id) ?? turn : turn),
+			batchedDeliveries: deliveries.size ? [...deliveries.values()] : undefined,
+		};
+	}
+	return page;
+}
+
+/** Refresh the live page and omitted mutable ranges, retaining settled older history. */
 export async function refreshRemoteConversation(queryClient: QueryClient, sessionId: string, hostId: string): Promise<void> {
 	const key = conversationQueryKey(sessionId, hostId);
 	let latest: ConversationSnapshot;
+	let messageWindows: MessageHistoryWindow[] = [];
 	try {
 		const prior = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key)?.pages[0];
 		const floor = prior ? remoteConversationFloor(prior) : 0;
@@ -474,14 +543,15 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 			const current = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
 			// An older daemon ignores afterSequence and answers with a whole live page.
 			const merged = wire.afterSequence === floor && current?.pages.length ? mergeRemoteConversationTail(current.pages[0], tail, floor) : undefined;
-			if (merged && current) {
-				queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
-				queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, { ...current, pages: [merged, ...current.pages.slice(1)] });
-				return;
-			}
-			latest = wire.afterSequence ? await fetchConversationPage(sessionId, hostId) : tail;
+			// A truncated tail already is the newest bounded page. Reading it again
+			// cannot recover the omitted sources; reconcile their ranges below.
+			latest = merged ?? (wire.afterSequence && !tail.hasMoreBefore ? await fetchConversationPage(sessionId, hostId) : tail);
 		} else {
 			latest = await fetchConversationPage(sessionId, hostId);
+		}
+		const cached = queryClient.getQueryData<InfiniteData<ConversationSnapshot>>(key);
+		if (cached?.pages.length && latest.hasMoreBefore && latest.oldestSequence <= cached.pages[0].latestSequence + 1) {
+			messageWindows = await refreshMessageHistoryWindows(cached.pages, latest, sessionId, hostId);
 		}
 	} catch (error) {
 		// A host that did not answer already reads as offline. The alert is for one that did.
@@ -491,7 +561,8 @@ export async function refreshRemoteConversation(queryClient: QueryClient, sessio
 		throw error;
 	}
 	queryClient.setQueryData(remoteConversationRefreshErrorKey(sessionId, hostId), false);
-	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (previous) => {
+	queryClient.setQueryData<InfiniteData<ConversationSnapshot>>(key, (cached) => {
+		const previous = cached && messageWindows.length ? { ...cached, pages: cached.pages.map(page => reconcileMessageHistory(page, messageWindows)) } : cached;
 		if (previous?.pages.length && previous.pages[0].conversationId === latest.conversationId && previous.pages[0].activeBranchId === latest.activeBranchId && latest.latestSequence < previous.pages[0].latestSequence) return previous;
 		if (!previous?.pages.length || !latest.hasMoreBefore || previous.pages[0].conversationId !== latest.conversationId || previous.pages[0].activeBranchId !== latest.activeBranchId) return { pages: [latest], pageParams: [undefined] };
 		const priorLive = previous.pages[0];

@@ -10,12 +10,16 @@ integration defects without changing the daemon's delivery contract:
   remains at its carrier. Failed/pending steer attempts do not retire sources.
 - Turnless outgoing, passive-progress and pause activities between a turn's rows
   previously sorted after all of its later output. Thin Chat now places them
-  inside that interval, retaining source sequence and recorded times. Notices
+  inside that interval or at the still-active turn’s tail, retaining source sequence and recorded times. Notices
   remain outside completed-work folds; ordinary prior commentary can still fold.
 - A settled source turn/activity could push unresolved message facts below the
   remote refresh floor. Queued/unconfirmed v1 presentations now remain eligible
-  for the existing bounded tail refresh. A subsequent receipt replaces the same
-  source row. This adds no per-message request, polling or inferred receipt.
+  for the existing bounded tail refresh. When the row/byte budget omits a cached
+  unresolved source, the refresh reconciles its bounded history window (including
+  older loaded pages). Truncated windows continue only over the omitted mutable
+  range, and branch changes abort reconciliation. Settled rows stay cached; a
+  receipt replaces the same source without a per-row receipt API or new polling.
+  A truncated tail is reused instead of fetching the same newest page twice.
 
 Pages from another conversation or active branch are excluded from merging.
 Host identity remains part of query, navigation and disclosure scope. Neither
@@ -95,7 +99,7 @@ AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY=1 npm --prefix frontend run thin:smoke
 
 For matching base captures, run the current fixture scripts against base production
 assets with `AO_THIN_SMOKE_MESSAGE_HISTORY_BASELINE=1`. History covers queued,
-steered, drained, uncertain and cancelled states at 980px/light and 390px/dark,
+steered, drained, uncertain, cancelled and live-tail states at 980px/light and 390px/dark,
 including Details Enter/Space, row counts and reload. The existing ten-row matrix
 adds all four width/theme combinations; the twenty-intent matrix covers urgent
 reports, callbacks, mixed joins, workflow and pause context. Screenshots are

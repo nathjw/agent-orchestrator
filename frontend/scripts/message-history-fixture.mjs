@@ -1,5 +1,5 @@
 /** Integration fixture: durable facts and timeline transitions, without provider I/O. */
-export const historyCases = ["queued", "steered", "drained", "unconfirmed", "cancelled"];
+export const historyCases = ["queued", "steered", "drained", "unconfirmed", "cancelled", "live-tail"];
 const at = minute => `2026-11-29T01:${String(minute).padStart(2, "0")}:00Z`;
 const peer = { kind: "session", sessionId: "smoke-child", projectId: "smoke-project", displayName: "Release reviewer" };
 const metadata = (id, intent = "guidance") => ({ version: 1, id, sourceKind: "agent_message", intent, sender: peer, emitter: peer, recipient: peer });
@@ -10,7 +10,7 @@ function presentation(id, direction, delivery, activity = false, intent) {
 export function messageHistoryConversation(phase) {
  const state = historyCases[phase], accepted = ["steered", "drained"].includes(state);
  const input = (id, sequence, text) => ({ id, turnId: id, sequence, revision: accepted ? 2 : 1, role: "user", origin: "automation", text, createdAt: at(1), senderSessionId: peer.sessionId,
-  presentation: presentation(id, "incoming", { state: accepted ? "processed" : state === "queued" ? "queued" : state, queuedAt: at(1), ...(accepted ? { processedAt: at(4), carrierTurnId: "run", ...(state === "steered" ? { steerActivityId: "steer" } : {}) } : {}) }) });
+  presentation: presentation(id, "incoming", { state: accepted ? "processed" : ["queued", "live-tail"].includes(state) ? "queued" : state, queuedAt: at(1), ...(accepted ? { processedAt: at(4), carrierTurnId: "run", ...(state === "steered" ? { steerActivityId: "steer" } : {}) } : {}) }) });
  const message = (id, sequence, text) => ({ id, turnId: "run", role: "assistant", sequence, text, createdAt: at(sequence) });
  const incoming = [input("first", 2, "Check the release notes."), input("second", 3, "Include the migration warning.")];
  const activities = [
@@ -20,8 +20,8 @@ export function messageHistoryConversation(phase) {
  activities[1].presentation.metadata.sourceKind = "agent_progress";
  if (state === "steered") activities.push({ id: "steer", turnId: "run", sequence: 8, revision: 1, activityKind: "system", status: "completed", summary: "Accepted correction", createdAt: at(4), detail: { event: "steer", text: "Use the stable release branch.", senderSessionId: peer.sessionId, providerInputSourceTurnIds: ["first", "second"] }, presentation: presentation("steer", "incoming", { state: "processed", queuedAt: at(4), processedAt: at(4) }, true) });
  return { conversationId: "message-history", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "busy", activeBranchId: "root", latestSequence: 10,
-  turns: [{ id: "run", state: "running", requestedAt: at(0), startedAt: at(0), providerTurnId: "provider-run" }, ...(!accepted ? incoming.map(row => ({ id: row.turnId, state: state === "queued" ? "queued" : state === "cancelled" ? "cancelled" : "failed", requestedAt: at(1) })) : [])],
-  messages: [{ id: "prompt", turnId: "run", role: "user", origin: "human", sequence: 1, text: "Prepare the release review.", createdAt: at(0) }, ...incoming, message("before", 4, "Checking the current changes."), message("middle", 7, "The initial checks are complete."), message("after", 10, "Continuing with the release review.")], activities,
+  turns: [{ id: "run", state: "running", requestedAt: at(0), startedAt: at(0), providerTurnId: "provider-run" }, ...(!accepted ? incoming.map(row => ({ id: row.turnId, state: ["queued", "live-tail"].includes(state) ? "queued" : state === "cancelled" ? "cancelled" : "failed", requestedAt: at(1) })) : [])],
+  messages: [{ id: "prompt", turnId: "run", role: "user", origin: "human", sequence: 1, text: "Prepare the release review.", createdAt: at(0) }, ...incoming, message("before", 4, "Checking the current changes."), ...(state === "live-tail" ? [] : [message("middle", 7, "The initial checks are complete."), message("after", 10, "Continuing with the release review.")])], activities,
   batchedDeliveries: accepted ? incoming.map(row => ({ turnId: row.turnId, deliveredWithTurnId: "run", ...(state === "steered" ? { steerActivityId: "steer" } : {}) })) : [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" } };
 }
 
@@ -38,7 +38,7 @@ export async function verifyMessageHistory({ page, app, expect, evidence, join, 
    await expect(rows).toHaveCount(state === "steered" ? 5 : 4);
    await expect(page.locator('[data-testid="message-row"] details[open]')).toHaveCount(0);
    if (!baseline) {
-    const ordered = ["Checking the current changes.", "Please review the rollback instructions.", "Rollback review is underway.", "The initial checks are complete.", ...(state === "steered" ? ["Use the stable release branch.", "Check the release notes.", "Include the migration warning."] : []), "Continuing with the release review.", ...(state === "queued" ? ["Check the release notes.", "Include the migration warning."] : [])];
+    const ordered = ["Checking the current changes.", "Please review the rollback instructions.", "Rollback review is underway.", ...(state === "live-tail" ? [] : ["The initial checks are complete."]), ...(state === "steered" ? ["Use the stable release branch.", "Check the release notes.", "Include the migration warning."] : []), ...(state === "live-tail" ? [] : ["Continuing with the release review."]), ...(["queued", "live-tail"].includes(state) ? ["Check the release notes.", "Include the migration warning."] : [])];
     const actual = await page.locator('body').innerText();
     let previous = -1;
     for (const text of ordered) { const position = actual.indexOf(text); if (position <= previous) throw new Error(`History order ${state}: ${text}`); previous = position; }

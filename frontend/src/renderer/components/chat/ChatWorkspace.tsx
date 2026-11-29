@@ -7339,11 +7339,14 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 	for (const item of snapshot.items) {
 		let turnId = carriedInto.get(item) ?? item.turnId;
 		// Daemon communication activities need not belong to a provider turn.
-		// If one falls between that turn's rows, keep its recorded position;
-		// a separate group would sort it after all of the turn's later output.
+		// Keep it between that turn's rows, or at the still-active turn's tail.
+		// A separate group would put it below queued input until more output arrives.
 		if (!turnId && import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" &&
 			(item.detail?.action === "message.outgoing" || item.detail?.event === "agent.progress" || item.detail?.event === "agent.pause")) {
-			turnId = groups.findLast(group => group.turnId && (lastSequence.get(group.turnId) ?? 0) > item.sequence)?.turnId;
+			turnId = groups.findLast(group => group.turnId && (
+				(lastSequence.get(group.turnId) ?? 0) > item.sequence ||
+				(!controllerStopped && byTurn.get(group.turnId)?.state === "running")
+			))?.turnId;
 		}
 		if (turnId === undefined) {
 			// Consecutive turn-less items share one group rather than getting one each.
