@@ -35,8 +35,10 @@ input admission, so a concurrent relaunch causes a safe retry instead of a recei
 that cannot match its outgoing record. Missing optional recipient metadata skips
 message/steer/transition outgoing projections without aborting delivery or
 advancing the sender timeline. An unresolved attempt belonging to a replaced
-native runtime remains retained and unconfirmed without blocking later ready
-transition input; same-runtime uncertainty still preserves queue order. Sender
+native runtime remains retained and unconfirmed. A shared SQLite eligibility view
+excludes that exact attempt from delivery scheduling and pending-work gates,
+preventing repeated readiness waits or terminal input drains while later input
+progresses. Same-runtime uncertainty still preserves queue order. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 Agent-attributed opening task prompts retain their existing failed-turn retry

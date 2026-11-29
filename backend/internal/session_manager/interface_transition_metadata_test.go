@@ -332,17 +332,16 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				// A real sleeping Chat would queue an instruction if replay reached it.
 				chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, NewID: uuid.NewString})
 				manager = New(Deps{Store: st, Messenger: messenger, Chat: transitionMetadataChat{service: chat}})
-				err = manager.deliverTransitionMessages(ctx, second)
+				if err := manager.deliverTransitionMessages(ctx, second); err != nil {
+					t.Fatalf("retired/accepted Chat replay: %v", err)
+				}
+				pending(second.ID, 0)
 				if state == "unconfirmed" {
-					if !errors.Is(err, ErrDeliveryUnconfirmed) {
-						t.Fatalf("uncertain Chat replay: %v", err)
+					// Scheduling exclusion is not acceptance: an explicit replay
+					// still refuses the same send identity without another turn.
+					if err := manager.send(ctx, recipient.ID, "original instruction", "stable-delivery", ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); !errors.Is(err, ErrDeliveryUnconfirmed) {
+						t.Fatalf("direct uncertain replay: %v", err)
 					}
-					pending(second.ID, 1)
-				} else {
-					if err != nil {
-						t.Fatalf("accepted Chat replay: %v", err)
-					}
-					pending(second.ID, 0)
 				}
 				if afterMove := outgoing(state); !reflect.DeepEqual(afterMove, beforeMove) {
 					t.Fatalf("Chat changed native evidence: before=%+v after=%+v", beforeMove, afterMove)
@@ -387,7 +386,7 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				manager = New(Deps{Store: st, Messenger: messenger})
 			}
 			failTransition(second)
-			if err := manager.deliverTransitionMessages(ctx, second); !errors.Is(err, ErrDeliveryUnconfirmed) {
+			if err := manager.deliverTransitionMessages(ctx, second); outcome == "rollback_to_tui" && err != nil || outcome != "rollback_to_tui" && !errors.Is(err, ErrDeliveryUnconfirmed) {
 				t.Fatalf("uncertain replay: %v", err)
 			}
 			if outcome == "late_receipt" {
@@ -396,7 +395,7 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 					t.Fatal("same-runtime uncertainty did not preserve input order")
 				}
 			} else {
-				pending(second.ID, 1)
+				pending(second.ID, 0)
 			}
 			if current := outgoing("unconfirmed"); !reflect.DeepEqual(current, original) {
 				t.Fatalf("retained attempt changed: before=%+v after=%+v", original, current)
@@ -430,10 +429,32 @@ func TestTransitionRequeuePreservesUnconfirmedNativeAttempt(t *testing.T) {
 				}
 			}
 			if outcome == "rollback_to_tui" {
-				if err := manager.deliverTransitionMessages(ctx, second); !errors.Is(err, ErrDeliveryUnconfirmed) {
-					t.Fatalf("retained unresolved replay: %v", err)
+				transitions, err := st.ListDeliverableSessionInterfaceTransitions(ctx)
+				if err != nil || len(transitions) != 0 {
+					t.Fatalf("retired attempt still scheduled: %+v err=%v", transitions, err)
 				}
-				pending(second.ID, 1)
+				// Even a stale dispatcher selection must return before readiness or
+				// closing human input, both while idle and while the new runtime is busy.
+				gate := &transitionInputGate{acquired: make(chan string, 2), released: make(chan string, 2)}
+				manager.SetTerminalInputGate(gate)
+				for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityActive} {
+					rec, _, err := st.GetSession(ctx, recipient.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rec.Metadata.RuntimeHandleID = "replacement-terminal"
+					rec.Activity.State = state
+					if err := st.UpdateSession(ctx, rec); err != nil {
+						t.Fatal(err)
+					}
+					attemptCtx, cancel := context.WithTimeout(ctx, time.Second)
+					err = manager.deliverTransitionMessages(attemptCtx, second)
+					cancel()
+					if err != nil || len(gate.acquired) != 0 {
+						t.Fatalf("retired-only drain touched input/readiness: state=%s err=%v gates=%d", state, err, len(gate.acquired))
+					}
+				}
+				pending(second.ID, 0)
 				outgoing("unconfirmed")
 			}
 			if len(messenger.msgs) != wantWrites {

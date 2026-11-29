@@ -95,9 +95,15 @@ to Chat after an interface change: unconfirmed attempts stay blocked, and confir
 attempts acknowledge the outbox without another Chat message or turn. Payload and
 sender conflicts remain errors. When the stored unconfirmed attempt belongs to a
 known launch that differs from the current runtime, transition draining retains
-that row as pending/unconfirmed and reports its uncertainty, but proceeds with
-later retained input under the usual readiness and admission gates. This decision
-survives daemon restart through the existing attempt and session launch facts.
+the source row unacknowledged and its activity unconfirmed. A shared SQLite view
+excludes the exact retired attempt from active delivery scheduling and pending-work
+gates, so later retained input proceeds under the usual readiness and admission
+gates. A retired attempt alone causes no error retry, readiness wait or terminal
+input drain. The exclusion survives daemon restart through the existing attempt
+and session launch facts; it adds no delivery timestamp or new acceptance claim.
+Payload/caller/purpose conflicts, human input, tracked/daemon producers and missing
+launch evidence are not excluded. A matching late receipt that records acceptance
+returns the source to the acknowledgement path without another send.
 Same-runtime uncertainty and fresh write failures still stop the drain. Requeueing through another interface transition preserves
 the attempted state, diagnostic and original runtime launch; rollback to TUI does
 not reset an uncertain attempt to pending. Only still-pending intake can update

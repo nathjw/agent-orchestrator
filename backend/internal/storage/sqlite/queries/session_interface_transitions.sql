@@ -60,8 +60,8 @@ FROM session_interface_transitions AS t
 WHERE t.phase IN ('completed', 'failed', 'cancelled', 'recovery_required')
   AND EXISTS (
       SELECT 1
-      FROM session_interface_transition_messages AS m
-      WHERE m.transition_id = t.id AND m.delivered_at IS NULL
+      FROM pending_session_interface_transition_messages AS m
+      WHERE m.transition_id = t.id
   )
 ORDER BY t.updated_at, t.id;
 
@@ -93,8 +93,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListPendingSessionInterfaceTransitionMessages :many
 SELECT id, transition_id, client_message_id, message, created_at, delivered_at, sender_session_id, authored_by_user, message_intent, message_summary, message_metadata_json
-FROM session_interface_transition_messages
-WHERE transition_id = ? AND delivered_at IS NULL
+FROM pending_session_interface_transition_messages
+WHERE transition_id = ?
 ORDER BY id;
 
 -- name: MarkSessionInterfaceTransitionMessageDelivered :execrows

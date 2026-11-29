@@ -613,6 +613,20 @@ type PRURLAlias struct {
 	CanonicalURL string
 }
 
+type PendingSessionInterfaceTransitionMessage struct {
+	ID                  int64
+	TransitionID        string
+	Message             string
+	CreatedAt           time.Time
+	DeliveredAt         sql.NullTime
+	ClientMessageID     string
+	SenderSessionID     string
+	AuthoredByUser      bool
+	MessageIntent       string
+	MessageSummary      string
+	MessageMetadataJson string
+}
+
 type Project struct {
 	ID            domain.ProjectID
 	Path          string
