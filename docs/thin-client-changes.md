@@ -39,6 +39,9 @@ native runtime remains retained and unconfirmed without blocking later ready
 transition input; same-runtime uncertainty still preserves queue order. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
+Agent-attributed opening task prompts retain their existing failed-turn retry
+and consented usage-limit auto-resume behavior while structured metadata records
+the actual sender; recovery preserves the original outgoing acceptance event.
 
 The [outgoing source contract](outgoing-messages.md) defines IDs, evidence and
 intentional exclusions for the next projection/UI slices. No renderer, transport,

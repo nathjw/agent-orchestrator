@@ -29,6 +29,11 @@ and acceptance path; separate unkeyed calls remain distinct attempts. Native sen
 use the existing session-send handle. Transition replay retains its client message
 ID across mode changes.
 Agent-created initial Chat prompts use `spawn:<accepted-child-sessionId>`.
+They retain the opening task prompt's legacy `human` origin so failed-turn retry
+and consented usage-limit auto-resume remain available. Their structured metadata
+and sender fields record the actual agent author; consumers must use that
+provenance rather than infer authorship from the legacy origin alone. Recovery
+does not create another outgoing send or change the original acceptance evidence.
 Tracked deliveries use only the work activity, never a duplicate Chat/steer row.
 Different recipients and repeated intentional sends remain distinct.
 
