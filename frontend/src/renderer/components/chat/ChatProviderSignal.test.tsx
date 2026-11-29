@@ -395,7 +395,7 @@ describe("steer message", () => {
 			senderDisplayName: "Backend worker",
 			createdAt: new Date().toISOString(),
 		};
-		render(<OriginMessage message={message} />);
+		render(<OriginMessage sessionId="receiving-task" message={message} />);
 
 		expect(screen.getByRole("link", { name: "Backend worker" })).toHaveAttribute(
 			"href",

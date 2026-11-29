@@ -19,6 +19,8 @@ import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces
 import { formatTime, humanVisibleText, QueuedNote, stripSteerSenderPrefix } from "./ChatTimelineItems";
 import { AgentAvatar } from "../AgentAvatar";
 import { Pressable } from "../ui/pressable";
+import { stagedAttachmentParts } from "./messageAttachments";
+import { StagedAttachmentItems } from "./StagedAttachmentItems";
 import { CoordinationPost } from "../../../thin-client/renderer/CoordinationPost";
 import { usePlainReferences } from "./agent-prose";
 export { usePlainReferences } from "./agent-prose";
@@ -457,7 +459,13 @@ function ReportLogo({ update, first }: { update: WorkerUpdate; first: boolean })
  * What an outside tool relayed through AO's API (`[via Grok Bot] …`) draws the
  * same way under the tool's name, in any chat. Any other message draws as `children`.
  */
-export function FromAgent({ item, queued, children }: { item: ConversationItem; queued?: boolean; children: ReactNode }) {
+export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {
+	item: ConversationItem;
+	queued?: boolean;
+	children: ReactNode;
+	sessionId: string;
+	apiBaseUrl: string | null;
+}) {
 	const { t } = useTranslation();
 	const updates = workerUpdatesOf(item);
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
@@ -465,9 +473,15 @@ export function FromAgent({ item, queued, children }: { item: ConversationItem; 
 	const via = relayedVia(item);
 	// The steer renderer also owns attachments, annotations and delivery warnings.
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" && update) return <>{children}</>;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (update || via)) return (
-		<CoordinationPost text={update?.body ?? via!.body} createdAt={item.createdAt} sessionId={update?.sessionId} projectId={update?.projectId} name={update?.name ?? via?.name} queued={queued} midTurn={item.kind === "activity"} />
-	);
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (update || via)) {
+		const text = update?.body ?? via!.body;
+		const { body, attachments } = stagedAttachmentParts(text);
+		return (
+			<CoordinationPost text={body} originalText={text} createdAt={item.createdAt} sessionId={update?.sessionId} projectId={update?.projectId} name={update?.name ?? via?.name} queued={queued} midTurn={item.kind === "activity"}>
+				<StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Assignment attachments" className="mt-2" />
+			</CoordinationPost>
+		);
+	}
 	if (via) {
 		return (
 			<SenderRow

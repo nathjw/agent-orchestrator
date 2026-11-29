@@ -4726,7 +4726,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 			...source,
 			text: `READ-ONLY follow-up report. ${"Adapter evidence and implementation details. ".repeat(20)}END OF REPORT`,
 		};
-		render(<OriginMessage message={message} />);
+		render(<OriginMessage sessionId="receiving-task" message={message} />);
 
 		expect(screen.getByRole("button", { name: "Show full report" })).toHaveAttribute(
 			"aria-expanded",
@@ -4756,7 +4756,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 			].join("\n"),
 		};
 
-		const { container } = render(<OriginMessage message={message} />);
+		const { container } = render(<OriginMessage sessionId="receiving-task" message={message} />);
 
 		expect(screen.getByText("checkpoint").tagName).toBe("STRONG");
 		expect(screen.getByRole("link", { name: "Open worker" })).toHaveAttribute("href", "ao://sessions/proj/sess");
@@ -4770,7 +4770,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 
 	it("keeps a short automation alert fully visible", () => {
 		const message = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
-		const { container } = render(<OriginMessage message={{ ...message, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
+		const { container } = render(<OriginMessage sessionId="receiving-task" message={{ ...message, text: "Checks failed:\nlint exited 1\ntests exited 2" }} />);
 		expect(screen.getByText(/Checks failed:/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 		expect(container.querySelector(".chat-md")).toHaveClass("whitespace-pre-wrap");
@@ -4782,7 +4782,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		const text = "Reports since your previous turn:\n\n- **checkpoint**: [Open worker](ao://sessions/proj/sess)\n\n> Ready for review";
 		const { container } = render(
 			<ChatLinkProvider onSessionLinkOpen={onSessionLinkOpen}>
-				<OriginMessage message={{ ...source, origin: "automation", text }} />
+				<OriginMessage sessionId="receiving-task" message={{ ...source, origin: "automation", text }} />
 			</ChatLinkProvider>,
 		);
 
@@ -4802,6 +4802,7 @@ Task: Address the feedback below according to its wording. Visual adjustments ar
 		const source = chatFixture.items.find((item) => item.id === "m-4") as ConversationMessage;
 		const { container } = render(
 			<OriginMessage
+				sessionId="receiving-task"
 				message={{
 					...source,
 					origin: "automation",
