@@ -16,18 +16,79 @@ npm --prefix frontend run thin:audit
 npm --prefix frontend run thin:package
 npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
-cd backend
-go build ./...
-go test ./...
-go test -race ./...
-go vet ./...
 ```
 
 Run focused tests first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
 
 On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
 
+## Backend validation
+
+Run Go commands from `backend`, not the repository root. Start with a focused
+regression while editing, then run complete affected packages on the final code.
+For example, from the repository root:
+
+```sh
+cd backend
+go test -count=1 ./internal/storage/sqlite/store -run '^TestOutgoing'
+```
+
+Choose the test name and packages for your change; this example is not a complete
+validation run. For complete suites, follow [Go CI](../.github/workflows/go.yml).
+Its four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
+to avoid long serial runs and package-wide timeouts. SQLite-backed tests share a
+process-wide goose lock; separate test processes can make progress independently.
+
+From `backend`, on Linux with Bash 4+ and GNU tools:
+
+```sh
+# Match CI: retain race detection for our code, omit it for generated SQLite/libc.
+export GOFLAGS='-gcflags=modernc.org/...=-race=false'
+../.github/scripts/go-test-parallel.sh 4 \
+  ./internal/storage/sqlite ./internal/service/chat \
+  ./internal/session_manager ./internal/storage/sqlite/store
+```
+
+Pass only the affected packages from that list when the change does not require
+all four. The runner compiles race-enabled binaries and executes every listed
+top-level test across four processes; it does not reuse cached test results.
+Run other affected packages normally, for example:
+
+```sh
+go test -race -count=1 -timeout=10m \
+  ./internal/service/coordination ./internal/service/report ./internal/daemon
+```
+
+For a complete Linux backend test run, run the four-package command above plus
+all remaining packages (still from `backend`, with the same `GOFLAGS`):
+
+```sh
+set -o pipefail
+export skip_global_compinit=1
+go list ./... | grep -v \
+  -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
+  -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
+  | xargs go test -race -count=1 -timeout=10m
+```
+
+CI also installs `zsh` and `fish` for shell tests and sets `skip_global_compinit=1`.
+Tests may need subprocess execution and ephemeral loopback listeners. Windows
+coverage uses the separate scoped commands in the workflow; a Linux pass does
+not establish Windows coverage.
+
+From `backend`, finish backend code changes with `gofmt -l .` (expect no output),
+`go build ./...`, and `go vet ./...`; CI also runs the pinned golangci-lint version
+in the workflow. For storage or API changes, regenerate the relevant contracts
+as described below, review and commit the generated diff, then regenerate again
+to check for drift. From the repository root, check storage output with
+`git diff --exit-code -- backend/internal/storage/sqlite/gen` and
+`git ls-files --others --exclude-standard -- backend/internal/storage/sqlite/gen`
+(expect no untracked files); check API output with
+`git diff --exit-code -- backend/internal/httpd/apispec/openapi.yaml frontend/src/api/schema.ts`.
+
 ## Generated contracts
+
+Run the npm commands in this section from the repository root.
 
 The daemon API is code-first. Edit `backend/internal/httpd/controllers/dto.go` and the operation registry in `backend/internal/httpd/apispec/specgen/build.go`, including schema registration, then run:
 
@@ -42,6 +103,42 @@ Edit SQLite queries or add a migration, then run `npm run sqlc`; never hand-edit
 Use feature branches, conventional commits, and the repository PR template. Never deploy or publish release artifacts as a test.
 
 Draft PRs targeting `main` run the same selected CI lanes as ready PRs. Stacked PRs targeting another branch wait until they target `main`; the `ci:full` label runs every lane on a PR to `main`.
+
+## Tooling troubleshooting
+
+- **Linked-worktree Git permissions:** the checkout can be writable while shared
+  Git metadata is outside the sandbox. If branch creation, fetch or commit fails
+  there, request scoped permission for that Git operation. Do not relocate the
+  checkout or change shared repository configuration. Check `git status --short`,
+  `git branch --show-current` and `git rev-parse HEAD` after a checkout, including
+  a failed one.
+- **Read-only Go build cache:** set a writable scratch cache for the current shell,
+  for example `export GOCACHE="$(mktemp -d /tmp/ao-go-cache.XXXXXX)"`, and reuse it
+  for subsequent checks. This does not grant module-cache writes or network access.
+- **Missing npm or generator downloads:** a runtime-bundled `node` does not imply
+  a development installation with npm. Check `command -v node npm go` first.
+  For migration creation alone, `node scripts/create-migration.mjs <name>` runs
+  the same repository generator from the root. For sqlc, the pinned command is in
+  root `package.json`; run it from `backend` if invoking it directly. Request
+  scoped access if module downloads are blocked. `GOPROXY=off` is not a reliable
+  fallback for a versioned `go run`, even after an earlier successful generation.
+  API TypeScript generation still requires the npm development dependencies.
+- **Loopback test listeners:** `socket: operation not permitted` from `httptest`
+  or preview-port selection means the test could not open its local listener.
+  Request permission for that test command; do not change the daemon listener,
+  disable security controls or use production state to make the test pass.
+- **GitHub CLI repository and PR updates:** copy the repository identity from
+  `git remote -v` and verify it with `gh repo view OWNER/REPO --json nameWithOwner`.
+  If `gh pr edit` fails on the deprecated `projectCards` field, use the REST
+  endpoint with the same prepared description: write a JSON file containing
+  `{"body":"..."}` with a JSON encoder, then run
+  `gh api --method PATCH repos/OWNER/REPO/pulls/NUMBER --input /tmp/pr-update.json`.
+  Read the published body back and verify it. This fallback does not grant
+  publishing authority or justify changing remotes.
+
+Record other failures with their exact command and error. A subprocess launch
+failure or file-mode assertion alone does not establish an environment defect;
+keep it as an unresolved validation limitation until its cause is established.
 
 ## Desktop artwork
 
