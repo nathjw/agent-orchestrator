@@ -248,8 +248,8 @@ SELECT EXISTS(SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
 INSERT INTO work_queue_draft_mutations(item_id,project_id,revision,action,actor_session_id,created_at)
 VALUES (?,?,?,?,?,?);
 
--- name: WorkQueueItemHasDraftHistory :one
-SELECT EXISTS(SELECT 1 FROM work_queue_draft_mutations WHERE item_id=?);
+-- name: WorkQueueItemIsRetired :one
+SELECT EXISTS(SELECT 1 FROM work_queue_retired_items WHERE id=?);
 
 -- name: WorkQueueFollowupLane :one
 -- Keep the original lane's pause/occupancy barrier until that lane is removed.

@@ -36,7 +36,7 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 	var in queueAgentDraft
 	var descriptionFile string
 	var attachments []string
-	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. Only the brief, files, category and lane can be proposed. Reuse --request-id only for an exact retry. Deleted IDs with draft mutation history are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "raise", Short: "Raise an agent-authored draft for human review", Long: "Save a draft in your project with its saved defaults. Drafts never start until a person marks them pending. Only the brief, files, category and lane can be proposed. Reuse --request-id only for an exact retry. Deleted work item IDs are retired; use a fresh request ID for a new proposal.", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("description") && cmd.Flags().Changed("description-file") {
 			return usageError{fmt.Errorf("choose --description or --description-file")}
 		}

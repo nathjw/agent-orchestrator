@@ -1513,12 +1513,12 @@ func (q *Queries) WorkQueueFollowupLane(ctx context.Context, id string) (string,
 	return id_2, err
 }
 
-const workQueueItemHasDraftHistory = `-- name: WorkQueueItemHasDraftHistory :one
-SELECT EXISTS(SELECT 1 FROM work_queue_draft_mutations WHERE item_id=?)
+const workQueueItemIsRetired = `-- name: WorkQueueItemIsRetired :one
+SELECT EXISTS(SELECT 1 FROM work_queue_retired_items WHERE id=?)
 `
 
-func (q *Queries) WorkQueueItemHasDraftHistory(ctx context.Context, itemID string) (bool, error) {
-	row := q.db.QueryRowContext(ctx, workQueueItemHasDraftHistory, itemID)
+func (q *Queries) WorkQueueItemIsRetired(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workQueueItemIsRetired, id)
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err

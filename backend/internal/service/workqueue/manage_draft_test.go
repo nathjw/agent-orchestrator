@@ -255,7 +255,7 @@ func TestDraftStorageRequiresActualDraftEvenWithCurrentRevision(t *testing.T) {
 }
 
 func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
-	for _, history := range []string{"delete", "edit-delete", "edit-human-delete"} {
+	for _, history := range []string{"delete", "human-delete", "human-promote-delete", "edit-delete", "edit-human-delete"} {
 		t.Run(history, func(t *testing.T) {
 			s, st, _ := fixture(t)
 			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
@@ -265,7 +265,7 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := draftContext(t, actor.ID)
-			if history != "delete" {
+			if history == "edit-delete" || history == "edit-human-delete" {
 				edited, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Edited")})
 				if err != nil {
 					t.Fatal(err)
@@ -277,7 +277,15 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 					t.Fatal("live retry changed", replay, err)
 				}
 			}
-			if history == "edit-human-delete" {
+			if history == "human-promote-delete" {
+				promoted := false
+				saved, err := s.Edit(t.Context(), "p", item.ID, ItemInput{Revision: item.Revision, Prompt: item.Prompt, LaneID: item.LaneID, Draft: &promoted})
+				if err != nil {
+					t.Fatal(err)
+				}
+				item = saved
+			}
+			if history == "edit-human-delete" || history == "human-delete" || history == "human-promote-delete" {
 				err = s.Delete(t.Context(), "p", item.ID, item.Revision)
 			} else {
 				_, err = s.DeleteDraft(ctx, "p", item.ID, actor.ID, item.Revision)
@@ -289,15 +297,31 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 				t.Fatal(err)
 			}
 			other := queueActor(t, st, domain.SessionRecord{ProjectID: "other"})
+			in.Description = "A different replacement brief"
 			for _, caller := range []domain.SessionRecord{actor, other} {
 				_, err := s.Raise(t.Context(), caller.ProjectID, caller.ID, in)
 				var apiError *apierr.Error
 				if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "WORK_QUEUE_ITEM_RETIRED" {
 					t.Fatal("retired ID was not an explicit conflict", err)
 				}
+				queue, err := s.View(t.Context(), caller.ProjectID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.Create(t.Context(), caller.ProjectID, ItemInput{ClientRequestID: in.ClientRequestID, Prompt: in.Description, LaneID: queue.Lanes[0].ID})
+				if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "WORK_QUEUE_ITEM_RETIRED" {
+					t.Fatal("human create reused retired ID", err)
+				}
 			}
 			if _, found, err := st.GetWorkQueueItem(t.Context(), item.ID); err != nil || found {
 				t.Fatal("retired item resurrected", found, err)
+			}
+			// A delayed request from the original read cannot touch any replacement.
+			if _, err := s.EditDraft(ctx, "p", item.ID, actor.ID, AgentDraftEdit{Revision: 1, Title: draftString("Stale overwrite")}); err == nil {
+				t.Fatal("stale edit succeeded")
+			}
+			if _, err := s.DeleteDraft(ctx, "p", item.ID, actor.ID, 1); err == nil {
+				t.Fatal("stale delete succeeded")
 			}
 			// A newly authorized proposal with a fresh identity can be edited/deleted.
 			in.ClientRequestID = "fresh"
@@ -350,5 +374,40 @@ func TestAgentDraftCannotEnterCompletedLane(t *testing.T) {
 	}
 	if _, err := s.ReadDraft(draftContext(t, actor.ID), "p", finished.ID, actor.ID); err == nil {
 		t.Fatal("completed item exposed as draft")
+	}
+}
+
+func TestHumanDeletionFencesInFlightDraftMutation(t *testing.T) {
+	for _, action := range []string{"edit", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			s, st, _ := fixture(t)
+			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+			item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "in-flight", Description: "Original brief"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.d.Store = draftRaceStore{Store: st, before: func() {
+				if err := st.DeleteWorkQueueItem(t.Context(), "p", item.ID, item.Revision); err != nil {
+					t.Fatal(err)
+				}
+				replacement := item
+				replacement.Prompt, replacement.CreationHash = "Different brief", "different-intent"
+				if _, err := st.CreateWorkQueueItem(t.Context(), replacement); !errors.Is(err, domain.ErrWorkQueueItemRetired) {
+					t.Fatal("replacement reused original revision identity", err)
+				}
+			}}
+			if action == "edit" {
+				_, err = s.EditDraft(draftContext(t, actor.ID), "p", item.ID, actor.ID, AgentDraftEdit{Revision: item.Revision, Title: draftString("Stale edit")})
+			} else {
+				_, err = s.DeleteDraft(draftContext(t, actor.ID), "p", item.ID, actor.ID, item.Revision)
+			}
+			var apiError *apierr.Error
+			if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "WORK_QUEUE_CHANGED" {
+				t.Fatal("in-flight mutation was not fenced", err)
+			}
+			if _, found, err := st.GetWorkQueueItem(t.Context(), item.ID); err != nil || found {
+				t.Fatal("deleted item resurrected", found, err)
+			}
+		})
 	}
 }

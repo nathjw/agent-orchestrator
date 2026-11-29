@@ -1100,6 +1100,11 @@ type WorkQueuePause struct {
 	SnapshotJson string
 }
 
+type WorkQueueRetiredItem struct {
+	ID        string
+	DeletedAt time.Time
+}
+
 type WorkQueueUnretiredFailedInput struct {
 	ItemID    string
 	RequestID string

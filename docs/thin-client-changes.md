@@ -7,8 +7,9 @@ refine authorized project drafts without broadening human queue edit APIs or
 changing execution settings. Trusted transport identity, live actor/project
 gates and transactional revision/draft checks protect human promotion and
 admission. Original creation attribution survives; a separate mutation audit
-records edit/delete actor and time even after item deletion. Creation rejects
-reuse of an absent ID with retained draft audit, including across projects, so
+records edit/delete actor and time even after item deletion. A deletion trigger
+retires every work item ID, including human deletion before any agent mutation
+and deletion after promotion. Creation rejects retired IDs across projects, so
 new proposals cannot collide with history or inherit old revision-based calls.
 
 The existing SQLite item triggers emit normal work-queue change events. The
