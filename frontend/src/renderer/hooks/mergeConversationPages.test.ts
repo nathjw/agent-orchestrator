@@ -20,3 +20,15 @@ it("preserves the live delivery projection and tolerates legacy pages without it
  expect(mergeConversationPages([live,older])?.items[0].presentation).toEqual(presentation);
  expect(mergeConversationPages([older])?.items[0].presentation).toBeUndefined();
 });
+
+it.each(["running", "failed"] as const)("does not retire a queued source for a %s steer attempt", status => {
+	const source = { ...chatFixtureEmpty, turns: [{ id: "q", state: "queued" as const, requestedAt: "" }] };
+	const live = { ...chatFixtureEmpty, items: [{ kind: "activity" as const, id: "attempt", sequence: 4, revision: 0, activityKind: "system" as const, status, summary: "guidance", createdAt: "", detail: { event: "steer" as const, sourceTurnId: "q" } }] };
+	expect(mergeConversationPages([live, source])?.turns).toEqual(source.turns);
+});
+
+it.each(["conversationId", "activeBranchId"] as const)("does not merge another %s into the live history", field => {
+	const old = { ...chatFixtureEmpty, [field]: "different", oldestSequence: 1, hasMoreBefore: true, turns: [{ id: "foreign", state: "queued" as const, requestedAt: "" }], batchedDeliveries: [{ turnId: "foreign", deliveredWithTurnId: "lead" }] };
+	const live = { ...chatFixtureEmpty, oldestSequence: 9, hasMoreBefore: false };
+	expect(mergeConversationPages([live, old])).toMatchObject({ turns: [], items: [], oldestSequence: 9, hasMoreBefore: false, batchedDeliveries: undefined });
+});

@@ -92,3 +92,19 @@ Missing bounded report projections now retain a visibly labelled original-notice
 fallback, including the blocker/question, rather than displaying an empty response.
 The fallback stays readable outside Details; this does not change delivery facts
 or the daemon's report read bounds.
+
+## Integrated message history verification
+
+Messaging 6/6 retires stale queued source turns during page merge after exact
+carrier/promotion facts arrive, keeps turnless outgoing/passive notices between
+surrounding turn output, and includes unresolved delivery facts in existing remote
+tail refreshes. When the daemon's row/byte budget omits an unresolved source,
+only its cached history window is reconciled through bounded reads; truncated
+windows continue over the remaining mutable range. A branch change aborts that
+reconciliation, and settled rows remain cached. Active-tail notices stay above
+queued input even before later assistant output arrives. It rejects foreign
+conversation/branch pages without changing
+provider input or inventing receipt times. New integration regressions and the
+production Electron history fixture cover ordering, deduplication, reload and
+host collisions. See [coverage and repeatable checks](message-history-verification.md)
+for state/provider limits and the merge seams. No new capability or polling is added.

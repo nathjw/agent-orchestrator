@@ -1,3 +1,4 @@
+import { messageHistoryConversation, verifyMessageHistory } from "./message-history-fixture.mjs";
 import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
 import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
 import { feedbackBatch, structuredFeedbackBatch } from "../src/renderer/test/review-feedback-fixture.ts";
@@ -171,14 +172,17 @@ function pauseConversation() {
  messages:passive?[]:[...(pausePhase===8?[{id:"prior-user",turnId:"prior-turn",role:"user",origin:"human",sequence:1,text:"Run the focused checks before publication.",createdAt:at},{id:"prior-response",turnId:"prior-turn",role:"assistant",sequence:2,text:"Focused checks passed. Paused at the requested checkpoint.",createdAt:at}]:[]),{id:"pause-message",turnId:"pause-turn",role:"user",origin:"automation",sequence:pausePhase===8?3:2,text,senderSessionId:"smoke-child",senderProjectId:"smoke-project",senderDisplayName:pausePhase===2?"Task lead":"Orchestrator",createdAt:at}],
  activities:passive?[{id:"pause-notice",activityKind:"system",status:"completed",sequence:3,revision:0,summary:`Checkpoint pause: ${state}`,detail:{event:"agent.pause",pauseId:"publication-checkpoint",pauseState:state,checkpoint,pauseReason:reason,pauseLeadSessionId:"smoke-child",pauseLeadProjectId:"smoke-project",senderDisplayName:"Checkpoint task"},createdAt:at}]:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}};
 }
+const messageHistoryFocus = process.env.AO_THIN_SMOKE_MESSAGE_HISTORY_ONLY === "1";
+const messageHistoryBaseline = process.env.AO_THIN_SMOKE_MESSAGE_HISTORY_BASELINE === "1";
 const messageIntentsFocus = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY === "1";
 const messageIntentsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE === "1";
 const messageRowsFocus = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_ONLY === "1";
 const messageRowsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE === "1";
-const coordinationFocus = messageIntentsFocus || messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
+const coordinationFocus = messageHistoryFocus || messageIntentsFocus || messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
 let coordinationPhase = 0;
 function coordinationConversation() {
+ if (messageHistoryFocus) return messageHistoryConversation(coordinationPhase);
  if (messageIntentsFocus) return messageIntentsConversation(coordinationPhase);
 	if (messageRowsFocus) return messageRowsConversation(coordinationPhase);
 	const request = "smoke-parent-accessibility-review-3e134c71-86fa-469a-b23b-f6b46bd3c155";
@@ -1017,7 +1021,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1672,6 +1676,13 @@ try {
 		assert.equal(requests.some(([method, path]) => method === "POST" && /\/conversation\/(messages|steer)$/.test(path)), false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Batched PR feedback", baseline: feedbackBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (messageHistoryFocus) {
+		await verifyMessageHistory({ page, app, expect, evidence, join, baseline: messageHistoryBaseline, setPhase: phase => { coordinationPhase = phase; } });
+		assert.equal(requests.some(([method,path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Message history transitions", baseline: messageHistoryBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (messageRowsFocus) {
