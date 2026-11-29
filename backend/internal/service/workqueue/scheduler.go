@@ -664,6 +664,12 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return false, err
 		}
 		i.Phase = "running"
+		// Stop can win after launch but before starting reconciliation saves
+		// acceptance. Restore it only from confirmed startup of this same lead.
+		if found && root.TargetSessionID == i.LeadSessionID &&
+			(root.Phase == "running" || root.Phase == "finished" && root.Outcome == "completed") {
+			i.DispatchAccepted = true
+		}
 		if found && (root.Phase == "pending" || root.Phase == "dispatching") {
 			active, err := s.d.Store.ListActiveWorkQueueItems(ctx, i.ProjectID)
 			if err != nil {
