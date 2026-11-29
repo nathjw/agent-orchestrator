@@ -99,6 +99,31 @@ func (q *Queries) AcceptConversationSteerDelivery(ctx context.Context, arg Accep
 	return result.RowsAffected()
 }
 
+const acceptOutgoingNativeAttempt = `-- name: AcceptOutgoingNativeAttempt :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.state', 'sent', '$.acceptedAt', ?1, '$.diagnostic', ''),
+    status = 'completed', updated_at = ?2, revision = revision + 1
+WHERE id = ?3 AND json_extract(detail_json, '$.runtimeLaunchId') = ?4
+  AND json_extract(detail_json, '$.state') <> 'sent'
+`
+
+type AcceptOutgoingNativeAttemptParams struct {
+	AcceptedAt interface{}
+	At         time.Time
+	ID         string
+	Launch     string
+}
+
+func (q *Queries) AcceptOutgoingNativeAttempt(ctx context.Context, arg AcceptOutgoingNativeAttemptParams) error {
+	_, err := q.db.ExecContext(ctx, acceptOutgoingNativeAttempt,
+		arg.AcceptedAt,
+		arg.At,
+		arg.ID,
+		arg.Launch,
+	)
+	return err
+}
+
 const activateConversationBranch = `-- name: ActivateConversationBranch :execrows
 UPDATE conversations
 SET active_branch_id = ?, updated_at = ?
@@ -741,6 +766,31 @@ func (q *Queries) FailOrphanedReviewActivities(ctx context.Context, arg FailOrph
 		arg.UpdatedAt,
 		arg.ConversationID,
 		arg.ReviewID,
+	)
+	return err
+}
+
+const failOutgoingNativeAttempt = `-- name: FailOutgoingNativeAttempt :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.state', ?1, '$.diagnostic', ?2),
+    status = CASE WHEN ?1 = 'failed' THEN 'failed' ELSE 'pending' END,
+    updated_at = ?3, revision = revision + 1
+WHERE id = ?4 AND json_extract(detail_json, '$.state') <> 'sent'
+`
+
+type FailOutgoingNativeAttemptParams struct {
+	State      interface{}
+	Diagnostic interface{}
+	At         time.Time
+	ID         string
+}
+
+func (q *Queries) FailOutgoingNativeAttempt(ctx context.Context, arg FailOutgoingNativeAttemptParams) error {
+	_, err := q.db.ExecContext(ctx, failOutgoingNativeAttempt,
+		arg.State,
+		arg.Diagnostic,
+		arg.At,
+		arg.ID,
 	)
 	return err
 }
@@ -1968,6 +2018,36 @@ func (q *Queries) NextConversationSequence(ctx context.Context, arg NextConversa
 	var latest_sequence int64
 	err := row.Scan(&latest_sequence)
 	return latest_sequence, err
+}
+
+const outgoingActivityByID = `-- name: OutgoingActivityByID :one
+SELECT id, conversation_id, turn_id, sequence, revision, kind, status, summary, detail_json, request_id, provider_item_id, created_at, updated_at, command_output, command_output_truncated, streamed_text, streamed_text_truncated, branch_id FROM conversation_activities WHERE id = ? AND kind = 'ao_action'
+`
+
+func (q *Queries) OutgoingActivityByID(ctx context.Context, id string) (ConversationActivity, error) {
+	row := q.db.QueryRowContext(ctx, outgoingActivityByID, id)
+	var i ConversationActivity
+	err := row.Scan(
+		&i.ID,
+		&i.ConversationID,
+		&i.TurnID,
+		&i.Sequence,
+		&i.Revision,
+		&i.Kind,
+		&i.Status,
+		&i.Summary,
+		&i.DetailJson,
+		&i.RequestID,
+		&i.ProviderItemID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CommandOutput,
+		&i.CommandOutputTruncated,
+		&i.StreamedText,
+		&i.StreamedTextTruncated,
+		&i.BranchID,
+	)
+	return i, err
 }
 
 const postponeConversationTurnAutoResume = `-- name: PostponeConversationTurnAutoResume :execrows

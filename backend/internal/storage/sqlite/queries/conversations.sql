@@ -2296,3 +2296,20 @@ WHERE conversation_activities.conversation_id = sqlc.arg(conversation_id)
   )
 ORDER BY conversation_activities.sequence DESC
 LIMIT 1;
+
+-- name: OutgoingActivityByID :one
+SELECT * FROM conversation_activities WHERE id = ? AND kind = 'ao_action';
+
+-- name: FailOutgoingNativeAttempt :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.state', sqlc.arg(state), '$.diagnostic', sqlc.arg(diagnostic)),
+    status = CASE WHEN sqlc.arg(state) = 'failed' THEN 'failed' ELSE 'pending' END,
+    updated_at = sqlc.arg(at), revision = revision + 1
+WHERE id = sqlc.arg(id) AND json_extract(detail_json, '$.state') <> 'sent';
+
+-- name: AcceptOutgoingNativeAttempt :exec
+UPDATE conversation_activities
+SET detail_json = json_set(detail_json, '$.state', 'sent', '$.acceptedAt', sqlc.arg(accepted_at), '$.diagnostic', ''),
+    status = 'completed', updated_at = sqlc.arg(at), revision = revision + 1
+WHERE id = sqlc.arg(id) AND json_extract(detail_json, '$.runtimeLaunchId') = sqlc.arg(launch)
+  AND json_extract(detail_json, '$.state') <> 'sent';

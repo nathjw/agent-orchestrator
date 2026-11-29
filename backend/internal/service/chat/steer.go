@@ -124,6 +124,11 @@ func (s *Service) Steer(
 	if strings.TrimSpace(msg.Text) == "" {
 		return SteerResult{}, ErrSteerTextRequired
 	}
+	// Unkeyed agent API calls are distinct attempts, but still need a durable
+	// reservation and acceptance receipt independent of notification policy.
+	if msg.ClientMessageID == "" && msg.SenderSessionID != "" && !msg.AuthoredByUser {
+		msg.ClientMessageID = "steer:" + s.newID()
+	}
 	msg = s.resolveMessageMetadata(ctx, id, s.resolveSteerSender(ctx, msg))
 	if msg.SenderSessionID != "" {
 		msg.Origin = domain.MessageOriginAutomation

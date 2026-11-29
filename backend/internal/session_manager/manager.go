@@ -1713,6 +1713,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
 		}
 	}
+	// Untracked native initial prompts have no exact acceptance receipt. Keep
+	// their outgoing fact unconfirmed; runtime creation alone is not Sent.
+	if metadata := m.initialMessageMetadata(ctx, cfg, rec); metadata != nil && prompt != "" {
+		if store, ok := m.store.(nativeOutgoingStore); ok {
+			if _, err := store.ReserveNativeOutgoing(ctx, id, metadata.ID, launchID, prompt, metadata, m.clock()); err != nil {
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+			}
+		}
+	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
 		WorkspacePath: ws.Path,
@@ -1720,6 +1730,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		Env:           env,
 	})
 	if err != nil {
+		if metadata := m.initialMessageMetadata(ctx, cfg, rec); metadata != nil {
+			if store, ok := m.store.(nativeOutgoingStore); ok {
+				_ = store.FailNativeOutgoing(context.WithoutCancel(ctx), id, metadata.ID, "unconfirmed", agentlaunch.RedactError(err, project.Config.Env).Error(), m.clock())
+			}
+		}
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrRuntimeCreate, agentlaunch.RedactError(err, project.Config.Env))
 	}
@@ -5427,6 +5442,9 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 // SendSemanticWithOptions preserves the sender of explicitly tracked work while
 // retaining the same durable acceptance boundary as internal report delivery.
 func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
+	if handled, err := m.replayNativeOutgoing(ctx, id, domain.WrapReportDelivery(clientMessageID, message), clientMessageID, options); handled {
+		return err
+	}
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
 		return err
@@ -5471,7 +5489,7 @@ func (m *Manager) SendSemanticWithOptions(ctx context.Context, id domain.Session
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
 		return receipts.SemanticDeliveryAccepted(stopCtx, id, launchID, clientMessageID)
 	}
-	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation); err != nil {
+	if err := m.sendWithConfirmationStop(ctx, id, wrapped, clientMessageID, options, stopConfirmation, true); err != nil {
 		// A pane write whose activity confirmation could not be observed is not
 		// fatal here: SendSemantic's own durable acceptance loop below is
 		// authoritative and correlates this exact message through its submission
@@ -5551,7 +5569,7 @@ func (m *Manager) InterruptTUI(ctx context.Context, id domain.SessionID) error {
 // retries. Ordinary callers leave it empty; the outbox preserves the key across
 // restart, rollback, and even a second overlapping handoff.
 func (m *Manager) send(ctx context.Context, id domain.SessionID, message, clientMessageID string, options ports.MessageDeliveryOptions) error {
-	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil)
+	return m.sendWithConfirmationStop(ctx, id, message, clientMessageID, options, nil, false)
 }
 
 func (m *Manager) sendWithConfirmationStop(
@@ -5560,7 +5578,8 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) error {
+	trustedEnvelope bool,
+) (sendErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
@@ -5569,6 +5588,11 @@ func (m *Manager) sendWithConfirmationStop(
 		return fmt.Errorf("send %s: interface transition: %w", id, err)
 	} else if queued {
 		return nil
+	}
+	// A native attempt survives interface changes. Read it before Chat can
+	// enqueue a second instruction or overwrite its original acceptance evidence.
+	if handled, err := m.replayNativeOutgoing(ctx, id, message, clientMessageID, options); handled {
+		return err
 	}
 	// Chat mode has no pane to type into, so it does not go through the messenger
 	// at all. Without this branch the send reached the runtime guard and was
@@ -5579,7 +5603,21 @@ func (m *Manager) sendWithConfirmationStop(
 		return err
 	}
 
-	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
+	untrackedDelivery := clientMessageID == ""
+	// Logging uses trusted provenance, not envelope-like text in the body.
+	key, finish, preWrite, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
+	if err != nil {
+		return err
+	}
+	if duplicate {
+		return nil
+	}
+	clientMessageID = key
+	writeAttempted := false
+	defer func() { finish(sendErr, writeAttempted) }()
+	// Semantic sends explicitly identify their daemon-added envelope. An authored
+	// agent body that resembles one must still get the reserved outer delivery ID.
+	if _, coordination := domain.CoordinationDeliveryID(message); (!coordination || (nativeOutgoingAuthor(options) && !trustedEnvelope)) && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
 			deliveryID = "session-send:" + m.newLaunchID()
@@ -5654,7 +5692,10 @@ func (m *Manager) sendWithConfirmationStop(
 	if message != "" && encoder != nil {
 		terminalMessage = encoder.EncodeTerminalMessage(message)
 	}
-	outcome, err := m.messenger.DeliverWithComposerCheck(ctx, id, terminalMessage, composerBusy, afterWrite)
+	outcome, err := m.messenger.DeliverChecked(ctx, id, terminalMessage, preWrite, composerBusy, afterWrite)
+	// The guard returns Sent once native I/O is attempted, even on write errors.
+	// Preparation and guard failures before that boundary remain safe to retry.
+	writeAttempted = outcome == sessionguard.Sent
 	if err != nil {
 		return fmt.Errorf("send %s: %w", id, err)
 	}
@@ -5676,7 +5717,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && untrackedDelivery {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return fmt.Errorf("record interaction: %w", err)

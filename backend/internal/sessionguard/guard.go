@@ -233,7 +233,21 @@ func (g *Guard) DeliverWithComposerCheck(
 	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
 	after func(context.Context) error,
 ) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, composerBusy, after)
+	return g.DeliverChecked(ctx, id, msg, nil, composerBusy, after)
+}
+
+// DeliverChecked adds a caller-owned pre-write proof to ordinary delivery.
+// The proof uses the guard's fresh session read while input admission is held,
+// before composer inspection or native I/O. A refusal never attempts a write.
+func (g *Guard) DeliverChecked(
+	ctx context.Context,
+	id domain.SessionID,
+	msg string,
+	preWrite func(context.Context, domain.SessionRecord) error,
+	composerBusy func(context.Context, domain.SessionRecord) (bool, func()),
+	after func(context.Context) error,
+) (Outcome, error) {
+	return g.sendThenChecked(ctx, id, msg, g.refuseDeliver, preWrite, composerBusy, after)
 }
 
 // DeliverUnderMutation applies the same just-in-time session safety checks as
@@ -391,10 +405,10 @@ func (g *Guard) NudgeCoordination(ctx context.Context, id domain.SessionID, msg 
 // available without scraping the terminal. Fail closed: a store error
 // suppresses the write rather than pressing Enter on an unknown state.
 func (g *Guard) send(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool)) (Outcome, error) {
-	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil)
+	return g.sendThenChecked(ctx, id, msg, refuse, nil, nil, nil)
 }
 
-func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
+func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func()), after func(context.Context) error) (Outcome, error) {
 	g.leaseMu.RLock()
 	lease := g.lease
 	g.leaseMu.RUnlock()
@@ -406,7 +420,7 @@ func (g *Guard) sendThenChecked(ctx context.Context, id domain.SessionID, msg st
 		}
 		defer release()
 	}
-	outcome, err := g.sendAdmitted(ctx, id, msg, refuse, composerBusy)
+	outcome, err := g.sendAdmittedChecked(ctx, id, msg, refuse, preWrite, composerBusy)
 	if err == nil && outcome == Sent && after != nil {
 		if afterErr := after(ctx); afterErr != nil {
 			return outcome, afterErr

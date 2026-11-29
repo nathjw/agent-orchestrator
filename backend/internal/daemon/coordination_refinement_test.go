@@ -29,10 +29,18 @@ func TestCoordinationProgressPersistsOneNoticeWithoutControllerOrTurn(t *testing
 		}
 	}
 	snapshot, err := st.LoadConversationSnapshot(t.Context(), conversation.ID)
-	if err != nil || len(snapshot.Messages) != 0 || len(snapshot.Turns) != 0 || len(snapshot.Activities) != 1 {
+	if err != nil || len(snapshot.Messages) != 0 || len(snapshot.Turns) != 0 || len(snapshot.Activities) != 2 {
 		t.Fatal(snapshot, err)
 	}
 
+	outgoing := snapshot.Activities[1]
+	var outgoingDetail map[string]any
+	if err := json.Unmarshal(outgoing.Detail, &outgoingDetail); err != nil {
+		t.Fatal(err)
+	}
+	if outgoing.Kind != domain.ActivityKindAOAction || outgoingDetail["action"] != "message.outgoing" || outgoingDetail["state"] != "recorded" || outgoingDetail["acceptedAt"] != nil || outgoingDetail["recordedAt"] == nil || outgoingDetail["text"] != in.Message {
+		t.Fatalf("outgoing progress=%v", outgoingDetail)
+	}
 	activity := snapshot.Activities[0]
 	var detail struct {
 		Text     string                  `json:"text"`

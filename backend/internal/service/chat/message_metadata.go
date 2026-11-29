@@ -30,3 +30,27 @@ func (s *Service) resolveMessageMetadata(ctx context.Context, target domain.Sess
 	}
 	return msg
 }
+
+// InitialChatPrompt preserves the accepted child identity and actual author.
+// Its existing queue/controller path still owns admission and provider work.
+func (s *Service) InitialChatPrompt(ctx context.Context, id domain.SessionID, text string, metadata *domain.MessageMetadata, queued bool) (string, error) {
+	// Keep the opening task prompt's existing recovery semantics: manual retry
+	// and usage-limit auto-resume require the legacy human origin. Structured
+	// metadata and sender fields independently record the actual agent author.
+	msg := ports.ChatUserMessage{Text: text, Origin: domain.MessageOriginHuman, MessageMetadata: metadata, ClientMessageID: metadata.ID}
+	if metadata.Sender != nil {
+		msg.SenderSessionID = string(metadata.Sender.SessionID)
+		msg.SenderProjectID = string(metadata.Sender.ProjectID)
+		msg.SenderDisplayName = metadata.Sender.DisplayName
+	}
+	if queued {
+		turn, err := s.QueueUserMessage(ctx, id, msg)
+		return turn.ID, err
+	}
+	controller, err := s.Controller(id)
+	if err != nil {
+		return "", err
+	}
+	turn, err := controller.Send(ctx, msg)
+	return turn.ID, err
+}

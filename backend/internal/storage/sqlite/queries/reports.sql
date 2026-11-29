@@ -118,3 +118,8 @@ UPDATE reports
 SET delivery_state = 'pending', claim_token = '', claimed_at = NULL,
     last_error = 'delivery claim recovered after daemon restart'
 WHERE delivery_state = 'claimed';
+
+-- name: BindReportBatchRecipient :exec
+UPDATE reports SET message_metadata_json = json_set(message_metadata_json, '$.recipient', json(sqlc.arg(recipient)))
+WHERE project_id = sqlc.arg(project_id) AND claim_token = sqlc.arg(claim_token)
+  AND delivery_state = 'claimed' AND json_valid(message_metadata_json);

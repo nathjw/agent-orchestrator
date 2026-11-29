@@ -410,6 +410,9 @@ func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context
 			return err
 		}
 		applied = true
+		if err := acceptNativeOutgoing(ctx, q, rec.ID, rec.Metadata.RuntimeLaunchID, acceptedDeliveryID, rec.UpdatedAt); err != nil {
+			return err
+		}
 		if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI || rec.Metadata.RuntimeLaunchID == "" || signal.SubagentID != "" {
 			return nil
 		}

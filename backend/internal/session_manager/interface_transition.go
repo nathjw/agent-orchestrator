@@ -1574,7 +1574,14 @@ func (m *Manager) deliverTransitionMessages(
 	// delivery attempt, so nothing is lost or concatenated.
 	for _, message := range messages {
 		if err := m.send(ctx, transition.SessionID, message.Message, message.ClientMessageID, ports.MessageDeliveryOptions{Purpose: message.Purpose, MessageMetadata: message.MessageMetadata, AuthoredByUser: message.AuthoredByUser, SenderSessionID: message.SenderSessionID, InteractionAt: message.CreatedAt}); err != nil {
-			return fmt.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
+			deliveryErr := fmt.Errorf("deliver transition %s message %d: %w", transition.ID, message.ID, err)
+			if errors.Is(err, errRetiredNativeOutgoing) {
+				// The runtime changed after the pending snapshot. The shared store
+				// eligibility view excludes this retained attempt on subsequent reads;
+				// do not acknowledge it or schedule an error retry for it.
+				continue
+			}
+			return deliveryErr
 		}
 		if err := store.MarkSessionInterfaceTransitionMessageDelivered(ctx, message.ID, m.clock()); err != nil {
 			return fmt.Errorf("acknowledge transition %s message %d: %w", transition.ID, message.ID, err)
@@ -1642,6 +1649,25 @@ func (m *Manager) queueDuringInterfaceTransition(
 	}
 	if strings.TrimSpace(clientMessageID) == "" {
 		clientMessageID = "interface-transition:" + m.newLaunchID()
+	}
+	if options.MessageMetadata == nil && !options.AuthoredByUser && options.SenderSessionID != "" {
+		sender, found, err := m.store.GetSession(ctx, domain.SessionID(options.SenderSessionID))
+		if err != nil {
+			return true, err
+		}
+		if found {
+			recipient, found, err := m.store.GetSession(ctx, id)
+			if err != nil {
+				return true, err
+			}
+			if found {
+				metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, clientMessageID, options.Purpose, domain.SessionMessageIdentity(sender))
+				metadata.Sender = &metadata.Emitter
+				identity := domain.SessionMessageIdentity(recipient)
+				metadata.Recipient = &identity
+				options.MessageMetadata = metadata
+			}
+		}
 	}
 	at := options.InteractionAt
 	if at.IsZero() {

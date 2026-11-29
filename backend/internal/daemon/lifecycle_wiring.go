@@ -918,3 +918,7 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 func (c chatLauncher) StopTaskChat(ctx context.Context, id domain.SessionID) error {
 	return c.svc.StopTaskChat(ctx, id)
 }
+
+func (c chatLauncher) InitialChatPrompt(ctx context.Context, id domain.SessionID, text string, metadata *domain.MessageMetadata, queued bool) (string, error) {
+	return c.svc.InitialChatPrompt(ctx, id, text, metadata, queued)
+}
