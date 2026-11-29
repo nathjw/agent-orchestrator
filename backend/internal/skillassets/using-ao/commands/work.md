@@ -106,9 +106,10 @@ Use `ao work-queue lane pause LANE` or `ao work-queue lane resume LANE`
 new admissions. Pausing preserves running work and other lanes; resuming still
 requires the project queue to be started. Lane pauses survive Stop/Start and restarts.
 
-When the daemon sends an `[AO project work queue]` message, run its exact pinned
-`ao work-queue launch ITEM --attempt ATTEMPT` command once, then end the startup
-turn. The daemon supplies the saved prompt/settings and subscribes to completion.
+The daemon starts admitted items directly with their saved prompt/settings and
+subscribes to completion. Its `NO ACTION NEEDED` startup notice identifies the
+existing lead and is informational only. Do not run a launch command, message the
+lead with startup instructions, or spawn a replacement.
 A completed turn is not a completed item: commit, push, open/track the PR with
 `ao session claim-pr PR --no-takeover`, and address CI/configured review feedback.
 The daemon advances the lane at Ready, or after merging when Auto merge is saved.

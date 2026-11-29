@@ -25,6 +25,12 @@ A pause is a persisted request to a named lead, not termination or a task lock. 
 
 Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval. Authorized project agents can read, partially edit and delete unadmitted planning drafts using explicit revisions, including drafts from earlier sessions. Omitted attachments are preserved; use stable saved references for file changes. Conflicts require reviewing the latest state, and a repeated deletion reports not found. See the [draft command reference](../backend/internal/skillassets/using-ao/commands/work-queue.md).
 
+The daemon launches admitted work directly through its durable coordination request,
+using the saved prompt and settings. After confirmed startup it sends a deduplicated
+`NO ACTION NEEDED` notice identifying the lead to the project Orchestrator. No
+Orchestrator command or acknowledgement is required; notice delivery does not gate
+task progress.
+
 Queue stop/start transitions send concise `NO ACTION NEEDED` notices to the project's
 existing Orchestrator. Stop notices identify queue-owned tasks and agents, distinguish
 pending or failed shutdown from confirmed shutdown, and prohibit manual messages or

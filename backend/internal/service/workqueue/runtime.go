@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -26,7 +27,7 @@ type Runtime interface {
 	NotifyQueueState(context.Context, domain.WorkQueueStateNotice) error
 	Capture(context.Context, domain.WorkQueueItem, int64) error
 	Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error)
-	Startup(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
+	NotifyStarted(context.Context, domain.WorkQueueItem) error
 	Launch(context.Context, domain.WorkQueueItem) (domain.CoordinationWork, error)
 	Work(context.Context, string) (domain.CoordinationWork, bool, error)
 	Starting(context.Context, string) (bool, error)
@@ -103,18 +104,16 @@ func (r SessionRuntime) Orchestrator(ctx context.Context, p domain.ProjectID) (d
 	return v.ID, err
 }
 
-// Startup records one exact daemon-owned launch instruction.
-func (r SessionRuntime) Startup(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	// A queued dispatch keeps its original bytes across daemon replacement.
-	if saved, found, err := r.Work(ctx, i.DispatchID); err != nil || found {
-		return saved, err
+// NotifyStarted records an informational receipt independently of task execution.
+// Its identity is per item, so resume/recovery never re-announces the same lead.
+func (r SessionRuntime) NotifyStarted(ctx context.Context, i domain.WorkQueueItem) error {
+	id := "queue-started-" + i.ID
+	if _, found, err := r.Work(ctx, id); err != nil || found {
+		return err
 	}
-	command, err := r.cliCommand()
-	if err != nil {
-		return domain.CoordinationWork{}, err
-	}
-	message := fmt.Sprintf("[AO project work queue] Start the saved work item by running this exact command once:\n%s work-queue launch %s --attempt %s\nUse this executable even if your PATH contains an older ao. The daemon supplies its saved prompt and agent settings. Return after the command succeeds. Do not inspect APIs, rewrite the brief, spawn a separate lead, poll, sleep, or manually report completion. A failed command must be reported, not bypassed.", command, i.ID, i.Attempt)
-	return r.Coordination.TrackQueueInput(ctx, i.DispatchID, i.OrchestratorID, message, queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, i.DispatchID))
+	message := fmt.Sprintf("NO ACTION NEEDED — The daemon started work queue item %s (%s). Lead: ao://sessions/%s/%s. The saved prompt and agent settings were applied automatically. This is an FYI; do not send startup instructions, run a launch command, or spawn another lead. The daemon owns queue progress and will report decisions or blockers separately. Existing queue stop, pause and cancellation controls still apply.", i.ID, compactNoticeName(i.Title), url.PathEscape(string(i.ProjectID)), url.PathEscape(string(i.LeadSessionID)))
+	_, err := r.Coordination.TrackQueueInput(ctx, id, i.OrchestratorID, message, queueMessageMetadata(i, domain.MessageIntentProgress, id))
+	return err
 }
 
 func (r SessionRuntime) cliCommand() (string, error) {

@@ -63,13 +63,10 @@ func (r *fakeRuntime) NotifyAttention(_ context.Context, i domain.WorkQueueItem,
 func (r *fakeRuntime) Orchestrator(context.Context, domain.ProjectID) (domain.SessionID, error) {
 	return "orchestrator", nil
 }
-func (r *fakeRuntime) Startup(_ context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
-	if w, ok := r.work[i.DispatchID]; ok {
-		return w, nil
-	}
-	w := domain.CoordinationWork{ID: i.DispatchID, Phase: "pending"}
-	r.work[w.ID] = w
-	return w, nil
+func (r *fakeRuntime) NotifyStarted(_ context.Context, i domain.WorkQueueItem) error {
+	id := "queue-started-" + i.ID
+	r.work[id] = domain.CoordinationWork{ID: id, Phase: "pending"}
+	return nil
 }
 func (r *fakeRuntime) Launch(_ context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
 	id := domain.WorkQueueLeadRequestID(i.ID)
@@ -185,7 +182,7 @@ func start(t *testing.T, s *Service) {
 		t.Fatal(err)
 	}
 }
-func TestSchedulingRequiresStartAndSerializesOrchestrator(t *testing.T) {
+func TestSchedulingStartsLeadsWithoutOrchestratorAction(t *testing.T) {
 	s, _, rt := fixture(t)
 	v := view(t, s)
 	a := v.Lanes[0].ID
@@ -203,8 +200,8 @@ func TestSchedulingRequiresStartAndSerializesOrchestrator(t *testing.T) {
 	start(t, s)
 	sweep(t, s, 6)
 	first = read(t, s, first.ID)
-	if first.Phase != "starting" || read(t, s, parallel.ID).State != "pending" {
-		t.Fatal("two orchestrator startups")
+	if first.Phase != "running" || read(t, s, parallel.ID).State != "in_progress" {
+		t.Fatal("daemon did not start independent lanes")
 	}
 	if _, err = s.Launch(t.Context(), first.ID, "wrong", "orchestrator"); err == nil {
 		t.Fatal("accepted stale token")
@@ -221,7 +218,7 @@ func TestSchedulingRequiresStartAndSerializesOrchestrator(t *testing.T) {
 		t.Fatal("duplicated lead")
 	}
 	sweep(t, s, 5)
-	if read(t, s, parallel.ID).Phase != "starting" || read(t, s, second.ID).State != "pending" {
+	if read(t, s, parallel.ID).Phase != "running" || read(t, s, second.ID).State != "pending" {
 		t.Fatal("lane order or parallelism lost")
 	}
 	rt.ready[first.ID] = true
@@ -229,8 +226,8 @@ func TestSchedulingRequiresStartAndSerializesOrchestrator(t *testing.T) {
 	if read(t, s, first.ID).State != "completed" {
 		t.Fatal("ready task did not release lane")
 	}
-	if read(t, s, second.ID).State != "pending" {
-		t.Fatal("second orchestrator startup still reserved")
+	if read(t, s, second.ID).State != "in_progress" {
+		t.Fatal("released lane did not admit next item")
 	}
 }
 func TestStopWinsStaleClientAndDoesNotFreeLaneUntilConfirmed(t *testing.T) {
@@ -331,25 +328,22 @@ func TestCreateReplayFreezesDefaultsAndListBoundsPrompts(t *testing.T) {
 		t.Fatal("conflicting create accepted")
 	}
 }
-func TestStartupWithoutLaunchIsVisibleAndDoesNotSkipLaneHead(t *testing.T) {
+func TestAutomaticStartupDoesNotWaitForOrchestratorOrSkipLaneHead(t *testing.T) {
 	s, _, rt := fixture(t)
-	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
+	i := add(t, s, "automatic", view(t, s).Lanes[0].ID)
 	next := add(t, s, "next", i.LaneID)
 	start(t, s)
-	sweep(t, s, 3)
+	sweep(t, s, 2)
 	i = read(t, s, i.ID)
+	// An old orchestrator turn ending without a launch is irrelevant now.
 	rt.work[i.DispatchID] = domain.CoordinationWork{ID: i.DispatchID, Phase: "finished", Outcome: "completed"}
-	sweep(t, s, 5)
-	failed := read(t, s, i.ID)
-	if failed.State != "pending" || failed.Error == "" || read(t, s, next.ID).State != "pending" {
-		t.Fatal("startup silently skipped")
+	sweep(t, New(s.d), 8)
+	started := read(t, s, i.ID)
+	if started.Phase != "running" || started.Error != "" || read(t, s, next.ID).State != "pending" || rt.launches != 1 {
+		t.Fatal("automatic startup waited for an agent or skipped the lane head", started)
 	}
-	if err := s.Retry(t.Context(), "p", failed.ID, failed.Revision); err != nil {
-		t.Fatal(err)
-	}
-	sweep(t, s, 1)
-	if read(t, s, i.ID).Attempt == i.Attempt {
-		t.Fatal("retry reused an ended startup")
+	if _, found := rt.work["queue-started-"+i.ID]; !found {
+		t.Fatal("confirmed startup did not notify the orchestrator")
 	}
 }
 func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
@@ -601,5 +595,71 @@ func TestUntitledCreateRetainsLegacyFingerprint(t *testing.T) {
 	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "legacy", LaneID: lane, Prompt: "Original brief"})
 	if err != nil || item.Title != "" {
 		t.Fatal("upgrade broke an untitled create retry", item, err)
+	}
+}
+
+type failedStartedNoticeRuntime struct{ *fakeRuntime }
+
+func (r failedStartedNoticeRuntime) NotifyStarted(context.Context, domain.WorkQueueItem) error {
+	return errors.New("FYI unavailable")
+}
+
+func TestStartedNoticeFailureDoesNotGateWorkOrSpendRetries(t *testing.T) {
+	s, _, rt := fixture(t)
+	s.d.Runtime = failedStartedNoticeRuntime{rt}
+	i := add(t, s, "fyi", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 10)
+	item := read(t, s, i.ID)
+	if item.Phase != "running" || item.LeadSessionID == "" || item.RuntimeFailures != 0 || item.Error != "" || rt.launches != 1 {
+		t.Fatal("FYI blocked automatic startup", item, rt.launches)
+	}
+	rt.ready[i.ID] = true
+	sweep(t, New(s.d), 2)
+	if item := read(t, s, i.ID); item.State != "completed" || item.Error != "" || rt.launches != 1 {
+		t.Fatal("FYI gated completion", item, rt.launches)
+	}
+}
+
+func TestAutomaticStartupRetiresSavedOrchestratorCommand(t *testing.T) {
+	s, st, rt := fixture(t)
+	i := add(t, s, "old-startup", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 2)
+	i = read(t, s, i.ID)
+	caller := coordinationActor(t, st)
+	w := domain.CoordinationWork{ID: i.DispatchID, CallerSessionID: caller, TargetSessionID: caller, Operation: "send", PayloadJSON: "{}", RequestHash: "old-command", CreatedAt: time.Now()}
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.HoldWork(t.Context(), w)
+	if err != nil || !held {
+		t.Fatal("old launch command was delivered", held, err)
+	}
+	sweep(t, New(s.d), 8)
+	if item := read(t, s, i.ID); item.Phase != "running" || rt.launches != 1 {
+		t.Fatal("saved command prevented daemon launch", item, rt.launches)
+	}
+}
+
+func TestStopBeforeAutomaticLaunchPreservesUnstartedItem(t *testing.T) {
+	s, _, rt := fixture(t)
+	i := add(t, s, "stop-before-launch", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 2) // Claimed with an orchestrator, before launching the lead.
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, New(s.d), 5)
+	if got := read(t, s, i.ID); got.Phase != "paused" || got.LeadSessionID != "" || rt.launches != 0 {
+		t.Fatal("Stop lost to automatic launch", got, rt.launches)
+	}
+	if _, found := rt.work["queue-started-"+i.ID]; found {
+		t.Fatal("unstarted work produced a started FYI")
+	}
+	start(t, s)
+	sweep(t, s, 8)
+	if got := read(t, s, i.ID); got.Phase != "running" || rt.launches != 1 {
+		t.Fatal("Start did not resume automatic admission", got, rt.launches)
 	}
 }

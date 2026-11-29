@@ -27,6 +27,7 @@ type Store interface {
 	PublishWorkQueueStateNotice(context.Context, domain.ProjectID, string) error
 	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	SetCoordinationWakeState(context.Context, string, string, string, time.Time) error
+	FinishCoordinationWork(context.Context, string, string, string, string, time.Time) error
 	ListFailedWorkQueueInputs(context.Context, string) ([]domain.CoordinationWork, error)
 	UncertainWorkQueueInput(context.Context, string) (string, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)

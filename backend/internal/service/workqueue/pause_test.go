@@ -16,7 +16,7 @@ func TestPauseWaitsForStartupWithoutAttentionOrRepeatedWrites(t *testing.T) {
 			s, _, rt := fixture(t)
 			i := add(t, s, "startup", view(t, s).Lanes[0].ID)
 			start(t, s)
-			sweep(t, s, 3)
+			sweep(t, s, 2)
 			i = read(t, s, i.ID)
 			rt.starting = true
 			if cancelItem {

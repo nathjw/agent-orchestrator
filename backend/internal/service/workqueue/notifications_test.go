@@ -14,7 +14,7 @@ import (
 )
 
 func TestStartupFailureNotificationPersistsAndDeduplicates(t *testing.T) {
-	for _, stage := range []string{"orchestrator ended", "lead failed", "lead failed with session"} {
+	for _, stage := range []string{"lead failed", "lead failed with session"} {
 		t.Run(stage, func(t *testing.T) {
 			s, st, rt := fixture(t)
 			hub := notify.NewHub()
@@ -26,12 +26,9 @@ func TestStartupFailureNotificationPersistsAndDeduplicates(t *testing.T) {
 				t.Fatal(err)
 			}
 			start(t, s)
-			sweep(t, s, 3)
+			sweep(t, s, 2)
 			i = read(t, s, i.ID)
-			rt.work[i.DispatchID] = domain.CoordinationWork{ID: i.DispatchID, Phase: "finished", Outcome: "failed", ErrorMessage: "Provider unavailable"}
-			if strings.HasPrefix(stage, "lead failed") {
-				rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "failed", ErrorMessage: "Worktree setup failed"}
-			}
+			rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "failed", ErrorMessage: "Worktree setup failed"}
 			if stage == "lead failed with session" {
 				w := rt.work[domain.WorkQueueLeadRequestID(i.ID)]
 				w.TargetSessionID = "partial-lead"
@@ -74,19 +71,6 @@ func TestStartupFailureNotificationPersistsAndDeduplicates(t *testing.T) {
 				t.Fatalf("duplicate live event: %+v", event)
 			default:
 			}
-			if stage == "orchestrator ended" {
-				failed := read(t, s, i.ID)
-				if err := s.Retry(t.Context(), "p", i.ID, failed.Revision); err != nil {
-					t.Fatal(err)
-				}
-				sweep(t, s, 3)
-				retry := read(t, s, i.ID)
-				rt.work[retry.DispatchID] = domain.CoordinationWork{Phase: "finished", Outcome: "failed", ErrorMessage: "Second failure"}
-				sweep(t, s, 1)
-				if count, err := st.CountUnreadNotifications(t.Context()); err != nil || count != 1 {
-					t.Fatalf("new attempt did not notify: %d, %v", count, err)
-				}
-			}
 		})
 	}
 }
@@ -112,9 +96,9 @@ func TestStartupNotificationRecoversAfterDeliveryFailure(t *testing.T) {
 	s.d.Notifications = sink
 	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
 	start(t, s)
-	sweep(t, s, 3)
+	sweep(t, s, 2)
 	i = read(t, s, i.ID)
-	rt.work[i.DispatchID] = domain.CoordinationWork{Phase: "finished", Outcome: "failed"}
+	rt.work[domain.WorkQueueLeadRequestID(i.ID)] = domain.CoordinationWork{Phase: "finished", Outcome: "failed"}
 	sweep(t, s, 1)
 	if len(sink.intents) != 0 || read(t, s, i.ID).Error == "" {
 		t.Fatal("failure fact was not saved independently of delivery")
