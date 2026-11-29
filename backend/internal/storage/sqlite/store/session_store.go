@@ -493,9 +493,10 @@ func (s *Store) SetSessionHibernated(ctx context.Context, id domain.SessionID, e
 
 // SetSessionRuntimeReleased records that AO destroys launchID's terminal on
 // purpose, keeping the session. It writes nothing unless launchID is still the
-// session's current launch.
+// session's current launch. Callers hold an agent-operation lease, so competing
+// durable ownership must return a conflict rather than wait for recovery.
 func (s *Store) SetSessionRuntimeReleased(ctx context.Context, id domain.SessionID, launchID string) (bool, error) {
-	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (bool, error) {
 		rows, err := q.SetSessionRuntimeReleased(ctx, gen.SetSessionRuntimeReleasedParams{ID: id, LaunchID: launchID})
 		if err != nil {
 			return false, fmt.Errorf("set session runtime release for %s: %w", id, err)

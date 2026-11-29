@@ -3439,6 +3439,10 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExite
 	}
 	defer m.endAgentOperation(id, agentOperationExit)
 
+	if err := m.checkTaskMutationUnderAgentLease(ctx, id); err != nil {
+		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+	}
+
 	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: interface transition: %w", id, err)
 	} else if active {

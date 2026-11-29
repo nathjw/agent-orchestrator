@@ -99,9 +99,10 @@ func (s *Store) prepareTaskAgentDeletion(ctx context.Context, tx *sql.Tx, parent
 }
 
 // SetTaskAgentStopPending fences input and checkout cleanup until all owned resources stop.
+// It refuses competing ownership while the caller holds an agent-operation lease.
 func (s *Store) SetTaskAgentStopPending(ctx context.Context, id domain.SessionID, pending bool) error {
-	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
-		_, err := q.SetTaskAgentStopPending(ctx, gen.SetTaskAgentStopPendingParams{ID: id, Pending: pending})
-		return err
+	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (int64, error) {
+		return q.SetTaskAgentStopPending(ctx, gen.SetTaskAgentStopPendingParams{ID: id, Pending: pending})
 	})
+	return err
 }
