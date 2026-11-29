@@ -437,6 +437,8 @@ func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "REVIEW_NOT_FOUND", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrReviewAlreadyRunning):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_ALREADY_RUNNING", err.Error(), nil)
+	case errors.Is(err, reviewsvc.ErrFeedbackOutstanding):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_FEEDBACK_OUTSTANDING", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrHeadAlreadyReviewed):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_HEAD_ALREADY_REVIEWED", err.Error(), nil)
 	case errors.Is(err, reviewsvc.ErrPROwnedElsewhere):

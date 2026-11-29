@@ -30,6 +30,7 @@ var (
 	ErrNotFound             = reviewcore.ErrNotFound
 	ErrConflict             = reviewcore.ErrConflict
 	ErrReviewAlreadyRunning = reviewcore.ErrReviewAlreadyRunning
+	ErrFeedbackOutstanding  = reviewcore.ErrFeedbackOutstanding
 	ErrHeadAlreadyReviewed  = reviewcore.ErrHeadAlreadyReviewed
 	ErrPROwnedElsewhere     = reviewcore.ErrPROwnedElsewhere
 	ErrAgentBinaryNotFound  = ports.ErrAgentBinaryNotFound

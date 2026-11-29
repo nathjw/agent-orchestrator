@@ -516,6 +516,7 @@ func TestReviewsTriggerMapsSameCommitConflictsTo409(t *testing.T) {
 		code string
 	}{
 		{fmt.Errorf("%w: codex is already reviewing PR #1 head abc", reviewcore.ErrReviewAlreadyRunning), "REVIEW_ALREADY_RUNNING"},
+		{fmt.Errorf("%w: resolve thread T2 before re-review", reviewcore.ErrFeedbackOutstanding), "REVIEW_FEEDBACK_OUTSTANDING"},
 		{fmt.Errorf("%w: PR #1 head abc was already reviewed (approved); push new commits, or pass --rerun", reviewcore.ErrHeadAlreadyReviewed), "REVIEW_HEAD_ALREADY_REVIEWED"},
 		{fmt.Errorf("%w: PR #1 head abc belongs to active session mer-2", reviewcore.ErrPROwnedElsewhere), "REVIEW_PR_OWNED_BY_OTHER_SESSION"},
 	} {

@@ -371,3 +371,31 @@ func TestSupervisionRejectsForeignCallersAndStoppedQueue(t *testing.T) {
 		t.Fatal("Stop did not fence correction", rt.messages)
 	}
 }
+
+func TestReviewAttentionNeverAsksOrchestratorToMessageLead(t *testing.T) {
+	s, st, _ := fixture(t)
+	i := add(t, s, "item", view(t, s).Lanes[0].ID)
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	i.OrchestratorID = coordinationActor(t, st)
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeTUI}},
+		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
+	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "review", Reason: reviewFeedbackAttention}); !errors.Is(err, errRecoveryPending) {
+		t.Fatal(err)
+	}
+	work, found, err := st.GetCoordinationWork(t.Context(), "queue-attention-"+i.ID+"-review")
+	if err != nil || !found {
+		t.Fatal(work, found, err)
+	}
+	var input coordination.Input
+	if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(input.Message, "NO ACTION NEEDED") || !strings.Contains(input.Message, "Do not message") || strings.Contains(input.Message, "work-queue message") || strings.Contains(input.Message, "Then guide") {
+		t.Fatal(input.Message)
+	}
+}

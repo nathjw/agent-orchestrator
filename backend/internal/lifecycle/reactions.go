@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -165,6 +166,7 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	ident := prIdentity(o)
 	var nudges []pendingNudge
 	var ciPolicyErr error
+	var feedbackErr error
 
 	if !needsInput {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
@@ -206,43 +208,51 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 			}
 		}
 
-		if hasUnresolvedComments(o.Comments) {
-			comments := unresolvedReviewComments(o.Comments)
-			for _, comment := range comments {
-				if !comment.AutoInjectReview {
-					continue
-				}
-				commentSlice := []ports.PRCommentObservation{comment}
-				msg := formatReviewCommentsMessage(commentSlice)
-				if ident != "your PR" {
-					msg = strings.Replace(msg, "your PR", ident, 1)
-				}
-				if o.URL != "" {
-					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-				}
-				sig := reviewCommentsSignature(commentSlice)
-				if sig == "" {
-					sig = string(o.Review)
-				}
-				// Per comment, like the review loop below: a shared key is a
-				// shared signature slot and a shared attempt budget.
-				nudges = append(nudges, pendingNudge{key: commentNudgeKey(o.URL, comment), sig: sig, msg: msg, maxAttempts: reviewMaxNudge})
-			}
+		// One complete snapshot is one provider input. Never wake the lead on
+		// the first inline comment while the rest of the review is still queued.
+		ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
+		if err != nil {
+			return err
 		}
-
-		if o.Review == domain.ReviewChangesRequest {
-			for _, review := range reviews {
-				if review.State != domain.ReviewChangesRequest || !review.AutoInjectReview {
-					continue
+		if !ready && (hasUnresolvedComments(o.Comments) || o.Review == domain.ReviewChangesRequest) {
+			feedbackErr = fmt.Errorf("review feedback snapshot is pending panel completion or a complete provider observation")
+		}
+		if ready {
+			var selected []ports.PRCommentObservation
+			for _, comment := range unresolvedReviewComments(o.Comments) {
+				if comment.AutoInjectReview {
+					selected = append(selected, comment)
 				}
-				msg := formatReviewChangesRequestedMessage(review)
-				if ident != "your PR" {
-					msg = strings.Replace(msg, "your PR", ident, 1)
+			}
+			sort.Slice(selected, func(i, j int) bool { return selected[i].ID < selected[j].ID })
+			sort.Slice(reviews, func(i, j int) bool { return reviews[i].ID < reviews[j].ID })
+			var bodies []string
+			if len(selected) > 0 {
+				bodies = append(bodies, formatReviewCommentsMessage(selected))
+			}
+			if o.Review == domain.ReviewChangesRequest {
+				for _, review := range reviews {
+					if review.State == domain.ReviewChangesRequest && review.AutoInjectReview {
+						bodies = append(bodies, formatReviewChangesRequestedMessage(review))
+					}
 				}
-				if o.URL != "" && review.URL == "" {
-					msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
+			}
+			if len(bodies) > 0 {
+				msg := strings.ReplaceAll(strings.Join(bodies, "\n\n"), "your PR", ident)
+				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
+				if pr, found, err := m.store.GetPR(ctx, o.URL); err != nil {
+					return err
+				} else if found {
+					msg += "\nObserved PR head: " + domain.SanitizeControlChars(pr.HeadSHA)
 				}
-				nudges = append(nudges, pendingNudge{key: "review:" + o.URL + ":" + review.ID, sig: string(review.State), msg: msg, maxAttempts: reviewMaxNudge})
+				for _, review := range reviews {
+					if review.ID != "" && strings.TrimSpace(review.Body) != "" {
+						msg += "\nReview " + domain.SanitizeControlChars(review.ID) + " at " + domain.SanitizeControlChars(review.TargetSHA)
+					}
+				}
+				msg += "\n\n" + domain.ReviewFeedbackGuidance
+				sig := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
+				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge})
 			}
 		}
 	}
@@ -308,6 +318,9 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	if blockedCheckErr != nil {
 		return blockedCheckErr
 	}
+	if feedbackErr != nil {
+		return feedbackErr
+	}
 	return rearmErr
 }
 
@@ -346,20 +359,6 @@ func (m *Manager) sessionComplete(ctx context.Context, id domain.SessionID) (boo
 		}
 	}
 	return merged, nil
-}
-
-// commentNudgeKey identifies one review comment's nudge. It must be unique per
-// comment, not per thread: the observer expands a thread into one comment row
-// each (observer.go), all sharing the thread id, so keying on the thread would
-// put several comments with several signatures back in one dedup slot -- the
-// rotation this key exists to prevent. A comment with no id falls back to its
-// thread, which is still better than colliding with every other comment.
-func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
-	id := strings.TrimSpace(comment.ID)
-	if id == "" {
-		id = strings.TrimSpace(comment.ThreadID)
-	}
-	return "comment:" + prURL + ":" + id
 }
 
 // mergeConflictKey is the reaction-dedup key for a PR's merge-conflict nudge.
@@ -888,20 +887,6 @@ func unresolvedReviewComments(comments []ports.PRCommentObservation) []ports.PRC
 	return unresolved
 }
 
-func reviewCommentsSignature(comments []ports.PRCommentObservation) string {
-	parts := make([]string, 0, len(comments))
-	for _, c := range comments {
-		id := strings.TrimSpace(c.ID)
-		threadID := strings.TrimSpace(c.ThreadID)
-		if id == "" && threadID == "" {
-			continue
-		}
-		parts = append(parts, threadID+"\x00"+id)
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, "\x01")
-}
-
 func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string {
 	var msg strings.Builder
 	author := domain.SanitizeControlChars(review.Author)
@@ -918,7 +903,7 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string
 	if review.ID != "" {
 		fmt.Fprintf(&msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
 	}
-	msg.WriteString("\n\nAddress the requested changes and push. You should not need to re-fetch the review unless you need additional context beyond what Orchestrator has provided here.")
+
 	return msg.String()
 }
 
@@ -927,7 +912,7 @@ func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 		return "A reviewer left feedback on your PR. Address it and push. Fetch the review details only if you need additional context beyond what Orchestrator has provided here."
 	}
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "The following %d unresolved review comment(s) are on your PR as of just now. You should not need to re-fetch this data unless you need additional context.\n", len(comments))
+	fmt.Fprintf(&msg, "This feedback snapshot contains %d unresolved review comment(s) for your PR. The complete selected set is included in this single input.\n", len(comments))
 	for i, c := range comments {
 		location := "(general)"
 		if c.File != "" {
@@ -953,7 +938,7 @@ func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 		}
 		msg.WriteString("\n")
 	}
-	msg.WriteString("\nAddress each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here.")
+
 	return msg.String()
 }
 
@@ -1025,6 +1010,12 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 	// the write was attempted and stays accounted, matching the pre-guard
 	// behavior.
 	nudge := m.guard.Nudge
+	if strings.HasPrefix(key, "feedback:") {
+		if m.feedbackGuard == nil {
+			return sendOnceSuppressed, fmt.Errorf("review feedback steering is unavailable")
+		}
+		nudge = m.feedbackGuard.Nudge
+	}
 	if urgent {
 		// Merge-conflict nudges (the only urgent nudge today) must still reach
 		// a session idle at a needs-input prompt; NudgeUrgent keeps refusing

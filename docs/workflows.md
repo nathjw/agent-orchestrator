@@ -38,6 +38,27 @@ PR stacks retain branch/base relationships and head identity. Merge readiness is
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
 
+The daemon delivers review feedback as one complete selected snapshot, after the
+native review panel finishes and its published result is observed. Feedback steers
+an active Chat turn or starts an idle turn through the same idempotent receipt
+path. Unsupported steering and uncertain acceptance never fall back to queued
+delivery. Stop, lock, archive, permission and pause boundaries still apply.
+Incomplete provider snapshots remain pending instead of delivering a partial set.
+
+The feedback includes the fix, verify, push and reconcile instructions. Routine
+queue notifications tell the orchestrator that the daemon owns this work; they
+must not cause another instruction to the lead. Decisions and genuine blockers
+can still require intervention.
+
+Review coverage and readiness are distinct: `needs_review` means the published
+head lacks a review, not that it is ready for one. Both automatic and requested
+review launches refresh provider feedback at admission. Open actionable threads,
+incomplete or unavailable feedback, a preceding running review, an unobserved
+published native result, or a changed head block launch. The API reports
+`REVIEW_FEEDBACK_OUTSTANDING` with the reason and available thread links. Resolve
+addressed feedback after pushing fixes before requesting another review; a
+disputed finding requires a decision, not an unsupported resolution.
+
 ## Artifacts and inspection
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.

@@ -154,6 +154,15 @@ again: the command exits 1 with `REVIEW_ALREADY_RUNNING` or
 `--rerun`. The trigger re-reads the PR from the provider first; if you
 just pushed and it still says already reviewed, wait a few seconds and retry. The same reviewer agent never runs twice on one head at the same time.
 
+Before requesting a new pass, address and reconcile the complete outstanding
+feedback set, not just the latest message. `needs_review` describes coverage of
+the current head; it does not establish readiness. The daemon checks fresh
+provider feedback before admitting automatic or requested reviews and returns
+`REVIEW_FEEDBACK_OUTSTANDING` if actionable threads remain, feedback is incomplete
+or unavailable, the head changed, or a preceding review has not finished. A new
+commit or `--rerun` does not bypass this barrier. Resolve addressed threads after
+pushing fixes; report disputed findings for a decision.
+
 By default the command turns on the worker session's review auto-inject. The
 reviewer posts an inline GitHub comment for each change it requires, and Orchestrator
 forwards those comments to the worker like any other review comments. An
