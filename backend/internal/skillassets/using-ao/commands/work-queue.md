@@ -1,0 +1,68 @@
+# Planning drafts
+
+Use these commands only for authorized planning in your current project. A live,
+unlocked, unarchived project agent can manage an earlier session's draft; the
+original creator attribution is retained. The commands use the scoped CLI
+transport, including inside sandboxes. A caller header alone is insufficient.
+
+```sh
+ao work-queue raise --request-id plan-1 --title 'Reconnect' --description-file brief.md --category bug --attach screenshot.png
+ao work-queue list
+ao work-queue read ITEM
+ao work-queue edit ITEM --revision 1 --title 'Reconnect to the selected host'
+ao work-queue edit ITEM --revision 2 --description-file refined-brief.md
+ao work-queue delete ITEM --revision 3 --yes
+```
+
+`read` returns structured JSON containing the full description (`item.prompt`),
+ID, project, revision, title, category, lane, draft/state, settings, attachment
+references and `raisedByAgent`. Read the latest state before editing or deleting.
+Use the explicit revision from that read. `edit` returns the item at its new
+revision and the applied field names. `delete` returns ID, deleted revision and
+`deleted: true`. Without `--yes`, deletion uses a confirmation prompt; a declined
+or noninteractive prompt returns `deleted: false` without deleting anything.
+
+Edits can supply `--title`, `--description` or `--description-file`, `--category`
+(feature, bug, chore, other), and `--lane LANE_ID`. Omitted fields are preserved.
+Empty required content is rejected. Moving lanes appends the item to that lane;
+otherwise its identity and queue position are preserved.
+
+## Attachments
+
+Use the exact `item.attachments[].path` reference from `read`, never a display
+filename. The references are scoped to one item. Files and registered artifacts
+belonging to other items or sessions are not deleted.
+
+- No attachment flags: preserve all saved files.
+- `--attach FILE` (repeatable): append uploads to the saved files.
+- `--remove-attachment PATH` (repeatable): remove selected saved references.
+- `--keep-attachment PATH` (repeatable): replace the retained set with exactly
+  these references. Combine with `--attach` to replace selected files.
+- `--clear-attachments`: retain no saved files. Combine with `--attach` to replace
+  all files. Do not combine clear, keep-list and removal modes with each other.
+
+The resulting list supports 8 files. New uploads are limited to 10 MiB combined
+per command; the saved list retains the existing 100 MiB total bound (50 MiB per
+file for human uploads). Descriptions are UTF-8, up to 100 KiB; titles are up to
+120 characters. The daemon API uses a complete `attachments` replacement list
+of saved `path` references and uploads; omission preserves and `[]` clears.
+Null fields are rejected.
+
+## Conflicts and retries
+
+Only `draft=true`, pending, unstarted items are eligible. Human edit, promotion,
+start or deletion wins over a stale revision. `WORK_QUEUE_CHANGED` or
+`WORK_QUEUE_NOT_DRAFT` is a conflict: inspect and discuss the new state rather
+than silently retrying with a fresh revision. `WORK_ITEM_NOT_FOUND` means the
+item is missing/already removed, not that this request deleted it.
+
+The transport replays a cached response for an identical transport request.
+Repeating an edit command with the old revision conflicts after a successful
+edit; repeating deletion returns not found. Neither operation creates an item
+or resurrects a deleted draft. If the result was lost, read to reconcile before
+any further authorized change. Do not rerun `raise` to recover an edit/delete.
+
+These commands cannot change execution settings, promote, start, cancel or
+change queue running state. Human UI controls are required for draft approval,
+execution settings and executable pending work. Never rewrite an admitted or
+running brief; guide its existing lead through the saved workflow instead.

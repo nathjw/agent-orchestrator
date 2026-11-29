@@ -491,7 +491,7 @@ func TestPartialCredentialsFailClosedInsteadOfUsingHostHTTP(t *testing.T) {
 func TestAgentDraftTransportOnlyAllowsOwnProjectProposal(t *testing.T) {
 	b, _ := testBroker(t)
 	startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(caller.Header) != "lead" {
+		if r.Header.Get(caller.Header) != "lead" || !caller.AgentScopeMatches(r.Context(), "lead", "p") {
 			t.Error("caller not bound to transport")
 		}
 		w.WriteHeader(http.StatusCreated)
@@ -502,6 +502,13 @@ func TestAgentDraftTransportOnlyAllowsOwnProjectProposal(t *testing.T) {
 		status       int
 	}{
 		{"POST", "/api/v1/projects/p/work-queue/raise", 201},
+		{"GET", "/api/v1/projects/p/work-queue/drafts/item", 201},
+		{"PUT", "/api/v1/projects/p/work-queue/drafts/item", 201},
+		{"DELETE", "/api/v1/projects/p/work-queue/drafts/item?revision=1", 201},
+		{"PUT", "/api/v1/projects/other/work-queue/drafts/item", 403},
+		{"DELETE", "/api/v1/projects/other/work-queue/drafts/item?revision=1", 403},
+		{"POST", "/api/v1/projects/p/work-queue/drafts/item", 403},
+		{"DELETE", "/api/v1/projects/p/work-queue/items/item?revision=1", 403},
 		{"POST", "/api/v1/projects/other/work-queue/raise", 403},
 		{"POST", "/api/v1/projects/p/work-queue/items", 403},
 		{"PUT", "/api/v1/projects/p/work-queue/items/item", 403},

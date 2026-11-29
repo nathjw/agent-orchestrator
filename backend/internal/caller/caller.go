@@ -44,3 +44,18 @@ func Middleware(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// agentScope is set only by the authenticated in-process agent CLI bridge.
+type agentScope struct{ Session, Project string }
+type agentScopeKey struct{}
+
+// WithAgentScope binds identity proven by the scoped agent transport.
+func WithAgentScope(ctx context.Context, session, project string) context.Context {
+	return context.WithValue(ctx, agentScopeKey{}, agentScope{session, project})
+}
+
+// AgentScopeMatches verifies transport identity independently of caller headers.
+func AgentScopeMatches(ctx context.Context, session, project string) bool {
+	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)
+	return ok && session != "" && project != "" && scope.Session == session && scope.Project == project
+}

@@ -38,6 +38,25 @@ func (q *Queries) AdvanceWorkQueueEpoch(ctx context.Context, arg AdvanceWorkQueu
 	return i, err
 }
 
+const agentCanManageWorkQueueDraft = `-- name: AgentCanManageWorkQueueDraft :one
+SELECT EXISTS(SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
+ WHERE s.id=?1 AND s.project_id=?2
+ AND s.is_terminated=FALSE AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE
+ AND p.archived_at IS NULL)
+`
+
+type AgentCanManageWorkQueueDraftParams struct {
+	Actor     domain.SessionID
+	ProjectID *domain.ProjectID
+}
+
+func (q *Queries) AgentCanManageWorkQueueDraft(ctx context.Context, arg AgentCanManageWorkQueueDraftParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, agentCanManageWorkQueueDraft, arg.Actor, arg.ProjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const cancelCompletedWorkQueueFollowup = `-- name: CancelCompletedWorkQueueFollowup :execrows
 UPDATE work_queue_items SET cancel_requested=TRUE,runtime_failures=0,revision=revision+1,updated_at=?1
 WHERE id=?2 AND revision=?3 AND state='completed' AND outcome='completed'
@@ -1154,6 +1173,32 @@ func (q *Queries) NextWorkQueueItemPosition(ctx context.Context, laneID string) 
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const recordWorkQueueDraftMutation = `-- name: RecordWorkQueueDraftMutation :exec
+INSERT INTO work_queue_draft_mutations(item_id,project_id,revision,action,actor_session_id,created_at)
+VALUES (?,?,?,?,?,?)
+`
+
+type RecordWorkQueueDraftMutationParams struct {
+	ItemID         string
+	ProjectID      string
+	Revision       int64
+	Action         string
+	ActorSessionID string
+	CreatedAt      time.Time
+}
+
+func (q *Queries) RecordWorkQueueDraftMutation(ctx context.Context, arg RecordWorkQueueDraftMutationParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkQueueDraftMutation,
+		arg.ItemID,
+		arg.ProjectID,
+		arg.Revision,
+		arg.Action,
+		arg.ActorSessionID,
+		arg.CreatedAt,
+	)
+	return err
 }
 
 const renameWorkQueueLane = `-- name: RenameWorkQueueLane :execrows

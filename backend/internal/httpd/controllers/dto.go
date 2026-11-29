@@ -4642,3 +4642,12 @@ type CooperativePauseResponse struct {
 type CooperativePauseIDParam struct {
 	PauseID string `path:"pauseId"`
 }
+
+// WorkQueueDraftEditRequest excludes all execution controls.
+type WorkQueueDraftEditRequest workqueuesvc.AgentDraftEdit
+
+// WorkQueueDraftEditResponse reports the new revision and applied fields.
+type WorkQueueDraftEditResponse workqueuesvc.AgentDraftEditResult
+
+// WorkQueueDraftDeleteResponse reports only a successful new deletion.
+type WorkQueueDraftDeleteResponse workqueuesvc.AgentDraftDeleteResult

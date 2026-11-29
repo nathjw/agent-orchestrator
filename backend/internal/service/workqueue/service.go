@@ -50,6 +50,8 @@ type Store interface {
 	SetWorkQueueFollowupError(context.Context, domain.WorkQueueItem, string, time.Time) (bool, error)
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	EditWorkQueueDraft(context.Context, *domain.WorkQueueItem, domain.SessionID) error
+	DeleteWorkQueueDraft(context.Context, domain.ProjectID, string, int64, domain.SessionID, time.Time) error
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error

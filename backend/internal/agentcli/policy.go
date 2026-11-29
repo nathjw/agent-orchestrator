@@ -105,6 +105,9 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 			return nil
 		}
 	case "projects":
+		if len(parts) == 5 && p.ProjectID != "" && parts[1] == p.ProjectID && parts[2] == "work-queue" && parts[3] == "drafts" && (in.Method == http.MethodGet || in.Method == http.MethodPut || in.Method == http.MethodDelete) {
+			return nil // scoped caller, strict draft DTO and transactional draft fence
+		}
 		if in.Method == http.MethodPost && len(parts) == 4 && p.ProjectID != "" && parts[1] == p.ProjectID && parts[2] == "work-queue" && parts[3] == "raise" {
 			return nil // strict draft DTO and service own defaults, provenance and draft status
 		}

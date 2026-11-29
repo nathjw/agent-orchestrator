@@ -18,6 +18,7 @@ import (
 
 // These DTOs mirror the restricted daemon request without execution settings.
 type queueDraftAttachment struct {
+	Path     string `json:"path,omitempty"`
 	Name     string `json:"name"`
 	MimeType string `json:"mimeType"`
 	Data     string `json:"data"`
@@ -65,29 +66,11 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		if err := domain.ValidateWorkQueueCategory(in.Category); err != nil {
 			return usageError{err}
 		}
-		if len(attachments) > 8 {
-			return usageError{fmt.Errorf("attach at most 8 files")}
+		files, err := readQueueDraftAttachments(attachments)
+		if err != nil {
+			return err
 		}
-		// Base64 plus JSON must fit the scoped transport's 16 MiB request limit.
-		remaining := int64(10 << 20)
-		for _, path := range attachments {
-			data, err := readQueueDraftFile(path, remaining)
-			if err != nil {
-				return err
-			}
-			if len(data) == 0 {
-				return usageError{fmt.Errorf("attachment %s is empty", path)}
-			}
-			remaining -= int64(len(data))
-			media := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
-			if media == "" {
-				media = http.DetectContentType(data)
-			}
-			if parsed, _, err := mime.ParseMediaType(media); err == nil {
-				media = parsed
-			}
-			in.Attachments = append(in.Attachments, queueDraftAttachment{Name: filepath.Base(path), MimeType: media, Data: base64.StdEncoding.EncodeToString(data)})
-		}
+		in.Attachments = files
 		var out any
 		if err := c.postSetupJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/work-queue/raise", in, &out); err != nil {
 			return err
@@ -125,4 +108,32 @@ func readQueueDraftFile(path string, limit int64) ([]byte, error) {
 		return nil, usageError{fmt.Errorf("%s exceeds the remaining upload limit (%d bytes)", path, limit)}
 	}
 	return data, nil
+}
+
+func readQueueDraftAttachments(attachments []string) ([]queueDraftAttachment, error) {
+	var files []queueDraftAttachment
+	if len(attachments) > 8 {
+		return nil, usageError{fmt.Errorf("attach at most 8 files")}
+	}
+	// Base64 plus JSON must fit the scoped transport's 16 MiB request limit.
+	remaining := int64(10 << 20)
+	for _, path := range attachments {
+		data, err := readQueueDraftFile(path, remaining)
+		if err != nil {
+			return nil, err
+		}
+		if len(data) == 0 {
+			return nil, usageError{fmt.Errorf("attachment %s is empty", path)}
+		}
+		remaining -= int64(len(data))
+		media := mime.TypeByExtension(strings.ToLower(filepath.Ext(path)))
+		if media == "" {
+			media = http.DetectContentType(data)
+		}
+		if parsed, _, err := mime.ParseMediaType(media); err == nil {
+			media = parsed
+		}
+		files = append(files, queueDraftAttachment{Name: filepath.Base(path), MimeType: media, Data: base64.StdEncoding.EncodeToString(data)})
+	}
+	return files, nil
 }

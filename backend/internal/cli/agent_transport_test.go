@@ -86,6 +86,22 @@ func cliTransportFixture(t *testing.T, review bool) (*agentcli.Broker, map[strin
 					status = "ready"
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "service": daemonmeta.ServiceName, "pid": os.Getpid()})
+			case "/api/v1/projects/p/work-queue/drafts/item":
+				switch r.Method {
+				case http.MethodGet:
+					_, _ = io.WriteString(w, `{"item":{"id":"item","revision":7,"prompt":"Full draft","attachments":[]}}`)
+				case http.MethodPut:
+					var body struct {
+						Description string                 `json:"description"`
+						Attachments []queueDraftAttachment `json:"attachments"`
+						Revision    int64                  `json:"revision"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Description != "Sandbox brief" || body.Revision != 7 || len(body.Attachments) != 1 || body.Attachments[0].Data == "" {
+						t.Error("draft upload lost content", body, err)
+					}
+					calls.Add(1)
+					_, _ = io.WriteString(w, `{"item":{"id":"item","revision":8}}`)
+				}
 			case "/api/v1/work-queue/items/item/inspect":
 				_, _ = io.WriteString(w, `{"item":{"id":"item"},"workflow":"commit, push and track its PR"}`)
 			case "/api/v1/sessions/lead/reviews/submit":
@@ -195,5 +211,23 @@ func TestAgentCLILinuxSandbox(t *testing.T) {
 				t.Fatalf("real sandbox CLI: %s: %v", out, err)
 			}
 		})
+	}
+}
+
+func TestAgentCLIDraftFilesThroughFilesystemFallback(t *testing.T) {
+	_, env, calls := cliTransportFixture(t, false)
+	t.Setenv(agentcli.EnvSocket, filepath.Join(filepath.Dir(env[agentcli.EnvMailbox]), "unavailable.sock"))
+	file := filepath.Join(t.TempDir(), "brief.txt")
+	if err := os.WriteFile(file, []byte("Sandbox brief"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deps := Deps{ProcessAlive: func(int) bool { t.Fatal("scoped draft command probed PID"); return false }}
+	out, _, err := executeCLI(t, deps, "work-queue", "read", "item")
+	if err != nil || !strings.Contains(out, "Full draft") {
+		t.Fatal(out, err)
+	}
+	out, _, err = executeCLI(t, deps, "work-queue", "edit", "item", "--revision", "7", "--description-file", file, "--attach", file)
+	if err != nil || calls.Load() != 1 || !strings.Contains(out, `"revision": 8`) {
+		t.Fatal(out, err, calls.Load())
 	}
 }
