@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -279,40 +280,74 @@ func TestQueueStopNoticeWaitsForDurableShutdownAndReportsFailure(t *testing.T) {
 	}
 }
 
+// Observe the running sweep's final admission step immediately before deferred
+// notice reconciliation, and the later durable shutdown of the active item.
+type noticeSweepStore struct {
+	Store
+	item                    string
+	reached, paused         chan struct{}
+	reachedOnce, pausedOnce sync.Once
+}
+
+func (s *noticeSweepStore) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID, attempt, dispatch string, now time.Time) (domain.WorkQueueItem, bool, error) {
+	item, found, err := s.Store.ClaimWorkQueueItem(ctx, project, attempt, dispatch, now)
+	s.reachedOnce.Do(func() { close(s.reached) })
+	return item, found, err
+}
+func (s *noticeSweepStore) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	err := s.Store.UpdateWorkQueueItem(ctx, item)
+	if err == nil && item.ID == s.item && item.Phase == "paused" {
+		s.pausedOnce.Do(func() { close(s.paused) })
+	}
+	return err
+}
+
 func TestQueueNoticeDeliveryPreservesOrderWithoutDelayingStop(t *testing.T) {
-	s, st, _, c, delivery, _ := stateNoticeFixture(t)
+	s, st, r, c, delivery, orch := stateNoticeFixture(t)
 	start(t, s)
 	sweep(t, s, 1)
 	first := currentStateNotice(t, st)
+	item := stateNoticeTask(t, s, st, r, orch)
 	delivery.entered, delivery.release = make(chan struct{}), make(chan struct{})
-	done := make(chan error, 1)
-	go func() { done <- c.Process(t.Context(), first.RequestID) }()
+	processDone := make(chan struct{})
+	var processErr error
+	go func() { processErr = c.Process(t.Context(), first.RequestID); close(processDone) }()
 	<-delivery.entered
-	// Notice admission owns the ordering lock, but Stop must remain immediate.
-	lock := s.noticeLock("p")
-	if lock.TryLock() {
-		lock.Unlock()
-		t.Fatal("notice dispatch did not serialize newer notices")
-	}
-	stopped := make(chan error, 1)
-	go func() { _, err := s.SetRunning(t.Context(), "p", 0, false); stopped <- err }()
+	observed := &noticeSweepStore{Store: st, item: item.ID, reached: make(chan struct{}), paused: make(chan struct{})}
+	s.d.Store = observed
+	ctx, cancel := context.WithCancel(t.Context())
+	schedulerDone := s.Start(ctx)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(delivery.release) }) }
+	defer func() { cancel(); release(); <-processDone; <-schedulerDone }()
 	select {
-	case err := <-stopped:
-		if err != nil {
-			close(delivery.release)
-			t.Fatal(err)
-		}
+	case <-observed.reached:
 	case <-time.After(2 * time.Second):
-		close(delivery.release)
-		t.Fatal("notice delivery delayed durable Stop")
+		t.Fatal("running sweep never reached deferred notice reconciliation")
 	}
-	if view(t, s).Queue.Running {
-		close(delivery.release)
-		t.Fatal("Stop intent not saved")
-	}
-	close(delivery.release)
-	if err := <-done; err != nil {
+	// Stop arrives while the running sweep is finishing and Submit still owns
+	// the notice lock. Both durable intent and actual shutdown must proceed.
+	if _, err := s.SetRunning(t.Context(), "p", 0, false); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-observed.paused:
+	case <-time.After(2 * time.Second):
+		t.Fatal("informational delivery blocked scheduler shutdown")
+	}
+	cancel()
+	<-schedulerDone
+	if r.stops != 1 {
+		t.Fatal("Runtime.Stop did not run before Submit was released", r.stops)
+	}
+	pause, found, err := st.GetWorkQueuePause(t.Context(), item.ID)
+	if err != nil || !found || !pause.Stopped {
+		t.Fatal("shutdown was not durably confirmed", pause, err)
+	}
+	release()
+	<-processDone
+	if processErr != nil {
+		t.Fatal(processErr)
 	}
 	sweep(t, s, 1)
 	last := currentStateNotice(t, st)
@@ -498,5 +533,95 @@ func TestQueueNoticeDispatchTransactionFencesLateStop(t *testing.T) {
 	work, _, err := st.GetCoordinationWork(t.Context(), first.RequestID)
 	if err != nil || work.Outcome != "cancelled" {
 		t.Fatal(work, err)
+	}
+}
+
+type stopDuringReadyRuntime struct {
+	*stateNoticeRuntime
+	queue *Service
+}
+
+func (r stopDuringReadyRuntime) Ready(ctx context.Context, _ domain.WorkQueueItem) (bool, error) {
+	_, err := r.queue.SetRunning(ctx, "p", 0, false)
+	return err == nil, err
+}
+
+func TestQueueStopNoticeSettlesSuccessfulCompletionWithoutOwnership(t *testing.T) {
+	s, st, r, c, delivery, orch := stateNoticeFixture(t)
+	start(t, s)
+	item := stateNoticeTask(t, s, st, r, orch)
+	s.d.Runtime = stopDuringReadyRuntime{stateNoticeRuntime: r, queue: s}
+	sweep(t, s, 1)
+	current := read(t, s, item.ID)
+	if current.State != "completed" || current.Outcome != "completed" || view(t, s).Queue.Running {
+		t.Fatal("Ready did not finish across Stop", current)
+	}
+	owners, err := st.ListWorkQueueFollowupOwners(t.Context(), "p")
+	if err != nil || len(owners) != 0 {
+		t.Fatal("completed item retained execution ownership", owners, err)
+	}
+	n := currentStateNotice(t, st)
+	if len(n.Affected) != 1 || n.Affected[0].ID != item.ID {
+		t.Fatal("Stop did not snapshot the still-active item", n)
+	}
+	if n.Stage != noticeSettled || !n.Published {
+		t.Fatal("successful completion left Stop permanently stopping", n)
+	}
+	if err := c.Process(t.Context(), n.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 1 || !strings.Contains(delivery.messages[0], "Work queue stopped") {
+		t.Fatal(delivery.messages)
+	}
+	queues, err := st.ListScheduledWorkQueues(t.Context())
+	if err != nil || len(queues) != 0 {
+		t.Fatal("settled queue remained scheduled", queues, err)
+	}
+	s = New(s.d)
+	seq, err := st.LatestSeq(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 2)
+	if after, err := st.LatestSeq(t.Context()); err != nil || after != seq || currentStateNotice(t, st).RequestID != n.RequestID {
+		t.Fatal("recovery replayed settled completion", seq, after, err)
+	}
+}
+
+func TestQueueStopNoticeRequiresShutdownForCompletedFollowupOwner(t *testing.T) {
+	s, st, r, item := followupFixture(t, func(settings *domain.WorkQueueSettings) { settings.Mode = domain.SessionModeTUI })
+	lead, _, err := st.GetSession(t.Context(), item.LeadSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead.Activity.State = domain.ActivityActive
+	if err := st.UpdateSession(t.Context(), lead); err != nil {
+		t.Fatal(err)
+	}
+	stopQueue(t, s)
+	owners, err := st.ListWorkQueueFollowupOwners(t.Context(), "p")
+	if err != nil || len(owners) != 1 {
+		t.Fatal("fixture lacks live follow-up ownership", owners, err)
+	}
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	if n := currentStateNotice(t, st); n.Stage != noticeStopping {
+		t.Fatal("completed history hid live ownership", n)
+	}
+	controllers := &unconfirmedFollowupSessions{followupSessions: &followupSessions{store: st, caller: item.OrchestratorID, lead: item.LeadSessionID}, refuse: true}
+	s.d.Runtime = &followupRuntime{fakeRuntime: r, real: SessionRuntime{Store: st, Sessions: controllers, Coordination: coordination.New(coordination.Deps{Store: st})}}
+	sweep(t, s, 1)
+	if n := currentStateNotice(t, st); n.Stage != noticeStopFailed || strings.Contains(n.Message, "Their work is stopped") {
+		t.Fatal("failed follow-up shutdown was reported stopped", n)
+	}
+	controllers.refuse = false
+	item = read(t, s, item.ID)
+	if err := s.Cancel(t.Context(), "p", item.ID, item.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	if n := currentStateNotice(t, st); n.Stage != noticeSettled {
+		t.Fatal("confirmed follow-up cancellation did not settle notice", n)
 	}
 }

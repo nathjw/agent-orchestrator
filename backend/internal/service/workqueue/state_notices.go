@@ -56,7 +56,12 @@ func (s *Service) QueueNoticeGate(ctx context.Context, w domain.CoordinationWork
 
 func (s *Service) reconcileStateNotice(ctx context.Context, project domain.ProjectID) error {
 	lock := s.noticeLock(project)
-	lock.Lock()
+	// A slow notice send must not retain the scheduler's project worker and
+	// delay actual shutdown. The durable pending transition is retried by the
+	// coordination completion wake or the scheduler's safety sweep.
+	if !lock.TryLock() {
+		return nil
+	}
 	defer lock.Unlock()
 	notice, found, err := s.d.Store.GetWorkQueueStateNotice(ctx, project)
 	if err != nil || !found {
@@ -118,6 +123,21 @@ func (s *Service) stopNoticeStage(ctx context.Context, notice domain.WorkQueueSt
 		}
 		if !found || item.State == "pending" {
 			continue
+		}
+		if item.State == "completed" && item.Outcome == "completed" {
+			// Ready can finish after Stop captures this item. Successful history
+			// retires execution only when no live follow-up ownership remains.
+			owners, err := s.d.Store.ListWorkQueueFollowupOwners(ctx, notice.ProjectID)
+			if err != nil {
+				return 0, err
+			}
+			owned := false
+			for _, owner := range owners {
+				owned = owned || owner.ID == item.ID
+			}
+			if !owned {
+				continue
+			}
 		}
 		pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, item.ID)
 		if err != nil {
