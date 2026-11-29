@@ -84,7 +84,7 @@ WHERE i.project_id=?4 AND q.running=TRUE AND l.paused=FALSE AND i.state='pending
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
 AND i.id=(SELECT h.id FROM work_queue_items h WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE ORDER BY h.position,h.created_at,h.id LIMIT 1)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
-ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision
+ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id
 `
 
 type ClaimNextWorkQueueItemParams struct {
@@ -135,6 +135,7 @@ func (q *Queries) ClaimNextWorkQueueItem(ctx context.Context, arg ClaimNextWorkQ
 		&i.RuntimeFailures,
 		&i.PRCycle,
 		&i.FollowupFailureRevision,
+		&i.OriginalLaneID,
 	)
 	return i, err
 }
@@ -192,9 +193,9 @@ func (q *Queries) CountPendingWorkQueueItems(ctx context.Context, projectID stri
 }
 
 const deleteEmptyWorkQueueLane = `-- name: DeleteEmptyWorkQueueLane :execrows
-DELETE FROM work_queue_lanes WHERE work_queue_lanes.id=?1 AND work_queue_lanes.project_id=?2
+DELETE FROM work_queue_lanes WHERE work_queue_lanes.id=?1 AND work_queue_lanes.project_id=?2 AND completed=FALSE
 AND NOT EXISTS(SELECT 1 FROM work_queue_items WHERE lane_id=?1)
-AND (SELECT COUNT(*) FROM work_queue_lanes WHERE project_id=?2)>1
+AND (SELECT COUNT(*) FROM work_queue_lanes WHERE project_id=?2 AND completed=FALSE)>1
 `
 
 type DeleteEmptyWorkQueueLaneParams struct {
@@ -269,7 +270,7 @@ func (q *Queries) EditPendingWorkQueueItem(ctx context.Context, arg EditPendingW
 }
 
 const findWorkQueueItemForRequest = `-- name: FindWorkQueueItemForRequest :one
-SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision FROM work_queue_items i
+SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id FROM work_queue_items i
 JOIN coordination_work_requests w ON w.id = ?1
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
@@ -318,12 +319,13 @@ func (q *Queries) FindWorkQueueItemForRequest(ctx context.Context, requestID str
 		&i.RuntimeFailures,
 		&i.PRCycle,
 		&i.FollowupFailureRevision,
+		&i.OriginalLaneID,
 	)
 	return i, err
 }
 
 const findWorkQueueItemForSession = `-- name: FindWorkQueueItemForSession :one
-SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision FROM work_queue_items i JOIN sessions s ON s.id=?1
+SELECT i.id, i.project_id, i.lane_id, i.position, i.prompt, i.settings_json, i.creation_hash, i.state, i.phase, i.outcome, i.error, i.lead_session_id, i.orchestrator_id, i.attempt, i.dispatch_id, i.dispatch_accepted, i.cancel_requested, i.resume_generation, i.revision, i.created_at, i.updated_at, i.started_at, i.completed_at, i.title, i.draft, i.attachments_json, i.category, i.raised_by_session_id, i.raised_by_name, i.runtime_failures, i.pr_cycle, i.followup_failure_revision, i.original_lane_id FROM work_queue_items i JOIN sessions s ON s.id=?1
 LEFT JOIN sessions p ON p.id=s.task_parent_id
 WHERE i.lead_session_id=s.id OR i.lead_session_id=s.task_parent_id
 OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LIMIT 1
@@ -365,6 +367,7 @@ func (q *Queries) FindWorkQueueItemForSession(ctx context.Context, sessionID dom
 		&i.RuntimeFailures,
 		&i.PRCycle,
 		&i.FollowupFailureRevision,
+		&i.OriginalLaneID,
 	)
 	return i, err
 }
@@ -445,7 +448,7 @@ func (q *Queries) GetWorkQueueContinuation(ctx context.Context, originalRequestI
 }
 
 const getWorkQueueItem = `-- name: GetWorkQueueItem :one
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items WHERE id=?
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items WHERE id=?
 `
 
 func (q *Queries) GetWorkQueueItem(ctx context.Context, id string) (WorkQueueItem, error) {
@@ -484,6 +487,7 @@ func (q *Queries) GetWorkQueueItem(ctx context.Context, id string) (WorkQueueIte
 		&i.RuntimeFailures,
 		&i.PRCycle,
 		&i.FollowupFailureRevision,
+		&i.OriginalLaneID,
 	)
 	return i, err
 }
@@ -637,7 +641,7 @@ func (q *Queries) InvalidateWorkQueueFollowupCancellation(ctx context.Context, a
 }
 
 const listActiveAndFailedWorkQueueItems = `-- name: ListActiveAndFailedWorkQueueItems :many
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items
 WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
  OR (state='completed' AND outcome='completed'
      AND json_extract(settings_json,'$.autoMerge')=TRUE
@@ -688,6 +692,7 @@ func (q *Queries) ListActiveAndFailedWorkQueueItems(ctx context.Context, project
 			&i.RuntimeFailures,
 			&i.PRCycle,
 			&i.FollowupFailureRevision,
+			&i.OriginalLaneID,
 		); err != nil {
 			return nil, err
 		}
@@ -703,7 +708,7 @@ func (q *Queries) ListActiveAndFailedWorkQueueItems(ctx context.Context, project
 }
 
 const listActiveWorkQueueItems = `-- name: ListActiveWorkQueueItems :many
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id
 `
 
 func (q *Queries) ListActiveWorkQueueItems(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
@@ -748,6 +753,7 @@ func (q *Queries) ListActiveWorkQueueItems(ctx context.Context, projectID string
 			&i.RuntimeFailures,
 			&i.PRCycle,
 			&i.FollowupFailureRevision,
+			&i.OriginalLaneID,
 		); err != nil {
 			return nil, err
 		}
@@ -817,7 +823,7 @@ func (q *Queries) ListFailedWorkQueueInputs(ctx context.Context, itemID string) 
 }
 
 const listPendingWorkQueueLaneItems = `-- name: ListPendingWorkQueueLaneItems :many
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id
 `
 
 func (q *Queries) ListPendingWorkQueueLaneItems(ctx context.Context, laneID string) ([]WorkQueueItem, error) {
@@ -862,6 +868,7 @@ func (q *Queries) ListPendingWorkQueueLaneItems(ctx context.Context, laneID stri
 			&i.RuntimeFailures,
 			&i.PRCycle,
 			&i.FollowupFailureRevision,
+			&i.OriginalLaneID,
 		); err != nil {
 			return nil, err
 		}
@@ -877,8 +884,8 @@ func (q *Queries) ListPendingWorkQueueLaneItems(ctx context.Context, laneID stri
 }
 
 const listProjectWorkQueueItems = `-- name: ListProjectWorkQueueItems :many
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items WHERE project_id=?
-ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN -position ELSE position END,id LIMIT 1001
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items WHERE project_id=?
+ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN completed_at END DESC,position,id LIMIT 1001
 `
 
 func (q *Queries) ListProjectWorkQueueItems(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
@@ -923,6 +930,7 @@ func (q *Queries) ListProjectWorkQueueItems(ctx context.Context, projectID strin
 			&i.RuntimeFailures,
 			&i.PRCycle,
 			&i.FollowupFailureRevision,
+			&i.OriginalLaneID,
 		); err != nil {
 			return nil, err
 		}
@@ -974,7 +982,7 @@ func (q *Queries) ListScheduledWorkQueues(ctx context.Context) ([]ProjectWorkQue
 }
 
 const listWorkQueueFollowupOwners = `-- name: ListWorkQueueFollowupOwners :many
-SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision FROM work_queue_items WHERE project_id=? AND id IN (SELECT item_id FROM work_queue_followup_owners) ORDER BY created_at,id
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id FROM work_queue_items WHERE project_id=? AND id IN (SELECT item_id FROM work_queue_followup_owners) ORDER BY created_at,id
 `
 
 func (q *Queries) ListWorkQueueFollowupOwners(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
@@ -1019,6 +1027,7 @@ func (q *Queries) ListWorkQueueFollowupOwners(ctx context.Context, projectID str
 			&i.RuntimeFailures,
 			&i.PRCycle,
 			&i.FollowupFailureRevision,
+			&i.OriginalLaneID,
 		); err != nil {
 			return nil, err
 		}
@@ -1034,7 +1043,7 @@ func (q *Queries) ListWorkQueueFollowupOwners(ctx context.Context, projectID str
 }
 
 const listWorkQueueLanes = `-- name: ListWorkQueueLanes :many
-SELECT id, project_id, name, position, created_at, paused FROM work_queue_lanes WHERE project_id=? ORDER BY position,id
+SELECT id, project_id, name, position, created_at, paused, completed FROM work_queue_lanes WHERE project_id=? AND completed=FALSE ORDER BY position,id
 `
 
 func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]WorkQueueLane, error) {
@@ -1053,6 +1062,7 @@ func (q *Queries) ListWorkQueueLanes(ctx context.Context, projectID string) ([]W
 			&i.Position,
 			&i.CreatedAt,
 			&i.Paused,
+			&i.Completed,
 		); err != nil {
 			return nil, err
 		}
@@ -1202,7 +1212,7 @@ func (q *Queries) RecordWorkQueueDraftMutation(ctx context.Context, arg RecordWo
 }
 
 const renameWorkQueueLane = `-- name: RenameWorkQueueLane :execrows
-UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=?
+UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=? AND completed=FALSE
 `
 
 type RenameWorkQueueLaneParams struct {
@@ -1220,27 +1230,28 @@ func (q *Queries) RenameWorkQueueLane(ctx context.Context, arg RenameWorkQueueLa
 }
 
 const reopenWorkQueueItemForPR = `-- name: ReopenWorkQueueItemForPR :execrows
-UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
- pr_cycle=pr_cycle+1,runtime_failures=0,followup_failure_revision=0,revision=revision+1,updated_at=?1
-WHERE work_queue_items.id=?2 AND work_queue_items.revision=?3
+UPDATE work_queue_items SET lane_id=?1,state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
+ pr_cycle=pr_cycle+1,runtime_failures=0,followup_failure_revision=0,revision=revision+1,updated_at=?2
+WHERE work_queue_items.id=?3 AND work_queue_items.revision=?4
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
  AND error NOT LIKE 'Manual intervention required:%'
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
- AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.paused=FALSE)
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=?1 AND l.project_id=work_queue_items.project_id AND l.completed=FALSE AND l.paused=FALSE)
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
-              AND q.generation=?4 AND p.archived_at IS NULL)
+              AND q.generation=?5 AND p.archived_at IS NULL)
  AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=work_queue_items.lead_session_id
             AND s.project_id=work_queue_items.project_id AND s.is_terminated=FALSE
             AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE)
  AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))
  AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
  AND NOT EXISTS(SELECT 1 FROM work_queue_items active
-                WHERE active.lane_id=work_queue_items.lane_id AND active.state='in_progress')
+                WHERE active.lane_id=?1 AND active.state='in_progress')
 `
 
 type ReopenWorkQueueItemForPRParams struct {
+	LaneID     string
 	Now        time.Time
 	ID         string
 	Revision   int64
@@ -1251,6 +1262,7 @@ type ReopenWorkQueueItemForPRParams struct {
 // admits another cycle on the same lead, without replaying its launch request.
 func (q *Queries) ReopenWorkQueueItemForPR(ctx context.Context, arg ReopenWorkQueueItemForPRParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, reopenWorkQueueItemForPR,
+		arg.LaneID,
 		arg.Now,
 		arg.ID,
 		arg.Revision,
@@ -1354,7 +1366,7 @@ func (q *Queries) SetWorkQueueFollowupError(ctx context.Context, arg SetWorkQueu
 }
 
 const setWorkQueueLanePaused = `-- name: SetWorkQueueLanePaused :execrows
-UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=?
+UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=? AND completed=FALSE
 `
 
 type SetWorkQueueLanePausedParams struct {
@@ -1433,8 +1445,10 @@ func (q *Queries) UpdateProjectWorkQueue(ctx context.Context, arg UpdateProjectW
 }
 
 const updateWorkQueueItemWorkflow = `-- name: UpdateWorkQueueItemWorkflow :execrows
-UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,runtime_failures=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
-WHERE id=? AND state<>'completed' AND revision=?
+UPDATE work_queue_items SET original_lane_id=CASE WHEN ?1='completed' THEN lane_id ELSE original_lane_id END,
+ lane_id=CASE WHEN ?1='completed' THEN (SELECT id FROM work_queue_lanes WHERE project_id=work_queue_items.project_id AND completed=TRUE) ELSE lane_id END,
+ state=?1,phase=?2,outcome=?3,error=?4,lead_session_id=?5,orchestrator_id=?6,attempt=?7,dispatch_id=?8,dispatch_accepted=?9,cancel_requested=?10,resume_generation=?11,runtime_failures=?12,revision=revision+1,updated_at=?13,started_at=?14,completed_at=?15
+WHERE work_queue_items.id=?16 AND state<>'completed' AND revision=?17
 `
 
 type UpdateWorkQueueItemWorkflowParams struct {
@@ -1481,6 +1495,22 @@ func (q *Queries) UpdateWorkQueueItemWorkflow(ctx context.Context, arg UpdateWor
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const workQueueFollowupLane = `-- name: WorkQueueFollowupLane :one
+SELECT l.id FROM work_queue_lanes l JOIN work_queue_items i ON i.project_id=l.project_id
+WHERE i.id=? AND l.completed=FALSE AND l.paused=FALSE
+ AND (l.id=i.original_lane_id OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=i.original_lane_id AND original.project_id=i.project_id AND original.completed=FALSE))
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items active WHERE active.lane_id=l.id AND active.state='in_progress')
+ORDER BY l.position,l.id LIMIT 1
+`
+
+// Keep the original lane's pause/occupancy barrier until that lane is removed.
+func (q *Queries) WorkQueueFollowupLane(ctx context.Context, id string) (string, error) {
+	row := q.db.QueryRowContext(ctx, workQueueFollowupLane, id)
+	var id_2 string
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const workQueueItemHasDraftHistory = `-- name: WorkQueueItemHasDraftHistory :one

@@ -64,14 +64,14 @@ func TestFollowupRuntimeFailureDoesNotBlockOtherItems(t *testing.T) {
 	} {
 		t.Run(test.operation+"/"+test.failure.Error(), func(t *testing.T) {
 			s, st, base, owner := followupFixture(t)
-			other := add(t, s, "unrelated", owner.LaneID)
+			other := add(t, s, "unrelated", view(t, s).Lanes[0].ID)
 			sweep(t, s, 3)
 			other = read(t, s, other.ID)
 			if _, err := s.Launch(t.Context(), other.ID, other.Attempt, "orchestrator"); err != nil {
 				t.Fatal(err)
 			}
 			sweep(t, s, 2)
-			pending := add(t, s, "next", owner.LaneID)
+			pending := add(t, s, "next", view(t, s).Lanes[0].ID)
 			q := view(t, s).Queue
 			pause := domain.WorkQueuePause{Generation: q.Generation, Agents: []domain.SessionID{owner.LeadSessionID}, CapturedAt: time.Now(), Stopped: test.operation == "resume" || test.operation == "cancel"}
 			if err := st.SaveWorkQueuePause(t.Context(), owner.ID, q.Generation, pause); err != nil {

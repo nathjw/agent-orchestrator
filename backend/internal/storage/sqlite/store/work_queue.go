@@ -215,6 +215,9 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if count >= 1000 {
 			return fmt.Errorf("a project can have at most 1,000 unfinished work items")
 		}
+		if err := editableWorkQueueLane(ctx, q, item.ProjectID, item.LaneID); err != nil {
+			return err
+		}
 		pos, err := q.NextWorkQueueItemPosition(ctx, item.LaneID)
 		if err != nil {
 			return err
@@ -338,6 +341,9 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 				return err
 			}
 		}
+		if err := editableWorkQueueLane(ctx, q, item.ProjectID, item.LaneID); err != nil {
+			return err
+		}
 		if old.LaneID != item.LaneID {
 			item.Position, err = q.NextWorkQueueItemPosition(ctx, item.LaneID)
 			if err != nil {
@@ -444,8 +450,20 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 func (s *Store) ReopenWorkQueueItemForPR(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.ReopenWorkQueueItemForPR(ctx, gen.ReopenWorkQueueItemForPRParams{ID: item.ID, Revision: item.Revision, Generation: generation, Now: now})
-	return n == 1, err
+	var reopened bool
+	err := s.inTx(ctx, "reopen completed queue item", func(q *gen.Queries) error {
+		lane, err := q.WorkQueueFollowupLane(ctx, item.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		n, err := q.ReopenWorkQueueItemForPR(ctx, gen.ReopenWorkQueueItemForPRParams{ID: item.ID, LaneID: lane, Revision: item.Revision, Generation: generation, Now: now})
+		reopened = n == 1
+		return err
+	})
+	return reopened, err
 }
 
 // MoveWorkQueueItem atomically moves one pending item and rebuilds its target
@@ -604,4 +622,18 @@ func (s *Store) SetWorkQueueFollowupError(ctx context.Context, item domain.WorkQ
 	defer s.writeMu.Unlock()
 	n, err := s.qw.SetWorkQueueFollowupError(ctx, gen.SetWorkQueueFollowupErrorParams{ID: item.ID, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID), Error: message, RuntimeFailures: item.RuntimeFailures, Now: now})
 	return n > 0, err
+}
+
+// editableWorkQueueLane excludes the system-owned completed lane from writes.
+func editableWorkQueueLane(ctx context.Context, q *gen.Queries, project domain.ProjectID, id string) error {
+	lanes, err := q.ListWorkQueueLanes(ctx, string(project))
+	if err != nil {
+		return err
+	}
+	for _, lane := range lanes {
+		if lane.ID == id {
+			return nil
+		}
+	}
+	return domain.ErrWorkQueueConflict
 }

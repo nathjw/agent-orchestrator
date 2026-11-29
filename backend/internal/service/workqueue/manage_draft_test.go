@@ -315,3 +315,40 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentDraftCannotEnterCompletedLane(t *testing.T) {
+	s, st, _ := fixture(t)
+	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+	draft, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "planning", Description: "Keep planning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "finished", LaneID: draft.LaneID, Prompt: "History"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	finished.State, finished.Phase, finished.Outcome, finished.CompletedAt = "completed", "completed", "completed", &now
+	if err := st.UpdateWorkQueueItem(t.Context(), finished); err != nil {
+		t.Fatal(err)
+	}
+	finished = read(t, s, finished.ID)
+	if finished.LaneID == draft.LaneID {
+		t.Fatal("completed item stayed in the execution lane")
+	}
+	if _, err := s.EditDraft(draftContext(t, actor.ID), "p", draft.ID, actor.ID, AgentDraftEdit{Revision: draft.Revision, LaneID: &finished.LaneID}); err == nil {
+		t.Fatal("agent edit accepted protected lane")
+	}
+	// The storage boundary must retain the same guard, even without the service check.
+	forged := draft
+	forged.LaneID = finished.LaneID
+	if err := st.EditWorkQueueDraft(t.Context(), &forged, actor.ID); !errors.Is(err, domain.ErrWorkQueueConflict) {
+		t.Fatal("storage accepted protected lane", err)
+	}
+	if current := read(t, s, draft.ID); current.Revision != draft.Revision || current.LaneID != draft.LaneID || !current.Draft {
+		t.Fatal("planning draft changed", current)
+	}
+	if _, err := s.ReadDraft(draftContext(t, actor.ID), "p", finished.ID, actor.ID); err == nil {
+		t.Fatal("completed item exposed as draft")
+	}
+}

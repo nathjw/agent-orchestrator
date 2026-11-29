@@ -17,18 +17,18 @@ UPDATE project_work_queues SET error=sqlc.arg(error),revision=revision+1,updated
 INSERT INTO work_queue_lanes(id,project_id,name,position,created_at) VALUES(?,?,?,?,?);
 
 -- name: ListWorkQueueLanes :many
-SELECT * FROM work_queue_lanes WHERE project_id=? ORDER BY position,id;
+SELECT * FROM work_queue_lanes WHERE project_id=? AND completed=FALSE ORDER BY position,id;
 
 -- name: RenameWorkQueueLane :execrows
-UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=?;
+UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=? AND completed=FALSE;
 
 -- name: SetWorkQueueLanePaused :execrows
-UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=?;
+UPDATE work_queue_lanes SET paused=? WHERE id=? AND project_id=? AND completed=FALSE;
 
 -- name: DeleteEmptyWorkQueueLane :execrows
-DELETE FROM work_queue_lanes WHERE work_queue_lanes.id=sqlc.arg(id) AND work_queue_lanes.project_id=sqlc.arg(project_id)
+DELETE FROM work_queue_lanes WHERE work_queue_lanes.id=sqlc.arg(id) AND work_queue_lanes.project_id=sqlc.arg(project_id) AND completed=FALSE
 AND NOT EXISTS(SELECT 1 FROM work_queue_items WHERE lane_id=sqlc.arg(id))
-AND (SELECT COUNT(*) FROM work_queue_lanes WHERE project_id=sqlc.arg(project_id))>1;
+AND (SELECT COUNT(*) FROM work_queue_lanes WHERE project_id=sqlc.arg(project_id) AND completed=FALSE)>1;
 
 -- name: InsertWorkQueueItem :exec
 INSERT INTO work_queue_items(id,project_id,lane_id,position,title,category,draft,prompt,settings_json,attachments_json,creation_hash,raised_by_session_id,raised_by_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);
@@ -44,7 +44,7 @@ OR COALESCE(p.client_request_id,s.client_request_id)='work:queue-lead-'||i.id LI
 
 -- name: ListProjectWorkQueueItems :many
 SELECT * FROM work_queue_items WHERE project_id=?
-ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN -position ELSE position END,id LIMIT 1001;
+ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN completed_at END DESC,position,id LIMIT 1001;
 
 -- name: ListActiveAndFailedWorkQueueItems :many
 SELECT * FROM work_queue_items
@@ -98,20 +98,22 @@ AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id 
 ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING *;
 
 -- name: UpdateWorkQueueItemWorkflow :execrows
-UPDATE work_queue_items SET state=?,phase=?,outcome=?,error=?,lead_session_id=?,orchestrator_id=?,attempt=?,dispatch_id=?,dispatch_accepted=?,cancel_requested=?,resume_generation=?,runtime_failures=?,revision=revision+1,updated_at=?,started_at=?,completed_at=?
-WHERE id=? AND state<>'completed' AND revision=?;
+UPDATE work_queue_items SET original_lane_id=CASE WHEN sqlc.arg(state)='completed' THEN lane_id ELSE original_lane_id END,
+ lane_id=CASE WHEN sqlc.arg(state)='completed' THEN (SELECT id FROM work_queue_lanes WHERE project_id=work_queue_items.project_id AND completed=TRUE) ELSE lane_id END,
+ state=sqlc.arg(state),phase=sqlc.arg(phase),outcome=sqlc.arg(outcome),error=sqlc.arg(error),lead_session_id=sqlc.arg(lead_session_id),orchestrator_id=sqlc.arg(orchestrator_id),attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=sqlc.arg(dispatch_accepted),cancel_requested=sqlc.arg(cancel_requested),resume_generation=sqlc.arg(resume_generation),runtime_failures=sqlc.arg(runtime_failures),revision=revision+1,updated_at=sqlc.arg(updated_at),started_at=sqlc.arg(started_at),completed_at=sqlc.arg(completed_at)
+WHERE work_queue_items.id=sqlc.arg(id) AND state<>'completed' AND revision=sqlc.arg(revision);
 
 -- name: ReopenWorkQueueItemForPR :execrows
 -- Successful auto-merge items have no open PRs at completion. A new tracked PR
 -- admits another cycle on the same lead, without replaying its launch request.
-UPDATE work_queue_items SET state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
+UPDATE work_queue_items SET lane_id=sqlc.arg(lane_id),state='in_progress',phase='running',outcome='',error='',completed_at=NULL,
  pr_cycle=pr_cycle+1,runtime_failures=0,followup_failure_revision=0,revision=revision+1,updated_at=sqlc.arg(now)
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
  AND error NOT LIKE 'Manual intervention required:%'
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
- AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=work_queue_items.lane_id AND l.paused=FALSE)
+ AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=sqlc.arg(lane_id) AND l.project_id=work_queue_items.project_id AND l.completed=FALSE AND l.paused=FALSE)
  AND EXISTS(SELECT 1 FROM project_work_queues q JOIN projects p ON p.id=q.project_id
             WHERE q.project_id=work_queue_items.project_id AND q.running=TRUE
               AND q.generation=sqlc.arg(generation) AND p.archived_at IS NULL)
@@ -121,7 +123,7 @@ WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(re
  AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))
  AND NOT EXISTS(SELECT 1 FROM work_queue_pauses p WHERE p.item_id=work_queue_items.id)
  AND NOT EXISTS(SELECT 1 FROM work_queue_items active
-                WHERE active.lane_id=work_queue_items.lane_id AND active.state='in_progress');
+                WHERE active.lane_id=sqlc.arg(lane_id) AND active.state='in_progress');
 
 -- name: ListPendingWorkQueueLaneItems :many
 SELECT * FROM work_queue_items WHERE lane_id=? AND state='pending' ORDER BY position,created_at,id;
@@ -248,3 +250,11 @@ VALUES (?,?,?,?,?,?);
 
 -- name: WorkQueueItemHasDraftHistory :one
 SELECT EXISTS(SELECT 1 FROM work_queue_draft_mutations WHERE item_id=?);
+
+-- name: WorkQueueFollowupLane :one
+-- Keep the original lane's pause/occupancy barrier until that lane is removed.
+SELECT l.id FROM work_queue_lanes l JOIN work_queue_items i ON i.project_id=l.project_id
+WHERE i.id=? AND l.completed=FALSE AND l.paused=FALSE
+ AND (l.id=i.original_lane_id OR NOT EXISTS(SELECT 1 FROM work_queue_lanes original WHERE original.id=i.original_lane_id AND original.project_id=i.project_id AND original.completed=FALSE))
+ AND NOT EXISTS(SELECT 1 FROM work_queue_items active WHERE active.lane_id=l.id AND active.state='in_progress')
+ORDER BY l.position,l.id LIMIT 1;

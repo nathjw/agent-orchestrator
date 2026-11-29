@@ -130,7 +130,7 @@ func TestDeliveredCompletedFollowupStopsResumesAndCancelsWithoutLane(t *testing.
 			i := initial
 			var next domain.WorkQueueItem
 			if test.occupied {
-				next = add(t, s, "occupied", i.LaneID)
+				next = add(t, s, "occupied", view(t, s).Lanes[0].ID)
 				sweep(t, s, 3)
 			}
 			conv, err := st.CreateConversation(t.Context(), "followup-conversation", domain.ConversationScopeSession, "p", i.LeadSessionID, time.Now())
