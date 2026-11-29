@@ -399,6 +399,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSetSessionAutoInjectCIRequest":            "SetSessionAutoInjectCIRequest",
 	"ControllersSetSessionAutoInjectCIResponse":           "SetSessionAutoInjectCIResponse",
 	"ControllersRenameSessionRequest":                     "RenameSessionRequest",
+	"DomainTaskReviewerSettings":                          "TaskReviewerSettings",
+	"DomainTaskReviewer":                                  "TaskReviewer",
 	"ControllersSetSessionReviewerRequest":                "SetSessionReviewerRequest",
 	"ControllersRenameSessionResponse":                    "RenameSessionResponse",
 	"ControllersRestoreSessionResponse":                   "RestoreSessionResponse",
@@ -2777,6 +2779,20 @@ func reviewOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/reviews/settings", id: "getTaskReviewerSettings", tag: "reviews",
+			summary:    "Get the task reviewer roster, including before a PR exists",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.TaskReviewerSettingsResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/reviews/settings", id: "setTaskReviewerSettings", tag: "reviews",
+			summary:    "Save reviewer settings for retries and future reviews; skip optional waiting members",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetTaskReviewerSettingsRequest{},
+			resps:      []respUnit{{http.StatusOK, controllers.TaskReviewerSettingsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/reviews/switch", id: "switchReviewSession", tag: "reviews",

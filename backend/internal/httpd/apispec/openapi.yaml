@@ -13119,6 +13119,90 @@ paths:
       summary: Restore a worker's reviewer terminal session
       tags:
       - reviews
+  /api/v1/sessions/{sessionId}/reviews/settings:
+    get:
+      operationId: getTaskReviewerSettings
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskReviewerSettings'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Get the task reviewer roster, including before a PR exists
+      tags:
+      - reviews
+    put:
+      operationId: setTaskReviewerSettings
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TaskReviewerSettings'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskReviewerSettings'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save reviewer settings for retries and future reviews; skip optional
+        waiting members
+      tags:
+      - reviews
   /api/v1/sessions/{sessionId}/reviews/submit:
     post:
       operationId: submitReview
@@ -27222,6 +27306,31 @@ components:
           type: array
       required:
       - agents
+      type: object
+    TaskReviewer:
+      properties:
+        agentConfig:
+          $ref: '#/components/schemas/AgentConfig'
+        disabled:
+          type: boolean
+        harness:
+          type: string
+        id:
+          type: string
+      required:
+      - id
+      - harness
+      - agentConfig
+      - disabled
+      type: object
+    TaskReviewerSettings:
+      properties:
+        reviewers:
+          items:
+            $ref: '#/components/schemas/TaskReviewer'
+          type: array
+      required:
+      - reviewers
       type: object
     TaskUsage:
       properties:

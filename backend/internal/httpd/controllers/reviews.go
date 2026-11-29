@@ -107,6 +107,8 @@ type ReviewsController struct {
 func (c *ReviewsController) Register(r chi.Router) {
 	r.Post("/reviews/{reviewSessionID}/activity", c.activity)
 	r.Get("/sessions/{sessionId}/reviews", c.list)
+	r.Get("/sessions/{sessionId}/reviews/settings", c.settings)
+	r.Put("/sessions/{sessionId}/reviews/settings", c.saveSettings)
 	r.Post("/sessions/{sessionId}/reviews/trigger", c.trigger)
 	r.Post("/sessions/{sessionId}/reviews/rerequest", c.rerequest)
 	r.Post("/sessions/{sessionId}/reviews/comments/resolve", c.resolveComment)
@@ -451,4 +453,35 @@ func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.CaptureError(r, err)
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "REVIEW_OPERATION_FAILED", "Review operation failed", nil)
 	}
+}
+
+func (c *ReviewsController) settings(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/reviews/settings")
+		return
+	}
+	result, err := c.Svc.TaskReviewerSettings(r.Context(), sessionID(r))
+	if err != nil {
+		writeReviewError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+func (c *ReviewsController) saveSettings(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/sessions/{sessionId}/reviews/settings")
+		return
+	}
+	var in SetTaskReviewerSettingsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	result, err := c.Svc.SaveTaskReviewerSettings(r.Context(), sessionID(r), in)
+	if err != nil {
+		writeReviewError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
 }

@@ -52,6 +52,7 @@ it("sends inspector policy and review mutations to the selected host with equal 
 		const request = input instanceof Request ? input : new Request(input);
 		const url = new URL(request.url);
 		if (request.method !== "GET") mutations.push(`${request.method} ${url.origin}${url.pathname}`);
+		if (url.pathname.endsWith("/reviews/settings")) return Response.json({reviewers:[{id:"primary",harness:"opencode",agentConfig:{},disabled:false}]});
 		if (url.pathname.endsWith("/reviews")) return Response.json({ reviewerHandleId: "", reviews: [{ prNumber: 7, prUrl: "https://github.com/acme/todo/pull/7", status: "needs_review", targetSha: "head", title: "PR 7" }], runs: [] });
 		if (url.pathname.endsWith("/projects/same-project")) return Response.json({ project: { config: { reviewers: [{ harness: "opencode" }] } } });
 		if (url.pathname.endsWith("/agents/readiness") || url.pathname.endsWith("/agents/readiness/ensure")) return Response.json({ agents: [agentReadiness("opencode")] });

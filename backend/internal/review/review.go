@@ -386,6 +386,39 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if err != nil {
 		return TriggerResult{}, err
 	}
+	_, hasTaskSettings, err := e.savedTaskReviewerSettings(ctx, workerID)
+	if err != nil {
+		return TriggerResult{}, err
+	}
+	if hasTaskSettings && (source == domain.ReviewTriggerAuto || override == "" && overrideConfig.IsZero() && mode == "") {
+		rows, err := e.store.ListReviewsBySession(ctx, workerID)
+		if err != nil {
+			return TriggerResult{}, err
+		}
+		for i := range rows {
+			if rows[i].Slot != "" {
+				continue
+			}
+			if _, err := e.reconcileExitedReviewer(ctx, &rows[i], runs); err != nil {
+				return TriggerResult{}, err
+			}
+		}
+		runs, err = e.store.ListReviewRunsBySession(ctx, workerID)
+		if err != nil {
+			return TriggerResult{}, err
+		}
+		for _, run := range runs {
+			if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning {
+				result := TriggerResult{Run: run, Runs: runs, Reviews: Plan(prs, runs)}
+				for _, row := range rows {
+					if row.ID == run.ReviewID {
+						result.ReviewerSurface, result.ReviewerHandleID = reviewerSurface(row), legacyReviewerHandle(row)
+					}
+				}
+				return result, nil
+			}
+		}
+	}
 	resolvedHarness := harness
 	resolvedConfig := config
 	hasHarnessOverride := override != ""
@@ -451,6 +484,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	hadRunningReviewer := reviewRunsContainRunningForHarness(runs, harness)
+	if hasTaskSettings && hasReview && !hadRunningReviewer && reviewRow.AgentConfig != config {
+		hasConfigOverride = true
+	}
+
 	var activePanel domain.ReviewRun
 	for _, run := range runs {
 		if run.ReviewID == reviewRow.ID && run.ParentRunID == "" && run.PanelSnapshot != "" && run.Status == domain.ReviewRunRunning {
@@ -1744,6 +1781,20 @@ func (e *Engine) List(ctx stdctx.Context, workerID domain.SessionID) (SessionRev
 	if err != nil {
 		return SessionReviews{}, err
 	}
+	if _, saved, err := e.savedTaskReviewerSettings(ctx, workerID); err != nil {
+		return SessionReviews{}, err
+	} else if saved {
+		runs, err := e.store.ListReviewRunsBySession(ctx, workerID)
+		if err != nil {
+			return SessionReviews{}, err
+		}
+		for _, run := range runs {
+			if run.ParentRunID == "" && run.Status == domain.ReviewRunRunning {
+				selectedHarness = run.Harness
+				break
+			}
+		}
+	}
 	return e.listLocked(ctx, workerID, selectedHarness)
 }
 
@@ -2162,7 +2213,18 @@ func (e *Engine) terminateReviewer(ctx stdctx.Context, workerID domain.SessionID
 // persisted session preference wins, then the project's reviewer config, then
 // the project's default worker config, then the worker's own harness when
 // supported, otherwise claude-code.
-func (e *Engine) reviewerSelection(
+func (e *Engine) reviewerSelection(ctx stdctx.Context, worker domain.SessionRecord) (domain.ReviewerHarness, domain.AgentConfig, error) {
+	settings, found, err := e.savedTaskReviewerSettings(ctx, worker.ID)
+	if err != nil {
+		return "", domain.AgentConfig{}, err
+	}
+	if found && len(settings.Reviewers) > 0 {
+		return settings.Reviewers[0].Harness, settings.Reviewers[0].AgentConfig, nil
+	}
+	return e.defaultReviewerSelection(ctx, worker)
+}
+
+func (e *Engine) defaultReviewerSelection(
 	ctx stdctx.Context,
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {

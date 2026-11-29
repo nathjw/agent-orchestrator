@@ -12,6 +12,10 @@ import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
+const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
+const reviewerSettingsBaseline = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_BASELINE === "1";
+const reviewerSettingsRunning = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_RUNNING === "1";
+let taskReviewerSettings;
 const prStacksFocus = process.env.AO_THIN_SMOKE_PR_STACKS_ONLY === "1";
 const prStacksBaseline = process.env.AO_THIN_SMOKE_PR_STACKS_BASELINE === "1";
 const stackPR = (number, state = "open", repo = "repo") => ({
@@ -188,7 +192,7 @@ const expect = nativeExpect.configure({ timeout: 15000 });
 const { WebSocketServer } = require("ws");
 const terminalInputs = [];
 let terminalOpened = false;
-let showReviewerFixture = reviewWorkflowFocus;
+let showReviewerFixture = reviewWorkflowFocus || reviewerSettingsFocus && reviewerSettingsRunning;
 let showCostFixture = false;
 let showLiveCostFixture = false;
 let liveCostAmount = 0.03;
@@ -702,6 +706,12 @@ const server = createServer(async (req, res) => {
 		incomplete: true, subscriptionAmount: 2.5, subscriptionMetered: true,
 		warnings: ["Some models have no published price; their cost is excluded."],
 	});
+    if (path === "/api/v1/sessions/smoke-session/reviews/settings") {
+        taskReviewerSettings ??= {reviewers:[{id:"primary",harness:showReviewerFixture?"opencode-v2":"codex",agentConfig:{model:"fixture-model",effort:"low"},disabled:false},...(reviewerSettingsFocus?[{id:"additional-1",harness:"codex",agentConfig:{model:"fixture-model"},disabled:false}]:[])]};
+        if(req.method==="PUT") taskReviewerSettings=await readBody(req);
+        return send(taskReviewerSettings);
+    }
+    if(reviewerSettingsFocus && reviewerSettingsRunning && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"",reviewerHarness:"opencode-v2",reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"},activeReviewers:[],runs:[],reviews:[{prUrl:"https://github.com/fixture/repo/pull/1",prNumber:1,targetSha:"fixture-sha",title:"Fixture change",status:"running",latestRun:{id:"running-review",reviewId:"smoke-review",sessionId:"smoke-session",harness:"opencode-v2",status:"running",verdict:"",body:"",createdAt:"2026-11-21T00:00:00Z"}}]});
 	if (reviewWorkflowFocus && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"", reviewerHarness:"opencode-v2", reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"}, reviews:[],runs:[],activeReviewers:["smoke-review","support-a","support-b"].map(reviewId=>({mode:"chat",reviewId,harness:"opencode-v2"}))});
 	if (reviewWorkflowFocus && /^\/api\/v1\/reviews\/[^/]+\/conversation$/.test(path)) {
 		const id = path.split("/")[4];
@@ -1088,6 +1098,36 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if (reviewerSettingsFocus) {
+        await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});
+        await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
+        const openInspector=page.getByRole("button",{name:"Open inspector panel",exact:true});
+        if(await openInspector.count()) await openInspector.click();
+        const reviews=page.getByRole("tab",{name:"Reviews",exact:true});
+        if(reviewerSettingsBaseline && !reviewerSettingsRunning) await expect(reviews).toHaveCount(0);
+        else {
+            await reviews.click();
+            if(reviewerSettingsBaseline) await expect(page.getByRole("button",{name:"Select reviewer agent",exact:true})).toBeDisabled();
+            else {
+                await expect(page.getByRole("button",{name:"Main reviewer harness and model",exact:true})).toBeEnabled();
+                await expect(page.getByRole("button",{name:"Skip supporting reviewer 1",exact:true})).toBeEnabled();
+                await expect(page.getByRole("button",{name:/Skip.*main/i})).toHaveCount(0);
+            }
+        }
+        const phase=reviewerSettingsRunning?"running":"before-pr";
+        await page.screenshot({path:join(evidence,`reviewer-settings-${phase}-${reviewerSettingsBaseline?"before":"after"}.png`)});
+        if(!reviewerSettingsBaseline) {
+            await page.getByRole("button",{name:"Skip supporting reviewer 1",exact:true}).click();
+            await expect(page.getByText("Supporting reviewer 1 · skipped",{exact:true})).toBeVisible();
+            assert.equal(taskReviewerSettings.reviewers[1].disabled,true);
+            await page.screenshot({path:join(evidence,`reviewer-settings-${phase}-skipped.png`)});
+            await page.getByRole("button",{name:"Require supporting reviewer 1",exact:true}).click();
+            await expect(page.getByRole("button",{name:"Skip supporting reviewer 1",exact:true})).toBeEnabled();
+        }
+        assert.equal(errors.filter(error=>/TypeError|ReferenceError/.test(error)).length,0,errors.join("\n"));
+        console.log(JSON.stringify({scope:"task reviewer settings",phase,baseline:reviewerSettingsBaseline,osSandbox:sandbox.enabled,evidence}));
+        return;
+    }
 	if (prStacksFocus) {
 		const verifyOrder = async (scope) => {
 			const lists = scope.getByRole("list", { name: "Stack #7 merge order", exact: true });

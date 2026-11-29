@@ -103,9 +103,9 @@ import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
+import { TaskReviewerSettings, useTaskReviewerSettings } from "./TaskReviewerSettings";
 import { agentLabel } from "../lib/agent-options";
-import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
+import { useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { Switch } from "./ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
@@ -243,15 +243,14 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, onOpenFiles, onViewChange]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
-	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
-	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
-	const reviewsAvailable = reviewsTabVisible(session);
+	// Reviewer settings remain available before the first PR and after it closes.
+	const reviewsAvailable = true;
 	// The orchestrator's rail also offers its chat's Subagents panel while it lists any.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
-		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
+		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView)
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
@@ -362,11 +361,6 @@ export const SessionInspector = memo(function SessionInspector({
 		</div>
 	);
 });
-
-function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
-	if (!session) return true;
-	return sortedPRs(session).some((pr) => pr.state === "open" || pr.state === "draft");
-}
 
 function externalReviewActorMatchesPRAuthor(actor: string | undefined, author: string | undefined): boolean {
 	const normalizedActor = normalizeReviewerId(actor);
@@ -1558,35 +1552,11 @@ function scmTimelineStates(session: WorkspaceSession): ScmTimelineState[] {
 
 /** Reviewer harness the daemon accepts, typed from the generated schema. */
 type ReviewerHarness = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
-type AgentCatalog = components["schemas"]["AgentReadinessResponse"];
-
-/**
- * The project-level reviewer model/mode/effort the daemon puts under a session's
- * own reviewer settings when the session reviews with the same agent (see
- * projectReviewerSelection and DefaultWorkerReviewer in the daemon). An empty
- * session field means "use this", not the model's own default.
- */
-function inheritedReviewerConfig(config: ProjectConfig | undefined, harness: string): ReviewerModelConfig {
-	const reviewer = config?.reviewers?.[0];
-	if (reviewer) {
-		if (reviewer.harness !== harness) return {};
-		const { model, mode, effort } = reviewer.agentConfig ?? {};
-		return { model: model || undefined, mode: mode || undefined, effort: effort || undefined };
-	}
-	const worker = config?.worker?.agent ?? "";
-	// The project's default worker reviews with its own model and effort, but only
-	// when that agent reviews as itself.
-	if (!worker || WORKER_DEFAULT_REVIEWERS[worker] !== worker || worker !== harness) return {};
-	return {
-		model: config?.worker?.agentConfig?.model || config?.agentConfig?.model || undefined,
-		effort: config?.worker?.agentConfig?.effort || config?.agentConfig?.effort || undefined,
-	};
-}
 
 function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, workerHarness: WorkspaceSession["provider"]): ReviewerHarness {
-	const configuredHarness = config?.reviewers?.[0]?.harness;
-	if (configuredHarness) return configuredHarness as ReviewerHarness;
-	return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
+    const configuredHarness = config?.reviewers?.[0]?.harness;
+    if (configuredHarness) return configuredHarness as ReviewerHarness;
+    return WORKER_DEFAULT_REVIEWERS[workerHarness] ?? "claude-code";
 }
 
 function ReviewsSection({
@@ -1606,6 +1576,7 @@ function ReviewsSection({
 }) {
 	const { t } = useTranslation();
 	const hasPr = sortedPRs(session).length > 0;
+    const taskSettings = useTaskReviewerSettings(session.id, hostId);
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const reviewsKey = sessionReviewsQueryKey(session.id, hostId);
@@ -1618,7 +1589,6 @@ function ReviewsSection({
 			return session.autoReviewEnabled === true ? 10_000 : false;
 		},
 	});
-	const agentsQuery = useAgentReadinessQuery(true, hostId);
 	useEnsureAgentReadiness({ hostId });
 	const projectConfigQuery = useQuery({
 		queryKey: hostId ? ["project-config", hostId, session.workspaceId] : ["project-config", session.workspaceId],
@@ -1632,62 +1602,18 @@ function ReviewsSection({
 			return projectConfig(data?.project);
 		},
 	});
-	// The reviewer preference belongs to the worker session, not this component
-	// or the whole project. Keep local state responsive while the daemon persists
-	// it, and resync when the inspector moves to another session.
-	const currentDefaultReviewerHarness = resolveDefaultReviewerHarness(projectConfigQuery.data, session.provider);
-	const [reviewerOverride, setReviewerOverride] = useState<ReviewerHarness | "">(
-		session.reviewerHarness ?? "",
-	);
-	const [reviewerModel, setReviewerModel] = useState(session.reviewerConfig?.model ?? "");
-	const [reviewerMode, setReviewerMode] = useState(session.reviewerConfig?.mode ?? "");
-	const [reviewerEffort, setReviewerEffort] = useState(session.reviewerConfig?.effort ?? "");
-	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
-	const [reviewerInterface, setReviewerInterface] = useState<ReviewerInterface>("");
-	useEffect(() => setReviewerInterface(""), [reviewerOwnerKey]);
-	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
-	const reviewHeads = openReviewStates.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n");
-	const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && (review.latestRun.status === "complete" || review.latestRun.status === "delivered"));
-	useEffect(() => {
-		setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
-	}, [reviewerOwnerKey, reviewHeads]);
-	useEnsureAgentReadiness({
-		agentIds: reviewerOverride ? [reviewerOverride] : [],
-		enabled: reviewerOverride !== "",
-		hostId,
-	});
-	useEffect(() => {
-		setReviewerOverride(session.reviewerHarness ?? "");
-		setReviewerModel(session.reviewerConfig?.model ?? "");
-		setReviewerMode(session.reviewerConfig?.mode ?? "");
-		setReviewerEffort(session.reviewerConfig?.effort ?? "");
-	}, [hostId, session.id, session.reviewerConfig?.effort, session.reviewerConfig?.mode, session.reviewerConfig?.model, session.reviewerHarness]);
-	const saveReviewer = useMutation({
-		mutationKey: [...reviewsKey, "switch-reviewer"],
-		mutationFn: async ({ harness, model, mode, effort }: { harness: ReviewerHarness | ""; model: string; mode: string; effort: string }) => {
-			const clearingToProjectDefault = harness === "" && model === "" && mode === "" && effort === "";
-			const currentEffectiveReviewerHarness = (session.reviewerHarness ?? "") || currentDefaultReviewerHarness;
-			const nextEffectiveReviewerHarness = harness || currentDefaultReviewerHarness;
-			const existingReviewerConfig =
-				!clearingToProjectDefault && currentEffectiveReviewerHarness === nextEffectiveReviewerHarness
-					? session.reviewerConfig
-					: undefined;
-			const nextReviewerConfig = buildReviewerAgentConfig(existingReviewerConfig, model, mode, effort);
-			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/switch", {
-				params: { path: { sessionId: session.id } },
-				body: {
-					harness: harness || undefined,
-					agentConfig: nextReviewerConfig,
-				},
-			});
-			if (error) throw apiErrorException(error, "Unable to save reviewer");
-			if (data) queryClient.setQueryData(reviewsKey, data);
-		},
-		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: reviewsKey });
-			void queryClient.invalidateQueries({ queryKey: workspaceKey });
-		},
-	});
+    const primarySettings = taskSettings.data?.reviewers[0];
+    const currentDefaultReviewerHarness = resolveDefaultReviewerHarness(projectConfigQuery.data, session.provider);
+    const reviewerOverride = primarySettings?.harness || session.reviewerHarness || "";
+    const reviewerOwnerKey = sessionUiKey(session.id, hostId);
+    const [reviewerInterface, setReviewerInterface] = useState<ReviewerInterface>("");
+    useEffect(() => setReviewerInterface(""), [reviewerOwnerKey]);
+    const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
+    const reviewHeads = openReviewStates.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n");
+    const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && (review.latestRun.status === "complete" || review.latestRun.status === "delivered"));
+    useEffect(() => {
+        setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
+    }, [reviewerOwnerKey, reviewHeads]);
 	const saveAutoReview = useMutation({
 		mutationFn: async (enabled: boolean) => {
 			const { error } = await clientForSessionHost(hostId).PUT("/api/v1/sessions/{sessionId}/auto-review", {
@@ -1704,13 +1630,9 @@ function ReviewsSection({
 		mutationFn: async ({ ownerKey, rerun = false }: { ownerKey: string; rerun?: boolean }) => {
 			// Keep overrides scoped to this pass. An omitted interface retains the
 			// saved surface; a thin OpenCode reviewer can explicitly select its next one.
-			const reviewerConfig = reviewerModel || reviewerMode || reviewerEffort
-				? { ...(reviewerModel ? { model: reviewerModel } : {}), ...(reviewerMode ? { mode: reviewerMode } : {}), ...(reviewerEffort ? { effort: reviewerEffort } : {}) }
-				: undefined;
-			const selectedHarness = reviewerOverride || undefined;
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 				params: { path: { sessionId: session.id } },
-				body: { ...(selectedHarness ? { harness: selectedHarness } : {}), ...(reviewerConfig ? { agentConfig: reviewerConfig } : {}), ...(rerun ? { rerun: true } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" && reviewerInterface ? { interfaceMode: reviewerInterface } : {}) },
+				body: { ...(rerun ? { rerun: true } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" && reviewerInterface ? { interfaceMode: reviewerInterface } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("inspector.unableStartReview"));
 			return { data, reused: response?.status === 200, rerun, ownerKey, reviewsKey, workspaceKey };
@@ -1778,6 +1700,7 @@ function ReviewsSection({
 		<>
 			{/* Running a review is an action; reading them is a list. The action stays
 			    on top, then one list carrying both sources keyed by PR. */}
+			<TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} />
 			<ReviewPanel
 				autoReviewEnabled={autoReviewEnabled}
 				config={projectConfigQuery.data}
@@ -1786,16 +1709,14 @@ function ReviewsSection({
 					triggerReview.error ??
 					cancelReview.error ??
 					killReview.error ??
-					saveReviewer.error ??
 					saveAutoReview.error
 				}
 				isLoading={reviewsQuery.isLoading}
 				isCancelling={cancelReview.isPending}
 				isAutoReviewSaving={saveAutoReview.isPending}
 				isKilling={killReview.isPending}
-				isSwitchingReviewer={saveReviewer.isPending}
 				isTriggering={triggerReview.isPending}
-				reviewerInterfaceControl={import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || saveReviewer.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
+				reviewerInterfaceControl={import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
@@ -1813,18 +1734,6 @@ function ReviewsSection({
 					else if (surface.handleId) onOpenReviewerTerminal?.({ handleId: surface.handleId, harness: surface.harness });
 				}}
 				reviewStates={reviewStates}
-				agentCatalog={agentsQuery.data}
-				reviewerOverride={reviewerOverride}
-				reviewerModel={reviewerModel}
-				reviewerMode={reviewerMode}
-				reviewerEffort={reviewerEffort}
-				onReviewerOverrideChange={(next, config) => {
-					setReviewerOverride(next);
-					setReviewerModel(config.model ?? "");
-					setReviewerMode(config.mode ?? "");
-					setReviewerEffort(config.effort ?? "");
-					saveReviewer.mutate({ harness: next, model: config.model ?? "", mode: config.mode ?? "", effort: config.effort ?? "" });
-				}}
 				session={session}
 			/>
 			<ConfirmDialog
@@ -2249,21 +2158,6 @@ function renderReviewMarkdown(body: string) {
 	);
 }
 
-function buildReviewerAgentConfig(
-	existing: WorkspaceSession["reviewerConfig"] | undefined,
-	model: string,
-	mode: string,
-	effort: string,
-): { model?: string; mode?: string; effort?: string; permissions?: string } | undefined {
-	const next = { ...existing };
-	if (model) next.model = model;
-	else delete next.model;
-	if (mode) next.mode = mode;
-	else delete next.mode;
-	if (effort) next.effort = effort;
-	else delete next.effort;
-	return Object.keys(next).length > 0 ? next : undefined;
-}
 
 function formatInlineReviewCommentMessage(comment: InspectorInlineComment & { reviewerId?: string }): string {
 	const reviewer = sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer");
@@ -2332,14 +2226,7 @@ function ReviewPanel({
 	isCancelling,
 	isAutoReviewSaving,
 	isKilling,
-	isSwitchingReviewer,
 	error,
-	agentCatalog,
-	reviewerOverride,
-	reviewerModel,
-	reviewerMode,
-	reviewerEffort,
-	onReviewerOverrideChange,
 	onTrigger,
 	onCancel,
 	onAutoReviewChange,
@@ -2360,14 +2247,7 @@ function ReviewPanel({
 	isTriggering: boolean;
 	isCancelling: boolean;
 	isKilling: boolean;
-	isSwitchingReviewer: boolean;
 	error: unknown;
-	agentCatalog?: AgentCatalog;
-	reviewerOverride: ReviewerHarness | "";
-	reviewerModel: string;
-	reviewerMode: string;
-	reviewerEffort: string;
-	onReviewerOverrideChange: (next: ReviewerHarness | "", config: { model?: string; mode?: string; effort?: string }) => void;
 	onTrigger: () => void;
 	onCancel: () => void;
 	onAutoReviewChange: (enabled: boolean) => void;
@@ -2413,25 +2293,24 @@ function ReviewPanel({
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 	const latest = runningRun ?? newestRun;
 	const resolvedDefaultHarness = resolveDefaultReviewerHarness(config, session.provider);
-	const effectiveReviewerHarness = reviewerOverride || resolvedDefaultHarness;
+	const effectiveReviewerHarness = session.reviewerHarness || resolvedDefaultHarness;
 	const activeReviewerHarness = latest?.harness || effectiveReviewerHarness;
 	const reviewFailure =
 		latestFailure && latestFailure.id !== dismissedFailureId ? latestFailure : null;
 	const hasReviewerSession = reviewerHandleId.trim() !== "" ||
 		Boolean(reviewerSurface?.mode === "chat" && reviewerSurface.reviewId);
 	const reviewRunning = reviewIsRunning(openReviewStates);
-	const reviewerControlsLocked = reviewRunning || autoReviewEnabled || isKilling || isSwitchingReviewer || isTriggering || isCancelling;
 	const reviewLive = reviewHasLiveActivity(openReviewStates, reviewerActivityState, hasReviewerSession);
 	const reviewHasRun = reviewRunning || Boolean(latest);
 	const runAction = reviewSessionRunAction(openReviewStates, isTriggering);
-	const runDisabled = isKilling || isSwitchingReviewer || reviewRunDisabled(openReviewStates, isTriggering);
+	const runDisabled = isKilling || reviewRunDisabled(openReviewStates, isTriggering);
 	const primaryReviewActionLabel = reviewRunning
 		? isCancelling
 			? t("inspector.review.cancelling")
 			: t("inspector.review.cancel")
 		: runAction;
 	const archiveActionLabel = isKilling ? t("inspector.review.killingSession") : t("inspector.review.killSession");
-	const killDisabled = isKilling || isCancelling || isTriggering || isSwitchingReviewer || !hasReviewerSession;
+	const killDisabled = isKilling || isCancelling || isTriggering || !hasReviewerSession;
 
 	return (
 		<Section surface={false} title={t("inspector.review.controls")}>
@@ -2453,26 +2332,6 @@ function ReviewPanel({
 				{ (
 				<div className="review-run-controls-container flex min-w-0 flex-col text-xs">
 					{reviewerInterfaceControl}
-					{ (
-					// Agent, model, and effort in one menu, picked the way the chat box picks them.
-					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-						<span className="shrink-0 text-sm text-settings-label">{t("settings.models.reviewerRole")}</span>
-						<ReviewerPicker
-							ariaLabel={t("inspector.selectReviewerAgent")}
-							agents={agentCatalog?.agents}
-							defaultHarness={resolvedDefaultHarness}
-							value={reviewerOverride}
-							model={reviewerModel}
-							mode={reviewerMode}
-							effort={reviewerEffort}
-							inherited={inheritedReviewerConfig(config, reviewerOverride || resolvedDefaultHarness)}
-							hostId={hostId}
-							disabled={reviewerControlsLocked}
-							onAgentChange={(next) => onReviewerOverrideChange(next as ReviewerHarness | "", {})}
-							onConfigChange={(next) => onReviewerOverrideChange(reviewerOverride, next)}
-						/>
-					</div>
-					)}
 					{/* Several reviewers can work on one worker at once (an agent may
 					    ask a reviewer other than the selected one). The reviewer tab
 					    shows one at a time, so each live reviewer gets a row to open it
@@ -2516,7 +2375,7 @@ function ReviewPanel({
 							<Button
 								aria-label={primaryReviewActionLabel}
 								className="shrink-0 gap-1 px-1.5 [&_svg]:size-icon-sm"
-								disabled={reviewRunning ? isCancelling || isKilling || isSwitchingReviewer : runDisabled || autoReviewEnabled}
+								disabled={reviewRunning ? isCancelling || isKilling : runDisabled || autoReviewEnabled}
 								onClick={reviewRunning ? onCancel : onTrigger}
 								size="sm"
 								type="button"

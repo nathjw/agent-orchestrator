@@ -39,6 +39,8 @@ var (
 
 // Manager is the reviews surface the HTTP controller depends on.
 type Manager interface {
+	TaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error)
+	SaveTaskReviewerSettings(context.Context, domain.SessionID, domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error)
 	RecoverChatReviewers(ctx context.Context) error
 	TriggerRequested(ctx context.Context, workerID domain.SessionID, req TriggerRequest) (TriggerOutcome, error)
 	RequestRereview(ctx context.Context, workerID domain.SessionID, prURL, reviewer string) error
@@ -967,4 +969,12 @@ func (s *Service) ReconcileReviewPanels(ctx context.Context) error {
 		defer release()
 	}
 	return s.engine.ReconcileReviewPanels(ctx)
+}
+
+func (s *Service) TaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, error) {
+	return s.engine.TaskReviewerSettings(ctx, id)
+}
+
+func (s *Service) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
+	return s.engine.SaveTaskReviewerSettings(ctx, id, settings)
 }

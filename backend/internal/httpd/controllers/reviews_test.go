@@ -557,3 +557,26 @@ func TestReviewsListIncludesEveryActiveReviewer(t *testing.T) {
 		t.Fatalf("body = %s, want an empty activeReviewers array, never null", body)
 	}
 }
+
+func (f *fakeReviewService) TaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
+	return domain.TaskReviewerSettings{Reviewers: []domain.TaskReviewer{{ID: "primary", Harness: domain.ReviewerCodex}}}, nil
+}
+func (f *fakeReviewService) SaveTaskReviewerSettings(_ context.Context, _ domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
+	return settings, nil
+}
+
+func TestReviewsTaskSettingsWithoutPR(t *testing.T) {
+	srv := newReviewTestServer(t, &fakeReviewService{})
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions/mer-1/reviews/settings", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"id":"primary"`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	body, status, _ = doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{"reviewers":[{"id":"primary","harness":"codex","agentConfig":{"model":"replacement"},"disabled":false}]}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"model":"replacement"`) {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	_, status, _ = doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{`)
+	if status != http.StatusBadRequest {
+		t.Fatalf("invalid JSON status=%d", status)
+	}
+}
