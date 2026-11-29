@@ -60,14 +60,14 @@ func TestLanePauseHoldsFollowupPRCycleUntilResume(t *testing.T) {
 	s, st, rt, item := followupFixture(t)
 	followupPR(t, st, item, 2)
 	rt.ready[item.ID], rt.merged[item.ID] = false, false
-	if err := s.SetLanePaused(t.Context(), "p", item.LaneID, true); err != nil {
+	if err := s.SetLanePaused(t.Context(), "p", view(t, s).Lanes[0].ID, true); err != nil {
 		t.Fatal(err)
 	}
 	sweep(t, s, 3)
 	if read(t, s, item.ID).State != "completed" {
 		t.Fatal("paused lane admitted a new PR cycle")
 	}
-	if err := s.SetLanePaused(t.Context(), "p", item.LaneID, false); err != nil {
+	if err := s.SetLanePaused(t.Context(), "p", view(t, s).Lanes[0].ID, false); err != nil {
 		t.Fatal(err)
 	}
 	sweep(t, s, 3)

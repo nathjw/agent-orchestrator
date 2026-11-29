@@ -40,12 +40,12 @@ it("starts only through the daemon with the displayed queue revision",async()=>{
 it("confirms stopping running work without deleting tasks",async()=>{
  data.queue.running=true;data.items=[make("active",{state:"in_progress",phase:"running",leadSessionId:"lead"})];const user=await setup();await user.click(screen.getByRole("button",{name:"Stop queue"}));const confirm=screen.getByRole("alertdialog",{name:"Stop work queue?"});expect(mocks.put).not.toHaveBeenCalled();await user.click(within(confirm).getByRole("button",{name:"Confirm"}));expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:{running:false,revision:3}}));expect(mocks.delete).not.toHaveBeenCalled();
 });
-it("keeps completed work collapsed and preserves task links",async()=>{await setup();const summary=screen.getByText("Completed · 1");expect(screen.getByRole("link",{name:"Open task",hidden:true})).not.toBeVisible();fireEvent.click(summary);expect(screen.getByRole("link",{name:"Open task"})).toHaveAttribute("href","#task/lead-done");});
+it("opens completed history in a dialog and preserves task links",async()=>{await setup();const summary=screen.getByRole("button",{name:"Completed items, 1"});expect(screen.queryByRole("link",{name:"Open task"})).not.toBeInTheDocument();fireEvent.click(summary);expect(screen.getByRole("link",{name:"Open task"})).toHaveAttribute("href","#task/lead-done");});
 it.each(["pending","in_progress","completed"] as const)("shows saved auto review and merge choices independently on %s cards",async(state)=>{
  data.queue.running=true;
  data.items=[{autoReview:true,autoMerge:true},{autoReview:true,autoMerge:false},{autoReview:false,autoMerge:true},{autoReview:false,autoMerge:false}].map((choices,index)=>make(`choice-${index}`,{...choices,state,phase:state==="in_progress"?"running":state}));
  await setup();
- if(state==="completed")fireEvent.click(screen.getByText("Completed · 4"));
+ if(state==="completed")fireEvent.click(screen.getByRole("button",{name:"Completed items, 4"}));
  for(const item of data.items){
   const card=within(screen.getByRole("button",{name:item.promptPreview}).closest("article")!);
   if(item.autoReview)expect(card.getByText("Auto review",{exact:true})).toBeVisible();
@@ -278,7 +278,7 @@ it.each(["in_progress","completed"] as const)("keeps Draft immutable on %s items
  data.draftSupported=true;
  const item={...make("first",{state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
  data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
- const user=await setup();if(state==="completed")fireEvent.click(screen.getByText("Completed · 1"));
+ const user=await setup();if(state==="completed")fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  await user.click(screen.getByRole("button",{name:"Implement first"}));
  expect(screen.getByRole("checkbox",{name:"Draft"})).toBeDisabled();
  expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
@@ -380,9 +380,11 @@ it("offers exactly four categories and retains the selection across navigation a
 });
 it("shows categories on draft, pending, active and completed cards and defaults older items to Other",async()=>{
  data.items=[make("feature",{category:"feature",draft:true}),make("bug",{category:"bug"}),make("chore",{category:"chore",state:"in_progress",phase:"running"}),make("other",{category:"other",state:"completed",phase:"completed"}),make("legacy")];
- await setup();fireEvent.click(screen.getByText("Completed · 1"));
+ await setup();
  for(const category of ["Feature","Bug","Chore"])expect(screen.getByLabelText(`Category: ${category}`)).toBeVisible();
- expect(screen.getAllByLabelText("Category: Other")).toHaveLength(2);
+ expect(screen.getAllByLabelText("Category: Other")).toHaveLength(1);
+ fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
+ expect(within(screen.getByRole("dialog",{name:"Completed items"})).getByLabelText("Category: Other")).toBeVisible();
 });
 it("edits a saved pending category with its revision",async()=>{
  data.categorySupported=true;
@@ -397,7 +399,7 @@ it.each(["in_progress","completed"] as const)("displays the saved category witho
  data.categorySupported=true;
  const item={...make("first",{category:"feature",state,phase:state==="in_progress"?"running":"completed"}),prompt:"Saved brief",settings};
  data.items=[item];mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
- const user=await setup();if(state==="completed")fireEvent.click(screen.getByText("Completed · 1"));
+ const user=await setup();if(state==="completed")fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  await user.click(screen.getByRole("button",{name:"Implement first"}));
  const select=screen.getByRole("combobox",{name:"Work item category"});expect(select).toBeDisabled();expect(select).toHaveValue("feature");
  expect(screen.queryByRole("button",{name:"Save changes"})).not.toBeInTheDocument();
@@ -515,7 +517,7 @@ it("preserves a focused macOS draft and its attachments for Option+Left, then cl
 it.each([false,true])("lets a person cancel a completed follow-up and retry failed stopping (cancelRequested=%s)",async(cancelRequested)=>{
  data.queue.running=true;
  data.items=[make("followup",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true,leadSessionId:"retained-lead",error:"Manual intervention required: Follow-up stop failed. In Work queue, open Completed and choose Cancel follow-up.",canCancelFollowup:true,cancelRequested,revision:7})];
- const user=await setup();fireEvent.click(screen.getByText("Completed · 1"));
+ const user=await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  const action=screen.getByRole("button",{name:"Cancel follow-up"});
  await user.click(action);
  const dialog=within(screen.getByRole("alertdialog",{name:"Cancel this follow-up?"}));
@@ -523,14 +525,14 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  expect(mocks.post).not.toHaveBeenCalled();
  await user.click(dialog.getByRole("button",{name:"Keep working"}));
  expect(mocks.post).not.toHaveBeenCalled();
- await user.click(action);
+ await user.click(screen.getByRole("button",{name:"Cancel follow-up"}));
  mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});
  await user.click(within(screen.getByRole("alertdialog")).getByRole("button",{name:"Confirm"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("The queue changed. Refresh and try again.");
  expect(mocks.post).toHaveBeenCalledTimes(1);
  data.items=[{...data.items[0],revision:8}];
  mocks.get.mockResolvedValue({data});
- cleanup();await setup();fireEvent.click(screen.getByText("Completed · 1"));
+ cleanup();await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  await user.click(screen.getByRole("button",{name:"Cancel follow-up"}));
  let complete!:()=>void;
  mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{complete=()=>{data.items=[{...data.items[0],canCancelFollowup:false,cancelRequested:true}];resolve({data:{ok:true}});};}));
@@ -543,12 +545,12 @@ it.each([false,true])("lets a person cancel a completed follow-up and retry fail
  expect(screen.getByText("Needs attention",{exact:true})).toBeVisible();
  expect(mocks.post).not.toHaveBeenCalledWith(expect.stringContaining("/retry"),expect.anything());
  expect(mocks.delete).not.toHaveBeenCalled();
- cleanup();await setup();fireEvent.click(screen.getByText("Completed · 1"));
+ cleanup();await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 1"}));
  expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
 });
 it("keeps ineligible completed work and older daemons free of follow-up cancellation controls",async()=>{
  data.items=[make("merged",{state:"completed",phase:"completed",outcome:"completed",autoMerge:true,leadSessionId:"lead"}),make("cancelled",{state:"completed",phase:"completed",outcome:"cancelled",autoMerge:true}),make("manual-merge",{state:"completed",phase:"completed",outcome:"completed",autoMerge:false,error:"Previous failure"})];
- await setup();fireEvent.click(screen.getByText("Completed · 3"));
+ await setup();fireEvent.click(screen.getByRole("button",{name:"Completed items, 3"}));
  expect(screen.queryByRole("button",{name:"Cancel follow-up"})).not.toBeInTheDocument();
  expect(screen.queryByText("Retry",{exact:true})).not.toBeInTheDocument();
 });
@@ -575,3 +577,32 @@ it("keeps ineligible completed work and older daemons free of follow-up cancella
   expect(await screen.findByRole("alert")).toHaveTextContent("Lane could not be paused");
   expect(within(screen.getByRole("region",{name:"Main"})).queryByText("Paused")).toBeNull();
  });
+
+it("collects completed work across lanes, searches it and restores focus on Escape",async()=>{
+ data.items=[make("old",{state:"completed",phase:"completed",laneId:"removed",completedAt:"2026-11-25T00:00:00Z"}),make("recent",{state:"completed",phase:"completed",laneId:"completed-system",completedAt:"2026-11-27T00:00:00Z"})];
+ const user=await setup();
+ expect(screen.queryByRole("button",{name:"Implement old"})).toBeNull();
+ const link=screen.getByRole("button",{name:"Completed items, 2"});await user.click(link);
+ const dialog=within(screen.getByRole("dialog",{name:"Completed items"}));
+ expect(dialog.getAllByRole("button",{name:/Implement/}).map(button=>button.textContent)).toEqual(["Implement recent","Implement old"]);
+ expect(dialog.queryByRole("button",{name:"Add work"})).toBeNull();
+ await user.type(dialog.getByRole("textbox",{name:"Search completed items"}),"old");
+ expect(dialog.queryByRole("button",{name:"Implement recent"})).toBeNull();
+ expect(dialog.getByRole("button",{name:"Implement old"})).toBeVisible();
+ await user.keyboard("{Escape}");
+ expect(screen.queryByRole("dialog")).toBeNull();expect(link).toHaveFocus();
+});
+it("allows deleting a lane containing only completed history and excludes Completed from creation",async()=>{
+ data.items=[make("done",{state:"completed",phase:"completed"})];
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Main options"}));
+ await user.click(screen.getByRole("menuitem",{name:"Delete empty lane"}));
+ await user.click(within(screen.getByRole("alertdialog")).getByRole("button",{name:"Confirm"}));
+ expect(mocks.delete).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/lanes/{laneId}",{params:{path:{projectId:"p",laneId:"a"}}});
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ expect(within(screen.getByRole("combobox",{name:"Work item lane"})).getAllByRole("option").map(option=>option.textContent)).toEqual(["Main","Parallel"]);
+});
+it("shows empty completed history and dismisses it through Back",async()=>{
+ data.items=[];const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
+ await user.click(screen.getByRole("button",{name:"Completed items, 0"}));
+ expect(screen.getByText("No completed items")).toBeVisible();back();expect(screen.queryByRole("dialog")).toBeNull();
+});
