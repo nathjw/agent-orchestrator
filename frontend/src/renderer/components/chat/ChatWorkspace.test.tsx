@@ -277,7 +277,7 @@ beforeEach(() => {
 	renameSessionMock.mockReset().mockResolvedValue(undefined);
 	window.localStorage.clear();
 	setApiBaseUrl("http://127.0.0.1:3001");
-	useUiStore.setState({ isSidebarOpen: true, inspectorSessions: {} });
+	useUiStore.setState({ isSidebarOpen: true, isInspectorOpen: false, inspectorSessions: {} });
 });
 
 
@@ -3798,7 +3798,7 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	it("reuses anchor measurements while scrolling and refreshes after content mutations", () => {
-		useUiStore.setState({ inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } } });
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: { [fixtureSessionId("ao-long")]: { view: "summary" } } });
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
 		const log = screen.getByRole("log");
 		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 1000 });
@@ -3823,8 +3823,9 @@ describe("ChatWorkspace timeline", () => {
 
 	it("provides an interactive conversation minimap", () => {
 		useUiStore.setState({
+			isInspectorOpen: false,
 			inspectorSessions: {
-				[fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" },
+				[fixtureSessionId("ao-long")]: { view: "summary" },
 			},
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
@@ -3885,7 +3886,8 @@ describe("ChatWorkspace timeline", () => {
 
 	it("keeps the conversation minimap with the inspector open when the chat has room", () => {
 		useUiStore.setState({
-			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: true, view: "summary" } },
+			isInspectorOpen: true,
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { view: "summary" } },
 		});
 		const rects = stubMinimapRoom(() => 1000);
 		try {
@@ -4016,7 +4018,7 @@ describe("ChatWorkspace timeline", () => {
 
 	it("scrolls virtual history, keeps all minimap targets, and returns to the latest turn", async () => {
 		stubVirtualTimelineGeometry();
-		useUiStore.setState({ inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } } });
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: { [fixtureSessionId("ao-long")]: { view: "summary" } } });
 		const snapshot = chatFixtureLongHistory(100);
 		const prompts = snapshot.items.filter((item): item is ConversationMessage => item.kind === "message" && item.role === "user");
 		prompts[0]!.text = "Oldest virtual prompt";
@@ -4266,7 +4268,8 @@ describe("ChatWorkspace timeline", () => {
 
 	it("does not recommit the conversation timeline when the inspector toggles", async () => {
 		useUiStore.setState({
-			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } },
+			isInspectorOpen: false,
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { view: "summary" } },
 		});
 		const commits: number[] = [];
 		render(
@@ -4279,14 +4282,15 @@ describe("ChatWorkspace timeline", () => {
 		});
 		commits.length = 0;
 
-		act(() => useUiStore.getState().setInspectorOpen(fixtureSessionId("ao-long"), true));
+		act(() => useUiStore.getState().setInspectorOpen(true));
 
 		expect(commits).toHaveLength(0);
 	});
 
 	it("keeps conversation minimap markers when the transcript fits the viewport", () => {
 		useUiStore.setState({
-			inspectorSessions: { [fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" } },
+			isInspectorOpen: false,
+			inspectorSessions: { [fixtureSessionId("ao-long")]: { view: "summary" } },
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
 		const log = screen.getByRole("log");
@@ -4311,8 +4315,9 @@ describe("ChatWorkspace timeline", () => {
 
 	it("previews the request and response for a hovered conversation marker", () => {
 		useUiStore.setState({
+			isInspectorOpen: false,
 			inspectorSessions: {
-				[fixtureSessionId("ao-long")]: { isOpen: false, view: "summary" },
+				[fixtureSessionId("ao-long")]: { view: "summary" },
 			},
 		});
 		render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
@@ -4365,8 +4370,9 @@ describe("ChatWorkspace timeline", () => {
 			createdAt: "2026-08-08T00:00:00Z",
 		});
 		useUiStore.setState({
+			isInspectorOpen: false,
 			inspectorSessions: {
-				[snapshot.sessionId]: { isOpen: false, view: "summary" },
+				[snapshot.sessionId]: { view: "summary" },
 			},
 		});
 		render(<ChatWorkspace snapshot={snapshot} />);

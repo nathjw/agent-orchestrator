@@ -460,7 +460,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const openSideInspector = () => {
 		const ui = useUiStore.getState();
 		ui.setInspectorView(uiSessionId, "sideChat");
-		ui.setInspectorOpen(uiSessionId, true);
+		ui.setInspectorOpen(true);
 	};
 	const sideChats = useIndependentSideChats(
 		session.id, models, skills, stageAttachments, Boolean(snapshot && can(snapshot, "images")), sideEnabled,
@@ -468,7 +468,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			onSelectChat?.();
 			navigateToAnnotation({ ...annotation, id: crypto.randomUUID() });
 		},
-		() => useUiStore.getState().setInspectorOpen(uiSessionId, false),
+		() => useUiStore.getState().setInspectorOpen(false),
 		sideCreationEnabled,
 	);
 	useEffect(() => { if (sideChatContainer) sideChats.show(); }, [sideChatContainer]);

@@ -170,7 +170,7 @@ beforeEach(() => {
 	mocks.launch.mockReset();
 	mocks.launchOptions.mockReset();
 	mocks.fileActions.mockClear();
-	useUiStore.setState({ workspaceFileOpenRequest: null, inspectorSessions: {} });
+	useUiStore.setState({ workspaceFileOpenRequest: null, isInspectorOpen: false, inspectorSessions: {} });
 	mocks.get.mockImplementation(async (path: string) =>
 		path.endsWith("terminal-history")
 			? { data: { output: "durable terminal transcript" } }
@@ -217,7 +217,8 @@ it("opens task-agent files and review in the owning host's shared checkout", asy
 	props.onOpenFile("/data/agent-worktree/src/file.ts", 8);
 	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "task-1", hostId: "asb", path: "/data/agent-worktree/src/file.ts", line: 8 });
 	props.onOpenFiles("/data/agent-worktree/src/file.ts");
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("task-1", "asb")]).toMatchObject({ isOpen: true, view: "files" });
+	expect(useUiStore.getState().isInspectorOpen).toBe(true);
+	expect(useUiStore.getState().inspectorSessions[sessionUiKey("task-1", "asb")]).toMatchObject({ view: "files" });
 });
 
 it("retains the standalone child's attribution while opening files in the parent UI", async () => {

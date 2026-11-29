@@ -54,7 +54,7 @@ function conversationBody(body: Record<string, unknown> = {}) {
 
 afterEach(async () => {
 	setChatDraftBoundary(sessionUiKey("session-1", "box-a"), "queued-edit", undefined);
-	useUiStore.setState({ inspectorSessions: {} });
+	useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
 	await disconnectHost("box-a");
 	await disconnectHost("box-b");
 	remoteConnect.mockReset();

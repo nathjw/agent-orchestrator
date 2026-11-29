@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown";
+import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { useSessionBrowserLink } from "./useSessionBrowserLink";
 
@@ -27,12 +28,14 @@ function Chat({ text, target = session, openInBrowser, onUnownedFile }: { text: 
 function renderChat(text: string, target?: WorkspaceSession) {
 	const openInBrowser = vi.fn(async (_uri: string) => undefined);
 	const onUnownedFile = vi.fn();
-	render(
-		<QueryClientProvider client={new QueryClient()}>
+	const client = new QueryClient();
+	const chat = (target?: WorkspaceSession) => (
+		<QueryClientProvider client={client}>
 			<Chat text={text} target={target} openInBrowser={openInBrowser} onUnownedFile={onUnownedFile} />
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
-	return { openInBrowser, onUnownedFile };
+	const view = render(chat(target));
+	return { openInBrowser, onUnownedFile, unmount: view.unmount, rerender: (target: WorkspaceSession) => view.rerender(chat(target)) };
 }
 
 function resolveRequests() {
@@ -41,6 +44,7 @@ function resolveRequests() {
 
 describe("useSessionBrowserLink", () => {
 	beforeEach(() => {
+		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
 		getMock.mockReset();
 		postMock.mockReset();
 		postMock.mockResolvedValue({ data: {}, error: undefined });
@@ -84,6 +88,40 @@ describe("useSessionBrowserLink", () => {
 		}));
 		expect(openInBrowser).not.toHaveBeenCalled();
 		expect(onUnownedFile).not.toHaveBeenCalled();
+	});
+
+	describe.each(["session", "host", "unmount", "return"] as const)("pending resolution after %s navigation", (navigation) => {
+		it.each(["workspace", "outside", "unclassified"] as const)("ignores a stale %s result", async (kind) => {
+			let finish!: (result: unknown) => void;
+			const pending = new Promise((resolve) => { finish = resolve; });
+			getMock.mockReturnValue(pending);
+			const view = renderChat("Open [preview](/Users/me/worktrees/s/reports/index.html).");
+			await userEvent.click(screen.getByRole("link", { name: "preview" }));
+			expect(resolveRequests()).toHaveLength(1);
+
+			if (navigation === "unmount") view.unmount();
+			else {
+				view.rerender(navigation === "host" ? { ...session, hostId: "other-host" } : { ...session, id: "sess-2" });
+				if (navigation === "return") view.rerender(session);
+			}
+			act(() => {
+				useUiStore.getState().setInspectorOpen(true);
+				useUiStore.getState().setInspectorOpen(false);
+			});
+			const tabs = useUiStore.getState().inspectorSessions;
+			await act(async () => {
+				finish(kind === "unclassified" ? { error: { code: "NOT_FOUND" } } : {
+					data: { sessionId: session.id, kind, path: "reports/index.html" },
+				});
+				await pending;
+			});
+
+			expect(useUiStore.getState().isInspectorOpen).toBe(false);
+			expect(useUiStore.getState().inspectorSessions).toBe(tabs);
+			expect(view.openInBrowser).not.toHaveBeenCalled();
+			expect(view.onUnownedFile).not.toHaveBeenCalled();
+			expect(postMock).not.toHaveBeenCalled();
+		});
 	});
 
 	it("previews a relative HTML link without asking the daemon to classify it", async () => {
