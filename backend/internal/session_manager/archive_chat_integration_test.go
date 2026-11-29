@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,19 +46,38 @@ func (s *pausedArchiveFacts) ListPRFactsForSession(context.Context, domain.Sessi
 	return []domain.PRFacts{{Merged: s.merged}}, nil
 }
 
-func archiveChatFixture(t *testing.T) (*Manager, *pausedArchiveFacts, *chatsvc.Service, []domain.SessionID, []*integrationChatConversation) {
+type archiveChatConversation struct {
+	*integrationChatConversation
+	inventory      func(context.Context) (bool, error)
+	inventoryCalls atomic.Int32
+}
+
+func (c *archiveChatConversation) CanHibernate(ctx context.Context) (bool, error) {
+	c.inventoryCalls.Add(1)
+	if c.inventory != nil {
+		return c.inventory(ctx)
+	}
+	return true, nil
+}
+
+func (c *archiveChatConversation) Hibernate() error { return c.Close() }
+
+func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConversation) ports.ChatConversation) (*Manager, *pausedArchiveFacts, *chatsvc.Service, []domain.SessionID, []*archiveChatConversation) {
 	t.Helper()
 	st := sqlitetest.MustOpen(t)
 	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}); err != nil {
 		t.Fatal(err)
 	}
-	var providers []*integrationChatConversation
+	var providers []*archiveChatConversation
 	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
 		rows, err := st.LoadConversationSnapshot(ctx, id)
 		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
 	}), Drivers: integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: func() ports.ChatConversation {
-		provider := newIntegrationChatConversation("archive-provider")
+		provider := &archiveChatConversation{integrationChatConversation: newIntegrationChatConversation("archive-provider")}
 		providers = append(providers, provider)
+		if len(configure) != 0 {
+			return configure[0](len(providers)-1, provider)
+		}
 		return provider
 	}}}})
 	t.Cleanup(func() { chat.StopAll(context.Background()) })
@@ -202,9 +222,12 @@ func TestArchiveCompletedKeepsHibernatedChatQueue(t *testing.T) {
 func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 	for _, action := range []string{"lock", "archive"} {
 		t.Run(action, func(t *testing.T) {
-			m, st, chat, ids, _ := archiveChatFixture(t)
+			m, st, chat, ids, providers := archiveChatFixture(t)
 			close(st.proceed)
 			child := ids[1]
+			providers[1].inventory = func(context.Context) (bool, error) {
+				return false, errors.New("stopped provider has no live inventory")
+			}
 			stopped, err := m.ManageTaskAgent(t.Context(), child, action, "")
 			if err != nil {
 				t.Fatal(err)
@@ -228,6 +251,9 @@ func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); err != nil {
 				t.Fatalf("stopped %s child blocked parent archival: %v", action, err)
 			}
+			if providers[1].inventoryCalls.Load() != 0 {
+				t.Fatal("confirmed stopped child required live inventory")
+			}
 			parent, found, err := st.GetSession(t.Context(), ids[0])
 			if err != nil || !found || !parent.IsTerminated {
 				t.Fatalf("parent not archived: %+v %v", parent, err)
@@ -241,5 +267,82 @@ func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 			}
 			assertInputBlocked()
 		})
+	}
+}
+
+// A ready controller and an empty durable queue say nothing about native
+// background work. Exercise the real service and parent/child teardown boundary.
+func TestArchiveCompletedRequiresChatProviderQuiescence(t *testing.T) {
+	for _, target := range []int{0, 1} {
+		for _, outcome := range []string{"busy", "error", "unsupported", "quiescent"} {
+			t.Run([]string{"lead", "child"}[target]+"/"+outcome, func(t *testing.T) {
+				m, st, chat, ids, providers := archiveChatFixture(t, func(index int, provider *archiveChatConversation) ports.ChatConversation {
+					if index == target {
+						switch outcome {
+						case "busy":
+							provider.inventory = func(context.Context) (bool, error) { return false, nil }
+						case "error":
+							provider.inventory = func(context.Context) (bool, error) { return true, errors.New("inventory unavailable") }
+						case "unsupported":
+							return provider.integrationChatConversation
+						}
+					}
+					return provider
+				})
+				close(st.proceed)
+				for _, id := range ids {
+					conv, err := st.ConversationForSession(t.Context(), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					rows, err := st.LoadConversationSnapshot(t.Context(), conv.ID)
+					if err != nil || len(rows.Turns) != 0 {
+						t.Fatalf("expected no durable work: %+v %v", rows.Turns, err)
+					}
+					controller, err := chat.Controller(id)
+					if err != nil || controller.State() != ports.ChatControllerReady {
+						t.Fatalf("expected ready controller: %v", err)
+					}
+				}
+				_, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer")
+				if outcome == "quiescent" {
+					if err != nil {
+						t.Fatal(err)
+					}
+				} else if !errors.Is(err, ErrTaskNotSafelyCompleted) {
+					t.Fatalf("archive with %s provider inventory = %v", outcome, err)
+				}
+				wantCalls := int32(1)
+				if outcome == "unsupported" {
+					wantCalls = 0
+				}
+				if calls := providers[target].inventoryCalls.Load(); calls != wantCalls {
+					t.Fatalf("inventory calls = %d, want %d", calls, wantCalls)
+				}
+				for index, id := range ids {
+					rec, found, err := st.GetSession(t.Context(), id)
+					if err != nil || !found {
+						t.Fatalf("session: %v", err)
+					}
+					if outcome == "quiescent" {
+						if index == 0 && !rec.IsTerminated || index == 1 && !rec.TaskAgentArchived {
+							t.Fatalf("quiescent task was kept: %+v", rec)
+						}
+						continue
+					}
+					if rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentStopPending {
+						t.Fatalf("unverified task was stopped: %+v", rec)
+					}
+					select {
+					case <-providers[index].events:
+						t.Fatal("provider was closed despite unverified background work")
+					default:
+					}
+					if _, err := chat.Send(t.Context(), id, ports.ChatUserMessage{Text: "work after refusal", Origin: domain.MessageOriginHuman}); err != nil {
+						t.Fatalf("refusal retained intake fence: %v", err)
+					}
+				}
+			})
+		}
 	}
 }

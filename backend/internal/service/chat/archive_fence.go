@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -87,6 +88,39 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 			return fail(readErr)
 		}
 		if pending {
+			return fail(ErrTurnRunning)
+		}
+		// A settled turn can leave native background commands alive. Keep the
+		// intake/dispatch and controller replacement fences through inventory;
+		// release sendMu so provider events can still be projected during I/O.
+		hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+		if !ok {
+			return fail(fmt.Errorf("%w: archive provider cannot check background work", ports.ErrChatRecoveryInconclusive))
+		}
+		ready, err := hibernator.CanHibernate(ctx)
+		if err != nil {
+			return fail(fmt.Errorf("check archive provider background work: %w", err))
+		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		if !ready {
+			return fail(ports.ErrChatRecoveryInconclusive)
+		}
+		// Provider events may have changed state while inventory was in flight.
+		// An affirmative inventory cannot override newly observed work.
+		controller.sendMu.Lock()
+		controller.mu.Lock()
+		busy = controller.state != ports.ChatControllerReady || controller.handoff != controllerHandoffArchive ||
+			controller.pendingTurnID != "" || controller.dispatchingTurnID != "" ||
+			controller.compactionPending || controller.operations != 0
+		controller.mu.Unlock()
+		pending, readErr = s.conversationWorkPending(ctx, controller.conversation.ID)
+		controller.sendMu.Unlock()
+		if readErr != nil {
+			return fail(readErr)
+		}
+		if busy || pending {
 			return fail(ErrTurnRunning)
 		}
 		return release, nil
