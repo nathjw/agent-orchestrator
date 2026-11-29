@@ -68,6 +68,17 @@ it("omits disabled reviewers and missing model or effort values",async()=>{
  expect(screen.getByTitle("Lead: Codex")).toHaveTextContent("Codex");
  expect(screen.queryByText(/^Review:/)).not.toBeInTheDocument();
 });
+it("keeps saved lead and automation details when the daemon omits reviewer metadata",async()=>{
+ const {reviewer: _reviewer,...item}=make("older-daemon",{autoMerge:true});
+ mocks.get.mockResolvedValueOnce({data:{...data,items:[item]}});
+ await setup();
+ const card=within(screen.getByRole("article"));
+ expect(card.getByTitle("Lead: OpenCode 2 · local/deepseek · max")).toHaveTextContent("OpenCode 2 · local/deepseek · max");
+ expect(card.getByText("Auto review",{exact:true})).toBeVisible();
+ expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
+ expect(card.queryByText(/^Review:/)).not.toBeInTheDocument();
+ expect(card.queryByText(/sonnet/)).not.toBeInTheDocument();
+});
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
 });
