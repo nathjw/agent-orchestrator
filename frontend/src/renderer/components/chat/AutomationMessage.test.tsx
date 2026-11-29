@@ -14,7 +14,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
 import { AutomationMessage, readAutomation } from "./AutomationMessage";
-import { feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -76,6 +76,10 @@ function draw(text: string, extra: Partial<ConversationMessage> = {}, queued = f
 }
 
 describe("reading AO's automation messages", () => {
+	it.each([ambiguousReviewFeedback, ambiguousCommentFeedback])("does not attribute a quoted review heading to another reviewer", (text) => {
+		expect(readAutomation(text)).toBeNull();
+	});
+
 	it("reads a complete feedback batch with every finding and review summary", () => {
 		expect(readAutomation(feedbackBatch)).toEqual({
 			kind: "reviewFeedback",

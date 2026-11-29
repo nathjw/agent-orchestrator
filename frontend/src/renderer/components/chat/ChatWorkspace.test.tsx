@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
-import { feedbackBatch } from "../../test/review-feedback-fixture";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, feedbackBatch } from "../../test/review-feedback-fixture";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
 	chatFixture as baseChatFixture,
@@ -4656,6 +4656,19 @@ describe("ChatWorkspace timeline", () => {
 });
 
 describe("automation reports", () => {
+	it.each([
+		["message", ambiguousReviewFeedback], ["steer", ambiguousReviewFeedback],
+		["message", ambiguousCommentFeedback], ["steer", ambiguousCommentFeedback],
+	])("retains quoted review headings in the original %s", (delivery, text) => {
+		const common = { id: "ambiguous-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
+		const item: ConversationItem = delivery === "message"
+			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
+			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
+		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
+		expect(screen.queryByTestId("pull-request-event")).toBeNull();
+		expect(screen.getAllByText(/Please reproduce this string\./).length).toBeGreaterThan(0);
+	});
+
 	it.each(["message", "steer"])("renders batched PR feedback as review events delivered through a %s", (delivery) => {
 		const common = { id: "feedback-batch", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
 		const item: ConversationItem = delivery === "message"

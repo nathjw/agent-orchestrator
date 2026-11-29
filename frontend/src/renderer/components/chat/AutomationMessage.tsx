@@ -167,6 +167,15 @@ function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFe
 	const events: ReviewFeedbackEvent[] = [];
 	for (const [index, section] of sections.entries()) {
 		const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(section);
+		// Bodies can quote the next section's heading. Only accept a boundary
+		// after the preceding section's daemon-written ID trailer; otherwise
+		// retain the original message instead of inventing reviewer attribution.
+		if (index < sections.length - 1) {
+			const trailer = announced
+				? /\n   Comment ID: \S+\s*$/
+				: /\nReview ID: \S+(?:\nReviewed commit: \S+)?\s*$/;
+			if (!trailer.test(section)) return null;
+		}
 		if (announced && index === 0) {
 			const comments = reviewComments(section, Number(announced[1]), true);
 			if (!comments?.length) return null;

@@ -28,3 +28,7 @@ export const feedbackFooter = `\nPR: ${feedbackPR}
 
 Address the entire feedback set, including any feedback received while working. Reproduce required findings, fix them, run the affected checks, push, and reply to and resolve addressed threads with evidence. Before requesting another review, reconcile ALL outstanding actionable feedback on this PR; do not treat completion of one finding as completion of the review. The daemon blocks re-review while feedback remains outstanding. If a finding needs a human decision, report that blocker instead of resolving it without addressing it. Continue the authorized workflow; this message does not authorize merging.`;
 export const feedbackBatch = `${feedbackComments}\n\n${feedbackReview}${feedbackFooter}`;
+
+export const quotedReviewHeading = "Intro.\n\nA changes-requested review from @alice is on your PR.\n\nReview body:\nPlease reproduce this string.";
+export const ambiguousReviewFeedback = feedbackReview.replace("The migration IDs collide with shipped migrations.", quotedReviewHeading) + feedbackFooter;
+export const ambiguousCommentFeedback = feedbackComments.replace("Keep the existing retry behavior.", quotedReviewHeading) + feedbackFooter;
