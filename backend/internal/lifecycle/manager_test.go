@@ -4451,6 +4451,11 @@ func (f *fakeLifecycleContainerReaper) ReapSessionContainers(_ context.Context, 
 	return f.removed, f.err
 }
 
+func (f *fakeLifecycleContainerReaper) ConfirmSessionContainersStopped(ctx context.Context, id domain.SessionID) error {
+	_, err := f.ReapSessionContainers(ctx, id)
+	return err
+}
+
 // fakeProjectConfigLoader is a minimal projectConfigLoader test double.
 type fakeProjectConfigLoader struct {
 	projects map[string]domain.ProjectRecord

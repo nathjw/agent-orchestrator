@@ -267,6 +267,12 @@ func (m *Manager) Start(
 	if _, err := resolveTargetURL(cfg.URL, validationPort); err != nil {
 		return stoppedStatus(sessionID), err
 	}
+	// Refuse unsupported launches before a process or durable shutdown
+	// obligation exists. Root exit alone cannot prove descendant absence.
+	if err := previewLaunchSupported(); err != nil {
+		return stoppedStatus(sessionID), err
+	}
+
 	if _, err := m.stop(context.Background(), sessionID); err != nil {
 		return stoppedStatus(sessionID), err
 	}

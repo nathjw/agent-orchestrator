@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -179,4 +182,17 @@ func ValidateTaskOperationAdvance(from, to TaskOperationPhase) error {
 		return fmt.Errorf("invalid task operation phase %s -> %s", from, to)
 	}
 	return nil
+}
+
+// TaskRequestHash identifies exact command retries, including their original
+// expected revision. Both preflight and transactional admission use this format.
+func TaskRequestHash(taskID SessionID, command TaskCommand, reason string, revision int64) string {
+	payload, _ := json.Marshal(struct {
+		Task     string
+		Command  TaskCommand
+		Reason   string
+		Revision int64
+	}{string(taskID), command, reason, revision})
+	digest := sha256.Sum256(payload)
+	return hex.EncodeToString(digest[:])
 }

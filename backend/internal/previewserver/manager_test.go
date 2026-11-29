@@ -89,6 +89,9 @@ func servePreviewHelper(t *testing.T) {
 }
 
 func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
@@ -122,6 +125,9 @@ func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
 }
 
 func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
@@ -143,6 +149,9 @@ func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
 }
 
 func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{crashConfiguration("crashy", TargetApp)})
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
@@ -193,6 +202,9 @@ func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
 }
 
 func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(manager.Close)
@@ -219,6 +231,9 @@ func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
 }
 
 func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{
 		helperConfiguration("web", TargetApp),
 		helperConfiguration("api", TargetAPI),

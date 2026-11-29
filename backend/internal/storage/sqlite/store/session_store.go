@@ -525,9 +525,10 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 // instead of a read-modify-write UpdateSession so a stale in-memory
 // SessionRecord read before a concurrent termination (or other update) can
 // never replay is_terminated, activity, runtime identity, or preview state
-// backwards over that newer write.
+// backwards over that newer write. A durable owner returns a retryable conflict
+// instead of blocking the shared observer or an API read-repair lock.
 func (s *Store) UpdateSessionArtifactOutput(ctx context.Context, id domain.SessionID, artifactDir string, outputType domain.SessionOutputType) (bool, error) {
-	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (bool, error) {
 		rows, err := q.UpdateSessionArtifactOutput(ctx, gen.UpdateSessionArtifactOutputParams{
 			ID:                id,
 			ArtifactDir:       artifactDir,

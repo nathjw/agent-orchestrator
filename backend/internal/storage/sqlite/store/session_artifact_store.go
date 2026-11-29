@@ -97,8 +97,15 @@ func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.Sessi
 	if changes.Empty() {
 		return nil, nil
 	}
+	// Scans hold the capturer's shared locks. Defer a busy task instead of
+	// retaining those locks until a durable recovery operation is resolved.
+	ctx, release, err := s.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var freed []string
-	err := s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+	err = s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		freed = nil
 		for _, drop := range changes.Drop {
 			n, err := q.DeleteSessionArtifactByID(ctx, gen.DeleteSessionArtifactByIDParams{ID: drop.ID, Path: drop.Path})

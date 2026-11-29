@@ -128,6 +128,9 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 	}
 	files, err := c.track(ctx, sess, rows)
 	if err != nil {
+		if errors.Is(err, domain.ErrTaskOperationActive) {
+			return err
+		}
 		c.logger.Debug("artifact versions: track failed", "session", sess.ID, "err", err)
 		if files, err = sessionartifacts.List(ctx, dir); err != nil {
 			return err

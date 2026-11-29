@@ -2,10 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -108,14 +105,7 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if err != nil {
 			return err
 		}
-		payload, _ := json.Marshal(struct {
-			Task     string
-			Command  domain.TaskCommand
-			Reason   string
-			Revision int64
-		}{row.TaskID, command, reason, expectedRevision})
-		digest := sha256.Sum256(payload)
-		hash := hex.EncodeToString(digest[:])
+		hash := domain.TaskRequestHash(domain.SessionID(row.TaskID), command, reason, expectedRevision)
 		old, err := q.GetTaskOperationByRequest(ctx, requestID)
 		if err == nil {
 			if old.RequestHash != hash {

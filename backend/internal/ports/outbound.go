@@ -312,6 +312,11 @@ type ContainerReaper interface {
 	// only for a genuine adapter failure, never for "docker not installed" or
 	// "nothing found" (both return removed=0, err=nil).
 	ReapSessionContainers(ctx context.Context, id domain.SessionID) (removed int, err error)
+	// ConfirmSessionContainersStopped is the strict task-stop boundary. A missing
+	// Docker installation and a successfully enumerated empty/spared inventory
+	// are safe; connection, enumeration, cancellation and removal uncertainty
+	// must be returned so task ownership remains in recovery.
+	ConfirmSessionContainersStopped(ctx context.Context, id domain.SessionID) error
 }
 
 // Stream is one live terminal attach: PTY-like bytes plus resize. Returned

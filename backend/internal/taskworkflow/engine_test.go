@@ -352,3 +352,46 @@ func TestStaleCommandDoesNotPrepareExternalEffects(t *testing.T) {
 		t.Fatal("stale command prepared external effects")
 	}
 }
+
+func TestConflictingRequestDoesNotPrepareExternalEffects(t *testing.T) {
+	for _, mutation := range []string{"task", "command", "reason", "revision"} {
+		t.Run(mutation, func(t *testing.T) {
+			s, effect, request := fixture(t)
+			engine := taskworkflow.New(s, effect)
+			effect.stopErr = errors.New("shutdown uncertain")
+			task, err := engine.Run(t.Context(), request)
+			if err == nil || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+				t.Fatalf("setup: %+v %v", task, err)
+			}
+			originalOperation := task.Operation.ID
+			switch mutation {
+			case "task":
+				now := time.Now().UTC()
+				rec, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "task", Kind: domain.KindWorker, Mode: domain.SessionModeTUI, Harness: domain.HarnessCodex, CreatedAt: now, UpdatedAt: now})
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.TaskID = rec.ID
+				request.Command = domain.TaskStopAndArchive // preparation could cancel this other task's provisioning
+			case "command":
+				request.Command = domain.TaskStopAndArchive
+			case "reason":
+				request.Reason = "different"
+			case "revision":
+				request.ExpectedRevision++
+			}
+			prepared, stopped := effect.prepared, effect.stopped
+			effect.prepareErr = errors.New("must not prepare conflicting request")
+			if _, err := engine.Run(t.Context(), request); !errors.Is(err, domain.ErrTaskRequestConflict) {
+				t.Fatalf("conflict: %v", err)
+			}
+			if effect.prepared != prepared || effect.stopped != stopped {
+				t.Fatalf("conflict performed effects: %+v", effect)
+			}
+			op, _, err := s.GetTaskOperation(t.Context(), originalOperation)
+			if err != nil || op.Phase != domain.TaskOperationRecovery {
+				t.Fatalf("original operation: %+v %v", op, err)
+			}
+		})
+	}
+}

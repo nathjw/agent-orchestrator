@@ -163,9 +163,18 @@ path: retained process-group obligations survive root exit, ordinary stop,
 status expiry and daemon restart. A successful Unix process inventory must show
 no live group members before completion can commit. Failed probes or unreadable
 ownership records retain recovery ownership. Confirmation never signals an
-orphan through a possibly recycled root PID. Windows preview tree shutdown
-currently lacks conclusive descendant evidence and therefore retains recovery
-ownership rather than accepting root exit as proof.
+orphan through a possibly recycled root PID. Windows preview launches are refused
+before process creation because descendant shutdown cannot yet be confirmed on
+that platform; a rejected launch creates no obligation and cannot trap archival.
+Previously recorded uncertain obligations remain protected.
+
+Task container shutdown uses strict enumeration and post-removal confirmation.
+A missing Docker executable is distinct from an unreachable endpoint: connection
+failures, timeouts and retained containers require recovery before completion or
+workspace cleanup. Opportunistic reaping retains its best-effort policy.
+Artifact output repair and version capture defer tasks with durable ownership
+instead of waiting under their shared reconciliation locks. Request replay checks
+the original task and command fingerprint before preparation can cancel work.
 
 The previous bulk-archive eligibility walker has been removed. The conditional
 archive endpoint checks the durable completed lifecycle. HTTP input fences admit

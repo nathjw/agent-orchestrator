@@ -1912,6 +1912,5 @@ func (m *Manager) ConfirmTaskContainersStopped(ctx context.Context, id domain.Se
 			}
 		}
 	}
-	_, err := m.containers.ReapSessionContainers(ctx, id)
-	return err
+	return m.containers.ConfirmSessionContainersStopped(ctx, id)
 }

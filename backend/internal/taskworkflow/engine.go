@@ -91,6 +91,11 @@ func (e *Engine) Run(ctx context.Context, request Request) (domain.TaskWorkflow,
 	if err != nil {
 		return task, err
 	}
+	// Preparation may cancel provisioning. A reused request ID must match its
+	// original task and intent before any such external effect is allowed.
+	if exists && (previous.TaskID != task.TaskID || previous.RequestHash != domain.TaskRequestHash(task.TaskID, request.Command, request.Reason, request.ExpectedRevision)) {
+		return task, domain.ErrTaskRequestConflict
+	}
 	if exists && previous.Phase.Terminal() {
 		// Validate the exact request without taking runtime admission leases again.
 		op, _, err := e.store.BeginTaskOperation(ctx, task.TaskID, request.RequestID, request.Command, request.Reason, request.ExpectedRevision, e.clock())

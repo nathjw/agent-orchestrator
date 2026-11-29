@@ -35,13 +35,21 @@ func (s *Store) ListSessionArtifactVersions(ctx context.Context, id domain.Sessi
 // most keep remain (keep <= 0 keeps all). It returns the inserted version and
 // the hashes of the removed rows.
 func (s *Store) AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error) {
+	ctx, release, err := s.TryAcquireTaskMutation(ctx, v.SessionID)
+	if err != nil {
+		return domain.SessionArtifactVersion{}, nil, err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var (
 		row    gen.SessionArtifactVersion
 		pruned []string
 	)
-	err := s.inTx(ctx, "append artifact version", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "append artifact version", func(q *gen.Queries) error {
+		if err := verifyTaskMutation(ctx, q, v.SessionID); err != nil {
+			return err
+		}
 		next, err := q.NextSessionArtifactVersion(ctx, gen.NextSessionArtifactVersionParams{SessionID: v.SessionID, Path: v.Path})
 		if err != nil {
 			return err

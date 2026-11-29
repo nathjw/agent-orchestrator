@@ -231,3 +231,5 @@ func previewGroupAbsentInSnapshot(group int, snapshot string) (bool, error) {
 	}
 	return true, nil
 }
+
+func previewLaunchSupported() error { return nil }
