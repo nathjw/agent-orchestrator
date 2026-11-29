@@ -391,3 +391,27 @@ func assertPreviewErrorCode(t *testing.T, err error, code string) {
 		t.Fatalf("error = %#v, want %s", err, code)
 	}
 }
+
+func TestPreviewStartRechecksTaskAfterWaitingForStop(t *testing.T) {
+	manager := New(slog.New(slog.DiscardHandler))
+	t.Cleanup(manager.Close)
+	closed := false
+	manager.SetStartAdmission(func(context.Context, domain.SessionID) error {
+		if closed {
+			return domain.ErrTaskExecutionClosed
+		}
+		return nil
+	})
+	// The task workflow holds the resource lock while it stops the old server.
+	release := manager.acquireOperation("task")
+	done := make(chan error, 1)
+	go func() { _, err := manager.Start(t.Context(), "task", t.TempDir(), "", nil); done <- err }()
+	closed = true
+	release()
+	if err := <-done; !errors.Is(err, domain.ErrTaskExecutionClosed) {
+		t.Fatalf("queued preview start bypassed closure: %v", err)
+	}
+	if got := manager.Status("task"); got.State != StateStopped {
+		t.Fatalf("closed task started preview: %+v", got)
+	}
+}

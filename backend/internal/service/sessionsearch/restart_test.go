@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
@@ -171,8 +173,7 @@ func TestRestoringAnOlderDatabaseDropsTheSessionsItDoesNotHave(t *testing.T) {
 		t.Fatalf("read current revision: found=%v err=%v", found, err)
 	}
 	doomed = current
-	doomed.IsTerminated = true
-	if err := store.UpdateSession(ctx, doomed); err != nil {
+	if err := sqlitetest.ArchiveTask(ctx, store, doomed.ID); err != nil {
 		t.Fatalf("archive the session to delete: %v", err)
 	}
 	if deleted, err := store.DeleteTerminatedSession(ctx, doomed.ID); err != nil || !deleted {

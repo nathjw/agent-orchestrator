@@ -75,9 +75,7 @@ func (s *Store) ReplaceImportedMessages(ctx context.Context, id domain.SessionID
 	if len(messages) == 0 {
 		return errors.New("readable native history is required")
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "refresh import archive", func(q *gen.Queries) error {
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		conversation, err := q.SelectConversationBySession(ctx, &id)
 		opened := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -152,10 +150,8 @@ func (s *Store) SetSessionImportWorkspace(ctx context.Context, id domain.Session
 	if expected == nil || next == nil {
 		return false, errors.New("import source is required")
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	updated := false
-	err := s.inTx(ctx, "set import workspace", func(q *gen.Queries) error {
+	err := s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		raw, err := q.GetSessionImportSource(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -185,11 +181,19 @@ func (s *Store) SetPreparedImportIdentity(ctx context.Context, id domain.Session
 	if expected == nil || next == nil || next.ResumeNativeID == "" {
 		return false, errors.New("prepared import identity is required")
 	}
+	ctx, release, err := s.AcquireTaskMutation(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	previous := cmp.Or(expected.ResumeNativeID, expected.NativeID)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	updated := false
-	err := s.inTxDB(ctx, "set prepared import identity", func(q *gen.Queries, db gen.DBTX) error {
+	err = s.inTxDB(ctx, "set prepared import identity", func(q *gen.Queries, db gen.DBTX) error {
+		if err := requireTaskExecution(ctx, q, id); err != nil {
+			return err
+		}
 		row, err := q.GetSession(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

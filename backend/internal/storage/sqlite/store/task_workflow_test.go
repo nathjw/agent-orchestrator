@@ -243,7 +243,7 @@ func TestTaskOperationWaitersAndAcknowledgements(t *testing.T) {
 	defer stopWait()
 	result := make(chan error, 1)
 	go func() { _, err := s.UpdateSessionModel(waitingCtx, rec.ID, "after-owner"); result <- err }()
-	op = advanceTask(t, s, op, domain.TaskOperationCancelled)
+	advanceTask(t, s, op, domain.TaskOperationCancelled)
 	if err := <-result; err != nil {
 		t.Fatal(err)
 	}
@@ -412,4 +412,97 @@ func (e fixtureTaskEffects) StopMember(ctx context.Context, _ domain.TaskOperati
 		return err
 	}
 	return e.store.SetTaskAgentStopPending(ctx, member.SessionID, false)
+}
+
+func TestTaskArchivedLifecycleAllowsDeletionWithoutRewritingChildArchiveFlags(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	root, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := sampleRecord("task")
+	child.TaskParentID = root.ID
+	child, err = s.CreateSession(t.Context(), child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root = archiveTaskFixture(t, s, root)
+	child = reloadSessionRecord(t, s, child.ID)
+	if child.TaskAgentArchived || child.Activity.State != domain.ActivityExited {
+		t.Fatalf("unexpected child projection: %+v", child)
+	}
+	if err := s.SetTaskAgentStopPending(t.Context(), child.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteTerminatedSession(t.Context(), root.ID); !errors.Is(err, domain.ErrTaskAgentStopPending) {
+		t.Fatalf("pending child stop allowed deletion: %v", err)
+	}
+	if err := s.SetTaskAgentStopPending(t.Context(), child.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteTerminatedSession(t.Context(), root.ID); err != nil || !deleted {
+		t.Fatalf("delete archived task: %v %v", deleted, err)
+	}
+}
+
+func TestTaskMetadataWritersWaitForOwnerAndHonorCancellation(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, s, rec.ID)
+	op, _, err := s.BeginTaskOperation(t.Context(), rec.ID, "metadata-owner", domain.TaskComplete, "accepted", task.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writers := map[string]func(context.Context) error{
+		"artifacts": func(ctx context.Context) error {
+			_, _, err := s.AddSessionArtifacts(ctx, rec.ID, nil, time.Now())
+			return err
+		},
+		"worktrees": func(ctx context.Context) error {
+			return s.UpsertSessionWorktree(ctx, domain.SessionWorktreeRecord{SessionID: rec.ID, RepoName: "root"})
+		},
+		"imported history": func(ctx context.Context) error {
+			return s.ReplaceImportedMessages(ctx, rec.ID, []domain.ImportedMessage{{Role: domain.MessageRoleUser, Text: "history"}})
+		},
+		"history deletion": func(ctx context.Context) error { _, err := s.DeleteTerminatedSession(ctx, rec.ID); return err },
+	}
+	for name, write := range writers {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+			defer cancel()
+			if err := write(ctx); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("writer bypassed owner: %v", err)
+			}
+		})
+	}
+	advanceTask(t, s, op, domain.TaskOperationCancelled)
+	if _, _, err := s.AddSessionArtifacts(t.Context(), rec.ID, nil, time.Now()); err != nil {
+		t.Fatalf("cancelled waiter leaked admission: %v", err)
+	}
+}
+
+func TestTaskClosedIgnoresLateReviewerActivity(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "task")
+	rec, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := domain.Review{ID: "stopped-review", SessionID: rec.ID, ProjectID: "task", Harness: domain.ReviewerCodex, ReviewerLaunchID: "finished-launch", ReviewerActivityState: domain.ActivityExited, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := s.UpsertReview(t.Context(), review); err != nil {
+		t.Fatal(err)
+	}
+	archiveTaskFixture(t, s, rec)
+	if changed, err := s.UpdateReviewActivity(t.Context(), review.ID, domain.ActivityActive, "late-native-id", review.ReviewerLaunchID); err != nil || changed {
+		t.Fatalf("late review observation applied: %v %v", changed, err)
+	}
+	current, found, err := s.GetReviewByID(t.Context(), review.ID)
+	if err != nil || !found || current.ReviewerActivityState != domain.ActivityExited || current.AgentSessionID != "" {
+		t.Fatalf("closed review changed: %+v %v", current, err)
+	}
 }

@@ -100,7 +100,7 @@ func TestNativeForkHandoffRetainsEachExchangeOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec.Metadata.ProviderConversationID = fork
-			rec.IsTerminated = true
+			rec.Activity.State = domain.ActivityExited
 			if err := st.UpdateSession(ctx, rec); err != nil {
 				t.Fatal(err)
 			}

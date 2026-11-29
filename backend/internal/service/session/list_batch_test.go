@@ -160,7 +160,14 @@ func addListSession(t *testing.T, store *sqlitestore.Store, dataDir string, shap
 		}
 	}
 	if shape.terminated {
-		rec.IsTerminated, rec.CleanupGeneration = true, shape.generation
+		if err := sqlitetest.ArchiveTask(ctx, store, rec.ID); err != nil {
+			t.Fatal(err)
+		}
+		rec, _, err = store.GetSession(ctx, rec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec.CleanupGeneration = shape.generation
 		if err := store.UpdateSession(ctx, rec); err != nil {
 			t.Fatalf("terminate %s: %v", shape.name, err)
 		}
@@ -212,6 +219,10 @@ func (c countingConnector) Driver() driver.Driver { return &msqlite.Driver{} }
 type countingConn struct {
 	driver.Conn
 	statements *atomic.Int64
+}
+
+func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	return c.Conn.(driver.ConnBeginTx).BeginTx(ctx, opts)
 }
 
 func (c *countingConn) Prepare(query string) (driver.Stmt, error) {

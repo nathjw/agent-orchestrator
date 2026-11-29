@@ -172,6 +172,10 @@ func TestAttentionNoticeIsDurableAndHeldByQueueStop(t *testing.T) {
 	start(t, s)
 	sweep(t, s, 3)
 	i = read(t, s, i.ID)
+	i.OrchestratorID = coordinationActor(t, st)
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeChat}}, Coordination: coordination.New(coordination.Deps{Store: st})}
 	progress := Progress{State: "needs_attention", Reason: missingPRAttention, Boundary: "stable-boundary"}
 	for range 10 {
@@ -202,6 +206,10 @@ func TestTerminalAttentionPinsCLIAndWaitsForLead(t *testing.T) {
 	start(t, s)
 	sweep(t, s, 3)
 	i = read(t, s, i.ID)
+	i.OrchestratorID = coordinationActor(t, st)
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
 	rt := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{Mode: domain.SessionModeTUI}},
 		CLIPath: "/tmp/owner's build/ao", Coordination: coordination.New(coordination.Deps{Store: st})}
 	if err := rt.NotifyAttention(t.Context(), i, Progress{Boundary: "turn", Reason: missingPRAttention}); !errors.Is(err, errRecoveryPending) {
@@ -281,12 +289,17 @@ func TestSavedQueueLaunchRetainsLegacyBytesAndRejectsForeignOwnership(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := sqlitetest.MustOpen(t)
-			payload, _ := json.Marshal(coordination.Input{CallerSessionID: tc.caller, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: tc.project, Prompt: "Original brief before queue context was added"}})
-			_, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "queue-lead-item", CallerSessionID: tc.caller, Operation: "spawn", PayloadJSON: string(payload), RequestHash: "legacy-hash", CreatedAt: time.Now()})
+			caller := coordinationActor(t, st)
+			expected := caller
+			if tc.caller == "other" {
+				expected = coordinationActor(t, st)
+			}
+			payload, _ := json.Marshal(coordination.Input{CallerSessionID: caller, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{ProjectID: tc.project, Prompt: "Original brief before queue context was added"}})
+			_, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "queue-lead-item", CallerSessionID: caller, Operation: "spawn", PayloadJSON: string(payload), RequestHash: "legacy-hash", CreatedAt: time.Now()})
 			if err != nil {
 				t.Fatal(err)
 			}
-			saved, err := (SessionRuntime{Store: st}).Launch(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: "orchestrator"})
+			saved, err := (SessionRuntime{Store: st}).Launch(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: expected})
 			if (err != nil) != tc.wantError {
 				t.Fatal(saved, err)
 			}

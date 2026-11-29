@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -535,9 +537,7 @@ func TestIngestorCompletesCodexExitWhoseSourceAppearsLate(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	collector := usagesvc.NewCollector(store, usagesvc.SourceRoots{CodexSessions: root}, nil)
 	mustNoError(t, collector.BackfillActive(ctx), "backfill")
-	session.IsTerminated = true
-	session.UpdatedAt = now.Add(time.Second)
-	mustNoError(t, store.UpdateSession(ctx, session), "terminate session after finalization registration")
+	mustNoError(t, sqlitetest.ArchiveTask(ctx, store, session.ID), "terminate session after finalization registration")
 
 	path := filepath.Join(root, "2026", "07", "28", "rollout-native-final.jsonl")
 	mustNoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -705,8 +705,7 @@ func TestFlushBeforeDeleteKeepsUnreadUsageInAccountTotals(t *testing.T) {
 		t.Fatal("session missing before finalization")
 	}
 	mustNoError(t, collector.FinalizeSession(ctx, rec.ID, rec.Metadata.RuntimeLaunchID, rec.Revision))
-	rec.IsTerminated = true
-	mustNoError(t, store.UpdateSession(ctx, rec))
+	mustNoError(t, sqlitetest.ArchiveTask(ctx, store, rec.ID))
 
 	flushCtx, flushCancel := context.WithTimeout(ctx, 5*time.Second)
 	coordinator.Flush(flushCtx)

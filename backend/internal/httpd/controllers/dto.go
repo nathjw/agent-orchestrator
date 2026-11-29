@@ -4661,9 +4661,13 @@ type TaskCommandRequest struct {
 	Reason           string             `json:"reason,omitempty" enum:"accepted,prs_settled"`
 	ExpectedRevision int64              `json:"expectedRevision" minimum:"0"`
 }
+
+// TaskWorkflowResponse exposes the authoritative task state.
 type TaskWorkflowResponse struct {
 	Task domain.TaskWorkflow `json:"task"`
 }
+
+// RecoverTaskOperationRequest identifies recorded intent to resume.
 type RecoverTaskOperationRequest struct {
 	OperationID string `json:"operationId" minLength:"1"`
 }

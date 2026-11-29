@@ -81,9 +81,7 @@ func TestSendDoesNotQueueAfterConcurrentKill(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read provisioning session: found=%v err=%v", ok, err)
 	}
-	terminated := stale
-	terminated.IsTerminated = true
-	if err := st.UpdateSession(ctx, terminated); err != nil {
+	if err := sqlitetest.ArchiveTask(ctx, st, id); err != nil {
 		t.Fatal(err)
 	}
 	next := 0

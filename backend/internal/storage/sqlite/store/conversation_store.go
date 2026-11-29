@@ -651,10 +651,22 @@ func (s *Store) CreateAndActivateReviewConversationBranch(
 	generation string,
 	now time.Time,
 ) error {
+	review, err := s.qr.GetReviewByID(ctx, reviewID)
+	if err != nil {
+		return err
+	}
+	ctx, release, err := s.acquireTaskPhysical(ctx, review.SessionID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
 	return s.inTx(ctx, "create and activate reviewer conversation branch", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, review.SessionID); err != nil {
+			return err
+		}
 		if err := insertAndActivateConversationBranchTx(ctx, q, branch, now); err != nil {
 			return err
 		}
@@ -2126,21 +2138,34 @@ func (s *Store) SetConversationSettings(
 	settings domain.ConversationSettings,
 	now time.Time,
 ) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
-		Model:           nullableString(settings.Model),
-		ReasoningEffort: nullableString(settings.ReasoningEffort),
-		ApprovalMode:    nullableString(string(settings.ApprovalMode)),
-		OpencodeMode:    settings.OpenCodeMode,
-		UpdatedAt:       now,
-		ID:              conversationID,
-
-		AutoCompactWindow: settings.AutoCompactWindow,
-	}); err != nil {
-		return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+	ctx, release, err := s.acquireConversationPhysical(ctx, conversationID)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer release()
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "update conversation settings", func(q *gen.Queries) error {
+		if err := requireConversationMutation(ctx, q, conversationID); err != nil {
+			return err
+		}
+
+		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
+			Model:           nullableString(settings.Model),
+			ReasoningEffort: nullableString(settings.ReasoningEffort),
+			ApprovalMode:    nullableString(string(settings.ApprovalMode)),
+			OpencodeMode:    settings.OpenCodeMode,
+			UpdatedAt:       now,
+			ID:              conversationID,
+
+			AutoCompactWindow: settings.AutoCompactWindow,
+		}); err != nil {
+			return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+		}
+		return nil
+	})
 }
 
 // MarkCompacted records that the conversation's history was summarized to reclaim
@@ -2759,6 +2784,12 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 // row becomes the provider turn for a normal drain. Other rows are reserved as
 // members of that input. A steer reserves every row without starting a new turn.
 func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
@@ -2811,6 +2842,12 @@ func (s *Store) CompleteQueuedBatch(ctx context.Context, conversationID string, 
 	if len(turnIDs) == 0 {
 		return nil
 	}
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete queued batch", func(q *gen.Queries) error {
@@ -2884,6 +2921,12 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 	conversationID, turnID string,
 	now time.Time,
 ) ([]domain.QueuedTurn, error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
@@ -3770,6 +3813,12 @@ func (s *Store) projectProviderEvent(
 			providerEventID, method, payloadJSON, now, project,
 		)
 	}
+	ctx, release, err := s.acquireTaskPhysical(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -3801,6 +3850,13 @@ func projectProviderEventTx(
 	now time.Time,
 	project func(context.Context) error,
 ) (bool, error) {
+	if err := requireTaskObservation(ctx, q, session); err != nil {
+		if errors.Is(err, domain.ErrTaskExecutionClosed) {
+			return false, nil
+		}
+		return false, err
+	}
+
 	if reviewID != "" {
 		owner, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
@@ -5357,6 +5413,12 @@ func reserveConversationDelivery[Row, Delivery any](
 	toDomain func(Row) Delivery,
 	insertError, loadError string,
 ) (delivery Delivery, created bool, err error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return delivery, false, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "reserve conversation delivery", func(q *gen.Queries) error {
@@ -5445,6 +5507,11 @@ func (s *Store) RecoverCompletedEditDelivery(ctx context.Context, conversationID
 
 // BeginEditProviderWork fences retries before any provider operation can occur.
 func (s *Store) BeginEditProviderWork(ctx context.Context, conversationID, clientMessageID, generation string) error {
+	ctx, release, err := s.acquireConversationPhysical(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "begin edit provider work", func(q *gen.Queries) error {
@@ -5625,6 +5692,12 @@ func (s *Store) CompleteSteerBatchDelivery(
 	turnIDs []string,
 	now time.Time,
 ) error {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete steer delivery", func(q *gen.Queries) error {

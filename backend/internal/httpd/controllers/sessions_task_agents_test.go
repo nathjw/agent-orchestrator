@@ -39,7 +39,7 @@ func TestTaskAgentMutationGuardCoversAllSessionCommandsButKeepsHistoryAndManagem
 	for _, archived := range []bool{false, true} {
 		svc := &taskAgentHTTPService{record: domain.SessionRecord{TaskParentID: "p-1", TaskAgentLocked: !archived, TaskAgentArchived: archived}}
 		c := SessionsController{Svc: svc}
-		for _, path := range []string{"send", "resume-agent", "restore", "interface-transition", "chat/turns", "chat/settings", "chat/approvals/decision", "workspace/file", "pr/claim", "reviewer", "auto-review"} {
+		for _, path := range []string{"send", "resume-agent", "restore", "workflow", "workflow/recover", "interface-transition", "chat/turns", "chat/settings", "chat/approvals/decision", "workspace/file", "pr/claim", "reviewer", "auto-review"} {
 			t.Run(path+map[bool]string{true: "/archived"}[archived], func(t *testing.T) {
 				called := false
 				h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
@@ -76,6 +76,7 @@ func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
 	for name, record := range map[string]domain.SessionRecord{
 		"locked tab":           {TaskParentID: "lead", TaskAgentLocked: true},
 		"archived tab":         {TaskParentID: "lead", TaskAgentArchived: true},
+		"completed task":       {Kind: domain.KindWorker, TaskLifecycle: domain.TaskCompleted},
 		"cancelled queue lead": {Kind: domain.KindWorker, WorkQueueHeld: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -85,10 +86,11 @@ func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
 				allowed      bool
 			}{
 				{http.MethodPost, "kill", true},
+				{http.MethodPost, "archive-completed", record.TaskParentID == "" && record.Kind == domain.KindWorker},
 				{http.MethodPost, "exit-agent", true},
 				{http.MethodPost, "send", false},
-				{http.MethodPost, "resume-agent", false},
-				{http.MethodPost, "restore", false},
+				{http.MethodPost, "resume-agent", record.TaskParentID == ""},
+				{http.MethodPost, "restore", record.TaskParentID == ""},
 				{http.MethodPatch, "conversation/settings", false},
 				{http.MethodPut, "kill", false},
 				{http.MethodPost, "kill/other", false},

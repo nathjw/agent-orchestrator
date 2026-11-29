@@ -433,8 +433,8 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("GetSession: ok=%v err=%v", ok, err)
 		}
-		if !rec.IsTerminated {
-			t.Fatalf("merged observation should MarkTerminated the session: %+v", rec)
+		if rec.IsTerminated || rec.Activity.State != domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
+			t.Fatalf("merged observation should stop execution and preserve task lifecycle: %+v", rec)
 		}
 		if got := f.spy.count(); got != 0 {
 			t.Fatalf("merged observation must not nudge, got %d msgs: %+v", got, f.spy.snapshot())
@@ -465,8 +465,8 @@ func TestSCMObserverEndToEnd(t *testing.T) {
 		if terminator.calls != 2 {
 			t.Fatalf("terminator calls = %d, want 2", terminator.calls)
 		}
-		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); !rec.IsTerminated {
-			t.Fatalf("successful retry left session live: %+v", rec)
+		if rec, _, _ := f.store.GetSession(ctx, f.session.ID); rec.IsTerminated || rec.Activity.State != domain.ActivityExited {
+			t.Fatalf("successful retry did not stop execution: %+v", rec)
 		}
 	})
 
@@ -644,8 +644,8 @@ func TestSCMObserverMultiPREndToEnd(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("GetSession: ok=%v err=%v", ok, err)
 		}
-		if !rec.IsTerminated {
-			t.Fatalf("session should terminate once all PRs are merged: %+v", rec)
+		if rec.IsTerminated || rec.Activity.State != domain.ActivityExited || rec.TaskLifecycle != domain.TaskOpen {
+			t.Fatalf("all merged PRs should stop execution without archiving task: %+v", rec)
 		}
 		if got := f.spy.count(); got != 0 {
 			t.Fatalf("merge-driven completion must not nudge, got %d: %+v", got, f.spy.snapshot())

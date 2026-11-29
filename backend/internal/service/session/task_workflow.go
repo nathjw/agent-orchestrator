@@ -8,6 +8,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
+// TaskWorkflow reads the root task state without starting execution.
 func (s *Service) TaskWorkflow(ctx context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
 	reader, ok := s.store.(interface {
 		GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
@@ -24,6 +25,8 @@ func (s *Service) TaskWorkflow(ctx context.Context, id domain.SessionID) (domain
 	}
 	return task, nil
 }
+
+// ApplyTaskCommand delegates a revision-checked transition to the workflow.
 func (s *Service) ApplyTaskCommand(ctx context.Context, req taskworkflow.Request) (domain.TaskWorkflow, error) {
 	manager, ok := s.manager.(interface {
 		ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
@@ -34,6 +37,8 @@ func (s *Service) ApplyTaskCommand(ctx context.Context, req taskworkflow.Request
 	task, err := manager.ApplyTaskCommand(ctx, req)
 	return task, toAPIError(err)
 }
+
+// RecoverTaskOperation resumes only an operation belonging to the requested task.
 func (s *Service) RecoverTaskOperation(ctx context.Context, id domain.SessionID, operation string) (domain.TaskWorkflow, error) {
 	task, err := s.TaskWorkflow(ctx, id)
 	if err != nil {

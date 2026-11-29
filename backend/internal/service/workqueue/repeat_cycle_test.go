@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
@@ -40,6 +42,13 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: settings.Mode, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
 		ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(i.ID), CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CommitClientRequestSession(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	lead, _, err = st.GetSession(t.Context(), lead.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,8 +222,7 @@ func TestFollowupReactivationFencesCurrentIntent(t *testing.T) {
 				}
 			case "terminated lead":
 				lead, _, _ := st.GetSession(t.Context(), i.LeadSessionID)
-				lead.IsTerminated = true
-				if err := st.UpdateSession(t.Context(), lead); err != nil {
+				if err := sqlitetest.ArchiveTask(t.Context(), st, lead.ID); err != nil {
 					t.Fatal(err)
 				}
 			case "closed PR":

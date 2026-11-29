@@ -55,6 +55,7 @@ func (s *Store) acquireTaskPhysical(ctx context.Context, id domain.SessionID) (c
 	return s.taskMutations.Acquire(ctx, root)
 }
 
+// AcquireTaskMutation waits for exclusive mutation ownership of the resolved task.
 func (s *Store) AcquireTaskMutation(ctx context.Context, id domain.SessionID) (context.Context, func(), error) {
 	root, err := s.taskRoot(ctx, id)
 	if err != nil {
@@ -241,7 +242,7 @@ func taskWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn fun
 		return result, err
 	}
 	defer release()
-	if err = s.writeMu.LockContext(scoped); err != nil {
+	if err := s.writeMu.LockContext(scoped); err != nil {
 		return result, err
 	}
 	defer s.writeMu.Unlock()
@@ -314,7 +315,7 @@ func taskWriteUnderLease[T any](ctx context.Context, s *Store, id domain.Session
 		return result, err
 	}
 	defer release()
-	if err = s.writeMu.LockContext(scoped); err != nil {
+	if err := s.writeMu.LockContext(scoped); err != nil {
 		return result, err
 	}
 	defer s.writeMu.Unlock()
@@ -344,4 +345,67 @@ func requireConversationExecution(ctx context.Context, q *gen.Queries, conversat
 		return requireTaskExecution(ctx, q, review.SessionID)
 	}
 	return domain.ErrTaskExecutionClosed
+}
+
+// taskAcknowledgementWrite admits settlement of an existing immutable receipt
+// while a durable owner drains work. Callers must use a receipt/generation CAS
+// and must never create work or move a settled receipt back to running.
+func taskAcknowledgementWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	return taskWriteUnderLease(ctx, s, id, func(context.Context, *gen.Queries) error { return nil }, fn)
+}
+
+func (s *Store) acquireTaskPhysicalMany(ctx context.Context, ids ...domain.SessionID) (context.Context, func(), error) {
+	roots := make([]domain.SessionID, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		root, err := s.taskRoot(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		roots = append(roots, root)
+	}
+	return s.taskMutations.AcquireMany(ctx, roots)
+}
+
+// Conversation ownership is immutable for a controller epoch. History without
+// a current controller has no execution owner; new input still requires the
+// explicit requireConversationExecution check inside its transaction.
+func (s *Store) acquireConversationPhysical(ctx context.Context, id string) (context.Context, func(), error) {
+	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
+		return ctx, func() {}, nil
+	}
+	conv, err := s.qr.SelectConversationByID(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if conv.CurrentSessionID != nil {
+		return s.acquireTaskPhysical(ctx, *conv.CurrentSessionID)
+	}
+	if conv.CurrentReviewID.Valid {
+		review, err := s.qr.GetReviewByID(ctx, conv.CurrentReviewID.String)
+		if err != nil {
+			return nil, nil, err
+		}
+		return s.acquireTaskPhysical(ctx, review.SessionID)
+	}
+	return ctx, func() {}, nil
+}
+func requireConversationMutation(ctx context.Context, q *gen.Queries, id string) error {
+	conv, err := q.SelectConversationByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if conv.CurrentSessionID != nil {
+		return verifyTaskMutation(ctx, q, *conv.CurrentSessionID)
+	}
+	if conv.CurrentReviewID.Valid {
+		review, err := q.GetReviewByID(ctx, conv.CurrentReviewID.String)
+		if err != nil {
+			return err
+		}
+		return verifyTaskMutation(ctx, q, review.SessionID)
+	}
+	return nil
 }

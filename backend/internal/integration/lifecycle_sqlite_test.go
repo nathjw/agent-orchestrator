@@ -465,13 +465,9 @@ func TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux(t *testing.T) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	recB, err = st.store.CreateSession(ctx, recB)
+	_, err = st.store.CreateSession(ctx, recB)
 	if err != nil {
 		t.Fatalf("seed session B: %v", err)
-	}
-	// recB is already built with IsTerminated=true, so CreateSession stores it terminated; the UpdateSession below is redundant but kept for clarity.
-	if err := st.store.UpdateSession(ctx, recB); err != nil {
-		t.Fatalf("patch session B terminated: %v", err)
 	}
 
 	if err := st.mgr.Reconcile(ctx); err != nil {

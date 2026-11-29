@@ -29,7 +29,7 @@ type Store struct {
 	qw            *gen.Queries // bound to the single writer connection
 	qr            *gen.Queries // bound to the reader pool
 	writeMu       *contextMutex
-	taskMutations taskmutation.Gate
+	taskMutations *taskmutation.Gate
 	// The session search index lives in its own file, search.db
 	// (storage/sqlite/search_db.go), and is optional: nothing outside search
 	// touches it. searchDB is its single writer; searchReadDB is a separate
@@ -188,11 +188,12 @@ func (s *Store) conversationReader(ctx context.Context) *gen.Queries {
 // NewStore wraps an opened writer + reader *sql.DB (see Open) as a Store.
 func NewStore(writeDB, readDB *sql.DB) *Store {
 	return &Store{
-		writeDB: writeDB,
-		readDB:  readDB,
-		qw:      gen.New(writeDB),
-		qr:      gen.New(readDB),
-		writeMu: newContextMutex(),
+		writeDB:       writeDB,
+		readDB:        readDB,
+		qw:            gen.New(writeDB),
+		qr:            gen.New(readDB),
+		writeMu:       newContextMutex(),
+		taskMutations: &taskmutation.Gate{},
 	}
 }
 

@@ -55,12 +55,21 @@ func (s *Store) ReserveCooperativePause(ctx context.Context, p domain.Cooperativ
 // TransitionCooperativePause uses compare-and-set so late acknowledgements and
 // releases cannot alter a newer stage or another pause.
 func (s *Store) TransitionCooperativePause(ctx context.Context, p domain.CooperativePause, previous string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.TransitionCooperativePause(ctx, gen.TransitionCooperativePauseParams{ID: p.ID, PreviousState: previous, NextState: p.State, Now: p.UpdatedAt, AcknowledgedTurnID: p.AcknowledgedTurnID, ResumeMessage: p.ResumeMessage})
-	if err == nil && n == 0 {
-		return apierr.Conflict("PAUSE_STATE_CHANGED", "Pause changed; inspect its current state", nil)
+	current, err := s.qr.GetCooperativePause(ctx, p.ID)
+	if err != nil {
+		return err
 	}
+	if current.TargetSessionID != string(p.TargetSessionID) || current.CallerSessionID != string(p.CallerSessionID) {
+		return domain.ErrTaskChanged
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, p.TargetSessionID, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+
+		n, err := q.TransitionCooperativePause(ctx, gen.TransitionCooperativePauseParams{ID: p.ID, PreviousState: previous, NextState: p.State, Now: p.UpdatedAt, AcknowledgedTurnID: p.AcknowledgedTurnID, ResumeMessage: p.ResumeMessage})
+		if err == nil && n == 0 {
+			return struct{}{}, apierr.Conflict("PAUSE_STATE_CHANGED", "Pause changed; inspect its current state", nil)
+		}
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -76,9 +85,14 @@ func (s *Store) ListCooperativePauses(ctx context.Context) ([]domain.Cooperative
 
 // PublishCooperativePause records a stage after its idempotent outbox and notice writes.
 func (s *Store) PublishCooperativePause(ctx context.Context, id, state string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.PublishCooperativePause(ctx, gen.PublishCooperativePauseParams{ID: id, PublishedState: state, State: state})
+	p, err := s.qr.GetCooperativePause(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, domain.SessionID(p.TargetSessionID), func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, q.PublishCooperativePause(ctx, gen.PublishCooperativePauseParams{ID: id, PublishedState: state, State: state})
+	})
+	return err
 }
 
 // CooperativePauseHeld reports an acknowledged checkpoint automation hold.

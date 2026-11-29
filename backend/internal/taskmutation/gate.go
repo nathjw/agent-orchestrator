@@ -6,14 +6,18 @@ package taskmutation
 import (
 	"context"
 	"errors"
+	"sort"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// ErrExpired rejects reuse of ownership after its release.
 var ErrExpired = errors.New("task mutation ownership has expired")
 
 type scopeKey struct{}
+type scopesKey struct{}
+type scopes map[domain.SessionID]*scope
 
 type scope struct {
 	gate   *Gate
@@ -52,6 +56,19 @@ func (g *Gate) Acquire(ctx context.Context, task domain.SessionID) (context.Cont
 		return nil, nil, errors.New("task mutation requires a root task id")
 	}
 	g.mu.Lock()
+	if group, ok := ctx.Value(scopesKey{}).(scopes); ok {
+		inherited := group[task]
+		if inherited == nil || inherited.gate != g {
+			g.mu.Unlock()
+			return nil, nil, errors.New("nested task mutation is outside the admitted task set")
+		}
+		if !inherited.active {
+			g.mu.Unlock()
+			return nil, nil, ErrExpired
+		}
+		g.mu.Unlock()
+		return ctx, func() {}, nil
+	}
 	if inherited, ok := ctx.Value(scopeKey{}).(*scope); ok && inherited.gate == g {
 		if !inherited.active {
 			g.mu.Unlock()
@@ -165,6 +182,7 @@ type change struct {
 	readers int
 }
 
+// Signal wakes durable-owner waiters so they can revalidate state.
 func (g *Gate) Signal(task domain.SessionID) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -180,5 +198,60 @@ func (g *Gate) Owns(ctx context.Context, task domain.SessionID) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	s, ok := ctx.Value(scopeKey{}).(*scope)
+	if group, hasGroup := ctx.Value(scopesKey{}).(scopes); hasGroup {
+		s, ok = group[task]
+	}
 	return ok && s.gate == g && s.task == task && s.active
+}
+
+// AcquireMany reserves immutable roots in lexical order. A cross-task write
+// must declare its full set before taking any service or database mutex.
+func (g *Gate) AcquireMany(ctx context.Context, tasks []domain.SessionID) (context.Context, func(), error) {
+	unique := map[domain.SessionID]bool{}
+	for _, id := range tasks {
+		if id != "" {
+			unique[id] = true
+		}
+	}
+	ids := make([]domain.SessionID, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	if len(ids) == 0 {
+		return nil, nil, errors.New("task mutation requires a root task id")
+	}
+	if len(ids) == 1 {
+		return g.Acquire(ctx, ids[0])
+	}
+	if ctx.Value(scopeKey{}) != nil || ctx.Value(scopesKey{}) != nil {
+		for _, id := range ids {
+			if !g.Owns(ctx, id) {
+				return nil, nil, errors.New("nested task mutation cannot expand its task set")
+			}
+		}
+		return ctx, func() {}, nil
+	}
+	group := scopes{}
+	var releases []func()
+	release := sync.OnceFunc(func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	})
+	for _, id := range ids {
+		scoped, end, err := g.Acquire(ctx, id)
+		if err != nil {
+			release()
+			return nil, nil, err
+		}
+		releases = append(releases, end)
+		owner, ok := scoped.Value(scopeKey{}).(*scope)
+		if !ok {
+			release()
+			return nil, nil, errors.New("task mutation scope missing after acquisition")
+		}
+		group[id] = owner
+	}
+	return context.WithValue(ctx, scopesKey{}, group), release, nil
 }

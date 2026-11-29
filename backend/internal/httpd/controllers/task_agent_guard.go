@@ -48,6 +48,22 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 			return
 		}
+
+		// Explicit root lifecycle commands must reach the workflow even when normal
+		// input is closed. Child locks still apply; the manager enforces queue holds
+		// and the operation/revision policy before it can reopen execution.
+		lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && parts[5] == "recover"))
+		if lifecycleCommand {
+			rec, err := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
+			if err != nil {
+				envelope.WriteError(w, r, err)
+				return
+			}
+			if rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		if len(parts) > 4 {
 			switch parts[4] {
 			case "activity", "usage":

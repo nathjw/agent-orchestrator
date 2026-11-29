@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sync"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestOwnershipSerializesTaskButNotOtherTasks(t *testing.T) {
@@ -120,5 +122,66 @@ func TestCancelledAdmissionNeverObtainsAvailableTask(t *testing.T) {
 	}
 	if gate.Active("task") {
 		t.Fatal("cancelled context reserved task")
+	}
+}
+
+func TestMultipleRootsUseOrderedAdmissionAndScopedOwnership(t *testing.T) {
+	var gate Gate
+	owner, release, err := gate.AcquireMany(t.Context(), []domain.SessionID{"b", "a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{"a", "b"} {
+		if !gate.Owns(owner, id) {
+			t.Fatalf("missing scope for %s", id)
+		}
+		_, end, err := gate.Acquire(owner, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end()
+	}
+	if _, _, err := gate.Acquire(owner, "outside"); err == nil {
+		t.Fatal("expanded ownership")
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, end, err := gate.AcquireMany(t.Context(), []domain.SessionID{"a", "b"})
+		if end != nil {
+			end()
+		}
+		done <- err
+	}()
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := gate.Acquire(owner, "a"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("retained scope: %v", err)
+	}
+}
+
+func TestCancelledMultiRootWaitReleasesEarlierRoots(t *testing.T) {
+	var gate Gate
+	_, release, err := gate.Acquire(t.Context(), "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, end, err := gate.AcquireMany(ctx, []domain.SessionID{"b", "a"})
+		if end != nil {
+			end()
+		}
+		done <- err
+	}()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if gate.Active("a") {
+		t.Fatal("cancelled multi-root acquisition retained a root")
 	}
 }

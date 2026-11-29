@@ -11138,6 +11138,14 @@ func TestActivitySignal_CASRetryPreservesCorrelatedPermissionPost(t *testing.T) 
 		t.Fatalf("seed session: %v", err)
 	}
 
+	// Independent store instances represent separate daemon processes. Their
+	// physical gates are independent, so this still exercises the durable CAS
+	// retry while same-process writers now serialize at task admission.
+	competingStore, err := sqlite.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = competingStore.Close() })
 	lcm := lifecycle.New(st, nil)
 	if err := lcm.ApplyActivitySignal(ctx, created.ID, ports.ActivitySignal{
 		Event: "pre-tool-use", ToolName: "Bash", ToolUseID: "tool-1",
@@ -11168,7 +11176,7 @@ func TestActivitySignal_CASRetryPreservesCorrelatedPermissionPost(t *testing.T) 
 	case <-time.After(time.Second):
 		t.Fatal("correlated post did not reach the storage barrier")
 	}
-	if changed, err := st.RecordSessionLatestUserPrompt(
+	if changed, err := competingStore.RecordSessionLatestUserPrompt(
 		ctx, created.ID, "pane prompt during permission post", blocked.UpdatedAt.Add(time.Second),
 	); err != nil || !changed {
 		t.Fatalf("advance session revision: changed=%v err=%v", changed, err)
@@ -11239,10 +11247,18 @@ func TestSend_PaneFallbackWinsAgainstStaleLifecycleProjection(t *testing.T) {
 		t.Fatalf("seed session: %v", err)
 	}
 
+	// Independent store instances represent separate daemon processes. Their
+	// physical gates are independent, so this still exercises the durable CAS
+	// retry while same-process writers now serialize at task admission.
+	competingStore, err := sqlite.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = competingStore.Close() })
 	lcm := lifecycle.New(st, nil)
 	manager := New(Deps{
 		Runtime: &fakeRuntime{}, Agents: singleAgent{agent: fakeAgent{}}, Workspace: &fakeWorkspace{},
-		Store: st, Messenger: &fakeMessenger{}, Lifecycle: lcm,
+		Store: competingStore, Messenger: &fakeMessenger{}, Lifecycle: lcm,
 	})
 	hookDone := make(chan error, 1)
 	go func() {

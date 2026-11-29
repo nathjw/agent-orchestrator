@@ -2,17 +2,18 @@ package controllers_test
 
 import (
 	"context"
-	"github.com/aoagents/agent-orchestrator/backend/internal/config"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 type workflowHTTPService struct {
@@ -22,6 +23,12 @@ type workflowHTTPService struct {
 	conflict  bool
 }
 
+func (s *workflowHTTPService) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return domain.SessionRecord{ID: id, Kind: domain.KindWorker, TaskLifecycle: domain.TaskArchived, IsTerminated: true}, nil
+}
+func (s *workflowHTTPService) TaskAgentMutationAllowed(context.Context, domain.SessionID) error {
+	return domain.ErrTaskAgentReadOnly
+}
 func (s *workflowHTTPService) TaskWorkflow(_ context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
 	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 12}, nil
 }

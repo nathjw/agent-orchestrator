@@ -241,10 +241,20 @@ func (s *Store) SetSessionBranchNaming(ctx context.Context, id domain.SessionID,
 
 // ClearSessionBranchNaming ends every branch naming a restart interrupted.
 func (s *Store) ClearSessionBranchNaming(ctx context.Context) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.ClearSessionBranchNaming(ctx); err != nil {
-		return fmt.Errorf("clear interrupted branch naming: %w", err)
+	rows, err := s.qr.ListAllSessions(ctx)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if !row.BranchNaming {
+			continue
+		}
+		_, err := taskWriteUnderLease(ctx, s, row.ID, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, row.ID) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+			return struct{}{}, q.SetSessionBranchNaming(ctx, gen.SetSessionBranchNamingParams{ID: row.ID, BranchNaming: false})
+		})
+		if err != nil && !errors.Is(err, domain.ErrTaskOperationActive) {
+			return err
+		}
 	}
 	return nil
 }
@@ -1034,6 +1044,11 @@ var sessionDeleteDrains = []string{
 //
 // Returns deleted=false when id does not name a terminated session.
 func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID) (bool, error) {
+	ctx, release, err := s.AcquireTaskMutation(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	if _, _, ok, err := deletableTerminatedSession(ctx, s.readDB, id); err != nil || !ok {
 		return false, err
 	}
@@ -1051,6 +1066,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := verifyTaskMutation(ctx, s.qw.WithTx(tx), id); err != nil {
+		return false, err
+	}
 	projectID, num, ok, err := deletableTerminatedSession(ctx, tx, id)
 	if err != nil || !ok {
 		return false, err
@@ -1117,7 +1135,7 @@ func deletableTerminatedSession(ctx context.Context, q rowQueryer, id domain.Ses
 		return projectID, 0, false, fmt.Errorf("delete session %s: read: %w", id, err)
 	}
 	var pendingAgents bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE task_parent_id=? AND (task_agent_stop_pending=1 OR (is_terminated=0 AND (task_agent_archived=0 OR activity_state<>'exited'))))`, id).Scan(&pendingAgents); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sessions WHERE task_parent_id=?1 AND (task_agent_stop_pending=1 OR (is_terminated=0 AND (activity_state<>'exited' OR (task_agent_archived=0 AND NOT EXISTS(SELECT 1 FROM task_workflows WHERE task_id=?1 AND lifecycle='archived'))))))`, id).Scan(&pendingAgents); err != nil {
 		return projectID, 0, false, err
 	}
 	if pendingAgents {
@@ -1148,12 +1166,27 @@ func (s *Store) drainSessionRows(ctx context.Context, query string, id domain.Se
 		if err := s.writeMu.LockContext(ctx); err != nil {
 			return err
 		}
-		res, err := s.writeDB.ExecContext(ctx, query, id, sessionDeleteBatch)
-		s.writeMu.Unlock()
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
+		var n int64
+		err := func() error {
+			defer s.writeMu.Unlock()
+			tx, err := s.writeDB.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			if err := verifyTaskMutation(ctx, s.qw.WithTx(tx), id); err != nil {
+				return err
+			}
+			res, err := tx.ExecContext(ctx, query, id, sessionDeleteBatch)
+			if err != nil {
+				return err
+			}
+			n, err = res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			return tx.Commit()
+		}()
 		if err != nil || n < sessionDeleteBatch {
 			return err
 		}

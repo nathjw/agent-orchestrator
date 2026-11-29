@@ -20,9 +20,20 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if m.taskWorkflow == nil {
 		return domain.TaskWorkflow{}, errors.New("task workflow storage is unavailable")
 	}
+	rec, err := m.getRecord(ctx, request.TaskID)
+	if err != nil {
+		return domain.TaskWorkflow{}, err
+	}
+	if rec.TaskParentID != "" {
+		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
+	}
+	if request.Command == domain.TaskReopen && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
+		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
+	}
 	return m.taskWorkflow.Run(ctx, request)
 }
 
+// ResumeTaskOperation retries recorded intent with fresh runtime admission.
 func (m *Manager) ResumeTaskOperation(ctx context.Context, id string) (domain.TaskWorkflow, error) {
 	if m.taskWorkflow == nil {
 		return domain.TaskWorkflow{}, errors.New("task workflow storage is unavailable")
@@ -61,7 +72,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 		return release, nil
 	}
 	if task.Operation == nil && command == domain.TaskComplete && task.Lifecycle == domain.TaskOpen {
-		end, _, err := m.fenceQuiescentTask(ctx, parent, parent.ProjectID)
+		end, err := m.fenceQuiescentTask(ctx, parent, parent.ProjectID)
 		if err != nil {
 			return fail(err)
 		}
@@ -99,7 +110,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 				}
 				releases = append(releases, end)
 			} else {
-				return fail(errors.New("Chat task stop admission is unavailable"))
+				return fail(errors.New("chat task stop admission is unavailable"))
 			}
 		}
 		if active, err := m.hasActiveInterfaceTransition(ctx, member.ID); err != nil {
@@ -138,7 +149,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	if endShells != nil {
 		defer endShells()
 	}
-	if err = m.terminateReviewer(ctx, rec.ID, "task lifecycle stopped execution"); err != nil {
+	if err := m.terminateReviewer(ctx, rec.ID, "task lifecycle stopped execution"); err != nil {
 		return err
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
@@ -151,17 +162,17 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 		if !ok {
 			return errors.New("confirmed task Chat stop is unavailable")
 		}
-		if err = stopper.StopTaskChat(ctx, rec.ID); err != nil {
+		if err := stopper.StopTaskChat(ctx, rec.ID); err != nil {
 			return err
 		}
 	} else if rec.Metadata.RuntimeHandleID != "" {
-		if err = m.retainTaskAgentTerminal(ctx, rec); err != nil {
+		if err := m.retainTaskAgentTerminal(ctx, rec); err != nil {
 			return err
 		}
-		if err = m.releaseTerminalRuntime(ctx, rec); err != nil {
+		if err := m.releaseTerminalRuntime(ctx, rec); err != nil {
 			return err
 		}
-		if err = m.destroySessionRuntime(ctx, runtimeHandle(rec.Metadata)); err != nil {
+		if err := m.destroySessionRuntime(ctx, runtimeHandle(rec.Metadata)); err != nil {
 			return err
 		}
 	} else if member.RuntimeLaunchID != "" || rec.Activity.State != domain.ActivityExited {
@@ -170,7 +181,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	if chat, ok := m.chat.(interface {
 		CancelTaskAgentWork(context.Context, domain.SessionID) error
 	}); ok {
-		if err = chat.CancelTaskAgentWork(ctx, rec.ID); err != nil {
+		if err := chat.CancelTaskAgentWork(ctx, rec.ID); err != nil {
 			return err
 		}
 	}
@@ -182,7 +193,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 		}
 	}
 	if m.lcm != nil && rec.TaskLifecycle != domain.TaskArchived {
-		if err = m.recordAgentExited(ctx, rec); err != nil {
+		if err := m.recordAgentExited(ctx, rec); err != nil {
 			return err
 		}
 	}
@@ -316,7 +327,7 @@ func (m *Manager) archiveTask(ctx context.Context, rec domain.SessionRecord, bac
 	if rec.Metadata.WorkspacePath == "" {
 		return KillResult{}, m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
 	}
-	if err = m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
+	if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
 		return KillResult{}, err
 	}
 	cleanup := func() (bool, error) {

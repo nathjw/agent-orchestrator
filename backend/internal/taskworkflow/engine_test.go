@@ -48,7 +48,10 @@ func fixture(t *testing.T) (*sqlite.Store, *effects, taskworkflow.Request) {
 	t.Helper()
 	s := sqlitetest.MustOpen(t)
 	now := time.Now().UTC()
-	rec, err := s.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "first-launch"}, CreatedAt: now, UpdatedAt: now})
+	if err := s.UpsertProject(t.Context(), domain.ProjectRecord{ID: "task", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "task", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "first-launch"}, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,6 +158,15 @@ func TestPreparationFailureDoesNotPublishOwnership(t *testing.T) {
 
 func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) {
 	s, e, req := fixture(t)
+	if err := s.UpsertReview(t.Context(), domain.Review{ID: "existing-review", ProjectID: "task", SessionID: req.TaskID, Harness: domain.ReviewerCodex, ReviewerActivityState: domain.ActivityExited, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	current, _, err := s.GetTaskWorkflow(t.Context(), req.TaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ExpectedRevision = current.Revision
+
 	engine := taskworkflow.New(s, e)
 	task, err := engine.Run(t.Context(), req)
 	if err != nil {
@@ -163,7 +175,7 @@ func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) 
 	id := req.TaskID
 	checks := map[string]func() error{
 		"child": func() error {
-			_, err := s.CreateSession(t.Context(), domain.SessionRecord{TaskParentID: id, Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex})
+			_, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "task", TaskParentID: id, Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex})
 			return err
 		},
 		"controller": func() error {
@@ -177,7 +189,7 @@ func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) 
 			return s.CreateReviewPanel(t.Context(), nil, "snapshot", []domain.Review{{ID: "late-panel", SessionID: id, Harness: domain.ReviewerCodex}}, nil)
 		},
 		"review launch rollback": func() error {
-			_, err := s.RestoreReviewLaunchState(t.Context(), domain.Review{ID: "late-review", SessionID: id}, time.Now())
+			_, err := s.RestoreReviewLaunchState(t.Context(), domain.Review{ID: "existing-review", SessionID: id}, time.Now())
 			return err
 		},
 		"pause": func() error {
@@ -196,6 +208,10 @@ func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) 
 			}
 		})
 	}
+	if projected, err := s.ProjectProviderEvent(t.Context(), "unused-closed-conversation", id, "old-generation", "late-event", "late", "{}", time.Now(), func(context.Context) error { t.Fatal("closed task projected late provider output"); return nil }); err != nil || projected {
+		t.Fatalf("late provider event: %v %v", projected, err)
+	}
+
 	req.Command = domain.TaskArchive
 	req.RequestID = "archive"
 	req.ExpectedRevision = task.Revision

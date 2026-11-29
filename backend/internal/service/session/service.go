@@ -153,7 +153,8 @@ const (
 	// RestoreModeViewSavedPrompt restores a session by replaying the saved prompt.
 	RestoreModeViewSavedPrompt RestoreModeView = "saved_prompt"
 	// RestoreModeViewFresh restores a session by starting from a fresh runtime state.
-	RestoreModeViewFresh    RestoreModeView = "fresh"
+	RestoreModeViewFresh RestoreModeView = "fresh"
+	// RestoreModeViewRevealed exposes task history without launching an agent.
 	RestoreModeViewRevealed RestoreModeView = "restored"
 )
 

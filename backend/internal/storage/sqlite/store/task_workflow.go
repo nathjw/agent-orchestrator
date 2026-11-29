@@ -11,10 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
-	"github.com/google/uuid"
 )
 
 func taskWorkflowFromRow(r gen.TaskWorkflow) domain.TaskWorkflow {
@@ -24,6 +25,7 @@ func taskOperationFromRow(r gen.TaskOperation) domain.TaskOperation {
 	return domain.TaskOperation{ID: r.ID, TaskID: domain.SessionID(r.TaskID), RequestID: r.RequestID, RequestHash: r.RequestHash, Command: domain.TaskCommand(r.Command), Phase: domain.TaskOperationPhase(r.Phase), Epoch: r.Epoch, Revision: r.Revision, Reason: r.Reason, Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
+// GetTaskWorkflow reads lifecycle and active ownership in one snapshot.
 func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domain.TaskWorkflow, bool, error) {
 	// Read lifecycle and ownership from the same committed snapshot.
 	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -50,6 +52,7 @@ func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domai
 	return result, true, tx.Commit()
 }
 
+// GetTaskOperation reads a retained operation by identity.
 func (s *Store) GetTaskOperation(ctx context.Context, id string) (domain.TaskOperation, bool, error) {
 	row, err := s.qr.GetTaskOperation(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -58,6 +61,7 @@ func (s *Store) GetTaskOperation(ctx context.Context, id string) (domain.TaskOpe
 	return taskOperationFromRow(row), err == nil, err
 }
 
+// GetTaskOperationByRequest retrieves an idempotent command receipt.
 func (s *Store) GetTaskOperationByRequest(ctx context.Context, id string) (domain.TaskOperation, bool, error) {
 	row, err := s.qr.GetTaskOperationByRequest(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -66,6 +70,7 @@ func (s *Store) GetTaskOperationByRequest(ctx context.Context, id string) (domai
 	return taskOperationFromRow(row), err == nil, err
 }
 
+// ListActiveTaskOperations returns retained owners needing recovery.
 func (s *Store) ListActiveTaskOperations(ctx context.Context) ([]domain.TaskOperation, error) {
 	rows, err := s.qr.ListActiveTaskOperations(ctx)
 	if err != nil {
@@ -89,7 +94,7 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		return domain.TaskOperation{}, false, err
 	}
 	defer release()
-	if err = s.writeMu.LockContext(ctx); err != nil {
+	if err := s.writeMu.LockContext(ctx); err != nil {
 		return domain.TaskOperation{}, false, err
 	}
 	defer s.writeMu.Unlock()
@@ -142,7 +147,7 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if err != nil {
 			return err
 		}
-		if err = q.SnapshotTaskOperationMembers(ctx, gen.SnapshotTaskOperationMembersParams{OperationID: op.ID, TaskID: domain.SessionID(row.TaskID)}); err != nil {
+		if err := q.SnapshotTaskOperationMembers(ctx, gen.SnapshotTaskOperationMembersParams{OperationID: op.ID, TaskID: domain.SessionID(row.TaskID)}); err != nil {
 			return err
 		}
 		result = taskOperationFromRow(op)
@@ -152,7 +157,7 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 	return result, created && err == nil, err
 }
 
-// Success is reserved for the atomic lifecycle commit.
+// AdvanceTaskOperation records progress; success is reserved for the atomic lifecycle commit.
 func (s *Store) AdvanceTaskOperation(ctx context.Context, id string, revision int64, phase domain.TaskOperationPhase, message string, now time.Time) (domain.TaskOperation, error) {
 	var result domain.TaskOperation
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
@@ -178,7 +183,7 @@ func (s *Store) withTaskOperation(ctx context.Context, id string, revision int64
 		return err
 	}
 	defer release()
-	if err = s.writeMu.LockContext(ctx); err != nil {
+	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
 	}
 	defer s.writeMu.Unlock()
@@ -208,6 +213,7 @@ func (s *Store) withTaskOperation(ctx context.Context, id string, revision int64
 	return err
 }
 
+// ListTaskOperationMembers reads the generations reserved by an operation.
 func (s *Store) ListTaskOperationMembers(ctx context.Context, id string) ([]domain.TaskStoppedMember, error) {
 	rows, err := s.qr.ListTaskOperationMembers(ctx, id)
 	if err != nil {
@@ -220,7 +226,7 @@ func (s *Store) ListTaskOperationMembers(ctx context.Context, id string) ([]doma
 	return result, nil
 }
 
-// Called only after an adapter confirms termination of this exact generation.
+// ConfirmTaskMemberStopped is called only after an adapter confirms this generation stopped.
 // Idle and unknown probes are not stop acknowledgements.
 func (s *Store) ConfirmTaskMemberStopped(ctx context.Context, member domain.TaskStoppedMember, revision int64) error {
 	return s.withTaskOperation(ctx, member.OperationID, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
@@ -238,6 +244,7 @@ func (s *Store) ConfirmTaskMemberStopped(ctx context.Context, member domain.Task
 	})
 }
 
+// CommitTaskOperation atomically verifies evidence, changes lifecycle and releases ownership.
 func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int64, now time.Time) (domain.TaskWorkflow, error) {
 	var result domain.TaskWorkflow
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
@@ -309,11 +316,11 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				completedAt = sql.NullTime{}
 				reason = ""
 			}
-			row, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{TaskID: op.TaskID, ExpectedRevision: row.Revision, Lifecycle: string(transition.Next), PreviousLifecycle: previous, Epoch: epoch, CompletionReason: reason, CompletedAt: completedAt, UpdatedAt: now})
+			_, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{TaskID: op.TaskID, ExpectedRevision: row.Revision, Lifecycle: string(transition.Next), PreviousLifecycle: previous, Epoch: epoch, CompletionReason: reason, CompletedAt: completedAt, UpdatedAt: now})
 			if err != nil {
 				return err
 			}
-			if err = q.ProjectTaskLifecycleToSession(ctx, gen.ProjectTaskLifecycleToSessionParams{TaskID: domain.SessionID(op.TaskID), Archived: transition.Next == domain.TaskArchived, UpdatedAt: now, AdvanceGeneration: boolInt64(transition.NewEpoch)}); err != nil {
+			if err := q.ProjectTaskLifecycleToSession(ctx, gen.ProjectTaskLifecycleToSessionParams{TaskID: domain.SessionID(op.TaskID), Archived: transition.Next == domain.TaskArchived, UpdatedAt: now, AdvanceGeneration: boolInt64(transition.NewEpoch)}); err != nil {
 				return err
 			}
 		}
@@ -357,6 +364,7 @@ func boolInt64(v bool) int64 {
 	return 0
 }
 
+// ListTaskCompletionCandidates selects possible completions; the workflow verifies them.
 func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
 	result := make([]domain.SessionID, len(ids))

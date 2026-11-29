@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -94,11 +95,12 @@ type resumeSessions struct {
 	queueSessions
 	resumed int
 	started int
+	caller  domain.SessionID
 }
 
 func (s *resumeSessions) SpawnOrchestrator(context.Context, domain.ProjectID, bool, domain.SessionMode, domain.PermissionMode) (domain.Session, error) {
 	s.started++
-	return domain.Session{SessionRecord: domain.SessionRecord{ID: "orchestrator"}, StatusReadiness: "ready"}, nil
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: s.caller}, StatusReadiness: "ready"}, nil
 }
 func (s *resumeSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	return domain.Session{SessionRecord: domain.SessionRecord{ID: id}, StatusReadiness: "ready"}, nil
@@ -143,19 +145,20 @@ func TestResumeDoesNotReplayLiveOrCompletedTerminalWork(t *testing.T) {
 	}{{"adopt a live native turn", false, false, 0}, {"completed while daemon detached", true, true, 0}, {"explicit stop interrupted untracked native work", true, false, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := sqlitetest.MustOpen(t)
-			sessions := &resumeSessions{}
+			sessions := &resumeSessions{caller: coordinationActor(t, st)}
+			lead := coordinationActor(t, st)
 			now := time.Now().UTC()
 			activity := domain.ActivityActive
 			if tc.exited {
 				activity = domain.ActivityExited
 			}
-			store := &resumeStore{snapshot: domain.WorkQueuePause{CapturedAt: now, Agents: []domain.SessionID{"lead"}, Active: []domain.SessionID{"lead"}}, rows: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: activity}}}}
+			store := &resumeStore{snapshot: domain.WorkQueuePause{CapturedAt: now, Agents: []domain.SessionID{lead}, Active: []domain.SessionID{lead}}, rows: []domain.SessionRecord{{ID: lead, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: activity}}}}
 			if tc.completedAfter {
 				done := now.Add(time.Second)
-				store.requests = []domain.CoordinationWork{{ID: "completed", TargetSessionID: "lead", Phase: "finished", Outcome: "completed", CompletedAt: &done}}
+				store.requests = []domain.CoordinationWork{{ID: "completed", TargetSessionID: lead, Phase: "finished", Outcome: "completed", CompletedAt: &done}}
 			}
 			runtime := SessionRuntime{Sessions: sessions, Store: store, Coordination: coordination.New(coordination.Deps{Store: st})}
-			if err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: "lead"}, 2); err != nil {
+			if err := runtime.Resume(t.Context(), domain.WorkQueueItem{ID: "item", ProjectID: "p", LeadSessionID: lead}, 2); err != nil {
 				t.Fatal(err)
 			}
 			requests, err := st.ListOutstandingCoordinationWork(t.Context(), 100)
@@ -184,7 +187,7 @@ func TestStartupPinsCurrentCLIAndKeepsSavedDispatchAcrossUpgrades(t *testing.T) 
 	coord := coordination.New(coordination.Deps{Store: st})
 	path := "/runtime/with spaces 'quotes' $literal/ao"
 	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: path, Sessions: readySessions{}}
-	item := domain.WorkQueueItem{ID: "item", Attempt: "token", DispatchID: "queue-start-pin", OrchestratorID: "orchestrator"}
+	item := domain.WorkQueueItem{ID: "item", Attempt: "token", DispatchID: "queue-start-pin", OrchestratorID: coordinationActor(t, st)}
 	w, err := rt.Startup(t.Context(), item)
 	if err != nil {
 		t.Fatal(err)
@@ -210,7 +213,7 @@ func TestCodexChatStartupUsesPinnedCLITransport(t *testing.T) {
 	coord := coordination.New(coordination.Deps{Store: st})
 	rt := SessionRuntime{Store: st, Coordination: coord, CLIPath: "/private/ao",
 		Sessions: readySessions{task: domain.Session{Harness: domain.HarnessCodex, Mode: domain.SessionModeChat}}}
-	item := domain.WorkQueueItem{ID: "wq-saved", Attempt: "exact-attempt", DispatchID: "queue-start-mcp", OrchestratorID: "orchestrator"}
+	item := domain.WorkQueueItem{ID: "wq-saved", Attempt: "exact-attempt", DispatchID: "queue-start-mcp", OrchestratorID: coordinationActor(t, st)}
 	w, err := rt.Startup(t.Context(), item)
 	if err != nil {
 		t.Fatal(err)
@@ -267,4 +270,13 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func coordinationActor(t *testing.T, st *sqlite.Store) domain.SessionID {
+	t.Helper()
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.ID
 }

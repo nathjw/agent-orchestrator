@@ -67,7 +67,7 @@ func (m *Manager) publishTUIProvider(ctx context.Context, desired domain.Session
 		if _, err = mutate(&current); err != nil {
 			return current, err
 		}
-		if err = store.UpdateSessionWithLaunchOptions(ctx, current, options); err != nil {
+		if err := store.UpdateSessionWithLaunchOptions(ctx, current, options); err != nil {
 			return current, err
 		}
 		return m.getRecord(ctx, desired.ID)

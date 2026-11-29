@@ -153,8 +153,9 @@ type Manager struct {
 	log    *slog.Logger
 	client *http.Client
 
-	mu   sync.Mutex
-	runs map[domain.SessionID]*serverRun
+	mu         sync.Mutex
+	runs       map[domain.SessionID]*serverRun
+	admitStart func(context.Context, domain.SessionID) error
 
 	operationsMu sync.Mutex
 	operations   map[domain.SessionID]*sessionOperation
@@ -199,6 +200,14 @@ func New(log *slog.Logger, dataDir ...string) *Manager {
 	return manager
 }
 
+// SetStartAdmission validates task execution after acquiring the same resource
+// lock used by Stop. A start queued behind task completion must recheck closure.
+func (m *Manager) SetStartAdmission(fn func(context.Context, domain.SessionID) error) {
+	m.mu.Lock()
+	m.admitStart = fn
+	m.mu.Unlock()
+}
+
 // SetOnExit registers a callback fired from the wait goroutine when a managed
 // preview process exits without being stopped. Pass nil to clear. The callback
 // is invoked with a fresh context that is not tied to any request; it runs off
@@ -231,6 +240,15 @@ func (m *Manager) Start(
 			releaseOperation()
 		}
 	}()
+
+	m.mu.Lock()
+	admit := m.admitStart
+	m.mu.Unlock()
+	if admit != nil {
+		if err := admit(ctx, sessionID); err != nil {
+			return stoppedStatus(sessionID), err
+		}
+	}
 
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {

@@ -3,27 +3,45 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-type completedArchiveStore struct {
-	*taskAgentTestStore
-	prs []domain.PRFacts
-}
+type completedArchiveStore struct{ *taskAgentTestStore }
 
-func (s *completedArchiveStore) ListPRFactsForSession(context.Context, domain.SessionID) ([]domain.PRFacts, error) {
-	return s.prs, nil
+// Exercise the same prepare step used by completion, without external effects.
+func prepareCompletionFixture(ctx context.Context, m *Manager, id domain.SessionID) (func(), error) {
+	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
+		return nil, err
+	}
+	rec, _, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		m.endAgentOperation(id, agentOperationKill)
+		return nil, err
+	}
+	release, err := m.fenceQuiescentTask(ctx, rec, "mer")
+	if err != nil {
+		m.endAgentOperation(id, agentOperationKill)
+		return nil, err
+	}
+	return sync.OnceFunc(func() { release(); m.endAgentOperation(id, agentOperationKill) }), nil
+}
+func checkCompletionFixture(ctx context.Context, m *Manager, id domain.SessionID) (bool, error) {
+	release, err := prepareCompletionFixture(ctx, m, id)
+	if release != nil {
+		release()
+	}
+	return err == nil, err
 }
 
 func completedArchiveFixture(t *testing.T) (*Manager, *completedArchiveStore, *fakeRuntime) {
 	t.Helper()
 	m, st, rt, _ := taskAgentLifecycleFixture(t)
 	m.dataDir = t.TempDir()
-	store := &completedArchiveStore{taskAgentTestStore: st, prs: []domain.PRFacts{{Merged: true}}}
+	store := &completedArchiveStore{taskAgentTestStore: st}
 	m.store = store
 	parent := st.sessions["mer-main"]
 	parent.Harness = domain.HarnessCodex
@@ -39,7 +57,7 @@ func completedArchiveFixture(t *testing.T) (*Manager, *completedArchiveStore, *f
 	return m, store, rt
 }
 
-func TestArchiveCompletedRejectsUnsafeDaemonFactsWithoutStoppingAnything(t *testing.T) {
+func TestCompletionRejectsUnsafeDaemonFactsWithoutStoppingAnything(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*Manager, *completedArchiveStore)
@@ -91,13 +109,11 @@ func TestArchiveCompletedRejectsUnsafeDaemonFactsWithoutStoppingAnything(t *test
 			r.ProjectID = "elsewhere"
 			s.sessions[r.ID] = r
 		}},
-		{"no merged PR", func(_ *Manager, s *completedArchiveStore) { s.prs = nil }},
-		{"new open PR", func(_ *Manager, s *completedArchiveStore) { s.prs = append(s.prs, domain.PRFacts{}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, s, rt := completedArchiveFixture(t)
 			tc.change(m, s)
-			_, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer")
+			_, err := checkCompletionFixture(t.Context(), m, "mer-main")
 			if !errors.Is(err, ErrTaskNotSafelyCompleted) {
 				t.Fatalf("archive = %v", err)
 			}
@@ -111,44 +127,36 @@ func TestArchiveCompletedRejectsUnsafeDaemonFactsWithoutStoppingAnything(t *test
 	}
 }
 
-func TestArchiveCompletedArchivesInactiveTaskAgentHistoryWithFencesHeld(t *testing.T) {
-	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityExited, "terminated"} {
+func TestCompletionPreparationFencesInactiveAgentsWithoutStoppingThem(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityIdle, domain.ActivityExited} {
 		t.Run(string(state), func(t *testing.T) {
 			m, s, rt := completedArchiveFixture(t)
 			child := s.sessions["mer-extra"]
-			if state == "terminated" {
-				child.IsTerminated = true
-				child.Activity.State = ""
-				m.beginStatusRecovery(child.ID)
-			} else {
-				child.Activity.State = state
-			}
+			child.Activity.State = state
 			s.sessions[child.ID] = child
-			rt.onDestroy = func(_ int, _ ports.RuntimeHandle) {
-				for _, id := range []domain.SessionID{"mer-main", "mer-extra"} {
-					if release, ok := m.AcquireSessionInput(id); ok {
-						release()
-						t.Errorf("input admitted for %s during archive", id)
-					}
-					if err := m.beginAgentResume(t.Context(), id); !errors.Is(err, ErrResumeInProgress) {
-						t.Errorf("resume admitted for %s: %v", id, err)
-					}
-				}
-			}
-			if _, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer"); err != nil {
+			release, err := prepareCompletionFixture(t.Context(), m, "mer-main")
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !s.sessions["mer-main"].IsTerminated || !s.sessions["mer-extra"].TaskAgentArchived {
-				t.Fatal("inactive task/history not archived")
+			defer release()
+			for _, id := range []domain.SessionID{"mer-main", "mer-extra"} {
+				if end, ok := m.AcquireSessionInput(id); ok {
+					end()
+					t.Errorf("input admitted for %s", id)
+				}
 			}
+			if rt.destroyed != 0 || s.sessions["mer-main"].IsTerminated || s.sessions["mer-extra"].TaskAgentArchived {
+				t.Fatal("preparation stopped or archived execution")
+			}
+			release()
 			if m.SessionMutationInProgress("mer-main") || m.SessionMutationInProgress("mer-extra") {
-				t.Fatal("completed archive retained fences")
+				t.Fatal("preparation retained fences")
 			}
 		})
 	}
 }
 
-func TestArchiveCompletedRechecksActivityAfterAdmittedInputDrains(t *testing.T) {
+func TestCompletionRechecksActivityAfterAdmittedInputDrains(t *testing.T) {
 	for _, id := range []domain.SessionID{"mer-main", "mer-extra"} {
 		t.Run(string(id), func(t *testing.T) {
 			m, s, rt := completedArchiveFixture(t)
@@ -157,7 +165,7 @@ func TestArchiveCompletedRechecksActivityAfterAdmittedInputDrains(t *testing.T) 
 				t.Fatal("input not admitted")
 			}
 			finished := make(chan error, 1)
-			go func() { _, err := m.RequestArchiveCompleted(context.Background(), "mer-main", "mer"); finished <- err }()
+			go func() { _, err := checkCompletionFixture(context.Background(), m, "mer-main"); finished <- err }()
 			deadline := time.Now().Add(time.Second)
 			for !m.SessionMutationInProgress(id) && time.Now().Before(deadline) {
 				time.Sleep(time.Millisecond)
@@ -180,7 +188,7 @@ func TestArchiveCompletedRechecksActivityAfterAdmittedInputDrains(t *testing.T) 
 	}
 }
 
-func TestArchiveCompletedWaitsForFreshIdleAfterMessengerWrite(t *testing.T) {
+func TestCompletionWaitsForFreshIdleAfterMessengerWrite(t *testing.T) {
 	for _, id := range []domain.SessionID{"mer-main", "mer-extra"} {
 		t.Run(string(id), func(t *testing.T) {
 			m, st, rt := completedArchiveFixture(t)
@@ -195,7 +203,7 @@ func TestArchiveCompletedWaitsForFreshIdleAfterMessengerWrite(t *testing.T) {
 			if st.sessions[id].Activity.State != domain.ActivityIdle {
 				t.Fatal("test must retain the old idle observation")
 			}
-			if _, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+			if _, err := checkCompletionFixture(t.Context(), m, "mer-main"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
 				t.Fatalf("archive ignored a submission awaiting its hook: %v", err)
 			}
 			if rt.destroyed != 0 || st.sessions["mer-main"].IsTerminated || st.sessions["mer-extra"].TaskAgentArchived {
@@ -205,7 +213,7 @@ func TestArchiveCompletedWaitsForFreshIdleAfterMessengerWrite(t *testing.T) {
 			rec = st.sessions[id]
 			rec.Activity.LastActivityAt = time.Now().Add(time.Millisecond)
 			st.sessions[id] = rec
-			if _, err := m.RequestArchiveCompleted(t.Context(), "mer-main", "mer"); err != nil {
+			if _, err := checkCompletionFixture(t.Context(), m, "mer-main"); err != nil {
 				t.Fatalf("fresh idle proof did not release the condition: %v", err)
 			}
 		})

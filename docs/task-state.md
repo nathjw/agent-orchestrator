@@ -37,12 +37,12 @@ work epoch.
 ## Implementation sequence
 
 - [x] Inventory writers and characterize existing concurrency guarantees.
-- [ ] Introduce task mutation ownership and eliminate stale general updates.
+- [x] Introduce task mutation ownership and eliminate stale general updates.
 - [x] Persist task lifecycle, operation progress, and generation-scoped effects.
-- [ ] Route agent/input/review/queue/recovery mutations through admission.
+- [x] Route agent/input/review/queue/recovery mutations through admission.
 - [x] Implement verified completion, acceptance, and explicit reopening.
 - [x] Expose authoritative lifecycle/operations and simplify archive callers.
-- [ ] Remove obsolete paths and complete restart, race, API, and UI validation.
+- [x] Remove obsolete archive eligibility paths and exercise restart, race, API, and UI behavior.
 
 Keep the specialist Chat, interface-handoff, queue, coordination, checkpoint
 pause, and review state machines. Their task-affecting transitions use the
@@ -91,11 +91,38 @@ sweep; both still require quiescence and confirmed shutdown. The CLI exposes
 bulk archive selects durable completed tasks and uses the conditional archive
 endpoint. It does not inspect every agent or infer completion from display state.
 
-The migration remains a draft. Remaining work includes the final inventory of
-legacy termination/projection and specialist mutation paths, comprehensive
-startup/concurrency coverage, desktop evidence, full validation, automated review,
-and fixes before merging. The foundation and command integration must not be
-treated as proof that every writer has been migrated.
+## Mutation boundaries
+
+| Writer | Admission and durable check |
+| --- | --- |
+| Session metadata, artifacts, import/workspace facts | Root gate; transaction-time operation ownership; fresh reducer or revision CAS |
+| Child creation, input, controller/provider replacement, native review and preview starts | Execution admission rejects completed/archived roots and active operations; generation checks retain specialist ownership |
+| Chat delivery reservations, coordination dispatch and interface handoff | Existing specialist CAS plus task execution checks in the claim transaction |
+| Runtime/provider observations | Root gate and matching launch/controller generation; closed tasks ignore late projections |
+| Review, pause and coordination settlement receipts | Short physical gate and existing receipt CAS; may drain admitted work while an operation owns the task |
+| PR ownership transfer | Ordered gates for both task roots, then identity and operation checks in one transaction |
+| History deletion | Root gate and operation checks in each bounded transaction; final archive/shared-history check |
+| Search index, usage/account aggregates and retained conversation history | Derived/history stores keep their existing transactions; they cannot start execution or publish task lifecycle |
+
+Ordered multi-root admission is explicit; nested callers cannot expand their
+claimed set. Store views share the same gate instead of copying its mutex.
+Side-provider descriptors persist their parent task, so shutdown also finds
+providers left behind by an earlier daemon. A missing descriptor or unknown
+probe does not establish shutdown unless its process and ownership lock are
+confirmed absent. Preview starts recheck task admission after acquiring their
+resource operation lock.
+
+The previous bulk-archive eligibility walker has been removed. The conditional
+archive endpoint checks the durable completed lifecycle. HTTP input fences admit
+explicit root lifecycle commands while continuing to reject input and child
+reopening that would bypass their lock or queue ownership.
+
+Validation includes controlled mutation races, independent store connections,
+restart/uncertain-stop retries, persistent side-provider shutdown, late provider
+projections, API admission and actual isolated Electron acceptance, bulk archive,
+and history restore. Full frontend and affected backend suites accompany these
+checks. Host-specific full-suite limitations and review results belong in the PR
+rather than being presented as passing checks here.
 
 Lock order is task admission, service lifecycle mutex, then storage writer
 mutex. Waiting for a launch publication happens before task admission. Provider

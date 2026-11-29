@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskmutation"
 )
 
+// Store persists lifecycle, intent and exact-generation stop receipts.
 type Store interface {
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
 	GetTaskOperation(context.Context, string) (domain.TaskOperation, bool, error)
@@ -39,6 +40,7 @@ type Effects interface {
 	StopMember(context.Context, domain.TaskOperation, domain.TaskStoppedMember) error
 }
 
+// Request binds an explicit command to a task revision and retry identity.
 type Request struct {
 	TaskID           domain.SessionID
 	RequestID        string
@@ -47,6 +49,7 @@ type Request struct {
 	ExpectedRevision int64
 }
 
+// Engine executes the central lifecycle plan through durable operations.
 type Engine struct {
 	store   Store
 	effects Effects
@@ -56,10 +59,12 @@ type Engine struct {
 	runners taskmutation.Gate
 }
 
+// New binds a workflow store and its runtime effects.
 func New(store Store, effects Effects) *Engine {
 	return &Engine{store: store, effects: effects, clock: func() time.Time { return time.Now().UTC() }}
 }
 
+// Run executes or retries one revision-checked task command.
 func (e *Engine) Run(ctx context.Context, request Request) (domain.TaskWorkflow, error) {
 	task, found, err := e.store.GetTaskWorkflow(ctx, request.TaskID)
 	if err != nil {

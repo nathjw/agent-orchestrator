@@ -10,14 +10,17 @@ import (
 // activity, PR presentation, and workspace cleanup.
 type TaskLifecycle string
 
+// Task lifecycles separate accepted completion from runtime activity.
 const (
 	TaskOpen      TaskLifecycle = "open"
 	TaskCompleted TaskLifecycle = "completed"
 	TaskArchived  TaskLifecycle = "archived"
 )
 
+// TaskCommand names an explicit lifecycle transition.
 type TaskCommand string
 
+// Task commands preserve the distinction between history and execution.
 const (
 	TaskComplete       TaskCommand = "complete"
 	TaskArchive        TaskCommand = "archive"
@@ -26,8 +29,10 @@ const (
 	TaskRestore        TaskCommand = "restore"
 )
 
+// TaskOperationPhase records durable progress and recoverable uncertainty.
 type TaskOperationPhase string
 
+// Operation phases retain ownership until a proven terminal outcome.
 const (
 	TaskOperationRequested  TaskOperationPhase = "requested"
 	TaskOperationDraining   TaskOperationPhase = "draining"
@@ -39,10 +44,12 @@ const (
 	TaskOperationCancelled  TaskOperationPhase = "cancelled"
 )
 
+// Terminal reports whether operation ownership has been released.
 func (p TaskOperationPhase) Terminal() bool {
 	return p == TaskOperationSucceeded || p == TaskOperationFailed || p == TaskOperationCancelled
 }
 
+// Workflow errors distinguish stale commands, closed execution and uncertainty.
 var (
 	ErrTaskChanged            = errors.New("task changed since it was read")
 	ErrTaskOperationActive    = errors.New("another task operation owns this task")
@@ -54,6 +61,7 @@ var (
 	ErrTaskExecutionClosed    = errors.New("task execution is closed; reopen the task before starting work")
 )
 
+// TaskWorkflow is the authoritative lifecycle and current operation of a root task.
 type TaskWorkflow struct {
 	TaskID            SessionID      `json:"taskId"`
 	Lifecycle         TaskLifecycle  `json:"lifecycle" enum:"open,completed,archived"`
@@ -66,6 +74,7 @@ type TaskWorkflow struct {
 	Operation         *TaskOperation `json:"operation,omitempty"`
 }
 
+// TaskOperation persists request identity and transition progress.
 type TaskOperation struct {
 	ID          string             `json:"id"`
 	TaskID      SessionID          `json:"taskId"`
@@ -90,6 +99,7 @@ type TaskTransition struct {
 	Noop           bool
 }
 
+// PlanTaskTransition defines allowed commands and the evidence each requires.
 func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition, error) {
 	if task.Lifecycle != TaskOpen && task.Lifecycle != TaskCompleted && task.Lifecycle != TaskArchived {
 		return TaskTransition{}, fmt.Errorf("unknown task lifecycle %q", task.Lifecycle)

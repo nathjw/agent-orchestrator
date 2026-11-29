@@ -2746,7 +2746,7 @@ func (m *Manager) markSpawnFailedTerminated(ctx context.Context, id domain.Sessi
 func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context, id domain.SessionID) {
 	m.markSpawnFailedTerminated(ctx, id)
 	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
-		if !rec.IsTerminated && !(rec.TaskLifecycle == domain.TaskOpen && rec.Activity.State == domain.ActivityExited) {
+		if !rec.IsTerminated && (rec.TaskLifecycle != domain.TaskOpen || rec.Activity.State != domain.ActivityExited) {
 			return false, domain.ErrSessionChanged
 		}
 		rec.Metadata.Branch = ""
@@ -2905,6 +2905,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		}
 	}
 
+	if completedProjectID != "" {
+		return KillResult{}, ErrTaskNotSafelyCompleted
+	}
+
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
@@ -2961,20 +2965,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
-	if completedProjectID != "" {
-		release, agents, err := m.fenceCompletedTask(ctx, rec, completedProjectID)
-		if err != nil {
-			return KillResult{}, err
-		}
-		defer release()
-		for _, agent := range agents {
-			if _, err := m.manageTaskAgentLocked(ctx, agent.ID, "archive"); err != nil {
-				return KillResult{}, err
-			}
-		}
-	} else if err := m.archiveTaskAgents(ctx, rec); err != nil {
+	if err := m.archiveTaskAgents(ctx, rec); err != nil {
 		return KillResult{}, err
 	}
+
 	m.stopPreviewBestEffort(ctx, id)
 	handle := runtimeHandle(rec.Metadata)
 	ws := workspaceInfo(rec)
@@ -3336,7 +3330,7 @@ func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.Sessio
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 	}
 	defer releaseHarness()
-	if !rec.IsTerminated && !(rec.TaskLifecycle == domain.TaskOpen && rec.Activity.State == domain.ActivityExited) {
+	if !rec.IsTerminated && (rec.TaskLifecycle != domain.TaskOpen || rec.Activity.State != domain.ActivityExited) {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
 	if held, err := m.importHeldByLiveSession(ctx, rec); err != nil {
