@@ -39,19 +39,25 @@ func recordPauseNotice(store coordinationRecords) func(context.Context, domain.C
 		if err != nil || !found {
 			return err
 		}
+		// Delivery direction changes for the paused receipt; its subject is
+		// always the lead whose checkpoint state the daemon is describing.
+		lead, found, err := store.GetSession(ctx, p.TargetSessionID)
+		if err != nil || !found {
+			return err
+		}
 		conversation, err := store.ConversationForSession(ctx, target)
 		if err != nil {
 			return err
 		}
 		key := "ao-pause:" + p.ID + ":" + p.State
 		metadata := domain.NewMessageMetadata(domain.MessageSourcePause, key, domain.MessagePurpose{Intent: domain.MessageIntentWorkflowFollowup}, domain.DaemonMessageIdentity())
-		subject := domain.SessionMessageIdentity(rec)
+		subject := domain.SessionMessageIdentity(lead)
 		metadata.Subject = &subject
 		if recipient, found, _ := store.GetSession(ctx, target); found {
 			identity := domain.SessionMessageIdentity(recipient)
 			metadata.Recipient = &identity
 		}
-		detail, err := json.Marshal(map[string]any{"messageMetadata": metadata, "event": "agent.pause", "pauseId": p.ID, "pauseState": p.State, "checkpoint": p.Checkpoint, "pauseReason": p.Reason, "pauseLeadSessionId": string(p.TargetSessionID), "pauseLeadProjectId": string(rec.ProjectID), "senderSessionId": string(sender), "senderProjectId": string(rec.ProjectID), "senderDisplayName": rec.DisplayName})
+		detail, err := json.Marshal(map[string]any{"messageMetadata": metadata, "event": "agent.pause", "pauseId": p.ID, "pauseState": p.State, "checkpoint": p.Checkpoint, "pauseReason": p.Reason, "pauseLeadSessionId": string(p.TargetSessionID), "pauseLeadProjectId": string(lead.ProjectID), "senderSessionId": string(sender), "senderProjectId": string(rec.ProjectID), "senderDisplayName": rec.DisplayName})
 		if err != nil {
 			return err
 		}

@@ -49,6 +49,9 @@ the record. Consumers must retain the owning host connection for navigation and
 artifact links. Names are capture-time snapshots; never use names as lookup keys.
 Absent names remain absent. Do not resolve a current name and label it historic.
 The existing flat sender fields stay for old readers.
+A checkpoint-pause notice always identifies the pause target (the lead) as its
+`subject`, even when the paused receipt reverses sender and recipient. The daemon
+remains the emitter; delivery direction never changes whose protocol state it describes.
 
 ## Purpose and trust
 

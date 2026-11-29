@@ -49,3 +49,67 @@ func TestCoordinationProgressPersistsOneNoticeWithoutControllerOrTurn(t *testing
 		t.Fatal(activity)
 	}
 }
+
+func TestPauseNoticeSubjectRemainsLeadWhenDeliveryDirectionChanges(t *testing.T) {
+	for _, state := range []string{"requested", "paused", "resumed", "cancelled"} {
+		t.Run(state, func(t *testing.T) {
+			st := sqlitetest.MustOpen(t)
+			ctx, now := t.Context(), time.Now().UTC()
+			sessions := make([]domain.SessionRecord, 0, 2)
+			for _, name := range []string{"requester", "lead"} {
+				project := domain.ProjectID(name + "-project")
+				if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: string(project), Path: t.TempDir(), RegisteredAt: now}); err != nil {
+					t.Fatal(err)
+				}
+				rec, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: project, DisplayName: name, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.CreateConversation(ctx, name, domain.ConversationScopeSession, project, rec.ID, now); err != nil {
+					t.Fatal(err)
+				}
+				sessions = append(sessions, rec)
+			}
+			requester, lead := sessions[0], sessions[1]
+			pause := domain.CooperativePause{ID: "checkpoint", CallerSessionID: requester.ID, TargetSessionID: lead.ID, State: state, Checkpoint: "before publish", Reason: "review first", UpdatedAt: now}
+			if err := recordPauseNotice(st)(ctx, pause); err != nil {
+				t.Fatal(err)
+			}
+			recipient, sender := requester, lead
+			conversationID, otherConversationID := "requester", "lead"
+			if state == "paused" {
+				recipient, sender = lead, requester
+				conversationID, otherConversationID = otherConversationID, conversationID
+			}
+			snapshot, err := st.LoadConversationSnapshot(ctx, conversationID)
+			if err != nil || len(snapshot.Messages) != 0 || len(snapshot.Turns) != 0 || len(snapshot.Activities) != 1 {
+				t.Fatalf("notice snapshot=%+v err=%v", snapshot, err)
+			}
+			var detail struct {
+				Metadata          *domain.MessageMetadata `json:"messageMetadata"`
+				LeadSessionID     domain.SessionID        `json:"pauseLeadSessionId"`
+				LeadProjectID     domain.ProjectID        `json:"pauseLeadProjectId"`
+				SenderSessionID   domain.SessionID        `json:"senderSessionId"`
+				SenderProjectID   domain.ProjectID        `json:"senderProjectId"`
+				SenderDisplayName string                  `json:"senderDisplayName"`
+			}
+			if err := json.Unmarshal(snapshot.Activities[0].Detail, &detail); err != nil {
+				t.Fatal(err)
+			}
+			metadata := detail.Metadata
+			if metadata == nil || metadata.Subject == nil || *metadata.Subject != domain.SessionMessageIdentity(lead) {
+				t.Fatalf("pause subject is not lead: %s", snapshot.Activities[0].Detail)
+			}
+			if metadata.Recipient == nil || *metadata.Recipient != domain.SessionMessageIdentity(recipient) || metadata.Emitter != domain.DaemonMessageIdentity() || metadata.SourceKind != domain.MessageSourcePause || metadata.Intent != domain.MessageIntentWorkflowFollowup {
+				t.Fatalf("notice provenance=%+v", metadata)
+			}
+			if detail.LeadSessionID != lead.ID || detail.LeadProjectID != lead.ProjectID || detail.SenderSessionID != sender.ID || detail.SenderProjectID != sender.ProjectID || detail.SenderDisplayName != sender.DisplayName {
+				t.Fatalf("notice routing identities=%+v", detail)
+			}
+			other, err := st.LoadConversationSnapshot(ctx, otherConversationID)
+			if err != nil || len(other.Activities) != 0 {
+				t.Fatalf("notice sent to wrong conversation: %+v err=%v", other, err)
+			}
+		})
+	}
+}
