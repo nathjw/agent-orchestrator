@@ -167,7 +167,13 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
   <div className="mt-2 space-y-1 text-xs text-muted-foreground">
    <div className="flex min-w-0 items-center gap-1.5" title={`Lead: ${leadSummary}`}><AgentAvatar provider={item.lead.agent??""} className="size-3.5 shrink-0"/><span className="truncate">{queueAgentSummary(item.lead.agent??"",{...item.lead.agentConfig,effort:undefined})}</span>{item.lead.agentConfig?.effort&&<span className="shrink-0"> · {item.lead.agentConfig.effort}</span>}</div>
-   {item.autoReview&&reviewers.length>0&&<p className="break-words" title={`Reviewers (primary first): ${reviewerSummary}`}><span className="font-medium">Review:</span> {reviewerSummary}</p>}
+   {item.autoReview&&reviewers.length>0&&<div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={`Reviewers (primary first): ${reviewerSummary}`}>
+    <span className="font-medium">Review:</span>
+    {reviewers.map((reviewer,index)=><span key={index} className="inline-flex min-w-0 max-w-full items-center gap-1" title={queueAgentSummary(reviewer.harness,reviewer.agentConfig)}>
+     <AgentAvatar provider={reviewer.harness} className="size-3.5 shrink-0"/>
+     <span className="min-w-0 break-words">{[reviewer.agentConfig?.model||reviewer.agentConfig?.mode,reviewer.agentConfig?.effort].filter(Boolean).join(" · ")}</span>
+    </span>)}
+   </div>}
    {(item.autoReview||item.autoMerge)&&<div className="flex items-center gap-3 whitespace-nowrap">
     {item.autoReview&&<span className="inline-flex items-center gap-1" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5 shrink-0"/>Auto review</span>}
     {item.autoMerge&&<span className="inline-flex items-center gap-1" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5 shrink-0"/>Auto merge</span>}

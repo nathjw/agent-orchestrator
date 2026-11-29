@@ -59,7 +59,12 @@ it("shows saved lead effort and all reviewers, with full details on hover",async
  await setup();
  const card=within(screen.getByRole("article"));
  expect(card.getByTitle("Lead: OpenCode 2 · local/deepseek · max")).toHaveTextContent("OpenCode 2 · local/deepseek · max");
- expect(card.getByTitle("Reviewers (primary first): Codex · gpt-review · high; Claude Code · opus · max")).toHaveTextContent("Review: Codex · gpt-review · high; Claude Code · opus · max");
+ const reviewers=card.getByTitle("Reviewers (primary first): Codex · gpt-review · high; Claude Code · opus · max");
+ expect(within(reviewers).getByRole("img",{name:"codex"})).toBeVisible();
+ expect(within(reviewers).getByRole("img",{name:"claude-code"})).toBeVisible();
+ expect(within(reviewers).getByText("gpt-review · high")).toBeVisible();
+ expect(within(reviewers).getByText("opus · max")).toBeVisible();
+ expect(reviewers).not.toHaveTextContent(/Codex|Claude Code/);
  expect(card.queryByText(/sonnet/)).not.toBeInTheDocument();
 });
 it("omits disabled reviewers and missing model or effort values",async()=>{
