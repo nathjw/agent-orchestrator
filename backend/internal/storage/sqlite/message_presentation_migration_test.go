@@ -23,7 +23,7 @@ func TestInputReceiptMigrationDoesNotBackfillStartedTurns(t *testing.T) {
 	forkCount(t, db, `SELECT COUNT(*) FROM conversation_input_receipts`, 0)
 	forkExec(t, db, `INSERT INTO conversation_input_receipts(turn_id,provider_turn_id,accepted_at) VALUES('t','provider',CURRENT_TIMESTAMP)`)
 	forkCount(t, db, `SELECT COUNT(*) FROM conversation_input_receipts`, 1)
-	if err := goose.Down(db, "migrations"); err != nil {
+	if err := goose.DownTo(db, "migrations", 20261129085612581); err != nil {
 		t.Fatal(err)
 	}
 	if err := goose.Up(db, "migrations"); err != nil {
