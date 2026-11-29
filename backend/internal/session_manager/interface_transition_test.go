@@ -298,6 +298,7 @@ func (s *transitionStore) EnqueueSessionInterfaceTransitionMessage(_ context.Con
 	s.messages[transitionID] = append(s.messages[transitionID], domain.SessionInterfaceTransitionMessage{
 		ID: s.nextMessage, TransitionID: transitionID, ClientMessageID: clientMessageID,
 		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+		Purpose: opts.Purpose, MessageMetadata: domain.ParseMessageMetadata(opts.MessageMetadata.JSON()),
 	})
 	return nil
 }
@@ -536,6 +537,7 @@ type transitionChat struct {
 	preflightRelease chan struct{}
 	relayMessages    []string
 	relayIDs         []string
+	relayOptions     []ports.MessageDeliveryOptions
 	supportsChat     bool
 	switchMarks      []string // account moves that told the chat why its turn stopped
 }
@@ -731,9 +733,10 @@ func (c *transitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStar
 func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string) (string, error) {
 	return "", nil
 }
-func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, _ ports.MessageDeliveryOptions) (string, error) {
+func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, error) {
 	c.relayMessages = append(c.relayMessages, text)
 	c.relayIDs = append(c.relayIDs, clientMessageID)
+	c.relayOptions = append(c.relayOptions, options)
 	return "", nil
 }
 func (*transitionChat) HasLiveChatController(domain.SessionID) bool { return false }
@@ -2500,8 +2503,10 @@ func TestTransitionMessageRetryUsesStableChatIdempotencyKey(t *testing.T) {
 		CreatedAt: now, UpdatedAt: now, CompletedAt: now,
 	}
 	store.transitions[transition.ID] = transition
+	purpose := domain.MessagePurpose{Intent: domain.MessageIntentGuidance, Summary: "Review is ready"}
+	metadata := domain.NewMessageMetadata(domain.MessageSourceResult, "work-wake:request", purpose, domain.DaemonMessageIdentity())
 	if err := store.EnqueueSessionInterfaceTransitionMessage(
-		context.Background(), transition.ID, "handoff-message-1", "review is ready", now, ports.MessageDeliveryOptions{},
+		context.Background(), transition.ID, "handoff-message-1", "review is ready", now, ports.MessageDeliveryOptions{Purpose: purpose, MessageMetadata: metadata},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -2515,6 +2520,11 @@ func TestTransitionMessageRetryUsesStableChatIdempotencyKey(t *testing.T) {
 	}
 	if fmt.Sprint(chat.relayIDs) != "[handoff-message-1 handoff-message-1]" {
 		t.Fatalf("relay ids = %v", chat.relayIDs)
+	}
+	for _, options := range chat.relayOptions {
+		if options.Purpose != purpose || !reflect.DeepEqual(options.MessageMetadata, metadata) {
+			t.Fatalf("retry lost purpose or producer metadata: %+v", options)
+		}
 	}
 	pending, err := store.ListPendingSessionInterfaceTransitionMessages(context.Background(), transition.ID)
 	if err != nil || len(pending) != 0 {

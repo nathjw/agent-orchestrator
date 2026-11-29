@@ -16,6 +16,15 @@ retain the source envelope in their existing request JSON before provider I/O,
 including failed and uncertain deliveries. Retry comparison excludes only that
 daemon-resolved envelope; caller purpose and identity remain part of the request.
 
+The interface-transition outbox preserves caller purpose in `message_intent` and
+`message_summary`, and any trusted producer envelope in `message_metadata_json`.
+Replay forwards both with the existing client message ID and sender/authorship
+fields, including after restart, acknowledgement retry, or rollback to the source
+interface. For direct sends without a producer envelope, the Chat relay resolves
+identities when it records the conversation message; those names describe that
+capture time, not the earlier outbox enqueue. Legacy outbox rows have empty fields
+and are never classified from their body text.
+
 | Field | Meaning |
 | --- | --- |
 | `version` | Contract version, currently 1. |

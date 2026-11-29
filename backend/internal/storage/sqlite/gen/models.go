@@ -910,14 +910,17 @@ type SessionInterfaceTransition struct {
 }
 
 type SessionInterfaceTransitionMessage struct {
-	ID              int64
-	TransitionID    string
-	Message         string
-	CreatedAt       time.Time
-	DeliveredAt     sql.NullTime
-	ClientMessageID string
-	SenderSessionID string
-	AuthoredByUser  bool
+	ID                  int64
+	TransitionID        string
+	Message             string
+	CreatedAt           time.Time
+	DeliveredAt         sql.NullTime
+	ClientMessageID     string
+	SenderSessionID     string
+	AuthoredByUser      bool
+	MessageIntent       string
+	MessageSummary      string
+	MessageMetadataJson string
 }
 
 type SessionNumFloor struct {
