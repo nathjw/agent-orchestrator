@@ -11,6 +11,9 @@ import (
 // ErrWorkQueueConflict fences stale edits and workflow transitions.
 var ErrWorkQueueConflict = errors.New("work queue changed; refresh and try again")
 
+// ErrWorkQueueItemRetired prevents reusing a deleted work item identity.
+var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a new request ID")
+
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {

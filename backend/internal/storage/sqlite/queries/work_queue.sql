@@ -238,6 +238,19 @@ WHERE work_queue_pauses.item_id=sqlc.arg(item_id) AND work_queue_pauses.generati
    AND i.state='completed' AND i.outcome='completed' AND i.cancel_requested=TRUE
    AND json_extract(i.settings_json,'$.autoMerge')=TRUE);
 
+-- name: AgentCanManageWorkQueueDraft :one
+SELECT EXISTS(SELECT 1 FROM sessions s JOIN projects p ON p.id=s.project_id
+ WHERE s.id=sqlc.arg(actor) AND s.project_id=sqlc.arg(project_id)
+ AND s.is_terminated=FALSE AND s.task_agent_locked=FALSE AND s.task_agent_archived=FALSE
+ AND p.archived_at IS NULL);
+
+-- name: RecordWorkQueueDraftMutation :exec
+INSERT INTO work_queue_draft_mutations(item_id,project_id,revision,action,actor_session_id,created_at)
+VALUES (?,?,?,?,?,?);
+
+-- name: WorkQueueItemIsRetired :one
+SELECT EXISTS(SELECT 1 FROM work_queue_retired_items WHERE id=?);
+
 -- name: WorkQueueFollowupLane :one
 -- Keep the original lane's pause/occupancy barrier until that lane is removed.
 SELECT l.id FROM work_queue_lanes l JOIN work_queue_items i ON i.project_id=l.project_id

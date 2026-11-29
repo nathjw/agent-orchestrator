@@ -1031,6 +1031,15 @@ type WorkQueueContinuation struct {
 	CreatedAt            time.Time
 }
 
+type WorkQueueDraftMutation struct {
+	ItemID         string
+	ProjectID      string
+	Revision       int64
+	Action         string
+	ActorSessionID string
+	CreatedAt      time.Time
+}
+
 type WorkQueueFollowupLiveOwner struct {
 	ItemID string
 }
@@ -1089,6 +1098,11 @@ type WorkQueuePause struct {
 	ItemID       string
 	Generation   int64
 	SnapshotJson string
+}
+
+type WorkQueueRetiredItem struct {
+	ID        string
+	DeletedAt time.Time
 }
 
 type WorkQueueUnretiredFailedInput struct {

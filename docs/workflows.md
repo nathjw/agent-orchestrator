@@ -18,7 +18,7 @@ A pause is a persisted request to a named lead, not termination or a task lock. 
 
 ## Queues and reviews
 
-Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval.
+Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval. Authorized project agents can read, partially edit and delete unadmitted planning drafts using explicit revisions, including drafts from earlier sessions. Omitted attachments are preserved; use stable saved references for file changes. Conflicts require reviewing the latest state, and a repeated deletion reports not found. See the [draft command reference](../backend/internal/skillassets/using-ao/commands/work-queue.md).
 
 Each lane can be paused from its options menu or with `ao work-queue lane pause <lane-id>` (`resume` releases it). A paused lane admits no new items or follow-up PR cycles, even after the project queue is stopped and started again. Already admitted work continues, and other lanes keep picking up work while the project queue is running.
 

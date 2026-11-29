@@ -17,6 +17,9 @@ import (
 
 // WorkQueueService owns saved briefs and admission; controllers never run agents.
 type WorkQueueService interface {
+	ReadDraft(context.Context, domain.ProjectID, string, domain.SessionID) (domain.WorkQueueItem, error)
+	EditDraft(context.Context, domain.ProjectID, string, domain.SessionID, workqueuesvc.AgentDraftEdit) (workqueuesvc.AgentDraftEditResult, error)
+	DeleteDraft(context.Context, domain.ProjectID, string, domain.SessionID, int64) (workqueuesvc.AgentDraftDeleteResult, error)
 	View(context.Context, domain.ProjectID) (domain.WorkQueueView, error)
 	Item(context.Context, domain.ProjectID, string) (domain.WorkQueueItem, error)
 	Raise(context.Context, domain.ProjectID, domain.SessionID, workqueuesvc.AgentDraftInput) (domain.WorkQueueItem, error)
@@ -49,6 +52,9 @@ func (c *WorkQueueController) Register(r chi.Router) {
 	r.Put("/projects/{projectId}/work-queue/lanes/{laneId}/paused", c.lanePaused)
 	r.Delete("/projects/{projectId}/work-queue/lanes/{laneId}", c.lane)
 	r.Post("/projects/{projectId}/work-queue/raise", c.raise)
+	r.Get("/projects/{projectId}/work-queue/drafts/{itemId}", c.draft)
+	r.Put("/projects/{projectId}/work-queue/drafts/{itemId}", c.draft)
+	r.Delete("/projects/{projectId}/work-queue/drafts/{itemId}", c.draft)
 	r.Post("/projects/{projectId}/work-queue/items", c.item)
 	r.Get("/projects/{projectId}/work-queue/items/{itemId}", c.item)
 	r.Put("/projects/{projectId}/work-queue/items/{itemId}", c.item)
@@ -304,4 +310,40 @@ func decodeQueueAttachments(w http.ResponseWriter, r *http.Request, attachments 
 		}
 	}
 	return true
+}
+
+func (c *WorkQueueController) draft(w http.ResponseWriter, r *http.Request) {
+	if !c.available(w, r) {
+		return
+	}
+	project, id, actor := queueProject(r), chi.URLParam(r, "itemId"), domain.SessionID(caller.From(r.Context()))
+	if !caller.AgentScopeMatches(r.Context(), string(actor), string(project)) {
+		envelope.WriteAPIError(w, r, 403, "forbidden", "WORK_QUEUE_AGENT_REQUIRED", "A scoped agent CLI connection in this project is required", nil)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		item, err := c.Svc.ReadDraft(r.Context(), project, id, actor)
+		queueReply(w, r, 200, WorkQueueItemResponse{Item: item}, err)
+	case http.MethodPut:
+		var in WorkQueueDraftEditRequest
+		r.Body = http.MaxBytesReader(w, r.Body, maxSpawnBodyBytes)
+		if err := decodeJSONStrict(r, &in); err != nil {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_JSON", "Invalid draft edit request", nil)
+			return
+		}
+		if !decodeQueueAttachments(w, r, in.Attachments) {
+			return
+		}
+		out, err := c.Svc.EditDraft(r.Context(), project, id, actor, workqueuesvc.AgentDraftEdit(in))
+		queueReply(w, r, 200, WorkQueueDraftEditResponse(out), err)
+	case http.MethodDelete:
+		revision, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+		if err != nil || revision < 1 || len(r.URL.Query()) != 1 || len(r.URL.Query()["revision"]) != 1 || r.ContentLength != 0 {
+			envelope.WriteAPIError(w, r, 400, "bad_request", "INVALID_REVISION", "Only a positive revision query parameter is accepted", nil)
+			return
+		}
+		out, err := c.Svc.DeleteDraft(r.Context(), project, id, actor, revision)
+		queueReply(w, r, 200, WorkQueueDraftDeleteResponse(out), err)
+	}
 }

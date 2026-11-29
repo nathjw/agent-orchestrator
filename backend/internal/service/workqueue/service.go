@@ -50,6 +50,8 @@ type Store interface {
 	SetWorkQueueFollowupError(context.Context, domain.WorkQueueItem, string, time.Time) (bool, error)
 	ListActiveWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
 	ListActiveAndFailedWorkQueueItems(context.Context, domain.ProjectID) ([]domain.WorkQueueItem, error)
+	EditWorkQueueDraft(context.Context, *domain.WorkQueueItem, domain.SessionID) error
+	DeleteWorkQueueDraft(context.Context, domain.ProjectID, string, int64, domain.SessionID, time.Time) error
 	EditWorkQueueItem(context.Context, domain.WorkQueueItem) error
 	DeleteWorkQueueItem(context.Context, domain.ProjectID, string, int64) error
 	MoveWorkQueueItem(context.Context, domain.ProjectID, string, string, string, int64, time.Time) error
@@ -428,6 +430,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueItemRetired) {
+		return apierr.Conflict("WORK_QUEUE_ITEM_RETIRED", "This work item ID was retired. Use a new request ID for a new proposal.", nil)
+	}
 	if err != nil {
 		message := err.Error()
 		if strings.Contains(message, "UNIQUE constraint failed: work_queue_lanes.project_id, work_queue_lanes.name") {

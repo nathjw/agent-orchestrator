@@ -1,0 +1,94 @@
+package controllers
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+)
+
+type draftHTTPFake struct {
+	queueHTTPFake
+	edit workqueuesvc.AgentDraftEdit
+}
+
+func (f *draftHTTPFake) ReadDraft(_ context.Context, p domain.ProjectID, id string, a domain.SessionID) (domain.WorkQueueItem, error) {
+	f.calls++
+	f.project = p
+	f.id = id
+	f.caller = a
+	return domain.WorkQueueItem{ID: id, Draft: true, Revision: 7, Prompt: "full brief"}, f.err
+}
+func (f *draftHTTPFake) EditDraft(_ context.Context, p domain.ProjectID, id string, a domain.SessionID, in workqueuesvc.AgentDraftEdit) (workqueuesvc.AgentDraftEditResult, error) {
+	f.calls++
+	f.project = p
+	f.id = id
+	f.caller = a
+	f.edit = in
+	return workqueuesvc.AgentDraftEditResult{Item: domain.WorkQueueItem{ID: id, Revision: 8}, ChangedFields: []string{"title"}}, f.err
+}
+func (f *draftHTTPFake) DeleteDraft(_ context.Context, p domain.ProjectID, id string, a domain.SessionID, revision int64) (workqueuesvc.AgentDraftDeleteResult, error) {
+	f.calls++
+	f.project = p
+	f.id = id
+	f.caller = a
+	return workqueuesvc.AgentDraftDeleteResult{ID: id, Revision: revision, Deleted: true}, f.err
+}
+
+func TestDraftHTTPStrictScopeAndDTO(t *testing.T) {
+	f := &draftHTTPFake{}
+	router := chi.NewRouter()
+	router.Use(caller.Middleware)
+	(&WorkQueueController{Svc: f}).Register(router)
+	call := func(method, path, body string, trusted bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set(caller.Header, "agent")
+		if trusted {
+			req = req.WithContext(caller.WithAgentScope(req.Context(), "agent", "p"))
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	path := "/projects/p/work-queue/drafts/item"
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		w := call(method, path, "", false)
+		if w.Code != 403 || f.calls != 0 {
+			t.Fatal("header spoof reached service", w.Code)
+		}
+	}
+	for _, field := range []string{`"draft":false`, `"settings":{}`, `"callerSessionId":"agent"`, `"state":"pending"`, `"autoMerge":true`, `"title":null`, `"attachments":null`, `"category":null`, `"unknown":1`} {
+		w := call("PUT", path, `{"revision":7,`+field+`}`, true)
+		if w.Code != 400 || f.calls != 0 {
+			t.Fatal(field, w.Code, w.Body.String())
+		}
+	}
+	for _, query := range []string{"", "?revision=0", "?revision=7&revision=8", "?revision=7&draft=false"} {
+		if w := call("DELETE", path+query, "", true); w.Code != 400 {
+			t.Fatal(query, w.Code)
+		}
+	}
+	if w := call("GET", path, "", true); w.Code != 200 || !strings.Contains(w.Body.String(), "full brief") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call("PUT", path, `{"revision":7,"title":"Changed"}`, true); w.Code != 200 || f.edit.Title == nil || *f.edit.Title != "Changed" || f.edit.Description != nil || f.edit.Attachments != nil {
+		t.Fatal(w.Code, f.edit)
+	}
+	if f.project != "p" || f.id != "item" || f.caller != "agent" {
+		t.Fatal("lost scope", f)
+	}
+	if w := call("DELETE", path+"?revision=7", "", true); w.Code != 200 || !strings.Contains(w.Body.String(), `"deleted":true`) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.err = apierr.Conflict("WORK_QUEUE_CHANGED", "The queue changed", nil)
+	if w := call("PUT", path, `{"revision":7,"title":"Changed"}`, true); w.Code != 409 || !strings.Contains(w.Body.String(), "WORK_QUEUE_CHANGED") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

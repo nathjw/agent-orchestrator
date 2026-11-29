@@ -1,0 +1,157 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+)
+
+// AgentDraftEdit is a partial brief edit, never an execution-settings edit.
+// Attachments is a complete replacement list of item-owned paths and uploads;
+// nil preserves all files and an empty list explicitly clears them.
+type AgentDraftEdit struct {
+	Revision    int64              `json:"revision"`
+	Title       *string            `json:"title,omitempty" maxLength:"120"`
+	Description *string            `json:"description,omitempty" maxLength:"102400"`
+	Category    *string            `json:"category,omitempty" enum:"feature,bug,chore,other"`
+	LaneID      *string            `json:"laneId,omitempty"`
+	Attachments *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
+}
+
+// AgentDraftEditResult reports the committed draft and applied field names.
+type AgentDraftEditResult struct {
+	Item          domain.WorkQueueItem `json:"item"`
+	ChangedFields []string             `json:"changedFields"`
+}
+
+// AgentDraftDeleteResult identifies a successful revision-fenced removal.
+type AgentDraftDeleteResult struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+	Deleted  bool   `json:"deleted"`
+}
+
+func (s *Service) draftActor(ctx context.Context, project domain.ProjectID, actor domain.SessionID) error {
+	if !caller.AgentScopeMatches(ctx, string(actor), string(project)) {
+		return apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A scoped agent CLI connection in this project is required")
+	}
+	a, found, err := s.d.Store.GetSession(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if !found || a.ProjectID != project || a.IsTerminated || a.TaskAgentLocked || a.TaskAgentArchived {
+		return apierr.Forbidden("WORK_QUEUE_AGENT_REQUIRED", "A live unlocked agent in this project is required")
+	}
+	_, err = s.project(ctx, project, true)
+	return err
+}
+
+// ReadDraft includes the full brief, stable file references and original attribution.
+func (s *Service) ReadDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID) (domain.WorkQueueItem, error) {
+	if err := s.draftActor(ctx, project, actor); err != nil {
+		return domain.WorkQueueItem{}, err
+	}
+	item, err := s.Item(ctx, project, id)
+	if err != nil {
+		return item, err
+	}
+	if !item.Draft || item.State != "pending" || item.StartedAt != nil || item.LeadSessionID != "" {
+		return item, apierr.Conflict("WORK_QUEUE_NOT_DRAFT", "Only unadmitted planning drafts can be managed by an agent", nil)
+	}
+	return item, nil
+}
+
+// EditDraft patches authorized planning content without changing execution intent.
+func (s *Service) EditDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, in AgentDraftEdit) (out AgentDraftEditResult, err error) {
+	unlock := s.lockAttachmentOwner(id)
+	defer unlock()
+	item, err := s.ReadDraft(ctx, project, id, actor)
+	if err != nil {
+		return out, err
+	}
+	if in.Revision < 1 {
+		return out, invalid(fmt.Errorf("a positive revision is required"))
+	}
+	if item.Revision != in.Revision {
+		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	if in.Title != nil {
+		if strings.TrimSpace(*in.Title) == "" {
+			return out, invalid(fmt.Errorf("title must not be empty"))
+		}
+		if err := domain.ValidateWorkQueueTitle(*in.Title); err != nil {
+			return out, invalid(err)
+		}
+		item.Title = strings.TrimSpace(*in.Title)
+		out.ChangedFields = append(out.ChangedFields, "title")
+	}
+	if in.Description != nil {
+		if err := domain.ValidateWorkQueuePrompt(*in.Description); err != nil {
+			return out, invalid(err)
+		}
+		item.Prompt = *in.Description
+		out.ChangedFields = append(out.ChangedFields, "description")
+	}
+	if in.Category != nil {
+		if strings.TrimSpace(*in.Category) == "" {
+			return out, invalid(fmt.Errorf("category must not be empty"))
+		}
+		if err := domain.ValidateWorkQueueCategory(*in.Category); err != nil {
+			return out, invalid(err)
+		}
+		item.Category = *in.Category
+		out.ChangedFields = append(out.ChangedFields, "category")
+	}
+	if in.LaneID != nil {
+		if err := s.lane(ctx, project, *in.LaneID); err != nil {
+			return out, err
+		}
+		item.LaneID = *in.LaneID
+		out.ChangedFields = append(out.ChangedFields, "laneId")
+	}
+	if in.Attachments != nil {
+		out.ChangedFields = append(out.ChangedFields, "attachments")
+	}
+	if len(out.ChangedFields) == 0 {
+		return out, invalid(fmt.Errorf("provide at least one draft field to edit"))
+	}
+	defer func() { err = errors.Join(err, s.pruneAttachments(ctx, project, id)) }()
+	item.Attachments, err = s.saveAttachments(ctx, id, item.Attachments, in.Attachments)
+	if err != nil {
+		return out, err
+	}
+	item.UpdatedAt = s.d.Now().UTC()
+	if err := s.d.Store.EditWorkQueueDraft(ctx, &item, actor); err != nil {
+		return out, changed(err)
+	}
+	// Return this committed revision, not a later human edit observed by a reread.
+	item.Revision++
+	out.Item = item
+	return out, nil
+}
+
+// DeleteDraft removes an authorized unadmitted draft at the supplied revision.
+func (s *Service) DeleteDraft(ctx context.Context, project domain.ProjectID, id string, actor domain.SessionID, revision int64) (out AgentDraftDeleteResult, err error) {
+	unlock := s.lockAttachmentOwner(id)
+	defer unlock()
+	item, err := s.ReadDraft(ctx, project, id, actor)
+	if err != nil {
+		return out, err
+	}
+	if revision < 1 {
+		return out, invalid(fmt.Errorf("a positive revision is required"))
+	}
+	if item.Revision != revision {
+		return out, changed(domain.ErrWorkQueueConflict)
+	}
+	if err := s.d.Store.DeleteWorkQueueDraft(ctx, project, id, revision, actor, s.d.Now().UTC()); err != nil {
+		return out, changed(err)
+	}
+	out = AgentDraftDeleteResult{ID: id, Revision: revision, Deleted: true}
+	return out, s.pruneAttachments(ctx, project, id)
+}

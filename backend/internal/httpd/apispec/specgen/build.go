@@ -179,6 +179,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainProjectWorkQueue":                               "ProjectWorkQueue",
 	"DomainWorkQueueLane":                                  "WorkQueueLane",
 	"DomainWorkQueueAgent":                                 "WorkQueueAgent",
+	"ControllersWorkQueueDraftEditRequest":                 "WorkQueueDraftEditRequest",
+	"ControllersWorkQueueDraftEditResponse":                "WorkQueueDraftEditResponse",
+	"ControllersWorkQueueDraftDeleteResponse":              "WorkQueueDraftDeleteResponse",
 	"ControllersWorkQueueAgentDraftRequest":                "WorkQueueAgentDraftRequest",
 	"DomainWorkQueueItem":                                  "WorkQueueItem",
 	"DomainWorkQueueItemSummary":                           "WorkQueueItemSummary",
@@ -4180,7 +4183,15 @@ func workQueueOperations() []operation {
 	message.resps = append(message.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
 	raise := makeOp("POST", base+"/raise", "raiseWorkQueueDraft", "Raise a draft from a project agent using project defaults", project, controllers.WorkQueueAgentDraftRequest{}, controllers.WorkQueueItemResponse{}, 201)
 	raise.resps = append(raise.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
+	draftOp := func(method, id, summary string, params []any, body, response any) operation {
+		op := makeOp(method, base+"/drafts/{itemId}", id, summary, params, body, response, 200)
+		op.resps = append(op.resps, respUnit{http.StatusForbidden, envelope.APIError{}})
+		return op
+	}
 	return []operation{
+		draftOp("GET", "readWorkQueueDraft", "Read an authorized planning draft through scoped agent transport", item, nil, controllers.WorkQueueItemResponse{}),
+		draftOp("PUT", "editWorkQueueDraft", "Partially edit a planning draft at the supplied revision", item, controllers.WorkQueueDraftEditRequest{}, controllers.WorkQueueDraftEditResponse{}),
+		draftOp("DELETE", "deleteWorkQueueDraft", "Delete a planning draft at the supplied revision; retries return not found", append(append([]any{}, item...), controllers.WorkQueueDeleteQuery{}), nil, controllers.WorkQueueDraftDeleteResponse{}),
 		raise,
 		makeOp("GET", base, "getProjectWorkQueue", "Read a project's work queue and frozen defaults", project, nil, controllers.WorkQueueResponse{}, 200),
 		makeOp("PUT", base, "setProjectWorkQueueRunning", "Start or stop a project work queue", project, controllers.WorkQueueRunningRequest{}, controllers.WorkQueueStateResponse{}, 202),

@@ -206,6 +206,7 @@ func (b *Broker) call(ctx context.Context, handler http.Handler, env envelope) r
 	request.Header.Set("X-Request-Id", "ao-cli/"+env.Request.Nonce)
 	if owner.ReviewID == "" {
 		request.Header.Set(caller.Header, owner.SessionID)
+		request = request.WithContext(caller.WithAgentScope(request.Context(), owner.SessionID, owner.ProjectID))
 	}
 	if side := env.Request.Headers.Get("X-AO-Side-Conversation"); side != "" {
 		request.Header.Set("X-AO-Side-Conversation", side)

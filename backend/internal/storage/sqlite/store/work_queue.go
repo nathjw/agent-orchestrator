@@ -198,6 +198,16 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		// IDs are host-wide. Never restart a deleted item's revision
+		// counter, even for a different project or deletion actor. Keep
+		// this check inside creation's transaction to fence deletion races.
+		retired, err := q.WorkQueueItemIsRetired(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if retired {
+			return domain.ErrWorkQueueItemRetired
+		}
 		count, err := q.CountPendingWorkQueueItems(ctx, string(item.ProjectID))
 		if err != nil {
 			return err
@@ -284,10 +294,22 @@ func (s *Store) ListActiveWorkQueueItems(ctx context.Context, project domain.Pro
 
 // EditWorkQueueItem fences mutable briefs against concurrent claims and edits.
 func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem) error {
+	return s.editWorkQueueItem(ctx, &item, "")
+}
+
+// EditWorkQueueDraft checks eligibility and actor in the same transaction as the write.
+func (s *Store) EditWorkQueueDraft(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
+	if actor == "" {
+		return domain.ErrWorkQueueConflict
+	}
+	return s.editWorkQueueItem(ctx, item, actor)
+}
+
+func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueItem, actor domain.SessionID) error {
 	if item.Category == "" {
 		item.Category = "other"
 	}
-	if err := validateQueueItem(item); err != nil {
+	if err := validateQueueItem(*item); err != nil {
 		return err
 	}
 	attachments, err := json.Marshal(item.Attachments)
@@ -305,8 +327,19 @@ func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "edit pending queue item", func(q *gen.Queries) error {
 		old, err := q.GetWorkQueueItem(ctx, item.ID)
+		if actor != "" && errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrWorkQueueConflict
+		}
 		if err != nil {
 			return err
+		}
+		if actor != "" {
+			if !old.Draft || old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(item.ProjectID) || old.Revision != item.Revision || !item.Draft {
+				return domain.ErrWorkQueueConflict
+			}
+			if err := authorizeDraftActor(ctx, q, item.ProjectID, actor); err != nil {
+				return err
+			}
 		}
 		if err := editableWorkQueueLane(ctx, q, item.ProjectID, item.LaneID); err != nil {
 			return err
@@ -320,7 +353,50 @@ func (s *Store) EditWorkQueueItem(ctx context.Context, item domain.WorkQueueItem
 			item.Position = old.Position
 		}
 		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), UpdatedAt: item.UpdatedAt})
-		return queueChanged(n, err)
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		if actor != "" {
+			return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, Action: "edit", ActorSessionID: string(actor), CreatedAt: item.UpdatedAt})
+		}
+		return nil
+	})
+}
+
+func authorizeDraftActor(ctx context.Context, q *gen.Queries, project domain.ProjectID, actor domain.SessionID) error {
+	allowed, err := q.AgentCanManageWorkQueueDraft(ctx, gen.AgentCanManageWorkQueueDraftParams{Actor: actor, ProjectID: &project})
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return domain.ErrWorkQueueConflict
+	}
+	return nil
+}
+
+// DeleteWorkQueueDraft never removes admitted work, even with a current revision.
+func (s *Store) DeleteWorkQueueDraft(ctx context.Context, project domain.ProjectID, id string, revision int64, actor domain.SessionID, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "delete agent draft", func(q *gen.Queries) error {
+		old, err := q.GetWorkQueueItem(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrWorkQueueConflict
+		}
+		if err != nil {
+			return err
+		}
+		if !old.Draft || old.State != "pending" || old.StartedAt.Valid || old.LeadSessionID != "" || old.ProjectID != string(project) || old.Revision != revision {
+			return domain.ErrWorkQueueConflict
+		}
+		if err := authorizeDraftActor(ctx, q, project, actor); err != nil {
+			return err
+		}
+		n, err := q.DeletePendingWorkQueueItem(ctx, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision})
+		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: id, ProjectID: string(project), Revision: revision, Action: "delete", ActorSessionID: string(actor), CreatedAt: now})
 	})
 }
 

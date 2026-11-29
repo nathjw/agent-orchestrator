@@ -13,7 +13,7 @@ import (
 )
 
 func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
-	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items, inspect queues or launch a saved assignment", Long: "The daemon schedules lanes and supplies exact launch commands to the project orchestrator. Never poll a queue, rewrite a saved brief or manually spawn a replacement lead."}
+	cmd := &cobra.Command{Use: "work-queue", Short: "Raise draft work items, inspect queues or launch a saved assignment", Long: "The daemon schedules lanes and supplies exact launch commands to the project orchestrator. Authorized planning drafts may be read, edited and deleted with explicit revisions. Never rewrite an admitted or executable brief, poll a queue or manually spawn a replacement lead."}
 	var project string
 	cmd.PersistentFlags().StringVar(&project, "project", "", "Project ID (default AO_PROJECT_ID)")
 	cmd.AddCommand(&cobra.Command{Use: "list", Short: "Read the project queue without waking any agents", Args: noArgs, RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,6 +60,7 @@ func newWorkQueueCommand(ctx *commandContext) *cobra.Command {
 	messageCmd.Flags().StringVar(&delivery, "delivery", "", "steer corrects active work; queue waits for its current turn")
 	cmd.AddCommand(messageCmd)
 	cmd.AddCommand(newWorkQueueRaiseCommand(ctx, &project))
+	addWorkQueueDraftCommands(cmd, ctx, &project)
 	lane := &cobra.Command{Use: "lane", Short: "Control new work admissions in a lane"}
 	for _, action := range []string{"pause", "resume"} {
 		lane.AddCommand(&cobra.Command{Use: action + " <lane-id>", Short: action + " new work admissions in this lane", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {

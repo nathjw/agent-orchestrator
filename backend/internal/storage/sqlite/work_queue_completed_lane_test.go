@@ -14,7 +14,8 @@ func TestWorkQueueCompletedLaneUpgrade(t *testing.T) {
 	forkExec(t, db, `INSERT INTO work_queue_items(id,project_id,lane_id,position,prompt,settings_json,creation_hash,state,phase,outcome,created_at,updated_at,completed_at)
  VALUES('done','p','lane',1024,'Retain me','{}','hash','completed','completed','completed',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `DELETE FROM change_log`)
-	if err := goose.Up(db, "migrations"); err != nil {
+	// Exercise this migration itself before later migrations are applied.
+	if err := goose.UpTo(db, "migrations", 20261129004201021); err != nil {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM work_queue_lanes WHERE project_id='p' AND completed=TRUE`, 1)
