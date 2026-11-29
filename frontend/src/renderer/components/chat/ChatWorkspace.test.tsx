@@ -4659,13 +4659,15 @@ describe("automation reports", () => {
 	it.each([
 		["message", ambiguousReviewFeedback], ["steer", ambiguousReviewFeedback],
 		["message", ambiguousCommentFeedback], ["steer", ambiguousCommentFeedback],
-	])("retains quoted review headings in the original %s", (delivery, text) => {
+	])("retains quoted review headings in the original %s", async (delivery, text) => {
 		const common = { id: "ambiguous-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
 		const item: ConversationItem = delivery === "message"
 			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
 			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
 		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
 		expect(screen.queryByTestId("pull-request-event")).toBeNull();
+		const expand = screen.queryByRole("button", { name: "Show full report" });
+		if (expand) await userEvent.click(expand);
 		expect(screen.getAllByText(/Please reproduce this string\./).length).toBeGreaterThan(0);
 	});
 
