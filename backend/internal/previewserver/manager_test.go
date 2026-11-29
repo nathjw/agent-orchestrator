@@ -93,7 +93,7 @@ func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
 		t.Skip(err)
 	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	status, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
@@ -129,7 +129,7 @@ func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
 		t.Skip(err)
 	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	first, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
@@ -153,7 +153,7 @@ func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
 		t.Skip(err)
 	}
 	workspace := writeLaunchFile(t, []Configuration{crashConfiguration("crashy", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	gotStatus := make(chan Status, 1)
@@ -206,7 +206,7 @@ func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
 		t.Skip(err)
 	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
@@ -238,7 +238,7 @@ func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
 		helperConfiguration("web", TargetApp),
 		helperConfiguration("api", TargetAPI),
 	})
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	t.Cleanup(manager.Close)
 
 	_, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
@@ -258,7 +258,7 @@ func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
 }
 
 func TestManagerRejectsMissingConfigAndNonLoopbackURL(t *testing.T) {
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	t.Cleanup(manager.Close)
 	_, err := manager.Start(context.Background(), "ao-1", t.TempDir(), "", nil)
 	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_NOT_FOUND")
@@ -333,7 +333,7 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 }
 
 func TestPreviewStatusRedactsProjectEnvFromLogsAndErrors(t *testing.T) {
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	logs := newLineBuffer(10)
 	_, _ = logs.Write([]byte("server printed project-secret\n"))
 	run := &serverRun{

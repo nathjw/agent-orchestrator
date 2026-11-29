@@ -139,3 +139,56 @@ func TestTaskCompletionRetainsOwnershipForOrphanedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPreviewIntentWriteFailureThenRestartAllowsOnlyUnlaunchedCompletion(t *testing.T) {
+	m, s, _, _, rec := workflowReviewFixture(t)
+	journalDir := filepath.Join(t.TempDir(), "journal")
+	previews := previewserver.New(nil, journalDir)
+	t.Cleanup(previews.Close)
+	// Introduce the write failure after the initial registry read, as a full
+	// disk/failed replacement can happen between initialization and launch.
+	if err := os.WriteFile(journalDir, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(rec.Metadata.WorkspacePath, "preview-started")
+	cfg := map[string]any{"version": 1, "configurations": []previewserver.Configuration{{Name: "web", RuntimeExecutable: "sh", RuntimeArgs: []string{"-c", `touch "$PREVIEW_MARKER"; sleep 30`}, Env: map[string]string{"PREVIEW_MARKER": marker}, AutoPort: true, URL: "http://127.0.0.1:${PORT}", ReadyTimeoutMillis: 250}}}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(rec.Metadata.WorkspacePath, ".ao"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rec.Metadata.WorkspacePath, previewserver.ConfigPath), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = previews.Start(t.Context(), rec.ID, rec.Metadata.WorkspacePath, "", nil)
+	if err == nil {
+		t.Fatal("preview accepted an unjournaled launch")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("project code ran before durable intent: %v", err)
+	}
+	restarted := previewserver.New(nil, journalDir)
+	t.Cleanup(restarted.Close)
+	m.preview = restarted
+	task, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err = m.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: rec.ID, RequestID: "journal-completion", Command: domain.TaskComplete, Reason: "accepted", ExpectedRevision: task.Revision})
+	if err == nil || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+		t.Fatalf("unreadable registry accepted completion: %+v %v", task, err)
+	}
+	if err := os.Remove(journalDir); err != nil {
+		t.Fatal(err)
+	}
+	// Once storage is repaired, restart can confirm an empty journal because
+	// the failed intent write never admitted project execution.
+	m.preview = previewserver.New(nil, journalDir)
+	t.Cleanup(m.preview.(*previewserver.Manager).Close)
+	task, err = m.ResumeTaskOperation(t.Context(), task.Operation.ID)
+	if err != nil || task.Lifecycle != domain.TaskCompleted {
+		t.Fatalf("safe retry: %+v %v", task, err)
+	}
+}

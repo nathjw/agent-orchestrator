@@ -477,7 +477,10 @@ func (q *Queries) SnapshotTaskOperationMembers(ctx context.Context, arg Snapshot
 const suppressStoppedTaskCallbacks = `-- name: SuppressStoppedTaskCallbacks :exec
 UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=?1
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
- AND wake_state<>'accepted' AND wake_suppressed=0
+ AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
+  OR (phase<>'finished' AND wake_state='unavailable'
+   AND COALESCE(json_extract(payload_json, '$.pauseId'), '')<>''
+   AND COALESCE(json_extract(payload_json, '$.pauseStage'), '')<>'ready'))
 `
 
 type SuppressStoppedTaskCallbacksParams struct {

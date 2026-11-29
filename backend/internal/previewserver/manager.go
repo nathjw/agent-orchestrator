@@ -132,9 +132,10 @@ type sessionOperation struct {
 
 type persistedProcess struct {
 	SessionID domain.SessionID `json:"sessionId"`
-	PID       int              `json:"pid"`
-	Port      int              `json:"port"`
-	StartedAt time.Time        `json:"startedAt"`
+	// PID zero is pre-launch intent; restart cannot infer absence from it.
+	PID       int       `json:"pid"`
+	Port      int       `json:"port"`
+	StartedAt time.Time `json:"startedAt"`
 	// StartTime is the kernel-reported start time of PID at launch. A PID from
 	// a previous daemon generation is stale by construction; reap refuses to
 	// kill unless the live process still carries this identity.
@@ -162,6 +163,7 @@ type Manager struct {
 	registryPath     string
 	pendingProcesses []persistedProcess
 	registryLoadErr  error
+	writeRegistry    func(string, []byte) error
 
 	onExitMu sync.Mutex
 	onExit   OnExitFunc
@@ -178,9 +180,10 @@ func New(log *slog.Logger, dataDir ...string) *Manager {
 	}
 	transport.Proxy = nil
 	manager := &Manager{
-		log:        log,
-		runs:       make(map[domain.SessionID]*serverRun),
-		operations: make(map[domain.SessionID]*sessionOperation),
+		log:           log,
+		runs:          make(map[domain.SessionID]*serverRun),
+		operations:    make(map[domain.SessionID]*sessionOperation),
+		writeRegistry: writeProcessRegistry,
 	}
 	if len(dataDir) > 0 && strings.TrimSpace(dataDir[0]) != "" {
 		manager.registryPath = filepath.Join(dataDir[0], processRegistryFile)
@@ -333,10 +336,24 @@ func (m *Manager) Start(
 		return stoppedStatus(sessionID), serviceError("PREVIEW_PORT_UNAVAILABLE", fmt.Sprintf("release selected preview port: %v", err))
 	}
 	reservation = nil
+	// Journal intent before project code can execute. If the daemon dies before
+	// the PID replacement is durable, restart retains an uncertain obligation.
+	m.mu.Lock()
+	previous := append([]persistedProcess(nil), m.pendingProcesses...)
+	intentIndex := len(m.pendingProcesses)
+	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, Port: run.status.Port, StartedAt: run.status.StartedAt})
+	if err := m.writeProcessesLocked(); err != nil {
+		m.pendingProcesses = previous
+		m.mu.Unlock()
+		return stoppedStatus(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("record preview launch intent: %v", err))
+	}
 	if err := cmd.Start(); err != nil {
+		m.pendingProcesses = previous // Start proved no process was launched.
+		journalErr := m.writeProcessesLocked()
+		m.mu.Unlock()
 		run.cmd = nil
 		run.status.State = StateFailed
-		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", err), projectEnv)
+		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", errors.Join(err, journalErr)), projectEnv)
 		return m.statusFor(run), serviceError("PREVIEW_START_FAILED", run.status.Error)
 	}
 	run.startTime = previewProcessStartTime(cmd.Process.Pid)
@@ -344,17 +361,24 @@ func (m *Manager) Start(
 		m.log.Warn("could not capture preview process start time; teardown will only signal the direct child",
 			"session", sessionID, "pid", cmd.Process.Pid)
 	}
-
-	m.mu.Lock()
 	m.runs[sessionID] = run
-	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, PID: cmd.Process.Pid, Port: run.status.Port, StartedAt: run.status.StartedAt, StartTime: run.startTime})
-	m.persistProcessesLocked()
+	m.pendingProcesses[intentIndex].PID = cmd.Process.Pid
+	m.pendingProcesses[intentIndex].StartTime = run.startTime
+	journalErr := m.writeProcessesLocked()
 	m.mu.Unlock()
 	// Pass the request-scoped context into the wait goroutine so OnExit
 	// callbacks (issue #4500) inherit a context the gosec G118 check accepts.
 	// The wait goroutine detaches cancellation with context.WithoutCancel so a
 	// caller request ending after launch does not cancel the OnExit call.
 	go m.waitForExit(context.WithoutCancel(ctx), sessionID, run)
+	if journalErr != nil {
+		// Keep the local operation lease while rolling back. No failed journal
+		// write may become a successful launch or an unconfirmed stop receipt.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		rollbackErr := m.stopTaskPreview(rollbackCtx, sessionID)
+		return m.Status(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("record preview process: %v", errors.Join(journalErr, rollbackErr)))
+	}
 	releaseOperation()
 	operationLocked = false
 
@@ -955,29 +979,32 @@ func (m *Manager) reapPersistedProcesses() {
 }
 
 func (m *Manager) persistProcessesLocked() {
-	if m.registryPath == "" {
-		return
-	}
-	if m.registryLoadErr != nil {
-		return
-	} // Do not overwrite unreadable ownership evidence.
-	processes := m.pendingProcesses
-	if len(processes) == 0 {
-		_ = os.Remove(m.registryPath)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(m.registryPath), 0o700); err != nil {
-		m.log.Warn("create preview process registry directory", "err", err)
-		return
-	}
-	data, err := json.MarshalIndent(processes, "", "  ")
-	if err != nil {
-		m.log.Warn("encode preview process registry", "err", err)
-		return
-	}
-	if err := writeProcessRegistry(m.registryPath, append(data, '\n')); err != nil {
+	if err := m.writeProcessesLocked(); err != nil {
 		m.log.Warn("write preview process registry", "err", err)
 	}
+}
+
+// writeProcessesLocked is strict at launch and task-stop commit boundaries.
+// Ordinary status maintenance may log a failure, but cannot erase the retained
+// intent or make a launch/stop confirmation successful.
+func (m *Manager) writeProcessesLocked() error {
+	if m.registryLoadErr != nil {
+		return m.registryLoadErr
+	}
+	if m.registryPath == "" {
+		if len(m.pendingProcesses) == 0 {
+			return nil
+		}
+		return errors.New("preview launch requires a durable ownership registry")
+	}
+	if err := os.MkdirAll(filepath.Dir(m.registryPath), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m.pendingProcesses, "", "  ")
+	if err != nil {
+		return err
+	}
+	return m.writeRegistry(m.registryPath, append(data, '\n'))
 }
 
 func interpolatePort(value string, port int) string {

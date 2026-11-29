@@ -18,6 +18,11 @@ import (
 func (m *Manager) StopTaskPreview(ctx context.Context, id domain.SessionID) error {
 	release := m.acquireOperation(id)
 	defer release()
+	return m.stopTaskPreview(ctx, id)
+}
+
+// The caller holds the session operation lease, including launch rollback.
+func (m *Manager) stopTaskPreview(ctx context.Context, id domain.SessionID) error {
 	if _, err := m.stop(ctx, id); err != nil {
 		return err
 	}
@@ -44,14 +49,18 @@ func (m *Manager) StopTaskPreview(ctx context.Context, id domain.SessionID) erro
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	kept := m.pendingProcesses[:0]
+	previous := m.pendingProcesses
+	kept := make([]persistedProcess, 0, len(previous))
 	for _, p := range m.pendingProcesses {
 		if p.SessionID != id {
 			kept = append(kept, p)
 		}
 	}
 	m.pendingProcesses = kept
-	m.persistProcessesLocked()
+	if err := m.writeProcessesLocked(); err != nil {
+		m.pendingProcesses = previous
+		return fmt.Errorf("record confirmed preview shutdown: %w", err)
+	}
 	return nil
 }
 

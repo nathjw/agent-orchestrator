@@ -122,7 +122,9 @@ owned pauses and callback obligations after shutdown. This includes outbound
 checkpoint callbacks whose delivery to another task is still unfinished. A
 persisted suppression flag prevents late failures or dispatcher retries from
 reviving those callbacks, including after restore/reopen; the other task's
-admitted delivery and outcome remain intact. Normal completion still waits for
+admitted delivery and outcome remain intact. Callback-free queue inputs retain
+their failure/retirement reason, so archival cannot bypass normal queue recovery.
+Normal completion still waits for
 unsuppressed callback obligations. Restore reveals history;
 explicit resume reopens a completed task and recreates a missing workspace.
 The inspector keeps this manual Resume action available for completed history;
@@ -166,7 +168,11 @@ providers left behind by an earlier daemon. A missing descriptor or unknown
 probe does not establish shutdown unless its process and ownership lock are
 confirmed absent. Preview starts recheck task admission after acquiring their
 resource operation lock. Task stop uses a separate confirmed preview shutdown
-path: retained process-group obligations survive root exit, ordinary stop,
+path: launch intent is journaled before project code executes, then replaced
+with its PID and identity. Failed journal writes refuse launch or trigger
+confirmed rollback; clearing stop evidence also requires a successful write. A
+crash before the PID update leaves durable uncertain intent, never proof of
+absence. Retained process-group obligations survive root exit, ordinary stop,
 status expiry and daemon restart. A successful Unix process inventory must show
 no live group members before completion can commit. Failed probes or unreadable
 ownership records retain recovery ownership. Confirmation never signals an
