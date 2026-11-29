@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import type { ConversationItem, ConversationActivity } from "../../renderer/types/conversation";
+import type { ConversationItem, ConversationActivity, ConversationContentSummary } from "../../renderer/types/conversation";
 
 export type MessagePresentation = components["schemas"]["MessagePresentation"];
 export type MessageIdentity = components["schemas"]["MessageIdentity"];
@@ -44,4 +44,13 @@ export function replacedMessageTools(items: readonly ConversationItem[]): Readon
 		replaced.set(match.id, [...(replaced.get(match.id) ?? []), item]);
 	}
 	return replaced;
+}
+
+/** Outgoing producers retain either content JSON or the complete steer request. */
+export function messageRowContent(value: unknown): ConversationContentSummary[] {
+	if (typeof value === "string") {
+		try { value = JSON.parse(value); } catch { return []; }
+	}
+	if (value && typeof value === "object" && !Array.isArray(value)) value = (value as { content?: unknown }).content;
+	return Array.isArray(value) ? value.filter((item): item is ConversationContentSummary => Boolean(item && typeof item === "object" && typeof item.type === "string")) : [];
 }

@@ -130,13 +130,16 @@ Recorded identity names take precedence over current names. Missing names resolv
 only against `ChatLinkProvider`'s owning-host workspaces and an unambiguous session;
 otherwise the original ID is displayed. Explicit project/session IDs form exact
 canonical links through that provider, including artifact links in full text.
-Attachment files use the receiving Chat's session and host API. Native Details
+Attachment files use the receiving Chat's session and host API. Retained outgoing
+content JSON and full steer requests are decoded for attachment display while
+their original envelopes stay inspectable. Native Details
 starts closed and its state lives in that Chat's host/session-scoped context,
 keyed by source identity, surviving row refresh/remount without writing storage.
 
 Outgoing events remain outside Worked for and activity folds. A completed single
-CLI send with an exact request ID (explicit flag or recorded CLI receipt) and a
-matching recipient, if named, is replaced by the structured row. Its original
+CLI send/report with an exact request, report or delivery ID (explicit flag or
+recorded CLI receipt) and a matching recipient, if named, is replaced by the
+structured row. Its original
 tool data moves into Details. Compound commands, failed tools, uncorrelated or
 ambiguous calls remain available. Absence of a tool correlation never hides an
 outgoing event and tool exit status never supplies a delivery fact.

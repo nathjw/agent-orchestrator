@@ -160,3 +160,12 @@ it("opens exact encoded session and artifact links through the owning Chat", asy
 	await userEvent.click(screen.getByRole("link", { name: "Checklist" }));
 	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a/artifacts/check%20list.md");
 });
+
+it.each([false, true])("renders retained outgoing attachment JSON (request envelope=%s)", async (envelope) => {
+	const content = [{ type: "resource", name: "Outgoing checklist", uri: "file:///fixture/checklist.txt" }];
+	const row = outgoing(); row.detail = { ...row.detail, content: JSON.stringify(envelope ? { text: "Check focus", content } : content) as never };
+	renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	expect(screen.getByText("Outgoing checklist")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.getByText("Outgoing checklist")).toBeVisible();
+});
