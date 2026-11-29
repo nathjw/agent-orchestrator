@@ -11,7 +11,10 @@ remain separate and retain their existing behavior.
 and report responses. The same object lives under `messageMetadata` in steer,
 passive progress and pause activity details. It is persisted as
 `message_metadata_json` on `conversation_messages`, `coordination_work_requests`
-and `reports`; activities use their existing detail JSON.
+and `reports`; activities use their existing detail JSON. Steer reservations also
+retain the source envelope in their existing request JSON before provider I/O,
+including failed and uncertain deliveries. Retry comparison excludes only that
+daemon-resolved envelope; caller purpose and identity remain part of the request.
 
 | Field | Meaning |
 | --- | --- |

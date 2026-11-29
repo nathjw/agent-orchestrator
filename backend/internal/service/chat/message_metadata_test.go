@@ -3,9 +3,11 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"testing"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"testing"
 )
 
 type metadataSessionReader map[domain.SessionID]domain.SessionRecord
@@ -60,7 +62,47 @@ func TestPurposeBindsRetryWithoutBindingDisplaySnapshots(t *testing.T) {
 	msg.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceAgent, "stable", msg.Purpose, domain.MessageIdentity{Kind: "session", DisplayName: "renamed"})
 	renamed, _ := clientPayloadHash(msg)
 	renamedSteer, _ := encodeSteerDeliveryRequest(msg)
-	if renamed != changed || renamedSteer != changedSteer {
+	if renamed != changed || !sameSteerDeliveryRequest(renamedSteer, changedSteer) {
 		t.Fatal("display lookup changed request identity")
+	}
+}
+
+func TestSteerReservationCapturesMetadataWithoutChangingLegacyReplay(t *testing.T) {
+	msg := ports.ChatUserMessage{Text: "full input", ClientMessageID: "uncertain", SenderSessionID: "sender"}
+	legacy, err := encodeSteerDeliveryRequest(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg.MessageMetadata = domain.NewMessageMetadata(domain.MessageSourceAgent, msg.ClientMessageID, domain.MessagePurpose{}, domain.MessageIdentity{Kind: "session", SessionID: "sender", DisplayName: "At acceptance"})
+	captured, err := encodeSteerDeliveryRequest(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored steerDeliveryRequest
+	if err := json.Unmarshal([]byte(captured), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.MessageMetadata == nil || stored.MessageMetadata.Emitter.DisplayName != "At acceptance" || stored.Text != "full input" {
+		t.Fatal(captured)
+	}
+	receipt := domain.ConversationSteerDelivery{RequestJSON: captured, State: domain.ConversationSteerReserved}
+	if _, err := replaySteerDelivery(receipt, legacy); !errors.Is(err, ErrSteerDeliveryUncertain) {
+		t.Fatalf("legacy replay=%v", err)
+	}
+	msg.MessageMetadata.Emitter.DisplayName = "Renamed"
+	renamed, _ := encodeSteerDeliveryRequest(msg)
+	if _, err := replaySteerDelivery(receipt, renamed); !errors.Is(err, ErrSteerDeliveryUncertain) {
+		t.Fatalf("rename replay=%v", err)
+	}
+	msg.SenderSessionID = "other"
+	changed, _ := encodeSteerDeliveryRequest(msg)
+	if _, err := replaySteerDelivery(receipt, changed); !errors.Is(err, ErrSteerIdempotencyConflict) {
+		t.Fatalf("ownership replay=%v", err)
+	}
+	msg.SenderSessionID = "sender"
+	msg.Purpose.Intent = domain.MessageIntentGuidance
+	changed, _ = encodeSteerDeliveryRequest(msg)
+	if _, err := replaySteerDelivery(receipt, changed); !errors.Is(err, ErrSteerIdempotencyConflict) {
+		t.Fatalf("intent replay=%v", err)
 	}
 }

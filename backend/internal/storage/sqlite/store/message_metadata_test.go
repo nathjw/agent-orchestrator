@@ -1,8 +1,9 @@
 package store_test
 
 import (
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestQueuedMessageMetadataPreservesSourcesAndContent(t *testing.T) {
