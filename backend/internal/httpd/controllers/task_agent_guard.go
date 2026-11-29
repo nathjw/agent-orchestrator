@@ -72,13 +72,14 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			// Resume still respects queue/agent holds; only completion's execution
 			// fence can be reopened here. The workflow validates the transition.
 			lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && parts[5] == "recover"))
-			if lifecycleCommand {
+			deleteHistory := r.Method == http.MethodDelete && len(parts) == 4
+			if lifecycleCommand || deleteHistory {
 				rec, readErr := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
 				if readErr != nil {
 					envelope.WriteError(w, r, readErr)
 					return
 				}
-				resumeHeld := parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
+				resumeHeld := len(parts) == 5 && parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
 				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && !resumeHeld {
 					next.ServeHTTP(w, r)
 					return

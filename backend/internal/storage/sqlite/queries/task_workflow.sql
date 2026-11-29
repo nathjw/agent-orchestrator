@@ -28,7 +28,7 @@ RETURNING *;
 -- name: UpdateTaskWorkflow :one
 UPDATE task_workflows SET lifecycle=sqlc.arg(lifecycle),previous_lifecycle=sqlc.arg(previous_lifecycle),
  epoch=sqlc.arg(epoch),revision=revision+1,completion_reason=sqlc.arg(completion_reason),
- completed_at=sqlc.narg(completed_at),updated_at=sqlc.arg(updated_at)
+ completed_at=sqlc.narg(completed_at),delivery_after=sqlc.narg(delivery_after),updated_at=sqlc.arg(updated_at)
 WHERE task_id=sqlc.arg(task_id) AND revision=sqlc.arg(expected_revision)
 RETURNING *;
 
@@ -75,10 +75,9 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN m
  OR EXISTS(SELECT 1 FROM session_interface_transitions WHERE session_id IN members AND phase NOT IN ('completed','failed','cancelled'))
  AS unsettled;
 
--- name: TaskDeliveryPRsSettled :one
-WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
-SELECT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=1)
- AND NOT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=0 AND pr.is_closed=0) AS settled;
+-- name: ListTaskDeliveryPRs :many
+SELECT pr.is_merged,pr.is_closed,pr.merged_at_provider,pr.state_changed_at FROM pr
+WHERE pr.session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id));
 
 -- name: ProjectTaskLifecycleToSession :exec
 UPDATE sessions SET is_terminated=sqlc.arg(archived),activity_state='exited',updated_at=sqlc.arg(updated_at),

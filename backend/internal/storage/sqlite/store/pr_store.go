@@ -46,7 +46,14 @@ func (s *Store) WritePR(ctx context.Context, pr domain.PullRequest, checks []dom
 // because review polling runs at a slower and sometimes intentionally bounded
 // cadence than metadata/CI polling.
 func (s *Store) WriteSCMObservation(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error {
-	return s.writePR(ctx, pr, checks, reviews, threads, comments, reviewMode, false)
+	// Observers refresh unrelated tasks serially. A durable recovery owner must
+	// cause a retryable conflict, never park the shared observer behind it.
+	_, err := taskWriteUnderLease(ctx, s, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
+		return verifyTaskMutation(ctx, q, pr.SessionID)
+	}, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, false, true)
+	})
+	return err
 }
 
 // MarkPRMerged records the authoritative success returned by the provider's

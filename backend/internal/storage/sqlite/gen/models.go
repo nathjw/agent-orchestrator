@@ -1006,6 +1006,7 @@ type TaskWorkflow struct {
 	CompletionReason  string
 	CompletedAt       sql.NullTime
 	UpdatedAt         time.Time
+	DeliveryAfter     sql.NullTime
 }
 
 type UsageBinding struct {

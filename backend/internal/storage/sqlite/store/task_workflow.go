@@ -308,6 +308,7 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				epoch++
 			}
 			completedAt, reason := row.CompletedAt, row.CompletionReason
+			deliveryAfter := row.DeliveryAfter
 			if transition.Next == domain.TaskCompleted && row.Lifecycle == string(domain.TaskOpen) {
 				completedAt = sql.NullTime{Time: now, Valid: true}
 				reason = op.Reason
@@ -315,8 +316,13 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if transition.Next == domain.TaskOpen {
 				completedAt = sql.NullTime{}
 				reason = ""
+				// A new work epoch cannot consume the previous epoch's delivery.
+				// History-only restore to completed keeps its original evidence.
+				if transition.NewEpoch {
+					deliveryAfter = sql.NullTime{Time: now, Valid: true}
+				}
 			}
-			_, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{TaskID: op.TaskID, ExpectedRevision: row.Revision, Lifecycle: string(transition.Next), PreviousLifecycle: previous, Epoch: epoch, CompletionReason: reason, CompletedAt: completedAt, UpdatedAt: now})
+			_, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{TaskID: op.TaskID, ExpectedRevision: row.Revision, Lifecycle: string(transition.Next), PreviousLifecycle: previous, Epoch: epoch, CompletionReason: reason, CompletedAt: completedAt, DeliveryAfter: deliveryAfter, UpdatedAt: now})
 			if err != nil {
 				return err
 			}
@@ -346,11 +352,11 @@ func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.Sessi
 	case "accepted":
 		return nil
 	case "prs_settled":
-		settled, err := q.TaskDeliveryPRsSettled(ctx, id)
+		settled, err := taskDeliveryPRsSettled(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if settled.Valid && settled.Bool {
+		if settled {
 			return nil
 		}
 	}
@@ -364,12 +370,56 @@ func boolInt64(v bool) int64 {
 	return 0
 }
 
-// ListTaskCompletionCandidates selects possible completions; the workflow verifies them.
+// taskDeliveryPRsSettled is shared by candidate selection and both command
+// validations. Compare typed times here: SQLite's date functions do not parse
+// every time.Time encoding retained in existing databases.
+func taskDeliveryPRsSettled(ctx context.Context, q *gen.Queries, id domain.SessionID) (bool, error) {
+	task, err := q.GetTaskWorkflow(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	prs, err := q.ListTaskDeliveryPRs(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	accepted := false
+	for _, pr := range prs {
+		if pr.IsMerged == 0 && pr.IsClosed == 0 {
+			return false, nil
+		}
+		if pr.IsMerged == 0 {
+			continue
+		}
+		mergedAt := pr.MergedAtProvider
+		if !mergedAt.Valid {
+			mergedAt = pr.StateChangedAt
+		}
+		if !task.DeliveryAfter.Valid || mergedAt.Valid && mergedAt.Time.After(task.DeliveryAfter.Time) {
+			accepted = true
+		}
+	}
+	return accepted, nil
+}
+
+// ListTaskCompletionCandidates filters the SQL preselection with the same
+// delivery policy used by the command. Admission revalidates after this read.
 func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.SessionID, error) {
 	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
-	result := make([]domain.SessionID, len(ids))
-	for i, id := range ids {
-		result[i] = domain.SessionID(id)
+	if err != nil {
+		return nil, err
 	}
-	return result, err
+	result := make([]domain.SessionID, 0, len(ids))
+	for _, id := range ids {
+		accepted, err := taskDeliveryPRsSettled(ctx, s.qr, domain.SessionID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // history may have been deleted since preselection
+		}
+		if err != nil {
+			return nil, err
+		}
+		if accepted {
+			result = append(result, domain.SessionID(id))
+		}
+	}
+	return result, nil
 }

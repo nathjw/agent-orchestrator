@@ -162,3 +162,63 @@ func TestPoll_ExistingAndExplicitAttachmentsStayStable(t *testing.T) {
 		}
 	}
 }
+
+func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
+	store := sqlitetest.MustOpen(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	now := time.Now().UTC()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	var sessions []domain.SessionRecord
+	provider := &fakeProvider{observations: map[string]ports.SCMObservation{}}
+	for _, num := range []int{1, 2} {
+		rec, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Metadata: domain.SessionMetadata{Branch: "feat/task"}, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions = append(sessions, rec)
+		observed := testObs(num)
+		observed.PR.Title = "refreshed"
+		provider.observations[prKey(testRepo, num)] = observed
+		pr := domain.PullRequest{URL: observed.PR.URL, SessionID: rec.ID, Number: num, Provider: "github", Host: "github.com", Repo: "o/r", Title: "original", UpdatedAt: now}
+		if err := store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	task, _, err := store.GetTaskWorkflow(ctx, sessions[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, _, err := store.BeginTaskOperation(ctx, task.TaskID, "interrupted-stop", domain.TaskStopAndArchive, "", task.Revision, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []domain.TaskOperationPhase{domain.TaskOperationDraining, domain.TaskOperationStopping, domain.TaskOperationRecovery} {
+		op, err = store.AdvanceTaskOperation(ctx, op.ID, op.Revision, phase, "shutdown uncertain", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	observer := New(provider, store, nil, Config{Logger: quietSlog(), Clock: func() time.Time { return now.Add(time.Minute) }})
+	if err := observer.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("one task stalled the poll: %v", err)
+	}
+	for i, rec := range sessions {
+		prs, err := store.ListPRsBySession(ctx, rec.ID)
+		if err != nil || len(prs) != 1 {
+			t.Fatalf("PRs: %+v %v", prs, err)
+		}
+		want := "original"
+		if i == 1 {
+			want = "refreshed"
+		}
+		if prs[0].Title != want {
+			t.Fatalf("task %s title = %q, want %q", rec.ID, prs[0].Title, want)
+		}
+	}
+}

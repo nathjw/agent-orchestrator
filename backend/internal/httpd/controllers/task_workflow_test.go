@@ -72,3 +72,18 @@ func TestTaskWorkflowHTTPUsesRevisionAndRequestIdentity(t *testing.T) {
 		t.Fatalf("recovery %d %s", status, svc.recovered)
 	}
 }
+
+func TestTaskWorkflowHTTPArchivedRootDeletionReachesHistoryChecks(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService()}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	body, status, _ := doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1", "")
+	if status != http.StatusOK || len(svc.deleted) != 1 || svc.deleted[0] != "ao-1" {
+		t.Fatalf("archived root deletion blocked: %d %s deleted=%v", status, body, svc.deleted)
+	}
+	svc.deleteErr = apierr.Conflict("WORKSPACE_NOT_RELEASED", "Worktree is still owned", nil)
+	body, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1?cleanup=true", "")
+	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
+		t.Fatalf("deletion safety check bypassed: %d %s", status, body)
+	}
+}

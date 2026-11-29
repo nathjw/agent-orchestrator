@@ -174,7 +174,7 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 }
 
 const getTaskWorkflow = `-- name: GetTaskWorkflow :one
-SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at FROM task_workflows WHERE task_id = (
+SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after FROM task_workflows WHERE task_id = (
  SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id = ?1
 )
 `
@@ -191,6 +191,7 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 		&i.CompletionReason,
 		&i.CompletedAt,
 		&i.UpdatedAt,
+		&i.DeliveryAfter,
 	)
 	return i, err
 }
@@ -306,6 +307,46 @@ func (q *Queries) ListTaskCompletionCandidates(ctx context.Context) ([]string, e
 			return nil, err
 		}
 		items = append(items, task_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskDeliveryPRs = `-- name: ListTaskDeliveryPRs :many
+SELECT pr.is_merged,pr.is_closed,pr.merged_at_provider,pr.state_changed_at FROM pr
+WHERE pr.session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1)
+`
+
+type ListTaskDeliveryPRsRow struct {
+	IsMerged         int64
+	IsClosed         int64
+	MergedAtProvider sql.NullTime
+	StateChangedAt   sql.NullTime
+}
+
+func (q *Queries) ListTaskDeliveryPRs(ctx context.Context, taskID domain.SessionID) ([]ListTaskDeliveryPRsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskDeliveryPRs, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskDeliveryPRsRow{}
+	for rows.Next() {
+		var i ListTaskDeliveryPRsRow
+		if err := rows.Scan(
+			&i.IsMerged,
+			&i.IsClosed,
+			&i.MergedAtProvider,
+			&i.StateChangedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -449,19 +490,6 @@ func (q *Queries) SuppressStoppedTaskCallbacks(ctx context.Context, arg Suppress
 	return err
 }
 
-const taskDeliveryPRsSettled = `-- name: TaskDeliveryPRsSettled :one
-WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1)
-SELECT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=1)
- AND NOT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=0 AND pr.is_closed=0) AS settled
-`
-
-func (q *Queries) TaskDeliveryPRsSettled(ctx context.Context, taskID domain.SessionID) (sql.NullBool, error) {
-	row := q.db.QueryRowContext(ctx, taskDeliveryPRsSettled, taskID)
-	var settled sql.NullBool
-	err := row.Scan(&settled)
-	return settled, err
-}
-
 const taskHasUnsettledWork = `-- name: TaskHasUnsettledWork :one
 WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1),
 owned_reviews AS (SELECT id FROM review WHERE session_id IN members),
@@ -511,9 +539,9 @@ func (q *Queries) TaskOperationMembersStopped(ctx context.Context, arg TaskOpera
 const updateTaskWorkflow = `-- name: UpdateTaskWorkflow :one
 UPDATE task_workflows SET lifecycle=?1,previous_lifecycle=?2,
  epoch=?3,revision=revision+1,completion_reason=?4,
- completed_at=?5,updated_at=?6
-WHERE task_id=?7 AND revision=?8
-RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at
+ completed_at=?5,delivery_after=?6,updated_at=?7
+WHERE task_id=?8 AND revision=?9
+RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after
 `
 
 type UpdateTaskWorkflowParams struct {
@@ -522,6 +550,7 @@ type UpdateTaskWorkflowParams struct {
 	Epoch             int64
 	CompletionReason  string
 	CompletedAt       sql.NullTime
+	DeliveryAfter     sql.NullTime
 	UpdatedAt         time.Time
 	TaskID            string
 	ExpectedRevision  int64
@@ -534,6 +563,7 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		arg.Epoch,
 		arg.CompletionReason,
 		arg.CompletedAt,
+		arg.DeliveryAfter,
 		arg.UpdatedAt,
 		arg.TaskID,
 		arg.ExpectedRevision,
@@ -548,6 +578,7 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		&i.CompletionReason,
 		&i.CompletedAt,
 		&i.UpdatedAt,
+		&i.DeliveryAfter,
 	)
 	return i, err
 }

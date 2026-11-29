@@ -49,6 +49,13 @@ pause, and review state machines. Their task-affecting transitions use the
 coordinator; their provider-specific behavior stays in the existing adapters.
 SQLite triggers continue to own change-log emission.
 
+Reopening records a delivery cutoff. Automatic completion requires a merge after
+that cutoff, using the same typed-time predicate for candidate selection and
+command validation. Refreshing or discovering an older merged PR does not accept
+new work. Explicit acceptance remains available. Background SCM observations
+return a retryable ownership conflict instead of waiting for an uncertain task
+stop, allowing unrelated tasks to keep refreshing.
+
 ## Verification
 
 Exercise competing archive/send, child-create/archive, stop/late-event,
@@ -89,7 +96,8 @@ Commands carry a request ID and expected aggregate revision. Completion accepts
 sweep; both still require quiescence and confirmed shutdown. The CLI exposes
 `ao session workflow <id> [command]`. The task menu offers acceptance and recovery;
 bulk archive selects durable completed tasks and uses the conditional archive
-endpoint. It does not inspect every agent or infer completion from display state.
+endpoint. Explicit root history deletion also reaches its existing archive,
+shared-history and cleanup checks. It does not inspect every agent or infer completion from display state.
 
 ## Mutation boundaries
 
