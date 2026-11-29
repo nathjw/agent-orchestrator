@@ -217,6 +217,20 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 		return false, err
 	}
 	return taskExecutionWrite(ctx, s, domain.SessionID(work.TargetSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
+		// The queue intent and this dispatch reservation share the writer
+		// transaction. A slow informational send must never delay saving Stop.
+		if project, notice := domain.WorkQueueStateNoticeProject(coordinationFromGen(work)); notice {
+			current, err := q.GetWorkQueueStateNotice(ctx, string(project))
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, nil
+			}
+			if err != nil {
+				return false, err
+			}
+			if current.RequestID != id || current.TargetSessionID != work.TargetSessionID {
+				return false, nil
+			}
+		}
 		n, err := q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
 		return n > 0, err
 	})

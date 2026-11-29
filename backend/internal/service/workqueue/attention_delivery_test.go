@@ -266,6 +266,11 @@ func attentionDeliveryFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRu
 	delivery := &attentionDelivery{store: st, conversation: conversation.ID}
 	coordinator := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork})
 	rt := &SessionRuntime{Store: st, Coordination: coordinator, Sessions: readySessions{task: domain.Session{SessionRecord: lead, StatusReadiness: "ready"}}}
+	// This fixture isolates workflow attention/input delivery. Consume the
+	// independent start notice through its existing fake runtime first.
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
 	s.d.Runtime = rt
 	return s, st, rt, coordinator, delivery, read(t, s, i.ID)
 }

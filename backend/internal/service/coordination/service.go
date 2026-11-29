@@ -149,7 +149,9 @@ type Deps struct {
 	Artifacts           func(context.Context, domain.SessionID) ([]domain.CoordinationArtifact, error)
 	OnProcessed         func(string)
 	HoldWork            func(context.Context, domain.CoordinationWork) (bool, error)
-	Progress            func(context.Context, ProgressInput, domain.SessionRecord, domain.SessionRecord) (string, error)
+	// QueueNoticeGate serializes informational notice delivery with intent changes.
+	QueueNoticeGate func(context.Context, domain.CoordinationWork) (func(), bool, error)
+	Progress        func(context.Context, ProgressInput, domain.SessionRecord, domain.SessionRecord) (string, error)
 }
 
 // Service reconciles requested work and delivers its durable completion receipt.
@@ -458,6 +460,27 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	w, err := s.Get(ctx, id)
 	if err != nil {
 		return err
+	}
+	if s.d.QueueNoticeGate != nil {
+		release, current, err := s.d.QueueNoticeGate(ctx, w)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if !current {
+			// Supersession retires only this informational delivery; the ordinary
+			// queue cancellation hold deliberately remains in force.
+			outcome := "cancelled"
+			if w.Phase == "dispatching" {
+				if observed, err := s.observeChat(ctx, w); err != nil || observed {
+					return err
+				}
+				if w.TargetMode == domain.SessionModeTUI {
+					outcome = "delivery_unknown"
+				}
+			}
+			return s.d.Store.FinishCoordinationWork(ctx, w.ID, outcome, "", "Queue state notice superseded before delivery", s.d.Now().UTC())
+		}
 	}
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)

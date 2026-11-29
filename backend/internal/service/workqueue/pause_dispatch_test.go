@@ -72,11 +72,11 @@ func (r *queueDeliveryRuntime) Work(ctx context.Context, id string) (domain.Coor
 	return r.delivery.store.GetCoordinationWork(ctx, id)
 }
 
-func (r *queueDeliveryRuntime) Stop(ctx context.Context, item domain.WorkQueueItem, _ int64) error {
-	r.stops++
+func (r *queueDeliveryRuntime) Stop(ctx context.Context, item domain.WorkQueueItem, generation int64) error {
 	_, err := r.delivery.store.CleanupOwnedControllerWork(ctx, item.LeadSessionID, r.delivery.conversation, "delivery-generation", true, time.Now().UTC())
 	if err == nil {
 		r.stopOnce.Do(func() { close(r.delivery.stopped) })
+		return r.fakeRuntime.Stop(ctx, item, generation)
 	}
 	return err
 }

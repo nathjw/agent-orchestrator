@@ -948,7 +948,7 @@ func (q *Queries) ListProjectWorkQueueItems(ctx context.Context, projectID strin
 }
 
 const listScheduledWorkQueues = `-- name: ListScheduledWorkQueues :many
-SELECT project_id, running, generation, revision, completion_rule, error, created_at, updated_at FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='completed' AND i.outcome='completed' AND json_extract(i.settings_json,'$.autoMerge')=TRUE AND i.error LIKE 'Manual intervention required:%') ORDER BY q.updated_at,q.project_id LIMIT 1000
+SELECT project_id, running, generation, revision, completion_rule, error, created_at, updated_at FROM project_work_queues q WHERE running=TRUE OR EXISTS(SELECT 1 FROM work_queue_state_notices n WHERE n.project_id=q.project_id AND (n.published=FALSE OR n.running=FALSE AND n.stage<3)) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='in_progress') OR EXISTS(SELECT 1 FROM work_queue_followup_owners f JOIN work_queue_items i ON i.id=f.item_id WHERE i.project_id=q.project_id) OR EXISTS(SELECT 1 FROM work_queue_items i WHERE i.project_id=q.project_id AND i.state='completed' AND i.outcome='completed' AND json_extract(i.settings_json,'$.autoMerge')=TRUE AND i.error LIKE 'Manual intervention required:%') ORDER BY q.updated_at,q.project_id LIMIT 1000
 `
 
 func (q *Queries) ListScheduledWorkQueues(ctx context.Context) ([]ProjectWorkQueue, error) {

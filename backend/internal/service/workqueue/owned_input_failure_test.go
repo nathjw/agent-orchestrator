@@ -115,6 +115,11 @@ func ownedInputFixture(t *testing.T) (*Service, *sqlite.Store, *SessionRuntime, 
 	driver := &ownedInputDriver{store: st, turns: map[string]ownedInputTurn{}}
 	coordinator := coordination.New(coordination.Deps{Store: st, Spawner: driver, Messenger: driver, HoldWork: s.HoldWork})
 	rt := &SessionRuntime{Store: st, Coordination: coordinator, Sessions: ownedInputSessions{store: st, orchestrator: orchestrator.ID}}
+	// This fixture isolates workflow attention/input delivery. Consume the
+	// independent start notice through its existing fake runtime first.
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
 	s.d.Runtime = rt
 	// Model a crash/race before Service.Launch records the returned target.
 	root, err := rt.Launch(t.Context(), read(t, s, i.ID))

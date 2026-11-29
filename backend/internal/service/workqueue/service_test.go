@@ -16,6 +16,7 @@ import (
 )
 
 type fakeRuntime struct {
+	store                    *sqlite.Store
 	starting                 bool
 	leads                    map[string]domain.SessionRecord
 	work                     map[string]domain.CoordinationWork
@@ -30,6 +31,10 @@ type fakeRuntime struct {
 	notices                  map[string]bool
 	messages                 int
 	progressHook             func()
+}
+
+func (r *fakeRuntime) NotifyQueueState(context.Context, domain.WorkQueueStateNotice) error {
+	return nil
 }
 
 func (r *fakeRuntime) Inspect(_ context.Context, i domain.WorkQueueItem) (Inspection, error) {
@@ -87,9 +92,24 @@ func (r *fakeRuntime) Lead(_ context.Context, id string) (domain.SessionRecord, 
 	v, ok := r.leads[id]
 	return v, ok, nil
 }
-func (r *fakeRuntime) Stop(_ context.Context, _ domain.WorkQueueItem, _ int64) error {
+func (r *fakeRuntime) Stop(ctx context.Context, item domain.WorkQueueItem, generation int64) error {
 	r.stops++
-	return r.stopError
+	if r.stopError != nil {
+		return r.stopError
+	}
+	if r.store != nil {
+		pause, found, err := r.store.GetWorkQueuePause(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		if !found || pause.Generation != generation {
+			if err := r.store.SaveWorkQueuePause(ctx, item.ID, generation, domain.WorkQueuePause{Generation: generation}); err != nil {
+				return err
+			}
+		}
+		return r.store.MarkWorkQueuePauseStopped(ctx, item.ID, generation)
+	}
+	return nil
 }
 func (r *fakeRuntime) Resume(_ context.Context, _ domain.WorkQueueItem, _ int64) error {
 	r.resumes++
@@ -118,7 +138,7 @@ func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
 	if err := st.UpsertProject(t.Context(), domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	rt := &fakeRuntime{leads: map[string]domain.SessionRecord{}, work: map[string]domain.CoordinationWork{}, ready: map[string]bool{}}
+	rt := &fakeRuntime{store: st, leads: map[string]domain.SessionRecord{}, work: map[string]domain.CoordinationWork{}, ready: map[string]bool{}}
 	svc := New(Deps{Store: st, Runtime: rt, Defaults: func(context.Context, domain.ProjectRecord) (domain.WorkQueueSettings, error) {
 		return settingsFixture(), nil
 	}})

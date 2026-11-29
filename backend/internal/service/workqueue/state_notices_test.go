@@ -1,0 +1,502 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+)
+
+type stateNoticeRuntime struct {
+	*fakeRuntime
+	notice      SessionRuntime
+	failPublish bool
+}
+
+func (r *stateNoticeRuntime) NotifyQueueState(ctx context.Context, n domain.WorkQueueStateNotice) error {
+	// Exercise the crash window after outbox reservation but before publication.
+	if err := r.notice.NotifyQueueState(ctx, n); err != nil {
+		return err
+	}
+	if r.failPublish {
+		return errors.New("publication interrupted")
+	}
+	return nil
+}
+
+type stateNoticeDelivery struct {
+	store            *sqlite.Store
+	conversation     string
+	messages         []string
+	entered, release chan struct{}
+}
+
+func (d *stateNoticeDelivery) Submit(ctx context.Context, target domain.SessionID, message, key string, _ domain.SessionID, metadata *domain.MessageMetadata) error {
+	if d.entered != nil {
+		close(d.entered)
+		<-d.release
+		d.entered = nil
+	}
+	d.messages = append(d.messages, message)
+	now := time.Now().UTC()
+	_, err := d.store.AppendUserMessage(ctx, d.conversation, target, "state-generation", domain.ConversationMessage{ID: "message-" + key, Text: message, ClientMessageID: key, Origin: domain.MessageOriginAutomation, MessageMetadata: metadata}, "turn-"+key, now)
+	if err != nil {
+		return err
+	}
+	return d.store.BindTurnToProvider(ctx, "turn-"+key, "provider-"+key, now)
+}
+func (*stateNoticeDelivery) Steer(context.Context, domain.SessionID, string, string, domain.SessionID, bool, *domain.MessageMetadata) (string, error) {
+	return "", errors.New("unexpected steer")
+}
+
+func stateNoticeFixture(t *testing.T) (*Service, *sqlite.Store, *stateNoticeRuntime, *coordination.Service, *stateNoticeDelivery, domain.SessionID) {
+	t.Helper()
+	s, st, fake := fixture(t)
+	now := time.Now().UTC()
+	orch, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := st.CreateConversation(t.Context(), "state-conversation", domain.ConversationScopeSession, "p", orch.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClaimChatControllerGeneration(t.Context(), orch.ID, "state-generation"); err != nil {
+		t.Fatal(err)
+	}
+	delivery := &stateNoticeDelivery{store: st, conversation: conv.ID}
+	c := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	r := &stateNoticeRuntime{fakeRuntime: fake, notice: SessionRuntime{Store: st, Coordination: c}}
+	s.d.Runtime = r
+	return s, st, r, c, delivery, orch.ID
+}
+func currentStateNotice(t *testing.T, st *sqlite.Store) domain.WorkQueueStateNotice {
+	t.Helper()
+	n, found, err := st.GetWorkQueueStateNotice(t.Context(), "p")
+	if err != nil || !found {
+		t.Fatal(n, found, err)
+	}
+	return n
+}
+func stopQueue(t *testing.T, s *Service) {
+	t.Helper()
+	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+}
+func stateNoticeTask(t *testing.T, s *Service, st *sqlite.Store, r *stateNoticeRuntime, orch domain.SessionID) domain.WorkQueueItem {
+	t.Helper()
+	item := add(t, s, "state-task", view(t, s).Lanes[0].ID)
+	claimed, found, err := st.ClaimWorkQueueItem(t.Context(), "p", "state-attempt", "state-dispatch", time.Now())
+	if err != nil || !found || claimed.ID != item.ID {
+		t.Fatal(claimed, found, err)
+	}
+	now := time.Now().UTC()
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, DisplayName: "Notice task", Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, ClientRequestID: domain.CoordinationWorkDeliveryID(domain.WorkQueueLeadRequestID(item.ID)), ClientRequestCommitted: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CommitClientRequestSession(t.Context(), lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	lead, _, err = st.GetSession(t.Context(), lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindTaskAgent, TaskParentID: lead.ID, DisplayName: "Cross check", Mode: domain.SessionModeChat, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed.LeadSessionID, claimed.OrchestratorID, claimed.Phase = lead.ID, orch, "running"
+	if err := st.UpdateWorkQueueItem(t.Context(), claimed); err != nil {
+		t.Fatal(err)
+	}
+	r.leads[item.ID] = lead
+	return read(t, s, item.ID)
+}
+
+func TestQueueStateNoticesDeliverWhileOrdinaryWorkHeld(t *testing.T) {
+	s, st, r, c, delivery, orch := stateNoticeFixture(t)
+	start(t, s)
+	sweep(t, s, 1)
+	started := currentStateNotice(t, st)
+	if err := c.Process(t.Context(), started.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	item := stateNoticeTask(t, s, st, r, orch)
+	attention := SessionRuntime{Store: st, Coordination: c}
+	if err := attention.NotifyAttention(t.Context(), item, Progress{Boundary: "ended", Reason: missingPRAttention}); !errors.Is(err, errRecoveryPending) {
+		t.Fatal(err)
+	}
+	root := domain.CoordinationWork{ID: domain.WorkQueueLeadRequestID(item.ID), RequestHash: "root", CallerSessionID: orch, TargetSessionID: item.LeadSessionID, Operation: "spawn", PayloadJSON: "{}", WakeState: "pending", CreatedAt: time.Now()}
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), root); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishCoordinationWork(t.Context(), root.ID, "interrupted", "", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	stopQueue(t, s)
+	sweep(t, s, 1)
+	stopped := currentStateNotice(t, st)
+	for _, want := range []string{"NO ACTION NEEDED", "Work queue stopped", "Project: p", item.ID, string(item.LeadSessionID), "Cross check", "no queue work will or should continue", "Do not message, restart or resume", "notified when the queue resumes"} {
+		if !strings.Contains(stopped.Message, want) {
+			t.Errorf("missing %q in %s", want, stopped.Message)
+		}
+	}
+	if len(stopped.Message) > 3000 || stopped.Stage != noticeSettled {
+		t.Fatal(stopped)
+	}
+	for _, id := range []string{root.ID, "queue-attention-" + item.ID + "-ended"} {
+		work, _, err := st.GetCoordinationWork(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held, err := s.HoldWork(t.Context(), work); err != nil || !held {
+			t.Fatal("ordinary work not held", id, held, err)
+		}
+		if err := c.Process(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Process(t.Context(), stopped.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 2 {
+		t.Fatal("stop notice held or ordinary work delivered", delivery.messages)
+	}
+	stopQueue(t, s)
+	sweep(t, s, 2)
+	if currentStateNotice(t, st).RequestID != stopped.RequestID {
+		t.Fatal("repeat stop duplicated notice")
+	}
+	start(t, s)
+	// This message confirms scheduling intent, never successful restoration.
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	resumed := currentStateNotice(t, st)
+	if err := c.Process(t.Context(), resumed.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 3 || !strings.Contains(resumed.Message, "can continue automatically under the existing queue controls") || !strings.Contains(resumed.Message, "No manual restart or messages are needed") {
+		t.Fatal(delivery.messages)
+	}
+}
+
+func TestQueueStateNoticeSupersessionAndRecovery(t *testing.T) {
+	s, st, r, c, delivery, _ := stateNoticeFixture(t)
+	start(t, s)
+	r.failPublish = true
+	if err := s.reconcileStateNotice(t.Context(), "p"); err == nil {
+		t.Fatal("missing simulated crash")
+	}
+	first := currentStateNotice(t, st)
+	// Rebuild the service as recovery would, retaining only durable state.
+	s = New(s.d)
+	c = coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	r.notice.Coordination = c
+	r.failPublish = false
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListOutstandingCoordinationWork(t.Context(), 100)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("reservation duplicated across recovery", rows, err)
+	}
+	if _, err := st.AdvanceWorkQueueEpoch(t.Context(), "p", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	if currentStateNotice(t, st).RequestID != first.RequestID {
+		t.Fatal("recovery or repeated start created notice")
+	}
+	stopQueue(t, s)
+	sweep(t, s, 1)
+	stopped := currentStateNotice(t, st)
+	start(t, s)
+	sweep(t, s, 1)
+	resumed := currentStateNotice(t, st)
+	for _, n := range []domain.WorkQueueStateNotice{stopped, first, resumed} {
+		if err := c.Process(t.Context(), n.RequestID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(delivery.messages) != 1 || delivery.messages[0] != resumed.Message {
+		t.Fatal("stale/out-of-order notices delivered", delivery.messages)
+	}
+	for _, n := range []domain.WorkQueueStateNotice{first, stopped} {
+		w, _, err := st.GetCoordinationWork(t.Context(), n.RequestID)
+		if err != nil || w.Outcome != "cancelled" {
+			t.Fatal("superseded notice not retired", w, err)
+		}
+	}
+}
+
+func TestQueueStopNoticeWaitsForDurableShutdownAndReportsFailure(t *testing.T) {
+	s, st, r, _, _, orch := stateNoticeFixture(t)
+	start(t, s)
+	item := stateNoticeTask(t, s, st, r, orch)
+	// A recovery pause is not confirmation that the controller stopped.
+	item.Phase = "paused"
+	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	stopQueue(t, s)
+	r.stopError = errors.New("shutdown unavailable")
+	now := time.Now().UTC()
+	s.d.Now = func() time.Time { return now }
+	sweep(t, s, 1)
+	pending := currentStateNotice(t, st)
+	if pending.Stage != noticeStopping || !strings.Contains(pending.Message, "Shutdown is not yet confirmed") {
+		t.Fatal(pending)
+	}
+	for range 2 {
+		now = now.Add(time.Minute)
+		sweep(t, s, 1)
+	}
+	failed := currentStateNotice(t, st)
+	if failed.Stage != noticeStopFailed || !strings.Contains(failed.Message, "may still be running") || strings.Contains(failed.Message, "Their work is stopped") {
+		t.Fatal(failed)
+	}
+	r.stopError = nil
+	item = read(t, s, item.ID)
+	if err := s.Retry(t.Context(), "p", item.ID, item.Revision); err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	stopped := currentStateNotice(t, st)
+	if stopped.Stage != noticeSettled || stopped.RequestID == failed.RequestID {
+		t.Fatal(stopped)
+	}
+}
+
+func TestQueueNoticeDeliveryPreservesOrderWithoutDelayingStop(t *testing.T) {
+	s, st, _, c, delivery, _ := stateNoticeFixture(t)
+	start(t, s)
+	sweep(t, s, 1)
+	first := currentStateNotice(t, st)
+	delivery.entered, delivery.release = make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- c.Process(t.Context(), first.RequestID) }()
+	<-delivery.entered
+	// Notice admission owns the ordering lock, but Stop must remain immediate.
+	lock := s.noticeLock("p")
+	if lock.TryLock() {
+		lock.Unlock()
+		t.Fatal("notice dispatch did not serialize newer notices")
+	}
+	stopped := make(chan error, 1)
+	go func() { _, err := s.SetRunning(t.Context(), "p", 0, false); stopped <- err }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			close(delivery.release)
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		close(delivery.release)
+		t.Fatal("notice delivery delayed durable Stop")
+	}
+	if view(t, s).Queue.Running {
+		close(delivery.release)
+		t.Fatal("Stop intent not saved")
+	}
+	close(delivery.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sweep(t, s, 1)
+	last := currentStateNotice(t, st)
+	if err := c.Process(t.Context(), last.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 2 || delivery.messages[0] != first.Message || delivery.messages[1] != last.Message {
+		t.Fatal(delivery.messages)
+	}
+}
+
+func TestQueueStateNoticeContextIsBoundedAndScoped(t *testing.T) {
+	s, st, r, c, delivery, orch := stateNoticeFixture(t)
+	start(t, s)
+	item := stateNoticeTask(t, s, st, r, orch)
+	if err := s.SetLanePaused(t.Context(), "p", item.LaneID, true); err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := st.ListSessions(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var child domain.SessionID
+	for _, rec := range sessions {
+		if rec.TaskParentID == item.LeadSessionID {
+			child = rec.ID
+			if err := st.SetTaskAgentState(t.Context(), rec.ID, true, false, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_, err = st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, DisplayName: "Unrelated manual work", CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopQueue(t, s)
+	sweep(t, s, 1)
+	n := currentStateNotice(t, st)
+	if strings.Contains(n.Message, "Unrelated manual work") {
+		t.Fatal("notice escaped queue scope", n.Message)
+	}
+	if err := c.Process(t.Context(), n.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	n = currentStateNotice(t, st)
+	if err := c.Process(t.Context(), n.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := st.GetSession(t.Context(), child)
+	if err != nil || !rec.TaskAgentLocked || !view(t, s).Lanes[0].Paused || r.resumes != 0 || len(delivery.messages) != 2 {
+		t.Fatalf("notice controls: locked=%v lanePaused=%v resumes=%d messages=%v err=%v", rec.TaskAgentLocked, view(t, s).Lanes[0].Paused, r.resumes, delivery.messages, err)
+	}
+	// Long labels/large queues must retain the policy and complete IDs, with
+	// explicit counts for context omitted from the concise message.
+	n.Running = false
+	n.Affected = nil
+	for index := range 80 {
+		task := domain.WorkQueueNoticeTask{ID: fmt.Sprintf("task-%03d", index), Title: strings.Repeat("name ", 24)}
+		for agent := range 12 {
+			task.Agents = append(task.Agents, domain.WorkQueueNoticeAgent{ID: domain.SessionID(fmt.Sprintf("agent-%03d-%03d", index, agent)), Name: strings.Repeat("agent ", 20)})
+		}
+		n.Affected = append(n.Affected, task)
+	}
+	message, err := s.stateNoticeMessage(t.Context(), n, nil)
+	if err != nil || len(message) > 3000 || !strings.Contains(message, "more queue-owned tasks") || !strings.Contains(message, "other associated agents") || !strings.Contains(message, "Do not message, restart or resume them") {
+		t.Fatal(message, err)
+	}
+}
+
+func TestPendingStopNoticeStaysScheduledAfterOwnersRetire(t *testing.T) {
+	s, st, r, _, _, orch := stateNoticeFixture(t)
+	start(t, s)
+	item := stateNoticeTask(t, s, st, r, orch)
+	stopQueue(t, s)
+	r.stopError = errors.New("still stopping")
+	sweep(t, s, 1)
+	if !currentStateNotice(t, st).Published {
+		t.Fatal("stopping notice not reserved")
+	}
+	// Crash after durable cancellation released the last lane, before a final
+	// notice could be reserved. Recovery must still reconcile this project.
+	item = read(t, s, item.ID)
+	now := time.Now().UTC()
+	item.State, item.Phase, item.Outcome, item.CompletedAt = "completed", "completed", "cancelled", &now
+	if err := st.UpdateWorkQueueItem(t.Context(), item); err != nil {
+		t.Fatal(err)
+	}
+	queues, err := st.ListScheduledWorkQueues(t.Context())
+	if err != nil || len(queues) != 1 {
+		t.Fatal("lost pending confirmed-stop notice", queues, err)
+	}
+	s = New(s.d)
+	sweep(t, s, 1)
+	if currentStateNotice(t, st).Stage != noticeSettled {
+		t.Fatal("recovery did not finalize stopped notice")
+	}
+}
+
+func TestQueueStopNoticeUsesRuntimeConfirmation(t *testing.T) {
+	s, st, r, c, delivery, orch := stateNoticeFixture(t)
+	start(t, s)
+	item := stateNoticeTask(t, s, st, r, orch)
+	sessions, err := st.ListSessions(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range sessions {
+		if rec.ID == item.LeadSessionID || rec.TaskParentID == item.LeadSessionID {
+			if _, err := st.CreateConversation(t.Context(), "stop-"+string(rec.ID), domain.ConversationScopeSession, "p", rec.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.ClaimChatControllerGeneration(t.Context(), rec.ID, "stop-generation"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	controllers := &unconfirmedFollowupSessions{followupSessions: &followupSessions{store: st, caller: orch, lead: item.LeadSessionID}, refuse: true}
+	r.notice.Sessions = controllers
+	stopQueue(t, s)
+	generation := view(t, s).Queue.Generation
+	if err := r.notice.Stop(t.Context(), item, generation); err == nil {
+		t.Fatal("partial shutdown succeeded")
+	}
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	pending := currentStateNotice(t, st)
+	if pending.Stage != noticeStopping {
+		t.Fatal("capture alone proved shutdown", pending)
+	}
+	if err := c.Process(t.Context(), pending.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	controllers.refuse = false
+	if err := r.notice.Stop(t.Context(), item, generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := currentStateNotice(t, st)
+	if stopped.Stage != noticeSettled {
+		t.Fatal(stopped)
+	}
+	if err := c.Process(t.Context(), stopped.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 2 || !strings.Contains(delivery.messages[0], "not yet confirmed") || !strings.Contains(delivery.messages[1], "Their work is stopped") {
+		t.Fatal(delivery.messages)
+	}
+}
+
+type noticeAdmissionRaceStore struct {
+	coordination.Store
+	stop func()
+}
+
+func (s noticeAdmissionRaceStore) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
+	s.stop()
+	return s.Store.BeginCoordinationDispatch(ctx, id, mode, launch, now)
+}
+
+func TestQueueNoticeDispatchTransactionFencesLateStop(t *testing.T) {
+	s, st, _, _, delivery, _ := stateNoticeFixture(t)
+	start(t, s)
+	sweep(t, s, 1)
+	first := currentStateNotice(t, st)
+	raceStore := noticeAdmissionRaceStore{Store: st, stop: func() { stopQueue(t, s) }}
+	c := coordination.New(coordination.Deps{Store: raceStore, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	if err := c.Process(t.Context(), first.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.messages) != 0 {
+		t.Fatal("late Stop lost to notice admission", delivery.messages)
+	}
+	if err := c.Process(t.Context(), first.RequestID); err != nil {
+		t.Fatal(err)
+	}
+	work, _, err := st.GetCoordinationWork(t.Context(), first.RequestID)
+	if err != nil || work.Outcome != "cancelled" {
+		t.Fatal(work, err)
+	}
+}

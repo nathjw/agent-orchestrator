@@ -171,6 +171,13 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 
 // HoldWork defers queue-owned callbacks and interrupted outcomes while paused.
 func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+	if project, notice := domain.WorkQueueStateNoticeProject(w); notice {
+		if w.Phase == "running" || w.Phase == "finished" {
+			return false, nil
+		}
+		current, found, err := s.d.Store.GetWorkQueueStateNotice(ctx, project)
+		return !found || !matchesStateNotice(w, current), err
+	}
 	st, ok := s.d.Store.(interface {
 		WorkQueueItemForRequest(context.Context, string) (domain.WorkQueueItem, bool, error)
 	})
@@ -345,6 +352,12 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 
 // Reconcile advances persisted facts, never relying on a remembered agent ping.
 func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool, error) {
+	// Notice retries are independent of workflow failure budgets and queue errors.
+	defer func() {
+		if err := s.reconcileStateNotice(ctx, project); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "work queue: state notice", "project", project, "error", err)
+		}
+	}()
 	q, ok, err := s.d.Store.GetWorkQueue(ctx, project)
 	if err != nil || !ok {
 		return false, err
@@ -564,7 +577,14 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			return s.save(ctx, i)
 		}
 		if i.Phase == "paused" && !i.CancelRequested {
-			return false, nil
+			pause, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
+			if err != nil {
+				return false, err
+			}
+			// Recovery can mark a live controller paused before any shutdown.
+			if !found || paused && pause.Stopped {
+				return false, nil
+			}
 		}
 		if found {
 			if err := s.d.Runtime.Stop(ctx, i, q.Generation); err != nil {

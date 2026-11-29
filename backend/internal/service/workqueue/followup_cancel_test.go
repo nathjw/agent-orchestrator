@@ -94,6 +94,7 @@ func TestCompletedFollowupCancellationRemainsCompleteWithExitedUnsettledOwners(t
 			if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
 				t.Fatal(err)
 			}
+			sweep(t, s, 1) // Publish the independent queue-stop notice.
 			if scheduled, err := st.ListScheduledWorkQueues(t.Context()); err != nil || len(scheduled) != 0 {
 				t.Error("confirmed cancellation kept a stopped queue scheduled", scheduled, err)
 			}
