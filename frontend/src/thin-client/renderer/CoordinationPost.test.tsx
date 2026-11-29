@@ -214,3 +214,17 @@ it.each(["future_state", "constructor"])("keeps an unfamiliar %s report state re
 	expect(screen.getByRole("article", { name: "Agent report from Orchestrator" })).toBeVisible();
 	expect(screen.getByText(state)).not.toBeVisible();
 });
+
+// Work-queue launch delivers a deferred automation message with task-owned paths.
+it.each([["1", true], ["1", false], ["0", false]] as const)("shows queued assignment files from the receiving task on its host (thin=%s, sender=%s)", async (thin, sender) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", thin);
+	const brief = "Implement the attached specification. ".repeat(100);
+	const text = `${sender ? '[from proj-7 "Orchestrator"] ' : ""}${brief}\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-1.txt\n- .ao/attachments/attachment-2.png`;
+	const assignment = sender ? message(text) : { ...message(text), senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined };
+	const snapshot = { ...chat(assignment), sessionId: "receiving-task" };
+	renderChat(<ChatWorkspace snapshot={snapshot} assetBaseUrl="https://task-host.example" />);
+	const files = await screen.findByRole("list", { name: "Assignment attachments" });
+	expect(files).toBeVisible();
+	expect(within(files).getByText("attachment-1.txt")).toBeVisible();
+	expect(within(files).getByRole("img")).toHaveAttribute("src", "https://task-host.example/api/v1/sessions/receiving-task/preview/files/.ao/attachments/attachment-2.png");
+});

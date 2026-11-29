@@ -3,6 +3,7 @@ package sessionmanager
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +146,27 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 			if len(launcher.queued) != 0 || len(launcher.turns) != 0 {
 				t.Fatal("attachments started a turn before the saved assignment", launcher.queued, launcher.turns)
 			}
+			// The task must remain self-contained after queue attachment cleanup.
+			if err := m.attachments.ForWorkQueue().RemoveSession(t.Context(), "wq-files"); err != nil {
+				t.Fatal(err)
+			}
+			file, _, err := m.attachments.Open(t.Context(), rec.ID, "attachment-1.txt")
+			if err != nil {
+				t.Fatal("task preview lost its canonical attachment", err)
+			}
+			canonical, err := io.ReadAll(file)
+			_ = file.Close()
+			if err != nil || string(canonical) != "spec" {
+				t.Fatal("task copy changed", string(canonical), err)
+			}
 			stored := st.sessions[rec.ID]
+			// Recreating the workspace projection needs only the task's copies.
+			if err := os.RemoveAll(filepath.Join(stored.Metadata.WorkspacePath, attachmentsDir)); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.restoreAttachments(t.Context(), rec.ID, ports.WorkspaceInfo{Path: stored.Metadata.WorkspacePath}); err != nil {
+				t.Fatal(err)
+			}
 			data, err := os.ReadFile(filepath.Join(stored.Metadata.WorkspacePath, ".ao/attachments/attachment-1.txt"))
 			if err != nil || string(data) != "spec" {
 				t.Fatal("attachments not ready for deferred assignment", string(data), err)

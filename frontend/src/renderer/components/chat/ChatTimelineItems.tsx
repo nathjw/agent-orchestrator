@@ -1352,7 +1352,11 @@ export function HumanMessage({
  * A message from a worker, automation, or the daemon. Attribution comes from the
  * durable origin field, never from a prefix parsed out of the text.
  */
-export function OriginMessage({ message }: { message: ConversationMessage }) {
+export function OriginMessage({ message, sessionId, apiBaseUrl = getApiBaseUrl() }: {
+	message: ConversationMessage;
+	sessionId: string;
+	apiBaseUrl?: string | null;
+}) {
 	const [expanded, setExpanded] = useState(false);
 	const senderSessionId = message.senderSessionId?.trim();
 	const senderProjectId = message.senderProjectId?.trim();
@@ -1361,11 +1365,19 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
 		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(message.text, senderSessionId) : message.text;
-	const longReport = visibleText.length > ORIGIN_REPORT_COLLAPSE_AT;
+	const { body, attachments } = stagedAttachmentParts(visibleText);
+	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
 	const preview = longReport
-		? originReportPreview(visibleText)
-		: visibleText;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return <CoordinationPost text={visibleText} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel} />;
+		? originReportPreview(body)
+		: body;
+	// Queue assignments own their staged files in the receiving task, even
+	// though the message is attributed to the project orchestrator.
+	const files = <StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Assignment attachments" className="mt-2" />;
+	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+		<CoordinationPost text={body} originalText={visibleText} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel}>
+			{files}
+		</CoordinationPost>
+	);
 
 	return (
 		<AutomationMessageFrame
@@ -1377,8 +1389,9 @@ export function OriginMessage({ message }: { message: ConversationMessage }) {
 					<OriginPreviewMarkdown text={preview} />
 				</div>
 			) : (
-				<ChatMarkdown text={visibleText} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
+				<ChatMarkdown text={body} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
 			)}
+			{files}
 			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
 		</AutomationMessageFrame>
 	);

@@ -6535,8 +6535,8 @@ function TimelineItem({
 			);
 		}
 		return (
-			<FromAgent item={item} queued={queued}>
-				<AutomationMessage message={item} queued={queued} fallback={<OriginMessage message={item} />} />
+			<FromAgent item={item} queued={queued} sessionId={sessionId} apiBaseUrl={apiBaseUrl}>
+				<AutomationMessage message={item} queued={queued} fallback={<OriginMessage message={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />} />
 			</FromAgent>
 		);
 	}
@@ -6561,7 +6561,7 @@ function TimelineItem({
 	if (isSteer(item)) {
 		const annotations = steeredBrowserFeedback(item);
 		return (
-			<FromAgent item={item}>
+			<FromAgent item={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl}>
 				{annotations ? (
 					<SteeredBrowserFeedback annotations={annotations} />
 				) : (
