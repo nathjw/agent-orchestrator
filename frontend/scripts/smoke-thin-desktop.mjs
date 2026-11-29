@@ -1657,10 +1657,14 @@ try {
 			feedbackSteer = steer;
 			await page.reload();
 			await expect(page.getByText("I’ll address the findings and verify the affected checks.", { exact: true })).toBeVisible();
-			await expect(page.getByTestId("pull-request-event")).toHaveCount(feedbackBaseline ? 0 : 2);
+			await expect(page.getByTestId("pull-request-event")).toHaveCount(feedbackBaseline ? 0 : 1);
 			if (!feedbackBaseline) {
-				await expect(page.getByText("Keep the existing retry behavior.", { exact: true })).toBeVisible();
-				await expect(page.getByText("The migration IDs collide with shipped migrations.", { exact: true })).toBeVisible();
+				const event = page.getByTestId("pull-request-event");
+				await expect(event).toContainText("Review feedback on #6974");
+				const showMore = event.getByRole("button", { name: "Show more" });
+				if (await showMore.count()) await showMore.click();
+				await expect(event).toContainText("Keep the existing retry behavior.");
+				await expect(event).toContainText("The migration IDs collide with shipped migrations.");
 				await expect(page.getByText(/Address the entire feedback set/)).toHaveCount(0);
 			}
 			await page.screenshot({ path: join(evidence, `feedback-${steer ? "steer" : "message"}-${feedbackBaseline ? "before" : "after"}.png`) });

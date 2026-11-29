@@ -71,10 +71,11 @@ export type Automation =
 	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[] }
 	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string }
 	| { kind: "reviewFeedback"; events: ReviewFeedbackEvent[] }
+	| { kind: "reviewSnapshot"; pr: PullRequestRef; body: string }
 	| { kind: "mergeConflict"; pr: PullRequestRef }
 	| { kind: "notice"; notice: AutomationNotice };
 
-type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "changesRequested" }>;
+type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "changesRequested" | "reviewSnapshot" }>;
 
 /* -------------------------------------------------------------------------- */
 /* reading                                                                     */
@@ -163,31 +164,22 @@ function readReviewFeedback(text: string): Extract<Automation, { kind: "reviewFe
 	}
 	if (!Number.isSafeInteger(number) || number <= 0) return null;
 	const pr = { number, url: footer[1] };
-	const sections = text.slice(0, footerAt).trimEnd().split(/\n\n(?=A changes-requested review from @)/);
-	const events: ReviewFeedbackEvent[] = [];
-	for (const [index, section] of sections.entries()) {
-		const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(section);
-		// Bodies can quote the next section's heading. Only accept a boundary
-		// after the preceding section's daemon-written ID trailer; otherwise
-		// retain the original message instead of inventing reviewer attribution.
-		if (index < sections.length - 1) {
-			const trailer = announced
-				? /\n   Comment ID: \S+\s*$/
-				: /\nReview ID: \S+(?:\nReviewed commit: \S+)?\s*$/;
-			if (!trailer.test(section)) return null;
-		}
-		if (announced && index === 0) {
-			const comments = reviewComments(section, Number(announced[1]), true);
-			if (!comments?.length) return null;
-			events.push({ kind: "reviewComments", pr, comments });
-			continue;
-		}
-		const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(section);
-		const review = reviewer ? changesRequested(section, true) : null;
-		if (!review) return null;
-		events.push({ kind: "changesRequested", pr: { ...pr, url: review.url ?? pr.url }, author: reviewer![1], body: review.body });
+	const body = text.slice(0, footerAt).trimEnd();
+	const announced = /^This feedback snapshot contains (\d+) unresolved review comment\(s\) for your PR\. The complete selected set is included in this single input\.\n/.exec(body);
+	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on your PR\.(?:\n|$)`).exec(body);
+	if (!announced && !reviewer) return null;
+	// Neither headings nor ID trailers delimit free-text bodies. A mixed batch
+	// is indistinguishable from a quoted batch fragment. Keep it as one PR
+	// snapshot without assigning identities to any embedded review headings.
+	if (/\n\nA changes-requested review from @/.test(body)) {
+		return { kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr, body }] };
 	}
-	return events.length ? { kind: "reviewFeedback", events } : null;
+	if (announced) {
+		const comments = reviewComments(body, Number(announced[1]), true);
+		return comments?.length ? { kind: "reviewFeedback", events: [{ kind: "reviewComments", pr, comments }] } : null;
+	}
+	const review = changesRequested(body, true);
+	return review ? { kind: "reviewFeedback", events: [{ kind: "changesRequested", pr: { ...pr, url: review.url ?? pr.url }, author: reviewer![1], body: review.body }] } : null;
 }
 
 function readPullRequestNudge(text: string): Automation | null {
@@ -536,7 +528,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 		pr: <ForgeLink url={pr.url} className="font-medium text-foreground" />,
 	};
 	// A narrow key keeps Trans's typing tractable; the full MessageKey union is too complex for it (TS2590).
-	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict"}`, author?: string) => (
+	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict" | "reviewSnapshot"}`, author?: string) => (
 		<Trans t={t} i18nKey={key} values={{ number: pr.number, author }} components={components} />
 	);
 	let tone = "text-status-in-review";
@@ -571,6 +563,10 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 			));
 			break;
 		}
+		case "reviewSnapshot":
+			heading = lead("chat.automation.reviewSnapshot");
+			detail = <Folded watch={automation.body}><ChatMarkdown text={automation.body} safeOrigin rehypePlugins={GITHUB_HTML} /></Folded>;
+			break;
 		case "changesRequested":
 			heading = lead("chat.automation.changesRequested", automation.author ? `@${automation.author}` : t("chat.automation.aoReviewer"));
 			detail = automation.body ? (

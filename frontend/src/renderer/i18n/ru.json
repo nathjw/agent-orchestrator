@@ -3588,6 +3588,7 @@
 	"chat.workedFor": "Время работы",
 	"chat.rollBackToHere": "Откатить до этого места",
 	"chat.taskNamed": "Новая задача с названием <task>{{title}}</task>",
+	"chat.automation.reviewSnapshot": "Отзывы по ревью <pr>#{{number}}</pr>",
 	"chat.automation.ciFailing": "<strong>Ошибка CI</strong> в <pr>#{{number}}</pr>",
 	"chat.automation.reviewComment": "<strong>{{author}}</strong> оставил(а) комментарий в <pr>#{{number}}</pr>",
 	"chat.automation.changesRequested": "<strong>{{author}}</strong> запросил(а) изменения в <pr>#{{number}}</pr>",

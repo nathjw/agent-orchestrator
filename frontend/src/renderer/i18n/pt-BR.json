@@ -3589,6 +3589,7 @@
 	"chat.workedFor": "Tempo de trabalho",
 	"chat.rollBackToHere": "Reverter até aqui",
 	"chat.taskNamed": "Nova tarefa chamada <task>{{title}}</task>",
+	"chat.automation.reviewSnapshot": "Comentários de revisão em <pr>#{{number}}</pr>",
 	"chat.automation.ciFailing": "<strong>CI falhando</strong> em <pr>#{{number}}</pr>",
 	"chat.automation.reviewComment": "<strong>{{author}}</strong> comentou em <pr>#{{number}}</pr>",
 	"chat.automation.changesRequested": "<strong>{{author}}</strong> pediu alterações em <pr>#{{number}}</pr>",

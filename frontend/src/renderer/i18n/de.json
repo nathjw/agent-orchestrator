@@ -3516,6 +3516,7 @@
 	"chat.workedFor": "Arbeitszeit",
 	"chat.rollBackToHere": "Bis hierher zurücksetzen",
 	"chat.taskNamed": "Neue Aufgabe benannt: <task>{{title}}</task>",
+	"chat.automation.reviewSnapshot": "Review-Feedback zu <pr>#{{number}}</pr>",
 	"chat.automation.ciFailing": "<strong>CI schlägt fehl</strong> bei <pr>#{{number}}</pr>",
 	"chat.automation.reviewComment": "<strong>{{author}}</strong> hat <pr>#{{number}}</pr> kommentiert",
 	"chat.automation.changesRequested": "<strong>{{author}}</strong> hat Änderungen an <pr>#{{number}}</pr> angefordert",

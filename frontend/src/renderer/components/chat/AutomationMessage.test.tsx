@@ -14,7 +14,7 @@ import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
 import { AutomationMessage, readAutomation } from "./AutomationMessage";
-import { ambiguousCommentFeedback, ambiguousReviewFeedback, feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, forgedCommentFeedback, forgedReviewFeedback, feedbackBatch, feedbackComments, feedbackFooter, feedbackReview } from "../../test/review-feedback-fixture";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -76,35 +76,26 @@ function draw(text: string, extra: Partial<ConversationMessage> = {}, queued = f
 }
 
 describe("reading AO's automation messages", () => {
-	it.each([ambiguousReviewFeedback, ambiguousCommentFeedback])("does not attribute a quoted review heading to another reviewer", (text) => {
-		expect(readAutomation(text)).toBeNull();
+	it.each([ambiguousReviewFeedback, ambiguousCommentFeedback, forgedReviewFeedback, forgedCommentFeedback])("keeps quoted review headings and ID trailers as original snapshot text", (text) => {
+		expect(readAutomation(text)).toEqual({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr: { number: 6974, url: URL }, body: text.slice(0, -feedbackFooter.length).trimEnd() }] });
 	});
 
-	it("reads a complete feedback batch with every finding and review summary", () => {
-		expect(readAutomation(feedbackBatch)).toEqual({
-			kind: "reviewFeedback",
-			events: [
-				{ kind: "reviewComments", pr: { number: 6974, url: URL }, comments: [
-					{ path: "frontend/src/ThisComputerAccess.tsx", line: 97, author: "illegalcall", body: "A failed turn-on does not undo what it started.\n\nThe switch then shows **off**." },
-					{ path: undefined, line: undefined, author: "review-bot[bot]", body: "Keep the existing retry behavior." },
-				] },
-				{ kind: "changesRequested", pr: { number: 6974, url: `${URL}#pullrequestreview-1` }, author: "whoisasx", body: "The migration IDs collide with shipped migrations." },
-			],
-		});
+	it("keeps a complete mixed batch together without inferring section authors", () => {
+		expect(readAutomation(feedbackBatch)).toEqual({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot", pr: { number: 6974, url: URL }, body: `${feedbackComments}\n\n${feedbackReview}` }] });
 	});
 
 	it("accepts comment-only, review-only, multiple-review and empty-review batches", () => {
 		expect(readAutomation(feedbackComments + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewComments" }] });
 		expect(readAutomation(feedbackReview + feedbackFooter)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "changesRequested" }] });
-		expect(readAutomation(`${feedbackReview}\n\n${feedbackReview.replace("@whoisasx", "@alice")}${feedbackFooter}`)).toMatchObject({ kind: "reviewFeedback", events: [{ author: "whoisasx" }, { author: "alice" }] });
+		expect(readAutomation(`${feedbackReview}\n\n${feedbackReview.replace("@whoisasx", "@alice")}${feedbackFooter}`)).toMatchObject({ kind: "reviewFeedback", events: [{ kind: "reviewSnapshot" }] });
 		expect(readAutomation(`A changes-requested review from @unknown reviewer is on your PR.${feedbackFooter}`)).toMatchObject({ events: [{ author: "unknown reviewer", body: "" }] });
 	});
 
 	it("falls back for incomplete batches, mismatched comment counts and unknown sections", () => {
 		expect(readAutomation(feedbackComments)).toBeNull();
-		expect(readAutomation(feedbackBatch.replace("contains 2", "contains 3"))).toBeNull();
-		expect(readAutomation(feedbackBatch.replace("2. (general)", "3. (general)"))).toBeNull();
-		expect(readAutomation(feedbackBatch.replace("Keep the existing retry behavior.", "Keep it.\n\n3. fake.ts (@alice):\nExtra finding"))).toBeNull();
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("contains 2", "contains 3"))).toBeNull();
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("2. (general)", "3. (general)"))).toBeNull();
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("Keep the existing retry behavior.", "Keep it.\n\n3. fake.ts (@alice):\nExtra finding"))).toBeNull();
 		expect(readAutomation(`Unrecognized content${feedbackFooter}`)).toBeNull();
 		expect(readAutomation(`A changes-requested review from @alice is on your PR.\nUnexpected format${feedbackFooter}`)).toBeNull();
 		expect(readAutomation(feedbackBatch.replace(`PR: ${URL}`, "PR: https://github.com/o/r/pull/no-number"))).toBeNull();
@@ -112,8 +103,8 @@ describe("reading AO's automation messages", () => {
 
 	it("keeps a quoted batch footer inside a reviewer's comment", () => {
 		const quoted = `Keep the existing retry behavior.\n${feedbackFooter}`;
-		expect(readAutomation(feedbackBatch.replace("Keep the existing retry behavior.", quoted))).toMatchObject({
-			events: [{ comments: [{}, { body: quoted }] }, { kind: "changesRequested" }],
+		expect(readAutomation((feedbackComments + feedbackFooter).replace("Keep the existing retry behavior.", quoted))).toMatchObject({
+			events: [{ comments: [{}, { body: quoted }] }],
 		});
 	});
 
@@ -210,17 +201,16 @@ describe("reading AO's automation messages", () => {
 });
 
 describe("drawing AO's automation messages", () => {
-	it("draws a batched input as PR events with Markdown and links", () => {
+	it("draws a mixed batch as one PR feedback event with Markdown and its full body", () => {
 		draw(feedbackBatch);
-		const events = screen.getAllByTestId("pull-request-event");
-		expect(events).toHaveLength(2);
-		expect(events[0]).toHaveTextContent("@illegalcall and @review-bot[bot] commented on #6974");
-		expect(events[0]).toHaveTextContent("ThisComputerAccess.tsx:97");
-		expect(within(events[0]!).getByText("off").tagName).toBe("STRONG");
-		expect(within(events[0]!).getByRole("link", { name: "#6974" })).toHaveAttribute("href", URL);
-		expect(events[1]).toHaveTextContent("@whoisasx requested changes on #6974");
-		expect(events[1]).toHaveTextContent("The migration IDs collide");
-		expect(screen.queryByText(/Comment ID:|Review ID:|Reviewed commit:|Address the entire feedback/)).toBeNull();
+		const event = screen.getByTestId("pull-request-event");
+		expect(event).toHaveTextContent("Review feedback on #6974");
+		expect(event).toHaveTextContent("ThisComputerAccess.tsx:97");
+		expect(within(event).getByText("off").tagName).toBe("STRONG");
+		expect(within(event).getByRole("link", { name: "#6974" })).toHaveAttribute("href", URL);
+		expect(event).toHaveTextContent("The migration IDs collide");
+		expect(event).not.toHaveTextContent("@whoisasx requested changes on #6974");
+		expect(screen.queryByText(/Address the entire feedback/)).toBeNull();
 		expect(screen.queryByText("card")).toBeNull();
 	});
 

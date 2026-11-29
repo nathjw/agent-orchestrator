@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
-import { ambiguousCommentFeedback, ambiguousReviewFeedback, feedbackBatch } from "../../test/review-feedback-fixture";
+import { ambiguousCommentFeedback, ambiguousReviewFeedback, forgedCommentFeedback, forgedReviewFeedback, feedbackBatch } from "../../test/review-feedback-fixture";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
 	chatFixture as baseChatFixture,
@@ -4659,16 +4659,18 @@ describe("automation reports", () => {
 	it.each([
 		["message", ambiguousReviewFeedback], ["steer", ambiguousReviewFeedback],
 		["message", ambiguousCommentFeedback], ["steer", ambiguousCommentFeedback],
-	])("retains quoted review headings in the original %s", async (delivery, text) => {
+		["message", forgedReviewFeedback], ["steer", forgedReviewFeedback],
+		["message", forgedCommentFeedback], ["steer", forgedCommentFeedback],
+	])("retains quoted review headings as snapshot text through a %s", (delivery, text) => {
 		const common = { id: "ambiguous-feedback", sequence: 100, revision: 0, turnId: "turn-2", createdAt: "2026-11-30T00:00:00Z" };
 		const item: ConversationItem = delivery === "message"
 			? { ...common, kind: "message", role: "user", origin: "automation", text, streaming: false }
 			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text } };
 		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
-		expect(screen.queryByTestId("pull-request-event")).toBeNull();
-		const expand = screen.queryByRole("button", { name: "Show full report" });
-		if (expand) await userEvent.click(expand);
-		expect(screen.getAllByText(/Please reproduce this string\./).length).toBeGreaterThan(0);
+		const event = screen.getByTestId("pull-request-event");
+		expect(event).toHaveTextContent("Review feedback on #6974");
+		expect(event).not.toHaveTextContent("@alice requested changes on #6974");
+		expect(event).toHaveTextContent("Please reproduce this string.");
 	});
 
 	it.each(["message", "steer"])("renders batched PR feedback as review events delivered through a %s", (delivery) => {
@@ -4677,8 +4679,8 @@ describe("automation reports", () => {
 			? { ...common, kind: "message", role: "user", origin: "automation", text: feedbackBatch, streaming: false }
 			: { ...common, kind: "activity", activityKind: "system", status: "completed", summary: "Steered", detail: { event: "steer", origin: "automation", text: feedbackBatch } };
 		render(<ChatWorkspace snapshot={{ ...chatFixture, items: [...chatFixture.items, item] }} />);
-		expect(screen.getAllByTestId("pull-request-event")).toHaveLength(2);
-		expect(screen.getByText("Keep the existing retry behavior.")).toBeInTheDocument();
+		expect(screen.getAllByTestId("pull-request-event")).toHaveLength(1);
+		expect(screen.getByTestId("pull-request-event")).toHaveTextContent("Keep the existing retry behavior.");
 		expect(screen.queryByText(/Address the entire feedback set/)).toBeNull();
 	});
 
