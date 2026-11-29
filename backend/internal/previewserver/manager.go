@@ -132,7 +132,7 @@ type sessionOperation struct {
 
 type persistedProcess struct {
 	SessionID domain.SessionID `json:"sessionId"`
-	// PID zero is pre-launch intent; restart cannot infer absence from it.
+	// PID zero is pre-launch intent; same-boot restart cannot infer absence.
 	PID       int       `json:"pid"`
 	Port      int       `json:"port"`
 	StartedAt time.Time `json:"startedAt"`
@@ -140,6 +140,9 @@ type persistedProcess struct {
 	// a previous daemon generation is stale by construction; reap refuses to
 	// kill unless the live process still carries this identity.
 	StartTime string `json:"startTime,omitempty"`
+	// BootID is captured before launch, so even an intent without a PID can
+	// be conclusively settled after a different kernel boot is observed.
+	BootID string `json:"bootId,omitempty"`
 }
 
 // OnExitFunc is invoked from the manager's wait goroutine when a managed
@@ -336,12 +339,18 @@ func (m *Manager) Start(
 		return stoppedStatus(sessionID), serviceError("PREVIEW_PORT_UNAVAILABLE", fmt.Sprintf("release selected preview port: %v", err))
 	}
 	reservation = nil
+	// Capture boot identity before project code can execute. A lost PID update
+	// remains uncertain within this boot, but a later boot proves shutdown.
+	boot, err := previewBootIdentity(ctx)
+	if err != nil {
+		return stoppedStatus(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("identify preview launch boot: %v", err))
+	}
 	// Journal intent before project code can execute. If the daemon dies before
 	// the PID replacement is durable, restart retains an uncertain obligation.
 	m.mu.Lock()
 	previous := append([]persistedProcess(nil), m.pendingProcesses...)
 	intentIndex := len(m.pendingProcesses)
-	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, Port: run.status.Port, StartedAt: run.status.StartedAt})
+	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, Port: run.status.Port, StartedAt: run.status.StartedAt, BootID: boot})
 	if err := m.writeProcessesLocked(); err != nil {
 		m.pendingProcesses = previous
 		m.mu.Unlock()

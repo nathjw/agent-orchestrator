@@ -41,6 +41,33 @@ func bootID() (string, error) {
 	return strings.TrimSpace(string(id)), err
 }
 
+// previewBootIdentity is independent of PID and wall-clock time. Failure to
+// identify the boot must prevent new launch intents that could never recover.
+func previewBootIdentity(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	var id string
+	var err error
+	switch runtime.GOOS {
+	case "linux":
+		id, err = bootID()
+	case "darwin":
+		var out []byte
+		out, err = aoprocess.CommandContext(ctx, "sysctl", "-n", "kern.bootsessionuuid").Output()
+		id = strings.TrimSpace(string(out))
+	default:
+		return "", errors.New("preview boot identity is unavailable on this platform")
+	}
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
+		return "", errors.New("empty preview boot identity")
+	}
+	return runtime.GOOS + ":" + id, nil
+}
+
 // previewProcessStartTime returns the kernel-reported start time of pid as an
 // opaque string, or "" when it cannot be read (the process is gone, or ps
 // failed). It is captured at launch and compared verbatim before any group
@@ -189,6 +216,18 @@ func forceKillPreviewPID(pid int, startTime string) error {
 // proves group shutdown; zombies cannot execute or retain a writable workspace.
 // A listing/probe failure is uncertainty, never an empty process inventory.
 func previewProcessGroupAbsent(ctx context.Context, p persistedProcess) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if p.BootID != "" {
+		boot, err := previewBootIdentity(ctx)
+		if err != nil {
+			return false, err
+		}
+		if p.BootID != boot {
+			return true, nil
+		}
+	}
 	if p.PID <= 0 {
 		return false, errors.New("invalid recorded preview process group")
 	}

@@ -171,10 +171,12 @@ resource operation lock. Task stop uses a separate confirmed preview shutdown
 path: launch intent is journaled before project code executes, then replaced
 with its PID and identity. Failed journal writes refuse launch or trigger
 confirmed rollback; clearing stop evidence also requires a successful write. A
-crash before the PID update leaves durable uncertain intent, never proof of
-absence. Retained process-group obligations survive root exit, ordinary stop,
-status expiry and daemon restart. A successful Unix process inventory must show
-no live group members before completion can commit. Failed probes or unreadable
+crash before the PID update leaves durable uncertain intent. The pre-launch
+kernel boot identity permits recovery after a positively identified later boot;
+same-boot restart or unavailable boot evidence never proves absence. Retained
+process-group obligations survive root exit, ordinary stop, status expiry and
+daemon restart. Within the same boot, a successful Unix process inventory must
+show no live group members before completion can commit. Failed probes or unreadable
 ownership records retain recovery ownership. Confirmation never signals an
 orphan through a possibly recycled root PID. Windows preview launches are refused
 before process creation because descendant shutdown cannot yet be confirmed on

@@ -162,3 +162,7 @@ func previewProcessGroupAbsent(ctx context.Context, p persistedProcess) (bool, e
 func previewLaunchSupported() error {
 	return serviceError("PREVIEW_UNSUPPORTED", "preview servers are unavailable on Windows until descendant shutdown can be confirmed")
 }
+
+func previewBootIdentity(context.Context) (string, error) {
+	return "", previewLaunchSupported()
+}
