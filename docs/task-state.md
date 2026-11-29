@@ -56,7 +56,10 @@ that cutoff, using the same typed-time predicate for candidate selection and
 command validation. Refreshing or discovering an older merged PR does not accept
 new work. Automatic merge archival runs the same aggregate completion command
 before archiving; it never substitutes an unconditional stop for acceptance.
-Explicit acceptance remains available. Background SCM observations
+Explicit acceptance remains available. Automatic merge archival has a 30-second
+deadline covering lookup, workflow admission and shutdown; post-archive workspace
+cleanup proceeds in the background so it cannot hold up the serial SCM poll.
+Background SCM observations
 return a retryable ownership conflict instead of waiting for an uncertain task
 stop, allowing unrelated tasks to keep refreshing. Branch-state reconciliation
 and runtime reaping follow the same skip-and-retry policy, retaining generation
@@ -80,7 +83,9 @@ confirmation. A successful spawn rollback clears obsolete launch identity only
 after both runtime and workspace destruction are confirmed.
 
 Terminal sends and raw terminal frames persist a generation-scoped input receipt
-before bytes leave the daemon. Returning from the write records a timestamp but
+before bytes leave the daemon. Automatic terminal protocol reports (focus,
+device, cursor and colour replies) do not represent work and do not create these
+receipts; mixed report/typed data remains input. Returning from the write records a timestamp but
 does not certify completion; a newer idle observation is required. Unfinished
 receipts survive restart. If the writer was interrupted, an explicit agent exit
 or a new runtime generation supplies the missing boundary. The upgrade marks
@@ -153,7 +158,14 @@ Side-provider descriptors persist their parent task, so shutdown also finds
 providers left behind by an earlier daemon. A missing descriptor or unknown
 probe does not establish shutdown unless its process and ownership lock are
 confirmed absent. Preview starts recheck task admission after acquiring their
-resource operation lock.
+resource operation lock. Task stop uses a separate confirmed preview shutdown
+path: retained process-group obligations survive root exit, ordinary stop,
+status expiry and daemon restart. A successful Unix process inventory must show
+no live group members before completion can commit. Failed probes or unreadable
+ownership records retain recovery ownership. Confirmation never signals an
+orphan through a possibly recycled root PID. Windows preview tree shutdown
+currently lacks conclusive descendant evidence and therefore retains recovery
+ownership rather than accepting root exit as proof.
 
 The previous bulk-archive eligibility walker has been removed. The conditional
 archive endpoint checks the durable completed lifecycle. HTTP input fences admit

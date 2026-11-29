@@ -738,7 +738,10 @@ func (c *connState) handleTerminal(msg clientMsg) {
 			release()
 			return
 		}
-		finish, err := c.mgr.beginTerminalInput(c.ctx, msg.ID)
+		finish := func() error { return nil }
+		if len(raw) > 0 && !terminalReports.Match(raw) {
+			finish, err = c.mgr.beginTerminalInput(c.ctx, msg.ID)
+		}
 		if err != nil {
 			release()
 			c.enqueue(serverMsg{Ch: chTerminal, ID: msg.ID, Type: msgError, Error: err.Error()})

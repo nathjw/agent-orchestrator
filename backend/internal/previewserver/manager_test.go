@@ -415,3 +415,20 @@ func TestPreviewStartRechecksTaskAfterWaitingForStop(t *testing.T) {
 		t.Fatalf("closed task started preview: %+v", got)
 	}
 }
+
+func TestTaskPreviewStopRefusesUnreadableOwnershipRegistry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, processRegistryFile)
+	original := []byte("{")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(slog.New(slog.DiscardHandler), dir)
+	if err := m.StopTaskPreview(t.Context(), "task"); err == nil {
+		t.Fatal("unreadable registry treated as empty")
+	}
+	actual, err := os.ReadFile(path)
+	if err != nil || string(actual) != string(original) {
+		t.Fatalf("unreadable ownership was overwritten: %q %v", actual, err)
+	}
+}

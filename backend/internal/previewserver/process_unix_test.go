@@ -3,6 +3,7 @@
 package previewserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -281,4 +282,46 @@ func TestSignalPreviewGroupAcceptsLstartRecord(t *testing.T) {
 	}
 	waitUntil(t, 2*time.Second, func() bool { return !sleeperRunning(t, cmd.Process.Pid) },
 		"preview recorded with lstart was not killed")
+}
+
+func TestPreviewGroupConfirmationRequiresSuccessfulInventory(t *testing.T) {
+	for _, tc := range []struct {
+		name, snapshot string
+		absent         bool
+		bad            bool
+	}{
+		{"live", "42 S\n77 R\n", false, false},
+		{"zombie", "42 Z\n77 S\n", true, false},
+		{"absent", "77 S\n", true, false},
+		{"empty", "", false, true},
+		{"malformed", "not-a-group S", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			absent, err := previewGroupAbsentInSnapshot(42, tc.snapshot)
+			if absent != tc.absent || (err != nil) != tc.bad {
+				t.Fatalf("absent=%v err=%v", absent, err)
+			}
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if absent, err := previewProcessGroupAbsent(ctx, persistedProcess{PID: 42}); err == nil || absent {
+		t.Fatalf("failed probe confirmed absence: %v %v", absent, err)
+	}
+}
+
+func TestTaskPreviewStopRetainsRecycledPIDWithoutSignaling(t *testing.T) {
+	cmd := startSleeper(t, "sleep", "60")
+	m := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
+	m.pendingProcesses = []persistedProcess{{SessionID: "task", PID: cmd.Process.Pid, StartTime: fakeStartTime}}
+	m.persistProcessesLocked()
+	if err := m.StopTaskPreview(t.Context(), "task"); err == nil {
+		t.Fatal("unrelated live group accepted as absent")
+	}
+	if !sleeperRunning(t, cmd.Process.Pid) {
+		t.Fatal("confirmation signaled a recycled process")
+	}
+	if len(m.pendingProcesses) != 1 {
+		t.Fatal("unconfirmed obligation forgotten")
+	}
 }

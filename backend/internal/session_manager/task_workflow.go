@@ -138,7 +138,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 		return err
 	}
 	if m.preview != nil {
-		if err := m.preview.StopSession(ctx, rec.ID); err != nil {
+		if err := m.preview.StopTaskPreview(ctx, rec.ID); err != nil {
 			return fmt.Errorf("stop task preview: %w", err)
 		}
 	}
@@ -306,6 +306,10 @@ func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) 
 // ArchiveCompletedDelivery is the automatic merge policy entry point. A merge
 // is a candidate, never authorization to cancel admitted work or ignore epochs.
 func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
+	// This runs in the serial SCM poll. Bound lookup, runner admission, local
+	// intake drains and stop effects together, including child-to-root routing.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return false, err
@@ -335,7 +339,7 @@ func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.Sessio
 			return false, err
 		}
 	}
-	result, err := m.commitTaskArchive(ctx, rec, false, domain.TaskArchive, task.Revision)
+	result, err := m.commitTaskArchive(ctx, rec, true, domain.TaskArchive, task.Revision)
 	return result.Freed, err
 }
 

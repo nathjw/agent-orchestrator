@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -243,5 +245,68 @@ func TestPoll_TaskRecoveryDoesNotBlockUnrelatedPRRefresh(t *testing.T) {
 		if prs[0].Title != want {
 			t.Fatalf("task %s title = %q, want %q", rec.ID, prs[0].Title, want)
 		}
+	}
+}
+
+// Exercise the serial observer and real automatic completion wiring while
+// an already-admitted root input write remains stalled. The observer has no
+// per-reaction deadline; the automatic workflow entry point must supply one.
+func TestPoll_AutomaticArchiveBoundsRootAdmissionAndRefreshesOtherPR(t *testing.T) {
+	store := sqlitetest.MustOpen(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	now := time.Now().UTC()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RepoOriginURL: "https://github.com/o/r.git", RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, TerminateOnPRMerge: true, Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir(), Branch: "feat"}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, Metadata: domain.SessionMetadata{Branch: "feat"}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeProvider{observations: map[string]ports.SCMObservation{}}
+	for i, r := range []domain.SessionRecord{root, other} {
+		obs := testObs(i + 1)
+		obs.PR.Title = "refreshed"
+		if i == 0 {
+			obs.PR.Merged = true
+			obs.PR.State = "merged"
+			obs.PR.MergedAtProvider = now
+		}
+		provider.observations[prKey(testRepo, i+1)] = obs
+		pr := domain.PullRequest{URL: obs.PR.URL, SessionID: r.ID, Number: i + 1, Provider: "github", Host: "github.com", Repo: "o/r", Title: "original", UpdatedAt: now}
+		if err := store.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+	}
+	life := lifecycle.New(store, nil)
+	manager := sessionmanager.New(sessionmanager.Deps{Store: store, Lifecycle: life, DataDir: t.TempDir()})
+	life.SetCompletionTerminator(manager)
+	release, ok := manager.AcquireSessionInput(root.ID)
+	if !ok {
+		t.Fatal("could not admit initial input")
+	}
+	defer release()
+	observer := New(provider, store, life, Config{Logger: quietSlog(), Clock: func() time.Time { return now.Add(time.Minute) }})
+	started := time.Now()
+	if err := observer.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(started) < 29*time.Second {
+		t.Fatal("test did not reach the blocked root admission")
+	}
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("busy task pinned the poll: %v", err)
+	}
+	prs, err := store.ListPRsBySession(ctx, other.ID)
+	if err != nil || len(prs) != 1 || prs[0].Title != "refreshed" {
+		t.Fatalf("unrelated PR not refreshed: %+v %v", prs, err)
+	}
+	task, _, err := store.GetTaskWorkflow(ctx, root.ID)
+	if err != nil || task.Operation != nil || task.Lifecycle != domain.TaskOpen {
+		t.Fatalf("timed-out admission changed task: %+v %v", task, err)
 	}
 }

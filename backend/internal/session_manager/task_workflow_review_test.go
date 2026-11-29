@@ -45,6 +45,11 @@ func TestMergeObservationRequiresCurrentAggregateAcceptance(t *testing.T) {
 	}
 	state := func(want domain.TaskLifecycle) {
 		t.Helper()
+		if want == domain.TaskArchived {
+			if err := m.WaitBackgroundWorkers(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		task, _, err := s.GetTaskWorkflow(t.Context(), r.ID)
 		if err != nil || task.Lifecycle != want || task.Operation != nil {
 			t.Fatalf("task=%+v err=%v", task, err)

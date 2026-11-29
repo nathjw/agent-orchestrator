@@ -157,9 +157,11 @@ type Manager struct {
 	runs       map[domain.SessionID]*serverRun
 	admitStart func(context.Context, domain.SessionID) error
 
-	operationsMu sync.Mutex
-	operations   map[domain.SessionID]*sessionOperation
-	registryPath string
+	operationsMu     sync.Mutex
+	operations       map[domain.SessionID]*sessionOperation
+	registryPath     string
+	pendingProcesses []persistedProcess
+	registryLoadErr  error
 
 	onExitMu sync.Mutex
 	onExit   OnExitFunc
@@ -339,6 +341,7 @@ func (m *Manager) Start(
 
 	m.mu.Lock()
 	m.runs[sessionID] = run
+	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, PID: cmd.Process.Pid, Port: run.status.Port, StartedAt: run.status.StartedAt, StartTime: run.startTime})
 	m.persistProcessesLocked()
 	m.mu.Unlock()
 	// Pass the request-scoped context into the wait goroutine so OnExit
@@ -913,13 +916,16 @@ func (m *Manager) reapPersistedProcesses() {
 	}
 	if err != nil {
 		m.log.Warn("read preview process registry", "err", err)
+		m.registryLoadErr = err
 		return
 	}
 	var processes []persistedProcess
 	if err := json.Unmarshal(data, &processes); err != nil {
 		m.log.Warn("decode preview process registry", "err", err)
+		m.registryLoadErr = err
 		return
 	}
+	m.pendingProcesses = processes
 	for _, process := range processes {
 		if process.PID <= 0 {
 			continue
@@ -937,28 +943,19 @@ func (m *Manager) reapPersistedProcesses() {
 			m.log.Warn("reap orphaned preview process", "session", process.SessionID, "pid", process.PID, "err", err)
 		}
 	}
-	if err := os.Remove(m.registryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.log.Warn("remove stale preview process registry", "err", err)
-	}
+	// Retain every obligation until the task-stop path confirms absence.
+	// Killing a verified root does not prove that its descendants exited.
+	m.persistProcessesLocked()
 }
 
 func (m *Manager) persistProcessesLocked() {
 	if m.registryPath == "" {
 		return
 	}
-	processes := make([]persistedProcess, 0, len(m.runs))
-	for id, run := range m.runs {
-		if run.cmd == nil || run.cmd.Process == nil {
-			continue
-		}
-		processes = append(processes, persistedProcess{
-			SessionID: id,
-			PID:       run.cmd.Process.Pid,
-			Port:      run.status.Port,
-			StartedAt: run.status.StartedAt,
-			StartTime: run.startTime,
-		})
-	}
+	if m.registryLoadErr != nil {
+		return
+	} // Do not overwrite unreadable ownership evidence.
+	processes := m.pendingProcesses
 	if len(processes) == 0 {
 		_ = os.Remove(m.registryPath)
 		return
@@ -972,7 +969,7 @@ func (m *Manager) persistProcessesLocked() {
 		m.log.Warn("encode preview process registry", "err", err)
 		return
 	}
-	if err := os.WriteFile(m.registryPath, append(data, '\n'), 0o600); err != nil {
+	if err := writeProcessRegistry(m.registryPath, append(data, '\n')); err != nil {
 		m.log.Warn("write preview process registry", "err", err)
 	}
 }

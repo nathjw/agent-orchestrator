@@ -348,6 +348,9 @@ func TestMergedPRUsesSessionManagerOnlyWhenOptedIn(t *testing.T) {
 	if err := st.prm.ApplyObservation(ctx, sess2.ID, ports.PRObservation{Fetched: true, URL: "pr2", Number: 2, Merged: true}); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.mgr.WaitBackgroundWorkers(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
 		t.Fatalf("opted-in merge teardown: runtime=%d workspace=%d, want 1/1", st.rt.destroyed, st.ws.destroyed)
 	}

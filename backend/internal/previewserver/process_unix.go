@@ -4,6 +4,7 @@ package previewserver
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -181,4 +182,52 @@ func forceKillPreviewProcess(cmd *exec.Cmd, startTime string) error {
 
 func forceKillPreviewPID(pid int, startTime string) error {
 	return signalPreviewGroup(pid, startTime, syscall.SIGKILL)
+}
+
+// previewProcessGroupAbsent observes without signaling the possibly recycled
+// group number. A successful complete process listing with no runnable member
+// proves group shutdown; zombies cannot execute or retain a writable workspace.
+// A listing/probe failure is uncertainty, never an empty process inventory.
+func previewProcessGroupAbsent(ctx context.Context, p persistedProcess) (bool, error) {
+	if p.PID <= 0 {
+		return false, errors.New("invalid recorded preview process group")
+	}
+	if strings.HasPrefix(p.StartTime, bootTicksPrefix) {
+		boot, err := bootID()
+		if err != nil {
+			return false, err
+		}
+		parts := strings.Split(p.StartTime, "+")
+		if len(parts) != 3 {
+			return false, errors.New("invalid preview boot identity")
+		}
+		if parts[1] != boot {
+			return true, nil
+		}
+	}
+	out, err := aoprocess.CommandContext(ctx, "ps", "-axo", "pgid=,stat=").Output()
+	if err != nil {
+		return false, err
+	}
+	return previewGroupAbsentInSnapshot(p.PID, string(out))
+}
+
+func previewGroupAbsentInSnapshot(group int, snapshot string) (bool, error) {
+	if strings.TrimSpace(snapshot) == "" {
+		return false, errors.New("empty process inventory")
+	}
+	for _, line := range strings.Split(strings.TrimSpace(snapshot), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return false, errors.New("invalid process inventory")
+		}
+		pgid, err := strconv.Atoi(fields[0])
+		if err != nil {
+			return false, err
+		}
+		if pgid == group && !strings.HasPrefix(fields[1], "Z") {
+			return false, nil
+		}
+	}
+	return true, nil
 }

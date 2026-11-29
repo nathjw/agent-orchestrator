@@ -825,6 +825,7 @@ func (m *Manager) restoreReviewer(ctx context.Context, id domain.SessionID) erro
 // Keeping it here follows the consumer-owned interface boundary.
 type PreviewLifecycle interface {
 	StopSession(ctx context.Context, id domain.SessionID) error
+	StopTaskPreview(ctx context.Context, id domain.SessionID) error
 }
 
 // BrowserCapabilityIssuer mints the split capability injected into a worker

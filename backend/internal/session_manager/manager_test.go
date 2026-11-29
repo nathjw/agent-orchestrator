@@ -692,6 +692,10 @@ func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionI
 	return f.err
 }
 
+func (f *fakePreviewLifecycle) StopTaskPreview(ctx context.Context, id domain.SessionID) error {
+	return f.StopSession(ctx, id)
+}
+
 type fakeRestartRuntime struct {
 	*fakeRuntime
 	restarted     int
