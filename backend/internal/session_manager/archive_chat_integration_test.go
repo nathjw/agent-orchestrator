@@ -50,6 +50,7 @@ type archiveChatConversation struct {
 	*integrationChatConversation
 	inventory      func(context.Context) (bool, error)
 	inventoryCalls atomic.Int32
+	hostStops      *atomic.Int32
 }
 
 func (c *archiveChatConversation) CanHibernate(ctx context.Context) (bool, error) {
@@ -69,11 +70,13 @@ func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConvers
 		t.Fatal(err)
 	}
 	var providers []*archiveChatConversation
-	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
+	var hostStops atomic.Int32
+	life := lifecycle.New(st, nil)
+	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Activity: life, StopProviderHost: func(context.Context, domain.SessionID) error { hostStops.Add(1); return nil }, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
 		rows, err := st.LoadConversationSnapshot(ctx, id)
 		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
 	}), Drivers: integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: func() ports.ChatConversation {
-		provider := &archiveChatConversation{integrationChatConversation: newIntegrationChatConversation("archive-provider")}
+		provider := &archiveChatConversation{integrationChatConversation: newIntegrationChatConversation("archive-provider"), hostStops: &hostStops}
 		providers = append(providers, provider)
 		if len(configure) != 0 {
 			return configure[0](len(providers)-1, provider)
@@ -82,7 +85,7 @@ func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConvers
 	}}}})
 	t.Cleanup(func() { chat.StopAll(context.Background()) })
 	store := &pausedArchiveFacts{Store: st, entered: make(chan struct{}), proceed: make(chan struct{}), merged: true}
-	m := New(Deps{Store: store, Chat: integrationChatLauncher{chat}, Lifecycle: lifecycle.New(st, nil), Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{path: t.TempDir()}, Messenger: &fakeMessenger{}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }, Logger: slog.New(slog.DiscardHandler)})
+	m := New(Deps{Store: store, Chat: integrationChatLauncher{chat}, Lifecycle: life, Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{path: t.TempDir()}, Messenger: &fakeMessenger{}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }, Logger: slog.New(slog.DiscardHandler)})
 	parent, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat})
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +251,14 @@ func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 				}
 			}
 			assertInputBlocked()
+			// The completed child-stop transaction is durable proof even without
+			// this service's old controller or any in-memory reconnect state.
+			cold := chatsvc.New(chatsvc.Options{Store: st, Sessions: st})
+			release, err := cold.FenceIdleChat(t.Context(), child)
+			if err != nil {
+				t.Fatalf("cold service rejected confirmed stopped child: %v", err)
+			}
+			release()
 			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); err != nil {
 				t.Fatalf("stopped %s child blocked parent archival: %v", action, err)
 			}
@@ -341,6 +352,123 @@ func TestArchiveCompletedRequiresChatProviderQuiescence(t *testing.T) {
 					if _, err := chat.Send(t.Context(), id, ports.ChatUserMessage{Text: "work after refusal", Origin: domain.MessageOriginHuman}); err != nil {
 						t.Fatalf("refusal retained intake fence: %v", err)
 					}
+				}
+			})
+		}
+	}
+}
+
+// Close drops only the attachment; the simulated background command survives
+// until an explicit provider or host termination.
+type persistentArchiveChatConversation struct {
+	*archiveChatConversation
+	terminations atomic.Int32
+}
+
+func (*persistentArchiveChatConversation) PreservesProviderOnClose() bool { return true }
+func (c *persistentArchiveChatConversation) Terminate() error {
+	c.terminations.Add(1)
+	return c.Close()
+}
+
+func awaitArchiveChat(t *testing.T, ready func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("Chat projection did not reach expected state")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestArchiveCompletedKeepsDisconnectedChatProvider(t *testing.T) {
+	for _, target := range []int{0, 1} {
+		for _, hibernationIntent := range []bool{false, true} {
+			name := []string{"lead", "child"}[target]
+			if hibernationIntent {
+				name += "/hibernation intent"
+			}
+			t.Run(name, func(t *testing.T) {
+				var persistent *persistentArchiveChatConversation
+				m, st, chat, ids, providers := archiveChatFixture(t, func(index int, provider *archiveChatConversation) ports.ChatConversation {
+					if index != target {
+						return provider
+					}
+					provider.inventory = func(context.Context) (bool, error) { return false, nil }
+					persistent = &persistentArchiveChatConversation{archiveChatConversation: provider}
+					return persistent
+				})
+				close(st.proceed)
+				id := ids[target]
+				controller, err := chat.Controller(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				turn, err := chat.Send(t.Context(), id, ports.ChatUserMessage{Text: "launch background command", Origin: domain.MessageOriginHuman})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, event := range []ports.ChatEvent{
+					{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.ProviderTurnID},
+					{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: turn.ProviderTurnID, TurnState: domain.TurnStateCompleted},
+				} {
+					providers[target].events <- event
+				}
+				awaitArchiveChat(t, func() bool {
+					rows, err := st.LoadConversationSnapshot(t.Context(), controller.ConversationID())
+					return err == nil && len(rows.Turns) == 1 && rows.Turns[0].State == domain.TurnStateCompleted && controller.State() == ports.ChatControllerReady
+				})
+				if err := chat.DrainQueued(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				providers[target].events <- ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped, Err: ports.ErrChatRecoveryInconclusive}
+				awaitArchiveChat(t, func() bool {
+					rec, found, err := st.GetSession(t.Context(), id)
+					return err == nil && found && rec.Activity.State == domain.ActivityExited && controller.State() == ports.ChatControllerStopped
+				})
+				if hibernationIntent {
+					rec, _, err := st.GetSession(t.Context(), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					now := time.Now()
+					if updated, err := st.SetSessionHibernated(t.Context(), id, rec.Revision, &now); err != nil || !updated {
+						t.Fatalf("hibernate intent: %v", err)
+					}
+				}
+				assertKept := func() {
+					t.Helper()
+					if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+						t.Fatalf("disconnected provider archive = %v", err)
+					}
+					if persistent.terminations.Load() != 0 || providers[target].hostStops.Load() != 0 {
+						t.Fatal("archive stopped surviving provider/host")
+					}
+					for _, taskID := range ids {
+						rec, found, err := st.GetSession(t.Context(), taskID)
+						if err != nil || !found || rec.IsTerminated || rec.TaskAgentArchived || rec.TaskAgentStopPending {
+							t.Fatalf("archive changed task ownership: %+v %v", rec, err)
+						}
+					}
+					rows, err := st.LoadConversationSnapshot(t.Context(), controller.ConversationID())
+					if err != nil || len(rows.Turns) != 1 || rows.Turns[0].State != domain.TurnStateCompleted {
+						t.Fatalf("settled history changed: %+v %v", rows.Turns, err)
+					}
+				}
+				assertKept() // Stopped controller still registered until stream ends.
+				if err := persistent.Close(); err != nil {
+					t.Fatal(err)
+				}
+				controller.Wait()
+				awaitArchiveChat(t, func() bool { _, err := chat.Controller(id); return errors.Is(err, chatsvc.ErrNoController) })
+				assertKept() // Registry cleanup does not turn attachment loss into proof.
+				cold := chatsvc.New(chatsvc.Options{Store: st, Sessions: st})
+				if release, err := cold.FenceIdleChat(t.Context(), id); !errors.Is(err, ports.ErrChatRecoveryInconclusive) || release != nil {
+					t.Fatalf("cold service accepted unverified provider: %v", err)
+				}
+				if providers[target].inventoryCalls.Load() != 0 {
+					t.Fatal("disconnected inventory should not be trusted")
 				}
 			})
 		}

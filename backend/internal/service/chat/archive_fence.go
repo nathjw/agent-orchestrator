@@ -140,9 +140,15 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return fail(ErrNotChatMode)
 	}
-	// Missing controller ownership does not prove a live idle provider safe.
-	if rec.Activity.State != domain.ActivityExited && rec.HibernatedAt == nil {
-		return fail(ErrNoController)
+	// ActivityExited also describes a lost attachment to a surviving provider.
+	// HibernatedAt is a shutdown intent, written before provider shutdown. Neither
+	// proves quiescence without live inventory. A read-only child is different:
+	// ManageTaskAgent clears stop-pending only after confirmed shutdown, and its
+	// lock/archive state prevents another provider from starting afterward.
+	confirmedStoppedChild := rec.TaskParentID != "" && (rec.TaskAgentLocked || rec.TaskAgentArchived) &&
+		!rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
+	if !confirmedStoppedChild {
+		return fail(fmt.Errorf("%w: detached Chat provider has no confirmed shutdown", ports.ErrChatRecoveryInconclusive))
 	}
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
