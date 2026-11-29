@@ -216,3 +216,24 @@ func TestPresentationReceiptSurvivesRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v", d)
 	}
 }
+
+func TestPresentationLegacyReportCarrierDoesNotClaimHumanText(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	// Old report records have no metadata, so a new carrier may have no sources.
+	metadata := domain.NewMessageMetadata(domain.MessageSourceReport, "legacy-batch", domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.DaemonMessageIdentity())
+	_, err := s.AppendUserMessage(t.Context(), conversation, session, "gen", domain.ConversationMessage{ID: "human", Text: "My own question", Origin: domain.MessageOriginHuman, MessageMetadata: metadata}, "turn", histClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.LoadConversationSnapshotPage(t.Context(), conversation, 0, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := snapshot.Messages[0].Presentation
+	if p == nil || !p.Embedded || p.Text.Field != "presentation.reports" || !p.ReportsTruncated || len(p.Reports) != 0 {
+		t.Fatalf("legacy carrier: %+v", p)
+	}
+	if snapshot.Messages[0].Text != "My own question" {
+		t.Fatal("human text changed")
+	}
+}

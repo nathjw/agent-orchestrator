@@ -31,8 +31,9 @@ func (s *Store) projectMessages(ctx context.Context, snapshot *ConversationSnaps
 		m.Presentation = presentation(m.MessageMetadata, "incoming", "conversation_message", m.ID, "text")
 		m.Presentation.Content = &domain.MessagePresentationReference{Kind: "conversation_message", ID: m.ID, Field: "content"}
 		// Report envelopes on human carriers describe only the embedded reports.
-		if m.Origin == domain.MessageOriginHuman && len(m.MessageMetadata.Sources) > 0 {
+		if m.Origin == domain.MessageOriginHuman && (m.MessageMetadata.SourceKind == domain.MessageSourceReport || len(m.MessageMetadata.Sources) > 0) {
 			m.Presentation.Embedded = true
+			m.Presentation.ReportsTruncated = len(presentationReportIDs(m.MessageMetadata)) == 0
 			m.Presentation.Text.Field = "presentation.reports"
 			m.Presentation.Content = nil
 		}
