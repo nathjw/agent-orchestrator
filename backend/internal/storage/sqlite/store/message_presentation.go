@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -217,6 +218,8 @@ func outgoingTimestamp(raw json.RawMessage) *time.Time {
 	if json.Unmarshal(raw, &value) != nil {
 		return nil
 	}
+	// modernc SQLite also accepts Go time.String values with a monotonic suffix.
+	value, _, _ = strings.Cut(value, " m=")
 	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999-07:00", "2006-01-02 15:04:05.999999999+00:00", "2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05.999999999 -0700 MST"} {
 		if t, err := time.Parse(layout, value); err == nil {
 			return timePointer(t)

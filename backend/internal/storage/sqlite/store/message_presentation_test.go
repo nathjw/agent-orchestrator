@@ -53,6 +53,8 @@ func TestActivityPresentationEvidence(t *testing.T) {
 	for _, tc := range []struct{ name, state, stamp, want string }{
 		{"confirmed", "sent", at.Format(time.RFC3339Nano), "sent"},
 		{"sqlite confirmed", "sent", at.Format("2006-01-02 15:04:05.999999999-07:00"), "sent"},
+		{"sqlite Go time", "sent", at.String(), "sent"},
+		{"sqlite monotonic", "sent", at.String() + " m=+123.456", "sent"},
 		{"missing timestamp", "sent", "", "unconfirmed"},
 		{"malformed timestamp", "sent", "yesterday", "unconfirmed"},
 		{"failed", "failed", at.Format(time.RFC3339Nano), "failed"},
