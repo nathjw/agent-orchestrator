@@ -70,9 +70,8 @@ try {
 
 	# The thin build has no native execution dependencies. Skip dependency lifecycle
 	# scripts, including excluded SQLite/agent tooling; Forge downloads Electron.
-	foreach ($packageDir in "$repoRoot\packages\product-ui", "$repoRoot\frontend") {
-		npm.cmd --prefix $packageDir ci --ignore-scripts --no-audit --no-fund
-	}
+	# Both packages are workspaces locked by the root package-lock.json.
+	npm.cmd --prefix $repoRoot ci --ignore-scripts --no-audit --no-fund
 	foreach ($script in 'thin:test', 'typecheck', 'thin:package', 'thin:audit') {
 		npm.cmd --prefix "$repoRoot\frontend" run $script
 	}
