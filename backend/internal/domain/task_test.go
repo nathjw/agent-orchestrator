@@ -45,3 +45,67 @@ func TestRecoveryRetainsTaskOperationOwnership(t *testing.T) {
 		}
 	}
 }
+
+// Enumerate short command histories, rather than only isolated transitions.
+// Stop proof must survive archive/restore, and a reopened epoch must establish
+// its own proof before it can be completed again.
+func TestTaskCommandSequencesPreserveCompletionProof(t *testing.T) {
+	commands := []TaskCommand{TaskComplete, TaskArchive, TaskStopAndArchive, TaskReopen, TaskRestore}
+	var walk func(TaskWorkflow, bool, int)
+	walk = func(task TaskWorkflow, stopped bool, depth int) {
+		if depth == 0 {
+			return
+		}
+		for _, command := range commands {
+			plan, err := PlanTaskTransition(task, command)
+			if err != nil {
+				continue
+			}
+			next, proof := task, stopped || plan.RequireStopped
+			if plan.Next == TaskArchived && task.Lifecycle != TaskArchived {
+				next.PreviousLifecycle = task.Lifecycle
+			}
+			if plan.NewEpoch {
+				next.Epoch++
+				if plan.Next == TaskOpen {
+					proof = false
+				}
+			}
+			next.Lifecycle = plan.Next
+			if (next.Lifecycle == TaskCompleted || next.Lifecycle == TaskArchived) && !proof {
+				t.Fatalf("%+v --%s--> %+v closed without stop proof", task, command, next)
+			}
+			if task.Lifecycle != TaskOpen && next.Lifecycle == TaskOpen && next.Epoch <= task.Epoch {
+				t.Fatalf("%s reopened without a new work epoch", command)
+			}
+			if command == TaskRestore && task.Lifecycle == TaskArchived && task.PreviousLifecycle == TaskCompleted && next.Lifecycle != TaskCompleted {
+				t.Fatal("history restore reopened completed execution")
+			}
+			walk(next, proof, depth-1)
+		}
+	}
+	walk(TaskWorkflow{Lifecycle: TaskOpen, Epoch: 1}, false, 7)
+}
+
+func TestTaskOperationSequencesCannotReleaseUncertainEffects(t *testing.T) {
+	phases := []TaskOperationPhase{TaskOperationRequested, TaskOperationDraining, TaskOperationStopping, TaskOperationCommitting, TaskOperationRecovery, TaskOperationSucceeded, TaskOperationFailed, TaskOperationCancelled}
+	var walk func(TaskOperationPhase, bool, int)
+	walk = func(from TaskOperationPhase, effectStarted bool, depth int) {
+		if depth == 0 {
+			return
+		}
+		for _, to := range phases {
+			if ValidateTaskOperationAdvance(from, to) != nil {
+				continue
+			}
+			if from.Terminal() || to == TaskOperationSucceeded {
+				t.Fatalf("%s -> %s bypasses terminal outcome ownership", from, to)
+			}
+			if effectStarted && to.Terminal() {
+				t.Fatalf("%s -> %s releases an uncertain external effect", from, to)
+			}
+			walk(to, effectStarted || to == TaskOperationStopping || to == TaskOperationRecovery, depth-1)
+		}
+	}
+	walk(TaskOperationRequested, false, 8)
+}
