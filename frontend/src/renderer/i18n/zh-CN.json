@@ -4282,5 +4282,6 @@
 	"chat.intent.superseded": "较早的报告；此代理的较新更新位于聊天后方。",
 	"chat.intent.childIssue": "参与请求：{{outcome}}",
 	"chat.intent.exactResult": "完整结果：",
-	"chat.intent.viewTask": "查看已保存的任务"
+	"chat.intent.viewTask": "查看已保存的任务",
+	"chat.intent.reportUnavailable": "结构化报告详情不可用。现显示原始通知以提供上下文。"
 }

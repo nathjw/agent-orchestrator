@@ -4300,5 +4300,6 @@
 	"chat.intent.superseded": "Früherer Bericht; eine neuere Meldung dieses Agenten folgt im Chat.",
 	"chat.intent.childIssue": "Beteiligte Anfrage: {{outcome}}",
 	"chat.intent.exactResult": "Genaues Ergebnis:",
-	"chat.intent.viewTask": "Gespeicherte Aufgabe ansehen"
+	"chat.intent.viewTask": "Gespeicherte Aufgabe ansehen",
+	"chat.intent.reportUnavailable": "Strukturierte Berichtsdetails sind nicht verfügbar. Die ursprüngliche Mitteilung wird als Kontext angezeigt."
 }

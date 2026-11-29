@@ -4,6 +4,7 @@ import type { MessagePresentation } from "./message-row";
 import { readCompletionPost } from "./coordination-post";
 
 interface CoordinationPostProps {
+	reportProjectionMissing?: boolean;
 	id?: string;
 	presentation?: MessagePresentation;
 	notice?: ReactNode;
@@ -27,7 +28,7 @@ interface CoordinationPostProps {
 export function CoordinationPost(props: CoordinationPostProps) {
 	const completion = !props.presentation && !props.state && !props.progress ? readCompletionPost(props.text.replace(/^(?::robot:|🤖)\s+/, "")) : undefined;
 	return <MessageRow id={props.id ?? `${props.sessionId ?? "unknown"}:${props.createdAt}`} text={props.text} originalText={props.originalText ?? props.text}
-		presentation={props.presentation} legacyState={props.state} superseded={props.superseded}
+		reportProjectionMissing={props.reportProjectionMissing} presentation={props.presentation} legacyState={props.state} superseded={props.superseded}
 		legacyIdentity={{ kind: "session", sessionId: props.sessionId ?? completion?.sessionId, projectId: props.projectId, displayName: props.name }}
 		queued={props.queued} progress={props.progress} createdAt={props.createdAt} notice={props.notice} actions={props.artifacts}>
 		{props.children}

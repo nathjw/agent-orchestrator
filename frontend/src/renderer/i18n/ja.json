@@ -4300,5 +4300,6 @@
 	"chat.intent.superseded": "以前の報告です。このエージェントの新しい更新がチャットの後にあります。",
 	"chat.intent.childIssue": "関連リクエスト: {{outcome}}",
 	"chat.intent.exactResult": "正確な結果:",
-	"chat.intent.viewTask": "保存済みタスクを表示"
+	"chat.intent.viewTask": "保存済みタスクを表示",
+	"chat.intent.reportUnavailable": "構造化された報告の詳細は利用できません。元の通知を参考として表示しています。"
 }

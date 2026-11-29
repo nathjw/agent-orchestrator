@@ -9,6 +9,8 @@ import { messageIntent, type IntentContent } from "./message-intent";
 import { MessageDetailsContext } from "./message-details-context";
 
 export interface MessageRowProps {
+	/** Retained carrier context, not an empty response or a per-report excerpt. */
+	reportProjectionMissing?: boolean;
 	id: string;
 	text: string;
 	originalText?: string;
@@ -61,7 +63,7 @@ export function MessageRow(props: MessageRowProps) {
 	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const questions = text.split(/\n+/).filter((line) => /[?？]/.test(line)).join("\n");
-	const preview = specialized.text;
+	const preview = props.reportProjectionMissing ? text : specialized.text;
 	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
 		: state === "recorded" ? [["recorded", delivery.recordedAt]]
 		: state === "queued" ? [["queued", delivery.queuedAt]]
@@ -82,8 +84,9 @@ export function MessageRow(props: MessageRowProps) {
 				</span>; })}
 			</span>
 		</div>
-		<p className={cn("mt-1 whitespace-pre-wrap", !specialized.attention && intent !== "decision_request" && "line-clamp-2")}>{preview || t("chat.intent.noResponse")}</p>
-		{questions && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{questions}</p>}
+		{props.reportProjectionMissing && <p className="mt-1 text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
+		<p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>
+		{questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{questions}</p>}
 		{props.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{props.diagnostic.slice(0, 2000)}</p>}
 		{specialized.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{specialized.diagnostic}</p>}
   {specialized.explanation && <p className="mt-1 text-xs text-muted-foreground">{t(specialized.explanation)}</p>}

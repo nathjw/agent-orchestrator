@@ -4300,5 +4300,6 @@
 	"chat.intent.superseded": "이전 보고입니다. 이 에이전트의 새 업데이트가 채팅 뒤에 있습니다.",
 	"chat.intent.childIssue": "참여 요청: {{outcome}}",
 	"chat.intent.exactResult": "정확한 결과:",
-	"chat.intent.viewTask": "저장된 작업 보기"
+	"chat.intent.viewTask": "저장된 작업 보기",
+	"chat.intent.reportUnavailable": "구조화된 보고서 세부 정보를 사용할 수 없습니다. 참고할 수 있도록 원래 알림을 표시합니다."
 }

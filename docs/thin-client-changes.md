@@ -87,3 +87,8 @@ startup/release. Passive progress and passive pause activities are Recorded.
 No execution protocol, listener, remote capability, polling, model call, queue
 priority, notification policy or security boundary changes. Locale keys, theme
 styles, keyboard Details and owning-host navigation use existing shared facilities.
+
+Missing bounded report projections now retain a visibly labelled original-notice
+fallback, including the blocker/question, rather than displaying an empty response.
+The fallback stays readable outside Details; this does not change delivery facts
+or the daemon's report read bounds.

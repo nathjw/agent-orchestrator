@@ -191,8 +191,15 @@ outputs from Messaging 3 remain in force. Exact response commands are inspectabl
 in Details rather than new executable UI controls. No per-message request or
 polling was added. Full original content, metadata and commands remain inspectable.
 
-Disposable desktop coverage: `AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY=1` runs 19 intent
+Disposable desktop coverage: `AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY=1` runs 20 intent
 fixtures through production thin Electron at 980px/light and 390px/dark, with
 keyboard Details toggling, collapsed urgent content and overflow checks. Set
 `AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE=1` against the base assets for before
 captures. Fixtures contain no real agents, paid prompts or production state.
+
+If an individual report projection is absent (including the per-page report cap),
+its row explicitly labels structured details as unavailable and shows the retained
+original carrier notice for context. That fallback ignores a source summary and
+is not line-clamped, so a late blocker/question remains visible with Details
+closed. Present report projections still use their exact report text. Missing
+projection is not evidence that the original notice contained no response.

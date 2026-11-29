@@ -98,3 +98,22 @@ it("never reads a passive progress body as a checkpoint protocol envelope", () =
 	expect(screen.getByRole("article", { name: /Recorded$/ })).toBeVisible();
 	expect(screen.queryByText("Paused at checkpoint")).not.toBeInTheDocument();
 });
+
+it.each(["stuck", "needs_input", "checkpoint"])("retains the original notice when the %s report projection is missing", state => {
+	const p = presentation("worker_report", "report");
+	p.metadata!.sources = [{ version: 1, sourceKind: "worker_report", intent: "report", emitter: { kind: "session", displayName: "Review worker", sessionId: "worker", projectId: "project" }, reportId: "omitted-report", reportState: state, summary: "Earlier summary without the blocker" }];
+	p.reports = [{ id: "another-report", text: "Unrelated projected report" }];
+	p.reportsTruncated = true;
+	const original = `Reports since your previous turn:\n\n[${state}] [Review worker](ao://sessions/project/worker)\nEarlier context.\nMore retained context.\nThe test account is unavailable. Which account should the final check use?`;
+	const item: ConversationMessage = { kind: "message", id: "notice", turnId: "turn", role: "user", origin: "automation", text: original, sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
+	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
+	const row = screen.getByRole("article", { name: "From Review worker · Delivery unknown" });
+	expect(within(row).getByText("Structured report details are unavailable. Showing the original notice for context.")).toBeVisible();
+	const preview = row.querySelector("p.whitespace-pre-wrap")!;
+	expect(preview.textContent).toBe(original);
+	expect(preview).toBeVisible();
+	expect(preview).not.toHaveClass("line-clamp-2");
+	expect(screen.queryByText("No response text was included in this notice.")).not.toBeInTheDocument();
+	expect(row.querySelector("details")).not.toHaveAttribute("open");
+	expect(row.querySelector("pre")?.textContent).toBe(original);
+});

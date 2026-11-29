@@ -1,5 +1,5 @@
 /** Disposable display facts, no real agents or model interaction. */
-export const intentCases = ["decision", "answer", "checkpoint", "stuck", "needs_input", "done", "completed", "failed", "interrupted", "cancelled", "delivery_unknown", "join", "missing", "start_requested", "started", "followup", "resuming", "paused", "unknown"];
+export const intentCases = ["decision", "answer", "checkpoint", "stuck", "needs_input", "done", "completed", "failed", "interrupted", "cancelled", "delivery_unknown", "join", "missing", "start_requested", "started", "followup", "resuming", "paused", "unknown", "truncated_report"];
 export function messageIntentsConversation(phase) {
  const name = intentCases[phase], at = "2026-11-28T01:00:00Z";
  const identity = { kind: "session", sessionId: "smoke-child", projectId: "smoke-project", displayName: "Accessibility review" };
@@ -30,15 +30,22 @@ export function messageIntentsConversation(phase) {
   text = `[AO ${name === "resuming" ? "resume" : "paused"}: fixture-pause]\nCheckpoint: Before publication\nReason: Wait for the independent review\nLead: smoke-child\nContinue from this checkpoint. Apply the agreed review changes.`;
  }
  if (name === "unknown") { intent = "unknown"; text = "[Future notice v2] Please review the attached evidence before continuing."; }
+ if (name === "truncated_report") {
+  sourceKind = "worker_report"; intent = "report";
+  text = "Reports since your previous turn:\n\n[needs_input] [Accessibility review](ao://sessions/smoke-project/smoke-child)\nThe test account is unavailable. Which account should the final check use?";
+  context = { reportId: "fixture-report", reportState: "needs_input", sender: identity };
+ }
  const metadata = { version: 1, id: "fixture-notice", sourceKind, intent, emitter: { kind: "daemon" }, subject: identity, requestId: "fixture-result", ...context };
  const presentation = { version: 1, direction: "incoming", metadata, source: { kind: "conversation_message", id: "fixture-notice" }, text: { kind: "conversation_message", id: "fixture-notice", field: "text" }, delivery: { state: "queued", queuedAt: at } };
  if (sourceKind === "worker_report") presentation.reports = [{ id: "fixture-report", text, outputs: [{ kind: "artifact", reference: "report.md", label: "Review report" }] }];
+ if (name === "truncated_report") { delete presentation.reports; presentation.reportsTruncated = true; }
  return { conversationId: "intent-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 1, activeBranchId: "root", turns: [{ id: "fixture-turn", state: "queued", requestedAt: at }], messages: [{ id: "fixture-notice", turnId: "fixture-turn", role: "user", origin: "automation", sequence: 1, revision: 1, text, presentation, senderSessionId: identity.sessionId, senderProjectId: identity.projectId, senderDisplayName: identity.displayName, createdAt: at }], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" } };
 }
 export async function verifyMessageIntents({ page, app, expect, evidence, join, baseline, setPhase }) {
  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setMinimumSize(320, 320));
  for (const [phase, name] of intentCases.entries()) {
+  if (process.env.AO_THIN_SMOKE_INTENT_CASE && name !== process.env.AO_THIN_SMOKE_INTENT_CASE) continue;
   setPhase(phase); await page.reload();
   for (const [width, theme] of [[980, "light"], [390, "dark"]]) {
    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 850), width);
@@ -47,6 +54,7 @@ export async function verifyMessageIntents({ page, app, expect, evidence, join, 
     const row = page.getByTestId("message-row");
     await expect(row).toBeVisible(); await expect(row.locator("details")).not.toHaveAttribute("open");
     await expect(row.getByText("Queued", { exact: true })).toBeVisible();
+    if (name === "truncated_report") { await expect(row.getByText("Structured report details are unavailable. Showing the original notice for context.", { exact: true })).toBeVisible(); await expect(row.locator("p.whitespace-pre-wrap")).toContainText("Which account should the final check use?"); }
     if (name === "join") await expect(row.getByText("Contributing request: failed", { exact: false })).toBeVisible();
     if (name === "completed") await expect(row.getByText("Response finished", { exact: true })).toBeVisible();
     if (name === "resuming") { await expect(row.getByText("Resume requested", { exact: true })).toBeVisible(); await expect(row.getByText("Resumed", { exact: true })).toHaveCount(0); }
