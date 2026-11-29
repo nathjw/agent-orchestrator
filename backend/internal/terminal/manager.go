@@ -183,6 +183,16 @@ func (m *Manager) acquireSessionInput(id string) (func(), bool) {
 	return lease.AcquireSessionInput(domain.SessionID(id))
 }
 
+func (m *Manager) beginTerminalInput(ctx context.Context, id string) (func() error, error) {
+	m.inputLeaseMu.RLock()
+	recorder, ok := m.inputLease.(sessionguard.TerminalInputRecorder)
+	m.inputLeaseMu.RUnlock()
+	if !ok {
+		return func() error { return nil }, nil
+	}
+	return recorder.BeginTerminalInput(ctx, domain.SessionID(id))
+}
+
 // NewManager builds a Manager. src opens attach Streams; events feeds the session
 // channel (may be nil to disable it). A nil logger falls back to slog.Default.
 func NewManager(src Source, events EventSource, log *slog.Logger, opts ...Option) *Manager {
@@ -728,7 +738,18 @@ func (c *connState) handleTerminal(msg clientMsg) {
 			release()
 			return
 		}
-		c.queueInput(msg.ID, queuedInput{a: a, raw: raw, release: release})
+		finish, err := c.mgr.beginTerminalInput(c.ctx, msg.ID)
+		if err != nil {
+			release()
+			c.enqueue(serverMsg{Ch: chTerminal, ID: msg.ID, Type: msgError, Error: err.Error()})
+			return
+		}
+		c.queueInput(msg.ID, queuedInput{a: a, raw: raw, release: func() {
+			if err := finish(); err != nil {
+				c.enqueue(serverMsg{Ch: chTerminal, ID: msg.ID, Type: msgError, Error: err.Error()})
+			}
+			release()
+		}})
 	case msgResize:
 		// The client reports the grid it fits to; the manager arbitrates the shared
 		// PTY's size across all viewers and resizes the attach Stream itself (see

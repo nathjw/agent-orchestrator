@@ -997,6 +997,15 @@ type TaskOperationMember struct {
 	Stopped              bool
 }
 
+type TaskTerminalInput struct {
+	ID              string
+	SessionID       string
+	RuntimeLaunchID string
+	RuntimeHandleID string
+	Finished        bool
+	UpdatedAt       time.Time
+}
+
 type TaskWorkflow struct {
 	TaskID            string
 	Lifecycle         string

@@ -622,3 +622,54 @@ func TestGuard_NudgeCoordinationEnforcesSteeringAtWriteBoundary(t *testing.T) {
 		})
 	}
 }
+
+type journaledInputLease struct {
+	observedInputLease
+	beginErr      error
+	begun         chan struct{}
+	finishing     chan struct{}
+	finishAllowed chan struct{}
+}
+
+func (l *journaledInputLease) BeginTerminalInput(context.Context, domain.SessionID) (func() error, error) {
+	if l.beginErr != nil {
+		return nil, l.beginErr
+	}
+	close(l.begun)
+	return func() error { close(l.finishing); <-l.finishAllowed; return nil }, nil
+}
+func TestGuardJournalsInputBeforeWriteAndSettlesBeforeLeaseRelease(t *testing.T) {
+	lease := &journaledInputLease{observedInputLease: observedInputLease{acquired: make(chan struct{}), released: make(chan struct{})}, begun: make(chan struct{}), finishing: make(chan struct{}), finishAllowed: make(chan struct{})}
+	messenger := &blockingMessenger{started: make(chan struct{}), unblock: make(chan struct{})}
+	g := New(&fakeStore{rec: record(domain.ActivityActive, false), ok: true}, messenger, nil)
+	g.SetInputLease(lease)
+	done := make(chan error, 1)
+	go func() { _, err := g.Deliver(t.Context(), "s1", "work"); done <- err }()
+	<-messenger.started
+	if !isClosed(lease.begun) {
+		t.Fatal("bytes sent before durable admission")
+	}
+	close(messenger.unblock)
+	<-lease.finishing
+	if isClosed(lease.released) {
+		t.Fatal("input lease released before receipt settled")
+	}
+	close(lease.finishAllowed)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !isClosed(lease.released) {
+		t.Fatal("lease leaked")
+	}
+}
+func TestGuardRejectsInputWhenReceiptCannotBeStored(t *testing.T) {
+	failed := errors.New("receipt unavailable")
+	lease := &journaledInputLease{observedInputLease: observedInputLease{acquired: make(chan struct{}), released: make(chan struct{})}, beginErr: failed}
+	messenger := &fakeMessenger{}
+	g := New(&fakeStore{rec: record(domain.ActivityActive, false), ok: true}, messenger, nil)
+	g.SetInputLease(lease)
+	got, err := g.Deliver(t.Context(), "s1", "work")
+	if !errors.Is(err, failed) || got != SuppressedUnknown || len(messenger.sent) != 0 || !isClosed(lease.released) {
+		t.Fatalf("unrecorded input: %v %v %v", got, err, messenger.sent)
+	}
+}

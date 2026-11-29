@@ -285,11 +285,11 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 					return err
 				}
 			}
-			unsettled, err := q.TaskHasUnsettledWork(ctx, domain.SessionID(op.TaskID))
+			unsettled, err := taskHasUnsettledWork(ctx, q, domain.SessionID(op.TaskID))
 			if err != nil {
 				return err
 			}
-			if !unsettled.Valid || unsettled.Bool {
+			if unsettled {
 				return domain.ErrTaskUnsettled
 			}
 		}
@@ -341,11 +341,11 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 }
 
 func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.SessionID, reason string) error {
-	unsettled, err := q.TaskHasUnsettledWork(ctx, id)
+	unsettled, err := taskHasUnsettledWork(ctx, q, id)
 	if err != nil {
 		return err
 	}
-	if !unsettled.Valid || unsettled.Bool {
+	if unsettled {
 		return domain.ErrTaskUnsettled
 	}
 	switch reason {

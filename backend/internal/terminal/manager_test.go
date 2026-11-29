@@ -1517,3 +1517,87 @@ func TestForgottenViewExitsInsteadOfReattaching(t *testing.T) {
 		t.Fatal("a fresh view's input was not recorded after the old one was forgotten")
 	}
 }
+
+type journaledTerminalLease struct {
+	observedTerminalInputLease
+	beginErr      error
+	begun         chan struct{}
+	finishing     chan struct{}
+	finishAllowed chan struct{}
+}
+
+func (l *journaledTerminalLease) BeginTerminalInput(context.Context, domain.SessionID) (func() error, error) {
+	if l.beginErr != nil {
+		return nil, l.beginErr
+	}
+	close(l.begun)
+	return func() error { close(l.finishing); <-l.finishAllowed; return nil }, nil
+}
+func TestServeJournalsTerminalWriteBeforeBytesAndBeforeLeaseRelease(t *testing.T) {
+	pty := newFakePTY()
+	pty.writeStarted = make(chan struct{}, 1)
+	pty.writeUnblock = make(chan struct{})
+	src := &fakeSource{alive: true, spawner: &fakeSpawner{ptys: []*fakePTY{pty}}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	lease := &journaledTerminalLease{observedTerminalInputLease: observedTerminalInputLease{acquired: make(chan struct{}), released: make(chan struct{})}, begun: make(chan struct{}), finishing: make(chan struct{}), finishAllowed: make(chan struct{})}
+	mgr.SetSessionInputLease(lease)
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgOpen}
+	recv(t, conn, chTerminal, msgOpened, time.Second)
+	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("work\n"))}
+	select {
+	case <-pty.writeStarted:
+	case <-time.After(time.Second):
+		t.Fatal("write did not start")
+	}
+	select {
+	case <-lease.begun:
+	default:
+		t.Fatal("bytes preceded receipt")
+	}
+	close(pty.writeUnblock)
+	select {
+	case <-lease.finishing:
+	case <-time.After(time.Second):
+		t.Fatal("receipt was not settled")
+	}
+	select {
+	case <-lease.released:
+		t.Fatal("lease released before receipt")
+	default:
+	}
+	close(lease.finishAllowed)
+	select {
+	case <-lease.released:
+	case <-time.After(time.Second):
+		t.Fatal("lease leaked")
+	}
+}
+func TestServeRejectsTerminalWriteWhenReceiptFails(t *testing.T) {
+	pty := newFakePTY()
+	src := &fakeSource{alive: true, spawner: &fakeSpawner{ptys: []*fakePTY{pty}}}
+	mgr := NewManager(src, nil, testLogger(), WithHeartbeat(0))
+	defer mgr.Close()
+	lease := &journaledTerminalLease{observedTerminalInputLease: observedTerminalInputLease{acquired: make(chan struct{}), released: make(chan struct{})}, beginErr: errors.New("receipt unavailable")}
+	mgr.SetSessionInputLease(lease)
+	conn := newFakeConn()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go mgr.Serve(ctx, conn)
+	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgOpen}
+	recv(t, conn, chTerminal, msgOpened, time.Second)
+	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("work\n"))}
+	frame := recv(t, conn, chTerminal, msgError, time.Second)
+	if frame.Error != "receipt unavailable" || len(pty.writtenBytes()) != 0 {
+		t.Fatalf("unrecorded bytes: %+v %q", frame, pty.writtenBytes())
+	}
+	select {
+	case <-lease.released:
+	case <-time.After(time.Second):
+		t.Fatal("lease leaked")
+	}
+}

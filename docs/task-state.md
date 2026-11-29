@@ -68,6 +68,16 @@ by its own completion operation. Stopped or missing Chat controllers may pass
 the intake/queue fence, but completion still requires confirmed provider
 shutdown; unavailable host evidence retains recovery ownership.
 
+Terminal sends and raw terminal frames persist a generation-scoped input receipt
+before bytes leave the daemon. Returning from the write records a timestamp but
+does not certify completion; a newer idle observation is required. Unfinished
+receipts survive restart. If the writer was interrupted, an explicit agent exit
+or a new runtime generation supplies the missing boundary. The upgrade marks
+older live TUI sessions as unverified because their writes were not journaled;
+existing completed tasks and stopped sessions retain their established state.
+Finished receipts compact to one watermark per generation, while concurrent
+unfinished writes remain individually tracked.
+
 ## Verification
 
 Exercise competing archive/send, child-create/archive, stop/late-event,
