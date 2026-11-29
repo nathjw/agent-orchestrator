@@ -11,6 +11,16 @@ import (
 )
 
 func TestPresentationFollowsCarrierOutsidePage(t *testing.T) {
+	for _, receiptFirst := range []bool{true, false} {
+		name := "receipt-after-links"
+		if receiptFirst {
+			name = "receipt-before-links-production-order"
+		}
+		t.Run(name, func(t *testing.T) { testPresentationFollowsCarrierOutsidePage(t, receiptFirst) })
+	}
+}
+
+func testPresentationFollowsCarrierOutsidePage(t *testing.T, receiptFirst bool) {
 	s, session, conversation := conversationFixture(t)
 	ctx := t.Context()
 	metadata := domain.NewMessageMetadata(domain.MessageSourceResult, "callback", domain.MessagePurpose{Intent: domain.MessageIntentResponseResult}, domain.DaemonMessageIdentity())
@@ -39,15 +49,21 @@ func TestPresentationFollowsCarrierOutsidePage(t *testing.T) {
 	if err = s.BindTurnToProvider(ctx, carrier, "provider", at); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.CompleteQueuedBatch(ctx, conversation, []string{source}, "provider", "", at); err != nil {
-		t.Fatal(err)
+	if !receiptFirst {
+		if err = s.CompleteQueuedBatch(ctx, conversation, []string{source}, "provider", "", at); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before, err := s.LoadConversationSnapshot(ctx, conversation)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range before.Messages {
-		if m.Presentation.Delivery.State != "unconfirmed" {
+		want := "unconfirmed"
+		if receiptFirst && m.TurnID == source {
+			want = "queued"
+		}
+		if m.Presentation.Delivery.State != want {
 			t.Fatalf("binding invented acceptance: %+v", m.Presentation)
 		}
 	}
@@ -56,6 +72,36 @@ func TestPresentationFollowsCarrierOutsidePage(t *testing.T) {
 	}
 	if err = s.RecordConversationInputReceipt(ctx, carrier, "provider", at); err != nil {
 		t.Fatal(err)
+	}
+	if receiptFirst {
+		// A failed link transaction must not erase the carrier receipt or expose
+		// an acceptance for a follower whose association did not commit.
+		if err = s.CompleteQueuedBatch(ctx, conversation, []string{source, "missing"}, "provider", "", at.Add(time.Second)); err == nil {
+			t.Fatal("expected batch completion failure")
+		}
+		pending, err := s.LoadConversationSnapshot(ctx, conversation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range pending.Messages {
+			want := "queued"
+			if m.TurnID == carrier {
+				want = "processed"
+			}
+			if m.Presentation.Delivery.State != want {
+				t.Fatalf("failed linking: %+v", m.Presentation)
+			}
+			if m.TurnID == source {
+				for _, old := range before.Messages {
+					if old.ID == m.ID && old.Revision != m.Revision {
+						t.Fatal("rolled-back link invalidated follower")
+					}
+				}
+			}
+		}
+		if err = s.CompleteQueuedBatch(ctx, conversation, []string{source}, "provider", "", at.Add(2*time.Second)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Exact receipt is first-write-wins across retry/restart; later facts do not retime it.
 	if err = s.RecordConversationInputReceipt(ctx, carrier, "provider", at.Add(time.Hour)); err != nil {
@@ -75,7 +121,7 @@ func TestPresentationFollowsCarrierOutsidePage(t *testing.T) {
 				t.Fatalf("page delivery: %+v", p)
 			}
 			for _, old := range before.Messages {
-				if old.ID == m.ID && m.Revision <= old.Revision {
+				if old.ID == m.ID && m.Revision != old.Revision+1 {
 					t.Fatal("receipt did not invalidate message")
 				}
 			}
@@ -235,5 +281,75 @@ func TestPresentationLegacyReportCarrierDoesNotClaimHumanText(t *testing.T) {
 	}
 	if snapshot.Messages[0].Text != "My own question" {
 		t.Fatal("human text changed")
+	}
+}
+
+func TestPresentationPromotedHumanReportsKeepAttribution(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "retained-report"
+		if legacy {
+			name = "legacy-without-sources"
+		}
+		t.Run(name, func(t *testing.T) {
+			s, session, conversation := conversationFixture(t)
+			ctx := t.Context()
+			seedTurn(t, s, conversation, session, "active", "active", histClock)
+			metadata := domain.NewMessageMetadata(domain.MessageSourceReport, "batch", domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.DaemonMessageIdentity())
+			if !legacy {
+				source := domain.NewMessageMetadata(domain.MessageSourceReport, "report", domain.MessagePurpose{Intent: domain.MessageIntentReport}, domain.MessageIdentity{Kind: "session", SessionID: session})
+				source.ReportID = "report"
+				metadata.Sources = []domain.MessageMetadata{*source}
+				_, err := s.CreateReport(ctx, domain.ReportRecord{ID: "report", SessionID: session, ProjectID: "hist", State: domain.ReportCheckpoint, Note: "Worker report", CreatedAt: histClock, AvailableAt: histClock, DeliveryState: domain.ReportPending, RepeatCount: 1, MessageMetadata: source})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			queued, accepted := histClock.Add(time.Minute), histClock.Add(3*time.Minute)
+			_, err := s.AppendUserMessage(ctx, conversation, session, "gen", domain.ConversationMessage{ID: "human", Text: "Human question", Origin: domain.MessageOriginHuman, MessageMetadata: metadata}, "source-turn", queued)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.ReserveQueuedTurnsForPromotion(ctx, conversation, "source-turn", queued.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			// makeSteerActivity retains the original carrier's human origin/text.
+			raw, err := json.Marshal(map[string]any{"event": "steer", "text": "Human question", "content": []string{"human attachment"}, "origin": domain.MessageOriginHuman, "sourceTurnId": "source-turn", "messageMetadata": metadata})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.CompleteQueuedTurnPromotion(ctx, conversation, "source-turn", "provider-active", domain.ConversationActivity{ID: "steer", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Detail: raw}, accepted); err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range snapshot.Messages {
+				if m.ID == "human" {
+					t.Fatal("promoted source should be hidden")
+				}
+			}
+			for _, a := range snapshot.Activities {
+				if a.ID != "steer" {
+					continue
+				}
+				p := a.Presentation
+				if p == nil || !p.Embedded || p.Text.Kind != "conversation_activity" || p.Text.ID != a.ID || p.Text.Field != "presentation.reports" || p.Content != nil {
+					t.Fatalf("human attribution: %+v", p)
+				}
+				if p.ReportsTruncated != legacy || (legacy && len(p.Reports) != 0) || (!legacy && (len(p.Reports) != 1 || p.Reports[0].Text != "Worker report")) {
+					t.Fatalf("report sources: %+v", p)
+				}
+				d := p.Delivery
+				if d.State != "processed" || d.Evidence != "accepted_steer_activity" || d.SteerActivityID != a.ID || d.QueuedAt == nil || !d.QueuedAt.Equal(queued) || d.ProcessedAt == nil || !d.ProcessedAt.Equal(accepted) {
+					t.Fatalf("steer evidence: %+v", d)
+				}
+				if string(a.Detail) != string(raw) {
+					t.Fatal("rewrote retained human payload")
+				}
+				return
+			}
+			t.Fatal("missing promoted steer")
+		})
 	}
 }

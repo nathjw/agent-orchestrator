@@ -1,5 +1,26 @@
 # Thin-client change ledger
 
+## Per-message delivery projection
+
+Messaging 3/6 adds optional presentation facts to existing conversation pages.
+The daemon projects captured identities, intent, bounded report context and
+delivery evidence without per-card requests or read-side effects. Source enqueue
+times remain separate from accepted input times; outgoing Sent and passive
+Recorded use their own durable facts. Missing and uncertain evidence stays
+unknown/unconfirmed. Deferred local starts are not input receipts.
+
+Human report carriers retain their own text, including after promotion to a
+steer; legacy report sources without metadata remain unavailable. Immutable
+provider receipts invalidate message revisions whether drained followers link
+before or after acceptance. A failed link transaction preserves the carrier
+receipt without claiming follower processing. SQLite owns change notifications.
+
+The additive contract preserves old clients/hosts and existing Chat cards. No
+listener, desktop execution, polling, provider call or agent wake is introduced
+by reads. Host-scoped identity/artifact references and existing security gates
+remain unchanged. See [message presentation](message-presentation.md) for exact
+timestamp provenance and unavailable-data rules.
+
 ## Agent planning draft management
 
 The daemon now exposes scoped draft read/edit/delete operations. Agents can

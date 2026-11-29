@@ -30,13 +30,7 @@ func (s *Store) projectMessages(ctx context.Context, snapshot *ConversationSnaps
 		}
 		m.Presentation = presentation(m.MessageMetadata, "incoming", "conversation_message", m.ID, "text")
 		m.Presentation.Content = &domain.MessagePresentationReference{Kind: "conversation_message", ID: m.ID, Field: "content"}
-		// Report envelopes on human carriers describe only the embedded reports.
-		if m.Origin == domain.MessageOriginHuman && (m.MessageMetadata.SourceKind == domain.MessageSourceReport || len(m.MessageMetadata.Sources) > 0) {
-			m.Presentation.Embedded = true
-			m.Presentation.ReportsTruncated = len(presentationReportIDs(m.MessageMetadata)) == 0
-			m.Presentation.Text.Field = "presentation.reports"
-			m.Presentation.Content = nil
-		}
+		protectHumanReportContent(m.Presentation, m.Origin)
 		messageIDs = append(messageIDs, m.ID)
 	}
 	for i := range snapshot.Activities {
@@ -119,6 +113,17 @@ func presentation(m *domain.MessageMetadata, direction, kind, id, field string) 
 		Delivery: domain.MessageDelivery{State: "unknown"}}
 }
 
+// Report envelopes on human carriers describe only the embedded reports, even
+// when promotion replaces the source message with an accepted steer activity.
+func protectHumanReportContent(p *domain.MessagePresentation, origin domain.MessageOrigin) {
+	if origin == domain.MessageOriginHuman && (p.Metadata.SourceKind == domain.MessageSourceReport || len(p.Metadata.Sources) > 0) {
+		p.Embedded = true
+		p.ReportsTruncated = len(presentationReportIDs(p.Metadata)) == 0
+		p.Text.Field = "presentation.reports"
+		p.Content = nil
+	}
+}
+
 func messageDelivery(f gen.SelectMessageDeliveryEvidenceRow) domain.MessageDelivery {
 	d := domain.MessageDelivery{State: "unknown", QueuedAt: timePointer(f.RequestedAt), CarrierTurnID: f.PromotedToTurnID.String, SteerActivityID: f.BatchDeliverySteerID}
 	if f.BatchDeliverySteerID != "" {
@@ -153,6 +158,7 @@ func messageDelivery(f gen.SelectMessageDeliveryEvidenceRow) domain.MessageDeliv
 func activityPresentation(a domain.ConversationActivity) *domain.MessagePresentation {
 	var detail struct {
 		Version       int                     `json:"version"`
+		Origin        domain.MessageOrigin    `json:"origin"`
 		Action        string                  `json:"action"`
 		Event         string                  `json:"event"`
 		State         string                  `json:"state"`
@@ -190,6 +196,7 @@ func activityPresentation(a domain.ConversationActivity) *domain.MessagePresenta
 	case a.Kind == domain.ActivityKindSystem && detail.Event == "agent.progress":
 		p.Delivery.State, p.Delivery.RecordedAt, p.Delivery.Evidence = "recorded", timePointer(a.CreatedAt), "passive_activity"
 	case a.Kind == domain.ActivityKindSystem && detail.Event == "steer" && a.Status == domain.ActivityStatusCompleted:
+		protectHumanReportContent(p, detail.Origin)
 		p.Delivery.State, p.Delivery.ProcessedAt, p.Delivery.Evidence = "processed", timePointer(a.CreatedAt), "accepted_steer_activity"
 		p.Delivery.CarrierTurnID, p.Delivery.SteerActivityID = a.TurnID, a.ID
 	default:

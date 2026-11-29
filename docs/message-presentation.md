@@ -32,10 +32,13 @@ reference fields on existing rows instead of repeating potentially large bodies:
 | `conversation_activity` / `detail.text` | Original steer, progress or outgoing message text. |
 | `conversation_activity` / `detail.content` | Retained structured content/request where captured by the producer. |
 | `report` / `outputs` | Durable report outputs; bounded copies are in `reports`. |
-| `conversation_message` / `presentation.reports` | Embedded report texts, separate from a human carrier's text. |
+| `conversation_message` or `conversation_activity` / `presentation.reports` | Embedded report texts, separate from a human carrier's text. |
 
 `embedded=true` means report context rode a human prompt. Do not label the human's
-question as the report author's text. `reports` contains retained report texts and
+question as the report author's text. This also applies when promotion replaces
+the human carrier with an accepted steer activity; its human content reference is
+omitted. Legacy report carriers without source metadata expose no report text
+and set `reportsTruncated` instead of borrowing human text. `reports` contains retained report texts and
 ordered artifact/PR references keyed by report ID; authors remain in metadata
 sources. Report batching may coalesce duplicate or superseded text. These retained
 sources do **not** each inherit the carrier's processing receipt. Report outbox
@@ -81,7 +84,9 @@ Old/native records without structured metadata remain ordinary timeline history.
 The new receipt table is keyed by AO turn ID and verified provider turn ID.
 Recording is first-write-wins, survives restart, and never retries provider input
 when persistence fails. A receipt invalidates affected source message revisions
-through a SQLite trigger. Retried turns have separate identities and receipts.
+through SQLite triggers, whether the carrier receipt arrives before or after
+the drain links. Linking failures leave the carrier receipt intact and do not
+invent follower acceptance. Retried turns have separate identities and receipts.
 
 ## Read bounds
 
