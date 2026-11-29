@@ -37,9 +37,6 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return false, err
 	}
-	if found && pr.ReviewPartial {
-		return false, nil
-	}
 	pr.URL = prURL
 	if store, ok := m.store.(interface {
 		ListReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error)
@@ -48,6 +45,16 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 		if err != nil {
 			return false, err
 		}
+		// A running panel cannot be released by fetching more provider history.
+		// Keep lifecycle pending, but defer snapshot refresh until it finishes.
+		for _, run := range runs {
+			if run.PRURL == prURL && run.ParentRunID == "" && run.Status == domain.ReviewRunRunning {
+				return false, domain.ErrReviewFeedbackPanelPending
+			}
+		}
+		if found && pr.ReviewPartial {
+			return false, nil
+		}
 		reviews, err := m.store.ListPRReviews(ctx, prURL)
 		if err != nil {
 			return false, err
@@ -55,10 +62,6 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 		ready := true
 		for _, run := range runs {
 			if run.PRURL != prURL || run.ParentRunID != "" {
-				continue
-			}
-			if run.Status == domain.ReviewRunRunning {
-				ready = false
 				continue
 			}
 			if run.Verdict == domain.VerdictChangesRequested && run.GithubReviewID != "" {
@@ -71,7 +74,7 @@ func (m *Manager) reviewFeedbackReady(ctx context.Context, id domain.SessionID, 
 		}
 		return ready, nil
 	}
-	return true, nil
+	return !found || !pr.ReviewPartial, nil
 }
 
 func (m *Manager) reviewPublicationObserved(ctx context.Context, pr domain.PullRequest, id string, reviews []domain.PullRequestReview) (bool, error) {
