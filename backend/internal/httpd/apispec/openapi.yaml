@@ -28085,6 +28085,10 @@ components:
       type: object
     WorkQueueItemSummary:
       properties:
+        additionalReviewers:
+          items:
+            $ref: '#/components/schemas/DomainReviewerConfig'
+          type: array
         autoMerge:
           type: boolean
         autoReview:
@@ -28149,6 +28153,8 @@ components:
           type: string
         raisedByAgent:
           $ref: '#/components/schemas/WorkQueueAgent'
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
         revision:
           format: int64
           type: integer
@@ -28178,6 +28184,7 @@ components:
       - position
       - promptPreview
       - lead
+      - reviewer
       - taskAgentCount
       - autoReview
       - mode

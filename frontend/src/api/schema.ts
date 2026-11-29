@@ -9717,6 +9717,7 @@ export interface components {
             item: components["schemas"]["WorkQueueItem"];
         };
         WorkQueueItemSummary: {
+            additionalReviewers?: components["schemas"]["DomainReviewerConfig"][];
             autoMerge?: boolean;
             autoReview: boolean;
             canCancelFollowup?: boolean;
@@ -9744,6 +9745,7 @@ export interface components {
             projectId: string;
             promptPreview: string;
             raisedByAgent?: components["schemas"]["WorkQueueAgent"];
+            reviewer: components["schemas"]["DomainReviewerConfig"];
             /** Format: int64 */
             revision: number;
             /** Format: date-time */

@@ -21,7 +21,7 @@ vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({Projec
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor",()=>({GeneralAgentPresetsEditor:()=>null}));
 type Summary=components["schemas"]["WorkQueueItemSummary"];
 const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,autoMerge:true,mode:"chat" as const,taskAgents:[]};
-const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
+const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
 const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{
@@ -53,6 +53,20 @@ it.each(["pending","in_progress","completed"] as const)("shows saved auto review
   if(item.autoMerge)expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
   else expect(card.queryByText("Auto merge",{exact:true})).not.toBeInTheDocument();
  }
+});
+it("shows saved lead effort and all reviewers, with full details on hover",async()=>{
+ data.items=[make("configured",{reviewer:{harness:"codex",agentConfig:{model:"gpt-review",effort:"high"}},additionalReviewers:[{harness:"claude-code",agentConfig:{model:"opus",effort:"max"}}]})];
+ await setup();
+ const card=within(screen.getByRole("article"));
+ expect(card.getByTitle("Lead: OpenCode 2 · local/deepseek · max")).toHaveTextContent("OpenCode 2 · local/deepseek · max");
+ expect(card.getByTitle("Reviewers (primary first): Codex · gpt-review · high; Claude Code · opus · max")).toHaveTextContent("Review: Codex · gpt-review · high; Claude Code · opus · max");
+ expect(card.queryByText(/sonnet/)).not.toBeInTheDocument();
+});
+it("omits disabled reviewers and missing model or effort values",async()=>{
+ data.items=[make("mode-only",{lead:{agent:"codex"},autoReview:false})];
+ await setup();
+ expect(screen.getByTitle("Lead: Codex")).toHaveTextContent("Codex");
+ expect(screen.queryByText(/^Review:/)).not.toBeInTheDocument();
 });
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
