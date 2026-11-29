@@ -180,6 +180,9 @@ type WorkQueueItemSummary struct {
 	StartedAt       *time.Time      `json:"startedAt,omitempty"`
 	CompletedAt     *time.Time      `json:"completedAt,omitempty"`
 
+	Reviewer            ReviewerConfig   `json:"reviewer"`
+	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`
+
 	// CanCancelFollowup derives the existing human action from current ownership.
 	CanCancelFollowup bool `json:"canCancelFollowup,omitempty"`
 }

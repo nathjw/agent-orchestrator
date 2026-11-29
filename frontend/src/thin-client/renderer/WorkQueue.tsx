@@ -149,18 +149,30 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
  </section>;
 }
 
+function queueAgentSummary(harness: string, config?: components["schemas"]["AgentConfig"]) {
+ return [agentLabel(harness),config?.model||config?.mode,config?.effort].filter(Boolean).join(" · ");
+}
+
 function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraft,onMove,onUp,onDown,onRetry,onRemove,onCancelFollowup}: {item: Summary; running: boolean; busy: boolean; hostId: string;projectId: string;lanes: Lane[];onOpen:()=>void;onToggleDraft?:()=>void;onMove?:(lane:string)=>void;onUp?:()=>void;onDown?:()=>void;onRetry?:()=>void;onRemove?:()=>void;onCancelFollowup?:()=>void}) {
  const category=item.category??"other";
  const active=item.state==="in_progress";const label=workQueuePhase(item,running);
+ const leadSummary=queueAgentSummary(item.lead.agent??"",item.lead.agentConfig);
+ const reviewers=[item.reviewer,...item.additionalReviewers??[]].filter(reviewer=>reviewer?.harness);
+ const reviewerSummary=reviewers.map(reviewer=>queueAgentSummary(reviewer.harness??"",reviewer.agentConfig)).join("; ");
  return <article className={`rounded-lg border bg-background p-3 ${item.error?"border-destructive/35":active?"border-primary/25":"border-border/45"}`}>
   <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">{active&&["Starting","Working","Stopping","Cancelling"].includes(label)?<LoaderCircle className="size-3.5 animate-spin"/>:item.state==="completed"?<CircleCheck className="size-3.5"/>:label==="Paused"?<Pause className="size-3.5"/>:<Clock className="size-3.5"/>}<span className={item.error?"text-destructive":""}>{label}</span><span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${categoryColors[category]}`} aria-label={`Category: ${categoryLabels[category]}`}>{categoryLabels[category]}</span><span className="flex-1"/>
    {onRemove&&<DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={`Work item options: ${(item.title||item.promptPreview).slice(0,50)}`}><MoreVertical/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={onOpen}>{item.state==="pending"?"Edit work item":"View saved prompt"}</DropdownMenuItem>{item.state==="pending"&&<>{onToggleDraft&&<DropdownMenuItem onSelect={onToggleDraft}>{item.draft?"Mark as pending":"Mark as draft"}</DropdownMenuItem>}<DropdownMenuItem disabled={!onUp} onSelect={onUp}><ArrowUp/>Move up</DropdownMenuItem><DropdownMenuItem disabled={!onDown} onSelect={onDown}><ArrowDown/>Move down</DropdownMenuItem>{lanes.filter(lane=>lane.id!==item.laneId).map(lane=><DropdownMenuItem key={lane.id} onSelect={()=>onMove?.(lane.id)}>Move to {lane.name}</DropdownMenuItem>)}</>}{item.error&&onRetry&&(item.state==="pending"||Boolean(item.leadSessionId)||item.phase==="stopping")&&<DropdownMenuItem onSelect={onRetry}><RefreshCw/>Retry</DropdownMenuItem>}<DropdownMenuItem onSelect={onRemove}><Trash2/>{item.state==="pending"?"Delete":"Cancel work"}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
   </div>
   <button type="button" className="w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.title?<><span className="mb-1 block font-medium">{item.title}</span>{" "}<span className="line-clamp-4 text-muted-foreground">{item.promptPreview}</span></>:<span className="line-clamp-4">{item.promptPreview}</span>}</button>
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
-  <div className="mt-3 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"><AgentAvatar provider={item.lead.agent??""} className="size-3.5"/><span className="truncate" title={item.lead.agentConfig?.model}>{agentLabel(item.lead.agent??"")}{item.lead.agentConfig?.model?` · ${item.lead.agentConfig.model}`:""}</span></div>
-  {item.autoReview&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5"/>Auto review</p>}
-  {item.autoMerge&&<p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5"/>Auto merge</p>}
+  <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+   <div className="flex min-w-0 items-center gap-1.5" title={`Lead: ${leadSummary}`}><AgentAvatar provider={item.lead.agent??""} className="size-3.5 shrink-0"/><span className="truncate">{queueAgentSummary(item.lead.agent??"",{...item.lead.agentConfig,effort:undefined})}</span>{item.lead.agentConfig?.effort&&<span className="shrink-0"> · {item.lead.agentConfig.effort}</span>}</div>
+   {item.autoReview&&reviewers.length>0&&<p className="break-words" title={`Reviewers (primary first): ${reviewerSummary}`}><span className="font-medium">Review:</span> {reviewerSummary}</p>}
+   {(item.autoReview||item.autoMerge)&&<div className="flex items-center gap-3 whitespace-nowrap">
+    {item.autoReview&&<span className="inline-flex items-center gap-1" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5 shrink-0"/>Auto review</span>}
+    {item.autoMerge&&<span className="inline-flex items-center gap-1" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5 shrink-0"/>Auto merge</span>}
+   </div>}
+  </div>
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
   {onCancelFollowup&&<Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={onCancelFollowup}>Cancel follow-up</Button>}
   {item.leadSessionId&&<Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:item.leadSessionId}} search={{}} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">Open task<ChevronRight className="size-3"/></Link>}
