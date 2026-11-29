@@ -4336,10 +4336,12 @@ describe("SessionView", () => {
 	});
 
 	it("mounts the inspector in sync when navigating from an orchestrator session", () => {
+		useUiStore.getState().setInspectorOpen(false);
 		const { rerender } = render(<SessionView sessionId="sess-orch" />);
-		expect(inspectorOpen()).toBe(true);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 
-		act(() => useUiStore.getState().setInspectorOpen(true));
+		fireEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 		rerender(<SessionView sessionId="sess-1" />);
 
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
