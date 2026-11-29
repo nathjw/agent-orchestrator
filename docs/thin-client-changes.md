@@ -5,7 +5,8 @@
 Messaging 3/6 adds optional presentation facts to existing conversation pages.
 The daemon projects captured identities, intent, bounded report context and
 delivery evidence without per-card requests or read-side effects. Source enqueue
-times remain separate from accepted input times; outgoing Sent and passive
+times use immutable source message creation, surviving queue reorder, and remain
+separate from accepted input times; outgoing Sent and passive
 Recorded use their own durable facts. Missing and uncertain evidence stays
 unknown/unconfirmed. Deferred local starts are not input receipts.
 

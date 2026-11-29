@@ -8,7 +8,8 @@ ON CONFLICT(turn_id) DO NOTHING;
 -- name: SelectMessageDeliveryEvidence :many
 -- Only page-owned messages. Carrier/receipt lookup is indexed even when the
 -- carrier lies beyond this page. A source's completion never proves admission.
-SELECT m.id, t.state, t.requested_at, t.started_at, t.completed_at,
+-- Message creation is immutable enqueue evidence; requested_at encodes mutable queue order.
+SELECT m.id, t.state, m.created_at AS queued_at, t.started_at, t.completed_at,
        t.promoted_to_turn_id, t.batch_delivery_kind, t.batch_delivery_steer_id,
        receipt.accepted_at,
        steer.created_at AS steer_accepted_at,
@@ -29,11 +30,17 @@ WHERE m.conversation_id = sqlc.arg(conversation_id)
 
 -- name: SelectActivitySteerEvidence :many
 SELECT a.id AS activity_id, sd.state, sd.created_at, sd.settled_at,
-       source.requested_at AS source_queued_at
+       source_message.created_at AS source_queued_at
 FROM conversation_activities a
 LEFT JOIN conversation_steer_deliveries sd ON sd.conversation_id = a.conversation_id AND sd.activity_id = a.id
 LEFT JOIN conversation_turns source ON source.conversation_id = a.conversation_id
     AND source.id = json_extract(CASE WHEN json_valid(a.detail_json) THEN a.detail_json ELSE '{}' END, '$.sourceTurnId')
+-- Missing or ambiguous native/imported source rows supply no enqueue timestamp.
+LEFT JOIN conversation_messages source_message ON source_message.id = (
+    SELECT input.id FROM conversation_messages input
+    WHERE input.turn_id = source.id AND input.conversation_id = a.conversation_id AND input.role = 'user'
+    GROUP BY input.turn_id HAVING COUNT(*) = 1
+)
 WHERE a.conversation_id = sqlc.arg(conversation_id)
   AND a.id IN (SELECT CAST(value AS TEXT) FROM json_each(sqlc.arg(activity_ids)));
 

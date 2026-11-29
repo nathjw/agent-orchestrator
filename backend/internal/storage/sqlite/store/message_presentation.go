@@ -125,7 +125,7 @@ func protectHumanReportContent(p *domain.MessagePresentation, origin domain.Mess
 }
 
 func messageDelivery(f gen.SelectMessageDeliveryEvidenceRow) domain.MessageDelivery {
-	d := domain.MessageDelivery{State: "unknown", QueuedAt: timePointer(f.RequestedAt), CarrierTurnID: f.PromotedToTurnID.String, SteerActivityID: f.BatchDeliverySteerID}
+	d := domain.MessageDelivery{State: "unknown", QueuedAt: timePointer(f.QueuedAt), CarrierTurnID: f.PromotedToTurnID.String, SteerActivityID: f.BatchDeliverySteerID}
 	if f.BatchDeliverySteerID != "" {
 		if f.SteerSettledAt.Valid {
 			d.State, d.ProcessedAt, d.Evidence = "processed", nullTimePointer(f.SteerSettledAt), "steer_receipt"

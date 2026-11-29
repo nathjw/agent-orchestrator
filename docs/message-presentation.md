@@ -46,17 +46,18 @@ acknowledgement means accepted handoff, never universal recipient processing.
 
 ## Delivery and time provenance
 
-All timestamps are optional RFC3339 UTC values. Never substitute `createdAt`,
-`updatedAt`, the current time, a requested-response outcome, or an unrelated turn's
-time for a missing receipt. Display “time unavailable” when a known state has no
+All timestamps are optional RFC3339 UTC values. Only use the specific source
+listed below: never substitute an unrelated row timestamp, `updatedAt`, the
+current time, a requested-response outcome, or turn lifecycle time for a missing
+receipt. Display “time unavailable” when a known state has no
 exact timestamp; “delivery unconfirmed” when admission itself is uncertain.
 
 | State / time | Exact provenance |
 | --- | --- |
-| Incoming `queued` / `queuedAt` | Source conversation turn's `requested_at`. Remains queued while that exact source is waiting, even when an earlier requested response completed. |
+| Incoming `queued` / `queuedAt` | Source user message's immutable `created_at` (persisted at enqueue); turn `requested_at` is mutable queue order and is never an enqueue clock. Remains queued while that exact source is waiting, even when an earlier requested response completed. |
 | Incoming `processed` / `processedAt` | New immutable provider input receipt after an eager `SendTurn` successfully returns; captured independently of turn start. |
 | Incoming accepted steer `processed` / `processedAt` | Exact steer delivery `settled_at`; accepted unkeyed/promoted steer activity's creation time when no keyed receipt exists. Such activities are written only after acceptance. Keyed `created_at` supplies the steer enqueue/reservation time. |
-| Batched incoming / both times | Original source turn's `requested_at`; follow `deliveredWithTurnId` for a drain receipt or `steerActivityId` for an accepted steer receipt. The carrier can be outside the page. Source completion alone proves nothing. |
+| Batched incoming / both times | Original source user message's `created_at`; follow `deliveredWithTurnId` for a drain receipt or `steerActivityId` for an accepted steer receipt. The carrier can be outside the page. Source completion alone proves nothing. |
 | Outgoing `sent` / `sentAt` | Exact outgoing activity's confirmed `acceptedAt`, normalized from SQLite/RFC3339 representation. No recipient processing state/time is exposed. |
 | Passive `recorded` / `recordedAt` | Incoming passive activity creation, or outgoing recorded fact. Never provider input and never a wake. |
 | `cancelled` | Source queue cancellation without an acceptance receipt, or explicit outgoing cancellation. No invented delivery time. |
@@ -67,6 +68,9 @@ exact timestamp; “delivery unconfirmed” when admission itself is uncertain.
 Processed means recorded inclusion in agent input, not understanding, obedience,
 response completion or authoritative task/PR completion. `evidence` identifies the
 boundary; `carrierTurnId` and `steerActivityId` preserve source/carrier associations.
+Promoted steers resolve the source turn to its single user message. Missing or
+ambiguous source messages have no source enqueue time; no mutable queue timestamp
+is substituted. Queue reordering never retimes delivery.
 `CoordinationCallback` and `ConversationTurn` lifecycle fields remain available
 with their existing meanings. Neither callback completion nor the original work's
 outcome changes delivery of its later callback.

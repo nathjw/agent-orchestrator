@@ -30,12 +30,15 @@ func testPresentationFollowsCarrierOutsidePage(t *testing.T, receiptFirst bool) 
 			t.Fatal(err)
 		}
 	}
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"turn-carrier", "turn-source"}); err != nil {
+		t.Fatal(err)
+	}
 	first, err := s.LoadConversationSnapshotPage(ctx, conversation, 0, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range first.Messages {
-		if m.Presentation == nil || m.Presentation.Delivery.State != "queued" {
+		if m.Presentation == nil || m.Presentation.Delivery.State != "queued" || m.Presentation.Delivery.QueuedAt == nil || !m.Presentation.Delivery.QueuedAt.Equal(m.CreatedAt) {
 			t.Fatalf("completed outcome changed queue: %+v", m)
 		}
 	}
@@ -190,6 +193,13 @@ func TestPresentationPromotedSteerKeepsSourceQueueTime(t *testing.T) {
 	queued := histClock.Add(time.Minute)
 	_, err := s.AppendUserMessage(t.Context(), conversation, session, "gen", domain.ConversationMessage{ID: "source", Text: "steer me", Origin: domain.MessageOriginAutomation, MessageMetadata: metadata}, "source-turn", queued)
 	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.AppendUserMessage(t.Context(), conversation, session, "gen", domain.ConversationMessage{ID: "later", Text: "later", Origin: domain.MessageOriginAutomation, MessageMetadata: metadata}, "later-turn", queued.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReorderQueuedTurns(t.Context(), conversation, []string{"later-turn", "source-turn"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.ReserveQueuedTurnsForPromotion(t.Context(), conversation, "source-turn", queued.Add(time.Minute)); err != nil {
@@ -352,4 +362,33 @@ func TestPresentationPromotedHumanReportsKeepAttribution(t *testing.T) {
 			t.Fatal("missing promoted steer")
 		})
 	}
+}
+
+func TestPresentationPromotedSteerWithoutSourceHasNoQueueTime(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	seedTurn(t, s, conversation, session, "active", "active", histClock)
+	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, "queued", domain.MessagePurpose{Intent: domain.MessageIntentGuidance}, domain.MessageIdentity{Kind: "session", SessionID: "sender"})
+	raw, err := json.Marshal(map[string]any{"event": "steer", "text": "retained steer", "sourceTurnId": "missing-source", "messageMetadata": metadata})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted := histClock.Add(time.Minute)
+	if err = s.UpsertActivity(t.Context(), conversation, "provider-active", domain.ConversationActivity{ID: "steer", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Detail: raw}, accepted); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.LoadConversationSnapshot(t.Context(), conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range snapshot.Activities {
+		if a.ID != "steer" {
+			continue
+		}
+		p := a.Presentation
+		if p == nil || p.Delivery.QueuedAt != nil || p.Delivery.State != "processed" || p.Delivery.ProcessedAt == nil || !p.Delivery.ProcessedAt.Equal(accepted) {
+			t.Fatalf("missing source invented queue time or lost acceptance: %+v", p)
+		}
+		return
+	}
+	t.Fatal("missing steer")
 }

@@ -35,7 +35,7 @@ func TestMessageDeliveryEvidence(t *testing.T) {
 		{"missing native facts", gen.SelectMessageDeliveryEvidenceRow{}, "unknown", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.facts.RequestedAt = queued
+			tc.facts.QueuedAt = queued
 			got := messageDelivery(tc.facts)
 			if got.State != tc.state || (got.ProcessedAt != nil) != tc.processed || got.QueuedAt == nil || !got.QueuedAt.Equal(queued) {
 				t.Fatalf("delivery = %+v", got)
