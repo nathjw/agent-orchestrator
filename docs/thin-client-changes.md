@@ -32,7 +32,9 @@ attempt handles independent of notification subscriptions. Native replay facts
 also gate dispatch after a move to Chat; envelope-like authored content retains
 the reserved outer delivery key. Native writes validate the reserved launch under
 input admission, so a concurrent relaunch causes a safe retry instead of a receipt
-that cannot match its outgoing record. Sender
+that cannot match its outgoing record. Missing optional recipient metadata skips
+message/steer/transition outgoing projections without aborting delivery or
+advancing the sender timeline. Sender
 conversation and owning-host scope remain intact, while daemon-generated callbacks
 retain their own provenance.
 

@@ -79,7 +79,8 @@ CREATE TRIGGER outgoing_conversation_message_insert AFTER INSERT ON conversation
 WHEN CASE WHEN json_valid(NEW.message_metadata_json) THEN json_valid(NEW.message_metadata_json) AND json_extract(NEW.message_metadata_json,
          '$.version') = 1 AND (NEW.role = 'user' AND NEW.authored_by_user = 0 AND json_extract(NEW.message_metadata_json,
          '$.emitter.kind') = 'session' AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id = json_extract(NEW.message_metadata_json,
-         '$.requestId'))) AND (json_extract(NEW.message_metadata_json, '$.sender.sessionId')) <> '' ELSE 0 END
+         '$.requestId'))) AND (json_extract(NEW.message_metadata_json, '$.sender.sessionId')) <> ''
+         AND COALESCE(json_extract(NEW.message_metadata_json, '$.recipient.sessionId'), '') <> '' ELSE 0 END
 BEGIN
     UPDATE conversations SET latest_sequence = latest_sequence + 1, updated_at = NEW.created_at
     WHERE id = (SELECT id FROM conversations WHERE current_session_id = (json_extract(NEW.message_metadata_json,
@@ -131,7 +132,8 @@ CREATE TRIGGER outgoing_steer_delivery_insert AFTER INSERT ON conversation_steer
 WHEN CASE WHEN json_valid(NEW.request_json) THEN json_valid(json_extract(NEW.request_json,
          '$.messageMetadata')) AND json_extract(json_extract(NEW.request_json, '$.messageMetadata'),
          '$.version') = 1 AND (json_extract(NEW.request_json, '$.messageMetadata.emitter.kind') = 'session' AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id = json_extract(NEW.request_json,
-         '$.messageMetadata.requestId'))) AND (json_extract(NEW.request_json, '$.messageMetadata.sender.sessionId')) <> '' ELSE 0 END
+         '$.messageMetadata.requestId'))) AND (json_extract(NEW.request_json, '$.messageMetadata.sender.sessionId')) <> ''
+         AND COALESCE(json_extract(NEW.request_json, '$.messageMetadata.recipient.sessionId'), '') <> '' ELSE 0 END
 BEGIN
     UPDATE conversations SET latest_sequence = latest_sequence + 1, updated_at = NEW.created_at
     WHERE id = (SELECT id FROM conversations WHERE current_session_id = (json_extract(NEW.request_json,
@@ -195,7 +197,8 @@ CREATE TRIGGER outgoing_steer_delivery_update AFTER UPDATE ON conversation_steer
 WHEN CASE WHEN json_valid(NEW.request_json) THEN json_valid(json_extract(NEW.request_json,
          '$.messageMetadata')) AND json_extract(json_extract(NEW.request_json, '$.messageMetadata'),
          '$.version') = 1 AND (json_extract(NEW.request_json, '$.messageMetadata.emitter.kind') = 'session' AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id = json_extract(NEW.request_json,
-         '$.messageMetadata.requestId'))) AND (json_extract(NEW.request_json, '$.messageMetadata.sender.sessionId')) <> '' ELSE 0 END
+         '$.messageMetadata.requestId'))) AND (json_extract(NEW.request_json, '$.messageMetadata.sender.sessionId')) <> ''
+         AND COALESCE(json_extract(NEW.request_json, '$.messageMetadata.recipient.sessionId'), '') <> '' ELSE 0 END
 BEGIN
     UPDATE conversation_activities SET status = CASE (CASE NEW.state WHEN 'accepted' THEN 'sent' WHEN 'rejected' THEN 'failed' ELSE 'unconfirmed' END) WHEN 'sent' THEN 'completed' WHEN 'recorded' THEN 'completed' WHEN 'failed' THEN 'failed' ELSE 'pending' END,
          detail_json = json_object('version', 1, 'action', 'message.outgoing', 'sourceKind',
@@ -330,7 +333,8 @@ CREATE TRIGGER outgoing_transition_message_insert AFTER INSERT ON session_interf
 WHEN CASE WHEN json_valid(NEW.message_metadata_json) THEN json_valid(NEW.message_metadata_json) AND json_extract(NEW.message_metadata_json,
          '$.version') = 1 AND (NEW.authored_by_user = 0 AND json_extract(NEW.message_metadata_json,
          '$.emitter.kind') = 'session' AND NOT EXISTS (SELECT 1 FROM coordination_work_requests WHERE id = json_extract(NEW.message_metadata_json,
-         '$.requestId'))) AND (NEW.sender_session_id) <> '' ELSE 0 END
+         '$.requestId'))) AND (NEW.sender_session_id) <> ''
+         AND COALESCE(json_extract(NEW.message_metadata_json, '$.recipient.sessionId'), '') <> '' ELSE 0 END
 BEGIN
     UPDATE conversations SET latest_sequence = latest_sequence + 1, updated_at = NEW.created_at
     WHERE id = (SELECT id FROM conversations WHERE current_session_id = (NEW.sender_session_id) ORDER BY scope = 'project' DESC,

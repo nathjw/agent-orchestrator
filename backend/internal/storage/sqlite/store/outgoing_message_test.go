@@ -2,10 +2,12 @@ package store_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
@@ -343,5 +345,83 @@ func TestOutgoingUpdatesStayInTheCapturedSenderConversation(t *testing.T) {
 	}
 	if len(outgoingRows(t, s, newer.ID)) != 0 {
 		t.Fatal("outgoing moved to newer conversation")
+	}
+}
+
+func TestOutgoingMissingRecipientDoesNotAbortSourceDelivery(t *testing.T) {
+	for _, source := range []string{"message", "steer", "transition"} {
+		for _, recipient := range []string{"absent", "empty"} {
+			t.Run(source+"/"+recipient, func(t *testing.T) {
+				s, sender, senderConversation := conversationFixture(t)
+				ctx := t.Context()
+				target, targetConversation := outgoingPeer(t, s, "target")
+				metadata := outgoingMetadata(sender, target, "delivery")
+				if recipient == "absent" {
+					metadata.Recipient = nil
+				} else {
+					metadata.Recipient.SessionID = ""
+				}
+				before, err := s.ConversationForSession(ctx, sender)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch source {
+				case "message":
+					message := domain.ConversationMessage{ID: "message", ClientMessageID: "delivery", Text: "original content", Origin: domain.MessageOriginAutomation, SenderSessionID: string(sender), MessageMetadata: metadata}
+					for attempt := 0; attempt < 2; attempt++ {
+						if created, err := s.AppendUserMessage(ctx, targetConversation, target, "gen-peer", message, "turn", histClock); err != nil || created != (attempt == 0) {
+							t.Fatalf("append: created=%v err=%v", created, err)
+						}
+					}
+					messages, err := s.ConversationMessages(ctx, targetConversation)
+					if err != nil || len(messages) != 1 || messages[0].Text != message.Text || !reflect.DeepEqual(messages[0].MessageMetadata, metadata) {
+						t.Fatalf("source message lost: %+v err=%v", messages, err)
+					}
+				case "steer":
+					raw, err := json.Marshal(map[string]any{"text": "original content", "messageMetadata": metadata})
+					if err != nil {
+						t.Fatal(err)
+					}
+					for attempt := 0; attempt < 2; attempt++ {
+						if _, created, err := s.ReserveSteerDelivery(ctx, targetConversation, "delivery", string(raw), histClock); err != nil || created != (attempt == 0) {
+							t.Fatalf("reserve: created=%v err=%v", created, err)
+						}
+					}
+					if err := s.CompleteSteerDelivery(ctx, targetConversation, "delivery", "", domain.ConversationActivity{ID: "accepted", ProviderItemID: "accepted", Kind: domain.ActivityKindSystem, Status: domain.ActivityStatusCompleted, Summary: "steer"}, histClock.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+					receipt, found, err := s.SteerDelivery(ctx, targetConversation, "delivery")
+					if err != nil || !found || receipt.State != domain.ConversationSteerAccepted || receipt.RequestJSON != string(raw) || receipt.SettledAt == nil {
+						t.Fatalf("source steer lost: %+v found=%v err=%v", receipt, found, err)
+					}
+				case "transition":
+					tr, created, err := s.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{ID: "transition", SessionID: target, SourceMode: domain.SessionModeChat, TargetMode: domain.SessionModeTUI, Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict, Phase: domain.SessionInterfaceTransitionRequested, CreatedAt: histClock, UpdatedAt: histClock})
+					if err != nil || !created {
+						t.Fatalf("transition: created=%v err=%v", created, err)
+					}
+					if err := s.EnqueueSessionInterfaceTransitionMessage(ctx, tr.ID, "delivery", "original content", histClock, ports.MessageDeliveryOptions{SenderSessionID: string(sender), MessageMetadata: metadata}); err != nil {
+						t.Fatal(err)
+					}
+					pending, err := s.ListPendingSessionInterfaceTransitionMessages(ctx, tr.ID)
+					if err != nil || len(pending) != 1 || pending[0].Message != "original content" || !reflect.DeepEqual(pending[0].MessageMetadata, metadata) {
+						t.Fatalf("source outbox lost: %+v err=%v", pending, err)
+					}
+					if err := s.MarkSessionInterfaceTransitionMessageDelivered(ctx, pending[0].ID, histClock.Add(time.Minute)); err != nil {
+						t.Fatal(err)
+					}
+					pending, err = s.ListPendingSessionInterfaceTransitionMessages(ctx, tr.ID)
+					if err != nil || len(pending) != 0 {
+						t.Fatalf("outbox acknowledgement failed: %+v err=%v", pending, err)
+					}
+				}
+				after, err := s.ConversationForSession(ctx, sender)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if rows := outgoingRows(t, s, senderConversation); len(rows) != 0 || after.LatestSequence != before.LatestSequence {
+					t.Fatalf("invalid outgoing projection changed sender: activities=%+v sequence=%d -> %d", rows, before.LatestSequence, after.LatestSequence)
+				}
+			})
+		}
 	}
 }

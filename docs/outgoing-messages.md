@@ -106,6 +106,9 @@ them or piggybacks on human input; the human message is not an agent send.
 
 Human feedback, provider/native history, shell/help/inspection commands, quoted
 commands, metadata-free legacy rows and unsupported metadata versions create no
-outgoing rows. Requests rejected before a durable source or native attempt can be
+outgoing rows. Direct-message, steer and transition sources missing a recipient
+session ID retain their source records, but skip the outgoing projection; optional
+identity lookup failure cannot abort delivery or advance the sender timeline.
+Requests rejected before a durable source or native attempt can be
 reserved retain their API error without inventing a sent event. This slice does
 not rewrite history or implement the unified read projection or Chat renderer.
