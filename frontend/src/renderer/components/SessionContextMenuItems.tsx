@@ -135,6 +135,25 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		if (session.kind === "worker" && session.workspaceId !== "__standalone__" && !session.taskParentId) entries.push({ kind: "item", id: "session-stop-task", icon: <Square aria-hidden="true" />, label: "Stop all task agents",
 			onSelect: () => useAgentStopStore.getState().request({ scope: "task", hostId: session.hostId!, sessionId: session.id, label: session.title }) });
 	}
+
+	if (session.hostId && session.kind === "worker" && !session.taskParentId && session.taskLifecycle !== "archived") {
+		const command = async (recover: boolean) => {
+			const client = clientForSessionHost(session.hostId);
+			const params = { path: { sessionId: session.id } };
+			const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/workflow", { params });
+			if (error || !data) throw apiErrorException(error);
+			const result = recover && data.task.operation
+				? await client.POST("/api/v1/sessions/{sessionId}/workflow/recover", { params, body: { operationId: data.task.operation.id } })
+				: await client.POST("/api/v1/sessions/{sessionId}/workflow", { params, body: { requestId: crypto.randomUUID(), command: "complete", reason: "accepted", expectedRevision: data.task.revision } });
+			if (result.error) throw apiErrorException(result.error);
+		};
+		const recover = Boolean(session.taskOperationId);
+		if (recover || session.taskLifecycle === "open") entries.push({
+			kind: "item", id: "session-complete-task", icon: <Square aria-hidden="true" />,
+			label: recover ? "Retry task operation" : "Accept task as completed",
+			onSelect: () => { void command(recover).catch((error: unknown) => showGlobalToast("Task state unchanged", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); }); },
+		});
+	}
 	// Forks at the latest finished turn; terminal sessions have no turn rows,
 	// so this is their way to fork. A session that can't be forked shows the
 	// item disabled, with the reason under it.

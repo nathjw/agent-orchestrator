@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // CancelTaskAgentWork runs after confirmed controller shutdown. Unlock must not
@@ -41,11 +42,14 @@ func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !found || rec.TaskParentID == "" {
-		return nil
+	if !found {
+		return ports.ErrSessionNotFound
 	}
 	if rec.ExecutionBlocked() {
 		return domain.ErrTaskAgentReadOnly
+	}
+	if rec.TaskParentID == "" {
+		return nil
 	}
 	parent, found, err := reader.GetSession(ctx, rec.TaskParentID)
 	if err != nil {

@@ -1,0 +1,52 @@
+package session
+
+import (
+	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+)
+
+func (s *Service) TaskWorkflow(ctx context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+	reader, ok := s.store.(interface {
+		GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
+	})
+	if !ok {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Task workflow is unavailable", nil)
+	}
+	task, found, err := reader.GetTaskWorkflow(ctx, id)
+	if err != nil {
+		return task, toAPIError(err)
+	}
+	if !found {
+		return task, apierr.NotFound("TASK_NOT_FOUND", "Unknown worker task")
+	}
+	return task, nil
+}
+func (s *Service) ApplyTaskCommand(ctx context.Context, req taskworkflow.Request) (domain.TaskWorkflow, error) {
+	manager, ok := s.manager.(interface {
+		ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Task workflow is unavailable", nil)
+	}
+	task, err := manager.ApplyTaskCommand(ctx, req)
+	return task, toAPIError(err)
+}
+func (s *Service) RecoverTaskOperation(ctx context.Context, id domain.SessionID, operation string) (domain.TaskWorkflow, error) {
+	task, err := s.TaskWorkflow(ctx, id)
+	if err != nil {
+		return task, err
+	}
+	if task.Operation == nil || task.Operation.ID != operation {
+		return task, apierr.Conflict("TASK_CHANGED", "The operation no longer owns this task", nil)
+	}
+	manager, ok := s.manager.(interface {
+		ResumeTaskOperation(context.Context, string) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		return task, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Task workflow is unavailable", nil)
+	}
+	task, err = manager.ResumeTaskOperation(ctx, operation)
+	return task, toAPIError(err)
+}

@@ -14,7 +14,7 @@ CREATE TABLE task_workflows (
 -- backfilled as completed without a confirmed stop transition.
 INSERT INTO task_workflows(task_id,lifecycle,updated_at)
 SELECT id,CASE WHEN is_terminated THEN 'archived' ELSE 'open' END,updated_at
-FROM sessions WHERE task_parent_id IS NULL;
+FROM sessions WHERE task_parent_id IS NULL AND kind='worker';
 
 CREATE TABLE task_operations (
     id TEXT PRIMARY KEY NOT NULL,
@@ -45,7 +45,7 @@ CREATE TABLE task_operation_members (
 
 -- +goose StatementBegin
 CREATE TRIGGER tasks_session_insert AFTER INSERT ON sessions
-WHEN NEW.task_parent_id IS NULL BEGIN
+WHEN NEW.task_parent_id IS NULL AND NEW.kind='worker' BEGIN
  INSERT INTO task_workflows(task_id,lifecycle,updated_at)
  VALUES(NEW.id,CASE WHEN NEW.is_terminated THEN 'archived' ELSE 'open' END,NEW.updated_at);
 END;

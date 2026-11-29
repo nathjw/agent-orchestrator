@@ -44,12 +44,14 @@ func (p TaskOperationPhase) Terminal() bool {
 }
 
 var (
-	ErrTaskChanged         = errors.New("task changed since it was read")
-	ErrTaskOperationActive = errors.New("another task operation owns this task")
-	ErrTaskRequestConflict = errors.New("task request id was already used for different work")
-	ErrTaskNotCompleted    = errors.New("task is not completed")
-	ErrTaskStopUnconfirmed = errors.New("task execution has not been confirmed stopped")
-	ErrTaskExecutionClosed = errors.New("task execution is closed; reopen the task before starting work")
+	ErrTaskChanged            = errors.New("task changed since it was read")
+	ErrTaskOperationActive    = errors.New("another task operation owns this task")
+	ErrTaskRequestConflict    = errors.New("task request id was already used for different work")
+	ErrTaskNotCompleted       = errors.New("task is not completed")
+	ErrTaskStopUnconfirmed    = errors.New("task execution has not been confirmed stopped")
+	ErrTaskUnsettled          = errors.New("task still has unsettled work")
+	ErrTaskDeliveryUnaccepted = errors.New("task delivery has not been accepted")
+	ErrTaskExecutionClosed    = errors.New("task execution is closed; reopen the task before starting work")
 )
 
 type TaskWorkflow struct {
@@ -110,7 +112,7 @@ func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition,
 		return TaskTransition{Next: TaskArchived}, nil
 	case TaskStopAndArchive:
 		if task.Lifecycle == TaskArchived {
-			return TaskTransition{Next: TaskArchived, Noop: true}, nil
+			return TaskTransition{Next: TaskArchived, RequireStopped: true}, nil
 		}
 		return TaskTransition{Next: TaskArchived, RequireStopped: task.Lifecycle == TaskOpen}, nil
 	case TaskReopen:

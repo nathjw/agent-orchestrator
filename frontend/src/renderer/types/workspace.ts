@@ -126,6 +126,8 @@ export type SessionBranchState = {
 /** The session's current launch still runs a harness release an update has replaced. */
 
 export type WorkspaceSession = {
+	taskLifecycle?: "open" | "completed" | "archived";
+	taskOperationId?: string;
 	taskParentId?: string;
 	taskAgentLocked?: boolean;
 	taskAgentArchived?: boolean;

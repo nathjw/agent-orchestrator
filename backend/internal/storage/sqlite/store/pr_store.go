@@ -133,6 +133,9 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 	pr = normalizedPRIdentity(pr)
 	var outcome ports.ClaimOutcome
 	err := s.inTx(ctx, "claim pr", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, pr.SessionID); err != nil {
+			return err
+		}
 		var err error
 		pr, err = resolveWeakPRAlias(ctx, q, pr)
 		if err != nil {
@@ -153,6 +156,9 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 			if outcome.PreviousOwner != "" && outcome.PreviousOwner != owner.SessionID {
 				return fmt.Errorf("pr identity resolves to multiple sessions: %s and %s", outcome.PreviousOwner, owner.SessionID)
 			}
+			if err := verifyTaskMutation(ctx, q, owner.SessionID); err != nil {
+				return err
+			}
 			outcome.PreviousOwner = owner.SessionID
 			outcome.OwnerTerminated = owner.IsTerminated
 			if owner.SessionID != pr.SessionID && !owner.IsTerminated && !allowActiveTakeover {
@@ -172,9 +178,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 }
 
 func (s *Store) writePR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, replaceLegacyComments bool) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "write pr observation", func(q *gen.Queries) error {
+	return s.taskWrite(ctx, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
 		return writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, replaceLegacyComments, true)
 	})
 }

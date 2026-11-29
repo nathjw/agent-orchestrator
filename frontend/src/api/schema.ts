@@ -2626,7 +2626,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive a merged task only while its lead and additional agents are verified inactive */
+        /** Archive a task whose durable lifecycle is completed */
         post: operations["archiveCompletedSession"];
         delete?: never;
         options?: never;
@@ -4346,6 +4346,41 @@ export interface paths {
         get: operations["getWorkQueuePresets"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/workflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** getTaskWorkflow */
+        get: operations["getTaskWorkflow"];
+        put?: never;
+        /** applyTaskCommand */
+        post: operations["applyTaskCommand"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/workflow/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** recoverTaskOperation */
+        post: operations["recoverTaskOperation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6372,6 +6407,9 @@ export interface components {
             /** @description The tab's label. */
             title: string;
         };
+        ControllersRecoverTaskOperationRequest: {
+            operationId: string;
+        };
         ControllersRequestRereviewRequest: {
             /** @description Tracked pull request URL. Required when the session has multiple PRs. */
             pullRequestUrl?: string;
@@ -6490,6 +6528,9 @@ export interface components {
             taskAgentArchived?: boolean;
             taskAgentLocked?: boolean;
             taskAgentStopPending?: boolean;
+            /** @enum {string} */
+            taskLifecycle?: "open" | "completed" | "archived";
+            taskOperationId?: string;
             taskParentId?: string;
             terminalGeneration?: string;
             terminalHandleId?: string;
@@ -6512,6 +6553,18 @@ export interface components {
         };
         ControllersSetSessionAutoReviewRequest: {
             enabled: boolean;
+        };
+        ControllersTaskCommandRequest: {
+            /** @enum {string} */
+            command: "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
+            /** Format: int64 */
+            expectedRevision: number;
+            /** @enum {string} */
+            reason?: "accepted" | "prs_settled";
+            requestId: string;
+        };
+        ControllersTaskWorkflowResponse: {
+            task: components["schemas"]["DomainTaskWorkflow"];
         };
         ConversationAccountPayload: {
             authFailureId?: string;
@@ -7170,6 +7223,40 @@ export interface components {
             selection: string;
             snapshot?: components["schemas"]["ChatExcerptSnapshot"];
             sourceRole: string;
+        };
+        DomainTaskOperation: {
+            /** @enum {string} */
+            command: "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: int64 */
+            epoch: number;
+            error?: string;
+            id: string;
+            /** @enum {string} */
+            phase: "requested" | "draining" | "stopping" | "committing" | "recovery_required" | "succeeded" | "failed" | "cancelled";
+            reason?: string;
+            requestId: string;
+            /** Format: int64 */
+            revision: number;
+            taskId: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        DomainTaskWorkflow: {
+            /** Format: date-time */
+            completedAt?: null | string;
+            completionReason?: string;
+            /** Format: int64 */
+            epoch: number;
+            /** @enum {string} */
+            lifecycle: "open" | "completed" | "archived";
+            operation?: components["schemas"]["DomainTaskOperation"];
+            /** Format: int64 */
+            revision: number;
+            taskId: string;
+            /** Format: date-time */
+            updatedAt: string;
         };
         EditConversationMessageRequest: {
             clientMessageId?: string;
@@ -8068,7 +8155,7 @@ export interface components {
         RestoreSessionResponse: {
             ok: boolean;
             /** @enum {string} */
-            restoreMode: "native" | "saved_prompt" | "fresh";
+            restoreMode: "native" | "saved_prompt" | "fresh" | "restored";
             session: components["schemas"]["ControllersSessionView"];
             sessionId: string;
         };
@@ -26687,6 +26774,164 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskWorkflow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskWorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    applyTaskCommand: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersTaskCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskWorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    recoverTaskOperation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersRecoverTaskOperationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskWorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

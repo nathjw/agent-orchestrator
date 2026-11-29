@@ -58,6 +58,14 @@ func (s *Store) GetTaskOperation(ctx context.Context, id string) (domain.TaskOpe
 	return taskOperationFromRow(row), err == nil, err
 }
 
+func (s *Store) GetTaskOperationByRequest(ctx context.Context, id string) (domain.TaskOperation, bool, error) {
+	row, err := s.qr.GetTaskOperationByRequest(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.TaskOperation{}, false, nil
+	}
+	return taskOperationFromRow(row), err == nil, err
+}
+
 func (s *Store) ListActiveTaskOperations(ctx context.Context) ([]domain.TaskOperation, error) {
 	rows, err := s.qr.ListActiveTaskOperations(ctx)
 	if err != nil {
@@ -124,6 +132,11 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		}
 		if _, err = domain.PlanTaskTransition(taskWorkflowFromRow(row), command); err != nil {
 			return err
+		}
+		if command == domain.TaskComplete && row.Lifecycle == string(domain.TaskOpen) {
+			if err := validateTaskCompletion(ctx, q, domain.SessionID(row.TaskID), reason); err != nil {
+				return err
+			}
 		}
 		op, err := q.InsertTaskOperation(ctx, gen.InsertTaskOperationParams{ID: uuid.NewString(), TaskID: row.TaskID, RequestID: requestID, RequestHash: hash, Command: string(command), Epoch: row.Epoch, Reason: reason, CreatedAt: now, UpdatedAt: now})
 		if err != nil {
@@ -247,17 +260,40 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
 			}
+			if op.Command == string(domain.TaskStopAndArchive) {
+				taskID := domain.SessionID(op.TaskID)
+				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
+					return err
+				}
+				if err := q.SettleStoppedTaskCoordination(ctx, gen.SettleStoppedTaskCoordinationParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+					return err
+				}
+				if err := q.SuppressStoppedTaskCallbacks(ctx, gen.SuppressStoppedTaskCallbacksParams{TaskID: taskID, Now: now}); err != nil {
+					return err
+				}
+				if err := q.RejectStoppedTaskEdits(ctx, gen.RejectStoppedTaskEditsParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+					return err
+				}
+				if err := q.RejectStoppedTaskSteers(ctx, gen.RejectStoppedTaskSteersParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+					return err
+				}
+			}
 			unsettled, err := q.TaskHasUnsettledWork(ctx, domain.SessionID(op.TaskID))
 			if err != nil {
 				return err
 			}
 			if !unsettled.Valid || unsettled.Bool {
-				return errors.New("task has unsettled work")
+				return domain.ErrTaskUnsettled
+			}
+		}
+		if op.Command == string(domain.TaskComplete) && !transition.Noop {
+			if err := validateTaskCompletion(ctx, q, domain.SessionID(op.TaskID), op.Reason); err != nil {
+				return err
 			}
 		}
 		if !transition.Noop {
 			previous := row.PreviousLifecycle
-			if transition.Next == domain.TaskArchived {
+			if transition.Next == domain.TaskArchived && row.Lifecycle != string(domain.TaskArchived) {
 				previous = row.Lifecycle
 			}
 			epoch := row.Epoch
@@ -277,6 +313,9 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if err != nil {
 				return err
 			}
+			if err = q.ProjectTaskLifecycleToSession(ctx, gen.ProjectTaskLifecycleToSessionParams{TaskID: domain.SessionID(op.TaskID), Archived: transition.Next == domain.TaskArchived, UpdatedAt: now, AdvanceGeneration: boolInt64(transition.NewEpoch)}); err != nil {
+				return err
+			}
 		}
 		if _, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationSucceeded), UpdatedAt: now}); err != nil {
 			return err
@@ -285,5 +324,44 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		result = taskWorkflowFromRow(row)
 		return err
 	})
+	return result, err
+}
+
+func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.SessionID, reason string) error {
+	unsettled, err := q.TaskHasUnsettledWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !unsettled.Valid || unsettled.Bool {
+		return domain.ErrTaskUnsettled
+	}
+	switch reason {
+	case "accepted":
+		return nil
+	case "prs_settled":
+		settled, err := q.TaskDeliveryPRsSettled(ctx, id)
+		if err != nil {
+			return err
+		}
+		if settled.Valid && settled.Bool {
+			return nil
+		}
+	}
+	return domain.ErrTaskDeliveryUnaccepted
+}
+
+func boolInt64(v bool) int64 {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.SessionID, error) {
+	ids, err := s.qr.ListTaskCompletionCandidates(ctx)
+	result := make([]domain.SessionID, len(ids))
+	for i, id := range ids {
+		result[i] = domain.SessionID(id)
+	}
 	return result, err
 }

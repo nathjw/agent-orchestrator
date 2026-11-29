@@ -651,7 +651,9 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
-	Branch string `json:"branch,omitempty"`
+	TaskLifecycle   domain.TaskLifecycle `json:"taskLifecycle,omitempty" enum:"open,completed,archived"`
+	TaskOperationID string               `json:"taskOperationId,omitempty"`
+	Branch          string               `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
@@ -1332,7 +1334,7 @@ type SetSessionAutoInjectCIResponse struct {
 type RestoreSessionResponse struct {
 	OK          bool                       `json:"ok"`
 	SessionID   domain.SessionID           `json:"sessionId"`
-	RestoreMode sessionsvc.RestoreModeView `json:"restoreMode" enum:"native,saved_prompt,fresh"`
+	RestoreMode sessionsvc.RestoreModeView `json:"restoreMode" enum:"native,saved_prompt,fresh,restored"`
 	Session     SessionView                `json:"session"`
 }
 
@@ -4651,3 +4653,17 @@ type WorkQueueDraftEditResponse workqueuesvc.AgentDraftEditResult
 
 // WorkQueueDraftDeleteResponse reports only a successful new deletion.
 type WorkQueueDraftDeleteResponse workqueuesvc.AgentDraftDeleteResult
+
+// TaskCommandRequest reserves a single idempotent transition against fresh facts.
+type TaskCommandRequest struct {
+	RequestID        string             `json:"requestId" minLength:"1" maxLength:"200"`
+	Command          domain.TaskCommand `json:"command" enum:"complete,archive,stop_and_archive,reopen,restore"`
+	Reason           string             `json:"reason,omitempty" enum:"accepted,prs_settled"`
+	ExpectedRevision int64              `json:"expectedRevision" minimum:"0"`
+}
+type TaskWorkflowResponse struct {
+	Task domain.TaskWorkflow `json:"task"`
+}
+type RecoverTaskOperationRequest struct {
+	OperationID string `json:"operationId" minLength:"1"`
+}

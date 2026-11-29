@@ -54,6 +54,22 @@ func (q *Queries) AdvanceTaskOperation(ctx context.Context, arg AdvanceTaskOpera
 	return i, err
 }
 
+const cancelStoppedTaskPauses = `-- name: CancelStoppedTaskPauses :exec
+UPDATE cooperative_pauses SET state='cancelled',updated_at=?1
+WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
+ AND state NOT IN ('resumed','cancelled')
+`
+
+type CancelStoppedTaskPausesParams struct {
+	Now    time.Time
+	TaskID domain.SessionID
+}
+
+func (q *Queries) CancelStoppedTaskPauses(ctx context.Context, arg CancelStoppedTaskPausesParams) error {
+	_, err := q.db.ExecContext(ctx, cancelStoppedTaskPauses, arg.Now, arg.TaskID)
+	return err
+}
+
 const confirmTaskOperationMemberStopped = `-- name: ConfirmTaskOperationMemberStopped :execrows
 UPDATE task_operation_members SET stopped = 1
 WHERE operation_id = ?1 AND session_id = ?2
@@ -266,6 +282,40 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 	return items, nil
 }
 
+const listTaskCompletionCandidates = `-- name: ListTaskCompletionCandidates :many
+SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0
+AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
+AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
+ AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
+AND EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=1)
+AND NOT EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=0 AND p.is_closed=0)
+ORDER BY t.updated_at,t.task_id
+`
+
+func (q *Queries) ListTaskCompletionCandidates(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskCompletionCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var task_id string
+		if err := rows.Scan(&task_id); err != nil {
+			return nil, err
+		}
+		items = append(items, task_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskOperationMembers = `-- name: ListTaskOperationMembers :many
 SELECT operation_id, session_id, runtime_launch_id, controller_generation, stopped FROM task_operation_members WHERE operation_id = ? ORDER BY session_id
 `
@@ -299,6 +349,74 @@ func (q *Queries) ListTaskOperationMembers(ctx context.Context, operationID stri
 	return items, nil
 }
 
+const projectTaskLifecycleToSession = `-- name: ProjectTaskLifecycleToSession :exec
+UPDATE sessions SET is_terminated=?1,activity_state='exited',updated_at=?2,
+ cleanup_generation=cleanup_generation+?3
+WHERE sessions.id=?4 AND (is_terminated<>?1 OR activity_state<>'exited' OR ?3<>0)
+`
+
+type ProjectTaskLifecycleToSessionParams struct {
+	Archived          bool
+	UpdatedAt         time.Time
+	AdvanceGeneration int64
+	TaskID            domain.SessionID
+}
+
+func (q *Queries) ProjectTaskLifecycleToSession(ctx context.Context, arg ProjectTaskLifecycleToSessionParams) error {
+	_, err := q.db.ExecContext(ctx, projectTaskLifecycleToSession,
+		arg.Archived,
+		arg.UpdatedAt,
+		arg.AdvanceGeneration,
+		arg.TaskID,
+	)
+	return err
+}
+
+const rejectStoppedTaskEdits = `-- name: RejectStoppedTaskEdits :exec
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
+`
+
+type RejectStoppedTaskEditsParams struct {
+	Now    sql.NullTime
+	TaskID domain.SessionID
+}
+
+func (q *Queries) RejectStoppedTaskEdits(ctx context.Context, arg RejectStoppedTaskEditsParams) error {
+	_, err := q.db.ExecContext(ctx, rejectStoppedTaskEdits, arg.Now, arg.TaskID)
+	return err
+}
+
+const rejectStoppedTaskSteers = `-- name: RejectStoppedTaskSteers :exec
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
+`
+
+type RejectStoppedTaskSteersParams struct {
+	Now    sql.NullTime
+	TaskID domain.SessionID
+}
+
+func (q *Queries) RejectStoppedTaskSteers(ctx context.Context, arg RejectStoppedTaskSteersParams) error {
+	_, err := q.db.ExecContext(ctx, rejectStoppedTaskSteers, arg.Now, arg.TaskID)
+	return err
+}
+
+const settleStoppedTaskCoordination = `-- name: SettleStoppedTaskCoordination :exec
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=?1,updated_at=?1
+WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2) AND phase<>'finished'
+`
+
+type SettleStoppedTaskCoordinationParams struct {
+	Now    sql.NullTime
+	TaskID domain.SessionID
+}
+
+func (q *Queries) SettleStoppedTaskCoordination(ctx context.Context, arg SettleStoppedTaskCoordinationParams) error {
+	_, err := q.db.ExecContext(ctx, settleStoppedTaskCoordination, arg.Now, arg.TaskID)
+	return err
+}
+
 const snapshotTaskOperationMembers = `-- name: SnapshotTaskOperationMembers :exec
 INSERT INTO task_operation_members(operation_id,session_id,runtime_launch_id,controller_generation)
 SELECT ?1,id,runtime_launch_id,controller_generation FROM sessions
@@ -315,9 +433,42 @@ func (q *Queries) SnapshotTaskOperationMembers(ctx context.Context, arg Snapshot
 	return err
 }
 
-const taskHasUnsettledWork = `-- name: TaskHasUnsettledWork :one
+const suppressStoppedTaskCallbacks = `-- name: SuppressStoppedTaskCallbacks :exec
+UPDATE coordination_work_requests SET wake_state='unavailable',wake_error='Task archived',updated_at=?1
+WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
+ AND wake_state IN ('pending','dispatching','delivery_unknown')
+`
+
+type SuppressStoppedTaskCallbacksParams struct {
+	Now    time.Time
+	TaskID domain.SessionID
+}
+
+func (q *Queries) SuppressStoppedTaskCallbacks(ctx context.Context, arg SuppressStoppedTaskCallbacksParams) error {
+	_, err := q.db.ExecContext(ctx, suppressStoppedTaskCallbacks, arg.Now, arg.TaskID)
+	return err
+}
+
+const taskDeliveryPRsSettled = `-- name: TaskDeliveryPRsSettled :one
 WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1)
-SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE handled_by_session_id IN members AND state IN ('queued','running'))
+SELECT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=1)
+ AND NOT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=0 AND pr.is_closed=0) AS settled
+`
+
+func (q *Queries) TaskDeliveryPRsSettled(ctx context.Context, taskID domain.SessionID) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, taskDeliveryPRsSettled, taskID)
+	var settled sql.NullBool
+	err := row.Scan(&settled)
+	return settled, err
+}
+
+const taskHasUnsettledWork = `-- name: TaskHasUnsettledWork :one
+WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1),
+owned_reviews AS (SELECT id FROM review WHERE session_id IN members),
+owned_conversations AS (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN members OR current_review_id IN owned_reviews)
+SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN members OR handled_by_review_id IN owned_reviews) AND state IN ('queued','running'))
+ OR EXISTS(SELECT 1 FROM conversation_edit_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
+ OR EXISTS(SELECT 1 FROM conversation_steer_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
  OR EXISTS(SELECT 1 FROM review_run WHERE session_id IN members AND status='running')
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE

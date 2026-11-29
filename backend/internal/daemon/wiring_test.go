@@ -1112,3 +1112,5 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (*fakeSessionLifecycle) CompleteSettledTasks(context.Context) error { return nil }

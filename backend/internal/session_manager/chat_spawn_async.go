@@ -606,7 +606,7 @@ func (m *Manager) failInterruptedProvisioningRecords(ctx context.Context, recs [
 	var failures []error
 	var retries []domain.SessionRecord
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.IsTaskPreparation || !rec.ProvisionState.IsProvisioning() {
+		if rec.TaskOperationID != "" || rec.IsTerminated || rec.IsTaskPreparation || !rec.ProvisionState.IsProvisioning() {
 			continue
 		}
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionFailed,

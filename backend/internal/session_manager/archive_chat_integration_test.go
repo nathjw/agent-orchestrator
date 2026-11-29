@@ -17,6 +17,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 type pausedArchiveFacts struct {
@@ -40,10 +41,33 @@ func (s *pausedArchiveFacts) ListSessions(ctx context.Context, project domain.Pr
 	return rows, err
 }
 
-func (s *pausedArchiveFacts) ListPRFactsForSession(context.Context, domain.SessionID) ([]domain.PRFacts, error) {
-	s.once.Do(func() { close(s.entered) })
-	<-s.proceed
-	return []domain.PRFacts{{Merged: s.merged}}, nil
+// Pause acceptance after Prepare has fenced every member, before durable ownership.
+func (s *pausedArchiveFacts) BeginTaskOperation(ctx context.Context, id domain.SessionID, request string, command domain.TaskCommand, reason string, revision int64, now time.Time) (domain.TaskOperation, bool, error) {
+	if command == domain.TaskComplete {
+		s.once.Do(func() { close(s.entered) })
+		select {
+		case <-s.proceed:
+		case <-ctx.Done():
+			return domain.TaskOperation{}, false, ctx.Err()
+		}
+		if !s.merged {
+			return domain.TaskOperation{}, false, domain.ErrTaskDeliveryUnaccepted
+		}
+	}
+	return s.Store.BeginTaskOperation(ctx, id, request, command, reason, revision, now)
+}
+func completeChatTask(ctx context.Context, m *Manager, id domain.SessionID) (domain.TaskWorkflow, error) {
+	task, err := m.taskState(ctx, id)
+	if err != nil {
+		return task, err
+	}
+	return m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "accepted", ExpectedRevision: task.Revision})
+}
+func completeAndArchiveChatTask(ctx context.Context, m *Manager, id domain.SessionID) (KillResult, error) {
+	if _, err := completeChatTask(ctx, m, id); err != nil {
+		return KillResult{}, err
+	}
+	return m.RequestArchiveCompleted(ctx, id, "mer")
 }
 
 type archiveChatConversation struct {
@@ -71,18 +95,19 @@ func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConvers
 	}
 	var providers []*archiveChatConversation
 	var hostStops atomic.Int32
-	life := lifecycle.New(st, nil)
-	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Activity: life, StopProviderHost: func(context.Context, domain.SessionID) error { hostStops.Add(1); return nil }, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
-		rows, err := st.LoadConversationSnapshot(ctx, id)
-		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
-	}), Drivers: integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: func() ports.ChatConversation {
+	newProvider := func() ports.ChatConversation {
 		provider := &archiveChatConversation{integrationChatConversation: newIntegrationChatConversation("archive-provider"), hostStops: &hostStops}
 		providers = append(providers, provider)
 		if len(configure) != 0 {
 			return configure[0](len(providers)-1, provider)
 		}
 		return provider
-	}}}})
+	}
+	life := lifecycle.New(st, nil)
+	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Activity: life, StopProviderHost: func(context.Context, domain.SessionID) error { hostStops.Add(1); return nil }, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler), Reader: chatsvc.SnapshotReaderFunc(func(ctx context.Context, id string) (chatsvc.ConversationRows, error) {
+		rows, err := st.LoadConversationSnapshot(ctx, id)
+		return chatsvc.ConversationRows{Conversation: rows.Conversation, Turns: rows.Turns, Messages: rows.Messages, Activities: rows.Activities}, err
+	}), Drivers: integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: newProvider, resume: newProvider}}})
 	t.Cleanup(func() { chat.StopAll(context.Background()) })
 	store := &pausedArchiveFacts{Store: st, entered: make(chan struct{}), proceed: make(chan struct{}), merged: true}
 	m := New(Deps{Store: store, Chat: integrationChatLauncher{chat}, Lifecycle: life, Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: &fakeWorkspace{path: t.TempDir()}, Messenger: &fakeMessenger{}, DataDir: t.TempDir(), LookPath: func(string) (string, error) { return "/bin/true", nil }, Logger: slog.New(slog.DiscardHandler)})
@@ -97,18 +122,18 @@ func archiveChatFixture(t *testing.T, configure ...func(int, *archiveChatConvers
 	return m, store, chat, []domain.SessionID{parent.ID, child.ID}, providers
 }
 
-func TestArchiveCompletedFencesRealChatIntakeThroughPRLookup(t *testing.T) {
+func TestCompletionFencesRealChatIntakeThroughAcceptance(t *testing.T) {
 	for _, merged := range []bool{true, false} {
 		t.Run(map[bool]string{true: "archive", false: "reversible refusal"}[merged], func(t *testing.T) {
 			m, st, chat, ids, providers := archiveChatFixture(t)
 			st.merged = merged
 			st.staleChildMode = true
 			finished := make(chan error, 1)
-			go func() { _, err := m.RequestArchiveCompleted(context.Background(), ids[0], "mer"); finished <- err }()
+			go func() { _, err := completeChatTask(context.Background(), m, ids[0]); finished <- err }()
 			select {
 			case <-st.entered:
 			case err := <-finished:
-				t.Fatalf("archive never reached PR lookup: %v", err)
+				t.Fatalf("completion never reached acceptance: %v", err)
 			case <-t.Context().Done():
 				t.Fatal(t.Context().Err())
 			}
@@ -137,7 +162,7 @@ func TestArchiveCompletedFencesRealChatIntakeThroughPRLookup(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !merged {
-				if !errors.Is(err, ErrTaskNotSafelyCompleted) {
+				if !errors.Is(err, domain.ErrTaskDeliveryUnaccepted) {
 					t.Fatal(err)
 				}
 				for _, id := range ids {
@@ -168,7 +193,7 @@ func TestArchiveCompletedKeepsAcceptedChatWorkAndQueue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+			if _, err := completeAndArchiveChatTask(t.Context(), m, ids[0]); !errors.Is(err, ErrTaskNotSafelyCompleted) {
 				t.Fatalf("busy task archive = %v", err)
 			}
 			after, err := st.LoadConversationSnapshot(t.Context(), conv.ID)
@@ -207,7 +232,7 @@ func TestArchiveCompletedKeepsHibernatedChatQueue(t *testing.T) {
 			if _, err := chat.QueueUserMessage(t.Context(), id, ports.ChatUserMessage{Text: "accepted sleeping work", Origin: domain.MessageOriginHuman}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+			if _, err := completeAndArchiveChatTask(t.Context(), m, ids[0]); !errors.Is(err, ErrTaskNotSafelyCompleted) {
 				t.Fatalf("archive ignored durable queue: %v", err)
 			}
 			conv, err := st.ConversationForSession(t.Context(), id)
@@ -259,7 +284,7 @@ func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 				t.Fatalf("cold service rejected confirmed stopped child: %v", err)
 			}
 			release()
-			if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); err != nil {
+			if _, err := completeAndArchiveChatTask(t.Context(), m, ids[0]); err != nil {
 				t.Fatalf("stopped %s child blocked parent archival: %v", action, err)
 			}
 			if providers[1].inventoryCalls.Load() != 0 {
@@ -270,7 +295,7 @@ func TestArchiveCompletedAllowsStoppedReadOnlyChatChildren(t *testing.T) {
 				t.Fatalf("parent not archived: %+v %v", parent, err)
 			}
 			history, found, err := st.GetSession(t.Context(), child)
-			if err != nil || !found || !history.TaskAgentArchived || history.IsTerminated || history.Activity.State != domain.ActivityExited {
+			if err != nil || !found || history.TaskLifecycle != domain.TaskArchived || history.IsTerminated || history.Activity.State != domain.ActivityExited {
 				t.Fatalf("child history lost: %+v %v", history, err)
 			}
 			if action == "lock" && !history.TaskAgentLocked {
@@ -315,7 +340,7 @@ func TestArchiveCompletedRequiresChatProviderQuiescence(t *testing.T) {
 						t.Fatalf("expected ready controller: %v", err)
 					}
 				}
-				_, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer")
+				_, err := completeAndArchiveChatTask(t.Context(), m, ids[0])
 				if outcome == "quiescent" {
 					if err != nil {
 						t.Fatal(err)
@@ -336,7 +361,7 @@ func TestArchiveCompletedRequiresChatProviderQuiescence(t *testing.T) {
 						t.Fatalf("session: %v", err)
 					}
 					if outcome == "quiescent" {
-						if index == 0 && !rec.IsTerminated || index == 1 && !rec.TaskAgentArchived {
+						if rec.TaskLifecycle != domain.TaskArchived {
 							t.Fatalf("quiescent task was kept: %+v", rec)
 						}
 						continue
@@ -439,7 +464,7 @@ func TestArchiveCompletedKeepsDisconnectedChatProvider(t *testing.T) {
 				}
 				assertKept := func() {
 					t.Helper()
-					if _, err := m.RequestArchiveCompleted(t.Context(), ids[0], "mer"); !errors.Is(err, ErrTaskNotSafelyCompleted) {
+					if _, err := completeAndArchiveChatTask(t.Context(), m, ids[0]); !errors.Is(err, ErrTaskNotSafelyCompleted) {
 						t.Fatalf("disconnected provider archive = %v", err)
 					}
 					if persistent.terminations.Load() != 0 || providers[target].hostStops.Load() != 0 {
@@ -472,5 +497,40 @@ func TestArchiveCompletedKeepsDisconnectedChatProvider(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestTaskRestoreRevealsHistoryAndExplicitResumeReopens(t *testing.T) {
+	m, st, chat, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	if _, err := completeAndArchiveChatTask(t.Context(), m, ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	result, err := m.RestoreWithMode(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Mode != RestoreModeRevealed || result.Session.IsTerminated || result.Session.TaskLifecycle != domain.TaskCompleted || result.Session.Activity.State != domain.ActivityExited {
+		t.Fatalf("restore changed completed execution: %+v", result)
+	}
+	for _, id := range ids {
+		if chat.HasLiveChatController(id) {
+			t.Fatalf("restore launched %s", id)
+		}
+	}
+	if _, err := chat.Send(t.Context(), ids[0], ports.ChatUserMessage{Text: "must explicitly resume", Origin: domain.MessageOriginHuman}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+		t.Fatalf("completed intake: %v", err)
+	}
+	// A delayed workspace cleanup may still own its short service lease. Wait
+	// for this test's background cleanup before exercising the explicit resume.
+	if err := m.WaitBackgroundWorkers(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := m.ResumeTaskWithMode(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Session.TaskLifecycle != domain.TaskOpen || !chat.HasLiveChatController(ids[0]) || chat.HasLiveChatController(ids[1]) {
+		t.Fatalf("explicit resume did not reopen only the lead: %+v", resumed)
 	}
 }

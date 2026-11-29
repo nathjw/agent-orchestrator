@@ -1,0 +1,80 @@
+package controllers
+
+import (
+	"context"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+	"net/http"
+	"strings"
+)
+
+type taskWorkflowService interface {
+	TaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, error)
+	ApplyTaskCommand(context.Context, taskworkflow.Request) (domain.TaskWorkflow, error)
+	RecoverTaskOperation(context.Context, domain.SessionID, string) (domain.TaskWorkflow, error)
+}
+
+func (c *SessionsController) workflowService(w http.ResponseWriter, r *http.Request) (taskWorkflowService, bool) {
+	svc, ok := c.Svc.(taskWorkflowService)
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_WORKFLOW_UNAVAILABLE", "Task workflow is unavailable", nil)
+	}
+	return svc, ok
+}
+func (c *SessionsController) taskWorkflow(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.workflowService(w, r)
+	if !ok {
+		return
+	}
+	task, err := svc.TaskWorkflow(r.Context(), sessionID(r))
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}
+func (c *SessionsController) taskCommand(w http.ResponseWriter, r *http.Request) {
+	var in TaskCommandRequest
+	if err := decodeJSONStrict(r, &in); err != nil || strings.TrimSpace(in.RequestID) == "" || len(in.RequestID) > 200 || in.ExpectedRevision < 0 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_COMMAND", "A request ID and nonnegative expected revision are required", nil)
+		return
+	}
+	switch in.Command {
+	case domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
+	default:
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_COMMAND", "Unknown task command", nil)
+		return
+	}
+	if in.Command == domain.TaskComplete && in.Reason != "accepted" && in.Reason != "prs_settled" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_ACCEPTANCE", "Completion requires accepted delivery or settled PRs", nil)
+		return
+	}
+	svc, ok := c.workflowService(w, r)
+	if !ok {
+		return
+	}
+	task, err := svc.ApplyTaskCommand(r.Context(), taskworkflow.Request{TaskID: sessionID(r), RequestID: in.RequestID, Command: in.Command, Reason: in.Reason, ExpectedRevision: in.ExpectedRevision})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}
+func (c *SessionsController) recoverTaskOperation(w http.ResponseWriter, r *http.Request) {
+	var in RecoverTaskOperationRequest
+	if err := decodeJSONStrict(r, &in); err != nil || strings.TrimSpace(in.OperationID) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_OPERATION", "An operation ID is required", nil)
+		return
+	}
+	svc, ok := c.workflowService(w, r)
+	if !ok {
+		return
+	}
+	task, err := svc.RecoverTaskOperation(r.Context(), sessionID(r), in.OperationID)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}

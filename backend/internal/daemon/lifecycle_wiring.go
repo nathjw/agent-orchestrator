@@ -204,6 +204,7 @@ type sessionLifecycle interface {
 	ReconnectAwakeAgent(ctx context.Context, target domain.AwakeAgentTarget) error
 	ReconcileBackground(ctx context.Context) error
 	HibernateIdleChats(ctx context.Context) error
+	CompleteSettledTasks(ctx context.Context) error
 	// ReconcileWorkspaceCleanup finishes interrupted workspace cleanups and
 	// records sessions with nothing left on disk; it never deletes a worktree
 	// the user has not asked to remove.
@@ -690,11 +691,16 @@ var _ interface {
 	PrepareChatHandoff(context.Context, domain.SessionID, domain.SessionInterfaceTransitionPolicy) error
 	AbortChatHandoff(domain.SessionID)
 	FenceIdleChat(context.Context, domain.SessionID) (func(), error)
+	FenceTaskStop(context.Context, domain.SessionID) (func(), error)
+	StopTaskChat(context.Context, domain.SessionID) error
 } = chatLauncher{}
 
 // FenceIdleChat retains Chat's intake/dispatch boundary through conditional archival.
 func (c chatLauncher) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(), error) {
 	return c.svc.FenceIdleChat(ctx, id)
+}
+func (c chatLauncher) FenceTaskStop(ctx context.Context, id domain.SessionID) (func(), error) {
+	return c.svc.FenceTaskStop(ctx, id)
 }
 
 func (c chatLauncher) SupportsChat(harness domain.AgentHarness) bool {
@@ -906,4 +912,8 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 	default:
 		return err
 	}
+}
+
+func (c chatLauncher) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	return c.svc.StopTaskChat(ctx, id)
 }

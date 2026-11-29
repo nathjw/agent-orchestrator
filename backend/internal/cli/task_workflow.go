@@ -1,0 +1,81 @@
+package cli
+
+import (
+	"fmt"
+	"net/url"
+
+	"github.com/google/uuid"
+	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
+	var requestID, reason string
+	var revision int64
+	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover]", Short: "Read or transition the durable task lifecycle", Args: cobra.RangeArgs(1, 2)}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		id, err := normalizeSessionID(args[0])
+		if err != nil {
+			return err
+		}
+		action := ""
+		if len(args) > 1 {
+			action = args[1]
+		}
+		if action != "" && action != "recover" {
+			switch domain.TaskCommand(action) {
+			case domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
+			default:
+				return taskWorkflowUsageError("unknown task command %q", action)
+			}
+			if action == "complete" && reason != "accepted" && reason != "prs_settled" {
+				return taskWorkflowUsageError("complete requires --reason accepted or --reason prs_settled")
+			}
+		}
+		if revision < 0 {
+			return taskWorkflowUsageError("revision must be nonnegative")
+		}
+		path := "sessions/" + url.PathEscape(id) + "/workflow"
+		var result struct {
+			Task domain.TaskWorkflow `json:"task"`
+		}
+		if err := c.getJSON(cmd.Context(), path, &result); err != nil {
+			return err
+		}
+		if len(args) == 1 {
+			return writeJSON(cmd.OutOrStdout(), result)
+		}
+		if action == "recover" {
+			if result.Task.Operation == nil {
+				return fmt.Errorf("task has no unfinished operation")
+			}
+			if err := c.postJSON(cmd.Context(), path+"/recover", map[string]any{"operationId": result.Task.Operation.ID}, &result); err != nil {
+				return err
+			}
+		} else {
+			if requestID == "" {
+				requestID = uuid.NewString()
+			}
+			if !cmd.Flags().Changed("revision") {
+				revision = result.Task.Revision
+			}
+			if revision < 0 {
+				return taskWorkflowUsageError("revision must be nonnegative")
+			}
+			body := map[string]any{"requestId": requestID, "command": action, "reason": reason, "expectedRevision": revision}
+			if err := c.postJSON(cmd.Context(), path, body, &result); err != nil {
+				return err
+			}
+		}
+		return writeJSON(cmd.OutOrStdout(), result)
+	}
+	cmd.Flags().StringVar(&requestID, "request-id", "", "Stable ID for an exact command retry")
+	cmd.Flags().Int64Var(&revision, "revision", 0, "Expected task revision; use the original value for an exact retry")
+	cmd.Flags().StringVar(&reason, "reason", "", "Completion acceptance: accepted or prs_settled")
+	return cmd
+}
+
+func taskWorkflowUsageError(format string, args ...any) error {
+	return usageError{fmt.Errorf(format, args...)}
+}

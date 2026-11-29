@@ -24,15 +24,9 @@ func (s *Store) SessionLaunchOptions(ctx context.Context, id domain.SessionID) (
 
 // SetSessionLaunchOptions saves the launch choices for a terminal session.
 func (s *Store) SetSessionLaunchOptions(ctx context.Context, id domain.SessionID, options domain.AgentLaunchOptions) error {
-	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
-	if mutationErr != nil {
-		return mutationErr
-	}
-	defer releaseMutation()
-
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.SetSessionLaunchOptions(ctx, gen.SetSessionLaunchOptionsParams{LaunchOptions: encodeLaunchOptions(options), ID: id})
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		return q.SetSessionLaunchOptions(ctx, gen.SetSessionLaunchOptionsParams{LaunchOptions: encodeLaunchOptions(options), ID: id})
+	})
 }
 
 // UpdateSessionWithLaunchOptions writes a session row and its launch choices in

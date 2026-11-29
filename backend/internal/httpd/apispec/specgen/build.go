@@ -3843,9 +3843,12 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workflow", id: "getTaskWorkflow", tag: "sessions", summary: "getTaskWorkflow", pathParams: []any{controllers.SessionIDParam{}}, reqBody: nil, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow", id: "applyTaskCommand", tag: "sessions", summary: "applyTaskCommand", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.TaskCommandRequest{}, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
+		{method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/workflow/recover", id: "recoverTaskOperation", tag: "sessions", summary: "recoverTaskOperation", pathParams: []any{controllers.SessionIDParam{}}, reqBody: controllers.RecoverTaskOperationRequest{}, resps: []respUnit{{http.StatusOK, controllers.TaskWorkflowResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/archive-completed", id: "archiveCompletedSession", tag: "sessions",
-			summary:    "Archive a merged task only while its lead and additional agents are verified inactive",
+			summary:    "Archive a task whose durable lifecycle is completed",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.ArchiveCompletedSessionRequest{},
 			resps: []respUnit{

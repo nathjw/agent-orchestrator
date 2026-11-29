@@ -18,12 +18,11 @@ func TestReaddedProjectOrchestratorOwnsFreshProviderBoundary(t *testing.T) {
 			t.Run(fmt.Sprintf("prior_thread=%t/queued=%t", priorThread != "", queued), func(t *testing.T) {
 				ctx := context.Background()
 				now := time.Now().UTC()
-				st, oldID := openProvisioningStore(t, domain.SessionProvisionReady)
+				st, oldID := openProvisioningStore(t, domain.SessionProvisionReady, domain.KindOrchestrator)
 				old, ok, err := st.GetSession(ctx, oldID)
 				if err != nil || !ok {
 					t.Fatalf("read old session: found=%t err=%v", ok, err)
 				}
-				old.Kind = domain.KindOrchestrator
 				old.Metadata.ProviderConversationID = priorThread
 				if err := st.UpdateSession(ctx, old); err != nil {
 					t.Fatal(err)

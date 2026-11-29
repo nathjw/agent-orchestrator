@@ -224,7 +224,7 @@ func (m *Manager) reconcileTaskAgentStops(ctx context.Context, recs []domain.Ses
 		parents[rec.ID] = rec
 	}
 	for _, rec := range recs {
-		if rec.TaskParentID == "" {
+		if rec.TaskParentID == "" || rec.TaskOperationID != "" {
 			continue
 		}
 		parent, found := parents[rec.TaskParentID]

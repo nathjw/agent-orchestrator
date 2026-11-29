@@ -17,13 +17,8 @@ import (
 func TestTaskAgentLockDeniesDirectControllerDispatchAndPreservesReadableHistory(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t)
-	parent, _, err := st.GetSession(ctx, testSession)
+	parent, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(), Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	parent.Kind = domain.KindWorker
-	parent.Metadata.WorkspacePath = t.TempDir()
-	if err := st.UpdateSession(ctx, parent); err != nil {
 		t.Fatal(err)
 	}
 	child, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: testProject, Kind: domain.KindTaskAgent, TaskParentID: parent.ID, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now(), Metadata: domain.SessionMetadata{WorkspacePath: parent.Metadata.WorkspacePath}})

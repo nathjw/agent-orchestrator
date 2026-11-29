@@ -297,3 +297,53 @@ func TestTaskOperationOwnershipSurvivesReopenOfDatabase(t *testing.T) {
 		t.Fatal("restart uncertainty released ownership")
 	}
 }
+
+func TestTaskOperationAdmissionAcrossStoreConnections(t *testing.T) {
+	dir := t.TempDir()
+	owner, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := owner.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	other, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := other.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	seedProject(t, owner, "task")
+	rec, err := owner.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := taskWorkflow(t, owner, rec.ID)
+	op, _, err := owner.BeginTaskOperation(t.Context(), rec.ID, "connection-owner", domain.TaskComplete, "accepted", task.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	_, err = other.UpdateSessionModel(deadline, rec.ID, "must-wait")
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("other connection wrote through owner: %v", err)
+	}
+	waiting, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	finished := make(chan error, 1)
+	go func() { _, err := other.UpdateSessionModel(waiting, rec.ID, "after-external-commit"); finished <- err }()
+	advanceTask(t, owner, op, domain.TaskOperationCancelled)
+	if err := <-finished; err != nil {
+		t.Fatalf("external release was not observed: %v", err)
+	}
+	rec = reloadSessionRecord(t, owner, rec.ID)
+	if rec.Metadata.Model != "after-external-commit" {
+		t.Fatalf("model=%q", rec.Metadata.Model)
+	}
+}

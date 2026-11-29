@@ -2,7 +2,7 @@
 
 ## Contract
 
-A task is the consistency boundary for its lead session, additional agents,
+A worker task is the consistency boundary for its lead session, additional agents,
 execution obligations, and owned resources. Agent activity, delivery outcome,
 task lifecycle, and resource cleanup are separate facts. Display status remains
 a projection of those facts.
@@ -38,10 +38,10 @@ work epoch.
 
 - [x] Inventory writers and characterize existing concurrency guarantees.
 - [ ] Introduce task mutation ownership and eliminate stale general updates.
-- [ ] Persist task lifecycle, operation progress, and generation-scoped effects.
+- [x] Persist task lifecycle, operation progress, and generation-scoped effects.
 - [ ] Route agent/input/review/queue/recovery mutations through admission.
-- [ ] Implement verified completion, acceptance, and explicit reopening.
-- [ ] Expose authoritative lifecycle/capabilities and simplify archive callers.
+- [x] Implement verified completion, acceptance, and explicit reopening.
+- [x] Expose authoritative lifecycle/operations and simplify archive callers.
 - [ ] Remove obsolete paths and complete restart, race, API, and UI validation.
 
 Keep the specialist Chat, interface-handoff, queue, coordination, checkpoint
@@ -69,14 +69,36 @@ Operation requests are idempotent, only one active operation may own a task,
 and uncertain stops retain ownership for recovery. Stop receipts name the
 reserved runtime/controller generation and are revalidated at commit.
 
-The durable lifecycle is not yet exposed or used to replace archive decisions.
-The remaining migration must connect production commands and recovery, admit
-all task-affecting specialist writers, fence new execution after completion,
-and make `is_terminated` a projection of archival. Until that migration is
-complete, the existing archive guards remain necessary.
+The production command adapter now stops lead and child execution, side chats,
+reviewers, previews, shells, and non-spared containers before committing stop
+receipts. Confirmed completion freezes execution. Archive of completed tasks
+commits without another runtime inventory. Explicit stop-and-archive settles
+owned pauses and callback obligations after shutdown. Restore reveals history;
+explicit resume reopens a completed task and recreates a missing workspace.
+Cleanup commits against its captured generation. Startup recovery resumes
+recorded intent after persistent-host reconciliation.
+
+The API exposes task lifecycle and operation identity on sessions, plus
+`GET/POST /sessions/{id}/workflow` and `POST /sessions/{id}/workflow/recover`.
+Commands carry a request ID and expected aggregate revision. Completion accepts
+`accepted` for explicit acceptance or `prs_settled` for the daemon's completion
+sweep; both still require quiescence and confirmed shutdown. The CLI exposes
+`ao session workflow <id> [command]`. The task menu offers acceptance and recovery;
+bulk archive selects durable completed tasks and uses the conditional archive
+endpoint. It does not inspect every agent or infer completion from display state.
+
+The migration remains a draft. Remaining work includes the final inventory of
+legacy termination/projection and specialist mutation paths, comprehensive
+startup/concurrency coverage, desktop evidence, full validation, automated review,
+and fixes before merging. The foundation and command integration must not be
+treated as proof that every writer has been migrated.
 
 Lock order is task admission, service lifecycle mutex, then storage writer
 mutex. Waiting for a launch publication happens before task admission. Provider
 I/O, runtime stops, and notification delivery must not run under the short task
 lock. Durable ownership contexts are checked on every acquisition; retaining
 one after operation completion does not authorize another write.
+
+Project orchestrator conversations retain their dedicated controller ownership
+and restoration workflow. They use the same mutation gate and revision checks,
+but do not acquire the worker-task completed lifecycle.

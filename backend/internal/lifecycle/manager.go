@@ -1873,3 +1873,35 @@ func applyActivityMetadata(meta *domain.SessionMetadata, signal ports.ActivitySi
 		meta.NativeTranscriptPath = signal.TranscriptPath
 	}
 }
+
+// ConfirmTaskContainersStopped participates in a durable task stop. Unlike
+// opportunistic reaping, uncertainty is returned to retain operation ownership.
+// Explicitly spared or project-retained containers are outside task cleanup.
+func (m *Manager) ConfirmTaskContainersStopped(ctx context.Context, id domain.SessionID) error {
+	if m.containers == nil {
+		return nil
+	}
+	if m.projects != nil {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ports.ErrSessionNotFound
+		}
+		if !rec.IsStandalone() {
+			project, found, err := m.projects.GetProject(ctx, string(rec.ProjectID))
+			if err != nil {
+				return err
+			}
+			if !found {
+				return errors.New("task project is missing")
+			}
+			if project.Config.ContainerReap.Disabled {
+				return nil
+			}
+		}
+	}
+	_, err := m.containers.ReapSessionContainers(ctx, id)
+	return err
+}

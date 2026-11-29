@@ -1,0 +1,237 @@
+package taskworkflow_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+)
+
+type effects struct {
+	store                       *sqlite.Store
+	prepareErr                  error
+	stopErr                     error
+	afterStop                   func()
+	prepared, released, stopped int
+}
+
+func (e *effects) Prepare(context.Context, domain.TaskWorkflow, domain.TaskCommand) (func(), error) {
+	e.prepared++
+	if e.prepareErr != nil {
+		return nil, e.prepareErr
+	}
+	return func() { e.released++ }, nil
+}
+func (e *effects) StopMember(ctx context.Context, op domain.TaskOperation, member domain.TaskStoppedMember) error {
+	e.stopped++
+	if e.stopErr != nil {
+		return e.stopErr
+	}
+	_, err := e.store.MutateSessionRecord(ctx, member.SessionID, func(rec *domain.SessionRecord) (bool, error) {
+		if rec.Metadata.RuntimeLaunchID != member.RuntimeLaunchID || rec.Metadata.ControllerGeneration != member.ControllerGeneration {
+			return false, domain.ErrTaskChanged
+		}
+		rec.Activity.State = domain.ActivityExited
+		return true, nil
+	})
+	if e.afterStop != nil {
+		e.afterStop()
+	}
+	return err
+}
+func fixture(t *testing.T) (*sqlite.Store, *effects, taskworkflow.Request) {
+	t.Helper()
+	s := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	rec, err := s.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}, Metadata: domain.SessionMetadata{RuntimeLaunchID: "first-launch"}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, found, err := s.GetTaskWorkflow(t.Context(), rec.ID)
+	if err != nil || !found {
+		t.Fatalf("workflow %v %v", found, err)
+	}
+	return s, &effects{store: s}, taskworkflow.Request{TaskID: rec.ID, RequestID: "complete-request", Command: domain.TaskComplete, Reason: "accepted", ExpectedRevision: task.Revision}
+}
+
+func TestCompletionAndArchiveUseOneWorkflow(t *testing.T) {
+	s, effect, request := fixture(t)
+	engine := taskworkflow.New(s, effect)
+	completed, err := engine.Run(t.Context(), request)
+	if err != nil || completed.Lifecycle != domain.TaskCompleted || completed.Operation != nil {
+		t.Fatalf("complete: %+v %v", completed, err)
+	}
+	if effect.stopped != 1 || effect.prepared != effect.released {
+		t.Fatalf("effects: %+v", effect)
+	}
+	// Retrying a committed request does not reacquire runtime leases or stop again.
+	effect.prepareErr = errors.New("must not prepare a committed retry")
+	if _, err = engine.Run(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if effect.stopped != 1 || effect.prepared != 1 {
+		t.Fatalf("retry repeated effects: %+v", effect)
+	}
+	effect.prepareErr = nil
+	request.RequestID = "archive-request"
+	request.Command = domain.TaskArchive
+	request.ExpectedRevision = completed.Revision
+	archived, err := engine.Run(t.Context(), request)
+	if err != nil || archived.Lifecycle != domain.TaskArchived {
+		t.Fatalf("archive: %+v %v", archived, err)
+	}
+	if effect.stopped != 1 {
+		t.Fatal("archiving completed task stopped execution again")
+	}
+}
+
+func TestUnknownStopRetainsOwnershipAndRecoveryRetriesRecordedIntent(t *testing.T) {
+	s, effect, request := fixture(t)
+	engine := taskworkflow.New(s, effect)
+	unknown := errors.New("runtime stop outcome is unknown")
+	effect.stopErr = unknown
+	task, err := engine.Run(t.Context(), request)
+	if !errors.Is(err, unknown) || task.Lifecycle != domain.TaskOpen || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+		t.Fatalf("unknown stop: %+v %v", task, err)
+	}
+	if effect.released != 1 {
+		t.Fatal("local admission lease leaked")
+	}
+	other := request
+	other.RequestID = "competing-request"
+	other.Command = domain.TaskStopAndArchive
+	if _, err = engine.Run(t.Context(), other); !errors.Is(err, domain.ErrTaskOperationActive) {
+		t.Fatalf("competing command: %v", err)
+	}
+	// New executor has no memory of the first attempt. It must use durable intent.
+	effect.stopErr = nil
+	restarted := taskworkflow.New(s, effect)
+	if err = restarted.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	task, _, err = s.GetTaskWorkflow(t.Context(), request.TaskID)
+	if err != nil || task.Lifecycle != domain.TaskCompleted || task.Operation != nil || effect.stopped != 2 {
+		t.Fatalf("recovered: %+v stops=%d err=%v", task, effect.stopped, err)
+	}
+}
+
+func TestCancellationAfterEffectBeforeReceiptRequiresRecovery(t *testing.T) {
+	s, effect, request := fixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	effect.afterStop = cancel
+	engine := taskworkflow.New(s, effect)
+	task, err := engine.Run(ctx, request)
+	if !errors.Is(err, context.Canceled) || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+		t.Fatalf("cancelled effect: %+v %v", task, err)
+	}
+	members, err := s.ListTaskOperationMembers(t.Context(), task.Operation.ID)
+	if err != nil || len(members) != 1 || members[0].Stopped {
+		t.Fatalf("uncommitted receipt: %+v %v", members, err)
+	}
+	effect.afterStop = nil
+	completed, err := taskworkflow.New(s, effect).Resume(t.Context(), task.Operation.ID)
+	if err != nil || completed.Lifecycle != domain.TaskCompleted || effect.stopped != 2 {
+		t.Fatalf("repeated stop: %+v stops=%d err=%v", completed, effect.stopped, err)
+	}
+}
+
+func TestPreparationFailureDoesNotPublishOwnership(t *testing.T) {
+	s, effect, request := fixture(t)
+	effect.prepareErr = errors.New("input still admitted")
+	if _, err := taskworkflow.New(s, effect).Run(t.Context(), request); !errors.Is(err, effect.prepareErr) {
+		t.Fatal(err)
+	}
+	task, _, err := s.GetTaskWorkflow(t.Context(), request.TaskID)
+	if err != nil || task.Operation != nil || task.Revision != request.ExpectedRevision || effect.stopped != 0 {
+		t.Fatalf("preparation changed durable state: %+v %v", task, err)
+	}
+}
+
+func TestCompletedTaskFencesExecutionAndRestorePreservesCompleted(t *testing.T) {
+	s, e, req := fixture(t)
+	engine := taskworkflow.New(s, e)
+	task, err := engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := req.TaskID
+	checks := map[string]func() error{
+		"child": func() error {
+			_, err := s.CreateSession(t.Context(), domain.SessionRecord{TaskParentID: id, Kind: domain.KindTaskAgent, Harness: domain.HarnessCodex})
+			return err
+		},
+		"controller": func() error {
+			err := s.ClaimChatControllerGeneration(t.Context(), id, "new-controller")
+			return err
+		},
+		"review": func() error {
+			return s.UpsertReview(t.Context(), domain.Review{ID: "late-review", SessionID: id, Harness: domain.ReviewerCodex, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+		},
+		"pause": func() error {
+			_, err := s.ReserveCooperativePause(t.Context(), domain.CooperativePause{ID: "late-pause", TargetSessionID: id, CallerSessionID: id, CreatedAt: time.Now()})
+			return err
+		},
+		"coordination": func() error {
+			_, _, err := s.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: "late-work", CallerSessionID: id, TargetSessionID: id, Operation: "send", RequestHash: "hash", PayloadJSON: `{"text":"late"}`, CreatedAt: time.Now()})
+			return err
+		},
+	}
+	for name, check := range checks {
+		t.Run(name, func(t *testing.T) {
+			if err := check(); !errors.Is(err, domain.ErrTaskExecutionClosed) {
+				t.Fatalf("closed admission: %v", err)
+			}
+		})
+	}
+	req.Command = domain.TaskArchive
+	req.RequestID = "archive"
+	req.ExpectedRevision = task.Revision
+	task, err = engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, _, err := s.GetSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Command = domain.TaskRestore
+	req.RequestID = "restore"
+	req.ExpectedRevision = task.Revision
+	task, err = engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, _, err := s.GetSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Lifecycle != domain.TaskCompleted || restored.IsTerminated || restored.Activity.State != domain.ActivityExited || restored.CleanupGeneration <= archived.CleanupGeneration || e.stopped != 1 {
+		t.Fatalf("restore launched or reopened: %+v %+v stops=%d", task, restored, e.stopped)
+	}
+	if err := s.UpsertSessionWorktree(t.Context(), domain.SessionWorktreeRecord{SessionID: id, RepoName: "root", WorktreePath: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := s.FinalizeTaskWorkspaceCleanup(t.Context(), id, archived.CleanupGeneration); err != nil || applied {
+		t.Fatalf("stale cleanup applied=%v err=%v", applied, err)
+	}
+	rows, err := s.ListSessionWorktrees(t.Context(), id)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("stale cleanup erased history: %v %v", rows, err)
+	}
+	req.Command = domain.TaskReopen
+	req.RequestID = "reopen"
+	req.ExpectedRevision = task.Revision
+	opened, err := engine.Run(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.Lifecycle != domain.TaskOpen || opened.Epoch != task.Epoch+1 {
+		t.Fatalf("reopen: %+v", opened)
+	}
+}

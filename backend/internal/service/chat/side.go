@@ -1571,6 +1571,11 @@ func (s *Service) SideSnapshot(ctx context.Context, session domain.SessionID, si
 
 // ResolveSideApproval forwards an approval decision to the side provider.
 func (s *Service) ResolveSideApproval(ctx context.Context, session domain.SessionID, sideID, requestID, decisionID string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1602,6 +1607,11 @@ func (s *Service) ResolveSideApproval(ctx context.Context, session domain.Sessio
 
 // ResolveSideInput forwards requested input to the side provider.
 func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID, sideID, requestID string, response ports.ChatInputResponse) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1647,6 +1657,11 @@ func (m *sideManager) ownedSide(ctx context.Context, session domain.SessionID, s
 
 // SendSideQuestion accepts a question for the side provider.
 func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID, sideID string, msg ports.ChatUserMessage) (domain.SideTurn, error) {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return domain.SideTurn{}, admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return domain.SideTurn{}, ErrSideUnavailable
 	}
@@ -1727,6 +1742,11 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 
 // EditQueuedSideQuestion replaces the text of a queued side question.
 func (s *Service) EditQueuedSideQuestion(ctx context.Context, session domain.SessionID, sideID, turnID, text string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1745,6 +1765,11 @@ func (s *Service) EditQueuedSideQuestion(ctx context.Context, session domain.Ses
 
 // RetrySideQuestion requeues a failed side question.
 func (s *Service) RetrySideQuestion(ctx context.Context, session domain.SessionID, sideID, turnID string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1773,6 +1798,11 @@ func (s *Service) RetrySideQuestion(ctx context.Context, session domain.SessionI
 
 // UpdateSideSettings updates model and effort for a side chat.
 func (s *Service) UpdateSideSettings(ctx context.Context, session domain.SessionID, sideID, model, effort string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1788,6 +1818,11 @@ func (s *Service) UpdateSideSettings(ctx context.Context, session domain.Session
 
 // SaveSideDraft keeps a side draft in launch-scoped memory.
 func (s *Service) SaveSideDraft(ctx context.Context, session domain.SessionID, sideID, contentJSON string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1819,6 +1854,11 @@ func (s *Service) SideDraft(ctx context.Context, session domain.SessionID, sideI
 // CompactSideChat asks the side's own provider conversation to compact. It
 // never operates on the main chat controller or provider handle.
 func (s *Service) CompactSideChat(ctx context.Context, session domain.SessionID, sideID string) (ports.ChatCompactionResult, error) {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return ports.ChatCompactionResult{}, admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ports.ChatCompactionResult{}, ErrSideUnavailable
 	}

@@ -84,3 +84,20 @@ func sessionWorktreeFromGen(row gen.SessionWorktree) domain.SessionWorktreeRecor
 		State: row.State,
 	}
 }
+
+// FinalizeTaskWorkspaceCleanup cannot erase a restored generation's worktrees.
+func (s *Store) FinalizeTaskWorkspaceCleanup(ctx context.Context, id domain.SessionID, generation int64) (bool, error) {
+	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		rec, err := q.GetSession(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if rec.CleanupGeneration != generation || rec.TaskLifecycle != string(domain.TaskArchived) {
+			return false, nil
+		}
+		if err := q.DeleteSessionWorktrees(ctx, id); err != nil {
+			return false, err
+		}
+		return true, nil
+	})
+}

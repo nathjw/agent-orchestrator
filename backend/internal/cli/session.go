@@ -241,6 +241,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionListCommand(ctx))
 	cmd.AddCommand(newSessionTopCommand(ctx))
 	cmd.AddCommand(newSessionGetCommand(ctx))
+	cmd.AddCommand(newSessionWorkflowCommand(ctx))
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
@@ -335,7 +336,7 @@ func newSessionRestoreCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
 	cmd := &cobra.Command{
 		Use:   "restore <id>",
-		Short: "Restore a terminated session or resume an exited agent",
+		Short: "Restore archived task history without starting agents",
 		Args:  oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
@@ -894,7 +895,7 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
-	if !sess.IsTerminated && sess.Activity.State == "exited" {
+	if sess.Kind == "orchestrator" && !sess.IsTerminated && sess.Activity.State == "exited" {
 		return c.resumeSessionAgent(ctx, cmd, id, sessionOptions{})
 	}
 	var res restoreSessionResponse

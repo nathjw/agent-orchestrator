@@ -95,6 +95,9 @@ func (s *Store) CreateReviewConversation(ctx context.Context, id, reviewID strin
 	var conversation domain.ConversationRecord
 	rootBranchID := id + ":root"
 	if err := s.inTx(ctx, "insert reviewer conversation", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, session); err != nil {
+			return err
+		}
 		review, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
 			return fmt.Errorf("select reviewer %s: %w", reviewID, err)
@@ -1338,6 +1341,14 @@ func (s *Store) appendUserMessage(
 	autoResume bool,
 	now time.Time,
 ) (created bool, err error) {
+	// A caller may hold the controller's send lock. Fail a raced durable
+	// ownership check inside the transaction instead of waiting while holding
+	// a lock that the stopping operation needs.
+	ctx, release, err := s.acquireTaskPhysical(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if generation == "" && reviewID == "" {
@@ -1408,6 +1419,9 @@ func (s *Store) appendUserMessage(
 	}
 
 	err = s.inTx(ctx, "append user message", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, session); err != nil {
+			return err
+		}
 		if autoResume {
 			source, err := q.SelectConversationTurnByID(ctx, retryOfTurnID)
 			if err != nil {
@@ -2749,6 +2763,9 @@ func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dis
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
 	err := s.inTx(ctx, "claim queued batch", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
 		if err != nil {
 			return err
@@ -2871,6 +2888,9 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
 	err := s.inTx(ctx, "reserve queued turns for promotion", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
 		if err != nil {
 			return err
@@ -5331,22 +5351,31 @@ func (s *Store) QueuedEditDelivery(ctx context.Context, conversationID, clientMe
 func reserveConversationDelivery[Row, Delivery any](
 	ctx context.Context,
 	s *Store,
-	insert func(context.Context) (int64, error),
-	load func(context.Context) (Row, error),
+	conversationID string,
+	insert func(context.Context, *gen.Queries) (int64, error),
+	load func(context.Context, *gen.Queries) (Row, error),
 	toDomain func(Row) Delivery,
 	insertError, loadError string,
 ) (delivery Delivery, created bool, err error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := insert(ctx)
-	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", insertError, err)
-	}
-	row, err := load(ctx)
-	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", loadError, err)
-	}
-	return toDomain(row), rows == 1, nil
+	err = s.inTx(ctx, "reserve conversation delivery", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
+		rows, err := insert(ctx, q)
+		if err != nil {
+			return fmt.Errorf("%s: %w", insertError, err)
+		}
+		row, err := load(ctx, q)
+		if err != nil {
+			return fmt.Errorf("%s: %w", loadError, err)
+		}
+		delivery = toDomain(row)
+		created = rows == 1
+		return nil
+	})
+	return delivery, created, err
 }
 
 // EditDelivery loads the durable outcome for one caller-owned inline edit key.
@@ -5378,15 +5407,16 @@ func (s *Store) ReserveEditDelivery(
 	return reserveConversationDelivery(
 		ctx,
 		s,
-		func(ctx context.Context) (int64, error) {
-			return s.qw.InsertConversationEditDeliveryReservation(ctx,
+		conversationID,
+		func(ctx context.Context, q *gen.Queries) (int64, error) {
+			return q.InsertConversationEditDeliveryReservation(ctx,
 				gen.InsertConversationEditDeliveryReservationParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 					RequestJson: requestJSON, CreatedAt: now,
 				})
 		},
-		func(ctx context.Context) (gen.ConversationEditDelivery, error) {
-			return s.qw.SelectConversationEditDelivery(ctx,
+		func(ctx context.Context, q *gen.Queries) (gen.ConversationEditDelivery, error) {
+			return q.SelectConversationEditDelivery(ctx,
 				gen.SelectConversationEditDeliveryParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 				})
@@ -5417,16 +5447,21 @@ func (s *Store) RecoverCompletedEditDelivery(ctx context.Context, conversationID
 func (s *Store) BeginEditProviderWork(ctx context.Context, conversationID, clientMessageID, generation string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.BeginConversationEditProviderWork(ctx, gen.BeginConversationEditProviderWorkParams{
-		ConversationID: conversationID, ClientMessageID: clientMessageID, Generation: generation,
+	return s.inTx(ctx, "begin edit provider work", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
+		rows, err := q.BeginConversationEditProviderWork(ctx, gen.BeginConversationEditProviderWorkParams{
+			ConversationID: conversationID, ClientMessageID: clientMessageID, Generation: generation,
+		})
+		if err != nil {
+			return fmt.Errorf("begin edit provider work: %w", err)
+		}
+		if rows != 1 {
+			return errors.New("edit provider work already started or controller replaced")
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("begin edit provider work: %w", err)
-	}
-	if rows != 1 {
-		return errors.New("edit provider work already started or controller replaced")
-	}
-	return nil
 }
 
 // CompleteEditDelivery attaches the replacement turn to its branch and records
@@ -5550,15 +5585,16 @@ func (s *Store) ReserveSteerDelivery(
 	return reserveConversationDelivery(
 		ctx,
 		s,
-		func(ctx context.Context) (int64, error) {
-			return s.qw.InsertConversationSteerDeliveryReservation(ctx,
+		conversationID,
+		func(ctx context.Context, q *gen.Queries) (int64, error) {
+			return q.InsertConversationSteerDeliveryReservation(ctx,
 				gen.InsertConversationSteerDeliveryReservationParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 					RequestJson: requestJSON, CreatedAt: now,
 				})
 		},
-		func(ctx context.Context) (gen.ConversationSteerDelivery, error) {
-			return s.qw.SelectConversationSteerDelivery(ctx,
+		func(ctx context.Context, q *gen.Queries) (gen.ConversationSteerDelivery, error) {
+			return q.SelectConversationSteerDelivery(ctx,
 				gen.SelectConversationSteerDeliveryParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 				})

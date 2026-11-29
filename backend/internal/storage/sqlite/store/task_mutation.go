@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -92,13 +93,20 @@ func (s *Store) AcquireTaskMutation(ctx context.Context, id domain.SessionID) (c
 			return scoped, release, nil
 		}
 		release()
+		// Other daemon-owned processes have independent in-memory gates. A
+		// bounded recheck observes their durable commits without holding a DB
+		// connection or relying on an in-process notification.
+		timer := time.NewTimer(100 * time.Millisecond)
 		select {
 		case <-changed:
-			unwatch()
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			unwatch()
 			return nil, nil, ctx.Err()
 		}
+		timer.Stop()
+		unwatch()
 	}
 }
 
@@ -120,7 +128,7 @@ func (s *Store) AcquireTaskObservation(ctx context.Context, id domain.SessionID,
 			err = domain.ErrSessionChanged
 		}
 	}
-	if err == nil {
+	if err == nil && row.Kind != domain.KindOrchestrator {
 		task, taskErr := s.qr.GetTaskWorkflow(scoped, id)
 		err = taskErr
 		if err == nil && task.Lifecycle != string(domain.TaskOpen) {
@@ -160,6 +168,9 @@ func (s *Store) mutateSessionRecord(ctx context.Context, id domain.SessionID, mu
 	defer s.writeMu.Unlock()
 	var result domain.SessionRecord
 	err = s.inTx(ctx, "mutate session", func(q *gen.Queries) error {
+		if err := verifyTaskMutation(ctx, q, id); err != nil {
+			return err
+		}
 		row, err := q.GetSession(ctx, id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ports.ErrSessionNotFound
@@ -192,4 +203,145 @@ func (s *Store) mutateSessionRecord(ctx context.Context, id domain.SessionID, mu
 		return nil
 	})
 	return result, err
+}
+
+// verifyTaskMutation runs in the same writer transaction as the mutation. The
+// process-local gate is an admission optimization, not the cross-process fence.
+func verifyTaskMutation(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	task, err := q.GetTaskWorkflow(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} // ordinary not-found semantics belong to the writer
+	if err != nil {
+		return err
+	}
+	op, err := q.GetActiveTaskOperation(ctx, task.TaskID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	owner, hasOwner := ctx.Value(taskOperationKey{}).(taskOperationAuthority)
+	if hasOwner {
+		if err != nil || owner.id != op.ID || string(owner.task) != task.TaskID || owner.epoch != op.Epoch {
+			return domain.ErrTaskChanged
+		}
+		return nil
+	}
+	if err == nil {
+		return domain.ErrTaskOperationActive
+	}
+	return nil
+}
+
+// taskWrite serializes and validates a narrow task mutation inside the writer
+// transaction, including writers using another Store/daemon-host connection.
+func taskWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	var result T
+	scoped, release, err := s.AcquireTaskMutation(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	if err = s.writeMu.LockContext(scoped); err != nil {
+		return result, err
+	}
+	defer s.writeMu.Unlock()
+	err = s.inTx(scoped, "mutate task", func(q *gen.Queries) error {
+		if err := verifyTaskMutation(scoped, q, id); err != nil {
+			return err
+		}
+		var err error
+		result, err = fn(scoped, q)
+		return err
+	})
+	return result, err
+}
+
+func (s *Store) taskWrite(ctx context.Context, id domain.SessionID, fn func(context.Context, *gen.Queries) error) error {
+	_, err := taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (struct{}, error) { return struct{}{}, fn(ctx, q) })
+	return err
+}
+
+func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	task, err := q.GetTaskWorkflow(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		row, readErr := q.GetSession(ctx, id)
+		if readErr == nil && row.Kind == domain.KindOrchestrator {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if task.Lifecycle != string(domain.TaskOpen) {
+		return domain.ErrTaskExecutionClosed
+	}
+	return nil
+}
+
+func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	if err := requireTaskObservation(ctx, q, id); err != nil {
+		return err
+	}
+	task, err := q.GetTaskWorkflow(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	} // requireTaskObservation proved the separate orchestrator workflow
+	if err != nil {
+		return err
+	}
+	if _, err = q.GetActiveTaskOperation(ctx, task.TaskID); err == nil {
+		return domain.ErrTaskOperationActive
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	return nil
+}
+
+// taskExecutionWrite is used at dispatch boundaries which already hold a
+// controller lease. It refuses a competing durable owner instead of waiting
+// while retaining a lease that the owner needs to drain.
+func taskExecutionWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return requireTaskExecution(ctx, q, id) }, fn)
+}
+
+// A service already holding its specialist mutex must never wait for the task
+// owner while that owner is draining the service. Return a retryable conflict.
+func taskWriteUnderLease[T any](ctx context.Context, s *Store, id domain.SessionID, admit func(context.Context, *gen.Queries) error, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	var result T
+	scoped, release, err := s.acquireTaskPhysical(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	if err = s.writeMu.LockContext(scoped); err != nil {
+		return result, err
+	}
+	defer s.writeMu.Unlock()
+	err = s.inTx(scoped, "admit task execution", func(q *gen.Queries) error {
+		if err := admit(scoped, q); err != nil {
+			return err
+		}
+		result, err = fn(scoped, q)
+		return err
+	})
+	return result, err
+}
+
+func requireConversationExecution(ctx context.Context, q *gen.Queries, conversationID string) error {
+	conv, err := q.SelectConversationByID(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if conv.CurrentSessionID != nil {
+		return requireTaskExecution(ctx, q, *conv.CurrentSessionID)
+	}
+	if conv.CurrentReviewID.Valid {
+		review, err := q.GetReviewByID(ctx, conv.CurrentReviewID.String)
+		if err != nil {
+			return err
+		}
+		return requireTaskExecution(ctx, q, review.SessionID)
+	}
+	return domain.ErrTaskExecutionClosed
 }

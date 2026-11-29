@@ -50,7 +50,7 @@ type retirementRetryHarness struct {
 
 func newRetirementRetryHarness(t *testing.T) *retirementRetryHarness {
 	t.Helper()
-	h := &retirementRetryHarness{t: t, store: openStore(t), owner: domain.ReviewConversationOwner("retry-retirement"),
+	h := &retirementRetryHarness{t: t, store: openStore(t, domain.KindWorker), owner: domain.ReviewConversationOwner("retry-retirement"),
 		failure: errors.New("authenticated host shutdown failed")}
 	h.clock.Store(time.Now().UTC().UnixNano())
 	var err error
@@ -58,7 +58,7 @@ func newRetirementRetryHarness(t *testing.T) *retirementRetryHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.worker.Kind, h.worker.ReviewerHarness = domain.KindWorker, domain.ReviewerCodex
+	h.worker.ReviewerHarness = domain.ReviewerCodex
 	h.worker.Metadata.WorkspacePath = t.TempDir()
 	if err := h.store.UpdateSession(t.Context(), h.worker); err != nil {
 		t.Fatal(err)

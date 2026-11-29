@@ -153,7 +153,8 @@ const (
 	// RestoreModeViewSavedPrompt restores a session by replaying the saved prompt.
 	RestoreModeViewSavedPrompt RestoreModeView = "saved_prompt"
 	// RestoreModeViewFresh restores a session by starting from a fresh runtime state.
-	RestoreModeViewFresh RestoreModeView = "fresh"
+	RestoreModeViewFresh    RestoreModeView = "fresh"
+	RestoreModeViewRevealed RestoreModeView = "restored"
 )
 
 // RestoreOutcome reports the restored read model and how AO relaunched it.
@@ -717,7 +718,7 @@ func (s *Service) lockOrchestratorProject(projectID domain.ProjectID) func() {
 	return mu.Unlock
 }
 
-// Restore relaunches a terminated session and returns the API-facing read model.
+// Restore reveals archived task history; execution requires an explicit resume.
 func (s *Service) Restore(ctx context.Context, id domain.SessionID) (RestoreOutcome, error) {
 	res, err := s.manager.RestoreWithMode(ctx, id)
 	if err != nil {
@@ -755,7 +756,16 @@ func (s *Service) ExitAgent(ctx context.Context, id domain.SessionID) (ExitAgent
 // ResumeAgent relaunches an exited agent without restoring a terminated
 // session or recreating its workspace.
 func (s *Service) ResumeAgent(ctx context.Context, id domain.SessionID) (ResumeAgentOutcome, error) {
-	res, err := s.manager.ResumeAgentWithMode(ctx, id)
+	var res sessionmanager.RestoreResult
+	var err error
+	if tasks, ok := s.manager.(interface {
+		ResumeTaskWithMode(context.Context, domain.SessionID) (sessionmanager.RestoreResult, error)
+	}); ok {
+		res, err = tasks.ResumeTaskWithMode(ctx, id)
+	} else {
+		res, err = s.manager.ResumeAgentWithMode(ctx, id)
+	}
+
 	if err != nil {
 		// Known conditions (open elsewhere, resume in progress, terminated) keep
 		// their codes; any other failure of a pending import is logged in full
@@ -888,6 +898,9 @@ func (s *Service) AcknowledgeInterfaceTransitionNotice(
 }
 
 func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
+	if mode == sessionmanager.RestoreModeRevealed {
+		return RestoreModeViewRevealed
+	}
 	switch mode {
 	case sessionmanager.RestoreModeNative:
 		return RestoreModeViewNative
@@ -1618,6 +1631,22 @@ func mapSessionError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, domain.ErrTaskChanged):
+		return apierr.Conflict("TASK_CHANGED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskOperationActive):
+		return apierr.Conflict("TASK_OPERATION_ACTIVE", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskRequestConflict):
+		return apierr.Conflict("TASK_REQUEST_CONFLICT", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskNotCompleted):
+		return apierr.Conflict("TASK_NOT_COMPLETED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskStopUnconfirmed):
+		return apierr.Conflict("TASK_STOP_UNCONFIRMED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskUnsettled):
+		return apierr.Conflict("TASK_UNSETTLED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskDeliveryUnaccepted):
+		return apierr.Conflict("TASK_DELIVERY_UNACCEPTED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskExecutionClosed):
+		return apierr.Conflict("TASK_EXECUTION_CLOSED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrNotFound):
 		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	case errors.Is(err, ErrPRNotOpen):

@@ -1831,6 +1831,16 @@ func (s *Service) AbortChatHandoff(id domain.SessionID) {
 
 // Stop closes a session's controller. Safe to call for a session that has none.
 func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
+	return s.stopSession(ctx, id, false)
+}
+
+// StopTaskChat requires confirmation for every owned provider, including side
+// conversations. A task stop cannot defer a failed side shutdown as cleanup.
+func (s *Service) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	return s.stopSession(ctx, id, true)
+}
+
+func (s *Service) stopSession(ctx context.Context, id domain.SessionID, strict bool) error {
 	owner := domain.SessionConversationOwner(id)
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
@@ -1841,6 +1851,9 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	// stop stays queued for the periodic cleanup retry. Stopping the main chat
 	// (Exit agent, agent switch, spawn rollback) must not depend on it.
 	if err := s.closeSessionSides(ctx, id); err != nil {
+		if strict {
+			return err
+		}
 		s.log.Warn("side chat cleanup deferred while stopping session", "session", id, "error", err)
 	}
 	s.viewMu.Lock()
@@ -1852,6 +1865,9 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	controller, ok := s.controllers[id]
 	s.mu.RUnlock()
 	if !ok {
+		if strict && s.stopProviderHost == nil {
+			return ports.ErrChatRecoveryInconclusive
+		}
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
 		delete(s.awakeInterrupted, owner)

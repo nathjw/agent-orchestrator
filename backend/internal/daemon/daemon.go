@@ -1174,6 +1174,9 @@ func Run() (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					if err := sessMgr.CompleteSettledTasks(ctx); err != nil && ctx.Err() == nil {
+						log.Warn("task completion sweep failed", "err", err)
+					}
 					if !settingsSvc.ChatHibernationEnabled() {
 						continue
 					}

@@ -1,0 +1,428 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+)
+
+// ApplyTaskCommand is the task lifecycle entry point. Runtime, agent and
+// cleanup adapters do not decide when a task becomes completed or archived.
+func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Request) (domain.TaskWorkflow, error) {
+	if m.taskWorkflow == nil {
+		return domain.TaskWorkflow{}, errors.New("task workflow storage is unavailable")
+	}
+	return m.taskWorkflow.Run(ctx, request)
+}
+
+func (m *Manager) ResumeTaskOperation(ctx context.Context, id string) (domain.TaskWorkflow, error) {
+	if m.taskWorkflow == nil {
+		return domain.TaskWorkflow{}, errors.New("task workflow storage is unavailable")
+	}
+	return m.taskWorkflow.Resume(ctx, id)
+}
+
+type taskWorkflowEffects struct{ m *Manager }
+
+func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkflow, command domain.TaskCommand) (func(), error) {
+	m := e.m
+	// This closes pane input before draining leases. Physical task mutation locks
+	// are acquired only by the individual storage transactions below the engine.
+	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill); err != nil {
+		return nil, err
+	}
+	releases := []func(){func() { m.endAgentOperation(task.TaskID, agentOperationKill) }}
+	release := func() {
+		for i := len(releases) - 1; i >= 0; i-- {
+			releases[i]()
+		}
+	}
+	fail := func(err error) (func(), error) { release(); return nil, err }
+	parent, err := m.getRecord(ctx, task.TaskID)
+	if err != nil {
+		return fail(err)
+	}
+	if parent.TaskParentID != "" {
+		return fail(errors.New("workflow owner must be the root task"))
+	}
+	transition, err := domain.PlanTaskTransition(task, command)
+	if err != nil {
+		return fail(err)
+	}
+	if !transition.RequireStopped {
+		return release, nil
+	}
+	if task.Operation == nil && command == domain.TaskComplete && task.Lifecycle == domain.TaskOpen {
+		end, _, err := m.fenceQuiescentTask(ctx, parent, parent.ProjectID)
+		if err != nil {
+			return fail(err)
+		}
+		releases = append(releases, end)
+		return release, nil
+	}
+	// Reconstruct admission on recovery without inferring that an idle or missing
+	// runtime is stopped. StopMember must still settle each reserved generation.
+	rows, err := m.store.ListSessions(ctx, parent.ProjectID)
+	if err != nil {
+		return fail(err)
+	}
+	var members []domain.SessionRecord
+	for _, row := range rows {
+		if row.TaskParentID == parent.ID {
+			members = append(members, row)
+		}
+	}
+	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
+	for _, member := range members {
+		id := member.ID
+		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent); err != nil {
+			return fail(err)
+		}
+		releases = append(releases, func() { m.endAgentOperation(id, agentOperationTaskAgent) })
+	}
+	for _, member := range append([]domain.SessionRecord{parent}, members...) {
+		if domain.NormalizeSessionMode(member.Mode) == domain.SessionModeChat && m.chat != nil {
+			if fencer, ok := m.chat.(interface {
+				FenceTaskStop(context.Context, domain.SessionID) (func(), error)
+			}); ok {
+				end, err := fencer.FenceTaskStop(ctx, member.ID)
+				if err != nil {
+					return fail(err)
+				}
+				releases = append(releases, end)
+			} else {
+				return fail(errors.New("Chat task stop admission is unavailable"))
+			}
+		}
+		if active, err := m.hasActiveInterfaceTransition(ctx, member.ID); err != nil {
+			return fail(err)
+		} else if active {
+			return fail(ErrInterfaceTransitionInProgress)
+		}
+	}
+	return release, nil
+}
+
+func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOperation, member domain.TaskStoppedMember) error {
+	m := e.m
+	rec, err := m.getRecord(ctx, member.SessionID)
+	if err != nil {
+		return err
+	}
+	if rec.Metadata.RuntimeLaunchID != member.RuntimeLaunchID || rec.Metadata.ControllerGeneration != member.ControllerGeneration {
+		return domain.ErrTaskChanged
+	}
+	if err := m.terminateNativeSession(ctx, rec); err != nil {
+		return err
+	}
+	if err := m.importAttachments(ctx, rec); err != nil {
+		return err
+	}
+	if m.preview != nil {
+		if err := m.preview.StopSession(ctx, rec.ID); err != nil {
+			return fmt.Errorf("stop task preview: %w", err)
+		}
+	}
+	endShells, err := m.beginShellTerminalTeardown(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if endShells != nil {
+		defer endShells()
+	}
+	if err = m.terminateReviewer(ctx, rec.ID, "task lifecycle stopped execution"); err != nil {
+		return err
+	}
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+		if m.chat == nil {
+			return ErrIncompleteHandle
+		}
+		stopper, ok := m.chat.(interface {
+			StopTaskChat(context.Context, domain.SessionID) error
+		})
+		if !ok {
+			return errors.New("confirmed task Chat stop is unavailable")
+		}
+		if err = stopper.StopTaskChat(ctx, rec.ID); err != nil {
+			return err
+		}
+	} else if rec.Metadata.RuntimeHandleID != "" {
+		if err = m.retainTaskAgentTerminal(ctx, rec); err != nil {
+			return err
+		}
+		if err = m.releaseTerminalRuntime(ctx, rec); err != nil {
+			return err
+		}
+		if err = m.destroySessionRuntime(ctx, runtimeHandle(rec.Metadata)); err != nil {
+			return err
+		}
+	} else if member.RuntimeLaunchID != "" || rec.Activity.State != domain.ActivityExited {
+		return ErrIncompleteHandle
+	}
+	if chat, ok := m.chat.(interface {
+		CancelTaskAgentWork(context.Context, domain.SessionID) error
+	}); ok {
+		if err = chat.CancelTaskAgentWork(ctx, rec.ID); err != nil {
+			return err
+		}
+	}
+	if resources, ok := m.lcm.(interface {
+		ConfirmTaskContainersStopped(context.Context, domain.SessionID) error
+	}); ok {
+		if err := resources.ConfirmTaskContainersStopped(ctx, rec.ID); err != nil {
+			return err
+		}
+	}
+	if m.lcm != nil && rec.TaskLifecycle != domain.TaskArchived {
+		if err = m.recordAgentExited(ctx, rec); err != nil {
+			return err
+		}
+	}
+	// Persist only the confirmed generation's exit. Task lifecycle remains open
+	// until all receipts and remaining work pass the atomic commit validation.
+	_, err = m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+		if current.Metadata.RuntimeLaunchID != member.RuntimeLaunchID || current.Metadata.ControllerGeneration != member.ControllerGeneration {
+			return false, domain.ErrTaskChanged
+		}
+		if current.Activity.State == domain.ActivityExited && !current.TaskAgentStopPending && current.Metadata.RuntimeHandleID == "" {
+			return false, nil
+		}
+		current.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: m.clock()}
+		current.Metadata.RuntimeHandleID = ""
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	if rec.TaskParentID != "" {
+		if store, ok := m.store.(taskAgentStore); ok {
+			return store.SetTaskAgentStopPending(ctx, rec.ID, false)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) taskState(ctx context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+	store, ok := m.store.(taskworkflow.Store)
+	if !ok {
+		return domain.TaskWorkflow{}, errors.New("task workflow storage is unavailable")
+	}
+	task, found, err := store.GetTaskWorkflow(ctx, id)
+	if err != nil {
+		return task, err
+	}
+	if !found {
+		return task, ErrNotFound
+	}
+	return task, nil
+}
+
+// RestoreWithMode reveals a worker task without starting its agents. Project
+// orchestrator history retains its dedicated provider restoration workflow.
+func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	rec, found, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if !found {
+		return RestoreResult{}, ErrNotFound
+	}
+	if m.taskWorkflow == nil || rec.Kind == domain.KindOrchestrator {
+		return m.restoreExecutionWithMode(ctx, id)
+	}
+	if rec.TaskParentID != "" {
+		return RestoreResult{}, domain.ErrTaskAgentReadOnly
+	}
+	task, err := m.taskState(ctx, id)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if task.Lifecycle == domain.TaskArchived {
+		if _, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskRestore, ExpectedRevision: task.Revision}); err != nil {
+			return RestoreResult{}, err
+		}
+	}
+	current, err := m.getRecord(ctx, id)
+	return RestoreResult{Session: current, Mode: RestoreModeRevealed}, err
+}
+
+// ReopenTaskForResume is called by the explicit Resume action, before acquiring
+// runtime locks. Background hibernation wake-ups do not call this method.
+func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) error {
+	if m.taskWorkflow == nil {
+		return nil
+	}
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.Kind == domain.KindOrchestrator {
+		return nil
+	}
+	if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending || rec.WorkQueueHeld {
+		return domain.ErrTaskAgentReadOnly
+	}
+	task, err := m.taskState(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch task.Lifecycle {
+	case domain.TaskOpen:
+		if task.Operation != nil {
+			return domain.ErrTaskOperationActive
+		}
+		return nil
+	case domain.TaskArchived:
+		return domain.ErrTaskExecutionClosed
+	case domain.TaskCompleted:
+		_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: task.TaskID, RequestID: uuid.NewString(), Command: domain.TaskReopen, Reason: "explicit_resume", ExpectedRevision: task.Revision})
+		return err
+	}
+	return domain.ErrTaskExecutionClosed
+}
+
+func (m *Manager) archiveTask(ctx context.Context, rec domain.SessionRecord, background bool, completedProjectID domain.ProjectID) (KillResult, error) {
+	task, err := m.taskState(ctx, rec.ID)
+	if err != nil {
+		return KillResult{}, err
+	}
+	command := domain.TaskStopAndArchive
+	if completedProjectID != "" {
+		if rec.ProjectID != completedProjectID || task.Lifecycle != domain.TaskCompleted {
+			return KillResult{}, ErrTaskNotSafelyCompleted
+		}
+		command = domain.TaskArchive
+	} else if task.Lifecycle == domain.TaskCompleted {
+		command = domain.TaskArchive
+	}
+	// The runtime operation records failure or recovery before releasing intent.
+	// Cleanup starts only after the lifecycle commit and uses its own generation.
+	if _, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: uuid.NewString(), Command: command, ExpectedRevision: task.Revision}); err != nil {
+		return KillResult{}, err
+	}
+	rec, err = m.getRecord(ctx, rec.ID)
+	if err != nil {
+		return KillResult{}, err
+	}
+	if rec.Metadata.WorkspacePath == "" {
+		return KillResult{}, m.recordWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable, "", false)
+	}
+	if err = m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
+		return KillResult{}, err
+	}
+	cleanup := func() (bool, error) {
+		reclaim, refusal := m.cleanupWorkspaceUnderGate(m.backgroundContext, rec, workspaceInfo(rec))
+		if refusal.refused() {
+			return false, &CleanupRefusedError{Code: refusal.code, Reason: refusal.reason}
+		}
+		finisher, ok := m.store.(interface {
+			FinalizeTaskWorkspaceCleanup(context.Context, domain.SessionID, int64) (bool, error)
+		})
+		if !ok {
+			return false, errors.New("generation-scoped task cleanup unavailable")
+		}
+		if _, err := finisher.FinalizeTaskWorkspaceCleanup(m.backgroundContext, rec.ID, rec.CleanupGeneration); err != nil {
+			return false, err
+		}
+		// Prompt directories are reused by a resumed generation; leave their
+		// ordinary final deletion to the task-history deletion workflow.
+		return reclaim != ports.WorkspaceReclaimAlreadyAbsent, nil
+	}
+	if background {
+		m.runInBackground(func() {
+			if _, err := cleanup(); err != nil {
+				m.logger.Warn("archived task workspace retained", "sessionID", rec.ID, "error", err)
+			}
+		})
+		return KillResult{CleanupPending: true}, nil
+	}
+	freed, err := cleanup()
+	return KillResult{Freed: freed}, err
+}
+
+// ResumeTaskWithMode is the human resume boundary. Automatic controller wakes
+// use ResumeAgentWithMode and cannot reopen a completed task.
+func (m *Manager) ResumeTaskWithMode(ctx context.Context, id domain.SessionID) (RestoreResult, error) {
+	if err := m.ReopenTaskForResume(ctx, id); err != nil {
+		return RestoreResult{}, err
+	}
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return RestoreResult{}, err
+	}
+	if m.taskWorkflow != nil && rec.Kind == domain.KindWorker && rec.Metadata.WorkspacePath != "" {
+		missing, err := workspacePathMissing(rec.Metadata.WorkspacePath)
+		if err != nil {
+			return RestoreResult{}, err
+		}
+		if missing {
+			return m.restoreExecutionWithMode(ctx, id)
+		}
+	}
+	return m.ResumeAgentWithMode(ctx, id)
+}
+
+// CompleteSettledTasks evaluates delivery evidence through the same command as
+// explicit acceptance. Busy and uncertain candidates remain open for a later
+// pass; completion is never inferred from a PR display label.
+func (m *Manager) CompleteSettledTasks(ctx context.Context) error {
+	if m.taskWorkflow == nil {
+		return nil
+	}
+	reader, ok := m.store.(interface {
+		ListTaskCompletionCandidates(context.Context) ([]domain.SessionID, error)
+	})
+	if !ok {
+		return nil
+	}
+	ids, err := reader.ListTaskCompletionCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		task, err := m.taskState(ctx, id)
+		if err != nil {
+			return err
+		}
+		if task.Lifecycle != domain.TaskOpen || task.Operation != nil {
+			continue
+		}
+		commandCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		_, err = m.ApplyTaskCommand(commandCtx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "prs_settled", ExpectedRevision: task.Revision})
+		cancel()
+		if err != nil && !errors.Is(err, ErrTaskNotSafelyCompleted) && !errors.Is(err, domain.ErrTaskUnsettled) && !errors.Is(err, domain.ErrTaskChanged) && !errors.Is(err, domain.ErrTaskOperationActive) && !errors.Is(err, errAgentOperationInProgress) {
+			m.logger.Warn("task completion remains unconfirmed", "sessionID", id, "error", err)
+		}
+	}
+	return nil
+}
+
+// Task commands wait outside storage and service locks for a previously
+// admitted local operation. The engine revalidates the aggregate revision when
+// it claims durable ownership, so waiting never authorizes a stale transition.
+func (m *Manager) waitTaskAgentOperation(ctx context.Context, id domain.SessionID, kind agentOperationKind) error {
+	for {
+		err := m.beginAgentOperation(ctx, id, kind)
+		if !errors.Is(err, errAgentOperationInProgress) {
+			return err
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}

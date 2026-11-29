@@ -420,6 +420,11 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
+	// TaskLifecycle and TaskOperationID are read-only projections of root task
+	// workflow facts, including on additional agents. General session updates
+	// cannot change them.
+	TaskLifecycle   TaskLifecycle `json:"-"`
+	TaskOperationID string        `json:"-"`
 	// TaskParentID marks a non-owning session sharing its parent task checkout.
 	TaskParentID      SessionID `json:"taskParentId,omitempty"`
 	TaskAgentLocked   bool      `json:"taskAgentLocked,omitempty"`
@@ -593,7 +598,7 @@ type SessionProvisionStep struct {
 
 // ExecutionBlocked is independent of activity: reading history never clears it.
 func (s SessionRecord) ExecutionBlocked() bool {
-	return s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
+	return (s.TaskLifecycle != "" && s.TaskLifecycle != TaskOpen) || s.TaskOperationID != "" || s.TaskAgentLocked || s.TaskAgentArchived || s.TaskAgentStopPending || s.WorkQueueHeld
 }
 
 // EligibleForChatHibernation is the cheap durable-fact filter. The chat service

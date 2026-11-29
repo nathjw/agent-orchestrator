@@ -16,8 +16,7 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 		const index = boardKanbanColumnOrder.indexOf(column);
 		return index < 0 ? boardKanbanColumnOrder.length : index;
 	};
-	const completed = (session: WorkspaceSession) => (session.status === "merged" || session.scmStatus === "merged")
-		&& !["active", "waiting_input", "blocked"].includes(session.activity?.state ?? "");
+	const completed = (session: WorkspaceSession) => session.taskLifecycle === "completed";
 	const tasks = live.filter((session) => session.kind !== "orchestrator");
 	return {
 		orchestrators: live.filter((session) => session.kind === "orchestrator").sort(recent),

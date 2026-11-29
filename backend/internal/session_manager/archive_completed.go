@@ -27,6 +27,33 @@ func (m *Manager) RequestArchiveCompleted(ctx context.Context, id domain.Session
 // admitted input drains first, while later sends/resumes remain rejected until
 // parent archival has committed. A failed verification releases every fence.
 func (m *Manager) fenceCompletedTask(ctx context.Context, parent domain.SessionRecord, projectID domain.ProjectID) (func(), []domain.SessionRecord, error) {
+	release, agents, err := m.fenceQuiescentTask(ctx, parent, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (func(), []domain.SessionRecord, error) { release(); return nil, nil, err }
+
+	reader, ok := m.store.(interface {
+		ListPRFactsForSession(context.Context, domain.SessionID) ([]domain.PRFacts, error)
+	})
+	if !ok {
+		return fail(ErrTaskNotSafelyCompleted)
+	}
+	prs, err := reader.ListPRFactsForSession(ctx, parent.ID)
+	if err != nil {
+		return fail(err)
+	}
+	facts := make([]contract.PRFacts, len(prs))
+	for i, pr := range prs {
+		facts[i] = contract.PRFacts{Merged: pr.Merged, Closed: pr.Closed}
+	}
+	if contract.DeriveSCMStatus(facts) != contract.StatusMerged {
+		return fail(ErrTaskNotSafelyCompleted)
+	}
+	return release, agents, nil
+}
+
+func (m *Manager) fenceQuiescentTask(ctx context.Context, parent domain.SessionRecord, projectID domain.ProjectID) (func(), []domain.SessionRecord, error) {
 	var releases []func()
 	release := func() {
 		for i := len(releases) - 1; i >= 0; i-- {
@@ -115,23 +142,6 @@ func (m *Manager) fenceCompletedTask(ctx context.Context, parent domain.SessionR
 		} else if active {
 			return fail(ErrTaskNotSafelyCompleted)
 		}
-	}
-	reader, ok := m.store.(interface {
-		ListPRFactsForSession(context.Context, domain.SessionID) ([]domain.PRFacts, error)
-	})
-	if !ok {
-		return fail(ErrTaskNotSafelyCompleted)
-	}
-	prs, err := reader.ListPRFactsForSession(ctx, parent.ID)
-	if err != nil {
-		return fail(err)
-	}
-	facts := make([]contract.PRFacts, len(prs))
-	for i, pr := range prs {
-		facts[i] = contract.PRFacts{Merged: pr.Merged, Closed: pr.Closed}
-	}
-	if contract.DeriveSCMStatus(facts) != contract.StatusMerged {
-		return fail(ErrTaskNotSafelyCompleted)
 	}
 	return release, agents, nil
 }

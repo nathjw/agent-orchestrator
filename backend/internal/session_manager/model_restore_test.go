@@ -181,7 +181,7 @@ func testSessionModelSurvivesRestore(t *testing.T, harness domain.AgentHarness) 
 					case "restore_all":
 						err = manager.RestoreAll(ctx)
 					default:
-						_, err = manager.RestoreWithMode(ctx, rec.ID)
+						_, err = manager.restoreExecutionWithMode(ctx, rec.ID)
 					}
 					if err != nil {
 						t.Fatalf("%s: %v", operation, err)

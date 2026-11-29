@@ -61,8 +61,12 @@ SELECT NOT EXISTS (
 ) AND EXISTS(SELECT 1 FROM task_operation_members WHERE operation_id=sqlc.arg(operation_id)) AS stopped;
 
 -- name: TaskHasUnsettledWork :one
-WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
-SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE handled_by_session_id IN members AND state IN ('queued','running'))
+WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)),
+owned_reviews AS (SELECT id FROM review WHERE session_id IN members),
+owned_conversations AS (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN members OR current_review_id IN owned_reviews)
+SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN members OR handled_by_review_id IN owned_reviews) AND state IN ('queued','running'))
+ OR EXISTS(SELECT 1 FROM conversation_edit_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
+ OR EXISTS(SELECT 1 FROM conversation_steer_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
  OR EXISTS(SELECT 1 FROM review_run WHERE session_id IN members AND status='running')
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
@@ -70,3 +74,45 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE handled_by_session_id IN me
   (caller_session_id IN members AND wake_state IN ('pending','dispatching','delivery_unknown')))
  OR EXISTS(SELECT 1 FROM session_interface_transitions WHERE session_id IN members AND phase NOT IN ('completed','failed','cancelled'))
  AS unsettled;
+
+-- name: TaskDeliveryPRsSettled :one
+WITH members AS (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+SELECT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=1)
+ AND NOT EXISTS(SELECT 1 FROM pr WHERE pr.session_id IN members AND pr.is_merged=0 AND pr.is_closed=0) AS settled;
+
+-- name: ProjectTaskLifecycleToSession :exec
+UPDATE sessions SET is_terminated=sqlc.arg(archived),activity_state='exited',updated_at=sqlc.arg(updated_at),
+ cleanup_generation=cleanup_generation+sqlc.arg(advance_generation)
+WHERE sessions.id=sqlc.arg(task_id) AND (is_terminated<>sqlc.arg(archived) OR activity_state<>'exited' OR sqlc.arg(advance_generation)<>0);
+
+-- name: ListTaskCompletionCandidates :many
+SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
+WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0
+AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
+AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
+ AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
+AND EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=1)
+AND NOT EXISTS(SELECT 1 FROM pr p JOIN sessions m ON m.id=p.session_id WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id) AND p.is_merged=0 AND p.is_closed=0)
+ORDER BY t.updated_at,t.task_id;
+
+-- name: CancelStoppedTaskPauses :exec
+UPDATE cooperative_pauses SET state='cancelled',updated_at=sqlc.arg(now)
+WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+ AND state NOT IN ('resumed','cancelled');
+
+-- name: SettleStoppedTaskCoordination :exec
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
+WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)) AND phase<>'finished';
+
+-- name: SuppressStoppedTaskCallbacks :exec
+UPDATE coordination_work_requests SET wake_state='unavailable',wake_error='Task archived',updated_at=sqlc.arg(now)
+WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+ AND wake_state IN ('pending','dispatching','delivery_unknown');
+
+-- name: RejectStoppedTaskEdits :exec
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
+
+-- name: RejectStoppedTaskSteers :exec
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));

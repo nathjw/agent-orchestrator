@@ -35,7 +35,13 @@ func TestSessionInteractionValidatesStoredSenderAndPreservesHumanFacts(t *testin
 			target.Metadata.LatestUserPrompt = "human task"
 			target.Metadata.LatestUserPromptAt = histClock
 			if tc.targetOrchestrator {
+				target.ID = ""
 				target.Kind = domain.KindOrchestrator
+				target, err = st.CreateSession(ctx, target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id = target.ID
 			}
 			if err := st.UpdateSession(ctx, target); err != nil && !errors.Is(err, domain.ErrSessionChanged) {
 				t.Fatal(err)

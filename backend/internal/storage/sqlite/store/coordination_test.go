@@ -19,7 +19,7 @@ func coordinatedRequest(id string, caller, target domain.SessionID) domain.Coord
 func TestCoordinationReservationIsIdempotentAndRejectsConflictingWork(t *testing.T) {
 	s := newTestStore(t)
 	ctx := t.Context()
-	request := coordinatedRequest("review-1", "caller-1", "target-1")
+	request := coordinatedRequest("review-1", coordinationCallerFixture(t, s, "caller"), coordinationCallerFixture(t, s, "target"))
 	w, fresh, err := s.ReserveCoordinationWork(ctx, request)
 	if err != nil || !fresh || w.Phase != "pending" || w.WakeState != "pending" {
 		t.Fatalf("reserve = %+v fresh=%v err=%v", w, fresh, err)
@@ -50,7 +50,7 @@ func TestCoordinationCompletionAndPendingWakeSurviveRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := coordinatedRequest("durable-1", "caller-1", "target-1")
+	request := coordinatedRequest("durable-1", coordinationCallerFixture(t, s, "caller"), coordinationCallerFixture(t, s, "target"))
 	if _, _, err := s.ReserveCoordinationWork(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestCoordinationCompletionAndPendingWakeSurviveRestart(t *testing.T) {
 func TestCoordinationNativeCompletionRequiresMatchingAcceptedBoundary(t *testing.T) {
 	s, target := semanticDeliveryFixture(t)
 	ctx := t.Context()
-	request := coordinatedRequest("native-1", "caller-1", target)
+	request := coordinatedRequest("native-1", coordinationCallerFixture(t, s, "caller"), target)
 	if _, _, err := s.ReserveCoordinationWork(ctx, request); err != nil {
 		t.Fatal(err)
 	}
@@ -194,4 +194,14 @@ func TestCoordinationChatCorrelationFollowsBatchedInputUntilItsRealTurnEnds(t *t
 	if _, _, found, err := s.CoordinationChatTurn(ctx, "different-session", "work:queued-review"); err != nil || found {
 		t.Fatalf("correlation escaped target session: found=%v err=%v", found, err)
 	}
+}
+
+func coordinationCallerFixture(t *testing.T, s *sqlite.Store, project string) domain.SessionID {
+	t.Helper()
+	seedProject(t, s, project)
+	rec, err := s.CreateSession(t.Context(), sampleRecord(project))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.ID
 }

@@ -35,6 +35,14 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if err := requireTaskExecution(ctx, q, work.CallerSessionID); err != nil {
+			return err
+		}
+		if work.TargetSessionID != "" {
+			if err := requireTaskExecution(ctx, q, work.TargetSessionID); err != nil {
+				return err
+			}
+		}
 		// Bind declared members atomically with the join. Future child
 		// submissions must match its lead; nested joins are intentionally absent.
 		var input struct {
@@ -298,6 +306,9 @@ func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context
 	params.AcceptedDeliveryID = acceptedDeliveryID
 	applied := false
 	err := s.inTx(ctx, "project activity and coordinated work", func(q *gen.Queries) error {
+		if err := requireTaskObservation(ctx, q, rec.ID); err != nil {
+			return err
+		}
 		n, err := q.UpdateSessionFromActivitySignal(ctx, params)
 		if err != nil || n == 0 {
 			return err
@@ -319,6 +330,9 @@ func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context
 		}
 		return recordCoordinationBoundary(ctx, q, rec, signal, at)
 	})
+	if errors.Is(err, domain.ErrTaskExecutionClosed) {
+		return false, nil
+	}
 	return applied && err == nil, err
 }
 

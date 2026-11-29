@@ -166,6 +166,11 @@ func TestRestoringAnOlderDatabaseDropsTheSessionsItDoesNotHave(t *testing.T) {
 	later := seedChatSession(t, store, "proj", "sess-later", "conv-later")
 	appendUserMessage(t, store, later, "conv-later", "msg-later", "turn-later", "zzlater was created after the backup")
 	appendUserMessage(t, store, kept, "conv-kept", "msg-2", "turn-2", "zzafterword was added after the backup")
+	current, found, err := store.GetSession(ctx, doomed.ID)
+	if err != nil || !found {
+		t.Fatalf("read current revision: found=%v err=%v", found, err)
+	}
+	doomed = current
 	doomed.IsTerminated = true
 	if err := store.UpdateSession(ctx, doomed); err != nil {
 		t.Fatalf("archive the session to delete: %v", err)

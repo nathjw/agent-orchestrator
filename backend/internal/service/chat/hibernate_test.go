@@ -107,10 +107,14 @@ func settledHibernationHarness(t *testing.T, state domain.TurnState, gate ...fun
 	return hibernationHarnessWith(t, state, func(opts *chatsvc.Options) { opts.HibernationEnabled = enabled })
 }
 
-func hibernationHarnessWith(t *testing.T, state domain.TurnState, configure func(*chatsvc.Options)) (*harness, *hibernationConversation) {
+func hibernationHarnessWith(t *testing.T, state domain.TurnState, configure func(*chatsvc.Options), kinds ...domain.SessionKind) (*harness, *hibernationConversation) {
 	t.Helper()
 	conv := &hibernationConversation{fakeConversation: newFakeConversation()}
-	st := openStore(t)
+	kind := domain.KindWorker
+	if len(kinds) > 0 {
+		kind = kinds[0]
+	}
+	st := openStore(t, kind)
 	h := &harness{st: st, conv: conv.fakeConversation, activity: &recordingActivity{}, clock: time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)}
 	var nextID atomic.Int32
 	opts := chatsvc.Options{
@@ -155,7 +159,6 @@ func hibernationHarnessWith(t *testing.T, state domain.TurnState, configure func
 	if err != nil || !found {
 		t.Fatalf("get session = %v, %v", found, err)
 	}
-	rec.Kind = domain.KindWorker
 	// Back-date the activity rather than moving the clock: tests that parse a
 	// usage-limit reset time rely on the harness clock staying where it started.
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-chatsvc.IdleBeforeHibernate)}
@@ -191,23 +194,15 @@ func TestHibernationGateKeepsCompletedIdleProviderWarmUntilEnabled(t *testing.T)
 }
 
 func TestHibernateChatKeepsOrchestratorAwake(t *testing.T) {
-	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	h, conv := hibernationHarnessWith(t, domain.TurnStateCompleted, func(opts *chatsvc.Options) { opts.HibernationEnabled = func() bool { return true } }, domain.KindOrchestrator)
 	ctx := context.Background()
-	rec, found, err := h.st.GetSession(ctx, testSession)
-	if err != nil || !found {
-		t.Fatalf("get orchestrator = %v, %v", found, err)
-	}
-	rec.Kind = domain.KindOrchestrator
-	if err := h.st.UpdateSession(ctx, rec); err != nil {
-		t.Fatal(err)
-	}
 	if slept, err := h.svc.HibernateChat(ctx, testSession); err != nil || slept || conv.calls.Load() != 0 || !h.svc.HasLiveChatController(testSession) {
 		t.Fatalf("orchestrator hibernation: slept=%v err=%v stops=%d live=%v", slept, err, conv.calls.Load(), h.svc.HasLiveChatController(testSession))
 	}
 	if got := conv.backgroundChecks.Load(); got != 0 {
 		t.Fatalf("orchestrator background inventory calls = %d, want 0", got)
 	}
-	rec, _, err = h.st.GetSession(ctx, testSession)
+	rec, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil || rec.HibernatedAt != nil {
 		t.Fatalf("orchestrator shutdown intent: at=%v err=%v", rec.HibernatedAt, err)
 	}
@@ -1198,7 +1193,7 @@ func TestHibernateChatSettledTurn(t *testing.T) {
 }
 
 func TestSendDuringHibernationAcceptsThenWakesNativeConversation(t *testing.T) {
-	st := openStore(t)
+	st := openStore(t, domain.KindWorker)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	started := make(chan struct{})
@@ -1251,7 +1246,6 @@ func TestSendDuringHibernationAcceptsThenWakesNativeConversation(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("get session = %v, %v", found, err)
 	}
-	rec.Kind = domain.KindWorker
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: h.now().Add(-chatsvc.IdleBeforeHibernate - time.Minute)}
 	rec.Metadata.ProviderConversationID = first.ProviderConversationID()
 	if err := st.UpdateSession(ctx, rec); err != nil {

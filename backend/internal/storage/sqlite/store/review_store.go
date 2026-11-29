@@ -15,23 +15,38 @@ import (
 // UpsertReview inserts the per-worker, per-harness review row, or reuses the
 // existing one by refreshing its handle/native-session state.
 func (s *Store) UpsertReview(ctx context.Context, r domain.Review) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if r.InterfaceMode == "" && r.Slot != "" {
-		r.InterfaceMode = domain.ReviewerInterfaceTUI
-	}
-	if r.InterfaceMode == "" {
-		existing, err := s.qw.GetReviewBySessionAndHarness(ctx, gen.GetReviewBySessionAndHarnessParams{SessionID: r.SessionID, Harness: r.Harness})
-		switch {
-		case err == nil:
-			r.InterfaceMode = domain.ReviewerInterfaceMode(existing.InterfaceMode)
-		case errors.Is(err, sql.ErrNoRows):
-			r.InterfaceMode = domain.ReviewerInterfaceTUI
-		default:
-			return fmt.Errorf("get review interface mode: %w", err)
+	_, err := taskWriteUnderLease(ctx, s, r.SessionID, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, r.SessionID) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		apply := func() error {
+			old, err := q.GetReviewBySessionAndHarness(ctx, gen.GetReviewBySessionAndHarnessParams{SessionID: r.SessionID, Harness: r.Harness})
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			newExecution := errors.Is(err, sql.ErrNoRows) || (r.ReviewerHandleID != "" && r.ReviewerHandleID != old.ReviewerHandleID) || (r.ReviewerLaunchID != "" && r.ReviewerLaunchID != old.ReviewerLaunchID) || (r.ControllerGeneration != "" && r.ControllerGeneration != old.ControllerGeneration) || (!r.IsArchived && old.IsArchived) || (r.ReviewerActivityState != domain.ActivityExited && old.ReviewerActivityState == string(domain.ActivityExited))
+			if newExecution {
+				if err := requireTaskExecution(ctx, q, r.SessionID); err != nil {
+					return err
+				}
+			}
+
+			if r.InterfaceMode == "" && r.Slot != "" {
+				r.InterfaceMode = domain.ReviewerInterfaceTUI
+			}
+			if r.InterfaceMode == "" {
+				existing, err := q.GetReviewBySessionAndHarness(ctx, gen.GetReviewBySessionAndHarnessParams{SessionID: r.SessionID, Harness: r.Harness})
+				switch {
+				case err == nil:
+					r.InterfaceMode = domain.ReviewerInterfaceMode(existing.InterfaceMode)
+				case errors.Is(err, sql.ErrNoRows):
+					r.InterfaceMode = domain.ReviewerInterfaceTUI
+				default:
+					return fmt.Errorf("get review interface mode: %w", err)
+				}
+			}
+			return q.UpsertReview(ctx, reviewParams(r))
 		}
-	}
-	return s.qw.UpsertReview(ctx, reviewParams(r))
+		return struct{}{}, apply()
+	})
+	return err
 }
 
 func reviewParams(r domain.Review) gen.UpsertReviewParams {
@@ -159,10 +174,14 @@ func (s *Store) ListLiveReviewerHandles(ctx context.Context) ([]domain.ReviewerH
 
 // ClaimReviewChatController records ownership of a reviewer chat controller.
 func (s *Store) ClaimReviewChatController(ctx context.Context, id, providerID, generation string, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.ClaimReviewChatController(ctx, gen.ClaimReviewChatControllerParams{ProviderConversationID: providerID, ControllerGeneration: generation, UpdatedAt: now, ID: id})
-	return n > 0, err
+	review, err := s.qr.GetReviewByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, review.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.ClaimReviewChatController(ctx, gen.ClaimReviewChatControllerParams{ProviderConversationID: providerID, ControllerGeneration: generation, UpdatedAt: now, ID: id})
+		return n > 0, err
+	})
 }
 
 // RecordReviewChatControllerError records the most recent controller failure.
@@ -242,15 +261,19 @@ func (s *Store) UpdateReviewActivity(ctx context.Context, id string, state domai
 // (session_id, pr_url, target_sha) index (migration 0020) is surfaced as the sentinel
 // domain.ErrDuplicateReviewRun so the engine can fall back to the existing run.
 func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if r.TriggerSource == "" {
-		r.TriggerSource = domain.ReviewTriggerManual
-	}
-	err := s.qw.InsertReviewRun(ctx, reviewRunParams(r))
-	if isSQLiteUnique(err) {
-		return fmt.Errorf("insert review run: %w", domain.ErrDuplicateReviewRun)
-	}
+	_, err := taskExecutionWrite(ctx, s, r.SessionID, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		apply := func() error {
+			if r.TriggerSource == "" {
+				r.TriggerSource = domain.ReviewTriggerManual
+			}
+			err := q.InsertReviewRun(ctx, reviewRunParams(r))
+			if isSQLiteUnique(err) {
+				return fmt.Errorf("insert review run: %w", domain.ErrDuplicateReviewRun)
+			}
+			return err
+		}
+		return struct{}{}, apply()
+	})
 	return err
 }
 

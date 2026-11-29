@@ -6,7 +6,7 @@ import { aoBridge } from "../lib/bridge";
 import { workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 export type RestoreSessionResult =
-	{ status: "success" } | { status: "not_resumable"; message: string } | { status: "error"; message: string };
+	{ status: "success"; revealed?: boolean } | { status: "not_resumable"; message: string } | { status: "error"; message: string };
 
 export function useRestoreSession(): (sessionId: string, hostId?: string) => Promise<RestoreSessionResult> {
 	const queryClient = useQueryClient();
@@ -38,7 +38,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 							console.warn("Unable to show restore fallback notification", err);
 						});
 				}
-				return { status: "success" };
+				return { status: "success", revealed: data?.restoreMode === "restored" };
 			} catch (err) {
 				return {
 					status: "error",

@@ -358,6 +358,11 @@ func TestADeletedSessionLeavesTheIndex(t *testing.T) {
 		t.Fatalf("before delete: hmac = %v, want the session", got)
 	}
 
+	current, found, err := f.store.GetSession(ctx, session.ID)
+	if err != nil || !found {
+		t.Fatalf("read current revision: found=%v err=%v", found, err)
+	}
+	session = current
 	session.IsTerminated = true
 	if err := f.store.UpdateSession(ctx, session); err != nil {
 		t.Fatalf("archive: %v", err)

@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
@@ -329,6 +330,8 @@ type RestoreMode string
 const (
 	// RestoreModeNative means AO relaunched through the agent's native transcript resume command.
 	RestoreModeNative RestoreMode = "native"
+	// RestoreModeRevealed restores task history without launching a provider.
+	RestoreModeRevealed RestoreMode = "restored"
 	// RestoreModeSavedPrompt means AO relaunched a new conversation from the saved task prompt.
 	RestoreModeSavedPrompt RestoreMode = "saved_prompt"
 	// RestoreModeFresh means AO relaunched without a saved task prompt.
@@ -408,10 +411,11 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	runtime   runtimeController
-	agents    ports.AgentResolver
-	workspace ports.Workspace
-	store     Store
+	taskWorkflow *taskworkflow.Engine
+	runtime      runtimeController
+	agents       ports.AgentResolver
+	workspace    ports.Workspace
+	store        Store
 	// forkSeeds copies a fork source's files into the fork's worktree.
 	forkSeeds forkSeedApplier
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
@@ -1022,6 +1026,9 @@ func New(d Deps) *Manager {
 	m.messenger = sessionguard.New(d.Store, d.Messenger, m.logger)
 	m.messenger.SetInputLease(m)
 	m.messenger.SetStartupSignalGate(m.harnessStartupSignalGatesInput)
+	if store, ok := m.store.(taskworkflow.Store); ok {
+		m.taskWorkflow = taskworkflow.New(store, taskWorkflowEffects{m})
+	}
 	return m
 }
 
@@ -2888,6 +2895,16 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 }
 
 func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool, completedProjectID domain.ProjectID) (KillResult, error) {
+	if m.taskWorkflow != nil {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return KillResult{}, err
+		}
+		if found && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
+		}
+	}
+
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
@@ -3292,7 +3309,7 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 // native resume, a saved-prompt fallback, or a fresh launch. The fallible I/O
 // runs before any durable session write, so a failure never resurrects the row
 // or destroys the worktree (it may hold the agent's prior work).
-func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -3319,7 +3336,7 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 	}
 	defer releaseHarness()
-	if !rec.IsTerminated {
+	if !rec.IsTerminated && !(rec.TaskLifecycle == domain.TaskOpen && rec.Activity.State == domain.ActivityExited) {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
 	if held, err := m.importHeldByLiveSession(ctx, rec); err != nil {
@@ -3698,6 +3715,9 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 			releaseHarness()
 		}
 	}()
+	if rec.ExecutionBlocked() {
+		return RestoreResult{}, domain.ErrTaskExecutionClosed
+	}
 	if rec.IsTerminated {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, ErrTerminated)
 	}
@@ -4604,6 +4624,9 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 		m.logger.Warn("reconcile: interrupted startup work could not be listed", "error", err)
 	} else {
 		for _, rec := range recs {
+			if rec.TaskOperationID != "" {
+				continue
+			}
 			if rec.TaskParentID != "" && (rec.TaskAgentStopPending || (rec.ExecutionBlocked() && rec.Activity.State != domain.ActivityExited)) {
 				action := "archive"
 				if rec.TaskAgentLocked {
@@ -4640,6 +4663,18 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.statusRecoveryMu.Unlock()
 		m.startupBackgroundReconcileOnce.Do(func() { close(m.startupBackgroundReconcileDone) })
 	}()
+	if m.taskWorkflow != nil {
+		if m.persistentHostReconcileDone != nil {
+			select {
+			case <-m.persistentHostReconcileDone:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := m.taskWorkflow.Recover(ctx); err != nil {
+			m.logger.Error("task operation recovery remains pending", "error", err)
+		}
+	}
 	for _, interrupted := range m.startupTaskPreparations {
 		releaseWorkspaceGate := m.acquireWorkspaceGate(interrupted.ProjectID)
 		rec, ok, err := m.store.GetSession(ctx, interrupted.ID)
@@ -4677,7 +4712,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 	m.reconcileTaskAgentStops(ctx, recs)
 	m.reconcileLivePass(ctx, recs)
 	for _, rec := range recs {
-		if !rec.IsTerminated {
+		if !rec.IsTerminated || rec.TaskOperationID != "" {
 			continue
 		}
 		if err := m.reconcileReap(ctx, rec); err != nil {
@@ -6076,7 +6111,7 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 		return false, err
 	}
 	for _, rec := range recs {
-		archivedAndStopped := rec.TaskAgentArchived && !rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
+		archivedAndStopped := (rec.TaskAgentArchived || rec.TaskLifecycle == domain.TaskArchived) && !rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
 		if rec.ID != except && (!rec.IsTerminated || rec.TaskAgentStopPending) && !archivedAndStopped && rec.Metadata.WorkspacePath != "" &&
 			normalizeWorkspacePath(rec.Metadata.WorkspacePath) == normalizeWorkspacePath(workspacePath) {
 			return true, nil
