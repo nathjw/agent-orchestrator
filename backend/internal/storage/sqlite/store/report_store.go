@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -322,4 +323,16 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID,
 	}
+}
+
+// BindReportBatchRecipient captures the selected destination before delivery.
+// The claim token fences retries against a later batch or orchestrator owner.
+func (s *Store) BindReportBatchRecipient(ctx context.Context, project domain.ProjectID, token string, recipient domain.MessageIdentity) error {
+	raw, err := json.Marshal(recipient)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.BindReportBatchRecipient(ctx, gen.BindReportBatchRecipientParams{Recipient: string(raw), ProjectID: string(project), ClaimToken: token})
 }

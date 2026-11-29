@@ -1643,6 +1643,25 @@ func (m *Manager) queueDuringInterfaceTransition(
 	if strings.TrimSpace(clientMessageID) == "" {
 		clientMessageID = "interface-transition:" + m.newLaunchID()
 	}
+	if options.MessageMetadata == nil && !options.AuthoredByUser && options.SenderSessionID != "" {
+		sender, found, err := m.store.GetSession(ctx, domain.SessionID(options.SenderSessionID))
+		if err != nil {
+			return true, err
+		}
+		if found {
+			recipient, found, err := m.store.GetSession(ctx, id)
+			if err != nil {
+				return true, err
+			}
+			if found {
+				metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, clientMessageID, options.Purpose, domain.SessionMessageIdentity(sender))
+				metadata.Sender = &metadata.Emitter
+				identity := domain.SessionMessageIdentity(recipient)
+				metadata.Recipient = &identity
+				options.MessageMetadata = metadata
+			}
+		}
+	}
 	at := options.InteractionAt
 	if at.IsZero() {
 		at = m.clock()

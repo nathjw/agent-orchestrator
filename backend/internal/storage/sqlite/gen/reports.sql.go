@@ -123,6 +123,23 @@ func (q *Queries) AssignPendingReportsToBatch(ctx context.Context, arg AssignPen
 	return err
 }
 
+const bindReportBatchRecipient = `-- name: BindReportBatchRecipient :exec
+UPDATE reports SET message_metadata_json = json_set(message_metadata_json, '$.recipient', json(?1))
+WHERE project_id = ?2 AND claim_token = ?3
+  AND delivery_state = 'claimed' AND json_valid(message_metadata_json)
+`
+
+type BindReportBatchRecipientParams struct {
+	Recipient  interface{}
+	ProjectID  string
+	ClaimToken string
+}
+
+func (q *Queries) BindReportBatchRecipient(ctx context.Context, arg BindReportBatchRecipientParams) error {
+	_, err := q.db.ExecContext(ctx, bindReportBatchRecipient, arg.Recipient, arg.ProjectID, arg.ClaimToken)
+	return err
+}
+
 const claimPendingReportsByBatch = `-- name: ClaimPendingReportsByBatch :many
 UPDATE reports
 SET delivery_state = 'claimed', claim_token = ?1,

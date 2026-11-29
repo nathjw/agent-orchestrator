@@ -1,0 +1,93 @@
+# Outgoing communication facts
+
+Messaging 2/6 records outgoing communication as existing `conversation_activities`
+rows: `kind = ao_action`, `detail.action = message.outgoing`, detail `version = 1`.
+The canonical outgoing source kind for the next read projection is
+`conversation_activity`; its source ID is the activity's `id` (also its
+`providerItemId`). Read it in its owning conversation and daemon host. No command
+parsing, extra transport, message polling or provider work is involved.
+
+The activity stays in the sender conversation selected at source creation, using
+the same project-narrative preference as `ConversationForSession`. Acceptance
+updates that row's detail/revision, preserving its sequence, creation time and
+branch. No row is manufactured when no sender conversation exists. Historical
+sources are not backfilled on migration or on later updates.
+
+## Source identity mapping
+
+| Producer | Activity ID after `ao-outgoing:` | Detail `sourceKind` / original source |
+| --- | --- | --- |
+| Tracked send, steer, spawn, join or queue follow-up | `work:<requestId>` | `coordination_work`; `requestId` |
+| Direct Chat, idle steer fallback, active steer, transition-held input, native send | `delivery:<recipient-ID-length>:<recipientId>:<deliveryId>` | `conversation_message`, `steer_delivery`, `transition_message`, or `native_send` |
+| Passive progress | `progress:<recipientActivityId>` | `progress_activity`; original progress activity |
+| Worker report | `report:<reportId>` | `worker_report`; `reportId` and `outputsSource` |
+
+For Chat, `deliveryId` is the client message ID, falling back to the message ID.
+A steer uses its client message ID; native sends use the existing session-send
+handle. Transition replay retains its client message ID across mode changes.
+Agent-created initial Chat prompts use `spawn:<accepted-child-sessionId>`.
+Tracked deliveries use only the work activity, never a duplicate Chat/steer row.
+Different recipients and repeated intentional sends remain distinct.
+
+`sourceId` in detail identifies the logical source key; source-specific fields
+(`conversationId`, `messageId`, `clientMessageId`, `requestId`, `reportId`,
+`transitionId`, `outboxId`) identify the underlying records. The source kind may
+change when a pending transition is accepted by Chat; the activity ID does not.
+Native attempts also retain `runtimeLaunchId`, fencing acceptance to that launch.
+
+## Detail and evidence
+
+`messageMetadata` preserves the [v1 producer contract](message-metadata.md):
+sender, emitter, accepted recipient identity, purpose, authored summary and
+correlations. A spawn fills its recipient only when the existing work record is
+bound to the actual child. `text` retains original content, including whitespace;
+no generated summary replaces it. `content` retains Chat attachment content or
+the full steer request. Reports retain their full text and reference their
+ordered durable outputs with `outputsSource`; `carrierId` preserves batching.
+The work request's payload remains the original spawn/request envelope.
+
+| `state` | Evidence and time |
+| --- | --- |
+| `pending` | Durable coordination, transition outbox, or report intake; no `acceptedAt`. |
+| `sent` | Exact Chat queue acceptance, accepted steer receipt, tracked-work acceptance, native exact-message receipt, or report delivery acknowledgement. `acceptedAt` is that source's recorded boundary. |
+| `unconfirmed` | Reserved steer/native I/O or uncertain tracked delivery. Never Sent, even if a command returned success. |
+| `failed` | Rejected steer, work that failed before acceptance, or a definite native rejection. Bounded `diagnostic` explains the attempt. |
+| `recorded` | Passive progress activity; `recordedAt` is its original creation time. No provider input or processing is implied. |
+
+Source-backed timestamps retain their SQLite representation in opaque activity
+JSON; normalize with the store's timestamp rules in the later read projection.
+Native acceptance uses RFC3339Nano. Missing times remain null/absent. Activity
+creation/update times are timeline facts, not substitutes for acceptance.
+`deliveryMode` identifies queue, steer, passive, report, transition or native;
+tracked work retains its requested operation (`send`, `steer`, `spawn`). The
+saved tracked request's notification policy is independent of callback state.
+
+An outgoing row never claims recipient processing, understanding or task
+completion. A later turn failure cannot revoke confirmed send acceptance. Report
+acknowledgement confirms the report's delivery boundary, not model processing.
+Native pane/activity success without an exact receipt remains unconfirmed.
+Untracked native initial prompts have no exact initial-prompt receipt and remain
+unconfirmed; runtime creation alone does not make them Sent.
+
+## Atomicity, recovery and intentional exclusions
+
+SQLite source triggers insert/update activities in the source transaction;
+existing activity triggers emit CDC once. There is no second durable ledger or
+manual change-log emission. Native sends reserve an activity before provider I/O;
+exact acceptance settles it inside the fenced session observation transaction.
+Accepted retries return the existing result. An unresolved reserved native
+identity cannot redispatch. A definite pre-acceptance rejection can retry safely.
+
+Daemon-generated callbacks retain `work-wake:<requestId>`, `replyTo`, subject and
+requested-turn outcome on their recipient records. Their original work activity
+retains the request correlation; there is no fictional model-authored counterpart.
+Daemon workflow requests with a real caller conversation retain daemon emitter
+provenance. Queue startup's synthetic self-caller has no outgoing counterpart.
+Reports retain individual worker outgoing rows even when a daemon carrier batches
+them or piggybacks on human input; the human message is not an agent send.
+
+Human feedback, provider/native history, shell/help/inspection commands, quoted
+commands, metadata-free legacy rows and unsupported metadata versions create no
+outgoing rows. Requests rejected before a durable source or native attempt can be
+reserved retain their API error without inventing a sent event. This slice does
+not rewrite history or implement the unified read projection or Chat renderer.

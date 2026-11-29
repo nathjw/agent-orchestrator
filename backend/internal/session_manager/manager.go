@@ -1713,6 +1713,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, fmt.Errorf("bind tracked native spawn: %w", err)
 		}
 	}
+	// Untracked native initial prompts have no exact acceptance receipt. Keep
+	// their outgoing fact unconfirmed; runtime creation alone is not Sent.
+	if metadata := m.initialMessageMetadata(ctx, cfg, rec); metadata != nil && prompt != "" {
+		if store, ok := m.store.(nativeOutgoingStore); ok {
+			if _, err := store.ReserveNativeOutgoing(ctx, id, metadata.ID, launchID, prompt, metadata, m.clock()); err != nil {
+				m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
+			}
+		}
+	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
 		WorkspacePath: ws.Path,
@@ -1720,6 +1730,11 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		Env:           env,
 	})
 	if err != nil {
+		if metadata := m.initialMessageMetadata(ctx, cfg, rec); metadata != nil {
+			if store, ok := m.store.(nativeOutgoingStore); ok {
+				_ = store.FailNativeOutgoing(context.WithoutCancel(ctx), id, metadata.ID, "unconfirmed", agentlaunch.RedactError(err, project.Config.Env).Error(), m.clock())
+			}
+		}
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrRuntimeCreate, agentlaunch.RedactError(err, project.Config.Env))
 	}
@@ -5560,7 +5575,7 @@ func (m *Manager) sendWithConfirmationStop(
 	message, clientMessageID string,
 	options ports.MessageDeliveryOptions,
 	stop confirmationStopCheck,
-) error {
+) (sendErr error) {
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox
@@ -5579,6 +5594,18 @@ func (m *Manager) sendWithConfirmationStop(
 		return err
 	}
 
+	untrackedDelivery := clientMessageID == ""
+	if _, coordination := domain.CoordinationDeliveryID(message); !coordination {
+		key, finish, duplicate, err := m.reserveNativeOutgoing(ctx, id, message, clientMessageID, options)
+		if err != nil {
+			return err
+		}
+		if duplicate {
+			return nil
+		}
+		clientMessageID = key
+		defer func() { finish(sendErr) }()
+	}
 	if _, coordination := domain.CoordinationDeliveryID(message); !coordination && !options.AuthoredByUser && strings.TrimSpace(message) != "" {
 		deliveryID := clientMessageID
 		if deliveryID == "" {
@@ -5676,7 +5703,7 @@ func (m *Manager) sendWithConfirmationStop(
 	}
 	// Chat and transition queues persist interaction in their acceptance transaction.
 	// Only direct terminal sends need this separate fact; outbox replay already has it.
-	if options.SenderSessionID != "" && clientMessageID == "" {
+	if options.SenderSessionID != "" && untrackedDelivery {
 		if recorder, ok := m.store.(ports.SessionInteractionRecorder); ok {
 			if err := recorder.RecordSessionInteraction(context.WithoutCancel(ctx), id, options.SenderSessionID, options.InteractionAt); err != nil {
 				return fmt.Errorf("record interaction: %w", err)

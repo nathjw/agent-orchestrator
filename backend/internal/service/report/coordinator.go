@@ -165,6 +165,9 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 	if err != nil || len(batch.Reports) == 0 {
 		return err
 	}
+	if err := c.bindRecipient(ctx, batch, target); err != nil {
+		return c.release(ctx, batch, err)
+	}
 	// Terminal orchestrators queue typed input during a turn, and a Ctrl-C
 	// there cancels the running turn or a prompt that was just submitted, so
 	// stuck reports are delivered to them like any other report.
@@ -257,7 +260,13 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	if rec.Kind != domain.KindOrchestrator || rec.IsTerminated || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return PreparedBatch{}, nil
 	}
-	return c.claim(ctx, rec.ProjectID)
+	batch, err := c.claim(ctx, rec.ProjectID)
+	if err == nil && len(batch.Reports) > 0 {
+		if bindErr := c.bindRecipient(ctx, batch, rec); bindErr != nil {
+			return PreparedBatch{}, c.release(ctx, batch, bindErr)
+		}
+	}
+	return batch, err
 }
 
 // AcceptPiggyback acknowledges reports after the combined user turn is accepted.
@@ -442,4 +451,13 @@ func (b PreparedBatch) Metadata(target domain.SessionRecord) *domain.MessageMeta
 		}
 	}
 	return m
+}
+
+func (c *Coordinator) bindRecipient(ctx context.Context, batch PreparedBatch, target domain.SessionRecord) error {
+	if store, ok := c.store.(interface {
+		BindReportBatchRecipient(context.Context, domain.ProjectID, string, domain.MessageIdentity) error
+	}); ok {
+		return store.BindReportBatchRecipient(ctx, batch.ProjectID, batch.Token, domain.SessionMessageIdentity(target))
+	}
+	return nil
 }

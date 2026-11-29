@@ -1,0 +1,100 @@
+package sessionmanager
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+type nativeOutgoingStore interface {
+	ReserveNativeOutgoing(context.Context, domain.SessionID, string, string, string, *domain.MessageMetadata, time.Time) (string, error)
+	FailNativeOutgoing(context.Context, domain.SessionID, string, string, string, time.Time) error
+}
+
+func (m *Manager) reserveNativeOutgoing(ctx context.Context, target domain.SessionID, text, key string, options ports.MessageDeliveryOptions) (string, func(error), bool, error) {
+	noop := func(error) {}
+	store, ok := m.store.(nativeOutgoingStore)
+	if !ok || options.AuthoredByUser || options.SenderSessionID == "" || text == "" {
+		return key, noop, false, nil
+	}
+	if metadata := options.MessageMetadata; metadata != nil && (metadata.Emitter.Kind != "session" || metadata.RequestID != "") {
+		return key, noop, false, nil
+	}
+	sender, found, err := m.store.GetSession(ctx, domain.SessionID(options.SenderSessionID))
+	if err != nil {
+		return key, noop, false, err
+	}
+	if !found {
+		return key, noop, false, nil
+	}
+	recipient, found, err := m.store.GetSession(ctx, target)
+	if err != nil {
+		return key, noop, false, err
+	}
+	if !found {
+		return key, noop, false, nil
+	}
+	if key == "" {
+		key = "session-send:" + m.newLaunchID()
+	}
+	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, key, options.Purpose, domain.SessionMessageIdentity(sender))
+	metadata.Sender = &metadata.Emitter
+	identity := domain.SessionMessageIdentity(recipient)
+	metadata.Recipient = &identity
+	state, err := store.ReserveNativeOutgoing(ctx, target, key, recipient.Metadata.RuntimeLaunchID, text, metadata, m.clock())
+	if err != nil {
+		return key, noop, false, err
+	}
+	if state == "sent" {
+		return key, noop, true, nil
+	}
+	if state != "" {
+		return key, noop, false, ErrDeliveryUnconfirmed
+	}
+	finish := func(sendErr error) {
+		if sendErr == nil {
+			return
+		} // Exit success is not exact-message acceptance.
+		state := "unconfirmed"
+		if errors.Is(sendErr, ErrComposerBusy) || errors.Is(sendErr, ErrNotFound) || errors.Is(sendErr, ErrTerminated) || errors.Is(sendErr, ErrAgentExited) || errors.Is(sendErr, ErrAwaitingDecision) || errors.Is(sendErr, ErrStartupPending) || errors.Is(sendErr, ErrOperationInProgress) {
+			state = "failed"
+		}
+		if err := store.FailNativeOutgoing(context.WithoutCancel(ctx), target, key, state, sendErr.Error(), m.clock()); err != nil {
+			m.logger.Warn("record outgoing native attempt", "err", err)
+		}
+	}
+	return key, finish, false, nil
+}
+
+// initialMessageMetadata attributes agent-created prompts without classifying
+// human-created tasks or daemon queue launches as model-authored sends.
+func (m *Manager) initialMessageMetadata(ctx context.Context, cfg ports.SpawnConfig, target domain.SessionRecord) *domain.MessageMetadata {
+	if cfg.ParentSessionID == "" || cfg.CoordinationRequestID != "" {
+		return nil
+	}
+	sender, found, err := m.store.GetSession(ctx, cfg.ParentSessionID)
+	if err != nil || !found {
+		return nil
+	}
+	metadata := domain.NewMessageMetadata(domain.MessageSourceAgent, "spawn:"+string(target.ID), domain.MessagePurpose{Intent: domain.MessageIntentTaskStartRequest}, domain.SessionMessageIdentity(sender))
+	metadata.Sender = &metadata.Emitter
+	recipient := domain.SessionMessageIdentity(target)
+	metadata.Recipient = &recipient
+	return metadata
+}
+
+func (m *Manager) initialChatPrompt(ctx context.Context, cfg ports.SpawnConfig, target domain.SessionRecord, text string, queued bool) (string, error) {
+	metadata := m.initialMessageMetadata(ctx, cfg, target)
+	if launcher, ok := m.chat.(interface {
+		InitialChatPrompt(context.Context, domain.SessionID, string, *domain.MessageMetadata, bool) (string, error)
+	}); ok && metadata != nil {
+		return launcher.InitialChatPrompt(ctx, target.ID, text, metadata, queued)
+	}
+	if queued {
+		return m.chat.QueueChatPrompt(ctx, target.ID, text)
+	}
+	return m.chat.StartChatTurn(ctx, target.ID, text)
+}

@@ -2,6 +2,7 @@ package sessionmanager
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 	"time"
@@ -57,6 +58,34 @@ func TestTransitionOutboxMetadataReachesChatAfterRestart(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			senderConversation, err := st.CreateConversation(ctx, "sender-conversation", domain.ConversationScopeSession, "proj", sender.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outgoing := func(want string) string {
+				t.Helper()
+				snapshot, err := st.LoadConversationSnapshot(ctx, senderConversation.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				count := 0
+				id := ""
+				for _, a := range snapshot.Activities {
+					var d map[string]any
+					_ = json.Unmarshal(a.Detail, &d)
+					if d["action"] == "message.outgoing" {
+						count++
+						id = a.ID
+						if d["state"] != want {
+							t.Fatalf("outgoing=%v want=%s", d, want)
+						}
+					}
+				}
+				if count != 1 {
+					t.Fatalf("outgoing count=%d", count)
+				}
+				return id
+			}
 			transition, created, err := st.CreateSessionInterfaceTransition(ctx, domain.SessionInterfaceTransition{
 				ID: "handoff", SessionID: rec.ID, SourceMode: source, TargetMode: target,
 				Policy: domain.SessionInterfaceTransitionDrain, HistoryPolicy: domain.SessionInterfaceTransitionHistoryStrict,
@@ -87,6 +116,7 @@ func TestTransitionOutboxMetadataReachesChatAfterRestart(t *testing.T) {
 					t.Fatalf("queue %s: %v", input.id, err)
 				}
 			}
+			originalOutgoingID := outgoing("pending")
 			if err := st.Close(); err != nil {
 				t.Fatal(err)
 			}
@@ -123,6 +153,9 @@ func TestTransitionOutboxMetadataReachesChatAfterRestart(t *testing.T) {
 			manager = New(Deps{Store: st, Chat: transitionMetadataChat{service: chat}})
 			if err := manager.deliverAllTransitionMessages(ctx); err != nil {
 				t.Fatalf("replay: %v", err)
+			}
+			if id := outgoing("sent"); id != originalOutgoingID {
+				t.Fatalf("outgoing identity changed: %s -> %s", originalOutgoingID, id)
 			}
 			conversation, err := st.ConversationForSession(ctx, rec.ID)
 			if err != nil {

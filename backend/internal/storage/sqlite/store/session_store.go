@@ -617,6 +617,9 @@ func (s *Store) updateSessionFromActivitySignal(ctx context.Context, id domain.S
 		}
 		var err error
 		rows, err = q.UpdateSessionFromActivitySignal(ctx, params)
+		if err == nil && rows > 0 {
+			err = acceptNativeOutgoing(ctx, q, id, params.ExpectedRuntimeLaunchID, params.AcceptedDeliveryID, params.UpdatedAt)
+		}
 		return err
 	})
 	if errors.Is(err, domain.ErrTaskExecutionClosed) {

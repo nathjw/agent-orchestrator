@@ -18,3 +18,16 @@ no new polling, agent wakeups, client execution or daemon lifecycle control is
 introduced. Attachment pruning stays within the affected item's namespace.
 Primary/secondary listener authentication, Origin/CSP and sandbox rules are
 unchanged. The new routes require scoped transport identity, not caller headers.
+
+## Reliable outgoing communication facts
+
+Messaging 2/6 adds daemon-owned `message.outgoing` conversation activities for
+structured sends, steers, passive progress, reports, initial requests and queue
+follow-ups. Source transactions preserve one logical event through acceptance
+and recovery. Native activity/command success cannot manufacture Sent; exact
+receipts settle the existing event. Sender conversation and owning-host scope
+remain intact, while daemon-generated callbacks retain their own provenance.
+
+The [outgoing source contract](outgoing-messages.md) defines IDs, evidence and
+intentional exclusions for the next projection/UI slices. No renderer, transport,
+listener, model call, native-history rewrite or desktop capability is added.
