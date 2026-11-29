@@ -1580,7 +1580,7 @@ try {
    pausePhase=phase;await page.reload();
    if (pauseBaseline) {await expect(page.getByTestId("checkpoint-pause")).toHaveCount(0);await expect(page.getByText(phase%2===1?/^Checkpoint pause:/:/After focused checks/).first()).toBeVisible();}
    else {
-    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();if ([1,5,7].includes(phase)) await expect(card.getByText("Checkpoint task",{exact:true})).toBeVisible();await expect(card.locator("pre").first()).not.toBeVisible();
+    const card=page.getByTestId("checkpoint-pause");await expect(card).toBeVisible();await expect(card.getByText(labels[phase],{exact:true})).toBeVisible();if ([1,5,7].includes(phase)) await expect(card.getByText("Checkpoint task",{exact:true})).toBeVisible();await expect(card.locator("pre")).not.toBeVisible();
    }
    await page.screenshot({path:join(evidence,`pause-${phase}-${pauseBaseline?"before":"after"}.png`)});
    if (!pauseBaseline&&phase===0) {await page.getByText("Pause details",{exact:true}).click();await expect(page.getByTestId("checkpoint-pause").locator("pre")).toContainText("ao work pause ack publication-checkpoint");await page.screenshot({path:join(evidence,"pause-details-after.png")});}
@@ -1616,7 +1616,7 @@ try {
 				await expect(card).toBeVisible();
 				const labels = ["Response finished", "Response failed", "Combined result · Response finished", "Recorded", "Delivery unknown", "Delivery unknown", "Needs your input", "Queued task start requested", "Queued task needs attention"];
 				await expect(card.getByText(labels[phase], {exact:true})).toBeVisible();
-				await expect(card.locator("pre")).not.toBeVisible();
+				await expect(card.locator("pre").first()).not.toBeVisible();
 				if (phase === 2) await expect(card.getByText(/1 contributing request did not finish successfully/)).toBeVisible();
 			}
 			await page.screenshot({path:join(evidence,`coordination-${name}-${coordinationBaseline ? "before" : "after"}.png`)});
