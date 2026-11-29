@@ -11,9 +11,6 @@ import (
 // Shell commands use routes outside /sessions, so their workspace locator also
 // consults the durable fence. It is called again inside the shell creation gate.
 func (l *sessionWorkspaceLocator) taskAgentShellInput(ctx context.Context, sess domain.Session) error {
-	if sess.TaskParentID == "" {
-		return nil
-	}
 	blocked := sess.ExecutionBlocked()
 	if !blocked {
 		if guard, ok := l.sessions.(interface {

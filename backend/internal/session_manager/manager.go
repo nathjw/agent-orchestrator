@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 	"github.com/aoagents/agent-orchestrator/backend/internal/termtheme"
 	"github.com/aoagents/agent-orchestrator/backend/internal/tmuxbin"
 )
@@ -329,6 +330,8 @@ type RestoreMode string
 const (
 	// RestoreModeNative means AO relaunched through the agent's native transcript resume command.
 	RestoreModeNative RestoreMode = "native"
+	// RestoreModeRevealed restores task history without launching a provider.
+	RestoreModeRevealed RestoreMode = "restored"
 	// RestoreModeSavedPrompt means AO relaunched a new conversation from the saved task prompt.
 	RestoreModeSavedPrompt RestoreMode = "saved_prompt"
 	// RestoreModeFresh means AO relaunched without a saved task prompt.
@@ -408,10 +411,11 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
-	runtime   runtimeController
-	agents    ports.AgentResolver
-	workspace ports.Workspace
-	store     Store
+	taskWorkflow *taskworkflow.Engine
+	runtime      runtimeController
+	agents       ports.AgentResolver
+	workspace    ports.Workspace
+	store        Store
 	// forkSeeds copies a fork source's files into the fork's worktree.
 	forkSeeds forkSeedApplier
 	// claudeSessionFork copies a Claude session into a fork's worktree. It is
@@ -821,6 +825,7 @@ func (m *Manager) restoreReviewer(ctx context.Context, id domain.SessionID) erro
 // Keeping it here follows the consumer-owned interface boundary.
 type PreviewLifecycle interface {
 	StopSession(ctx context.Context, id domain.SessionID) error
+	StopTaskPreview(ctx context.Context, id domain.SessionID) error
 }
 
 // BrowserCapabilityIssuer mints the split capability injected into a worker
@@ -1022,6 +1027,9 @@ func New(d Deps) *Manager {
 	m.messenger = sessionguard.New(d.Store, d.Messenger, m.logger)
 	m.messenger.SetInputLease(m)
 	m.messenger.SetStartupSignalGate(m.harnessStartupSignalGatesInput)
+	if store, ok := m.store.(taskworkflow.Store); ok {
+		m.taskWorkflow = taskworkflow.New(store, taskWorkflowEffects{m})
+	}
 	return m
 }
 
@@ -1741,14 +1749,18 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		metadata.DiffBaseSHA, metadata.DiffBaseRef = resolveSpawnDiffBase(ctx, ws.Path, ws.BaseRef)
 	}
 	if cfg.AutomationRunID != nil {
-		rec.Metadata = metadata
-		rec.UpdatedAt = m.clock()
-		if err := m.store.UpdateSession(ctx, rec); err != nil {
+		published, err := m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+			current.Metadata = domain.MergeLaunchMetadata(current.Metadata, metadata)
+			current.UpdatedAt = m.clock()
+			return true, nil
+		})
+		if err != nil {
 			runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			workspaceDestroyed := m.rollbackPreparedSpawnWorkspaceAfterFailure(ctx, rec, ws, workspaceProject, runtimeDestroyed)
 			m.markSpawnFailedTerminatedAfterFailure(ctx, id, runtimeDestroyed && workspaceDestroyed)
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnCommit, err)
 		}
+		rec = published
 	}
 	if err := m.lcm.MarkSpawned(ctx, id, metadata); err != nil {
 		runtimeDestroyed := m.destroySpawnRuntimeAfterFailure(ctx, handle)
@@ -1784,19 +1796,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 }
 
 func (m *Manager) markAutomationLaunchCompleted(ctx context.Context, id domain.SessionID) error {
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("spawn: automation session %s disappeared before launch completion", id)
-	}
-	if rec.AutomationRunID == nil || rec.AutomationLaunchCompleted {
-		return nil
-	}
-	rec.AutomationLaunchCompleted = true
-	rec.UpdatedAt = m.clock()
-	return m.store.UpdateSession(ctx, rec)
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		if rec.AutomationRunID == nil || rec.AutomationLaunchCompleted {
+			return false, nil
+		}
+		rec.AutomationLaunchCompleted = true
+		rec.UpdatedAt = m.clock()
+		return true, nil
+	})
+	return err
 }
 
 func replayClientRequest(rec domain.SessionRecord, hash string) (domain.SessionRecord, error) {
@@ -2525,23 +2533,17 @@ func (m *Manager) rollbackSeedSpawnWorkspace(ctx context.Context, rec domain.Ses
 }
 
 func (m *Manager) preserveFailedSpawnWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo, runtimeDestroyed bool) {
-	rec, ok, err := m.store.GetSession(ctx, id)
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		rec.Metadata.Branch = ws.Branch
+		rec.Metadata.WorkspacePath = ws.Path
+		rec.Metadata.WorkspaceRepoPath = ws.RepoPath
+		if runtimeDestroyed {
+			rec.Metadata.RuntimeHandleID = ""
+			rec.Metadata.RuntimeLaunchID = ""
+		}
+		return true, nil
+	})
 	if err != nil {
-		m.logger.Warn("spawn rollback: failed to load session for preserved workspace", "sessionID", id, "workspacePath", ws.Path, "error", err)
-		return
-	}
-	if !ok {
-		m.logger.Warn("spawn rollback: session missing for preserved workspace", "sessionID", id, "workspacePath", ws.Path)
-		return
-	}
-	rec.Metadata.Branch = ws.Branch
-	rec.Metadata.WorkspacePath = ws.Path
-	rec.Metadata.WorkspaceRepoPath = ws.RepoPath
-	if runtimeDestroyed {
-		rec.Metadata.RuntimeHandleID = ""
-		rec.Metadata.RuntimeLaunchID = ""
-	}
-	if err := m.store.UpdateSession(ctx, rec); err != nil {
 		m.logger.Warn("spawn rollback: failed to record preserved workspace", "sessionID", id, "workspacePath", ws.Path, "error", err)
 	}
 }
@@ -2744,15 +2746,21 @@ func (m *Manager) markSpawnFailedTerminated(ctx context.Context, id domain.Sessi
 // from treating a removed worktree as reusable state.
 func (m *Manager) markSpawnFailedTerminatedWithoutWorkspace(ctx context.Context, id domain.SessionID) {
 	m.markSpawnFailedTerminated(ctx, id)
-	rec, ok, err := m.store.GetSession(ctx, id)
-	if err != nil || !ok {
-		return
+	_, err := m.mutateSession(ctx, id, func(rec *domain.SessionRecord) (bool, error) {
+		if !rec.IsTerminated && (rec.TaskLifecycle != domain.TaskOpen || rec.Activity.State != domain.ActivityExited) {
+			return false, domain.ErrSessionChanged
+		}
+		rec.Metadata.Branch = ""
+		rec.Metadata.WorkspacePath = ""
+		rec.Metadata.RuntimeHandleID = ""
+		rec.Metadata.RuntimeLaunchID = ""
+		rec.Metadata.RuntimeReleasedLaunchID = ""
+		rec.Metadata.AgentSessionID = ""
+		return true, nil
+	})
+	if err != nil {
+		m.logger.Warn("spawn rollback: clear destroyed resources", "sessionID", id, "error", err)
 	}
-	rec.Metadata.Branch = ""
-	rec.Metadata.WorkspacePath = ""
-	rec.Metadata.RuntimeHandleID = ""
-	rec.Metadata.AgentSessionID = ""
-	_ = m.store.UpdateSession(ctx, rec)
 }
 
 // rollbackSpawnSeedRow best-effort removes the row of a spawn that failed
@@ -2890,6 +2898,20 @@ func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillRes
 }
 
 func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundCleanup bool, completedProjectID domain.ProjectID) (KillResult, error) {
+	if m.taskWorkflow != nil {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil {
+			return KillResult{}, err
+		}
+		if found && rec.TaskParentID == "" && rec.Kind == domain.KindWorker {
+			return m.archiveTask(ctx, rec, backgroundCleanup, completedProjectID)
+		}
+	}
+
+	if completedProjectID != "" {
+		return KillResult{}, ErrTaskNotSafelyCompleted
+	}
+
 	if rec, ok, err := m.store.GetSession(ctx, id); err != nil {
 		return KillResult{}, err
 	} else if ok && rec.TaskParentID != "" {
@@ -2946,20 +2968,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 	if !ok {
 		return KillResult{}, nil // already gone: benign race
 	}
-	if completedProjectID != "" {
-		release, agents, err := m.fenceCompletedTask(ctx, rec, completedProjectID)
-		if err != nil {
-			return KillResult{}, err
-		}
-		defer release()
-		for _, agent := range agents {
-			if _, err := m.manageTaskAgentLocked(ctx, agent.ID, "archive"); err != nil {
-				return KillResult{}, err
-			}
-		}
-	} else if err := m.archiveTaskAgents(ctx, rec); err != nil {
+	if err := m.archiveTaskAgents(ctx, rec); err != nil {
 		return KillResult{}, err
 	}
+
 	m.stopPreviewBestEffort(ctx, id)
 	handle := runtimeHandle(rec.Metadata)
 	ws := workspaceInfo(rec)
@@ -3294,7 +3306,7 @@ func (m *Manager) retireWorkspaceProjectForReplacement(ctx context.Context, rec 
 // native resume, a saved-prompt fallback, or a fresh launch. The fallible I/O
 // runs before any durable session write, so a failure never resurrects the row
 // or destroys the worktree (it may hold the agent's prior work).
-func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+func (m *Manager) restoreExecutionWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
 	defer func() { m.logRelaunchFailure("restore", id, err) }()
 	if err := m.beginAgentOperation(ctx, id, agentOperationRestore); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -3321,7 +3333,7 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 	}
 	defer releaseHarness()
-	if !rec.IsTerminated {
+	if !rec.IsTerminated && (rec.TaskLifecycle != domain.TaskOpen || rec.Activity.State != domain.ActivityExited) {
 		return RestoreResult{}, fmt.Errorf("restore %s: %w", id, ErrNotRestorable)
 	}
 	if held, err := m.importHeldByLiveSession(ctx, rec); err != nil {
@@ -3349,11 +3361,13 @@ func (m *Manager) RestoreWithMode(ctx context.Context, id domain.SessionID) (res
 		// terminated, so that runtime is gone; keeping the ids would make every
 		// later open refuse with "agent not exited".
 		if meta.RuntimeHandleID != "" {
-			stale, err := m.getRecord(ctx, id)
-			if err == nil {
-				stale.Metadata.RuntimeHandleID = ""
-				err = m.store.UpdateSession(ctx, stale)
-			}
+			_, err := m.mutateSession(ctx, id, func(current *domain.SessionRecord) (bool, error) {
+				if current.Metadata.RuntimeHandleID != meta.RuntimeHandleID {
+					return false, domain.ErrSessionChanged
+				}
+				current.Metadata.RuntimeHandleID = ""
+				return true, nil
+			})
 			if err != nil {
 				return RestoreResult{}, fmt.Errorf("restore %s: %w", id, err)
 			}
@@ -3424,6 +3438,10 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExite
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
 	}
 	defer m.endAgentOperation(id, agentOperationExit)
+
+	if err := m.checkTaskMutationUnderAgentLease(ctx, id); err != nil {
+		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, err)
+	}
 
 	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: interface transition: %w", id, err)
@@ -3698,6 +3716,9 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 			releaseHarness()
 		}
 	}()
+	if rec.ExecutionBlocked() {
+		return RestoreResult{}, domain.ErrTaskExecutionClosed
+	}
 	if rec.IsTerminated {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, ErrTerminated)
 	}
@@ -4192,10 +4213,16 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	if rec.NeedsImportResume() {
 		// Terminal providers redraw native history themselves. There is no Chat
 		// replay boundary, and adoption follows successful native initialization.
-		adopted := *updated.Metadata.ImportSource
-		adopted.Adopted = true
-		updated.Metadata.ImportSource = &adopted
-		if err := m.store.UpdateSession(ctx, updated); err != nil {
+		updated, err = m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+			if current.Metadata.ImportSource == nil {
+				return false, domain.ErrSessionChanged
+			}
+			adopted := *current.Metadata.ImportSource
+			adopted.Adopted = true
+			current.Metadata.ImportSource = &adopted
+			return true, nil
+		})
+		if err != nil {
 			m.destroySpawnRuntimeAfterFailure(ctx, handle)
 			return RestoreResult{}, relaunchFailed("adopt import", err)
 		}
@@ -4598,6 +4625,9 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 		m.logger.Warn("reconcile: interrupted startup work could not be listed", "error", err)
 	} else {
 		for _, rec := range recs {
+			if rec.TaskOperationID != "" {
+				continue
+			}
 			if rec.TaskParentID != "" && (rec.TaskAgentStopPending || (rec.ExecutionBlocked() && rec.Activity.State != domain.ActivityExited)) {
 				action := "archive"
 				if rec.TaskAgentLocked {
@@ -4634,6 +4664,18 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 		m.statusRecoveryMu.Unlock()
 		m.startupBackgroundReconcileOnce.Do(func() { close(m.startupBackgroundReconcileDone) })
 	}()
+	if m.taskWorkflow != nil {
+		if m.persistentHostReconcileDone != nil {
+			select {
+			case <-m.persistentHostReconcileDone:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		if err := m.taskWorkflow.Recover(ctx); err != nil {
+			m.logger.Error("task operation recovery remains pending", "error", err)
+		}
+	}
 	for _, interrupted := range m.startupTaskPreparations {
 		releaseWorkspaceGate := m.acquireWorkspaceGate(interrupted.ProjectID)
 		rec, ok, err := m.store.GetSession(ctx, interrupted.ID)
@@ -4671,7 +4713,7 @@ func (m *Manager) ReconcileBackground(ctx context.Context) (resultErr error) {
 	m.reconcileTaskAgentStops(ctx, recs)
 	m.reconcileLivePass(ctx, recs)
 	for _, rec := range recs {
-		if !rec.IsTerminated {
+		if !rec.IsTerminated || rec.TaskOperationID != "" {
 			continue
 		}
 		if err := m.reconcileReap(ctx, rec); err != nil {
@@ -4790,7 +4832,11 @@ func (m *Manager) RestoreAll(ctx context.Context) error {
 		return fmt.Errorf("restore-all: list sessions: %w", err)
 	}
 	for _, rec := range recs {
-		if !rec.IsTerminated {
+		if rec.TaskLifecycle != "" {
+			if rec.ExecutionBlocked() || rec.Activity.State != domain.ActivityExited || rec.TaskParentID != "" {
+				continue
+			}
+		} else if !rec.IsTerminated {
 			continue
 		}
 		m.restoreAllSession(ctx, rec)
@@ -6070,7 +6116,7 @@ func (m *Manager) isWorkspaceInUse(ctx context.Context, projectID domain.Project
 		return false, err
 	}
 	for _, rec := range recs {
-		archivedAndStopped := rec.TaskAgentArchived && !rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
+		archivedAndStopped := (rec.TaskAgentArchived || rec.TaskLifecycle == domain.TaskArchived) && !rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
 		if rec.ID != except && (!rec.IsTerminated || rec.TaskAgentStopPending) && !archivedAndStopped && rec.Metadata.WorkspacePath != "" &&
 			normalizeWorkspacePath(rec.Metadata.WorkspacePath) == normalizeWorkspacePath(workspacePath) {
 			return true, nil

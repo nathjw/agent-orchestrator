@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,8 +116,9 @@ func TestKillAndCleanupReachASessionGitWillNotRelease(t *testing.T) {
 	}
 
 	freed, err := manager.Kill(ctx, sess.ID)
-	if err != nil {
-		t.Fatalf("Kill: %v", err)
+	var refusal *sessionmanager.CleanupRefusedError
+	if !errors.As(err, &refusal) {
+		t.Fatalf("Kill should report preserved workspace: %v", err)
 	}
 	if freed {
 		t.Fatal("freed = true, want false: git never released the worktree")

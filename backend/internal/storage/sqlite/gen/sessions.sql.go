@@ -172,26 +172,28 @@ func (q *Queries) GetClientRequestSession(ctx context.Context, clientRequestID s
 }
 
 const getSession = `-- name: GetSession :one
-SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
-    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
-    preview_revision, cleanup_generation, runtime_launch_id,
-    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
-    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
-    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
-    artifact_dir, session_output_type,
-    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
-    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
-    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
-    requested_output,
-    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
-    hibernated_at,
-    client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
-FROM sessions WHERE id = ?
+SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
+    sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
+    sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
+    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
+    sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
+    sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
+    sessions.artifact_dir, sessions.session_output_type,
+    sessions.latest_user_prompt, sessions.latest_user_prompt_at, sessions.latest_interaction_at, sessions.latest_assistant_update, sessions.latest_assistant_update_at,
+    sessions.conversation_checkpoint_state, sessions.conversation_checkpoint_generation, sessions.conversation_checkpoint_native_id,
+    sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
+    sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
+    sessions.requested_output,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.claude_activity_facts, sessions.codex_activity_facts,
+    sessions.hibernated_at,
+    sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
+FROM sessions WHERE sessions.id = ?
 `
 
 type GetSessionRow struct {
@@ -277,6 +279,8 @@ type GetSessionRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	TaskLifecycle                    string
+	TaskOperationID                  string
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -365,30 +369,34 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.TaskAgentStopPending,
 		&i.TaskAgentTerminalOutput,
 		&i.TaskAgentTerminalGeneration,
+		&i.TaskLifecycle,
+		&i.TaskOperationID,
 	)
 	return i, err
 }
 
 const getSessionByAutomationRunID = `-- name: GetSessionByAutomationRunID :one
-SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
-    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
-    preview_revision, cleanup_generation, runtime_launch_id,
-    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
-    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
-    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
-    artifact_dir, session_output_type,
-    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
-    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
-    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
-    requested_output,
-    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
-    hibernated_at,
-    client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
+SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
+    sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
+    sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
+    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
+    sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
+    sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
+    sessions.artifact_dir, sessions.session_output_type,
+    sessions.latest_user_prompt, sessions.latest_user_prompt_at, sessions.latest_interaction_at, sessions.latest_assistant_update, sessions.latest_assistant_update_at,
+    sessions.conversation_checkpoint_state, sessions.conversation_checkpoint_generation, sessions.conversation_checkpoint_native_id,
+    sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
+    sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
+    sessions.requested_output,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.claude_activity_facts, sessions.codex_activity_facts,
+    sessions.hibernated_at,
+    sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -475,6 +483,8 @@ type GetSessionByAutomationRunIDRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	TaskLifecycle                    string
+	TaskOperationID                  string
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -563,6 +573,8 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.TaskAgentStopPending,
 		&i.TaskAgentTerminalOutput,
 		&i.TaskAgentTerminalGeneration,
+		&i.TaskLifecycle,
+		&i.TaskOperationID,
 	)
 	return i, err
 }
@@ -748,25 +760,27 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 }
 
 const listAllSessions = `-- name: ListAllSessions :many
-SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
-    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
-    preview_revision, cleanup_generation, runtime_launch_id,
-    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
-    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
-    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
-    artifact_dir, session_output_type,
-    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
-    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
-    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
-    requested_output,
-    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
-    hibernated_at,
-    client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
+SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
+    sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
+    sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
+    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
+    sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
+    sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
+    sessions.artifact_dir, sessions.session_output_type,
+    sessions.latest_user_prompt, sessions.latest_user_prompt_at, sessions.latest_interaction_at, sessions.latest_assistant_update, sessions.latest_assistant_update_at,
+    sessions.conversation_checkpoint_state, sessions.conversation_checkpoint_generation, sessions.conversation_checkpoint_native_id,
+    sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
+    sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
+    sessions.requested_output,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.claude_activity_facts, sessions.codex_activity_facts,
+    sessions.hibernated_at,
+    sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
 FROM sessions ORDER BY project_id, num
 `
 
@@ -853,6 +867,8 @@ type ListAllSessionsRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	TaskLifecycle                    string
+	TaskOperationID                  string
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -947,6 +963,8 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.TaskAgentStopPending,
 			&i.TaskAgentTerminalOutput,
 			&i.TaskAgentTerminalGeneration,
+			&i.TaskLifecycle,
+			&i.TaskOperationID,
 		); err != nil {
 			return nil, err
 		}
@@ -1051,25 +1069,27 @@ func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListRelea
 }
 
 const listSessionsByProject = `-- name: ListSessionsByProject :many
-SELECT id, project_id, num, issue_id, kind, harness,
-    activity_state, activity_last_at, is_terminated, branch, workspace_path,
-    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
-    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
-    preview_revision, cleanup_generation, runtime_launch_id,
-    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
-    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
-    session_mode, provider_conversation_id, controller_generation, browser_capability_verifier,
-    artifact_dir, session_output_type,
-    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
-    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
-    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
-    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions,
-    requested_output,
-    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
-    claude_activity_facts, codex_activity_facts,
-    hibernated_at,
-    client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source, task_parent_id, task_agent_locked, task_agent_archived, task_agent_stop_pending, task_agent_terminal_output, task_agent_terminal_generation
+SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
+    sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
+    sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
+    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
+    sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
+    sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
+    sessions.artifact_dir, sessions.session_output_type,
+    sessions.latest_user_prompt, sessions.latest_user_prompt_at, sessions.latest_interaction_at, sessions.latest_assistant_update, sessions.latest_assistant_update_at,
+    sessions.conversation_checkpoint_state, sessions.conversation_checkpoint_generation, sessions.conversation_checkpoint_native_id,
+    sessions.conversation_checkpoint_unsettled, sessions.conversation_checkpoint_turn_id, sessions.native_checkpoint_evidence,
+    sessions.native_transcript_path, sessions.auto_inject_review, sessions.auto_inject_ci, sessions.auto_review_enabled, sessions.model, sessions.effort, sessions.session_permissions,
+    sessions.requested_output,
+    sessions.provision_state, sessions.provision_error, sessions.provision_steps, sessions.branch_state, sessions.branch_naming, sessions.temporary_branch, sessions.is_task_preparation, sessions.automation_run_id, sessions.automation_launch_completed,
+    sessions.claude_activity_facts, sessions.codex_activity_facts,
+    sessions.hibernated_at,
+    sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1156,6 +1176,8 @@ type ListSessionsByProjectRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	TaskLifecycle                    string
+	TaskOperationID                  string
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1250,6 +1272,8 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.TaskAgentStopPending,
 			&i.TaskAgentTerminalOutput,
 			&i.TaskAgentTerminalGeneration,
+			&i.TaskLifecycle,
+			&i.TaskOperationID,
 		); err != nil {
 			return nil, err
 		}
@@ -1601,7 +1625,7 @@ func (q *Queries) RestoreSessionControllerEpoch(ctx context.Context, arg Restore
 }
 
 const sessionIDExists = `-- name: SessionIDExists :one
-SELECT COUNT(*) > 0 FROM sessions WHERE id = ?
+SELECT COUNT(*) > 0 FROM sessions WHERE sessions.id = ?
 `
 
 func (q *Queries) SessionIDExists(ctx context.Context, id domain.SessionID) (bool, error) {
@@ -2067,7 +2091,7 @@ func (q *Queries) UpdateBrowserCapabilityVerifier(ctx context.Context, arg Updat
 	return result.RowsAffected()
 }
 
-const updateSession = `-- name: UpdateSession :exec
+const updateSession = `-- name: UpdateSession :execrows
 UPDATE sessions SET
     issue_id = ?, kind = ?, harness = ?, reviewer_harness = ?, reviewer_agent_config = ?, auto_review_enabled = ?,
     activity_state = ?, activity_last_at = ?, first_signal_at = ?, is_terminated = ?,
@@ -2082,7 +2106,7 @@ UPDATE sessions SET
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
     is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
     automation_launch_completed = ?
-WHERE id = ?
+WHERE id = ? AND revision = ?50
 `
 
 type UpdateSessionParams struct {
@@ -2135,12 +2159,13 @@ type UpdateSessionParams struct {
 	AutoInjectCI                     bool
 	AutomationLaunchCompleted        bool
 	ID                               domain.SessionID
+	ExpectedRevision                 int64
 }
 
 // The title has narrow writers only, and a renamed task's temporary branch is
 // never written back, so a write from an older read cannot undo either.
-func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) error {
-	_, err := q.db.ExecContext(ctx, updateSession,
+func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSession,
 		arg.IssueID,
 		arg.Kind,
 		arg.Harness,
@@ -2190,8 +2215,12 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 		arg.AutoInjectCI,
 		arg.AutomationLaunchCompleted,
 		arg.ID,
+		arg.ExpectedRevision,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateSessionArtifactOutput = `-- name: UpdateSessionArtifactOutput :execrows

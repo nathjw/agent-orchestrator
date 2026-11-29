@@ -101,7 +101,7 @@ import {
 } from "../hooks/useShellTerminals";
 import { useSessionInterfaceSwitch } from "../hooks/useSessionInterfaceSwitch";
 import { SESSION_WORKSPACE_ID } from "../hooks/useHeldSession";
-import { canResumeAgent, resumeAgentOnOpen, resumeOpenElsewhere } from "../hooks/useCanResumeAgent";
+import { canResumeAgentOnOpen, resumeAgentOnOpen, resumeOpenElsewhere } from "../hooks/useCanResumeAgent";
 import { useImportedAgentBlock } from "../lib/session-import";
 import { useSessionInterfaceTransitionStatus } from "../hooks/useSessionInterfaceTransition";
 import { conversationQueryKey, conversationSettled } from "../hooks/useConversation";
@@ -344,8 +344,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
 	const { daemonStatus } = useShell();
-	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgent(session) ? session?.id : undefined, hostId);
-	const canResume = canResumeAgent(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
+	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgentOnOpen(session) ? session?.id : undefined, hostId);
+	const canResume = canResumeAgentOnOpen(session, resumeStatus.transition) && !resumeStatus.isLoading && !resumeStatus.statusError;
 	const importBlock = useImportedAgentBlock(session, hostId);
 	const openedSession = useRef({ key: uiSessionId, checked: false });
 	const autoResume = useMutation({
@@ -365,7 +365,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// already-resumed session no longer flashes "Resuming agent…" while the
 	// workspace query catches up with the new activity state.
 	const quietResume = (autoResume.variables === sessionId && autoResume.isPending) ||
-		(!usesPreviewWorkspaceData && !hostId && !session?.taskParentId && canResumeAgent(session, resumeStatus.transition) &&
+		(!usesPreviewWorkspaceData && !hostId && !session?.taskParentId && canResumeAgentOnOpen(session, resumeStatus.transition) &&
 		!resumeStatus.statusError && !importBlock.block && (openedSession.current.key !== uiSessionId || !openedSession.current.checked));
 	const resumeOnOpen = autoResume.mutate;
 	// This session's background resume failed; the chat shows why.

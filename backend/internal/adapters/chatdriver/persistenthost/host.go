@@ -92,6 +92,7 @@ var (
 type Descriptor struct {
 	Version              int       `json:"version"`
 	SessionID            string    `json:"sessionId"`
+	ParentSessionID      string    `json:"parentSessionId,omitempty"`
 	Protocol             Protocol  `json:"protocol,omitempty"`
 	OwnershipFingerprint string    `json:"ownershipFingerprint,omitempty"`
 	Address              string    `json:"address"`
@@ -691,6 +692,7 @@ func Run(ctx context.Context, cfg Config) error {
 	d := Descriptor{
 		Version: ProtocolVersion, SessionID: cfg.SessionID, Protocol: cfg.Protocol,
 		OwnershipFingerprint: cfg.OwnershipFingerprint,
+		ParentSessionID:      parentSessionFromEnv(cfg.Env),
 		Address:              listener.Addr().String(), Token: token, PID: os.Getpid(), StartedAt: time.Now().UTC(),
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {

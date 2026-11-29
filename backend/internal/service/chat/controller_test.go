@@ -36,7 +36,11 @@ const (
 	testSession = domain.SessionID("p1-1")
 )
 
-func openStore(t *testing.T) *sqlite.Store {
+func openStore(t *testing.T, kinds ...domain.SessionKind) *sqlite.Store {
+	kind := domain.KindOrchestrator
+	if len(kinds) > 0 {
+		kind = kinds[0]
+	}
 	t.Helper()
 	dir := t.TempDir()
 	st := sqlitetest.MustOpenAt(t, dir)
@@ -52,7 +56,7 @@ func openStore(t *testing.T) *sqlite.Store {
 	if _, err := st.CreateSession(ctx, domain.SessionRecord{
 		ID:        testSession,
 		ProjectID: testProject,
-		Kind:      domain.KindOrchestrator,
+		Kind:      kind,
 		Harness:   domain.HarnessCodex,
 		Mode:      domain.SessionModeChat,
 		CreatedAt: time.Now().UTC(),

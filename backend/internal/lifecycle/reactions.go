@@ -321,7 +321,7 @@ func (m *Manager) terminateCompletedSession(ctx context.Context, id domain.Sessi
 	if terminator == nil {
 		return fmt.Errorf("terminate completed session %s: session terminator is not configured", id)
 	}
-	_, err := terminator.Kill(ctx, id)
+	_, err := terminator.ArchiveCompletedDelivery(ctx, id)
 	if err != nil {
 		return fmt.Errorf("terminate completed session %s: %w", id, err)
 	}
@@ -706,6 +706,15 @@ func (m *Manager) ApplyTrackerFacts(ctx context.Context, id domain.SessionID, o 
 		return nil
 	}
 	if isTerminalTrackerState(o.Issue.State) {
+		rec, found, err := m.store.GetSession(ctx, id)
+		if err != nil || !found {
+			return err
+		}
+		// A tracker outcome is delivery evidence, not proof that the task
+		// stopped. Worker completion is owned by the workflow executor.
+		if rec.TaskLifecycle != "" {
+			return nil
+		}
 		if m.sessionMutationInProgress(id) {
 			return nil
 		}

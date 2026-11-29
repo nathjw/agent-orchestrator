@@ -161,3 +161,10 @@ func (a testAgentRegistry) Agent(harness domain.AgentHarness) (ports.Agent, bool
 	agent, ok := a[harness]
 	return agent, ok
 }
+
+func (l integrationChatLauncher) FenceTaskStop(ctx context.Context, id domain.SessionID) (func(), error) {
+	return l.service.FenceTaskStop(ctx, id)
+}
+func (l integrationChatLauncher) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	return l.service.StopTaskChat(ctx, id)
+}

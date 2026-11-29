@@ -11,6 +11,7 @@ package sessionguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -32,6 +33,12 @@ type SessionReader interface {
 // check-then-write race that a boolean "input allowed" query cannot avoid.
 type InputLease interface {
 	AcquireSessionInput(id domain.SessionID) (release func(), ok bool)
+}
+
+// TerminalInputRecorder journals a write while its local input lease is held.
+// Finishing I/O does not claim that the provider has finished the submitted work.
+type TerminalInputRecorder interface {
+	BeginTerminalInput(context.Context, domain.SessionID) (finish func() error, err error)
 }
 
 // Outcome reports what a guarded write did. Anything other than Sent means the
@@ -467,6 +474,16 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	if err := ctx.Err(); err != nil {
 		return SuppressedUnknown, fmt.Errorf("guard %s: %w", id, err)
 	}
+	finishInput := func() error { return nil }
+	g.leaseMu.RLock()
+	recorder, records := g.lease.(TerminalInputRecorder)
+	g.leaseMu.RUnlock()
+	if records && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		finishInput, err = recorder.BeginTerminalInput(ctx, id)
+		if err != nil {
+			return SuppressedUnknown, fmt.Errorf("guard %s: record input: %w", id, err)
+		}
+	}
 	sendErr := g.messenger.Send(ctx, id, msg)
 	// Keep the barrier newer than any idle observation made during the write.
 	// A failed write may still have submitted bytes; record it before admission
@@ -477,6 +494,7 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	if observes && domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
 		observer.RecordTerminalSubmission(rec)
 	}
+	sendErr = errors.Join(sendErr, finishInput())
 	if sendErr != nil {
 		return Sent, fmt.Errorf("guard %s: send: %w", id, sendErr)
 	}

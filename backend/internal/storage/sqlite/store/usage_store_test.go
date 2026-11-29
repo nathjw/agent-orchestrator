@@ -208,7 +208,7 @@ func TestListLatestRetiredCodexReplacementClaimsByPath(t *testing.T) {
 	}
 
 	assertClaims(target.ID)
-	sess.IsTerminated = true
+	sess = archiveTaskFixture(t, s, sess)
 	mustNoError(t, s.UpdateSession(ctx, sess), "terminate session")
 	assertClaims()
 	if _, err := s.UpdateUsageBindingState(
@@ -323,7 +323,7 @@ func TestFinalizeUsageBindingsForSessionLaunchIsGenerationAndRevisionFenced(t *t
 	if _, err := s.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingActive, "", now.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	sess.IsTerminated = true
+	sess = archiveTaskFixture(t, s, sess)
 	mustNoError(t, s.UpdateSession(ctx, sess))
 	finalized, err = s.FinalizeUsageBindingsForSessionLaunch(
 		ctx,

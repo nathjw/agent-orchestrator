@@ -123,7 +123,8 @@ func TestBrokenReviewNeverWakesAgentsAndSurvivesQueueRestart(t *testing.T) {
 		t.Fatal("manual failure could become an agent input")
 	}
 	id := "queue-attention-" + i.ID + "-old"
-	if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: id, CallerSessionID: "orchestrator", TargetSessionID: "orchestrator", Operation: "send", PayloadJSON: "{}", RequestHash: "old", CreatedAt: time.Now()}); err != nil {
+	caller := coordinationActor(t, st)
+	if _, _, err := st.ReserveCoordinationWork(t.Context(), domain.CoordinationWork{ID: id, CallerSessionID: caller, TargetSessionID: caller, Operation: "send", PayloadJSON: "{}", RequestHash: "old", CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	held, err := s.HoldWork(t.Context(), domain.CoordinationWork{ID: id})
@@ -165,7 +166,7 @@ func TestFailedOwnedCallbackRequiresHumanWithoutWakingLead(t *testing.T) {
 	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
 		t.Fatal(err)
 	}
-	w := domain.CoordinationWork{ID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: "orchestrator", Operation: "spawn", RequestHash: "failed", PayloadJSON: "{}", CreatedAt: time.Now()}
+	w := domain.CoordinationWork{ID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: coordinationActor(t, st), Operation: "spawn", RequestHash: "failed", PayloadJSON: "{}", CreatedAt: time.Now()}
 	if _, _, err := st.ReserveCoordinationWork(t.Context(), w); err != nil {
 		t.Fatal(err)
 	}

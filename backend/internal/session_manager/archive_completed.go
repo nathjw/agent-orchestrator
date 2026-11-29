@@ -7,14 +7,13 @@ import (
 	"sort"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // ErrTaskNotSafelyCompleted keeps live or unverified work out of bulk archival.
 var ErrTaskNotSafelyCompleted = errors.New("task is not verified inactive and completed")
 
-// RequestArchiveCompleted applies the bulk action's condition under the same
-// fences as teardown. Client snapshots are never authority to stop live work.
+// RequestArchiveCompleted applies the bulk action's condition under the durable
+// lifecycle predicate as ordinary archival. Client snapshots are not authority.
 func (m *Manager) RequestArchiveCompleted(ctx context.Context, id domain.SessionID, projectID domain.ProjectID) (KillResult, error) {
 	if projectID == "" {
 		return KillResult{}, ErrTaskNotSafelyCompleted
@@ -22,18 +21,14 @@ func (m *Manager) RequestArchiveCompleted(ctx context.Context, id domain.Session
 	return m.kill(ctx, id, true, projectID)
 }
 
-// The lead's operation fence is already held. It also drains child creation.
-// Reserve all existing children before checking any facts or stopping anyone;
-// admitted input drains first, while later sends/resumes remain rejected until
-// parent archival has committed. A failed verification releases every fence.
-func (m *Manager) fenceCompletedTask(ctx context.Context, parent domain.SessionRecord, projectID domain.ProjectID) (func(), []domain.SessionRecord, error) {
+func (m *Manager) fenceQuiescentTask(ctx context.Context, parent domain.SessionRecord, projectID domain.ProjectID) (func(), error) {
 	var releases []func()
 	release := func() {
 		for i := len(releases) - 1; i >= 0; i-- {
 			releases[i]()
 		}
 	}
-	fail := func(err error) (func(), []domain.SessionRecord, error) { release(); return nil, nil, err }
+	fail := func(err error) (func(), error) { release(); return nil, err }
 	if parent.ProjectID != projectID || parent.Kind != domain.KindWorker || parent.TaskParentID != "" || parent.IsTerminated || parent.IsTaskPreparation || parent.ProvisionState.WithDefault() != domain.SessionProvisionReady {
 		return fail(ErrTaskNotSafelyCompleted)
 	}
@@ -116,22 +111,5 @@ func (m *Manager) fenceCompletedTask(ctx context.Context, parent domain.SessionR
 			return fail(ErrTaskNotSafelyCompleted)
 		}
 	}
-	reader, ok := m.store.(interface {
-		ListPRFactsForSession(context.Context, domain.SessionID) ([]domain.PRFacts, error)
-	})
-	if !ok {
-		return fail(ErrTaskNotSafelyCompleted)
-	}
-	prs, err := reader.ListPRFactsForSession(ctx, parent.ID)
-	if err != nil {
-		return fail(err)
-	}
-	facts := make([]contract.PRFacts, len(prs))
-	for i, pr := range prs {
-		facts[i] = contract.PRFacts{Merged: pr.Merged, Closed: pr.Closed}
-	}
-	if contract.DeriveSCMStatus(facts) != contract.StatusMerged {
-		return fail(ErrTaskNotSafelyCompleted)
-	}
-	return release, agents, nil
+	return release, nil
 }

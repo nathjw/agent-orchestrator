@@ -89,8 +89,11 @@ func servePreviewHelper(t *testing.T) {
 }
 
 func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	status, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
@@ -122,8 +125,11 @@ func TestManagerStartsIsolatedConfiguredServerAndStopsIt(t *testing.T) {
 }
 
 func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	first, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
@@ -143,8 +149,11 @@ func TestManagerKeepsConcurrentSessionServersIsolated(t *testing.T) {
 }
 
 func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{crashConfiguration("crashy", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	gotStatus := make(chan Status, 1)
@@ -193,8 +202,11 @@ func TestManagerFiresOnExitWhenServerCrashesAfterLaunch(t *testing.T) {
 }
 
 func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
-	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
 
 	status, err := manager.Start(context.Background(), domain.SessionID("ao-1"), workspace, "", nil)
@@ -219,11 +231,14 @@ func TestManagerDoesNotFireOnExitWhenStoppedByUser(t *testing.T) {
 }
 
 func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
+	if err := previewLaunchSupported(); err != nil {
+		t.Skip(err)
+	}
 	workspace := writeLaunchFile(t, []Configuration{
 		helperConfiguration("web", TargetApp),
 		helperConfiguration("api", TargetAPI),
 	})
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	t.Cleanup(manager.Close)
 
 	_, err := manager.Start(context.Background(), "ao-1", workspace, "", nil)
@@ -243,7 +258,7 @@ func TestManagerRequiresNameWhenConfigurationsAreAmbiguous(t *testing.T) {
 }
 
 func TestManagerRejectsMissingConfigAndNonLoopbackURL(t *testing.T) {
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	t.Cleanup(manager.Close)
 	_, err := manager.Start(context.Background(), "ao-1", t.TempDir(), "", nil)
 	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_NOT_FOUND")
@@ -318,7 +333,7 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 }
 
 func TestPreviewStatusRedactsProjectEnvFromLogsAndErrors(t *testing.T) {
-	manager := New(nil)
+	manager := New(nil, t.TempDir())
 	logs := newLineBuffer(10)
 	_, _ = logs.Write([]byte("server printed project-secret\n"))
 	run := &serverRun{
@@ -389,5 +404,46 @@ func assertPreviewErrorCode(t *testing.T, err error, code string) {
 	var serviceErr Error
 	if !errors.As(err, &serviceErr) || serviceErr.Code != code {
 		t.Fatalf("error = %#v, want %s", err, code)
+	}
+}
+
+func TestPreviewStartRechecksTaskAfterWaitingForStop(t *testing.T) {
+	manager := New(slog.New(slog.DiscardHandler))
+	t.Cleanup(manager.Close)
+	closed := false
+	manager.SetStartAdmission(func(context.Context, domain.SessionID) error {
+		if closed {
+			return domain.ErrTaskExecutionClosed
+		}
+		return nil
+	})
+	// The task workflow holds the resource lock while it stops the old server.
+	release := manager.acquireOperation("task")
+	done := make(chan error, 1)
+	go func() { _, err := manager.Start(t.Context(), "task", t.TempDir(), "", nil); done <- err }()
+	closed = true
+	release()
+	if err := <-done; !errors.Is(err, domain.ErrTaskExecutionClosed) {
+		t.Fatalf("queued preview start bypassed closure: %v", err)
+	}
+	if got := manager.Status("task"); got.State != StateStopped {
+		t.Fatalf("closed task started preview: %+v", got)
+	}
+}
+
+func TestTaskPreviewStopRefusesUnreadableOwnershipRegistry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, processRegistryFile)
+	original := []byte("{")
+	if err := os.WriteFile(path, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := New(slog.New(slog.DiscardHandler), dir)
+	if err := m.StopTaskPreview(t.Context(), "task"); err == nil {
+		t.Fatal("unreadable registry treated as empty")
+	}
+	actual, err := os.ReadFile(path)
+	if err != nil || string(actual) != string(original) {
+		t.Fatalf("unreadable ownership was overwritten: %q %v", actual, err)
 	}
 }

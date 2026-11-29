@@ -52,7 +52,7 @@ WHERE id = sqlc.arg(id) AND phase IN ('pending', 'dispatching');
 -- name: FinishCoordinationWork :execrows
 UPDATE coordination_work_requests SET phase = 'finished', outcome = sqlc.arg(outcome), result_excerpt = sqlc.arg(result_excerpt), error_message = sqlc.arg(error_message),
     completed_at = sqlc.arg(completed_at), updated_at = sqlc.arg(completed_at),
-    wake_state = CASE WHEN wake_state = 'unavailable' AND (sqlc.arg(outcome) = 'failed' OR sqlc.arg(outcome) = 'delivery_unknown')
+    wake_state = CASE WHEN wake_suppressed = 0 AND wake_state = 'unavailable' AND (sqlc.arg(outcome) = 'failed' OR sqlc.arg(outcome) = 'delivery_unknown')
         AND COALESCE(json_extract(payload_json, '$.pauseId'), '') <> ''
         AND COALESCE(json_extract(payload_json, '$.pauseStage'), '') <> 'ready'
         THEN 'pending' ELSE wake_state END
@@ -61,11 +61,11 @@ WHERE id = sqlc.arg(id) AND phase <> 'finished';
 -- name: SetCoordinationWakeState :execrows
 UPDATE coordination_work_requests SET wake_state = ?, wake_error = ?,
     wake_accepted_at = ?, updated_at = ?
-WHERE id = ? AND phase = 'finished' AND wake_state <> 'accepted';
+WHERE id = ? AND phase = 'finished' AND wake_state <> 'accepted' AND wake_suppressed = 0;
 
 -- name: BeginCoordinationWake :execrows
 UPDATE coordination_work_requests SET wake_state = 'dispatching', wake_error = '', updated_at = ?
-WHERE id = ? AND phase = 'finished' AND wake_state = 'pending';
+WHERE id = ? AND phase = 'finished' AND wake_state = 'pending' AND wake_suppressed = 0;
 
 -- name: RecordCoordinationNativeProtocol :exec
 INSERT INTO coordination_native_protocols (session_id, runtime_launch_id, version, observed_at)
@@ -85,7 +85,7 @@ WHERE id = sqlc.arg(id) AND target_session_id = sqlc.arg(target_session_id) AND 
 -- name: AcceptCoordinationNativeWake :execrows
 UPDATE coordination_work_requests SET wake_state = 'accepted', wake_error = '',
     wake_accepted_at = sqlc.arg(accepted_at), updated_at = sqlc.arg(accepted_at)
-WHERE id = sqlc.arg(id) AND caller_session_id = sqlc.arg(caller_session_id) AND phase = 'finished' AND wake_state <> 'accepted';
+WHERE id = sqlc.arg(id) AND caller_session_id = sqlc.arg(caller_session_id) AND phase = 'finished' AND wake_state <> 'accepted' AND wake_suppressed = 0;
 
 -- name: CoordinationChatTurn :one
 WITH RECURSIVE delivered_turn(id, depth) AS (

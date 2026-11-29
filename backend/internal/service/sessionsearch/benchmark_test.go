@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 )
@@ -149,8 +151,7 @@ func seedCorpus(t *testing.T) (*fixture, map[string]string) {
 		if err != nil || !found {
 			t.Fatalf("GetSession %s: found=%v err=%v", entry.name, found, err)
 		}
-		record.IsTerminated = true
-		if err := f.store.UpdateSession(context.Background(), record); err != nil {
+		if err := sqlitetest.ArchiveTask(context.Background(), f.store, record.ID); err != nil {
 			t.Fatalf("terminate %s: %v", entry.name, err)
 		}
 	}

@@ -93,6 +93,7 @@ func TestEditedFirstMessageResumesNativeHistoryAfterTerminalHooks(t *testing.T) 
 				if tc.terminalHook {
 					// A legacy build supplied these later Terminal facts without native
 					// turn provenance. Their age must still gate the replay.
+					rec = freshSessionRecord(t, h.st, rec.ID)
 					rec.Metadata.LatestUserPromptAt = h.clock.Add(time.Minute)
 					rec.Metadata.LatestAssistantUpdateAt = h.clock.Add(time.Minute)
 					if err := h.st.UpdateSession(ctx, rec); err != nil {

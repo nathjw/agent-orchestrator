@@ -82,6 +82,8 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+		taskLifecycle: session.taskLifecycle,
+		taskOperationId: session.taskOperationId,
 		taskParentId: session.taskParentId,
 		taskAgentLocked: session.taskAgentLocked,
 		taskAgentArchived: session.taskAgentArchived,

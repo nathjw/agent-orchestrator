@@ -40,8 +40,8 @@ const SpareLabel = "ao.spare"
 // user-facing and synchronous, and the reap runs between runtime destroy and
 // workspace teardown -- an unbounded call against a wedged daemon would block
 // the whole teardown on nothing else being able to make progress. A timeout
-// is treated the same as isDockerUnavailable: reap nothing, per this
-// package's spare-on-ambiguity bias.
+// remains an error for confirmed task shutdown. Opportunistic reaping keeps
+// its existing best-effort behavior when Docker is unavailable.
 const reapTimeout = 10 * time.Second
 
 // commandRunner abstracts exec.Command for tests.
@@ -87,19 +87,38 @@ func newWithRunner(r commandRunner) *Reaper {
 // installs have no Docker at all, and that must not surface as a kill
 // failure.
 func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID) (int, error) {
+	return r.reap(ctx, id, false)
+}
+
+// ConfirmSessionContainersStopped requires conclusive enumeration and removal.
+// Only exec.ErrNotFound establishes that Docker is not installed; a present but
+// unreachable daemon (or an unexecutable CLI) cannot establish task shutdown.
+func (r *Reaper) ConfirmSessionContainersStopped(ctx context.Context, id domain.SessionID) error {
+	_, err := r.reap(ctx, id, true)
+	return err
+}
+
+func (r *Reaper) reap(ctx context.Context, id domain.SessionID, confirm bool) (int, error) {
+	if confirm && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
 	sessionID := strings.TrimSpace(string(id))
 	if sessionID == "" {
+		if confirm {
+			return 0, errors.New("container shutdown requires a session id")
+		}
 		return 0, nil
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, reapTimeout)
 	defer cancel()
 
-	out, err := r.run.Output(ctx, "docker", "ps", "-a",
-		"--filter", fmt.Sprintf("label=%s=%s", SessionLabel, sessionID),
-		"--format", "{{.ID}}\t{{.Label \""+SpareLabel+"\"}}")
+	containers, err := r.list(ctx, sessionID)
 	if err != nil {
-		if isDockerUnavailable(err) {
+		if confirm && ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		if errors.Is(err, exec.ErrNotFound) || (!confirm && isDockerUnavailable(err)) {
 			return 0, nil
 		}
 		return 0, fmt.Errorf("dockerreap: list containers for session %s: %w", sessionID, err)
@@ -107,20 +126,7 @@ func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID)
 
 	removed := 0
 	var errs []error
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := strings.SplitN(line, "\t", 2)
-		containerID := strings.TrimSpace(fields[0])
-		if containerID == "" {
-			continue
-		}
-		spared := len(fields) > 1 && strings.EqualFold(strings.TrimSpace(fields[1]), "true")
-		if spared {
-			continue
-		}
+	for _, containerID := range containers {
 		if _, err := r.run.Output(ctx, "docker", "rm", "-f", containerID); err != nil {
 			// One container's removal failing must not abort the rest — each
 			// container is independent. Accumulate the error and keep going so a
@@ -132,13 +138,46 @@ func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID)
 		}
 		removed++
 	}
+	if confirm {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+		}
+		if len(errs) == 0 && removed > 0 {
+			remaining, err := r.list(ctx, sessionID)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("dockerreap: confirm containers for session %s: %w", sessionID, err))
+			} else if len(remaining) > 0 {
+				errs = append(errs, fmt.Errorf("dockerreap: session %s still has %d non-spared containers", sessionID, len(remaining)))
+			}
+		}
+	}
+
 	return removed, errors.Join(errs...)
 }
 
-// isDockerUnavailable reports whether err indicates the docker CLI itself is
-// not installed/runnable, as opposed to a real command failure against a
-// present daemon. Most AO installs run without Docker at all; that must
-// resolve to "nothing to reap," not a kill-blocking error.
+// list returns only non-spared session-owned containers from a successful probe.
+func (r *Reaper) list(ctx context.Context, sessionID string) ([]string, error) {
+	out, err := r.run.Output(ctx, "docker", "ps", "-a",
+		"--filter", fmt.Sprintf("label=%s=%s", SessionLabel, sessionID),
+		"--format", "{{.ID}}\t{{.Label \""+SpareLabel+"\"}}")
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		fields := strings.SplitN(strings.TrimSpace(line), "\t", 2)
+		id := strings.TrimSpace(fields[0])
+		if id == "" || (len(fields) > 1 && strings.EqualFold(strings.TrimSpace(fields[1]), "true")) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// isDockerUnavailable preserves the legacy best-effort reaper policy for
+// unavailable executables and endpoints. It must not establish confirmed task
+// shutdown: connection failures and timeouts leave container ownership unknown.
 func isDockerUnavailable(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
 		// A wedged docker daemon must resolve to "reap nothing," not a

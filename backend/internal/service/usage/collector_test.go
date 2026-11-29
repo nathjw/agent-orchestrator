@@ -628,8 +628,13 @@ func TestCollectorIgnoresIneligibleHooks(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			store := collectorTestStore(t)
 			session := collectorTestSessionWithActivity(t, store, test.harness, "native-ignored", test.terminated, test.activity)
-			session.Metadata.RuntimeLaunchID = "launch-current"
-			mustNoError(t, store.UpdateSession(context.Background(), session))
+			if test.terminated {
+				session.Activity.State = domain.ActivityExited
+			}
+			if !test.terminated {
+				session.Metadata.RuntimeLaunchID = "launch-current"
+				mustNoError(t, store.UpdateSession(context.Background(), session))
+			}
 			signal := HookSignal{Event: test.event, LaunchID: "launch-current", NativeSessionID: "native-ignored"}
 			roots := SourceRoots{}
 			if test.withPath {

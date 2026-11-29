@@ -235,7 +235,7 @@ func terminalSession(t *testing.T, s *sqlite.Store, project string, generation i
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	r.IsTerminated = true
+	r = archiveTaskFixture(t, s, r)
 	r.CleanupGeneration = generation
 	if err := s.UpdateSession(ctx, r); err != nil {
 		t.Fatalf("mark session terminal: %v", err)

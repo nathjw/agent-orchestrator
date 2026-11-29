@@ -114,6 +114,11 @@ func TestE2E_ConcurrentPollerLiveDelivery(t *testing.T) {
 
 	const n = 6
 	for i := 0; i < n; i++ {
+		fresh, found, err := s.GetSession(ctx, r.ID)
+		if err != nil || !found {
+			t.Fatalf("read current revision: found=%v err=%v", found, err)
+		}
+		r = fresh
 		if i%2 == 0 {
 			r.Activity.State = domain.ActivityActive
 		} else {

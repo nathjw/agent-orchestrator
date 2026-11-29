@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -35,6 +36,16 @@ func (s *Service) archiveIntakeFenced(id domain.SessionID) bool {
 // and must retain this release through teardown. StopChat can still take the
 // controller gate: the persistent fences, rather than that mutex, close intake.
 func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(), error) {
+	return s.fenceTaskChat(ctx, id, true)
+}
+
+// FenceTaskStop closes new intake and dispatch while preserving the active
+// turn for the owning stop operation to cancel. It has no provider effects.
+func (s *Service) FenceTaskStop(ctx context.Context, id domain.SessionID) (func(), error) {
+	return s.fenceTaskChat(ctx, id, false)
+}
+
+func (s *Service) fenceTaskChat(ctx context.Context, id domain.SessionID, idleOnly bool) (func(), error) {
 	gate := s.controllerGate(domain.SessionConversationOwner(id))
 	if err := gate.lock(ctx); err != nil {
 		return nil, err
@@ -66,8 +77,28 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 		queueGate.Unlock()
 	})
 	fail := func(err error) (func(), error) { release(); return nil, err }
+	if idleOnly {
+		if err := s.requireQuiescentSides(ctx, id); err != nil {
+			return fail(err)
+		}
+	}
 	controller, err := s.Controller(id)
 	if err == nil && controller.State() != ports.ChatControllerStopped {
+		if !idleOnly {
+			controller.sendMu.Lock()
+			controller.mu.Lock()
+			busy := controller.handoff != controllerHandoffNone || controller.operations != 0
+			if !busy {
+				controller.handoff = controllerHandoffArchive
+				fenced = controller
+			}
+			controller.mu.Unlock()
+			controller.sendMu.Unlock()
+			if busy {
+				return fail(ErrControllerHandoff)
+			}
+			return release, nil
+		}
 		controller.sendMu.Lock()
 		controller.mu.Lock()
 		busy := controller.state != ports.ChatControllerReady || controller.handoff != controllerHandoffNone ||
@@ -128,6 +159,9 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 	if err != nil && !errors.Is(err, ErrNoController) {
 		return fail(err)
 	}
+	if !idleOnly {
+		return release, nil
+	}
 	// Verification is a read operation, including for stopped read-only task
 	// agents. Input admission still uses requireChatSession and remains closed.
 	rec, found, err := s.sessions.GetSession(ctx, id)
@@ -140,16 +174,9 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 	if domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 		return fail(ErrNotChatMode)
 	}
-	// ActivityExited also describes a lost attachment to a surviving provider.
-	// HibernatedAt is a shutdown intent, written before provider shutdown. Neither
-	// proves quiescence without live inventory. A read-only child is different:
-	// ManageTaskAgent clears stop-pending only after confirmed shutdown, and its
-	// lock/archive state prevents another provider from starting afterward.
-	confirmedStoppedChild := rec.TaskParentID != "" && (rec.TaskAgentLocked || rec.TaskAgentArchived) &&
-		!rec.TaskAgentStopPending && rec.Activity.State == domain.ActivityExited
-	if !confirmedStoppedChild {
-		return fail(fmt.Errorf("%w: detached Chat provider has no confirmed shutdown", ports.ErrChatRecoveryInconclusive))
-	}
+	// Missing/stopped controllers are eligible for an intake fence, not proof
+	// of shutdown. Completion must still call StopTaskChat and confirm all owned
+	// providers; an unknown live host keeps durable recovery ownership.
 	conversation, err := s.store.ConversationForSession(ctx, id)
 	if errors.Is(err, domain.ErrNoConversation) {
 		return release, nil
@@ -163,4 +190,69 @@ func (s *Service) FenceIdleChat(ctx context.Context, id domain.SessionID) (func(
 		return fail(ErrTurnRunning)
 	}
 	return release, nil
+}
+
+// Completion's intake fence is held while inspecting side work and provider
+// background commands. Shutdown later records the conclusive stop separately.
+func (s *Service) requireQuiescentSides(ctx context.Context, id domain.SessionID) error {
+	if s.sides == nil || s.sides.launchID() == "" {
+		return nil
+	}
+	sides, err := s.sides.store.ListSideConversations(ctx, id, s.sides.launchID())
+	if err != nil {
+		return err
+	}
+	for _, side := range sides {
+		if side.State == "closed" {
+			continue
+		}
+		if side.State == "opening" || side.State == "recovering" {
+			return ErrTurnRunning
+		}
+		turns, _, err := s.sides.store.SideTurns(ctx, side.ID, time.Time{}, 0)
+		if err != nil {
+			return err
+		}
+		for _, turn := range turns {
+			if turn.State == "queued" || turn.State == "running" {
+				return ErrTurnRunning
+			}
+		}
+		s.sides.mu.Lock()
+		runtime := s.sides.runtimes[side.ID]
+		s.sides.mu.Unlock()
+		if runtime == nil {
+			return ports.ErrChatRecoveryInconclusive
+		}
+		runtime.mu.Lock()
+		busy := runtime.activeTurnID != "" || runtime.compacting
+		runtime.mu.Unlock()
+		if busy {
+			return ErrTurnRunning
+		}
+		probe, ok := runtime.conv.(ports.ChatProviderHibernator)
+		if !ok {
+			return ports.ErrChatRecoveryInconclusive
+		}
+		quiet, err := probe.CanHibernate(ctx)
+		if err != nil {
+			return err
+		}
+		if !quiet {
+			return ErrTurnRunning
+		}
+	}
+	return nil
+}
+
+func (s *Service) beginSideMutation(ctx context.Context, id domain.SessionID) (func(), error) {
+	gate := s.archiveQueueGate(id)
+	if !gate.TryRLock() {
+		return nil, ErrControllerHandoff
+	}
+	if _, err := s.requireChatSession(ctx, id); err != nil {
+		gate.RUnlock()
+		return nil, err
+	}
+	return gate.RUnlock, nil
 }

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -25,12 +27,6 @@ func queueActor(t *testing.T, st *sqlite.Store, in domain.SessionRecord) domain.
 	}
 	if in.TaskAgentLocked || in.TaskAgentArchived {
 		if err := st.SetTaskAgentState(t.Context(), actor.ID, in.TaskAgentLocked, in.TaskAgentArchived, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if in.IsTerminated {
-		actor.IsTerminated = true
-		if err := st.UpdateSession(t.Context(), actor); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,8 +123,7 @@ func TestRaisedDraftRetainsAttachmentsAndOriginAfterSourceDeletion(t *testing.T)
 	if err != nil || len(item.Attachments) != 1 {
 		t.Fatal(item, err)
 	}
-	actor.IsTerminated = true
-	if err := st.UpdateSession(t.Context(), actor); err != nil {
+	if err := sqlitetest.ArchiveTask(t.Context(), st, actor.ID); err != nil {
 		t.Fatal(err)
 	}
 	if deleted, err := st.DeleteTerminatedSession(t.Context(), actor.ID); err != nil || !deleted {

@@ -125,7 +125,7 @@ func testSessionModelSurvivesRestore(t *testing.T, harness domain.AgentHarness) 
 
 					// Emulate an exited provider or a terminated session, preserving the
 					// native conversation id independently of its selected model.
-					rec.IsTerminated = operation != "native_resume" && operation != "chat_resume"
+					rec.IsTerminated = kind == domain.KindOrchestrator && operation != "native_resume" && operation != "chat_resume"
 					rec.Activity.State = domain.ActivityExited
 					runtime.exitedLaunches = map[string]bool{rec.Metadata.RuntimeLaunchID: true}
 					rec.Metadata.AgentSessionID = "native-model-test"
@@ -181,7 +181,7 @@ func testSessionModelSurvivesRestore(t *testing.T, harness domain.AgentHarness) 
 					case "restore_all":
 						err = manager.RestoreAll(ctx)
 					default:
-						_, err = manager.RestoreWithMode(ctx, rec.ID)
+						_, err = manager.restoreExecutionWithMode(ctx, rec.ID)
 					}
 					if err != nil {
 						t.Fatalf("%s: %v", operation, err)

@@ -34,7 +34,11 @@ func TestCooperativePauseInspectionDoesNotExposeCollidingWork(t *testing.T) {
 	if _, err := s.RequestPause(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
-	foreign := domain.CoordinationWork{ID: domain.PauseDeliveryID(in.ID, "request"), CallerSessionID: "foreign", TargetSessionID: "foreign-target", Operation: "send", PayloadJSON: `{}`, RequestHash: "other-work", CreatedAt: time.Now()}
+	foreignCaller, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign := domain.CoordinationWork{ID: domain.PauseDeliveryID(in.ID, "request"), CallerSessionID: foreignCaller.ID, TargetSessionID: foreignCaller.ID, Operation: "send", PayloadJSON: `{}`, RequestHash: "other-work", CreatedAt: time.Now()}
 	if _, _, err := st.ReserveCoordinationWork(t.Context(), foreign); err != nil {
 		t.Fatal(err)
 	}

@@ -424,6 +424,7 @@ type CoordinationWorkRequest struct {
 	WakeAcceptedAt       sql.NullTime
 	DispatchStartedAt    sql.NullTime
 	DispatchMessage      string
+	WakeSuppressed       bool
 }
 
 type Cue struct {
@@ -972,6 +973,50 @@ type ShellTerminal struct {
 	CommandOwner              string
 	TitleExplicit             bool
 	AppTitle                  string
+}
+
+type TaskOperation struct {
+	ID          string
+	TaskID      string
+	RequestID   string
+	RequestHash string
+	Command     string
+	Phase       string
+	Epoch       int64
+	Revision    int64
+	Reason      string
+	Error       string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type TaskOperationMember struct {
+	OperationID          string
+	SessionID            string
+	RuntimeLaunchID      string
+	ControllerGeneration string
+	Stopped              bool
+}
+
+type TaskTerminalInput struct {
+	ID              string
+	SessionID       string
+	RuntimeLaunchID string
+	RuntimeHandleID string
+	Finished        bool
+	UpdatedAt       time.Time
+}
+
+type TaskWorkflow struct {
+	TaskID            string
+	Lifecycle         string
+	PreviousLifecycle string
+	Epoch             int64
+	Revision          int64
+	CompletionReason  string
+	CompletedAt       sql.NullTime
+	UpdatedAt         time.Time
+	DeliveryAfter     sql.NullTime
 }
 
 type UsageBinding struct {

@@ -925,6 +925,10 @@ func (f *fakeSessionLifecycle) Send(context.Context, domain.SessionID, string, *
 	return nil
 }
 
+func (f *fakeSessionLifecycle) ArchiveCompletedDelivery(ctx context.Context, id domain.SessionID) (bool, error) {
+	return f.Kill(ctx, id)
+}
+
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
 }
@@ -1112,3 +1116,5 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (*fakeSessionLifecycle) CompleteSettledTasks(context.Context) error { return nil }

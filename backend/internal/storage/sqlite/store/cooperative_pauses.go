@@ -25,42 +25,51 @@ func (s *Store) GetCooperativePause(ctx context.Context, id string) (domain.Coop
 
 // ReserveCooperativePause atomically binds an ID and one active pause per lead.
 func (s *Store) ReserveCooperativePause(ctx context.Context, p domain.CooperativePause) (domain.CooperativePause, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	old, err := s.qw.GetCooperativePause(ctx, p.ID)
-	if err == nil {
-		if old.CallerSessionID != string(p.CallerSessionID) || old.TargetSessionID != string(p.TargetSessionID) || old.Checkpoint != p.Checkpoint || old.Reason != p.Reason {
-			return p, apierr.Conflict("PAUSE_ID_CONFLICT", "Pause ID belongs to a different checkpoint", nil)
+	return taskExecutionWrite(ctx, s, p.TargetSessionID, func(ctx context.Context, q *gen.Queries) (domain.CooperativePause, error) {
+		old, err := q.GetCooperativePause(ctx, p.ID)
+		if err == nil {
+			if old.CallerSessionID != string(p.CallerSessionID) || old.TargetSessionID != string(p.TargetSessionID) || old.Checkpoint != p.Checkpoint || old.Reason != p.Reason {
+				return p, apierr.Conflict("PAUSE_ID_CONFLICT", "Pause ID belongs to a different checkpoint", nil)
+			}
+			return pauseFromGen(old), nil
 		}
-		return pauseFromGen(old), nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return p, err
-	}
-	rows, err := s.qw.ListCooperativePauses(ctx)
-	if err != nil {
-		return p, err
-	}
-	for _, old := range rows {
-		if old.TargetSessionID == string(p.TargetSessionID) && old.State != "resumed" && old.State != "cancelled" {
-			return p, apierr.Conflict("PAUSE_ALREADY_REQUESTED", "This lead already has an active pause", map[string]any{"pauseId": old.ID})
+		if !errors.Is(err, sql.ErrNoRows) {
+			return p, err
 		}
-	}
-	err = s.qw.InsertCooperativePause(ctx, gen.InsertCooperativePauseParams{ID: p.ID, ResumeDeliveryID: domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(p.ID, "resume")), CallerSessionID: string(p.CallerSessionID), TargetSessionID: string(p.TargetSessionID), Checkpoint: p.Checkpoint, Reason: p.Reason, CreatedAt: p.CreatedAt, UpdatedAt: p.CreatedAt})
-	p.State = "requested"
-	p.UpdatedAt = p.CreatedAt
-	return p, err
+		rows, err := q.ListCooperativePauses(ctx)
+		if err != nil {
+			return p, err
+		}
+		for _, old := range rows {
+			if old.TargetSessionID == string(p.TargetSessionID) && old.State != "resumed" && old.State != "cancelled" {
+				return p, apierr.Conflict("PAUSE_ALREADY_REQUESTED", "This lead already has an active pause", map[string]any{"pauseId": old.ID})
+			}
+		}
+		err = q.InsertCooperativePause(ctx, gen.InsertCooperativePauseParams{ID: p.ID, ResumeDeliveryID: domain.CoordinationWorkDeliveryID(domain.PauseDeliveryID(p.ID, "resume")), CallerSessionID: string(p.CallerSessionID), TargetSessionID: string(p.TargetSessionID), Checkpoint: p.Checkpoint, Reason: p.Reason, CreatedAt: p.CreatedAt, UpdatedAt: p.CreatedAt})
+		p.State = "requested"
+		p.UpdatedAt = p.CreatedAt
+		return p, err
+	})
 }
 
 // TransitionCooperativePause uses compare-and-set so late acknowledgements and
 // releases cannot alter a newer stage or another pause.
 func (s *Store) TransitionCooperativePause(ctx context.Context, p domain.CooperativePause, previous string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.TransitionCooperativePause(ctx, gen.TransitionCooperativePauseParams{ID: p.ID, PreviousState: previous, NextState: p.State, Now: p.UpdatedAt, AcknowledgedTurnID: p.AcknowledgedTurnID, ResumeMessage: p.ResumeMessage})
-	if err == nil && n == 0 {
-		return apierr.Conflict("PAUSE_STATE_CHANGED", "Pause changed; inspect its current state", nil)
+	current, err := s.qr.GetCooperativePause(ctx, p.ID)
+	if err != nil {
+		return err
 	}
+	if current.TargetSessionID != string(p.TargetSessionID) || current.CallerSessionID != string(p.CallerSessionID) {
+		return domain.ErrTaskChanged
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, p.TargetSessionID, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+
+		n, err := q.TransitionCooperativePause(ctx, gen.TransitionCooperativePauseParams{ID: p.ID, PreviousState: previous, NextState: p.State, Now: p.UpdatedAt, AcknowledgedTurnID: p.AcknowledgedTurnID, ResumeMessage: p.ResumeMessage})
+		if err == nil && n == 0 {
+			return struct{}{}, apierr.Conflict("PAUSE_STATE_CHANGED", "Pause changed; inspect its current state", nil)
+		}
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -76,9 +85,14 @@ func (s *Store) ListCooperativePauses(ctx context.Context) ([]domain.Cooperative
 
 // PublishCooperativePause records a stage after its idempotent outbox and notice writes.
 func (s *Store) PublishCooperativePause(ctx context.Context, id, state string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.PublishCooperativePause(ctx, gen.PublishCooperativePauseParams{ID: id, PublishedState: state, State: state})
+	p, err := s.qr.GetCooperativePause(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, domain.SessionID(p.TargetSessionID), func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, q.PublishCooperativePause(ctx, gen.PublishCooperativePauseParams{ID: id, PublishedState: state, State: state})
+	})
+	return err
 }
 
 // CooperativePauseHeld reports an acknowledged checkpoint automation hold.

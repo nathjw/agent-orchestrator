@@ -72,6 +72,7 @@ type Service struct {
 	// onModelChanged syncs ChatUI's model override (including clearing it) to
 	// session metadata before the next prompt routes or a later TUI rebuild.
 	onModelChanged        func(domain.SessionID, string)
+	stopTaskProviderHosts func(context.Context, domain.SessionID) error
 	stopProviderHost      func(context.Context, domain.SessionID) error
 	stopOwnedProviderHost func(context.Context, domain.SessionID, string) error
 	reports               *reportsvc.Coordinator
@@ -180,6 +181,8 @@ type Options struct {
 	// StopProviderHost destroys current ownership on explicit teardown or failed hibernation,
 	// even if its daemon attachment already failed. Never used by StopAll.
 	StopProviderHost func(context.Context, domain.SessionID) error
+	// StopTaskProviderHosts confirms durable ownership after in-memory controllers stop.
+	StopTaskProviderHosts func(context.Context, domain.SessionID) error
 	// StopOwnedProviderHost retries a durably admitted retirement for the exact
 	// authenticated host instance, without attaching or restoring a controller.
 	StopOwnedProviderHost func(context.Context, domain.SessionID, string) error
@@ -225,6 +228,7 @@ func New(opts Options) *Service {
 		onCodexCapacityChanged: opts.OnCodexCapacityChanged,
 		onModelChanged:         opts.OnModelChanged,
 		stopProviderHost:       opts.StopProviderHost,
+		stopTaskProviderHosts:  opts.StopTaskProviderHosts,
 		stopOwnedProviderHost:  opts.StopOwnedProviderHost,
 		renders:                opts.Renders,
 		dataDir:                opts.DataDir,
@@ -1831,6 +1835,22 @@ func (s *Service) AbortChatHandoff(id domain.SessionID) {
 
 // Stop closes a session's controller. Safe to call for a session that has none.
 func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
+	return s.stopSession(ctx, id, false)
+}
+
+// StopTaskChat requires confirmation for every owned provider, including side
+// conversations. A task stop cannot defer a failed side shutdown as cleanup.
+func (s *Service) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	if err := s.stopSession(ctx, id, true); err != nil {
+		return err
+	}
+	if s.stopTaskProviderHosts != nil {
+		return s.stopTaskProviderHosts(ctx, id)
+	}
+	return nil
+}
+
+func (s *Service) stopSession(ctx context.Context, id domain.SessionID, strict bool) error {
 	owner := domain.SessionConversationOwner(id)
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
@@ -1841,6 +1861,9 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	// stop stays queued for the periodic cleanup retry. Stopping the main chat
 	// (Exit agent, agent switch, spawn rollback) must not depend on it.
 	if err := s.closeSessionSides(ctx, id); err != nil {
+		if strict {
+			return err
+		}
 		s.log.Warn("side chat cleanup deferred while stopping session", "session", id, "error", err)
 	}
 	s.viewMu.Lock()
@@ -1852,6 +1875,9 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	controller, ok := s.controllers[id]
 	s.mu.RUnlock()
 	if !ok {
+		if strict && s.stopProviderHost == nil {
+			return ports.ErrChatRecoveryInconclusive
+		}
 		s.mu.Lock()
 		delete(s.startConfigs, owner)
 		delete(s.awakeInterrupted, owner)

@@ -606,7 +606,7 @@ func (m *Manager) failInterruptedProvisioningRecords(ctx context.Context, recs [
 	var failures []error
 	var retries []domain.SessionRecord
 	for _, rec := range recs {
-		if rec.IsTerminated || rec.IsTaskPreparation || !rec.ProvisionState.IsProvisioning() {
+		if rec.TaskOperationID != "" || rec.IsTerminated || rec.IsTaskPreparation || !rec.ProvisionState.IsProvisioning() {
 			continue
 		}
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionFailed,
@@ -676,14 +676,36 @@ func (m *Manager) cancelAsyncChatSpawn(ctx context.Context, id domain.SessionID)
 func (m *Manager) clearProvisionedWorkspace(ctx context.Context, id domain.SessionID, workspacePath string) {
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
-	rec, ok, err := m.store.GetSession(cleanupCtx, id)
-	if err != nil || !ok || rec.Metadata.WorkspacePath != workspacePath {
-		return
-	}
-	rec.Metadata.Branch = ""
-	rec.Metadata.WorkspacePath = ""
-	rec.Metadata.WorkspaceRepoPath = ""
-	if err := m.store.UpdateSession(cleanupCtx, rec); err != nil {
+	_, err := m.mutateSession(cleanupCtx, id, func(rec *domain.SessionRecord) (bool, error) {
+		if rec.Metadata.WorkspacePath != workspacePath {
+			return false, nil
+		}
+		rec.Metadata.Branch = ""
+		rec.Metadata.WorkspacePath = ""
+		rec.Metadata.WorkspaceRepoPath = ""
+		return true, nil
+	})
+	if err != nil {
 		m.logger.Warn("spawn: clear removed workspace", "sessionID", id, "error", err)
 	}
+}
+
+// cancelTaskProvisioning drains admitted parent/child setup before task stop
+// ownership is created. Its rollback may still need ordinary task writes.
+func (m *Manager) cancelTaskProvisioning(ctx context.Context, root domain.SessionRecord) error {
+	rows, err := m.store.ListSessions(ctx, root.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := m.cancelAsyncChatSpawn(ctx, root.ID); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.TaskParentID == root.ID {
+			if err := m.cancelAsyncChatSpawn(ctx, row.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

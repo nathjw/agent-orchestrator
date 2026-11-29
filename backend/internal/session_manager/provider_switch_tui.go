@@ -93,15 +93,6 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	// write failing half way would leave the session with no provider at all.
 	ctx, cancelSwitch := context.WithTimeout(context.WithoutCancel(ctx), tuiSwitchAfterStopLimit)
 	defer cancelSwitch()
-	// The rows written from here are whole. A rename, pin or preview change made
-	// while the source stopped is the user's, so it is kept.
-	keepUserEdits := func(ctx context.Context, rec *domain.SessionRecord) {
-		if current, found, err := m.store.GetSession(ctx, id); err == nil && found {
-			rec.DisplayName, rec.IsPinned, rec.PinnedAt = current.DisplayName, current.IsPinned, current.PinnedAt
-			rec.Metadata.PreviewURL, rec.Metadata.PreviewRevision = current.Metadata.PreviewURL, current.Metadata.PreviewRevision
-		}
-	}
-	keepUserEdits(ctx, &rec)
 
 	source := rec
 	source.Metadata.RuntimeHandleID, source.Metadata.RuntimeLaunchID, source.Metadata.AgentSessionIDLaunchID = "", "", ""
@@ -111,7 +102,6 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	// Any failure from here brings the source back on its old native thread, so
 	// the user is never left with a blank terminal. The target's launch choices
 	// are saved before it starts, and the source's put back if it is restored.
-	launchStore, _ := m.store.(launchOptionsStore)
 	sourceLaunch := m.sessionLaunchOptions(ctx, id)
 	// The picker shows Codex's fast mode off unless it was turned on, so that is how it starts.
 	targetLaunch := domain.AgentLaunchOptions{
@@ -124,23 +114,19 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 		defer cancel()
 		// So does one made while the target was starting.
 		source := source
-		keepUserEdits(ctx, &source)
 		// Ownership and the source's launch choices go back in one write, as they
 		// moved: a stop between two writes would leave the target owning the
 		// session with neither its handoff nor the source's native identity.
-		var restoreErr error
-		if launchStore != nil {
-			restoreErr = launchStore.UpdateSessionWithLaunchOptions(ctx, source, sourceLaunch)
-		} else {
-			restoreErr = m.store.UpdateSession(ctx, source)
-		}
+		published, restoreErr := m.publishTUIProvider(ctx, source, sourceLaunch)
 		if restoreErr == nil {
+			source = published
 			_, restoreErr = m.relaunchSessionWithPolicy(ctx, "restore source provider", source, project, ws, nil, false, false, domain.SessionInterfaceTransitionHistoryStrict)
 		}
 		if restoreErr != nil {
 			// No agent runs now, so the session must not read as idle.
 			source.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: m.clock()}
-			_ = m.store.UpdateSession(ctx, source)
+			_, markErr := m.publishTUIProvider(ctx, source, sourceLaunch)
+			restoreErr = errors.Join(restoreErr, markErr)
 			return &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
 				Detail: fmt.Sprintf("%s and source restoration also failed: %v; %v", what, cause, restoreErr),
@@ -162,11 +148,8 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 	// relaunch before then (the daemon stopped) hands over again instead of
 	// replaying the task. Both move with ownership in one write.
 	targetLaunch.HandoffNote = request.HandoffNote
-	publish := func() error { return m.store.UpdateSession(ctx, targetRecord) }
-	if launchStore != nil {
-		publish = func() error { return launchStore.UpdateSessionWithLaunchOptions(ctx, targetRecord, targetLaunch) }
-	}
-	if err := publish(); err != nil {
+	targetRecord, err = m.publishTUIProvider(ctx, targetRecord, targetLaunch)
+	if err != nil {
 		return restoreSource(err, "could not publish target provider ownership")
 	}
 

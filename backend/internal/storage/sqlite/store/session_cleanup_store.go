@@ -17,24 +17,24 @@ import (
 // session_updated CDC event when the disposition or runtime-release state
 // actually changes (retry-bookkeeping-only writes are suppressed).
 func (s *Store) UpsertSessionCleanupFacts(ctx context.Context, rec domain.SessionCleanupRecord) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	disposition := rec.WorkspaceDisposition
-	if disposition == "" {
-		// The column default is 'pending' and the CHECK rejects ''; default a
-		// zero-value disposition so an unset record still writes a valid row.
-		disposition = domain.DispositionPending
-	}
-	return s.qw.UpsertSessionCleanupFacts(ctx, gen.UpsertSessionCleanupFactsParams{
-		SessionID:            rec.SessionID,
-		SessionGeneration:    rec.SessionGeneration,
-		RuntimeReleasedAt:    timeToNullTime(rec.RuntimeReleasedAt),
-		WorkspaceDisposition: string(disposition),
-		AttemptCount:         rec.AttemptCount,
-		LastAttemptAt:        timeToNullTime(rec.LastAttemptAt),
-		NextAttemptAt:        timeToNullTime(rec.NextAttemptAt),
-		FailureCode:          rec.FailureCode,
-		ReportOnly:           rec.ReportOnly,
+	return s.taskWrite(ctx, rec.SessionID, func(ctx context.Context, q *gen.Queries) error {
+		disposition := rec.WorkspaceDisposition
+		if disposition == "" {
+			// The column default is 'pending' and the CHECK rejects ''; default a
+			// zero-value disposition so an unset record still writes a valid row.
+			disposition = domain.DispositionPending
+		}
+		return q.UpsertSessionCleanupFacts(ctx, gen.UpsertSessionCleanupFactsParams{
+			SessionID:            rec.SessionID,
+			SessionGeneration:    rec.SessionGeneration,
+			RuntimeReleasedAt:    timeToNullTime(rec.RuntimeReleasedAt),
+			WorkspaceDisposition: string(disposition),
+			AttemptCount:         rec.AttemptCount,
+			LastAttemptAt:        timeToNullTime(rec.LastAttemptAt),
+			NextAttemptAt:        timeToNullTime(rec.NextAttemptAt),
+			FailureCode:          rec.FailureCode,
+			ReportOnly:           rec.ReportOnly,
+		})
 	})
 }
 

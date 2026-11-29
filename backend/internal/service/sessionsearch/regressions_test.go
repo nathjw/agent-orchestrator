@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -358,8 +360,12 @@ func TestADeletedSessionLeavesTheIndex(t *testing.T) {
 		t.Fatalf("before delete: hmac = %v, want the session", got)
 	}
 
-	session.IsTerminated = true
-	if err := f.store.UpdateSession(ctx, session); err != nil {
+	current, found, err := f.store.GetSession(ctx, session.ID)
+	if err != nil || !found {
+		t.Fatalf("read current revision: found=%v err=%v", found, err)
+	}
+	session = current
+	if err := sqlitetest.ArchiveTask(ctx, f.store, session.ID); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	if deleted, err := f.store.DeleteTerminatedSession(ctx, session.ID); err != nil || !deleted {

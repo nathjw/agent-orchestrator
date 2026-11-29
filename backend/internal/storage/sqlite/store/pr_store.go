@@ -46,29 +46,36 @@ func (s *Store) WritePR(ctx context.Context, pr domain.PullRequest, checks []dom
 // because review polling runs at a slower and sometimes intentionally bounded
 // cadence than metadata/CI polling.
 func (s *Store) WriteSCMObservation(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode) error {
-	return s.writePR(ctx, pr, checks, reviews, threads, comments, reviewMode, false)
+	// Observers refresh unrelated tasks serially. A durable recovery owner must
+	// cause a retryable conflict, never park the shared observer behind it.
+	_, err := taskWriteUnderLease(ctx, s, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
+		return verifyTaskMutation(ctx, q, pr.SessionID)
+	}, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, false, true)
+	})
+	return err
 }
 
 // MarkPRMerged records the authoritative success returned by the provider's
 // merge endpoint without replacing concurrently refreshed CI or review facts.
 // The pr_cdc_update trigger emits the corresponding pr_updated event.
 func (s *Store) MarkPRMerged(ctx context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	rows, err := s.qr.MarkPRMerged(ctx, gen.MarkPRMergedParams{
-		MergeCommitSha: mergeCommitSHA,
-		StateChangedAt: sql.NullTime{Time: mergedAt, Valid: true},
-		UpdatedAt:      mergedAt,
-		ObservedAt:     sql.NullTime{Time: mergedAt, Valid: true},
-		URL:            prURL,
+	return s.mutatePR(ctx, prURL, func(ctx context.Context, q *gen.Queries) error {
+		rows, err := q.MarkPRMerged(ctx, gen.MarkPRMergedParams{
+			MergeCommitSha: mergeCommitSHA,
+			StateChangedAt: sql.NullTime{Time: mergedAt, Valid: true},
+			UpdatedAt:      mergedAt,
+			ObservedAt:     sql.NullTime{Time: mergedAt, Valid: true},
+			URL:            prURL,
+		})
+		if err != nil {
+			return fmt.Errorf("mark pr merged %s: %w", prURL, err)
+		}
+		if rows != 1 {
+			return fmt.Errorf("mark pr merged %s: updated %d rows", prURL, rows)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("mark pr merged %s: %w", prURL, err)
-	}
-	if rows != 1 {
-		return fmt.Errorf("mark pr merged %s: updated %d rows", prURL, rows)
-	}
-	return nil
 }
 
 // MarkPRState records the authoritative result of a provider close, reopen,
@@ -81,58 +88,84 @@ func (s *Store) MarkPRState(ctx context.Context, prURL string, state domain.PRSt
 	default:
 		return fmt.Errorf("mark pr state %s: unsupported state %q", prURL, state)
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	// Closing keeps a draft a draft, as the providers do, so reopening it brings
-	// back a draft; the other states say outright whether the PR is one.
-	draft := state == domain.PRStateDraft
-	if state == domain.PRStateClosed {
-		current, err := s.qw.GetPR(ctx, prURL)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("mark pr state %s: updated 0 rows", prURL)
+	return s.mutatePR(ctx, prURL, func(ctx context.Context, q *gen.Queries) error {
+		// Closing keeps a draft a draft, as the providers do, so reopening it brings
+		// back a draft; the other states say outright whether the PR is one.
+		draft := state == domain.PRStateDraft
+		if state == domain.PRStateClosed {
+			current, err := q.GetPR(ctx, prURL)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("mark pr state %s: updated 0 rows", prURL)
+			}
+			if err != nil {
+				return fmt.Errorf("mark pr state %s: %w", prURL, err)
+			}
+			draft = current.IsDraft != 0
 		}
+		rows, err := q.MarkPRState(ctx, gen.MarkPRStateParams{
+			PRState:        state,
+			IsDraft:        boolInt(draft),
+			IsClosed:       boolInt(state == domain.PRStateClosed),
+			StateChangedAt: sql.NullTime{Time: changedAt, Valid: true},
+			UpdatedAt:      changedAt,
+			URL:            prURL,
+		})
 		if err != nil {
 			return fmt.Errorf("mark pr state %s: %w", prURL, err)
 		}
-		draft = current.IsDraft != 0
-	}
-	rows, err := s.qw.MarkPRState(ctx, gen.MarkPRStateParams{
-		PRState:        state,
-		IsDraft:        boolInt(draft),
-		IsClosed:       boolInt(state == domain.PRStateClosed),
-		StateChangedAt: sql.NullTime{Time: changedAt, Valid: true},
-		UpdatedAt:      changedAt,
-		URL:            prURL,
+		if rows != 1 {
+			return fmt.Errorf("mark pr state %s: updated %d rows", prURL, rows)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("mark pr state %s: %w", prURL, err)
-	}
-	if rows != 1 {
-		return fmt.Errorf("mark pr state %s: updated %d rows", prURL, rows)
-	}
-	return nil
 }
 
 // UpsertPRReviewComment stores one just-posted review-thread reply so the view
 // shows it before the next review observation, which reconciles it.
 func (s *Store) UpsertPRReviewComment(ctx context.Context, prURL string, comment domain.PullRequestComment) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.UpsertPRComment(ctx, genCommentParams(prURL, comment)); err != nil {
-		return fmt.Errorf("upsert pr review comment %s/%s: %w", prURL, comment.ID, err)
-	}
-	return nil
+	return s.mutatePR(ctx, prURL, func(ctx context.Context, q *gen.Queries) error {
+		if err := q.UpsertPRComment(ctx, genCommentParams(prURL, comment)); err != nil {
+			return fmt.Errorf("upsert pr review comment %s/%s: %w", prURL, comment.ID, err)
+		}
+		return nil
+	})
 }
 
 // ClaimPR moves (or creates) a PR row to pr.SessionID and applies the live SCM
 // observation in the same transaction. The session_id update is what fires the
 // pr_session_changed CDC trigger added in migration 0005.
 func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, allowActiveTakeover bool) (ports.ClaimOutcome, error) {
+	pr = normalizedPRIdentity(pr)
+	var err error
+	pr, err = resolveWeakPRAlias(ctx, s.qr, pr)
+	if err != nil {
+		return ports.ClaimOutcome{}, err
+	}
+
+	initial, err := findPRIdentityCandidates(ctx, s.qr, pr)
+	if err != nil {
+		return ports.ClaimOutcome{}, err
+	}
+	owners := map[domain.SessionID]bool{pr.SessionID: true}
+	ids := []domain.SessionID{pr.SessionID}
+	for _, candidate := range initial {
+		owners[candidate.SessionID] = true
+		ids = append(ids, candidate.SessionID)
+	}
+	ctx, release, err := s.acquireTaskPhysicalMany(ctx, ids...)
+	if err != nil {
+		return ports.ClaimOutcome{}, err
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	pr = normalizedPRIdentity(pr)
 	var outcome ports.ClaimOutcome
-	err := s.inTx(ctx, "claim pr", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "claim pr", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, pr.SessionID); err != nil {
+			return err
+		}
 		var err error
 		pr, err = resolveWeakPRAlias(ctx, q, pr)
 		if err != nil {
@@ -147,11 +180,18 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 			if err != nil {
 				return err
 			}
+
+			if !owners[owner.SessionID] {
+				return domain.ErrTaskChanged
+			}
 			if owner.SessionID == pr.SessionID {
 				continue
 			}
 			if outcome.PreviousOwner != "" && outcome.PreviousOwner != owner.SessionID {
 				return fmt.Errorf("pr identity resolves to multiple sessions: %s and %s", outcome.PreviousOwner, owner.SessionID)
+			}
+			if err := verifyTaskMutation(ctx, q, owner.SessionID); err != nil {
+				return err
 			}
 			outcome.PreviousOwner = owner.SessionID
 			outcome.OwnerTerminated = owner.IsTerminated
@@ -172,9 +212,7 @@ func (s *Store) ClaimPR(ctx context.Context, pr domain.PullRequest, checks []dom
 }
 
 func (s *Store) writePR(ctx context.Context, pr domain.PullRequest, checks []domain.PullRequestCheck, reviews []domain.PullRequestReview, threads []domain.PullRequestReviewThread, comments []domain.PullRequestComment, reviewMode ports.ReviewWriteMode, replaceLegacyComments bool) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "write pr observation", func(q *gen.Queries) error {
+	return s.taskWrite(ctx, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
 		return writePRRows(ctx, q, pr, checks, reviews, threads, comments, reviewMode, replaceLegacyComments, true)
 	})
 }
@@ -512,12 +550,12 @@ func (s *Store) GetPRLastNudgeSignature(ctx context.Context, url string) (string
 // UpdatePRLastNudgeSignature overwrites the persisted nudge-dedup JSON payload
 // for a PR. A no-op when the URL has no pr row yet.
 func (s *Store) UpdatePRLastNudgeSignature(ctx context.Context, url, payload string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.UpdatePRLastNudgeSignature(ctx, gen.UpdatePRLastNudgeSignatureParams{LastNudgeSignature: payload, URL: url}); err != nil {
-		return fmt.Errorf("update pr nudge signature %s: %w", url, err)
-	}
-	return nil
+	return s.mutatePR(ctx, url, func(ctx context.Context, q *gen.Queries) error {
+		if err := q.UpdatePRLastNudgeSignature(ctx, gen.UpdatePRLastNudgeSignatureParams{LastNudgeSignature: payload, URL: url}); err != nil {
+			return fmt.Errorf("update pr nudge signature %s: %w", url, err)
+		}
+		return nil
+	})
 }
 
 // RecordRepositoryRename stores the provider's current name for a renamed or
@@ -629,9 +667,7 @@ func (s *Store) ListPRComments(ctx context.Context, prURL string) ([]domain.Pull
 // all of its comments locally. The two updates share the writer lock so a
 // concurrent observation cannot interleave with the targeted state change.
 func (s *Store) MarkPRReviewThreadResolved(ctx context.Context, prURL, threadID string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.inTx(ctx, "mark pr review thread resolved", func(q *gen.Queries) error {
+	return s.mutatePR(ctx, prURL, func(ctx context.Context, q *gen.Queries) error {
 		if _, err := q.MarkPRReviewThreadResolved(ctx, gen.MarkPRReviewThreadResolvedParams{PRURL: prURL, ThreadID: threadID}); err != nil {
 			return fmt.Errorf("mark pr review thread resolved %s/%s: %w", prURL, threadID, err)
 		}
@@ -943,4 +979,36 @@ func timeFromNull(t sql.NullTime) time.Time {
 		return time.Time{}
 	}
 	return t.Time
+}
+
+func (s *Store) mutatePR(ctx context.Context, url string, fn func(context.Context, *gen.Queries) error) error {
+	pr, err := s.qr.GetPR(ctx, url)
+	if errors.Is(err, sql.ErrNoRows) {
+		if err := s.writeMu.LockContext(ctx); err != nil {
+			return err
+		}
+		defer s.writeMu.Unlock()
+		return s.inTx(ctx, "mutate absent pr", func(q *gen.Queries) error {
+			if _, err := q.GetPR(ctx, url); !errors.Is(err, sql.ErrNoRows) {
+				if err != nil {
+					return err
+				}
+				return domain.ErrTaskChanged
+			}
+			return fn(ctx, q)
+		})
+	}
+	if err != nil {
+		return err
+	}
+	return s.taskWrite(ctx, pr.SessionID, func(ctx context.Context, q *gen.Queries) error {
+		current, err := q.GetPR(ctx, url)
+		if err != nil {
+			return err
+		}
+		if current.SessionID != pr.SessionID {
+			return domain.ErrTaskChanged
+		}
+		return fn(ctx, q)
+	})
 }

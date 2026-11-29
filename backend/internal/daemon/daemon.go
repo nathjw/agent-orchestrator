@@ -265,6 +265,16 @@ func Run() (retErr error) {
 	// through the CDC change_log -- only session-state events do.
 	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
 	managedPreview := previewserver.New(log, cfg.DataDir)
+	managedPreview.SetStartAdmission(func(ctx context.Context, id domain.SessionID) error {
+		blocked, err := store.TaskAgentInputBlocked(ctx, id)
+		if err != nil {
+			return err
+		}
+		if blocked {
+			return previewserver.Error{Code: "TASK_EXECUTION_CLOSED", Message: "Task execution is closed; explicitly resume the task before starting a preview"}
+		}
+		return nil
+	})
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
 	// links to it over the terminal mux (ch "panes").
@@ -362,6 +372,9 @@ func Run() (retErr error) {
 		ReconcileOutputType: lcStack.LCM.ReconcileSessionOutputType,
 		HibernationEnabled:  settingsSvc.ChatHibernationEnabled,
 		AppRunID:            cfg.AppRunID,
+		StopTaskProviderHosts: func(ctx context.Context, id domain.SessionID) error {
+			return persistenthost.ShutdownTaskHosts(ctx, cfg.DataDir, string(id))
+		},
 		StopProviderHost: func(ctx context.Context, id domain.SessionID) error {
 			return persistenthost.Shutdown(ctx, cfg.DataDir, string(id))
 		},
@@ -1174,6 +1187,9 @@ func Run() (retErr error) {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					if err := sessMgr.CompleteSettledTasks(ctx); err != nil && ctx.Err() == nil {
+						log.Warn("task completion sweep failed", "err", err)
+					}
 					if !settingsSvc.ChatHibernationEnabled() {
 						continue
 					}

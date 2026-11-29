@@ -7698,8 +7698,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Archive a merged task only while its lead and additional agents are
-        verified inactive
+      summary: Archive a task whose durable lifecycle is completed
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/artifact-events:
@@ -13594,6 +13593,134 @@ paths:
       summary: Read queue-owned task-agent preset snapshots
       tags:
       - projects
+  /api/v1/sessions/{sessionId}/workflow:
+    get:
+      operationId: getTaskWorkflow
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskWorkflowResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: getTaskWorkflow
+      tags:
+      - sessions
+    post:
+      operationId: applyTaskCommand
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersTaskCommandRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskWorkflowResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: applyTaskCommand
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/workflow/recover:
+    post:
+      operationId: recoverTaskOperation
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersRecoverTaskOperationRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskWorkflowResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: recoverTaskOperation
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -19393,6 +19520,14 @@ components:
       - kind
       - title
       type: object
+    ControllersRecoverTaskOperationRequest:
+      properties:
+        operationId:
+          minLength: 1
+          type: string
+      required:
+      - operationId
+      type: object
     ControllersRequestRereviewRequest:
       properties:
         pullRequestUrl:
@@ -19738,6 +19873,14 @@ components:
           type: boolean
         taskAgentStopPending:
           type: boolean
+        taskLifecycle:
+          enum:
+          - open
+          - completed
+          - archived
+          type: string
+        taskOperationId:
+          type: string
         taskParentId:
           type: string
         terminalGeneration:
@@ -19813,6 +19956,41 @@ components:
           type: boolean
       required:
       - enabled
+      type: object
+    ControllersTaskCommandRequest:
+      properties:
+        command:
+          enum:
+          - complete
+          - archive
+          - stop_and_archive
+          - reopen
+          - restore
+          type: string
+        expectedRevision:
+          format: int64
+          minimum: 0
+          type: integer
+        reason:
+          enum:
+          - accepted
+          - prs_settled
+          type: string
+        requestId:
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+      - requestId
+      - command
+      - expectedRevision
+      type: object
+    ControllersTaskWorkflowResponse:
+      properties:
+        task:
+          $ref: '#/components/schemas/DomainTaskWorkflow'
+      required:
+      - task
       type: object
     ConversationAccountPayload:
       properties:
@@ -21515,6 +21693,95 @@ components:
       - revision
       - selection
       - sourceRole
+      type: object
+    DomainTaskOperation:
+      properties:
+        command:
+          enum:
+          - complete
+          - archive
+          - stop_and_archive
+          - reopen
+          - restore
+          type: string
+        createdAt:
+          format: date-time
+          type: string
+        epoch:
+          format: int64
+          type: integer
+        error:
+          type: string
+        id:
+          type: string
+        phase:
+          enum:
+          - requested
+          - draining
+          - stopping
+          - committing
+          - recovery_required
+          - succeeded
+          - failed
+          - cancelled
+          type: string
+        reason:
+          type: string
+        requestId:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        taskId:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - id
+      - taskId
+      - requestId
+      - command
+      - phase
+      - epoch
+      - revision
+      - createdAt
+      - updatedAt
+      type: object
+    DomainTaskWorkflow:
+      properties:
+        completedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        completionReason:
+          type: string
+        epoch:
+          format: int64
+          type: integer
+        lifecycle:
+          enum:
+          - open
+          - completed
+          - archived
+          type: string
+        operation:
+          $ref: '#/components/schemas/DomainTaskOperation'
+        revision:
+          format: int64
+          type: integer
+        taskId:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - taskId
+      - lifecycle
+      - epoch
+      - revision
+      - updatedAt
       type: object
     EditConversationMessageRequest:
       properties:
@@ -23817,6 +24084,7 @@ components:
           - native
           - saved_prompt
           - fresh
+          - restored
           type: string
         session:
           $ref: '#/components/schemas/ControllersSessionView'

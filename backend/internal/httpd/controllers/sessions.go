@@ -284,6 +284,9 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
+	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
+	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)
+	r.Post("/sessions/{sessionId}/workflow/recover", c.recoverTaskOperation)
 	r.Post("/sessions/{sessionId}/kill", c.kill)
 	r.Post("/sessions/{sessionId}/rollback", c.rollback)
 	r.Post("/sessions/{sessionId}/send", c.send)
@@ -2947,6 +2950,8 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
 		Session:            s,
+		TaskLifecycle:      s.TaskLifecycle,
+		TaskOperationID:    s.TaskOperationID,
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
 		PreviewURL:         s.Metadata.PreviewURL,

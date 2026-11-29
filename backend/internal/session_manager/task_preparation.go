@@ -62,12 +62,14 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 		return "", fmt.Errorf("prepare task workspace: reserve session: %w", err)
 	}
 	branch := DefaultSpawnBranch(rec.ID, domain.KindWorker, sessionPrefix(project), project.Kind.WithDefault(), m.dataDir)
-	rec.Metadata.Branch = branch
-	if err := m.store.UpdateSession(ctx, rec); err != nil {
+	published, err := m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) { current.Metadata.Branch = branch; return true, nil })
+	if err != nil {
 		m.rollbackSpawnSeedRowAfterFailure(ctx, rec.ID)
 		m.taskPreparationsMu.Unlock()
 		return "", fmt.Errorf("prepare task workspace: reserve branch: %w", err)
 	}
+
+	rec = published
 
 	prepCtx, cancel := context.WithCancel(m.backgroundContext)
 	prep := &taskPreparation{
@@ -250,9 +252,15 @@ func (m *Manager) cleanupTaskPreparation(ctx context.Context, prep *taskPreparat
 			return err
 		}
 		if ok {
-			rec.Metadata.WorkspacePath = ""
-			rec.Metadata.WorkspaceRepoPath = ""
-			if err := m.store.UpdateSession(ctx, rec); err != nil {
+			_, err = m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+				if current.Metadata.WorkspacePath != rec.Metadata.WorkspacePath {
+					return false, domain.ErrSessionChanged
+				}
+				current.Metadata.WorkspacePath = ""
+				current.Metadata.WorkspaceRepoPath = ""
+				return true, nil
+			})
+			if err != nil {
 				return err
 			}
 			m.rollbackSpawnSeedRow(ctx, prep.record.ID)

@@ -390,7 +390,11 @@ func TestActivateConversationBranchRollsBackWhenSessionCannotMove(t *testing.T) 
 	if err := s.CreateConversationBranch(ctx, branch, testNow); err != nil {
 		t.Fatalf("CreateConversationBranch: %v", err)
 	}
-	session.IsTerminated = true
+	if err := s.SettleOrphanedTurns(ctx, session.ID, testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	session = reloadSessionRecord(t, s, session.ID)
+	session = archiveTaskFixture(t, s, session)
 	if err := s.UpdateSession(ctx, session); err != nil {
 		t.Fatalf("terminate session: %v", err)
 	}
@@ -542,6 +546,9 @@ func TestBeginEditProviderWorkUsesCurrentConversationOwner(t *testing.T) {
 			s := newTestStore(t)
 			seedProject(t, s, "edit-owner")
 			rec := sampleRecord("edit-owner")
+			if tt.scope == domain.ConversationScopeProject {
+				rec.Kind = domain.KindOrchestrator
+			}
 			rec.Mode = tt.mode
 			rec.Metadata.ControllerGeneration = "generation-source"
 			source, err := s.CreateSession(ctx, rec)
@@ -1092,6 +1099,7 @@ func TestCommitChatSpawnMovesOnlyUndispatchedIntakeToProviderBoundary(t *testing
 	appendTurn(session.ID, "", "turn-intake", "opening brief")
 
 	committedAt := testNow.Add(time.Minute)
+	session = reloadSessionRecord(t, s, session.ID)
 	session.ProvisionState = domain.SessionProvisionReady
 	session.Metadata.ProviderConversationID = "thread-fresh"
 	session.Metadata.ControllerGeneration = "generation-fresh"

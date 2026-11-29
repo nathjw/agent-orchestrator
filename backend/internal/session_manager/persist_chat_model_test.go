@@ -89,7 +89,6 @@ func TestPersistChatModelPreservesConcurrentLifecycleUpdate(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read concurrent state: ok=%v err=%v", ok, err)
 	}
-	newer.IsTerminated = true
 	newer.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: now.Add(time.Second)}
 	newer.Metadata.RuntimeHandleID = ""
 	newer.Metadata.ProviderConversationID = "provider-new"
@@ -108,7 +107,7 @@ func TestPersistChatModelPreservesConcurrentLifecycleUpdate(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read result: ok=%v err=%v", ok, err)
 	}
-	if got.Metadata.Model != "5.6-luna" || !got.IsTerminated ||
+	if got.Metadata.Model != "5.6-luna" || got.IsTerminated ||
 		got.Activity.State != domain.ActivityExited || got.Metadata.RuntimeHandleID != "" ||
 		got.Metadata.ProviderConversationID != "provider-new" ||
 		got.Metadata.ControllerGeneration != "generation-new" {

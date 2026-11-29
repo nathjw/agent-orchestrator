@@ -95,6 +95,9 @@ func (s *Store) CreateReviewConversation(ctx context.Context, id, reviewID strin
 	var conversation domain.ConversationRecord
 	rootBranchID := id + ":root"
 	if err := s.inTx(ctx, "insert reviewer conversation", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, session); err != nil {
+			return err
+		}
 		review, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
 			return fmt.Errorf("select reviewer %s: %w", reviewID, err)
@@ -590,9 +593,18 @@ func (s *Store) CreateAndActivateConversationBranch(
 // target harness/controller metadata. Provider startup happens before this
 // method; until it commits, the old branch remains the durable owner.
 func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionRecord, branch domain.ConversationBranch, generation string, settings domain.ConversationSettings, activity domain.ConversationActivity) error {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, rec.ID)
+	if mutationErr != nil {
+		return mutationErr
+	}
+	defer releaseMutation()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "commit provider switch", func(q *gen.Queries) error {
+		if err := updateSessionRow(ctx, q, rec); err != nil {
+			return fmt.Errorf("update switched session: %w", err)
+		}
 		if err := insertAndActivateConversationBranchTx(ctx, q, branch, rec.UpdatedAt); err != nil {
 			return err
 		}
@@ -603,9 +615,6 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 			return fmt.Errorf("move session controller: %w", err)
 		} else if sessionRows != 1 {
 			return fmt.Errorf("move session controller: live chat session %s not found", rec.ID)
-		}
-		if err := q.UpdateSession(ctx, recordToUpdate(rec)); err != nil {
-			return fmt.Errorf("update switched session: %w", err)
 		}
 		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
 			Model: nullableString(settings.Model), ReasoningEffort: nullableString(settings.ReasoningEffort),
@@ -642,10 +651,22 @@ func (s *Store) CreateAndActivateReviewConversationBranch(
 	generation string,
 	now time.Time,
 ) error {
+	review, err := s.qr.GetReviewByID(ctx, reviewID)
+	if err != nil {
+		return err
+	}
+	ctx, release, err := s.acquireTaskPhysical(ctx, review.SessionID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
 	return s.inTx(ctx, "create and activate reviewer conversation branch", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, review.SessionID); err != nil {
+			return err
+		}
 		if err := insertAndActivateConversationBranchTx(ctx, q, branch, now); err != nil {
 			return err
 		}
@@ -721,6 +742,12 @@ func (s *Store) commitChatSpawn(
 	handoff *domain.ChatProviderHandoff,
 	prepare func(context.Context) error,
 ) error {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, rec.ID)
+	if mutationErr != nil {
+		return mutationErr
+	}
+	defer releaseMutation()
+
 	if rec.ID == "" || branch.ID == "" || branch.ConversationID == "" ||
 		branch.SessionID != rec.ID || branch.ParentBranchID == "" ||
 		branch.ProviderConversationID == "" ||
@@ -735,6 +762,9 @@ func (s *Store) commitChatSpawn(
 		owner, err := q.GetSession(ctx, rec.ID)
 		if err != nil {
 			return fmt.Errorf("select Chat session %s: %w", rec.ID, err)
+		}
+		if owner.Revision != rec.Revision {
+			return domain.ErrSessionChanged
 		}
 		if domain.NormalizeSessionMode(owner.SessionMode) != domain.SessionModeChat {
 			return fmt.Errorf("session %s is not in Chat mode", rec.ID)
@@ -823,6 +853,14 @@ func (s *Store) commitChatSpawn(
 			if err := prepare(txCtx); err != nil {
 				return fmt.Errorf("project native provider history: %w", err)
 			}
+			// Our own projection advanced the row inside this transaction. The
+			// initial revision check rejected external stale snapshots; writeMu
+			// and the transaction exclude other writers until publication.
+			current, err := q.GetSession(ctx, rec.ID)
+			if err != nil {
+				return err
+			}
+			rec.Revision = current.Revision
 		}
 		if err := updateSessionRow(ctx, q, rec); err != nil {
 			return fmt.Errorf("commit Chat session owner: %w", err)
@@ -1315,6 +1353,14 @@ func (s *Store) appendUserMessage(
 	autoResume bool,
 	now time.Time,
 ) (created bool, err error) {
+	// A caller may hold the controller's send lock. Fail a raced durable
+	// ownership check inside the transaction instead of waiting while holding
+	// a lock that the stopping operation needs.
+	ctx, release, err := s.acquireTaskPhysical(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if generation == "" && reviewID == "" {
@@ -1385,6 +1431,9 @@ func (s *Store) appendUserMessage(
 	}
 
 	err = s.inTx(ctx, "append user message", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, session); err != nil {
+			return err
+		}
 		if autoResume {
 			source, err := q.SelectConversationTurnByID(ctx, retryOfTurnID)
 			if err != nil {
@@ -2089,21 +2138,34 @@ func (s *Store) SetConversationSettings(
 	settings domain.ConversationSettings,
 	now time.Time,
 ) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
-		Model:           nullableString(settings.Model),
-		ReasoningEffort: nullableString(settings.ReasoningEffort),
-		ApprovalMode:    nullableString(string(settings.ApprovalMode)),
-		OpencodeMode:    settings.OpenCodeMode,
-		UpdatedAt:       now,
-		ID:              conversationID,
-
-		AutoCompactWindow: settings.AutoCompactWindow,
-	}); err != nil {
-		return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+	ctx, release, err := s.acquireConversationPhysical(ctx, conversationID)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer release()
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "update conversation settings", func(q *gen.Queries) error {
+		if err := requireConversationMutation(ctx, q, conversationID); err != nil {
+			return err
+		}
+
+		if err := q.UpdateConversationTurnSettings(ctx, gen.UpdateConversationTurnSettingsParams{
+			Model:           nullableString(settings.Model),
+			ReasoningEffort: nullableString(settings.ReasoningEffort),
+			ApprovalMode:    nullableString(string(settings.ApprovalMode)),
+			OpencodeMode:    settings.OpenCodeMode,
+			UpdatedAt:       now,
+			ID:              conversationID,
+
+			AutoCompactWindow: settings.AutoCompactWindow,
+		}); err != nil {
+			return fmt.Errorf("set conversation settings for %s: %w", conversationID, err)
+		}
+		return nil
+	})
 }
 
 // MarkCompacted records that the conversation's history was summarized to reclaim
@@ -2722,10 +2784,19 @@ func (s *Store) ListQueuedBatch(ctx context.Context, conversationID string, limi
 // row becomes the provider turn for a normal drain. Other rows are reserved as
 // members of that input. A steer reserves every row without starting a new turn.
 func (s *Store) ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
 	err := s.inTx(ctx, "claim queued batch", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
 		if err != nil {
 			return err
@@ -2771,6 +2842,12 @@ func (s *Store) CompleteQueuedBatch(ctx context.Context, conversationID string, 
 	if len(turnIDs) == 0 {
 		return nil
 	}
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete queued batch", func(q *gen.Queries) error {
@@ -2844,10 +2921,19 @@ func (s *Store) ReserveQueuedTurnsForPromotion(
 	conversationID, turnID string,
 	now time.Time,
 ) ([]domain.QueuedTurn, error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var batch []domain.QueuedTurn
 	err := s.inTx(ctx, "reserve queued turns for promotion", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
 		rows, err := q.SelectQueuedConversationBatch(ctx, conversationID)
 		if err != nil {
 			return err
@@ -3727,6 +3813,12 @@ func (s *Store) projectProviderEvent(
 			providerEventID, method, payloadJSON, now, project,
 		)
 	}
+	ctx, release, err := s.acquireTaskPhysical(ctx, session)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -3758,6 +3850,13 @@ func projectProviderEventTx(
 	now time.Time,
 	project func(context.Context) error,
 ) (bool, error) {
+	if err := requireTaskObservation(ctx, q, session); err != nil {
+		if errors.Is(err, domain.ErrTaskExecutionClosed) {
+			return false, nil
+		}
+		return false, err
+	}
+
 	if reviewID != "" {
 		owner, err := q.GetReviewByID(ctx, reviewID)
 		if err != nil {
@@ -5308,22 +5407,37 @@ func (s *Store) QueuedEditDelivery(ctx context.Context, conversationID, clientMe
 func reserveConversationDelivery[Row, Delivery any](
 	ctx context.Context,
 	s *Store,
-	insert func(context.Context) (int64, error),
-	load func(context.Context) (Row, error),
+	conversationID string,
+	insert func(context.Context, *gen.Queries) (int64, error),
+	load func(context.Context, *gen.Queries) (Row, error),
 	toDomain func(Row) Delivery,
 	insertError, loadError string,
 ) (delivery Delivery, created bool, err error) {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return delivery, false, admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := insert(ctx)
-	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", insertError, err)
-	}
-	row, err := load(ctx)
-	if err != nil {
-		return delivery, false, fmt.Errorf("%s: %w", loadError, err)
-	}
-	return toDomain(row), rows == 1, nil
+	err = s.inTx(ctx, "reserve conversation delivery", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
+		rows, err := insert(ctx, q)
+		if err != nil {
+			return fmt.Errorf("%s: %w", insertError, err)
+		}
+		row, err := load(ctx, q)
+		if err != nil {
+			return fmt.Errorf("%s: %w", loadError, err)
+		}
+		delivery = toDomain(row)
+		created = rows == 1
+		return nil
+	})
+	return delivery, created, err
 }
 
 // EditDelivery loads the durable outcome for one caller-owned inline edit key.
@@ -5355,15 +5469,16 @@ func (s *Store) ReserveEditDelivery(
 	return reserveConversationDelivery(
 		ctx,
 		s,
-		func(ctx context.Context) (int64, error) {
-			return s.qw.InsertConversationEditDeliveryReservation(ctx,
+		conversationID,
+		func(ctx context.Context, q *gen.Queries) (int64, error) {
+			return q.InsertConversationEditDeliveryReservation(ctx,
 				gen.InsertConversationEditDeliveryReservationParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 					RequestJson: requestJSON, CreatedAt: now,
 				})
 		},
-		func(ctx context.Context) (gen.ConversationEditDelivery, error) {
-			return s.qw.SelectConversationEditDelivery(ctx,
+		func(ctx context.Context, q *gen.Queries) (gen.ConversationEditDelivery, error) {
+			return q.SelectConversationEditDelivery(ctx,
 				gen.SelectConversationEditDeliveryParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 				})
@@ -5392,18 +5507,28 @@ func (s *Store) RecoverCompletedEditDelivery(ctx context.Context, conversationID
 
 // BeginEditProviderWork fences retries before any provider operation can occur.
 func (s *Store) BeginEditProviderWork(ctx context.Context, conversationID, clientMessageID, generation string) error {
+	ctx, release, err := s.acquireConversationPhysical(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	defer release()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.BeginConversationEditProviderWork(ctx, gen.BeginConversationEditProviderWorkParams{
-		ConversationID: conversationID, ClientMessageID: clientMessageID, Generation: generation,
+	return s.inTx(ctx, "begin edit provider work", func(q *gen.Queries) error {
+		if err := requireConversationExecution(ctx, q, conversationID); err != nil {
+			return err
+		}
+		rows, err := q.BeginConversationEditProviderWork(ctx, gen.BeginConversationEditProviderWorkParams{
+			ConversationID: conversationID, ClientMessageID: clientMessageID, Generation: generation,
+		})
+		if err != nil {
+			return fmt.Errorf("begin edit provider work: %w", err)
+		}
+		if rows != 1 {
+			return errors.New("edit provider work already started or controller replaced")
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("begin edit provider work: %w", err)
-	}
-	if rows != 1 {
-		return errors.New("edit provider work already started or controller replaced")
-	}
-	return nil
 }
 
 // CompleteEditDelivery attaches the replacement turn to its branch and records
@@ -5527,15 +5652,16 @@ func (s *Store) ReserveSteerDelivery(
 	return reserveConversationDelivery(
 		ctx,
 		s,
-		func(ctx context.Context) (int64, error) {
-			return s.qw.InsertConversationSteerDeliveryReservation(ctx,
+		conversationID,
+		func(ctx context.Context, q *gen.Queries) (int64, error) {
+			return q.InsertConversationSteerDeliveryReservation(ctx,
 				gen.InsertConversationSteerDeliveryReservationParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 					RequestJson: requestJSON, CreatedAt: now,
 				})
 		},
-		func(ctx context.Context) (gen.ConversationSteerDelivery, error) {
-			return s.qw.SelectConversationSteerDelivery(ctx,
+		func(ctx context.Context, q *gen.Queries) (gen.ConversationSteerDelivery, error) {
+			return q.SelectConversationSteerDelivery(ctx,
 				gen.SelectConversationSteerDeliveryParams{
 					ConversationID: conversationID, ClientMessageID: clientMessageID,
 				})
@@ -5566,6 +5692,12 @@ func (s *Store) CompleteSteerBatchDelivery(
 	turnIDs []string,
 	now time.Time,
 ) error {
+	ctx, release, admissionErr := s.acquireConversationPhysical(ctx, conversationID)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "complete steer delivery", func(q *gen.Queries) error {

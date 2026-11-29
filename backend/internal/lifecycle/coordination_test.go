@@ -23,7 +23,11 @@ func TestRecoveredCoordinationCompletionPreservesNewerHumanPrompt(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	work := domain.CoordinationWork{ID: "review-one", CallerSessionID: "caller-one", TargetSessionID: rec.ID, Operation: "send", RequestHash: "fixture", PayloadJSON: `{}`, CreatedAt: now}
+	caller, err := st.CreateSession(ctx, domain.SessionRecord{Kind: domain.KindOrchestrator, Harness: domain.HarnessDeepSeek, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := domain.CoordinationWork{ID: "review-one", CallerSessionID: caller.ID, TargetSessionID: rec.ID, Operation: "send", RequestHash: "fixture", PayloadJSON: `{}`, CreatedAt: now}
 	if _, _, err := st.ReserveCoordinationWork(ctx, work); err != nil {
 		t.Fatal(err)
 	}

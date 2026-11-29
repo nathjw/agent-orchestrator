@@ -114,7 +114,7 @@ it("opens the full completed task count for the menu's project and host", async 
 		id: "shared-project", name: `Project on ${hostId}`, hostId, path: "/project",
 		sessions: (hostId === "host-b" ? ["done-one", "done-two"] : ["other-host"]).map((id) => ({
 			id, title: id, hostId, workspaceId: "shared-project", workspaceName: "Project",
-			provider: "codex", status: "merged", statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "" },
+			provider: "codex", taskLifecycle: "completed", status: "merged", statusReadiness: "ready", activity: { state: "idle", lastActivityAt: "" },
 			prs: [], updatedAt: "2026-11-29T00:00:00Z",
 		})),
 	}));

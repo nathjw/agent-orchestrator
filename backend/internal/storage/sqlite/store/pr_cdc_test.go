@@ -469,7 +469,7 @@ func TestClaimPRTakeoverAppliesNewOwnerAutoInjectCI(t *testing.T) {
 	if got, _, _ := s.GetPR(ctx, pr.URL); !got.AutoInjectCI {
 		t.Fatal("first claim did not snapshot the enabled CI injection policy")
 	}
-	first.IsTerminated = true
+	first = archiveTaskFixture(t, s, first)
 	first.UpdatedAt = time.Now().UTC().Truncate(time.Second)
 	if err := s.UpdateSession(ctx, first); err != nil {
 		t.Fatal(err)
@@ -538,7 +538,7 @@ func TestClaimPR_TakesOverTerminatedOwnerAndEmitsSessionChangedCDC(t *testing.T)
 	if _, err := s.ClaimPR(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve, true); err != nil {
 		t.Fatal(err)
 	}
-	first.IsTerminated = true
+	first = archiveTaskFixture(t, s, first)
 	first.UpdatedAt = time.Now().UTC().Truncate(time.Second)
 	if err := s.UpdateSession(ctx, first); err != nil {
 		t.Fatal(err)

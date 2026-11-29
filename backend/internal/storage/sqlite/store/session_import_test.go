@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -88,7 +89,7 @@ func TestImportedWorkspacePublicationKeepsConcurrentSessionEdits(t *testing.T) {
 	if got.Metadata.WorkspacePath != "/workspace" || got.Metadata.DiffBaseSHA != "0123abcd" || got.Metadata.DiffBaseRef != "HEAD" {
 		t.Fatalf("workspace not recorded: %+v", got.Metadata)
 	}
-	got.IsTerminated = true
+	got = archiveTaskFixture(t, s, got)
 	if err := s.UpdateSession(ctx, got); err != nil {
 		t.Fatal(err)
 	}
@@ -188,11 +189,11 @@ func TestImportFactsSurviveOlderSessionWrites(t *testing.T) {
 	if ok, err := s.SetSessionImportWorkspace(ctx, created.ID, created.Metadata.ImportSource, &transferred, importWorkspace, time.Now()); err != nil || !ok {
 		t.Fatalf("transfer: %v %v", ok, err)
 	}
-	if err := s.UpdateSession(ctx, older); err != nil {
+	if err := s.UpdateSession(ctx, older); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	got, _, _ := s.GetSession(ctx, created.ID)
-	if got.Metadata.LatestUserPrompt != older.Metadata.LatestUserPrompt || !got.Metadata.ImportSource.Transferred {
+	if got.Metadata.LatestUserPrompt == older.Metadata.LatestUserPrompt || !got.Metadata.ImportSource.Transferred {
 		t.Fatalf("older snapshot undid the transfer: %+v", got.Metadata.ImportSource)
 	}
 	adopted := got
@@ -201,7 +202,7 @@ func TestImportFactsSurviveOlderSessionWrites(t *testing.T) {
 	if err := s.UpdateSession(ctx, adopted); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSession(ctx, older); err != nil {
+	if err := s.UpdateSession(ctx, older); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	got, _, _ = s.GetSession(ctx, created.ID)

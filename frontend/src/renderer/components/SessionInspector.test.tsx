@@ -2369,11 +2369,12 @@ describe("SessionInspector Activity section", () => {
       .closest("[data-testid='inspector-section']") as HTMLElement;
   const activitySection = () => within(activitySectionElement());
 
-  it("offers a managed resume only for an exited, nonterminated agent", async () => {
+  it.each(["open", "completed"] as const)("offers explicit Resume for an exited %s task", async (taskLifecycle) => {
     renderWithQuery(
       <SessionInspector
         session={session([], {
           status: "exited",
+          taskLifecycle,
           activity: { state: "exited", lastActivityAt: "2026-06-15T10:00:00Z" },
         })}
       />,

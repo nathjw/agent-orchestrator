@@ -16,12 +16,12 @@ import (
 )
 
 func TestColdCompletedReviewerRetainsUnverifiedProviderWithoutStartingRuntime(t *testing.T) {
-	st := openStore(t)
+	st := openStore(t, domain.KindWorker)
 	worker, _, err := st.GetSession(t.Context(), testSession)
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker.Kind, worker.ReviewerHarness = domain.KindWorker, domain.ReviewerCodex
+	worker.ReviewerHarness = domain.ReviewerCodex
 	worker.Metadata.WorkspacePath = t.TempDir()
 	if err := st.UpdateSession(t.Context(), worker); err != nil {
 		t.Fatal(err)

@@ -25,34 +25,43 @@ func (s *Store) CreateSessionInterfaceTransition(
 		return domain.SessionInterfaceTransition{}, false,
 			fmt.Errorf("create interface transition: history policy %q is invalid", rec.HistoryPolicy)
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	row, err := s.qw.InsertSessionInterfaceTransition(ctx, gen.InsertSessionInterfaceTransitionParams{
-		ID:                   rec.ID,
-		SessionID:            rec.SessionID,
-		SourceMode:           rec.SourceMode,
-		TargetMode:           rec.TargetMode,
-		Policy:               rec.Policy,
-		HistoryPolicy:        rec.HistoryPolicy,
-		Phase:                rec.Phase,
-		NativeConversationID: rec.NativeConversationID,
-		DegradedKind:         rec.DegradedKind,
-		CreatedAt:            rec.CreatedAt,
-		UpdatedAt:            rec.UpdatedAt,
-		SourceAccountID:      rec.SourceAccountID,
-		TargetAccountID:      rec.TargetAccountID,
+	type result struct {
+		transition domain.SessionInterfaceTransition
+		created    bool
+	}
+	out, err := taskExecutionWrite(ctx, s, rec.SessionID, func(ctx context.Context, q *gen.Queries) (result, error) {
+		apply := func() (domain.SessionInterfaceTransition, bool, error) {
+			row, err := q.InsertSessionInterfaceTransition(ctx, gen.InsertSessionInterfaceTransitionParams{
+				ID:                   rec.ID,
+				SessionID:            rec.SessionID,
+				SourceMode:           rec.SourceMode,
+				TargetMode:           rec.TargetMode,
+				Policy:               rec.Policy,
+				HistoryPolicy:        rec.HistoryPolicy,
+				Phase:                rec.Phase,
+				NativeConversationID: rec.NativeConversationID,
+				DegradedKind:         rec.DegradedKind,
+				CreatedAt:            rec.CreatedAt,
+				UpdatedAt:            rec.UpdatedAt,
+				SourceAccountID:      rec.SourceAccountID,
+				TargetAccountID:      rec.TargetAccountID,
+			})
+			if err == nil {
+				return transitionRowToDomain(row), true, nil
+			}
+			if !isSQLiteUnique(err) {
+				return domain.SessionInterfaceTransition{}, false, fmt.Errorf("create interface transition for %s: %w", rec.SessionID, err)
+			}
+			existing, lookupErr := q.GetActiveSessionInterfaceTransition(ctx, rec.SessionID)
+			if lookupErr != nil {
+				return domain.SessionInterfaceTransition{}, false, fmt.Errorf("read winning interface transition for %s: %w", rec.SessionID, lookupErr)
+			}
+			return transitionRowToDomain(existing), false, nil
+		}
+		row, created, err := apply()
+		return result{row, created}, err
 	})
-	if err == nil {
-		return transitionRowToDomain(row), true, nil
-	}
-	if !isSQLiteUnique(err) {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("create interface transition for %s: %w", rec.SessionID, err)
-	}
-	existing, lookupErr := s.qw.GetActiveSessionInterfaceTransition(ctx, rec.SessionID)
-	if lookupErr != nil {
-		return domain.SessionInterfaceTransition{}, false, fmt.Errorf("read winning interface transition for %s: %w", rec.SessionID, lookupErr)
-	}
-	return transitionRowToDomain(existing), false, nil
+	return out.transition, out.created, err
 }
 
 // CreateSessionInterfaceTransitionAfter claims a provider-history recovery
@@ -74,6 +83,9 @@ func (s *Store) CreateSessionInterfaceTransitionAfter(
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	err = s.inTx(ctx, "create interface transition after predecessor", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, rec.SessionID); err != nil {
+			return err
+		}
 		latest, lookupErr := q.GetLatestSessionInterfaceTransition(ctx, rec.SessionID)
 		if errors.Is(lookupErr, sql.ErrNoRows) {
 			return nil
@@ -279,6 +291,11 @@ func (s *Store) commitSessionControllerEpoch(
 	restore bool,
 	now time.Time,
 ) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskMutation(ctx, id)
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	tx, err := s.writeDB.BeginTx(ctx, nil)

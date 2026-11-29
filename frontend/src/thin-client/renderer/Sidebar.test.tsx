@@ -200,7 +200,7 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 
 it("puts board, work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
-	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { taskLifecycle: "completed", status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Ready to merge" })).toBeVisible();
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
@@ -239,7 +239,7 @@ it.each([
 });
 
 it("reveals the selected completed task", () => {
-	const task: WorkspaceSession = { id: "done", title: "Finished task", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", updatedAt: "2026-11-22T00:00:00Z", prs: [] };
+	const task: WorkspaceSession = { id: "done", title: "Finished task", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", taskLifecycle: "completed", updatedAt: "2026-11-22T00:00:00Z", prs: [] };
 	setup({ activeSessionId: task.id, workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task] }] });
 	expect(screen.getByRole("button", { name: "Completed (1)" })).toHaveAttribute("aria-expanded", "true");
 	expect(screen.getByRole("button", { name: task.title })).toBeVisible();
@@ -501,7 +501,7 @@ it("disables both creation entry points while project setup is pending and resto
 });
 
 it("opens a host-scoped completed task menu without expanding the group, including during search", async () => {
-	const done = (hostId: string): WorkspaceSession => ({ id: "done", title: "Finished task", workspaceId: "shared-id", workspaceName: "Project", hostId, provider: "codex", status: "merged", updatedAt: "2026-11-29T00:00:00Z", prs: [] });
+	const done = (hostId: string): WorkspaceSession => ({ id: "done", title: "Finished task", workspaceId: "shared-id", workspaceName: "Project", hostId, provider: "codex", status: "merged", taskLifecycle: "completed", updatedAt: "2026-11-29T00:00:00Z", prs: [] });
 	const props = setup({ workspaces: ["a", "b"].map((hostId) => ({ id: "shared-id", name: "Project", hostId, path: "/p", sessions: [done(hostId)] })) });
 	const user = userEvent.setup();
 	await user.click(screen.getByRole("button", { name: "Completed task actions in Project on Host B" }));
@@ -516,7 +516,7 @@ it("opens a host-scoped completed task menu without expanding the group, includi
 });
 
 it("disables archiving completed tasks on an offline host", async () => {
-	setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }], workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [{ id: "done", title: "Done", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", updatedAt: "", prs: [] }] }] });
+	setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }], workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [{ id: "done", title: "Done", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", taskLifecycle: "completed", updatedAt: "", prs: [] }] }] });
 	await userEvent.click(screen.getByRole("button", { name: "Completed task actions in P on Host B" }));
 	expect(screen.getByRole("menuitem", { name: "Archive all completed tasks" })).toHaveAttribute("aria-disabled", "true");
 });

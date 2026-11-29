@@ -251,7 +251,7 @@ func TestProvisionedWorkspaceRejectsTerminatedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	created.IsTerminated = true
+	created = archiveTaskFixture(t, s, created)
 	if err := s.UpdateSession(ctx, created); err != nil {
 		t.Fatal(err)
 	}
@@ -320,14 +320,14 @@ func TestUpdateSessionPreservesConcurrentProvisionState(t *testing.T) {
 				t.Fatalf("published provision state: session=%+v ok=%v err=%v", published, ok, err)
 			}
 			stale.Metadata.Model = "lifecycle update"
-			if err := s.UpdateSession(ctx, stale); err != nil {
+			if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 				t.Fatal(err)
 			}
 			got, ok, err := s.GetSession(ctx, created.ID)
 			if err != nil || !ok {
 				t.Fatalf("get updated session: %v, %v", ok, err)
 			}
-			if got.Metadata.Model != stale.Metadata.Model || got.ProvisionState != tc.state || got.ProvisionError != tc.cause {
+			if got.Metadata.Model == stale.Metadata.Model || got.ProvisionState != tc.state || got.ProvisionError != tc.cause {
 				t.Fatalf("stale lifecycle update overwrote provisioning facts: model=%q state=%q error=%q", got.Metadata.Model, got.ProvisionState, got.ProvisionError)
 			}
 		})
@@ -607,7 +607,7 @@ func TestRecordSessionLatestUserPromptIsNarrowAndMonotonic(t *testing.T) {
 		t.Fatalf("pane prompt checkpoint or owner facts = %+v", current)
 	}
 
-	current.IsTerminated = true
+	current = archiveTaskFixture(t, s, current)
 	current.UpdatedAt = promptAt.Add(time.Second)
 	if err := s.UpdateSession(ctx, current); err != nil {
 		t.Fatalf("terminate session: %v", err)
@@ -1052,6 +1052,10 @@ func TestDeleteSessionOnlyRemovesSeedRows(t *testing.T) {
 			}
 			if tt.prepare != nil {
 				tt.prepare(&created)
+				if created.IsTerminated {
+					created.IsTerminated = false
+					created = archiveTaskFixture(t, s, created)
+				}
 				if err := s.UpdateSession(ctx, created); err != nil {
 					t.Fatalf("prepare session: %v", err)
 				}
@@ -1096,7 +1100,7 @@ func TestSessionRenameUpdatesDisplayName(t *testing.T) {
 	if got.DisplayName != "Generated title" {
 		t.Fatalf("conditional rename not persisted: %+v", got)
 	}
-	got.IsTerminated = true
+	got = archiveTaskFixture(t, s, got)
 	if err := s.UpdateSession(ctx, got); err != nil {
 		t.Fatalf("terminate session: %v", err)
 	}
@@ -1267,7 +1271,9 @@ func TestSessionUpdateActivityAndTermination(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
 	seedProject(t, s, "mer")
-	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	rec := sampleRecord("mer")
+	rec.Kind = domain.KindOrchestrator
+	r, _ := s.CreateSession(ctx, rec)
 
 	r.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: r.CreatedAt}
 	r.IsTerminated = true
@@ -2692,15 +2698,15 @@ func TestUpdateSessionDoesNotOverwriteArtifactOutputColumns(t *testing.T) {
 		t.Fatalf("narrow write: %v, %v", applied, err)
 	}
 	stale.Metadata.Model = "stale full-row write"
-	if err := s.UpdateSession(ctx, stale); err != nil {
+	if err := s.UpdateSession(ctx, stale); !errors.Is(err, domain.ErrSessionChanged) {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetSession(ctx, created.ID)
 	if err != nil || !ok {
 		t.Fatalf("get session: %v, %v", ok, err)
 	}
-	if got.Metadata.Model != stale.Metadata.Model {
-		t.Fatalf("model = %q, want the full-row write applied", got.Metadata.Model)
+	if got.Metadata.Model == stale.Metadata.Model {
+		t.Fatalf("stale full-row write applied: model = %q", got.Metadata.Model)
 	}
 	if got.OutputType != domain.SessionOutputArtifact || got.Metadata.ArtifactDir != "/data/artifacts/x" {
 		t.Fatalf("stale UpdateSession clobbered output columns: type=%q dir=%q", got.OutputType, got.Metadata.ArtifactDir)

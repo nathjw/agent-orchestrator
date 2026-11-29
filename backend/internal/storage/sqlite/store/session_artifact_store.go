@@ -18,11 +18,9 @@ import (
 // and returns all registered paths, oldest first. Registering a path again keeps
 // its ID and registration time. It returns false for an unknown session.
 func (s *Store) AddSessionArtifacts(ctx context.Context, id domain.SessionID, registrations []domain.SessionArtifactRegistration, registeredAt time.Time) ([]string, bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	var registered []string
 	found := true
-	err := s.inTx(ctx, "add session artifacts", func(q *gen.Queries) error {
+	err := s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		var err error
 		if found, err = q.SessionIDExists(ctx, id); err != nil || !found {
 			return err
@@ -99,10 +97,15 @@ func (s *Store) ApplySessionArtifactChanges(ctx context.Context, id domain.Sessi
 	if changes.Empty() {
 		return nil, nil
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	// Scans hold the capturer's shared locks. Defer a busy task instead of
+	// retaining those locks until a durable recovery operation is resolved.
+	ctx, release, err := s.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var freed []string
-	err := s.inTx(ctx, "apply session artifact changes", func(q *gen.Queries) error {
+	err = s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		freed = nil
 		for _, drop := range changes.Drop {
 			n, err := q.DeleteSessionArtifactByID(ctx, gen.DeleteSessionArtifactByIDParams{ID: drop.ID, Path: drop.Path})
@@ -231,20 +234,20 @@ func sessionArtifactRecord(row gen.SessionArtifact) domain.SessionArtifactRecord
 // RemoveSessionArtifact forgets the artifact at path, if any, after the user
 // deleted its file.
 func (s *Store) RemoveSessionArtifact(ctx context.Context, id domain.SessionID, path string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path}); err != nil {
-		return fmt.Errorf("remove session artifact for %s: %w", id, err)
-	}
-	return nil
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		if err := q.DeleteSessionArtifact(ctx, gen.DeleteSessionArtifactParams{SessionID: id, Path: path}); err != nil {
+			return fmt.Errorf("remove session artifact for %s: %w", id, err)
+		}
+		return nil
+	})
 }
 
 // ClearSessionArtifacts forgets every artifact of the session.
 func (s *Store) ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if err := s.qw.DeleteSessionArtifacts(ctx, id); err != nil {
-		return fmt.Errorf("clear session artifacts for %s: %w", id, err)
-	}
-	return nil
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		if err := q.DeleteSessionArtifacts(ctx, id); err != nil {
+			return fmt.Errorf("clear session artifacts for %s: %w", id, err)
+		}
+		return nil
+	})
 }

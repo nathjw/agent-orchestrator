@@ -132,13 +132,17 @@ type sessionOperation struct {
 
 type persistedProcess struct {
 	SessionID domain.SessionID `json:"sessionId"`
-	PID       int              `json:"pid"`
-	Port      int              `json:"port"`
-	StartedAt time.Time        `json:"startedAt"`
+	// PID zero is pre-launch intent; same-boot restart cannot infer absence.
+	PID       int       `json:"pid"`
+	Port      int       `json:"port"`
+	StartedAt time.Time `json:"startedAt"`
 	// StartTime is the kernel-reported start time of PID at launch. A PID from
 	// a previous daemon generation is stale by construction; reap refuses to
 	// kill unless the live process still carries this identity.
 	StartTime string `json:"startTime,omitempty"`
+	// BootID is captured before launch, so even an intent without a PID can
+	// be conclusively settled after a different kernel boot is observed.
+	BootID string `json:"bootId,omitempty"`
 }
 
 // OnExitFunc is invoked from the manager's wait goroutine when a managed
@@ -153,12 +157,16 @@ type Manager struct {
 	log    *slog.Logger
 	client *http.Client
 
-	mu   sync.Mutex
-	runs map[domain.SessionID]*serverRun
+	mu         sync.Mutex
+	runs       map[domain.SessionID]*serverRun
+	admitStart func(context.Context, domain.SessionID) error
 
-	operationsMu sync.Mutex
-	operations   map[domain.SessionID]*sessionOperation
-	registryPath string
+	operationsMu     sync.Mutex
+	operations       map[domain.SessionID]*sessionOperation
+	registryPath     string
+	pendingProcesses []persistedProcess
+	registryLoadErr  error
+	writeRegistry    func(string, []byte) error
 
 	onExitMu sync.Mutex
 	onExit   OnExitFunc
@@ -175,9 +183,10 @@ func New(log *slog.Logger, dataDir ...string) *Manager {
 	}
 	transport.Proxy = nil
 	manager := &Manager{
-		log:        log,
-		runs:       make(map[domain.SessionID]*serverRun),
-		operations: make(map[domain.SessionID]*sessionOperation),
+		log:           log,
+		runs:          make(map[domain.SessionID]*serverRun),
+		operations:    make(map[domain.SessionID]*sessionOperation),
+		writeRegistry: writeProcessRegistry,
 	}
 	if len(dataDir) > 0 && strings.TrimSpace(dataDir[0]) != "" {
 		manager.registryPath = filepath.Join(dataDir[0], processRegistryFile)
@@ -197,6 +206,14 @@ func New(log *slog.Logger, dataDir ...string) *Manager {
 		},
 	}
 	return manager
+}
+
+// SetStartAdmission validates task execution after acquiring the same resource
+// lock used by Stop. A start queued behind task completion must recheck closure.
+func (m *Manager) SetStartAdmission(fn func(context.Context, domain.SessionID) error) {
+	m.mu.Lock()
+	m.admitStart = fn
+	m.mu.Unlock()
 }
 
 // SetOnExit registers a callback fired from the wait goroutine when a managed
@@ -232,6 +249,15 @@ func (m *Manager) Start(
 		}
 	}()
 
+	m.mu.Lock()
+	admit := m.admitStart
+	m.mu.Unlock()
+	if admit != nil {
+		if err := admit(ctx, sessionID); err != nil {
+			return stoppedStatus(sessionID), err
+		}
+	}
+
 	cfg, err := loadConfiguration(workspacePath, configurationName)
 	if err != nil {
 		return stoppedStatus(sessionID), err
@@ -247,6 +273,12 @@ func (m *Manager) Start(
 	if _, err := resolveTargetURL(cfg.URL, validationPort); err != nil {
 		return stoppedStatus(sessionID), err
 	}
+	// Refuse unsupported launches before a process or durable shutdown
+	// obligation exists. Root exit alone cannot prove descendant absence.
+	if err := previewLaunchSupported(); err != nil {
+		return stoppedStatus(sessionID), err
+	}
+
 	if _, err := m.stop(context.Background(), sessionID); err != nil {
 		return stoppedStatus(sessionID), err
 	}
@@ -307,10 +339,30 @@ func (m *Manager) Start(
 		return stoppedStatus(sessionID), serviceError("PREVIEW_PORT_UNAVAILABLE", fmt.Sprintf("release selected preview port: %v", err))
 	}
 	reservation = nil
+	// Capture boot identity before project code can execute. A lost PID update
+	// remains uncertain within this boot, but a later boot proves shutdown.
+	boot, err := previewBootIdentity(ctx)
+	if err != nil {
+		return stoppedStatus(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("identify preview launch boot: %v", err))
+	}
+	// Journal intent before project code can execute. If the daemon dies before
+	// the PID replacement is durable, restart retains an uncertain obligation.
+	m.mu.Lock()
+	previous := append([]persistedProcess(nil), m.pendingProcesses...)
+	intentIndex := len(m.pendingProcesses)
+	m.pendingProcesses = append(m.pendingProcesses, persistedProcess{SessionID: sessionID, Port: run.status.Port, StartedAt: run.status.StartedAt, BootID: boot})
+	if err := m.writeProcessesLocked(); err != nil {
+		m.pendingProcesses = previous
+		m.mu.Unlock()
+		return stoppedStatus(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("record preview launch intent: %v", err))
+	}
 	if err := cmd.Start(); err != nil {
+		m.pendingProcesses = previous // Start proved no process was launched.
+		journalErr := m.writeProcessesLocked()
+		m.mu.Unlock()
 		run.cmd = nil
 		run.status.State = StateFailed
-		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", err), projectEnv)
+		run.status.Error = agentlaunch.RedactValues(fmt.Sprintf("start preview server: %v", errors.Join(err, journalErr)), projectEnv)
 		return m.statusFor(run), serviceError("PREVIEW_START_FAILED", run.status.Error)
 	}
 	run.startTime = previewProcessStartTime(cmd.Process.Pid)
@@ -318,16 +370,24 @@ func (m *Manager) Start(
 		m.log.Warn("could not capture preview process start time; teardown will only signal the direct child",
 			"session", sessionID, "pid", cmd.Process.Pid)
 	}
-
-	m.mu.Lock()
 	m.runs[sessionID] = run
-	m.persistProcessesLocked()
+	m.pendingProcesses[intentIndex].PID = cmd.Process.Pid
+	m.pendingProcesses[intentIndex].StartTime = run.startTime
+	journalErr := m.writeProcessesLocked()
 	m.mu.Unlock()
 	// Pass the request-scoped context into the wait goroutine so OnExit
 	// callbacks (issue #4500) inherit a context the gosec G118 check accepts.
 	// The wait goroutine detaches cancellation with context.WithoutCancel so a
 	// caller request ending after launch does not cancel the OnExit call.
 	go m.waitForExit(context.WithoutCancel(ctx), sessionID, run)
+	if journalErr != nil {
+		// Keep the local operation lease while rolling back. No failed journal
+		// write may become a successful launch or an unconfirmed stop receipt.
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		rollbackErr := m.stopTaskPreview(rollbackCtx, sessionID)
+		return m.Status(sessionID), serviceError("PREVIEW_OWNERSHIP_FAILED", fmt.Sprintf("record preview process: %v", errors.Join(journalErr, rollbackErr)))
+	}
 	releaseOperation()
 	operationLocked = false
 
@@ -895,13 +955,16 @@ func (m *Manager) reapPersistedProcesses() {
 	}
 	if err != nil {
 		m.log.Warn("read preview process registry", "err", err)
+		m.registryLoadErr = err
 		return
 	}
 	var processes []persistedProcess
 	if err := json.Unmarshal(data, &processes); err != nil {
 		m.log.Warn("decode preview process registry", "err", err)
+		m.registryLoadErr = err
 		return
 	}
+	m.pendingProcesses = processes
 	for _, process := range processes {
 		if process.PID <= 0 {
 			continue
@@ -919,44 +982,38 @@ func (m *Manager) reapPersistedProcesses() {
 			m.log.Warn("reap orphaned preview process", "session", process.SessionID, "pid", process.PID, "err", err)
 		}
 	}
-	if err := os.Remove(m.registryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.log.Warn("remove stale preview process registry", "err", err)
-	}
+	// Retain every obligation until the task-stop path confirms absence.
+	// Killing a verified root does not prove that its descendants exited.
+	m.persistProcessesLocked()
 }
 
 func (m *Manager) persistProcessesLocked() {
-	if m.registryPath == "" {
-		return
-	}
-	processes := make([]persistedProcess, 0, len(m.runs))
-	for id, run := range m.runs {
-		if run.cmd == nil || run.cmd.Process == nil {
-			continue
-		}
-		processes = append(processes, persistedProcess{
-			SessionID: id,
-			PID:       run.cmd.Process.Pid,
-			Port:      run.status.Port,
-			StartedAt: run.status.StartedAt,
-			StartTime: run.startTime,
-		})
-	}
-	if len(processes) == 0 {
-		_ = os.Remove(m.registryPath)
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(m.registryPath), 0o700); err != nil {
-		m.log.Warn("create preview process registry directory", "err", err)
-		return
-	}
-	data, err := json.MarshalIndent(processes, "", "  ")
-	if err != nil {
-		m.log.Warn("encode preview process registry", "err", err)
-		return
-	}
-	if err := os.WriteFile(m.registryPath, append(data, '\n'), 0o600); err != nil {
+	if err := m.writeProcessesLocked(); err != nil {
 		m.log.Warn("write preview process registry", "err", err)
 	}
+}
+
+// writeProcessesLocked is strict at launch and task-stop commit boundaries.
+// Ordinary status maintenance may log a failure, but cannot erase the retained
+// intent or make a launch/stop confirmation successful.
+func (m *Manager) writeProcessesLocked() error {
+	if m.registryLoadErr != nil {
+		return m.registryLoadErr
+	}
+	if m.registryPath == "" {
+		if len(m.pendingProcesses) == 0 {
+			return nil
+		}
+		return errors.New("preview launch requires a durable ownership registry")
+	}
+	if err := os.MkdirAll(filepath.Dir(m.registryPath), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m.pendingProcesses, "", "  ")
+	if err != nil {
+		return err
+	}
+	return m.writeRegistry(m.registryPath, append(data, '\n'))
 }
 
 func interpolatePort(value string, port int) string {

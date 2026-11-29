@@ -31,9 +31,9 @@ it("orders tasks by Board status then latest activity, without pin overrides", (
 	const session = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, workspaceId: "p", workspaceName: "P", title: id, provider: "opencode-v2", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	const groups = projectSessionGroups([
 		session("ready-to-merge", { status: "mergeable", kanbanColumn: "ready" }),
-		session("done", { status: "merged", kanbanColumn: "ready" }),
+		session("done", { taskLifecycle: "completed", status: "merged", kanbanColumn: "ready" }),
 		session("work", { updatedAt: "2026-11-25T00:00:00Z", activity: { state: "idle", lastActivityAt: "2026-11-20T00:00:00Z" } }),
-		session("pin-done", { isPinned: true, status: "merged", kanbanColumn: "ready" }),
+		session("pin-done", { taskLifecycle: "completed", isPinned: true, status: "merged", kanbanColumn: "ready" }),
 		session("attention", { status: "needs_input" }), session("orchestrator", { kind: "orchestrator" }),
 		session("recent-work", { activity: { state: "active", lastActivityAt: "2026-11-23T01:00:00+01:00" } }),
 		session("invalid-activity", { activity: { state: "idle", lastActivityAt: "invalid" } }),
@@ -47,15 +47,16 @@ it("orders tasks by Board status then latest activity, without pin overrides", (
 	expect(groups.completed.map((s) => s.id)).toEqual(["done", "pin-done"]);
 });
 
-it("uses merged SCM facts for exited tasks while keeping ready or working tasks active", () => {
+it("uses durable completion while keeping merged but uncompleted tasks active", () => {
 	const session = (id: string, extra: Partial<WorkspaceSession>): WorkspaceSession => ({ id, workspaceId: "p", workspaceName: "P", title: id, provider: "opencode-v2", status: "exited", kanbanColumn: "ready", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
 	const groups = projectSessionGroups([
-		session("merged-exited", { scmStatus: "merged", activity: { state: "exited", lastActivityAt: "2026-11-22T00:00:00Z" } }),
+		session("merged-exited", { taskLifecycle: "completed", scmStatus: "merged", activity: { state: "exited", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 		session("ready-exited", { scmStatus: "mergeable" }),
+		session("merged-uncompleted", { taskLifecycle: "open", scmStatus: "merged" }),
 		session("merged-working", { status: "working", scmStatus: "merged", activity: { state: "active", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 		session("merged-waiting", { scmStatus: "merged", activity: { state: "waiting_input", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 		session("merged-blocked", { scmStatus: "merged", activity: { state: "blocked", lastActivityAt: "2026-11-22T00:00:00Z" } }),
 	]);
 	expect(groups.completed.map((s) => s.id)).toEqual(["merged-exited"]);
-	expect(groups.active.map((s) => s.id)).toEqual(expect.arrayContaining(["ready-exited", "merged-working", "merged-waiting", "merged-blocked"]));
+	expect(groups.active.map((s) => s.id)).toEqual(expect.arrayContaining(["ready-exited", "merged-uncompleted", "merged-working", "merged-waiting", "merged-blocked"]));
 });

@@ -122,7 +122,7 @@ func TestDeleteTerminatedSessionKeepsAccountUsage(t *testing.T) {
 	}
 
 	for _, sess := range []domain.SessionRecord{first, second} {
-		sess.IsTerminated = true
+		sess = archiveTaskFixture(t, s, sess)
 		mustNoError(t, s.UpdateSession(ctx, sess))
 		deleted, err := s.DeleteTerminatedSession(ctx, sess.ID)
 		if err != nil || !deleted {
@@ -314,7 +314,7 @@ func TestReleasedArchivedSessionsCarryWhenTheyWereArchived(t *testing.T) {
 	noWorkspace.Metadata.WorkspacePath = ""
 	noWorkspace, err = s.CreateSession(ctx, noWorkspace)
 	mustNoError(t, err)
-	noWorkspace.IsTerminated = true
+	noWorkspace = archiveTaskFixture(t, s, noWorkspace)
 	mustNoError(t, s.UpdateSession(ctx, noWorkspace))
 	legacy := terminalSession(t, s, "ret", 0)
 	upsertFacts(t, s, domain.SessionCleanupRecord{SessionID: legacy.ID, WorkspaceDisposition: domain.DispositionNotApplicable})
@@ -326,7 +326,8 @@ func TestReleasedArchivedSessionsCarryWhenTheyWereArchived(t *testing.T) {
 	}
 	restored := terminalSession(t, s, "ret", 0)
 	upsertFacts(t, s, domain.SessionCleanupRecord{SessionID: restored.ID, WorkspaceDisposition: domain.DispositionRemoved})
-	restored.IsTerminated = false
+	restored = reloadSessionRecord(t, s, restored.ID)
+	restored = transitionTaskFixture(t, s, restored, domain.TaskRestore)
 	mustNoError(t, s.UpdateSession(ctx, restored))
 	if terminatedAt(restored.ID).Valid {
 		t.Fatal("restoring did not clear terminated_at")

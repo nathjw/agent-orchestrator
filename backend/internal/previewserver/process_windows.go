@@ -3,6 +3,7 @@
 package previewserver
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -146,4 +147,22 @@ func forceKillPreviewProcess(cmd *exec.Cmd, startTime string) error {
 		return killPreviewRoot(cmd)
 	}
 	return killPreviewTree(cmd.Process.Pid, startTime, true)
+}
+
+// Windows tree enumeration loses descendant ownership once the root exits.
+// Until previews use a job-object lifetime, task completion must retain this
+// obligation instead of treating taskkill/root absence as descendant proof.
+func previewProcessGroupAbsent(ctx context.Context, p persistedProcess) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return false, errors.New("preview descendant shutdown cannot be confirmed on Windows")
+}
+
+func previewLaunchSupported() error {
+	return serviceError("PREVIEW_UNSUPPORTED", "preview servers are unavailable on Windows until descendant shutdown can be confirmed")
+}
+
+func previewBootIdentity(context.Context) (string, error) {
+	return "", previewLaunchSupported()
 }

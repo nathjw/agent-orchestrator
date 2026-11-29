@@ -470,8 +470,7 @@ func TestSearchFiltersBySessionStatus(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("GetSession: found=%v err=%v", found, err)
 	}
-	record.IsTerminated = true
-	if err := f.store.UpdateSession(context.Background(), record); err != nil {
+	if err := sqlitetest.ArchiveTask(context.Background(), f.store, record.ID); err != nil {
 		t.Fatalf("UpdateSession: %v", err)
 	}
 

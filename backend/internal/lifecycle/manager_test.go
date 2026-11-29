@@ -259,7 +259,7 @@ type fakeCompletionTerminator struct {
 	err   error
 }
 
-func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
+func (f *fakeCompletionTerminator) ArchiveCompletedDelivery(_ context.Context, _ domain.SessionID) (bool, error) {
 	f.calls++
 	return true, f.err
 }
@@ -4449,6 +4449,11 @@ type fakeLifecycleContainerReaper struct {
 func (f *fakeLifecycleContainerReaper) ReapSessionContainers(_ context.Context, id domain.SessionID) (int, error) {
 	f.sessions = append(f.sessions, id)
 	return f.removed, f.err
+}
+
+func (f *fakeLifecycleContainerReaper) ConfirmSessionContainersStopped(ctx context.Context, id domain.SessionID) error {
+	_, err := f.ReapSessionContainers(ctx, id)
+	return err
 }
 
 // fakeProjectConfigLoader is a minimal projectConfigLoader test double.

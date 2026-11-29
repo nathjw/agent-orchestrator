@@ -80,8 +80,30 @@ func (m *Manager) ManageTaskAgent(ctx context.Context, id domain.SessionID, acti
 	return m.manageTaskAgentLocked(ctx, id, action)
 }
 
+// checkTaskMutationUnderAgentLease refuses an existing workflow owner before
+// service effects start. Release the short storage lease before I/O: workflow
+// preparation must acquire this agent's operation lease before claiming a new
+// durable operation. Storage writers still check ownership in their transaction.
+func (m *Manager) checkTaskMutationUnderAgentLease(ctx context.Context, id domain.SessionID) error {
+	store, ok := m.store.(interface {
+		TryAcquireTaskMutation(context.Context, domain.SessionID) (context.Context, func(), error)
+	})
+	if !ok {
+		return nil
+	}
+	_, release, err := store.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return err
+	}
+	release()
+	return nil
+}
+
 // The caller holds this agent's operation fence through the entire stop.
 func (m *Manager) manageTaskAgentLocked(ctx context.Context, id domain.SessionID, action string) (domain.SessionRecord, error) {
+	if err := m.checkTaskMutationUnderAgentLease(ctx, id); err != nil {
+		return domain.SessionRecord{}, err
+	}
 	store, ok := m.store.(taskAgentStore)
 	if !ok {
 		return domain.SessionRecord{}, fmt.Errorf("task agents unavailable")
@@ -224,7 +246,7 @@ func (m *Manager) reconcileTaskAgentStops(ctx context.Context, recs []domain.Ses
 		parents[rec.ID] = rec
 	}
 	for _, rec := range recs {
-		if rec.TaskParentID == "" {
+		if rec.TaskParentID == "" || rec.TaskOperationID != "" {
 			continue
 		}
 		parent, found := parents[rec.TaskParentID]

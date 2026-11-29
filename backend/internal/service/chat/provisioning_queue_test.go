@@ -23,8 +23,12 @@ import (
 // durable, in order — refusing it would be a message lost from a session the
 // user is already looking at and typing into.
 
-func openProvisioningStore(t *testing.T, state domain.SessionProvisionState) (*sqlite.Store, domain.SessionID) {
+func openProvisioningStore(t *testing.T, state domain.SessionProvisionState, kinds ...domain.SessionKind) (*sqlite.Store, domain.SessionID) {
 	t.Helper()
+	kind := domain.KindWorker
+	if len(kinds) > 0 {
+		kind = kinds[0]
+	}
 	dir := t.TempDir()
 	st := sqlitetest.MustOpenAt(t, dir)
 	ctx := context.Background()
@@ -34,7 +38,7 @@ func openProvisioningStore(t *testing.T, state domain.SessionProvisionState) (*s
 		t.Fatalf("seed project: %v", err)
 	}
 	rec, err := st.CreateSession(ctx, domain.SessionRecord{
-		ProjectID: testProject, Kind: domain.KindWorker,
+		ProjectID: testProject, Kind: kind,
 		Harness: domain.HarnessCodex, Mode: domain.SessionModeChat,
 		ProvisionState: state,
 		CreatedAt:      time.Now().UTC(), UpdatedAt: time.Now().UTC(),
@@ -77,9 +81,7 @@ func TestSendDoesNotQueueAfterConcurrentKill(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("read provisioning session: found=%v err=%v", ok, err)
 	}
-	terminated := stale
-	terminated.IsTerminated = true
-	if err := st.UpdateSession(ctx, terminated); err != nil {
+	if err := sqlitetest.ArchiveTask(ctx, st, id); err != nil {
 		t.Fatal(err)
 	}
 	next := 0
@@ -364,9 +366,8 @@ func provisioningOrchestrator(t *testing.T, st *sqlite.Store, id domain.SessionI
 	if err != nil || !found {
 		t.Fatalf("read session: found=%v err=%v", found, err)
 	}
-	record.Kind = domain.KindOrchestrator
-	if err := st.UpdateSession(context.Background(), record); err != nil {
-		t.Fatal(err)
+	if record.Kind != domain.KindOrchestrator {
+		t.Fatal("fixture must create an orchestrator")
 	}
 }
 
@@ -411,7 +412,7 @@ func TestOrchestratorOpeningPromptDrainsInProjectConversation(t *testing.T) {
 			name = "replacement"
 		}
 		t.Run(name, func(t *testing.T) {
-			st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+			st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning, domain.KindOrchestrator)
 			ctx := context.Background()
 			provisioningOrchestrator(t, st, id)
 			if inherited {
@@ -478,7 +479,7 @@ func TestOrchestratorOpeningPromptDrainsInProjectConversation(t *testing.T) {
 // prompt is stale once the session has run, so a restart shows the project
 // transcript and must not replay it.
 func TestStrandedPromptFromEarlierRunIsNotReplayed(t *testing.T) {
-	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning, domain.KindOrchestrator)
 	ctx := context.Background()
 	provisioningOrchestrator(t, st, id)
 	svc := provisioningService(t, st)
@@ -538,7 +539,7 @@ func (s *staleLookupStore) ConversationForSession(ctx context.Context, id domain
 // must still be delivered: it lands in the project conversation after the
 // prompts that moved, not in the row nothing reads any more.
 func TestQueuedSendRacingFirstStartLandsInProjectConversation(t *testing.T) {
-	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning, domain.KindOrchestrator)
 	ctx := context.Background()
 	provisioningOrchestrator(t, st, id)
 	racing := &staleLookupStore{Store: st}
@@ -708,7 +709,7 @@ func TestProvisioningRetryStillReservesBoundaryForPriorProviderHistory(t *testin
 // learned the new handle, and the next resume was refused because the branch and
 // session handles disagree.
 func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *testing.T) {
-	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning, domain.KindOrchestrator)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	provisioningOrchestrator(t, st, id)
@@ -856,7 +857,7 @@ func TestReplacementOrchestratorFirstStartReservesBoundaryForInheritedThread(t *
 // rollout before the first message). After a restart it starts fresh in place
 // instead of failing every resume, and the branch moves to the fresh thread.
 func TestUnansweredReplacementOrchestratorStartsFreshAfterRestart(t *testing.T) {
-	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning)
+	st, id := openProvisioningStore(t, domain.SessionProvisionProvisioning, domain.KindOrchestrator)
 	ctx := context.Background()
 	now := time.Now().UTC()
 	provisioningOrchestrator(t, st, id)

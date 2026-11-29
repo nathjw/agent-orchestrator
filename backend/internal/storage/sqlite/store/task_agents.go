@@ -26,21 +26,21 @@ func storedSessionKind(kind domain.SessionKind) domain.SessionKind {
 // SetTaskAgentState is a narrow writer: stale controller writes cannot unlock
 // or restore an archived agent, or overwrite its parent or retained output.
 func (s *Store) SetTaskAgentState(ctx context.Context, id domain.SessionID, locked, archived bool, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	rows, err := s.qw.SetTaskAgentState(ctx, gen.SetTaskAgentStateParams{ID: id, Locked: locked, Archived: archived, UpdatedAt: now})
-	if err == nil && rows != 1 {
-		return fmt.Errorf("task agent not found")
-	}
-	return err
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		rows, err := q.SetTaskAgentState(ctx, gen.SetTaskAgentStateParams{ID: id, Locked: locked, Archived: archived, UpdatedAt: now})
+		if err == nil && rows != 1 {
+			return fmt.Errorf("task agent not found")
+		}
+		return err
+	})
 }
 
 // SetTaskAgentTerminalOutput preserves a bounded terminal history and its last captured launch.
 func (s *Store) SetTaskAgentTerminalOutput(ctx context.Context, id domain.SessionID, output, generation string) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.qw.SetTaskAgentTerminalOutput(ctx, gen.SetTaskAgentTerminalOutputParams{ID: id, Output: output, Generation: generation})
-	return err
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		_, err := q.SetTaskAgentTerminalOutput(ctx, gen.SetTaskAgentTerminalOutputParams{ID: id, Output: output, Generation: generation})
+		return err
+	})
 }
 
 // TaskAgentInputBlocked reads the durable input fence, including parent archival.
@@ -99,9 +99,10 @@ func (s *Store) prepareTaskAgentDeletion(ctx context.Context, tx *sql.Tx, parent
 }
 
 // SetTaskAgentStopPending fences input and checkout cleanup until all owned resources stop.
+// It refuses competing ownership while the caller holds an agent-operation lease.
 func (s *Store) SetTaskAgentStopPending(ctx context.Context, id domain.SessionID, pending bool) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.qw.SetTaskAgentStopPending(ctx, gen.SetTaskAgentStopPendingParams{ID: id, Pending: pending})
+	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (int64, error) {
+		return q.SetTaskAgentStopPending(ctx, gen.SetTaskAgentStopPendingParams{ID: id, Pending: pending})
+	})
 	return err
 }

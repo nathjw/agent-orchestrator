@@ -200,14 +200,33 @@ func (s *Service) RecoverSideChatLaunch(ctx context.Context, runID string, recor
 	if s.sides == nil || runID == "" || runID != s.sides.launchID() {
 		return ErrSideLaunchUnclaimed
 	}
-	for _, record := range records {
+	admitted := make(map[domain.SessionID]func())
+	defer func() {
+		for _, release := range admitted {
+			release()
+		}
+	}()
+	records = append([]SideRecoveryRecord(nil), records...)
+	for i, record := range records {
 		if record.CleanupOnly {
 			continue
 		}
-		if session, err := s.requireChatSession(ctx, record.Side.SessionID); err != nil {
+		session, found, err := s.sessions.GetSession(ctx, record.Side.SessionID)
+		if err != nil {
 			return err
-		} else if session.IsTerminated {
-			return ErrSideUnavailable
+		}
+		if !found || session.ExecutionBlocked() || session.IsTerminated || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+			// Recovery can supply missing stop ownership while execution is
+			// fenced. Retain cleanup information without restarting the side.
+			records[i].CleanupOnly = true
+			continue
+		}
+		if _, held := admitted[record.Side.SessionID]; !held {
+			release, err := s.beginSideMutation(ctx, record.Side.SessionID)
+			if err != nil {
+				return err
+			}
+			admitted[record.Side.SessionID] = release
 		}
 		main, err := s.store.ConversationForSession(ctx, record.Side.SessionID)
 		if err != nil {
@@ -226,6 +245,11 @@ func (s *Service) RecoverSideChatLaunch(ctx context.Context, runID string, recor
 	s.sides.mu.Unlock()
 	if err != nil {
 		return err
+	}
+	for _, side := range s.sides.store.SideHostCleanupPending(ctx) {
+		if err := s.sides.stopSideHost(ctx, side); err != nil {
+			return err
+		}
 	}
 	for _, side := range created {
 		if side.State == "failed" && side.ErrorMessage == ErrSidePolicyRecreate.Error() && s.stopProviderHost != nil {
@@ -463,6 +487,7 @@ func (s *Service) CreateIndependentSideChat(ctx context.Context, id domain.Sessi
 	if cfg.Env == nil {
 		cfg.Env = map[string]string{}
 	}
+	cfg.Env["AO_SIDE_PARENT_SESSION_ID"] = string(id)
 	cfg.Env["AO_SIDE_CONVERSATION_ID"] = idNew
 	cfg.Env["AO_SESSION_ID"] = "btw-" + s.sides.launchID() + "-" + idNew
 	cfg.Env["AO_SESSION"] = cfg.Env["AO_SESSION_ID"]
@@ -1571,6 +1596,11 @@ func (s *Service) SideSnapshot(ctx context.Context, session domain.SessionID, si
 
 // ResolveSideApproval forwards an approval decision to the side provider.
 func (s *Service) ResolveSideApproval(ctx context.Context, session domain.SessionID, sideID, requestID, decisionID string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1602,6 +1632,11 @@ func (s *Service) ResolveSideApproval(ctx context.Context, session domain.Sessio
 
 // ResolveSideInput forwards requested input to the side provider.
 func (s *Service) ResolveSideInput(ctx context.Context, session domain.SessionID, sideID, requestID string, response ports.ChatInputResponse) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1647,6 +1682,11 @@ func (m *sideManager) ownedSide(ctx context.Context, session domain.SessionID, s
 
 // SendSideQuestion accepts a question for the side provider.
 func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID, sideID string, msg ports.ChatUserMessage) (domain.SideTurn, error) {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return domain.SideTurn{}, admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return domain.SideTurn{}, ErrSideUnavailable
 	}
@@ -1727,6 +1767,11 @@ func (s *Service) SendSideQuestion(ctx context.Context, session domain.SessionID
 
 // EditQueuedSideQuestion replaces the text of a queued side question.
 func (s *Service) EditQueuedSideQuestion(ctx context.Context, session domain.SessionID, sideID, turnID, text string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1745,6 +1790,11 @@ func (s *Service) EditQueuedSideQuestion(ctx context.Context, session domain.Ses
 
 // RetrySideQuestion requeues a failed side question.
 func (s *Service) RetrySideQuestion(ctx context.Context, session domain.SessionID, sideID, turnID string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1773,6 +1823,11 @@ func (s *Service) RetrySideQuestion(ctx context.Context, session domain.SessionI
 
 // UpdateSideSettings updates model and effort for a side chat.
 func (s *Service) UpdateSideSettings(ctx context.Context, session domain.SessionID, sideID, model, effort string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1788,6 +1843,11 @@ func (s *Service) UpdateSideSettings(ctx context.Context, session domain.Session
 
 // SaveSideDraft keeps a side draft in launch-scoped memory.
 func (s *Service) SaveSideDraft(ctx context.Context, session domain.SessionID, sideID, contentJSON string) error {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -1819,6 +1879,11 @@ func (s *Service) SideDraft(ctx context.Context, session domain.SessionID, sideI
 // CompactSideChat asks the side's own provider conversation to compact. It
 // never operates on the main chat controller or provider handle.
 func (s *Service) CompactSideChat(ctx context.Context, session domain.SessionID, sideID string) (ports.ChatCompactionResult, error) {
+	releaseTask, admissionErr := s.beginSideMutation(ctx, session)
+	if admissionErr != nil {
+		return ports.ChatCompactionResult{}, admissionErr
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ports.ChatCompactionResult{}, ErrSideUnavailable
 	}
@@ -2113,12 +2178,21 @@ func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, p
 	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
 		return StartConfig{}, nil, fmt.Errorf("read frozen side configuration: %w", err)
 	}
+	if frozen.Env == nil {
+		frozen.Env = map[string]string{}
+	}
+	frozen.Env["AO_SIDE_PARENT_SESSION_ID"] = string(side.SessionID)
 	driver, err := s.drivers.Driver(side.Harness)
 	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err
 }
 
 // RenameSideChat updates a user-owned title without changing its context.
 func (s *Service) RenameSideChat(ctx context.Context, session domain.SessionID, id, label string) error {
+	releaseTask, err := s.beginSideMutation(ctx, session)
+	if err != nil {
+		return err
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}
@@ -2138,6 +2212,11 @@ func (s *Service) RenameSideChat(ctx context.Context, session domain.SessionID, 
 
 // CancelQueuedSideQuestion cancels only one queued question.
 func (s *Service) CancelQueuedSideQuestion(ctx context.Context, session domain.SessionID, id, turnID string) error {
+	releaseTask, err := s.beginSideMutation(ctx, session)
+	if err != nil {
+		return err
+	}
+	defer releaseTask()
 	if s.sides == nil {
 		return ErrSideUnavailable
 	}

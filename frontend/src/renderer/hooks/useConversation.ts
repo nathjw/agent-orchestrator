@@ -932,8 +932,8 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 	const resume = useMutation({
 		mutationKey: ["resume-agent", hostId ?? "local", sessionId],
 		mutationFn: async () => {
-			// The daemon refuses to resume a terminated session. Only a restore, which
-			// also brings its worktree back, can start it again.
+			// This explicit Resume action first reveals archived worker history,
+			// then reopens and starts execution. Restore alone never starts a task.
 			if (terminated) {
 				const restored = await restoreSession(sessionId as string, hostId);
 				if (restored.status !== "success") throw new Error(restored.message);
@@ -941,7 +941,7 @@ export function useConversationCommands(sessionId: string | undefined, hostId?: 
 				// still says stopped, which would flash as a crash. The composer stays
 				// locked meanwhile, so nothing here can strand a send.
 				await invalidateSession(sessionId as string).catch(() => {});
-				return undefined;
+				if (!restored.revealed) return undefined;
 			}
 			const { data, error, response } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/resume-agent",

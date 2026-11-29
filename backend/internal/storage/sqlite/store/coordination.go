@@ -19,11 +19,17 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		(work.Operation != "spawn" && work.Operation != "send" && work.Operation != "steer") {
 		return domain.CoordinationWork{}, false, errors.New("invalid coordination work")
 	}
+	ctx, release, err := s.acquireTaskPhysicalMany(ctx, work.CallerSessionID, work.TargetSessionID)
+	if err != nil {
+		return domain.CoordinationWork{}, false, err
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var row gen.CoordinationWorkRequest
 	fresh := false
-	err := s.inTx(ctx, "reserve coordination work", func(q *gen.Queries) error {
+	err = s.inTx(ctx, "reserve coordination work", func(q *gen.Queries) error {
 		old, err := q.GetCoordinationWork(ctx, work.ID)
 		if err == nil {
 			row = old
@@ -34,6 +40,14 @@ func (s *Store) ReserveCoordinationWork(ctx context.Context, work domain.Coordin
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if err := requireTaskExecution(ctx, q, work.CallerSessionID); err != nil {
+			return err
+		}
+		if work.TargetSessionID != "" {
+			if err := requireTaskExecution(ctx, q, work.TargetSessionID); err != nil {
+				return err
+			}
 		}
 		// Bind declared members atomically with the join. Future child
 		// submissions must match its lead; nested joins are intentionally absent.
@@ -107,9 +121,17 @@ func (s *Store) CoordinationJoinForMember(ctx context.Context, id string) (strin
 
 // SetCoordinationJoinMessage saves the first synthesis frame for exact replay.
 func (s *Store) SetCoordinationJoinMessage(ctx context.Context, id, message string) (string, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.SetCoordinationJoinMessage(ctx, gen.SetCoordinationJoinMessageParams{ID: id, Message: message})
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	owner := domain.SessionID(work.CallerSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	return taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (string, error) {
+		return q.SetCoordinationJoinMessage(ctx, gen.SetCoordinationJoinMessageParams{ID: id, Message: message})
+	})
 }
 
 // GetCoordinationWork reads one durable request without executing it.
@@ -142,10 +164,10 @@ func boundedCoordinationLimit(limit int) int64 {
 
 // SetCoordinationTarget binds an idempotent spawn to its target session.
 func (s *Store) SetCoordinationTarget(ctx context.Context, id string, target domain.SessionID, mode domain.SessionMode, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
-	return n > 0, err
+	return taskExecutionWrite(ctx, s, target, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: id, TargetSessionID: string(target), TargetMode: string(mode), UpdatedAt: now})
+		return n > 0, err
+	})
 }
 
 // BindCoordinationSpawn commits a native launch's target and prompt intent
@@ -155,9 +177,18 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 	if !domain.ValidCoordinationRequestID(id) || rec.ClientRequestID != domain.CoordinationWorkDeliveryID(id) || launch == "" || rec.ID == "" {
 		return errors.New("invalid tracked native spawn identity")
 	}
+	ctx, release, err := s.acquireTaskPhysical(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	defer release()
+
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.inTx(ctx, "bind native coordination launch", func(q *gen.Queries) error {
+		if err := requireTaskExecution(ctx, q, rec.ID); err != nil {
+			return err
+		}
 		w, err := q.GetCoordinationWork(ctx, id)
 		if err != nil {
 			return err
@@ -175,25 +206,47 @@ func (s *Store) BindCoordinationSpawn(ctx context.Context, id string, rec domain
 
 // BeginCoordinationDispatch records intent before provider input is written.
 func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode domain.SessionMode, launch string, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
-	return n > 0, err
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, domain.SessionID(work.TargetSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
+		return n > 0, err
+	})
 }
 
 // DeferCoordinationDispatch requeues only work not yet accepted by its provider.
 func (s *Store) DeferCoordinationDispatch(ctx context.Context, id string, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.qw.DeferCoordinationDispatch(ctx, gen.DeferCoordinationDispatchParams{ID: id, UpdatedAt: now})
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	owner := domain.SessionID(work.TargetSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		_, err = q.DeferCoordinationDispatch(ctx, gen.DeferCoordinationDispatchParams{ID: id, UpdatedAt: now})
+		return struct{}{}, err
+	})
 	return err
 }
 
 // AcceptCoordinationChatTurn binds work to the Chat turn that accepted it.
 func (s *Store) AcceptCoordinationChatTurn(ctx context.Context, id, turnID string, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.qw.AcceptCoordinationChatTurn(ctx, gen.AcceptCoordinationChatTurnParams{ID: id, TargetTurnID: turnID, AcceptedAt: now})
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	owner := domain.SessionID(work.TargetSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		_, err = q.AcceptCoordinationChatTurn(ctx, gen.AcceptCoordinationChatTurnParams{ID: id, TargetTurnID: turnID, AcceptedAt: now})
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -202,15 +255,24 @@ func (s *Store) FinishCoordinationWork(ctx context.Context, id, outcome, excerpt
 	if !domain.ValidCoordinationOutcome(outcome) || now.IsZero() {
 		return errors.New("invalid coordination outcome")
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if outcome == "interrupted" || outcome == "cancelled" {
-		held, err := queueRequestHeld(ctx, s.qw, id)
-		if err != nil || held {
-			return err
-		}
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
 	}
-	_, err := s.qw.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, excerpt, message, now))
+	owner := domain.SessionID(work.TargetSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		if outcome == "interrupted" || outcome == "cancelled" {
+			held, err := queueRequestHeld(ctx, q, id)
+			if err != nil || held {
+				return struct{}{}, err
+			}
+		}
+		_, err = q.FinishCoordinationWork(ctx, coordinationFinishParams(id, outcome, excerpt, message, now))
+		return struct{}{}, err
+	})
 	return err
 }
 
@@ -228,26 +290,48 @@ func (s *Store) SetCoordinationWakeState(ctx context.Context, id, state, message
 	if state == "accepted" {
 		accepted = timeToNullTime(now)
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	_, err := s.qw.SetCoordinationWakeState(ctx, gen.SetCoordinationWakeStateParams{ID: id, WakeState: state,
-		WakeError: domain.BoundCoordinationText(message, 1000), WakeAcceptedAt: accepted, UpdatedAt: now})
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	owner := domain.SessionID(work.CallerSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		_, err = q.SetCoordinationWakeState(ctx, gen.SetCoordinationWakeStateParams{ID: id, WakeState: state,
+			WakeError: domain.BoundCoordinationText(message, 1000), WakeAcceptedAt: accepted, UpdatedAt: now})
+		return struct{}{}, err
+	})
 	return err
 }
 
 // BeginCoordinationWake records callback dispatch before provider input is written.
 func (s *Store) BeginCoordinationWake(ctx context.Context, id string, now time.Time) (bool, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	n, err := s.qw.BeginCoordinationWake(ctx, gen.BeginCoordinationWakeParams{ID: id, UpdatedAt: now})
-	return n > 0, err
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	return taskExecutionWrite(ctx, s, domain.SessionID(work.CallerSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
+		n, err := q.BeginCoordinationWake(ctx, gen.BeginCoordinationWakeParams{ID: id, UpdatedAt: now})
+		return n > 0, err
+	})
 }
 
 // TouchCoordinationWork keeps recovery sweeps fair when older callers are locked.
 func (s *Store) TouchCoordinationWork(ctx context.Context, id string, now time.Time) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.qw.TouchCoordinationWork(ctx, gen.TouchCoordinationWorkParams{ID: id, UpdatedAt: now})
+	work, err := s.qr.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return err
+	}
+	owner := domain.SessionID(work.CallerSessionID)
+	if owner == "" {
+		owner = domain.SessionID(work.CallerSessionID)
+	}
+	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, q.TouchCoordinationWork(ctx, gen.TouchCoordinationWorkParams{ID: id, UpdatedAt: now})
+	})
+	return err
 }
 
 // CoordinationNativeProtocol checks protocol acknowledgement for this exact runtime launch.
@@ -284,12 +368,23 @@ func coordinationChatTurnResult(row gen.CoordinationChatTurnRow, err error) (dom
 // boundary only if the existing revision/controller/launch projection wins.
 // A crash cannot leave the activity accepted but its completion receipt lost.
 func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context.Context, rec domain.SessionRecord, revision int64, acceptedDeliveryID string, signal ports.ActivitySignal) (bool, error) {
+	ctx, releaseMutation, mutationErr := s.AcquireTaskObservation(ctx, rec.ID, rec.Metadata.RuntimeLaunchID, rec.Metadata.ControllerGeneration)
+	if errors.Is(mutationErr, domain.ErrSessionChanged) || errors.Is(mutationErr, domain.ErrTaskExecutionClosed) {
+		return false, nil
+	}
+	if mutationErr != nil {
+		return false, mutationErr
+	}
+	defer releaseMutation()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	params := activitySignalProjectionParams(rec, revision)
 	params.AcceptedDeliveryID = acceptedDeliveryID
 	applied := false
 	err := s.inTx(ctx, "project activity and coordinated work", func(q *gen.Queries) error {
+		if err := requireTaskObservation(ctx, q, rec.ID); err != nil {
+			return err
+		}
 		n, err := q.UpdateSessionFromActivitySignal(ctx, params)
 		if err != nil || n == 0 {
 			return err
@@ -311,6 +406,9 @@ func (s *Store) UpdateSessionFromActivitySignalAndRecordCoordination(ctx context
 		}
 		return recordCoordinationBoundary(ctx, q, rec, signal, at)
 	})
+	if errors.Is(err, domain.ErrTaskExecutionClosed) {
+		return false, nil
+	}
 	return applied && err == nil, err
 }
 

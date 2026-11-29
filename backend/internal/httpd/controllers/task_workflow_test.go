@@ -1,0 +1,102 @@
+package controllers_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
+)
+
+type workflowHTTPService struct {
+	*fakeSessionService
+	request   taskworkflow.Request
+	recovered string
+	conflict  bool
+	queueHeld bool
+}
+
+func (s *workflowHTTPService) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return domain.SessionRecord{ID: id, Kind: domain.KindWorker, TaskLifecycle: domain.TaskArchived, IsTerminated: true, WorkQueueHeld: s.queueHeld}, nil
+}
+func (s *workflowHTTPService) TaskAgentMutationAllowed(context.Context, domain.SessionID) error {
+	return domain.ErrTaskAgentReadOnly
+}
+func (s *workflowHTTPService) TaskWorkflow(_ context.Context, id domain.SessionID) (domain.TaskWorkflow, error) {
+	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 12}, nil
+}
+func (s *workflowHTTPService) ApplyTaskCommand(_ context.Context, req taskworkflow.Request) (domain.TaskWorkflow, error) {
+	s.request = req
+	if s.conflict {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_CHANGED", "Task changed", nil)
+	}
+	return domain.TaskWorkflow{TaskID: req.TaskID, Lifecycle: domain.TaskCompleted, Revision: 15}, nil
+}
+func (s *workflowHTTPService) RecoverTaskOperation(_ context.Context, id domain.SessionID, op string) (domain.TaskWorkflow, error) {
+	s.recovered = op
+	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskCompleted}, nil
+}
+func TestTaskWorkflowHTTPUsesRevisionAndRequestIdentity(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService()}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	body, status, _ := doRequest(t, server, http.MethodGet, "/api/v1/sessions/ao-1/workflow", "")
+	if status != 200 || !strings.Contains(string(body), `"revision":12`) {
+		t.Fatalf("get %d %s", status, body)
+	}
+	payload := `{"requestId":"accept-1","command":"complete","reason":"accepted","expectedRevision":12}`
+	body, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow", payload)
+	if status != 200 || svc.request.TaskID != "ao-1" || svc.request.ExpectedRevision != 12 || svc.request.RequestID != "accept-1" {
+		t.Fatalf("command %d %s %+v", status, body, svc.request)
+	}
+	svc.conflict = true
+	body, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow", payload)
+	if status != 409 || !strings.Contains(string(body), "TASK_CHANGED") {
+		t.Fatalf("conflict %d %s", status, body)
+	}
+	for _, invalid := range []string{`{}`, `{"requestId":"x","command":"bad","expectedRevision":12}`, `{"requestId":"x","command":"complete","expectedRevision":12}`, `{"requestId":"x","command":"archive","expectedRevision":-1}`} {
+		_, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow", invalid)
+		if status != 400 {
+			t.Fatalf("invalid request accepted: %s status %d", invalid, status)
+		}
+	}
+	_, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow/recover", `{"operationId":"stop-1"}`)
+	if status != 200 || svc.recovered != "stop-1" {
+		t.Fatalf("recovery %d %s", status, svc.recovered)
+	}
+}
+
+func TestTaskWorkflowHTTPArchivedRootDeletionReachesHistoryChecks(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService()}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	body, status, _ := doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1", "")
+	if status != http.StatusOK || len(svc.deleted) != 1 || svc.deleted[0] != "ao-1" {
+		t.Fatalf("archived root deletion blocked: %d %s deleted=%v", status, body, svc.deleted)
+	}
+	svc.deleteErr = apierr.Conflict("WORKSPACE_NOT_RELEASED", "Worktree is still owned", nil)
+	body, status, _ = doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1?cleanup=true", "")
+	if status != http.StatusConflict || !strings.Contains(string(body), "WORKSPACE_NOT_RELEASED") {
+		t.Fatalf("deletion safety check bypassed: %d %s", status, body)
+	}
+}
+
+func TestTaskWorkflowHTTPArchivedQueueHeldRootCannotDeleteHistory(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService(), queueHeld: true}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	for _, suffix := range []string{"", "?cleanup=true"} {
+		body, status, _ := doRequest(t, server, http.MethodDelete, "/api/v1/sessions/ao-1"+suffix, "")
+		if status != http.StatusConflict || !strings.Contains(string(body), "TASK_AGENT_READ_ONLY") || len(svc.deleted) != 0 {
+			t.Fatalf("queue hold bypassed: %d %s deleted=%v", status, body, svc.deleted)
+		}
+	}
+}

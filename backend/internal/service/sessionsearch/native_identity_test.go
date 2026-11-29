@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionsearch"
 )
@@ -459,8 +461,7 @@ func TestCoverageNoteSkipsHarnessesOfDeletedSessions(t *testing.T) {
 	if _, err := f.svc.IndexAll(ctx); err != nil {
 		t.Fatalf("IndexAll: %v", err)
 	}
-	gone.IsTerminated = true
-	if err := f.store.UpdateSession(ctx, gone); err != nil {
+	if err := sqlitetest.ArchiveTask(ctx, f.store, gone.ID); err != nil {
 		t.Fatalf("archive: %v", err)
 	}
 	if deleted, err := f.store.DeleteTerminatedSession(ctx, gone.ID); err != nil || !deleted {

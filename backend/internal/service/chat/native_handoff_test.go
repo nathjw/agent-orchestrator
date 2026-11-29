@@ -35,6 +35,7 @@ func TestNativeChatHandoffAtomicPublication(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			f := seedHistoricalProviderFixture(t)
+			f.source = freshSessionRecord(t, f.store, f.source.ID)
 			f.source.IsTerminated = true
 			if err := f.store.UpdateSession(ctx, f.source); err != nil {
 				t.Fatal(err)
@@ -119,7 +120,7 @@ func TestNativeChatHandoffAtomicPublication(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "predecessor_revived":
-					rec := f.source
+					rec := freshSessionRecord(t, f.store, f.source.ID)
 					rec.IsTerminated = false
 					if err := f.store.UpdateSession(ctx, rec); err != nil {
 						t.Fatal(err)
@@ -249,4 +250,15 @@ func TestOrdinaryNativeResumeCannotRebindAnotherProjectOwner(t *testing.T) {
 	if err != nil || current.SessionID != f.target.ID || current.ActiveBranchID != f.root.ID || current.LatestSequence != f.conversation.LatestSequence {
 		t.Fatalf("ordinary resume changed ownership: %+v err=%v", current, err)
 	}
+}
+
+func freshSessionRecord(t *testing.T, reader interface {
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+}, id domain.SessionID) domain.SessionRecord {
+	t.Helper()
+	rec, found, err := reader.GetSession(t.Context(), id)
+	if err != nil || !found {
+		t.Fatalf("read session %s: found=%v error=%v", id, found, err)
+	}
+	return rec
 }

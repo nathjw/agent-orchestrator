@@ -124,3 +124,37 @@ func TestSideLaunchRecoveryReconcilesStaleRunningSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestSideRecoveryForStoppedTaskRetainsCleanupWithoutResuming(t *testing.T) {
+	h := newSideWorkflow(t, "")
+	rec, found, err := h.st.GetSession(t.Context(), testSession)
+	if err != nil || !found {
+		t.Fatalf("session: %v %v", found, err)
+	}
+	rec.IsTerminated = true // This fixture is the separate orchestrator lifecycle.
+	rec.Activity.State = domain.ActivityExited
+	if err := h.st.UpdateSession(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	var resumed atomic.Int32
+	h.driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		resumed.Add(1)
+		return newFakeConversation(), nil
+	}
+	records := []chatsvc.SideRecoveryRecord{{PolicyVersion: 1, BoundaryState: "delivered", Harness: domain.HarnessCodex, Generation: "previous", ProviderHostID: "btw-workflow-stopped", ProviderForkID: "stopped-fork", LaunchConfig: json.RawMessage(`{}`), Side: domain.SideConversation{ID: "stopped", SessionID: testSession, MainConversationID: h.ctrl.ConversationID(), State: "ready"}}}
+	if err := h.svc.RecoverSideChatLaunch(t.Context(), "workflow", records); err != nil {
+		t.Fatal(err)
+	}
+	if resumed.Load() != 0 || records[0].CleanupOnly {
+		t.Fatalf("recovery resumed or mutated caller: resumes=%d records=%+v", resumed.Load(), records)
+	}
+	exported, err := h.svc.ExportSideChatLaunch(t.Context(), "workflow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range exported {
+		if !record.CleanupOnly {
+			t.Fatalf("stopped task side became runnable: %+v", record.Side)
+		}
+	}
+}

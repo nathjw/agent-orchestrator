@@ -14,7 +14,7 @@ type failingCompletionTerminator struct {
 	err       error
 }
 
-func (k failingCompletionTerminator) Kill(_ context.Context, id domain.SessionID) (bool, error) {
+func (k failingCompletionTerminator) ArchiveCompletedDelivery(_ context.Context, id domain.SessionID) (bool, error) {
 	if k.terminate {
 		rec := k.store.sessions[id]
 		rec.IsTerminated = true

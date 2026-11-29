@@ -202,3 +202,55 @@ func TestReapSessionContainers_ContextDeadlineExceededSparesEverything(t *testin
 		t.Fatalf("removed = %d, want 0", removed)
 	}
 }
+
+func TestConfirmSessionContainersStoppedRejectsUncertainty(t *testing.T) {
+	for _, failure := range []error{
+		errors.New("Cannot connect to the Docker daemon at unix:///run/docker.sock"),
+		context.DeadlineExceeded,
+		context.Canceled,
+		&exec.Error{Name: "docker", Err: errors.New("permission denied")},
+		errors.New("executable file not found inside Docker response"),
+	} {
+		t.Run(failure.Error(), func(t *testing.T) {
+			runner := &fakeRunner{t: t, script: []fakeCall{{err: failure}}}
+			if err := newWithRunner(runner).ConfirmSessionContainersStopped(t.Context(), "task"); !errors.Is(err, failure) {
+				t.Fatalf("lost uncertainty: %v", err)
+			}
+			if len(runner.calls) != 1 {
+				t.Fatal("failed enumeration attempted removal")
+			}
+		})
+	}
+}
+
+func TestConfirmSessionContainersStoppedAllowsMissingDocker(t *testing.T) {
+	runner := &fakeRunner{t: t, script: []fakeCall{{err: &exec.Error{Name: "docker", Err: exec.ErrNotFound}}}}
+	if err := newWithRunner(runner).ConfirmSessionContainersStopped(t.Context(), "task"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfirmSessionContainersStoppedVerifiesRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		last      fakeCall
+		wantError bool
+	}{
+		{"empty", fakeCall{}, false},
+		{"spared", fakeCall{out: []byte("shared\ttrue\n")}, false},
+		{"retained", fakeCall{out: []byte("owned\tfalse\n")}, true},
+		{"endpoint unavailable", fakeCall{err: errors.New("Cannot connect to the Docker daemon")}, true},
+		{"deadline", fakeCall{err: context.DeadlineExceeded}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runner := &fakeRunner{t: t, script: []fakeCall{{out: []byte("owned\tfalse\nshared\ttrue\n")}, {}, tc.last}}
+			err := newWithRunner(runner).ConfirmSessionContainersStopped(t.Context(), "task")
+			if (err != nil) != tc.wantError {
+				t.Fatalf("confirmation: %v", err)
+			}
+			if len(runner.calls) != 3 || strings.Join(runner.calls[1], " ") != "docker rm -f owned" {
+				t.Fatalf("calls: %v", runner.calls)
+			}
+		})
+	}
+}

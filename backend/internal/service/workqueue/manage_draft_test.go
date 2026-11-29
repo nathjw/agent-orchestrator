@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -33,8 +35,7 @@ func TestManageDraftPreservesBriefFilesAndCreatorAcrossSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	creator.IsTerminated = true
-	if err := st.UpdateSession(t.Context(), creator); err != nil {
+	if err := sqlitetest.ArchiveTask(t.Context(), st, creator.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DeleteTerminatedSession(t.Context(), creator.ID); err != nil {

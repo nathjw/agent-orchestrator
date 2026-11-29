@@ -251,7 +251,7 @@ func TestWorkQueueContinuationPreservesOriginalReceiptAndExactTurn(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := coordinatedRequest("original", "caller", lead.ID)
+	original := coordinatedRequest("original", coordinationCallerFixture(t, s, "caller"), lead.ID)
 	if _, _, err = s.ReserveCoordinationWork(t.Context(), original); err != nil {
 		t.Fatal(err)
 	}

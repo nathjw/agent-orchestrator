@@ -337,7 +337,18 @@ func TestMergedPRUsesSessionManagerOnlyWhenOptedIn(t *testing.T) {
 	if ok, err := st.store.SetSessionTerminateOnPRMerge(ctx, sess2.ID, true, time.Now().UTC()); err != nil || !ok {
 		t.Fatalf("enable terminate-on-merge: ok=%v err=%v", ok, err)
 	}
+	// The merge policy must observe real quiescence rather than treating the
+	// initial idle projection of a just-spawned terminal as completion.
+	if err := st.lcm.ApplyActivitySignal(ctx, sess2.ID, ports.ActivitySignal{
+		Valid: true, State: domain.ActivityIdle, Event: "stop",
+		LaunchID: sess2.Metadata.RuntimeLaunchID, Timestamp: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.prm.ApplyObservation(ctx, sess2.ID, ports.PRObservation{Fetched: true, URL: "pr2", Number: 2, Merged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.mgr.WaitBackgroundWorkers(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
@@ -465,13 +476,9 @@ func TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux(t *testing.T) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	recB, err = st.store.CreateSession(ctx, recB)
+	_, err = st.store.CreateSession(ctx, recB)
 	if err != nil {
 		t.Fatalf("seed session B: %v", err)
-	}
-	// recB is already built with IsTerminated=true, so CreateSession stores it terminated; the UpdateSession below is redundant but kept for clarity.
-	if err := st.store.UpdateSession(ctx, recB); err != nil {
-		t.Fatalf("patch session B terminated: %v", err)
 	}
 
 	if err := st.mgr.Reconcile(ctx); err != nil {
