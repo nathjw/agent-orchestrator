@@ -219,7 +219,8 @@ func WithUrgentNudgeGate(pred func(domain.AgentHarness) bool) Option {
 // Manager reduces runtime, activity, spawn, and termination observations into durable session facts.
 // It also owns agent nudges caused by PR observations, including merge-conflict, CI-failure, and review-feedback prompts.
 type Manager struct {
-	store sessionStore
+	store                     sessionStore
+	reviewPublicationVerifier func(context.Context, domain.PullRequest, string) (bool, error)
 	// reconcileMu serializes ReconcileSessionOutputType calls so an older scan
 	// can never persist over a newer one. It is separate from mu, so a slow
 	// artifact walk never blocks lifecycle mutations.

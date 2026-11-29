@@ -212,9 +212,8 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 		// the first inline comment while the rest of the review is still queued.
 		ready, err := m.reviewFeedbackReady(ctx, id, o.URL)
 		if err != nil {
-			return err
-		}
-		if !ready && (hasUnresolvedComments(o.Comments) || o.Review == domain.ReviewChangesRequest) {
+			feedbackErr = err
+		} else if !ready && (hasUnresolvedComments(o.Comments) || o.Review == domain.ReviewChangesRequest) {
 			feedbackErr = fmt.Errorf("review feedback snapshot is pending panel completion or a complete provider observation")
 		}
 		if ready {
@@ -238,18 +237,8 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 				}
 			}
 			if len(bodies) > 0 {
-				msg := strings.ReplaceAll(strings.Join(bodies, "\n\n"), "your PR", ident)
+				msg := strings.Join(bodies, "\n\n")
 				msg += "\nPR: " + domain.SanitizeControlChars(o.URL)
-				if pr, found, err := m.store.GetPR(ctx, o.URL); err != nil {
-					return err
-				} else if found {
-					msg += "\nObserved PR head: " + domain.SanitizeControlChars(pr.HeadSHA)
-				}
-				for _, review := range reviews {
-					if review.ID != "" && strings.TrimSpace(review.Body) != "" {
-						msg += "\nReview " + domain.SanitizeControlChars(review.ID) + " at " + domain.SanitizeControlChars(review.TargetSHA)
-					}
-				}
 				msg += "\n\n" + domain.ReviewFeedbackGuidance
 				sig := fmt.Sprintf("%x", sha256.Sum256([]byte(msg)))
 				nudges = append(nudges, pendingNudge{key: "feedback:" + o.URL + ":" + sig, sig: sig, msg: msg, maxAttempts: reviewMaxNudge})
@@ -308,6 +297,10 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	for _, n := range nudges {
 		outcome, err := m.sendOnce(ctx, id, o.URL, n.key, n.sig, n.msg, n.maxAttempts, n.urgent)
 		if err != nil {
+			if strings.HasPrefix(n.key, "feedback:") {
+				feedbackErr = err
+				continue
+			}
 			return err
 		}
 		if outcome == sendOnceSuppressed && strings.HasPrefix(n.key, "feedback:") {
@@ -907,6 +900,9 @@ func formatReviewChangesRequestedMessage(review domain.PullRequestReview) string
 	if review.ID != "" {
 		fmt.Fprintf(&msg, "\nReview ID: %s", domain.SanitizeControlChars(review.ID))
 	}
+	if review.TargetSHA != "" {
+		fmt.Fprintf(&msg, "\nReviewed commit: %s", domain.SanitizeControlChars(review.TargetSHA))
+	}
 
 	return msg.String()
 }
@@ -939,6 +935,9 @@ func formatReviewCommentsMessage(comments []ports.PRCommentObservation) string {
 		}
 		if c.ThreadID != "" {
 			fmt.Fprintf(&msg, "\n   Thread ID: %s", domain.SanitizeControlChars(c.ThreadID))
+		}
+		if c.ID != "" {
+			fmt.Fprintf(&msg, "\n   Comment ID: %s", domain.SanitizeControlChars(c.ID))
 		}
 		msg.WriteString("\n")
 	}

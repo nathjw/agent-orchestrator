@@ -27,12 +27,12 @@ func checkReviewFeedback(ctx context.Context, provider reviewFeedbackProvider, p
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	owner, name := "", pr.Repo
-	if slash := strings.LastIndex(pr.Repo, "/"); slash >= 0 {
-		owner, name = pr.Repo[:slash], pr.Repo[slash+1:]
+	ref := reviewFeedbackRef(pr)
+	fetchReviews := provider.FetchReviewThreads
+	if complete, ok := provider.(ports.SCMCompleteReviewProvider); ok {
+		fetchReviews = complete.FetchCompleteReviewThreads
 	}
-	ref := ports.SCMPRRef{Repo: ports.SCMRepo{Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Owner: owner, Name: name}, Number: pr.Number, URL: pr.URL}
-	feedback, err := provider.FetchReviewThreads(ctx, ref)
+	feedback, err := fetchReviews(ctx, ref)
 	if err != nil {
 		return blocked("feedback refresh failed: " + err.Error())
 	}
@@ -49,12 +49,15 @@ func checkReviewFeedback(ctx context.Context, provider reviewFeedbackProvider, p
 	if latest != nil && latest.GithubReviewID != "" {
 		visible := false
 		for _, review := range feedback.Reviews {
-			if review.ID == latest.GithubReviewID {
+			if domain.ReviewMatchesPublishedID(latest.GithubReviewID, review.ID, review.URL) {
 				visible = true
 			}
 		}
 		if !visible {
-			return blocked("latest review result is not yet visible in provider feedback")
+			visible, err = reviewPublished(ctx, provider, pr, latest.GithubReviewID)
+			if err != nil || !visible {
+				return blocked("latest review result is not yet verifiable in provider feedback")
+			}
 		}
 	}
 	var outstanding []string
@@ -92,4 +95,20 @@ func checkReviewFeedback(ctx context.Context, provider reviewFeedbackProvider, p
 		}
 	}
 	return nil
+}
+
+func reviewFeedbackRef(pr domain.PullRequest) ports.SCMPRRef {
+	owner, name := "", pr.Repo
+	if slash := strings.LastIndex(pr.Repo, "/"); slash >= 0 {
+		owner, name = pr.Repo[:slash], pr.Repo[slash+1:]
+	}
+	return ports.SCMPRRef{Repo: ports.SCMRepo{Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Owner: owner, Name: name}, Number: pr.Number, URL: pr.URL}
+}
+
+func reviewPublished(ctx context.Context, provider any, pr domain.PullRequest, id string) (bool, error) {
+	verifier, ok := provider.(ports.SCMReviewPublicationVerifier)
+	if !ok {
+		return false, ports.ErrSCMUnsupported
+	}
+	return verifier.HasPublishedReview(ctx, reviewFeedbackRef(pr), id)
 }

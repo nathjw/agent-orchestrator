@@ -326,6 +326,11 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	})
 	mgr.SetAgentReadiness(agentReadiness)
 	scmProvider := newMultiSCMProvider(cfg.GitLab, log)
+	if lcm != nil {
+		lcm.SetReviewPublicationVerifier(func(ctx context.Context, pr domain.PullRequest, id string) (bool, error) {
+			return reviewPublished(ctx, scmProvider, pr, id)
+		})
+	}
 	deps := sessionsvc.Deps{
 		Manager:           mgr,
 		Store:             store,

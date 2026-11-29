@@ -44,6 +44,11 @@ an active Chat turn or starts an idle turn through the same idempotent receipt
 path. Unsupported steering and uncertain acceptance never fall back to queued
 delivery. Stop, lock, archive, permission and pause boundaries still apply.
 Incomplete provider snapshots remain pending instead of delivering a partial set.
+GitHub feedback reads follow every thread and comment page, including resolved
+history. Publication evidence survives the recent review-summary window; missing
+native results are looked up directly. Feedback identity uses selected review
+content and IDs, so pushing a new head alone does not deliver it again. Feedback
+transport failures remain pending without suppressing independent conflict nudges.
 
 The feedback includes the fix, verify, push and reconcile instructions. Routine
 queue notifications tell the orchestrator that the daemon owns this work; they

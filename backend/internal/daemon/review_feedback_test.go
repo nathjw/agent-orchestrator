@@ -16,6 +16,13 @@ type feedbackProvider struct {
 	feedback    ports.SCMReviewObservation
 	observation ports.SCMObservation
 	err         error
+	published   bool
+	lookedUp    string
+}
+
+func (p *feedbackProvider) HasPublishedReview(_ context.Context, _ ports.SCMPRRef, id string) (bool, error) {
+	p.lookedUp = id
+	return p.published, p.err
 }
 
 func (p *feedbackProvider) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
@@ -82,12 +89,46 @@ func TestLifecycleFeedbackUsesSteeringWithoutQueueFallback(t *testing.T) {
 func TestReviewBarrierWaitsForPublishedNativeResult(t *testing.T) {
 	p := &feedbackProvider{observation: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{HeadSHA: "new"}}}
 	pr := domain.PullRequest{URL: "pr", HeadSHA: "new"}
-	run := domain.ReviewRun{PRURL: "pr", TargetSHA: "old", Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested, GithubReviewID: "result"}
+	run := domain.ReviewRun{PRURL: "pr", TargetSHA: "old", Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested, GithubReviewID: "6102896316"}
 	if err := checkReviewFeedback(t.Context(), p, pr, run); !errors.Is(err, reviewcore.ErrFeedbackOutstanding) {
 		t.Fatal("missing review was treated as clear", err)
 	}
-	p.feedback.Reviews = []ports.SCMReviewSummaryObservation{{ID: "result", TargetSHA: "old"}}
+	p.feedback.Reviews = []ports.SCMReviewSummaryObservation{{ID: "PRR_kwDOV2jm3c8AAAABa8MvnA", URL: "https://github.com/o/r/pull/76#pullrequestreview-6102896316", TargetSHA: "old"}}
 	if err := checkReviewFeedback(t.Context(), p, pr, run); err != nil {
 		t.Fatal(err)
+	}
+	p.feedback.Reviews = nil
+	p.published = true
+	if err := checkReviewFeedback(t.Context(), p, pr, run); err != nil || p.lookedUp != "6102896316" {
+		t.Fatalf("aged-out published result blocked admission: %v lookup=%s", err, p.lookedUp)
+	}
+}
+
+type completeFeedbackProvider struct {
+	feedbackProvider
+	complete      ports.SCMReviewObservation
+	completeCalls int
+}
+
+func (p *completeFeedbackProvider) FetchCompleteReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	p.completeCalls++
+	return p.complete, p.err
+}
+
+func TestReviewBarrierUsesCompleteHistory(t *testing.T) {
+	p := &completeFeedbackProvider{feedbackProvider: feedbackProvider{
+		feedback:    ports.SCMReviewObservation{Partial: true},
+		observation: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{HeadSHA: "head"}},
+	}}
+	for range 51 {
+		p.complete.Threads = append(p.complete.Threads, ports.SCMReviewThreadObservation{Resolved: true, Comments: []ports.SCMReviewCommentObservation{{Body: "addressed"}}})
+	}
+	pr := domain.PullRequest{URL: "pr", HeadSHA: "head"}
+	if err := checkReviewFeedback(t.Context(), p, pr); err != nil || p.completeCalls != 1 {
+		t.Fatalf("resolved history blocked by bounded window: %v calls=%d", err, p.completeCalls)
+	}
+	p.complete.Threads[0].Resolved = false
+	if err := checkReviewFeedback(t.Context(), p, pr); !errors.Is(err, reviewcore.ErrFeedbackOutstanding) {
+		t.Fatalf("older unresolved thread ignored: %v", err)
 	}
 }
