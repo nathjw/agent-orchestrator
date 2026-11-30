@@ -14,7 +14,10 @@ import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-me
 import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
-import { artifactContentRoot } from "../lib/artifact-content-url";
+import { artifactContentRoot, artifactContentUrl } from "../lib/artifact-content-url";
+import { isRasterImagePath, isSvgPath } from "../lib/image-files";
+import { FileMediaPreview } from "./FileMediaPreview";
+import { ChatImageDialog } from "./chat/ChatImage";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
@@ -552,6 +555,9 @@ export function SessionArtifactsView({
 			|| (/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts]);
+	const [image, setImage] = useState<{ url: string; artifact: SessionArtifact; uiKey: string } | null>(null);
+	const [imageContent, setImageContent] = useState<HTMLDivElement | null>(null);
+	const imageOpener = useRef<HTMLElement | null>(null);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
@@ -571,7 +577,7 @@ export function SessionArtifactsView({
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
 
-	useEffect(() => { setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
+	useEffect(() => { setImage(null); setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
 	// History is per file: opening another one starts on its live content.
 	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
 	// Every file, and each look at its page or source, opens at fit.
@@ -607,9 +613,16 @@ export function SessionArtifactsView({
 			aoBridge.artifactZoom.setEngaged(false);
 		};
 	}, [reportEngaged, zoomController]);
+	// The image dialog traps focus, so desktop zoom chords belong to it until closed.
+	useEffect(() => {
+		if (!imageContent) return;
+		onViewerEngagedChange(true);
+		return () => onViewerEngagedChange(false);
+	}, [imageContent, onViewerEngagedChange]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
 	useEffect(() => {
 		if (request) {
+			setImage(null);
 			setEditingPath(null);
 			setHtmlSourcePath(null);
 			setSelectedPath(request.path);
@@ -633,7 +646,13 @@ export function SessionArtifactsView({
 		sessionTitle: session.title ?? "",
 		hostId,
 	});
-	const openArtifact = (artifact: Pick<SessionArtifact, "path">) => {
+	const openArtifact = (artifact: SessionArtifact) => {
+		const url = isRasterImagePath(artifact.path) || isSvgPath(artifact.path) ? artifactContentUrl(session.id, artifact.path, artifact.rawUrl) : undefined;
+		if (url) {
+			imageOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			setImage({ url, artifact, uiKey });
+			return;
+		}
 		setEditingPath(null);
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
@@ -650,7 +669,7 @@ export function SessionArtifactsView({
 	});
 	const hasSelection = Boolean(selected);
 	useEffect(() => {
-		const content = contentRef.current;
+		const content = imageContent ?? contentRef.current;
 		if (!content) return;
 		const onWheel = (event: WheelEvent) => {
 			if (!event.ctrlKey) return;
@@ -659,7 +678,7 @@ export function SessionArtifactsView({
 		};
 		content.addEventListener("wheel", onWheel, { passive: false });
 		return () => content.removeEventListener("wheel", onWheel);
-	}, [hasSelection, zoomController]);
+	}, [hasSelection, imageContent, zoomController]);
 	// Only the cards in view and near it are built; the list itself scrolls.
 	const grid = useVirtualGridRows(listedArtifacts.length);
 	if (selected) {
@@ -742,6 +761,18 @@ export function SessionArtifactsView({
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col" role="tabpanel">
+			<ChatImageDialog open={Boolean(image && image.uiKey === uiKey)} onOpenChange={(open) => { if (!open) setImage(null); }}
+				url={image?.url ?? ""} label={image?.artifact.name ?? ""}
+				onKeyDown={(event) => onViewerKeyDown(event.nativeEvent)}
+				onRestoreFocus={() => { if (imageOpener.current?.isConnected) imageOpener.current.focus({ preventScroll: true }); }}>
+				{image && <div className="relative flex size-full min-h-0 min-w-0" ref={setImageContent}>
+					<ArtifactZoomContext.Provider value={zoomController}>
+						<FileMediaPreview hostId={hostId} kind="image" path={image.artifact.path} sessionId={session.id}
+							source={{ kind: "artifact", rawUrl: image.url }} version={image.artifact.updatedAt} />
+					</ArtifactZoomContext.Provider>
+					<ArtifactZoomControls controller={zoomController} />
+				</div>}
+			</ChatImageDialog>
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
 				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}

@@ -57,7 +57,7 @@ import { fenceOf, textOf } from "../../lib/markdown-fence";
 import { EMOJI_GRAPHEME, rehypeStreamFade } from "../../lib/rehype-stream-fade";
 import { isInlineMath, remarkMath } from "../../lib/remark-math";
 import { useUiStore } from "../../stores/ui-store";
-import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
+import { artifactLinkForPath, artifactLinkForTarget, findSessionLinks, hasArtifactDirectorySegment, isAoLink, isSessionLink, parseArtifactLink, remarkSessionLinks, sessionArtifactPath } from "../../lib/session-links";
 import { useSessionLinkSource } from "../../lib/use-session-link-navigation";
 import type { WorkspaceSummary } from "../../types/workspace";
 import {
@@ -84,6 +84,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { MermaidBlock } from "./MermaidBlock";
 import { MathFormula } from "./MathFormula";
 import { CopyButton } from "./CopyButton";
+import { isRasterImagePath, isSvgPath } from "../../lib/image-files";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
 import "./code-theme.css";
 
@@ -509,6 +510,11 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 		: undefined;
 	const sessionLink = Boolean(href && isAoLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	// Image thumbnails linked to artifacts open in the transcript gallery.
+	// Keep ordinary text links and external image links on their existing path.
+	const artifactTarget = href ? parseArtifactLink(href) : undefined;
+	if (artifactTarget && (isRasterImagePath(artifactTarget.path) || isSvgPath(artifactTarget.path)) && linksImage(node)
+		&& node?.children.every((child) => child.type === "element" && child.tagName === "img" || child.type === "text" && !child.value.trim())) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
 	// That file is named by the link's own path, never by a workspace file that

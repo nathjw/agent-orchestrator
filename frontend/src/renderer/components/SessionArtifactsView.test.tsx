@@ -682,3 +682,62 @@ describe("SessionArtifactsView", () => {
 		expect(viewer).toHaveAttribute("data-feedback-key", "7");
 	});
 });
+
+
+it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restores the grid focus on Escape", async (name) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const image: SessionArtifact = { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt: "2026-11-30T00:00:00Z", registered: true };
+	const view = renderView(<SessionArtifactsView hostId="host-a" session={session([image])} />);
+	const opener = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+	await user.click(opener);
+	const dialog = screen.getByRole("dialog", { name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(within(dialog).getByRole("img")).toHaveAttribute("src", `${image.rawUrl}?v=${encodeURIComponent(image.updatedAt)}`);
+	expect(screen.queryByTestId("artifact-view")).toBeNull();
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(opener).toHaveFocus();
+	expect(screen.getByRole("list")).toBeInTheDocument();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("dialog", { name })).toBeInTheDocument();
+	view.rerender(<SessionArtifactsView hostId="host-b" session={session([image])} />);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	vi.unstubAllEnvs();
+});
+
+
+it("retains image zoom, pan, pinch and native shortcuts when an Assets card opens expanded", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	let shortcut: ((action: "in" | "out" | "reset") => void) | undefined;
+	const onShortcut = vi.spyOn(aoBridge.artifactZoom, "onShortcut").mockImplementation((listener) => { shortcut = listener; return () => undefined; });
+	const engaged = vi.spyOn(aoBridge.artifactZoom, "setEngaged");
+	const user = userEvent.setup();
+	const artifact: SessionArtifact = { kind: "file", name: "large.png", path: "large.png", rawUrl: "http://127.0.0.1:4000/host-a/large.png", size: 12, updatedAt: "2026-11-30T00:00:00Z", registered: true };
+	renderView(<SessionArtifactsView hostId="host-a" session={session([artifact])} />);
+	await user.click(screen.getByRole("button", { name: /^large.png/ }));
+	const dialog = screen.getByRole("dialog");
+	const image = within(dialog).getByRole("img") as HTMLImageElement;
+	const box = image.parentElement!;
+	for (const [key, value] of Object.entries({ clientWidth: 100, clientHeight: 100 })) Object.defineProperty(box, key, { configurable: true, value });
+	for (const [key, value] of Object.entries({ naturalWidth: 1000, naturalHeight: 1000 })) Object.defineProperty(image, key, { configurable: true, value });
+	const reset = within(dialog).getByRole("button", { name: "Reset zoom" });
+	await user.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+	expect(image.style.transform).toContain("scale(1.1)");
+	fireEvent.keyDown(dialog, { key: "=", code: "Equal", ...primaryModifier() });
+	expect(reset).toHaveTextContent("125%");
+	expect(engaged).toHaveBeenLastCalledWith(true);
+	act(() => shortcut?.("in"));
+	expect(image.style.transform).toContain("scale(1.5)");
+	fireEvent.wheel(box, { deltaX: -10, deltaY: 0 });
+	expect(image.style.transform).toMatch(/translate3d\(10px, 0px, 0(px)?\)/);
+	fireEvent.wheel(box, { ctrlKey: true, deltaY: -25, clientX: 0, clientY: 0 });
+	expect(reset).not.toHaveTextContent("150%");
+	await user.click(reset);
+	expect(image.style.transform).toBe("");
+	await user.keyboard("{Escape}");
+	expect(engaged).toHaveBeenLastCalledWith(false);
+	onShortcut.mockRestore();
+	engaged.mockRestore();
+	vi.unstubAllEnvs();
+});
