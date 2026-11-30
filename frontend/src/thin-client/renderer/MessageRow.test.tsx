@@ -85,7 +85,7 @@ it.each(["incoming", "outgoing"] as const)("shows one full %s message with diagn
 	const diagnostics = screen.getByText("Diagnostics");
 	const fullText = () => screen.getByText(text, { selector: "p" });
 	expect(screen.getByText("Keyboard checks passed…")).toBeVisible();
-	expect(fullText()).not.toBeVisible();
+	expect(screen.queryByText(text, { selector: "p" })).toBeNull();
 	expect(diagnostics).not.toBeVisible();
 	await userEvent.click(details);
 	expect(screen.queryByText("Keyboard checks passed…")).toBeNull();

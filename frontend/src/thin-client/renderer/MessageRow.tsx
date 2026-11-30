@@ -70,6 +70,7 @@ export function MessageRow(props: MessageRowProps) {
 	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const excerpt = props.reportProjectionMissing ? text : specialized.text;
+	const fullText = props.reportProjectionMissing ? text : specialized.fullText ?? text;
 	const questionLines = [...new Set(text.split(/\n+/).filter((line) => /[?？]/.test(line)))];
 	const preview = excerpt && questionLines.find(line => line.includes(excerpt)) || excerpt;
 	const questions = questionLines.filter(line => !preview.includes(line)).join("\n");
@@ -111,7 +112,7 @@ export function MessageRow(props: MessageRowProps) {
 			<div className="mt-2 space-y-2">
 				{specialized.requestId && <p>{t("chat.intent.exactResult")} <code>ao work result {specialized.requestId}</code></p>}
     {specialized.children?.map(child => <p key={child.requestId}><code>ao work result {child.requestId}</code> · {child.outcome}</p>)}
-    <ChatMarkdown text={text} safeOrigin className="text-sm" />
+    {open && <ChatMarkdown text={fullText || (!props.reportProjectionMissing ? t("chat.intent.noResponse") : "")} safeOrigin className="text-sm" />}
 				{props.children}
 				<details className="group/diagnostics">
 					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/diagnostics:rotate-180" />{t("chat.messageRow.diagnostics")}</summary>

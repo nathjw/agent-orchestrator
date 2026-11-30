@@ -150,6 +150,9 @@ their original envelopes stay inspectable. Native Details
 starts closed and its state lives in that Chat's host/session-scoped context,
 keyed by source identity, surviving row refresh/remount without writing storage.
 Opening Details replaces the compact preview with the full readable message once.
+Structured results, pauses and workflow notices expand their readable producer
+content; ordinary messages and reports expand the original text rather than an
+authored summary. Transport envelopes remain available in Diagnostics.
 Raw message text and source JSON sit inside a separate Diagnostics disclosure
 that starts closed and is only visible inside expanded Details.
 

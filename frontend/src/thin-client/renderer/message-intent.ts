@@ -6,6 +6,8 @@ import { readCheckpointPause } from "../../renderer/components/chat/CheckpointPa
 type Metadata = components["schemas"]["MessageMetadata"];
 export interface IntentContent {
 	text: string;
+	/** Full readable body when the source text is a transport envelope. */
+	fullText?: string;
 	label?: MessageKey;
 	explanation?: MessageKey;
 	diagnostic?: string;
@@ -44,7 +46,8 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 		const outcome = metadata?.requestedTurnOutcome ?? completion?.outcome ?? "unknown";
 		// Do not borrow content from an envelope that contradicts the typed outcome.
 		const compatible = !metadata || completion?.outcome === outcome;
-		return { text: result?.text ?? (compatible ? completion?.body : undefined) ?? clean,
+		const body = result?.text ?? (compatible ? completion?.body : undefined) ?? clean;
+		return { text: body, fullText: body,
 			label: lookup(outcomes, outcome, "chat.intent.outcomeUnknown"), explanation: outcome === "completed" ? "chat.intent.responseOnly" : undefined,
 			diagnostic: result?.diagnostic ?? (compatible ? completion?.issue : undefined), attention: outcome !== "completed",
 			artifacts: result?.artifacts, artifactText: compatible ? completion?.artifacts : undefined,
@@ -57,14 +60,18 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 		const p = pause ?? oldPause!;
 		// A legacy resume envelope proves only the request, even after queue delivery.
 		const state = pause ? p.state : p.state === "resumed" ? "resuming" : p.state;
-		return { text: [p.checkpoint, p.reason, p.continuation].filter(Boolean).join("\n"), label: lookup(pauses, state, "chat.pause.title"), attention: state === "requested" };
+		const body = [p.checkpoint, p.reason, p.continuation].filter(Boolean).join("\n");
+		return { text: body, fullText: body, label: lookup(pauses, state, "chat.pause.title"), attention: state === "requested" };
 	}
 	const workflow = source === "queue_notice" ? metadata?.workflow : undefined;
-	if (workflow) return { text: [workflow.title, workflow.reason].filter(Boolean).join("\n") || metadata?.summary || clean,
-		label: workflow.state === "started" ? "chat.intent.started" : workflow.state === "start_requested" ? "chat.intent.startRequested" : "chat.messageRow.followup",
-		explanation: workflow.state === "start_requested" ? "chat.intent.startOnly" : undefined };
+	if (workflow) {
+		const body = [workflow.title, workflow.reason].filter(Boolean).join("\n") || metadata?.summary || clean;
+		return { text: body, fullText: body,
+			label: workflow.state === "started" ? "chat.intent.started" : workflow.state === "start_requested" ? "chat.intent.startRequested" : "chat.messageRow.followup",
+			explanation: workflow.state === "start_requested" ? "chat.intent.startOnly" : undefined };
+	}
 	const queue = (legacy && !legacyState || source === "queue_notice") ? readQueuePost(clean) : undefined;
-	if (queue) return { text: queue.body, label: queue.attention ? "chat.messageRow.followup" : "chat.intent.startRequested", attention: queue.attention };
+	if (queue) return { text: queue.body, fullText: queue.body, label: queue.attention ? "chat.messageRow.followup" : "chat.intent.startRequested", attention: queue.attention };
 	if (metadata?.intent === "decision_request") {
 		const lines = clean.split(/\n+/).filter(Boolean);
 		const questions = [...new Set(lines.filter(line => /[?？]/.test(line)))];
