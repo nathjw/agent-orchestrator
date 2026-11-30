@@ -23,6 +23,8 @@ interface UseResizableOptions {
 	edge: "left" | "right";
 	/** Called once when a collapsed rail drag should reopen the owner. */
 	onExpand?: () => void;
+	/** Called after a manual drag or reset applies a width. */
+	onResize?: () => void;
 	/** Optional one-time floor when restoring a saved width for a new panel profile. */
 	restoreMin?: number;
 	/**
@@ -63,6 +65,7 @@ export function useResizable({
 	max,
 	edge,
 	onExpand,
+	onResize,
 	restoreMin,
 	reclampOnWindowResize = false,
 	expandDragThreshold = 8,
@@ -107,10 +110,13 @@ export function useResizable({
 				frameRef.current = null;
 				const pending = pendingWidthRef.current;
 				pendingWidthRef.current = null;
-				if (pending !== null) apply(pending);
+				if (pending !== null) {
+					apply(pending);
+					onResize?.();
+				}
 			});
 		},
-		[apply],
+		[apply, onResize],
 	);
 
 	const flushPending = useCallback(() => {
@@ -120,8 +126,11 @@ export function useResizable({
 		}
 		const pending = pendingWidthRef.current;
 		pendingWidthRef.current = null;
-		if (pending !== null) apply(pending);
-	}, [apply]);
+		if (pending !== null) {
+			apply(pending);
+			onResize?.();
+		}
+	}, [apply, onResize]);
 
 	// Restore persisted width before first paint so the sidebar does not appear
 	// at the default width on reload and then jump/animate to the stored width.
@@ -266,8 +275,9 @@ export function useResizable({
 	const onDoubleClick = useCallback(() => {
 		preferredWidthRef.current = defaultWidth;
 		apply(defaultWidth);
+		onResize?.();
 		window.localStorage.setItem(storageKey, String(defaultWidth));
-	}, [apply, defaultWidth, storageKey]);
+	}, [apply, defaultWidth, onResize, storageKey]);
 
 	return { onPointerDown, onCollapsedPointerDown, onDoubleClick };
 }

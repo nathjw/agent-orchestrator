@@ -1815,6 +1815,8 @@
 	"archiveModal.restore": "Restore",
 	"shell.board": "Board",
 	"shell.closeInspector": "Close inspector panel",
+	"shell.expandInspectorWidth": "Expand inspector to maximum width",
+	"shell.restoreInspectorWidth": "Restore previous inspector width",
 	"shell.cloudProjectBadge": "Cloud",
 	"shell.collapseSidebar": "Collapse sidebar",
 	"shell.couldNotLoadProjects": "Could not load projects.",

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useReducedMotion } from "motion/react";
+import { useTranslation } from "react-i18next";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { isMacPlatform } from "../lib/platform";
 import type { InspectorView } from "../stores/ui-store";
 import { ResizeHandle } from "./ResizeHandle";
+import { ChevronLeft, ChevronRight } from "./app-icons";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
 const inspectorWidthVar = "--ao-inspector-w";
 const noDragStyle = isMacPlatform() ? ({ WebkitAppRegion: "no-drag" } as CSSProperties) : undefined;
@@ -68,6 +71,9 @@ export function SessionInspectorRail({
 	settledClosed: boolean;
 	splitRef: RefObject<HTMLDivElement | null>;
 }) {
+	const { t } = useTranslation();
+	const [isMaximized, setIsMaximized] = useState(false);
+	const leaveMaximized = useCallback(() => setIsMaximized(false), []);
 	const prefersReducedMotion = useReducedMotion();
 	const gapRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -94,6 +100,7 @@ export function SessionInspectorRail({
 		min: minWidth,
 		max: maxWidth,
 		edge: "left",
+		onResize: leaveMaximized,
 		restoreMin: restoreMinWidth,
 		// Restore the preferred width after a narrow window or zoom level widens again.
 		reclampOnWindowResize: true,
@@ -135,7 +142,10 @@ export function SessionInspectorRail({
 		panel?.addEventListener("transitionend", onTransitionEnd);
 		return () => panel?.removeEventListener("transitionend", onTransitionEnd);
 	}, [animate, isOpen, onCloseAnimationComplete, settledClosed]);
-	const width = `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
+	// Expansion is temporary: keep the resize hook's preferred width untouched.
+	// CSS follows the live limit, including sidebar changes without a window resize.
+	const width = isMaximized ? "var(--session-inspector-max-width)" : `var(${inspectorWidthVar}, ${sizing.defaultWidth}px)`;
+	const toggleLabel = t(isMaximized ? "shell.restoreInspectorWidth" : "shell.expandInspectorWidth");
 
 	return <>
 		<div aria-hidden="true" className="relative max-w-(--session-inspector-max-width) shrink-0" data-motion={motionMode} data-slot="inspector-gap" ref={gapRef} style={{ width: isOpen ? width : 0 }} />
@@ -156,6 +166,21 @@ export function SessionInspectorRail({
 			style={{ width }}
 		>
 			<ResizeHandle className={!isOpen ? "hidden" : undefined} data-testid="inspector-resize-handle" onDoubleClick={onDoubleClick} onPointerDown={onPointerDown} side="left" style={noDragStyle} />
+			{isOpen && <Tooltip>
+				<TooltipTrigger asChild>
+					<button
+						type="button"
+						aria-label={toggleLabel}
+						aria-pressed={isMaximized}
+						className="absolute left-0 top-1/2 z-[6] flex h-10 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-r-md border border-l-0 border-border-strong bg-background text-muted-foreground shadow-sm hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						onClick={() => setIsMaximized((value) => !value)}
+						style={noDragStyle}
+					>
+						{isMaximized ? <ChevronRight aria-hidden="true" className="size-3.5" /> : <ChevronLeft aria-hidden="true" className="size-3.5" />}
+					</button>
+				</TooltipTrigger>
+				<TooltipContent side="left">{toggleLabel}</TooltipContent>
+			</Tooltip>}
 			<div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">{children}</div>
 		</div>
 	</>;
