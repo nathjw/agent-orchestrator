@@ -71,6 +71,55 @@ it("keeps urgent questions visible and full original text collapsed, with keyboa
 	await userEvent.click(summary);
 	expect(document.querySelector("details")).toHaveAttribute("open");
 	expect(document.querySelector("pre")?.textContent).toBe(`[from sender]\n${text}`);
+	expect(document.querySelector("article > p")).toBeNull();
+	expect(document.querySelector("pre")).not.toBeVisible();
+});
+
+it.each(["incoming", "outgoing"] as const)("shows one full %s message with diagnostics nested inside Details", async (direction) => {
+	const text = "All keyboard checks passed. The report is ready.";
+	const raw = `[from sender] ${text}`;
+	const p = presentation(direction, direction === "outgoing" ? "sent" : "processed");
+	p.metadata!.summary = "Keyboard checks passed…";
+	const view = render(<MessageRow id="disclosure" text={text} originalText={raw} presentation={p} envelope={{ retained: "source payload" }} />);
+	const details = screen.getByText("Details");
+	const diagnostics = screen.getByText("Diagnostics");
+	const fullText = () => screen.getByText(text, { selector: "p" });
+	expect(screen.getByText("Keyboard checks passed…")).toBeVisible();
+	expect(fullText()).not.toBeVisible();
+	expect(diagnostics).not.toBeVisible();
+	await userEvent.click(details);
+	expect(screen.queryByText("Keyboard checks passed…")).toBeNull();
+	expect(fullText()).toBeVisible();
+	expect(diagnostics).toBeVisible();
+	expect(diagnostics.closest("details")).not.toHaveAttribute("open");
+	const blocks = [...document.querySelectorAll("pre")];
+	expect(blocks).toHaveLength(2);
+	for (const block of blocks) expect(block).not.toBeVisible();
+	await userEvent.click(diagnostics);
+	for (const block of blocks) expect(block).toBeVisible();
+	expect(blocks[0]).toHaveTextContent(raw);
+	expect(blocks[1]).toHaveTextContent('"retained": "source payload"');
+	await userEvent.click(diagnostics);
+	expect(details.closest("details")).toHaveAttribute("open");
+	expect(fullText()).toBeVisible();
+	// Refreshing the source does not restore its duplicate preview or open diagnostics.
+	view.rerender(<MessageRow id="disclosure" text={text} originalText={raw} presentation={{ ...p }} />);
+	expect(screen.queryByText("Keyboard checks passed…")).toBeNull();
+	expect(diagnostics.closest("details")).not.toHaveAttribute("open");
+	await userEvent.click(details);
+	expect(screen.getByText("Keyboard checks passed…")).toBeVisible();
+	expect(diagnostics).not.toBeVisible();
+});
+
+it("replaces a long clamped preview with one expanded message", async () => {
+	const text = "Long context. ".repeat(40) + "End of the full message.";
+	render(<MessageRow id="long" text={text} presentation={presentation()} />);
+	const row = screen.getByTestId("message-row");
+	expect(row.querySelector(":scope > p")).toHaveClass("line-clamp-2");
+	await userEvent.click(screen.getByText("Details"));
+	expect(row.querySelector(":scope > p")).toBeNull();
+	expect(row.querySelector("details > div > div")).toHaveTextContent(text);
+	expect(row.querySelector("pre")).not.toBeVisible();
 });
 
 it.each(["unknown", "request", "guidance", "progress", "answer", "decision_request"])("renders a %s message containing a question once without red prose", (intent) => {

@@ -4157,6 +4157,7 @@
 	"chat.messageRow.followup": "Acompanhamento",
 	"chat.messageRow.timeUnavailable": "Horário indisponível",
 	"chat.messageRow.details": "Detalhes",
+	"chat.messageRow.diagnostics": "Diagnóstico",
 	"chat.messageRow.detailsLabel": "Detalhes: {{message}}",
 	"chat.messageRow.processedHelp": "Inclusão registrada na entrada do agente; não implica compreensão ou conclusão.",
 	"chat.messageRow.recordedHelp": "Apenas no histórico; o agente não foi ativado.",

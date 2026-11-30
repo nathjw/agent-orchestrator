@@ -4030,6 +4030,7 @@
 	"chat.messageRow.followup": "后续请求",
 	"chat.messageRow.timeUnavailable": "时间不可用",
 	"chat.messageRow.details": "详情",
+	"chat.messageRow.diagnostics": "诊断",
 	"chat.messageRow.detailsLabel": "详情：{{message}}",
 	"chat.messageRow.processedHelp": "已记录纳入代理输入；不代表理解或任务完成。",
 	"chat.messageRow.recordedHelp": "仅记录在时间线中；未唤醒代理。",

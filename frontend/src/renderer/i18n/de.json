@@ -4048,6 +4048,7 @@
 	"chat.messageRow.followup": "Nachfrage",
 	"chat.messageRow.timeUnavailable": "Zeit nicht verfügbar",
 	"chat.messageRow.details": "Details",
+	"chat.messageRow.diagnostics": "Diagnose",
 	"chat.messageRow.detailsLabel": "Details: {{message}}",
 	"chat.messageRow.processedHelp": "Aufnahme in die Agenteneingabe erfasst; kein Nachweis für Verständnis oder Aufgabenabschluss.",
 	"chat.messageRow.recordedHelp": "Nur im Verlauf; der Agent wurde nicht geweckt.",

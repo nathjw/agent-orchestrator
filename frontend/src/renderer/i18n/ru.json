@@ -4259,6 +4259,7 @@
 	"chat.messageRow.followup": "Уточнение",
 	"chat.messageRow.timeUnavailable": "Время недоступно",
 	"chat.messageRow.details": "Подробности",
+	"chat.messageRow.diagnostics": "Диагностика",
 	"chat.messageRow.detailsLabel": "Подробности: {{message}}",
 	"chat.messageRow.processedHelp": "Зафиксировано включение во входные данные агента; не означает понимание или завершение задачи.",
 	"chat.messageRow.recordedHelp": "Только в истории; агент не был активирован.",

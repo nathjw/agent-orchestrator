@@ -52,7 +52,7 @@ export async function verifyMessageIntents({ page, app, expect, evidence, join, 
    await page.evaluate(theme => document.documentElement.setAttribute("data-theme", theme), theme);
    if (!baseline) {
     const row = page.getByTestId("message-row");
-    await expect(row).toBeVisible(); await expect(row.locator("details")).not.toHaveAttribute("open");
+    await expect(row).toBeVisible(); await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
     await expect(row.getByText("Queued", { exact: true })).toBeVisible();
     if (name === "truncated_report") { await expect(row.getByText("Structured report details are unavailable. Showing the original notice for context.", { exact: true })).toBeVisible(); await expect(row.locator("p.whitespace-pre-wrap")).toContainText("Which account should the final check use?"); }
     if (name === "join") await expect(row.getByText("Contributing request: failed", { exact: false })).toBeVisible();
@@ -63,9 +63,9 @@ export async function verifyMessageIntents({ page, app, expect, evidence, join, 
    await page.screenshot({ path: join(evidence, `intent-${name}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
   }
   if (!baseline) {
-   const row = page.getByTestId("message-row"), summary = row.locator("summary");
-   await summary.focus(); await page.keyboard.press("Enter"); await expect(row.locator("details")).toHaveAttribute("open");
-   await summary.focus(); await page.keyboard.press("Space"); await expect(row.locator("details")).not.toHaveAttribute("open");
+   const row = page.getByTestId("message-row"), summary = row.locator(":scope > details > summary");
+   await summary.focus(); await page.keyboard.press("Enter"); await expect(row.locator(":scope > details")).toHaveAttribute("open");
+   await summary.focus(); await page.keyboard.press("Space"); await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
   }
  }
 }

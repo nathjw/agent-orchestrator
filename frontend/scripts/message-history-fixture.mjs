@@ -48,11 +48,11 @@ export async function verifyMessageHistory({ page, app, expect, evidence, join, 
    }
    await page.screenshot({ path: join(evidence, `history-${state}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
   }
-  const summary = page.getByTestId("message-row").first().locator("summary");
+  const summary = page.getByTestId("message-row").first().locator(":scope > details > summary");
   await summary.focus(); await page.keyboard.press("Enter");
-  await expect(page.getByTestId("message-row").first().locator("details")).toHaveAttribute("open");
+  await expect(page.getByTestId("message-row").first().locator(":scope > details")).toHaveAttribute("open");
   await summary.focus(); await page.keyboard.press("Space");
-  await expect(page.getByTestId("message-row").first().locator("details")).not.toHaveAttribute("open");
+  await expect(page.getByTestId("message-row").first().locator(":scope > details")).not.toHaveAttribute("open");
   await page.reload();
   await expect(page.getByTestId("message-row")).toHaveCount(state === "steered" ? 5 : 4);
  }

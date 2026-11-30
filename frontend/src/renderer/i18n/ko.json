@@ -4048,6 +4048,7 @@
 	"chat.messageRow.followup": "후속 요청",
 	"chat.messageRow.timeUnavailable": "시간 정보 없음",
 	"chat.messageRow.details": "상세 정보",
+	"chat.messageRow.diagnostics": "진단",
 	"chat.messageRow.detailsLabel": "상세 정보: {{message}}",
 	"chat.messageRow.processedHelp": "에이전트 입력에 포함되었음을 기록합니다. 이해나 작업 완료를 의미하지 않습니다.",
 	"chat.messageRow.recordedHelp": "기록만 남겼으며 에이전트를 깨우지 않았습니다.",
