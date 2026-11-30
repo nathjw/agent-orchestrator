@@ -8,6 +8,7 @@ import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { renderChat } from "../../renderer/test/render-chat";
 import { chatFixtureEmpty } from "../../renderer/lib/chat-fixture";
 import type { ConversationMessage } from "../../renderer/types/conversation";
+import { structuredReportUpdates } from "../../renderer/components/chat/WorkerUpdates";
 
 const at = "2026-11-28T01:00:00Z";
 function presentation(source = "work_result", intent = "response_result"): MessagePresentation {
@@ -50,7 +51,7 @@ it.each(["checkpoint", "stuck", "needs_input", "done", "future_state"])("keeps %
 	p.reports = [{ id: "report", text: "Approval is missing. Choose the supported platform.", outputs: [{ kind: "artifact", reference: "report.md", label: "Report artifact" }] }];
 	const item: ConversationMessage = { kind: "message", id: "notice", turnId: "turn", role: "user", origin: "automation", text: "Reports since your previous turn: raw control prose", sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
 	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
-	const row = screen.getByRole("article", { name: "From Review worker · Delivery unknown" });
+	const row = screen.getByRole("article", { name: "From Review worker · Report batch: Queued" });
 	expect(within(row).getAllByText("Approval is missing. Choose the supported platform.")[0]).toBeVisible();
 	expect(screen.getByText("Report artifact")).toBeVisible();
 	expect(screen.queryByTestId("worker-reports")).not.toBeInTheDocument();
@@ -65,6 +66,35 @@ it("keeps human carrier content separate from its embedded report", () => {
 	expect(screen.getAllByText("Please continue my task")[0]).toBeVisible();
 	expect(screen.getAllByText("Missing test credentials")[0]).toBeVisible();
 	expect(screen.getByRole("article").querySelector("p")).toHaveTextContent("Missing test credentials");
+});
+
+it.each(["queued", "processed", "unknown", "unconfirmed"] as const)("labels %s carrier evidence as a batch without assigning individual report receipts", state => {
+	const p = presentation("worker_report", "report");
+	p.delivery = { state, queuedAt: state === "queued" || state === "processed" ? at : undefined, processedAt: state === "processed" ? "2026-11-28T01:02:00Z" : undefined };
+	p.metadata!.sources = ["a", "b"].map(reportId => ({ version: 1, sourceKind: "worker_report", intent: "report", emitter: { kind: "session", displayName: "Worker", sessionId: "worker", projectId: "project" }, reportId, reportState: "checkpoint" }));
+	p.reports = [{ id: "a", text: "First checkpoint", outputs: [{ kind: "artifact", reference: "a.png" }, { kind: "artifact", reference: "b.png" }] }, { id: "b", text: "Second checkpoint" }];
+	const item: ConversationMessage = { kind: "message", id: "batch", turnId: "turn", role: "user", origin: "automation", text: "Reports since your previous turn:", sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
+	const updates = structuredReportUpdates(item)!;
+	expect(updates.map(update => update.presentation!.delivery)).toEqual([{ state: "unknown" }, { state: "unknown" }]);
+	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: state === "queued" ? "queued" : "completed", requestedAt: at }] }} sessionRole="orchestrator" />);
+	const status = state === "queued" ? "Report batch: Queued" : state === "processed" ? "Report batch: Processed" : "Report batch";
+	const rows = screen.getAllByRole("article", { name: `From Worker · ${status}` });
+	expect(rows).toHaveLength(2);
+	for (const row of rows) {
+		expect(within(row).getByText(status)).toHaveAttribute("title", expect.stringContaining("does not confirm processing of each individual report"));
+		expect(within(row).getByText(status)).not.toHaveClass("text-status-needs-you");
+		expect([...row.querySelectorAll("time")].map(time => time.dateTime)).toEqual(state === "processed" ? [at, "2026-11-28T01:02:00Z"] : state === "queued" ? [at] : []);
+	}
+	expect(screen.queryByText("Delivery unknown")).toBeNull();
+	expect(screen.queryByText("Delivery unconfirmed")).toBeNull();
+});
+
+it("does not repeat the decision when its summary already contains the question", () => {
+	const p = presentation("agent_message", "decision_request");
+	const text = "The checks passed.\nShould I start the review?";
+	p.metadata!.summary = text;
+	const result = messageIntent(text, p.metadata);
+	expect(result.text).toBe("Should I start the review?\nThe checks passed.");
 });
 it.each(["requested", "acknowledged", "paused", "resuming", "resumed", "cancelled"])("uses the structured %s pause fact and preserves raw instructions", state => {
 	const p = presentation("pause_notice", "workflow_followup");
@@ -107,7 +137,7 @@ it.each(["stuck", "needs_input", "checkpoint"])("retains the original notice whe
 	const original = `Reports since your previous turn:\n\n[${state}] [Review worker](ao://sessions/project/worker)\nEarlier context.\nMore retained context.\nThe test account is unavailable. Which account should the final check use?`;
 	const item: ConversationMessage = { kind: "message", id: "notice", turnId: "turn", role: "user", origin: "automation", text: original, sequence: 1, revision: 0, streaming: false, createdAt: at, presentation: p };
 	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
-	const row = screen.getByRole("article", { name: "From Review worker · Delivery unknown" });
+	const row = screen.getByRole("article", { name: "From Review worker · Report batch: Queued" });
 	expect(within(row).getByText("Structured report details are unavailable. Showing the original notice for context.")).toBeVisible();
 	const preview = row.querySelector("p.whitespace-pre-wrap")!;
 	expect(preview.textContent).toBe(original);
