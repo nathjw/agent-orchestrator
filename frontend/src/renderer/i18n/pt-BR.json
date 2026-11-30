@@ -1619,6 +1619,8 @@
 	"archiveModal.restore": "Restaurar",
 	"shell.board": "Quadro",
 	"shell.closeInspector": "Fechar painel do inspetor",
+	"shell.expandInspectorWidth": "Expandir o inspetor para a largura máxima",
+	"shell.restoreInspectorWidth": "Restaurar a largura anterior do inspetor",
 	"shell.cloudProjectBadge": "Nuvem",
 	"shell.collapseSidebar": "Recolher barra lateral",
 	"shell.couldNotLoadProjects": "Não foi possível carregar os projetos.",

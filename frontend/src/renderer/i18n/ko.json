@@ -1588,6 +1588,8 @@
 	"archiveModal.restore": "복원",
 	"shell.board": "보드",
 	"shell.closeInspector": "인스펙터 패널 닫기",
+	"shell.expandInspectorWidth": "인스펙터를 최대 너비로 확장",
+	"shell.restoreInspectorWidth": "인스펙터를 이전 너비로 복원",
 	"shell.cloudProjectBadge": "클라우드",
 	"shell.collapseSidebar": "사이드바 접기",
 	"shell.couldNotLoadProjects": "프로젝트를 불러올 수 없습니다.",

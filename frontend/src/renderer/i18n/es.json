@@ -1619,6 +1619,8 @@
 	"archiveModal.restore": "Restaurar",
 	"shell.board": "Tablero",
 	"shell.closeInspector": "Cerrar panel del inspector",
+	"shell.expandInspectorWidth": "Expandir el inspector al ancho máximo",
+	"shell.restoreInspectorWidth": "Restaurar el ancho anterior del inspector",
 	"shell.cloudProjectBadge": "Nube",
 	"shell.collapseSidebar": "Contraer barra lateral",
 	"shell.couldNotLoadProjects": "No se pudieron cargar los proyectos.",

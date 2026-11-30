@@ -1588,6 +1588,8 @@
 	"archiveModal.restore": "復元",
 	"shell.board": "ボード",
 	"shell.closeInspector": "インスペクターパネルを閉じる",
+	"shell.expandInspectorWidth": "インスペクターを最大幅に広げる",
+	"shell.restoreInspectorWidth": "インスペクターを以前の幅に戻す",
 	"shell.cloudProjectBadge": "クラウド",
 	"shell.collapseSidebar": "サイドバーを折りたたむ",
 	"shell.couldNotLoadProjects": "プロジェクトを読み込めませんでした。",
