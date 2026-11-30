@@ -3076,6 +3076,43 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByRole("button", { name: "Review latest commit" })).not.toBeDisabled();
   });
 
+  it.each([false, true])("allows changing auto-review from %s before a PR exists", async (autoReviewEnabled) => {
+    renderWithQuery(<SessionInspector session={session([], { autoReviewEnabled })} view="reviews" />);
+
+    const controls = within(screen.getByText("Review controls").closest("[data-testid='inspector-section']") as HTMLElement);
+    expect(controls.getByText("No pull request opened yet.")).toBeVisible();
+    const toggle = controls.getByRole("switch", { name: "Auto review" });
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute("aria-checked", String(autoReviewEnabled));
+    const trigger = controls.getByRole("button", { name: "Run review" });
+    const archive = controls.getByRole("button", { name: "Archive reviewer" });
+    expect(trigger).toBeDisabled();
+    expect(archive).toBeDisabled();
+    await userEvent.click(trigger);
+    await userEvent.click(archive);
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toHaveLength(0);
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/kill")).toHaveLength(0);
+
+    await userEvent.click(toggle);
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith(
+      "/api/v1/sessions/{sessionId}/auto-review",
+      { params: { path: { sessionId: "sess-1" } }, body: { enabled: !autoReviewEnabled } },
+    ));
+  });
+
+  it("keeps controls visible while review data loads", async () => {
+    const common = commonGetsResponder();
+    getMock.mockImplementation((path: string) => path === "/api/v1/sessions/{sessionId}/reviews"
+      ? new Promise(() => {})
+      : common(path));
+    renderWithQuery(<SessionInspector session={session([pr(1, "open")])} view="reviews" />);
+
+    const controls = within(screen.getByText("Review controls").closest("[data-testid='inspector-section']") as HTMLElement);
+    expect(controls.getByRole("switch", { name: "Auto review" })).toBeEnabled();
+    expect(controls.getByRole("button", { name: "Run review" })).toBeDisabled();
+    expect(controls.getByRole("button", { name: "Archive reviewer" })).toBeDisabled();
+  });
+
   it("keeps reviewer settings available when every PR is merged or closed", async () => {
     mockCommonGets([], "", [reviewState(1, "up_to_date")]);
     renderWithQuery(<SessionInspector session={session([pr(1,"merged"),pr(2,"closed")])} view="reviews" />);

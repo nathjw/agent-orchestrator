@@ -2274,12 +2274,7 @@ function ReviewPanel({
 		const timer = window.setTimeout(() => setDismissedFailureId(latestFailure.id), 10_000);
 		return () => window.clearTimeout(timer);
 	}, [dismissedFailureId, latestFailure]);
-	if (sortedPRs(session).length === 0) {
-		return <Section surface={false} title={t("inspector.review.controls")}><p className={inspectorEmptyClass}>{t("inspector.noPROpened")}</p></Section>;
-	}
-	if (isLoading) {
-		return <Section surface={false} title={t("inspector.review.controls")}><p className={inspectorEmptyClass}>{t("inspector.loadingReviews")}</p></Section>;
-	}
+	const hasPr = sortedPRs(session).length > 0;
 
 	const openReviewStates = openReviewStatesFor(session, reviewStates);
 	// Whichever PR happens to come first is not the reviewer to name. With one PR
@@ -2303,18 +2298,21 @@ function ReviewPanel({
 	const reviewLive = reviewHasLiveActivity(openReviewStates, reviewerActivityState, hasReviewerSession);
 	const reviewHasRun = reviewRunning || Boolean(latest);
 	const runAction = reviewSessionRunAction(openReviewStates, isTriggering);
-	const runDisabled = isKilling || reviewRunDisabled(openReviewStates, isTriggering);
+	const runDisabled = isLoading || isKilling || reviewRunDisabled(openReviewStates, isTriggering);
 	const primaryReviewActionLabel = reviewRunning
 		? isCancelling
 			? t("inspector.review.cancelling")
 			: t("inspector.review.cancel")
 		: runAction;
 	const archiveActionLabel = isKilling ? t("inspector.review.killingSession") : t("inspector.review.killSession");
-	const killDisabled = isKilling || isCancelling || isTriggering || !hasReviewerSession;
+	const killDisabled = isLoading || isKilling || isCancelling || isTriggering || !hasReviewerSession;
 
 	return (
 		<Section surface={false} title={t("inspector.review.controls")}>
 				<div className="flex min-w-0 flex-col gap-3">
+					{!hasPr || isLoading ? (
+						<p className={inspectorEmptyClass}>{t(!hasPr ? "inspector.noPROpened" : "inspector.loadingReviews")}</p>
+					) : null}
 					{error ? (
 						<p className="m-0 rounded-md border border-error/28 bg-error/8 px-2.5 py-2 text-xs leading-normal text-error">
 							{apiErrorMessage(error, t("inspector.reviewRequestFailed"))}
@@ -2375,7 +2373,7 @@ function ReviewPanel({
 							<Button
 								aria-label={primaryReviewActionLabel}
 								className="shrink-0 gap-1 px-1.5 [&_svg]:size-icon-sm"
-								disabled={reviewRunning ? isCancelling || isKilling : runDisabled || autoReviewEnabled}
+								disabled={reviewRunning ? isLoading || isCancelling || isKilling : runDisabled || autoReviewEnabled}
 								onClick={reviewRunning ? onCancel : onTrigger}
 								size="sm"
 								type="button"
