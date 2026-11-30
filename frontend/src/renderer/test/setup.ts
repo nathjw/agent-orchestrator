@@ -239,7 +239,6 @@ if (typeof window !== "undefined") {
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },
 			disconnect: async () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
-			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			externalUrl: async (_hostId: string, url: string) => url,
 		},
 	};

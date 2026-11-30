@@ -124,7 +124,7 @@ or ask-before-review policy applies.
 
 ## Artifacts and inspection
 
-Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.
+Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages use restricted remote surfaces. Web links open in the system browser; workspace-file links open in the inspector Files tab.
 
 Task reviewers can be managed from the inspector's Reviews tab before a PR exists
 or while a review is running. The task roster starts with its queue snapshot or

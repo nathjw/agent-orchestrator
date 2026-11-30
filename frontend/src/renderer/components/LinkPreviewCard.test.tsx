@@ -30,7 +30,8 @@ afterEach(() => {
 });
 
 describe("AppLink link preview", () => {
-	it("opens the original URL from the preview title and domain using the chat browser context", async () => {
+	it("opens the original URL from the preview title and domain in the system browser", async () => {
+		vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const originalUrl = "https://click.example.com/original";
 		const open = vi.fn();
 		getMock.mockResolvedValue({ data: { url: "https://redirect.example.com/", title: "Clickable title" } });
@@ -40,7 +41,8 @@ describe("AppLink link preview", () => {
 		expect(title).toHaveAttribute("href", originalUrl);
 		fireEvent.click(title);
 		fireEvent.click(screen.getByRole("link", { name: "redirect.example.com" }));
-		expect(open.mock.calls).toEqual([[originalUrl], [originalUrl]]);
+		expect(aoBridge.app.openExternal).toHaveBeenCalledWith(originalUrl);
+		expect(open).not.toHaveBeenCalled();
 	});
 
 	it.each([{}, { ctrlKey: true }, { metaKey: true }, { altKey: true }])("opens externally when no browser is available or modifiers are used: %j", (modifiers) => {
@@ -102,6 +104,7 @@ describe("AppLink link preview", () => {
 	});
 
 	it("settles a failed preview into a compact fallback that still opens the link", async () => {
+		vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		const brokenUrl = "https://broken.example.org/docs/page?tab=1";
 		const open = vi.fn();
 		getMock.mockResolvedValue({ data: undefined, error: { message: "upstream down" } });
@@ -115,7 +118,8 @@ describe("AppLink link preview", () => {
 		expect(fallback).toHaveTextContent("/docs/page?tab=1");
 		expect(screen.getByRole("status")).toHaveTextContent("No preview available");
 		fireEvent.click(screen.getByRole("link", { name: "broken.example.org" }));
-		expect(open).toHaveBeenCalledExactlyOnceWith(brokenUrl);
+		expect(aoBridge.app.openExternal).toHaveBeenCalledWith(brokenUrl);
+		expect(open).not.toHaveBeenCalled();
 	});
 
 	it("shows the destination while loading rather than only a skeleton", async () => {
@@ -222,7 +226,7 @@ describe("AppLink link preview", () => {
 		fireEvent.contextMenu(screen.getByRole("link"));
 
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Open in Orchestrator Browser", "Open in external browser", "Copy link",
+			"Open in external browser", "Copy link",
 		]);
 	});
 });

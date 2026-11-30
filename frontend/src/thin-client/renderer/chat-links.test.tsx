@@ -64,15 +64,15 @@ it("opens bare web URLs externally in remote chat", () => {
 	expect(browser).not.toHaveBeenCalled();
 });
 
-it("retains the explicit Orchestrator Browser context-menu action", async () => {
+it("offers the external browser context-menu action", async () => {
 	const url = "https://example.test/menu";
 	const { browser, external } = chat(`[Website](${url})`);
 	fireEvent.contextMenu(screen.getByRole("link", { name: "Website" }));
 	expect(browser).not.toHaveBeenCalled();
 	expect(external).not.toHaveBeenCalled();
-	await userEvent.click(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" }));
-	expect(browser).toHaveBeenCalledExactlyOnceWith(url);
-	expect(external).not.toHaveBeenCalled();
+	await userEvent.click(screen.getByRole("menuitem", { name: "Open in external browser" }));
+	expect(external).toHaveBeenCalledExactlyOnceWith(url);
+	expect(browser).not.toHaveBeenCalled();
 });
 
 it("opens hover-preview links in the external browser too", async () => {
@@ -90,25 +90,24 @@ it("preserves file, HTML preview, session and artifact navigation", () => {
 	const artifactUrl = "ao://sessions/project/worker/artifacts/report.md";
 	const { browser, file, session, external } = chat(`[Source](src/app.ts) [Preview](reports/index.html) [Worker](${sessionUrl}) [Report](${artifactUrl})`);
 	for (const name of ["Source", "Preview", "Worker", "Report"]) fireEvent.click(screen.getByRole("link", { name }));
-	expect(file).toHaveBeenCalledExactlyOnceWith("src/app.ts");
-	expect(browser).toHaveBeenCalledExactlyOnceWith("reports/index.html");
+	expect(file.mock.calls).toEqual([["src/app.ts"], ["reports/index.html"]]);
+	expect(browser).not.toHaveBeenCalled();
 	expect(session.mock.calls).toEqual([[sessionUrl], [artifactUrl]]);
 	expect(external).not.toHaveBeenCalled();
 });
 
-it("keeps remote host-local URLs unavailable rather than opening desktop localhost", () => {
+it("opens remote host-local URLs in the system browser", () => {
 	const { browser, external } = chat("[Host preview](http://localhost:5173)", true);
-	expect(screen.queryByRole("link", { name: "Host preview" })).toBeNull();
-	expect(screen.getByTitle(/remote host/)).toBeInTheDocument();
+	fireEvent.click(screen.getByRole("link", { name: "Host preview" }));
+	expect(external).toHaveBeenCalledWith("http://localhost:5173");
 	expect(browser).not.toHaveBeenCalled();
-	expect(external).not.toHaveBeenCalled();
 });
 
-it("preserves the upstream chat browser default", () => {
+it("opens web links externally in every renderer mode", () => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "");
 	const url = "https://example.test/upstream";
 	const { browser, external } = chat(`[Website](${url})`);
 	fireEvent.click(screen.getByRole("link", { name: "Website" }));
-	expect(browser).toHaveBeenCalledExactlyOnceWith(url);
-	expect(external).not.toHaveBeenCalled();
+	expect(external).toHaveBeenCalledExactlyOnceWith(url);
+	expect(browser).not.toHaveBeenCalled();
 });

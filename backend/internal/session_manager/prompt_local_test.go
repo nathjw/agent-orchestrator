@@ -38,9 +38,9 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					t.Fatalf("user prompt = %q, want %q", prompt, cfg.Prompt)
 				}
 				for _, unwanted := range []string{
-					"Orchestrator desktop Browser panel", "Remote Browser panel",
+					"Opening the page in the Browser panel",
 					"Showing pages in chat", "Session Artifacts",
-					"ao browser", "ao preview", "html_render",
+					"html_render",
 					"Write deliverables that are not part of a pull request",
 					"Only files you register appear as this session's artifacts",
 					"Only the user publishes an artifact, with Share in the Orchestrator desktop",

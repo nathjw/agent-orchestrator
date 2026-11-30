@@ -26,6 +26,7 @@ import {
 	useWorkspaceFileConnectionState,
 	workspaceFilesRefetchInterval,
 } from "../hooks/useSessionWorkspaceFiles";
+import { useFilesPreview } from "../hooks/useFilesPreview";
 import { useFilesReviewSelection } from "../hooks/useFilesReviewSelection";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
@@ -76,6 +77,7 @@ type SessionFileExplorerProps = {
 	/** The session's branch, shown on the branch picker before its list loads. */
 	checkedOutBranch?: string;
 	split?: boolean;
+	preview?: ReturnType<typeof useFilesPreview>;
 };
 
 export function SessionFileExplorer({
@@ -88,23 +90,38 @@ export function SessionFileExplorer({
 	projectKind,
 	checkedOutBranch,
 	split: controlledSplit,
+	preview,
 }: SessionFileExplorerProps) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
-	const [selectedPath, setSelectedPath] = useState<string | null>(null);
-	// Maximized, the review pane's edit/preview actions open the file in this
-	// view's own preview (the center pane is hidden behind the overlay).
-	const [previewRequest, setPreviewRequest] = useState<(FileOpenOptions & { key: number }) | null>(null);
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const localPreview = useFilesPreview(uiKey);
+	const { selectedPath, setSelectedPath, previewRequest, setPreviewRequest, previewSequence } = preview ?? localPreview;
+	// Each mounted viewer reveals the active location once. Keep that location
+	// in the shared selection so a newly maximized viewer can reveal it too.
+	const [consumedLineKey, setConsumedLineKey] = useState<number>();
 	const filesTopbarHost = useFilesTopbarHost();
 	const filesActionsHost = useFilesActionsHost();
 	// The review owns collapsed paths; the toolbar requests a toggle-all action.
 	const [reviewAllCollapsed, setReviewAllCollapsed] = useState(false);
 	const [collapseRequest, setCollapseRequest] = useState<{ expand: boolean; key: number }>();
 	const [treeOpen, setTreeOpen] = useState(true);
-	const uiKey = sessionUiKey(sessionId, hostId);
+	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiKey]?.fileLinkRequest);
+	const consumeFileLinkRequest = useUiStore((state) => state.consumeInspectorFileRequest);
+	useLayoutEffect(() => {
+		setFilter("");
+	}, [uiKey]);
+	useLayoutEffect(() => {
+		if (!fileLinkRequest || useUiStore.getState().inspectorSessions[uiKey]?.fileLinkRequest?.key !== fileLinkRequest.key) return;
+		setSelectedPath(fileLinkRequest.path);
+		setPreviewRequest({ key: ++previewSequence.current, line: fileLinkRequest.line, mode: "file", source: WORKSPACE_SOURCE });
+		setFilter("");
+		// Consume navigation once, independently of the shared active selection.
+		consumeFileLinkRequest(uiKey, fileLinkRequest.key);
+	}, [consumeFileLinkRequest, fileLinkRequest, previewSequence, setPreviewRequest, setSelectedPath, uiKey]);
 	const queryClient = useQueryClient();
 	const connectionState = useWorkspaceFileConnectionState(sessionId, hostId);
 	useLayoutEffect(() => markFileViewerPerformance("files-shell-painted"), []);
@@ -146,14 +163,9 @@ export function SessionFileExplorer({
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
 	const showChanges = changedOnly && (!filesData || hasChanges || onOtherBranch);
  const source = review.target.source ?? WORKSPACE_SOURCE;
-	const splitView = !showChanges && isMaximized;
+	const splitView = !showChanges && (isMaximized || Boolean(previewRequest));
 	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
 	const branchMenu = review.branchMenu;
-
-	useEffect(() => {
-		setSelectedPath(null);
-		setFilter("");
-	}, [uiKey]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {
@@ -191,7 +203,7 @@ export function SessionFileExplorer({
 		setFilesChangedOnly(uiKey, next);
 	};
 	const openInMaximizedPreview = (path: string, options?: FileOpenOptions) => {
-		setPreviewRequest((current) => ({ ...options, key: (current?.key ?? 0) + 1 }));
+		setPreviewRequest({ ...options, key: ++previewSequence.current });
 		setSelectedPath(path);
 		setFilesChangedOnly(uiKey, false);
 	};
@@ -522,7 +534,7 @@ export function SessionFileExplorer({
 				<ResizablePanelGroup className={cn("min-h-0 flex-1", headerInFrame && "border-t border-border")}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialLine={previewRequest?.key === consumedLineKey ? undefined : previewRequest?.line} onInitialLineConsumed={setConsumedLineKey} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (

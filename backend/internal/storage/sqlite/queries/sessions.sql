@@ -17,7 +17,7 @@ INSERT INTO sessions (
     conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
     conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
     native_transcript_path,
-    preview_url, preview_revision, terminate_on_pr_merge, cleanup_generation, browser_capability_verifier,
+    terminate_on_pr_merge, cleanup_generation, browser_capability_verifier,
     artifact_dir, session_output_type,
     session_mode, provider_conversation_id, controller_generation, model, effort, session_permissions,
     requested_output,
@@ -31,7 +31,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?
 );
 
 -- name: GetClientRequestSession :one
@@ -52,7 +52,7 @@ UPDATE sessions SET
     conversation_checkpoint_state = ?, conversation_checkpoint_generation = ?, conversation_checkpoint_native_id = ?,
     conversation_checkpoint_unsettled = ?, conversation_checkpoint_turn_id = ?, native_checkpoint_evidence = ?,
     native_transcript_path = ?,
-    preview_url = ?, preview_revision = ?, terminate_on_pr_merge = ?,
+    terminate_on_pr_merge = ?,
     cleanup_generation = ?, browser_capability_verifier = ?,
     provider_conversation_id = ?, controller_generation = ?, model = ?, effort = ?, updated_at = ?,
     is_pinned = ?, pinned_at = ?, auto_inject_review = ?, auto_inject_ci = ?,
@@ -227,8 +227,8 @@ SELECT max_num FROM session_num_floors WHERE id_prefix = sqlc.arg(id_prefix);
 SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
     sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
     sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
-    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
-    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at,
+    sessions.cleanup_generation, sessions.runtime_launch_id,
     sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
     sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
     sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
@@ -251,8 +251,8 @@ FROM sessions WHERE sessions.id = ?;
 SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
     sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
     sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
-    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
-    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at,
+    sessions.cleanup_generation, sessions.runtime_launch_id,
     sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
     sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
     sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
@@ -275,8 +275,8 @@ FROM sessions WHERE automation_run_id = ?;
 SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
     sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
     sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
-    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
-    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at,
+    sessions.cleanup_generation, sessions.runtime_launch_id,
     sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
     sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
     sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
@@ -299,8 +299,8 @@ FROM sessions WHERE project_id IS ? ORDER BY num;
 SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessions.kind, sessions.harness,
     sessions.activity_state, sessions.activity_last_at, sessions.is_terminated, sessions.branch, sessions.workspace_path,
     sessions.runtime_handle_id, sessions.agent_session_id, sessions.agent_session_id_launch_id, sessions.native_identity_observed_at, sessions.prompt,
-    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at, sessions.preview_url,
-    sessions.preview_revision, sessions.cleanup_generation, sessions.runtime_launch_id,
+    sessions.created_at, sessions.updated_at, sessions.revision, sessions.display_name, sessions.display_name_explicit, sessions.first_signal_at,
+    sessions.cleanup_generation, sessions.runtime_launch_id,
     sessions.workspace_repo_path, sessions.terminate_on_pr_merge, sessions.diff_base_sha, sessions.diff_base_ref,
     sessions.reviewer_harness, sessions.reviewer_agent_config, sessions.is_pinned, sessions.pinned_at,
     sessions.session_mode, sessions.provider_conversation_id, sessions.controller_generation, sessions.browser_capability_verifier,
@@ -403,12 +403,6 @@ SET display_name = sqlc.arg(display_name), updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
   AND display_name = sqlc.arg(current_display_name)
   AND is_terminated = 0;
-
--- name: SetSessionPreviewURL :execrows
--- preview_revision is bumped on every call (even when preview_url is unchanged)
--- so a repeated `ao preview <same-url>` still trips the sessions_cdc_update
--- trigger and the desktop browser panel re-navigates / refreshes.
-UPDATE sessions SET preview_url = ?, preview_revision = preview_revision + 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionTerminateOnPRMerge :execrows
 UPDATE sessions SET terminate_on_pr_merge = ?, updated_at = ? WHERE id = ?;

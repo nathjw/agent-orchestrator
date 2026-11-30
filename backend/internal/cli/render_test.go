@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-func renderServer(t *testing.T, status int, respBody string) (*httptest.Server, *previewCapture) {
+func renderServer(t *testing.T, status int, respBody string) (*httptest.Server, *renderCapture) {
 	t.Helper()
-	capture := &previewCapture{}
+	capture := &renderCapture{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The root command pings /internal/telemetry/cli-invoked before every
 		// run; only the render routes count as the CLI calling the daemon.
@@ -195,4 +195,11 @@ func TestRenderArtifactLineCommandIsSafeInAShell(t *testing.T) {
 	if _, err := os.Stat(canary); err == nil {
 		t.Fatal("a page title ran as a command")
 	}
+}
+
+type renderCapture struct {
+	body   string
+	path   string
+	method string
+	called bool
 }

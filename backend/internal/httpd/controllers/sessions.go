@@ -1,8 +1,6 @@
 package controllers
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,16 +12,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -37,7 +32,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
-	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
@@ -78,11 +72,6 @@ var blockedAttachmentMimes = map[string]bool{
 	"image/svg+xml": true,
 }
 
-var (
-	errPreviewFileNotFound         = errors.New("preview file not found")
-	errPreviewFileOutsideWorkspace = errors.New("preview file is outside the session workspace")
-)
-
 // SessionService is the controller-facing session service contract.
 type SessionService interface {
 	List(ctx context.Context, filter sessionsvc.ListFilter) ([]domain.Session, error)
@@ -101,7 +90,6 @@ type SessionService interface {
 	RollbackSpawn(ctx context.Context, id domain.SessionID) (sessionsvc.RollbackOutcome, error)
 	Cleanup(ctx context.Context, project domain.ProjectID) (sessionsvc.CleanupOutcome, error)
 	Rename(ctx context.Context, id domain.SessionID, displayName string) error
-	SetPreview(ctx context.Context, id domain.SessionID, previewURL string) (domain.Session, error)
 	SetTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool) (domain.Session, error)
 	SetAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
 	SetAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool) (domain.Session, error)
@@ -165,24 +153,10 @@ type PRRefresher interface {
 	RequestSessionRefresh(id domain.SessionID)
 }
 
-// ManagedPreviewServer is the deterministic server lifecycle attached to a
-// worker. It is separate from static file rendering and browser automation.
-type ManagedPreviewServer interface {
-	Start(ctx context.Context, sessionID domain.SessionID, workspacePath, configurationName string, projectEnv map[string]string) (previewserver.Status, error)
-	Stop(ctx context.Context, sessionID domain.SessionID) (previewserver.Status, error)
-	Status(sessionID domain.SessionID) previewserver.Status
-}
-
 // SessionCapabilityValidator verifies the daemon-issued token injected only
 // into the owning worker session.
 type SessionCapabilityValidator interface {
 	Valid(sessionID domain.SessionID, token, verifier string) bool
-}
-
-// ShellPreviewCapabilityValidator checks the separate, preview-only bearer
-// held by a live session-scoped user shell.
-type ShellPreviewCapabilityValidator interface {
-	ValidPreviewCapability(ctx context.Context, sessionID domain.SessionID, token string) (bool, error)
 }
 
 // UsageHookRecorder consumes transcript metadata from the same native hook
@@ -202,12 +176,9 @@ type SessionsController struct {
 	Activity  ActivityRecorder
 	PRRefresh PRRefresher
 
-	DataDir                  string
-	Usage                    UsageHookRecorder
-	Attachments              *attachmentstore.Store
-	PreviewServer            ManagedPreviewServer
-	Capabilities             SessionCapabilityValidator
-	ShellPreviewCapabilities ShellPreviewCapabilityValidator
+	DataDir     string
+	Usage       UsageHookRecorder
+	Attachments *attachmentstore.Store
 	// ArtifactVersions serves artifact version history; nil leaves those routes unimplemented.
 	ArtifactVersions ArtifactVersionService
 }
@@ -227,14 +198,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/task-agents", c.taskAgents)
 	r.Patch("/sessions/{sessionId}/task-agent", c.manageTaskAgent)
 	r.Get("/sessions/{sessionId}/task-agent/terminal-history", c.taskAgentTerminalHistory)
-	r.Get("/sessions/{sessionId}/preview", c.preview)
-	r.Post("/sessions/{sessionId}/preview", c.setPreview)
-	r.Delete("/sessions/{sessionId}/preview", c.clearPreview)
-	r.Get("/sessions/{sessionId}/preview/server", c.previewServerStatus)
-	r.Post("/sessions/{sessionId}/preview/server", c.startPreviewServer)
-	r.Delete("/sessions/{sessionId}/preview/server", c.stopPreviewServer)
 	r.Get("/sessions/{sessionId}/preview/files/*", c.previewFile)
-	r.Get("/sessions/{sessionId}/preview/artifacts/*", c.previewArtifactFile)
 	r.Get("/sessions/{sessionId}/artifact-files/*", c.artifactFile)
 	r.Delete("/sessions/{sessionId}/artifact-files", c.deleteArtifactFile)
 	r.Put("/sessions/{sessionId}/artifact-files", c.updateArtifactFile)
@@ -243,9 +207,6 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/artifact-versions/{version}", c.getArtifactVersion)
 	r.Post("/sessions/{sessionId}/artifact-versions/restore", c.restoreArtifactVersion)
 	r.Post("/sessions/{sessionId}/artifact-versions/sync", c.syncArtifactVersions)
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
-		r.Method(method, "/sessions/{sessionId}/preview/app/*", http.HandlerFunc(c.previewApp))
-	}
 	r.Post("/sessions/{sessionId}/attachments", c.stageAttachments)
 	r.Post("/sessions/{sessionId}/conversation/file-references/resolve", c.resolveFileReference)
 	r.Get("/sessions/{sessionId}/workspace/manifest", c.getWorkspaceManifest)
@@ -537,67 +498,6 @@ func (c *SessionsController) get(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, sess)})
 }
 
-func (c *SessionsController) preview(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview")
-		return
-	}
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	// Selection is session-owned. Discovering a repository index here can
-	// replace a running app (or an empty selection) with unrelated source HTML.
-	res := SessionPreviewResponse{SessionID: sessionID(r)}
-	if selected, ok := previewutil.StoredEntryFromPreview(sess.Metadata.PreviewURL, sess.ID); ok {
-		root := sess.Metadata.WorkspacePath
-		if selected.Scope == previewutil.StoredEntryScopeArtifact {
-			root = sess.Metadata.ArtifactDir
-		}
-		if _, exists := previewutil.EntryAtPath(root, selected.Path); exists {
-			res.Entry = selected.Path
-			res.Source = string(selected.Scope)
-			if selected.Scope == previewutil.StoredEntryScopeArtifact {
-				res.PreviewURL, err = previewutil.ArtifactFileURL("http://"+r.Host, sessionID(r), selected.Path)
-			} else {
-				res.PreviewURL, err = previewFileURL(r, sessionID(r), selected.Path)
-			}
-			if err != nil {
-				writePreviewResolveError(w, r, err)
-				return
-			}
-		}
-	} else if target, parseErr := url.Parse(strings.TrimSpace(sess.Metadata.PreviewURL)); parseErr == nil &&
-		(target.Scheme == "http" || target.Scheme == "https") && target.Host != "" {
-		res.PreviewURL = target.String()
-	}
-
-	envelope.WriteJSON(w, http.StatusOK, res)
-}
-
-// previewArtifactFile keeps artifact scope in the route so relative CSS,
-// scripts, and images cannot fall back to same-named workspace files.
-func (c *SessionsController) previewArtifactFile(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/artifacts/*")
-		return
-	}
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	asset := chi.URLParam(r, "*")
-	if r.URL.RawPath != "" {
-		if asset, err = url.PathUnescape(asset); err != nil {
-			envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_FILE_NOT_FOUND", "Preview file not found", nil)
-			return
-		}
-	}
-	c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
-}
-
 func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/preview/files/*")
@@ -608,7 +508,7 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 		envelope.WriteError(w, r, err)
 		return
 	}
-	assetPath, _, err := wildcardPath(r)
+	assetPath, err := wildcardPath(r)
 	if err != nil {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
 		return
@@ -643,184 +543,6 @@ func (c *SessionsController) previewFile(w http.ResponseWriter, r *http.Request)
 	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, assetPath)
 }
 
-// previewGzipWriters reuses compressors: each holds about 800 KB of state, and
-// a preview's first load compresses hundreds of modules at once.
-var previewGzipWriters = sync.Pool{New: func() any {
-	gz, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed)
-	return gz
-}}
-
-// previewGzipMaxBytes bounds the bodies compressPreviewResponse compresses: it
-// holds each whole while compressing it, and its gzip until the client has it.
-// At 4 MiB that gzip is about 1 MB, one compressor's worth, and the bound still
-// takes in a Vite dev server's pre-bundled dependencies (react-dom and
-// lucide-react are about 1 MB). A larger body passes as sent.
-const previewGzipMaxBytes = 4 << 20
-
-// compressPreviewResponse gzips a dev server's uncompressed code and text
-// before it crosses the network to the desktop. Dev servers rarely compress,
-// and their unminified modules shrink several times. Only a body whose length
-// the dev server announced, 1 KiB to 4 MiB, is compressed, and it is
-// compressed whole before any of it is sent: a compressor is busy only while
-// it runs, never while a slow link drains its output. A streamed body (SSR,
-// RSC payloads, event and token streams) announces no length and must reach
-// the client as written. A range is left as sent: its offsets count the
-// uncompressed bytes.
-func compressPreviewResponse(res *http.Response) {
-	contentType := strings.ToLower(res.Header.Get("Content-Type"))
-	compressible := strings.HasPrefix(contentType, "text/") || strings.Contains(contentType, "javascript") ||
-		strings.Contains(contentType, "json") || strings.Contains(contentType, "svg") || strings.Contains(contentType, "wasm")
-	// A 204 or 304 has ContentLength 0; a HEAD carries the GET's length.
-	if !compressible || strings.Contains(contentType, "event-stream") || res.ContentLength < 1024 || res.ContentLength > previewGzipMaxBytes ||
-		res.StatusCode == http.StatusPartialContent || res.Header.Get("Content-Encoding") != "" || res.Request == nil ||
-		res.Request.Method == http.MethodHead || res.Request.Header.Get("Range") != "" || !acceptsGzip(res.Request.Header.Get("Accept-Encoding")) {
-		return
-	}
-	body := make([]byte, res.ContentLength)
-	_, err := io.ReadFull(res.Body, body)
-	_ = res.Body.Close()
-	if err != nil {
-		// The dev server cut the body short, and nothing is sent yet: abort,
-		// so the browser cannot take a shorter module for the whole one.
-		panic(http.ErrAbortHandler)
-	}
-	var compressed bytes.Buffer
-	gz, _ := previewGzipWriters.Get().(*gzip.Writer) // New makes nothing else
-	gz.Reset(&compressed)
-	_, _ = gz.Write(body) // into memory: cannot fail
-	_ = gz.Close()
-	gz.Reset(nil) // the pool keeps the compressor, not the response it wrote
-	previewGzipWriters.Put(gz)
-	// With a length, ReverseProxy copies in 32 KiB writes and never flushes.
-	res.Body = io.NopCloser(&compressed)
-	res.ContentLength = int64(compressed.Len())
-	res.Header.Set("Content-Length", strconv.Itoa(compressed.Len()))
-	res.Header.Set("Content-Encoding", "gzip")
-	res.Header.Add("Vary", "Accept-Encoding")
-	// The bytes differ now, so a strong validator would be a lie.
-	if etag := res.Header.Get("ETag"); strings.HasPrefix(etag, `"`) {
-		res.Header.Set("ETag", "W/"+etag)
-	}
-}
-
-func acceptsGzip(acceptEncoding string) bool {
-	for _, part := range strings.Split(acceptEncoding, ",") {
-		coding, params, _ := strings.Cut(part, ";")
-		if !strings.EqualFold(strings.TrimSpace(coding), "gzip") {
-			continue
-		}
-		// A weight of 0 refuses gzip, however it is written: q=0, Q=0.000.
-		for _, param := range strings.Split(params, ";") {
-			if name, weight, _ := strings.Cut(param, "="); strings.EqualFold(strings.TrimSpace(name), "q") {
-				q, err := strconv.ParseFloat(strings.TrimSpace(weight), 64)
-				return err == nil && q > 0
-			}
-		}
-		return true
-	}
-	return false
-}
-
-// previewTransport carries the desktop's previews and agent browser to this
-// host's loopback servers. A desktop's HTTP/2 fan-in sends a preview's
-// requests up to 100 at once, and DefaultTransport keeps only 2 idle
-// connections per host: it would dial the rest again every burst.
-var previewTransport = func() *http.Transport {
-	transport := &http.Transport{}
-	if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = defaultTransport.Clone()
-	}
-	transport.MaxIdleConnsPerHost = 100
-	return transport
-}()
-
-// previewApp reaches only the running, session-owned managed preview process.
-// The selected URL comes from the manager, never from a caller-supplied port.
-func (c *SessionsController) previewApp(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil || c.PreviewServer == nil {
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
-		return
-	}
-	// Every module a dev server serves passes through here: read the stored
-	// row only, not the full session read model.
-	sess, err := c.Svc.GetRecord(r.Context(), sessionID(r))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	status := c.PreviewServer.Status(sess.ID)
-	target, err := url.Parse(status.URL)
-	if err != nil || status.State != previewserver.StateReady || status.TargetKind != previewserver.TargetApp ||
-		status.URL != sess.Metadata.PreviewURL || target == nil || target.Scheme != "http" ||
-		!isPreviewLoopback(target.Hostname()) || target.User != nil || target.Port() == "" ||
-		strconv.Itoa(status.Port) != target.Port() || sess.IsTerminated {
-		w.Header().Set("X-AO-Preview-Managed-Required", "1")
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "PREVIEW_MANAGED_REQUIRED", "Run ao preview start in this session to open a remote live preview", nil)
-		return
-	}
-	tail, escaped, err := wildcardPath(r)
-	if err != nil {
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_NOT_FOUND", "Preview not found", nil)
-		return
-	}
-	proxy := &httputil.ReverseProxy{
-		Transport: previewTransport,
-		Rewrite: func(req *httputil.ProxyRequest) {
-			appAuthorization := req.Out.Header.Get("X-AO-Preview-App-Authorization")
-			hadPreviewOrigin := req.Out.Header.Get("X-AO-Preview-App-Origin") != ""
-			req.SetURL(target)
-			req.Out.Host = target.Host
-			// Forward the client's escapes once: "%40" stays "%40", not "%2540".
-			req.Out.URL.Path = "/" + strings.TrimPrefix(tail, "/")
-			req.Out.URL.RawPath = ""
-			if escaped != "" {
-				req.Out.URL.RawPath = "/" + strings.TrimPrefix(escaped, "/")
-			}
-			req.Out.URL.RawQuery = req.In.URL.RawQuery
-			// AO credentials authenticate the tunnel, not the agent-run web app.
-			req.Out.Header.Del("Authorization")
-			req.Out.Header.Del("Proxy-Authorization")
-			req.Out.Header.Del("X-AO-Preview-App-Authorization")
-			req.Out.Header.Del("X-AO-Preview-App-Origin")
-			req.Out.Header.Del("Origin")
-			if appAuthorization != "" {
-				req.Out.Header.Set("Authorization", appAuthorization)
-			}
-			if hadPreviewOrigin {
-				req.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
-			}
-			req.Out.Header.Del(browserCapabilityHeader)
-			cookies := req.Out.Cookies()
-			req.Out.Header.Del("Cookie")
-			for _, cookie := range cookies {
-				if cookie.Name != "ao_conn" {
-					req.Out.AddCookie(cookie)
-				}
-			}
-		},
-		ModifyResponse: func(res *http.Response) error {
-			// Remote proxies publish this app on a separate origin, where the
-			// sandbox is removed in favor of their existing preview policy.
-			res.Header.Add("Content-Security-Policy", "sandbox allow-scripts allow-forms")
-			res.Header.Set("X-AO-Preview-API-Sandbox", "1")
-			if location := res.Header.Get("Location"); location != "" {
-				if redirect, parseErr := url.Parse(location); parseErr == nil && redirect.IsAbs() && isPreviewLoopback(redirect.Hostname()) {
-					if redirect.Port() != target.Port() {
-						return errors.New("preview redirect to another local port")
-					}
-					res.Header.Set("Location", redirect.RequestURI())
-				}
-			}
-			compressPreviewResponse(res)
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, "Preview target unavailable or redirected to another local port", http.StatusBadGateway)
-		},
-	}
-	proxy.ServeHTTP(w, r)
-}
-
 // inlineArtifactOrigin serves the session's artifact directory on its inline
 // origin, the one the chat thread frames an HTML artifact from: the request
 // path is the artifact path, files only, read-only, in the inline sandbox.
@@ -846,22 +568,12 @@ func (c *SessionsController) inlineArtifactOrigin(w http.ResponseWriter, r *http
 	serveArtifactFile(w, r, inlineArtifactContentSecurityPolicy, sess.Metadata.ArtifactDir, asset)
 }
 
-func isPreviewLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
-}
-
 // PreviewOrigin serves a workspace preview from its isolated *.localhost
 // origin. It returns false when the request host is not a preview origin so the
 // daemon router can continue handling its normal API and control surfaces.
 //
-// The selected entry's directory is mounted at the origin root. For example,
-// dist/index.html is reachable at both /dist/ (the persisted URL) and /, while
-// /assets/app.css maps to dist/assets/app.css. This mirrors a production static
-// server and fixes root-relative URLs without rewriting user-generated files.
+// Workspace origins serve paths relative to the workspace root; artifact origins
+// use the artifact directory. Neither depends on session preview metadata.
 func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Request) bool {
 	if id, ok := previewutil.SessionIDFromInlineArtifactHost(r.Host); ok {
 		c.inlineArtifactOrigin(w, r, id)
@@ -902,93 +614,11 @@ func (c *SessionsController) PreviewOrigin(w http.ResponseWriter, r *http.Reques
 		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
 		return true
 	}
-	entry, ok := previewOriginEntry(sess, r.URL.Path)
-	if !ok {
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
-		return true
-	}
-	switch entry.Scope {
-	case previewutil.StoredEntryScopeArtifact:
-		asset := previewOriginArtifactAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.ArtifactDir, asset)
-	default:
-		asset := previewOriginAssetPath(entry.Path, r.URL.Path)
-		c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, asset)
-	}
+	c.serveRootedPreviewFile(w, r, sess.Metadata.WorkspacePath, strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/"))
 	return true
 }
 
-func previewOriginEntry(sess domain.Session, requestPath string) (previewutil.StoredEntry, bool) {
-	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
-	if rel, ok := previewutil.ArtifactEntryRelative(requested); ok {
-		// __ao_artifacts__/ is a reserved marker AO itself prepends when it
-		// builds an artifact preview link (see ArtifactEntryPath), but it was
-		// a valid workspace-relative path before artifact previews existed.
-		// A real workspace file at that exact literal request path must keep
-		// winning over the artifact directory, mirroring the same collision
-		// guard below for the stored-PreviewURL path and previewFile's guard
-		// for the legacy /preview/files route.
-		if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, requested); existsInWorkspace {
-			return previewutil.StoredEntry{Scope: previewutil.StoredEntryScopeWorkspace, Path: requested}, true
-		}
-		if _, exists := previewutil.EntryAtPath(sess.Metadata.ArtifactDir, rel); exists {
-			return previewutil.StoredEntry{Scope: previewutil.StoredEntryScopeArtifact, Path: rel}, true
-		}
-	}
-	if entry, ok := previewutil.StoredEntryFromPreview(sess.Metadata.PreviewURL, sess.ID); ok {
-		switch entry.Scope {
-		case previewutil.StoredEntryScopeArtifact:
-			// __ao_artifacts__/ is a reserved marker AO itself prepends when
-			// it builds an artifact preview link, but it was a valid
-			// workspace-relative path before artifact previews existed. A
-			// real workspace file at that exact literal path must keep
-			// winning over the artifact directory, mirroring previewFile's
-			// same collision guard for the legacy /preview/files route.
-			if literal, ok := previewutil.ArtifactEntryPath(entry.Path); ok {
-				if _, existsInWorkspace := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, literal); existsInWorkspace {
-					return previewutil.StoredEntry{Scope: previewutil.StoredEntryScopeWorkspace, Path: literal}, true
-				}
-			}
-			if _, exists := previewutil.EntryAtPath(sess.Metadata.ArtifactDir, entry.Path); exists {
-				return entry, true
-			}
-		default:
-			if _, exists := previewutil.EntryAtPath(sess.Metadata.WorkspacePath, entry.Path); exists {
-				return entry, true
-			}
-		}
-	}
-	if entry, ok := discoverPreviewEntry(sess.Metadata.WorkspacePath); ok {
-		return previewutil.StoredEntry{Scope: previewutil.StoredEntryScopeWorkspace, Path: entry}, true
-	}
-	return previewutil.StoredEntry{}, false
-}
-
-func previewOriginAssetPath(entry, requestPath string) string {
-	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
-	if requested == "" || requested == "." {
-		return entry
-	}
-	root := path.Dir(entry)
-	if root == "." {
-		return requested
-	}
-	if requested == root {
-		return entry
-	}
-	requested = strings.TrimPrefix(requested, root+"/")
-	return path.Join(root, requested)
-}
-
-func previewOriginArtifactAssetPath(entry, requestPath string) string {
-	requested := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
-	if rel, ok := previewutil.ArtifactEntryRelative(requested); ok {
-		return previewOriginAssetPath(entry, rel)
-	}
-	return previewOriginAssetPath(entry, requestPath)
-}
-
-// serveWorkspacePreviewFile is the single serving path for both the legacy API
+// serveRootedPreviewFile is the single serving path for both the file API
 // route and isolated preview origins. OpenRoot keeps symlink traversal and the
 // subsequent read on the same workspace-confined file handle.
 func (c *SessionsController) serveRootedPreviewFile(w http.ResponseWriter, r *http.Request, rootPath, assetPath string) {
@@ -1621,286 +1251,6 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 			flusher.Flush()
 		}
 	}
-}
-
-// setPreview persists the browser preview URL the desktop app opens for a
-// session and fans out a session_updated CDC event so the dashboard's browser
-// panel reacts live. The target is resolved as follows:
-//
-//   - An empty url opens the workspace's static entry point (index.html and
-//     friends), falling back to the session's existing preview target only
-//     when no entry point exists.
-//   - An explicit workspace-local path (e.g. `index.html`, `./dist/index.html`)
-//     is served through the preview/files route so local files load.
-//   - Absolute paths and file: URLs are accepted only when their fully resolved
-//     target remains inside the fully resolved session workspace or artifact
-//     directory. They use that root's confined preview origin rather than an
-//     automatable file: URL.
-//   - External http(s) URLs and host:port dev servers are kept verbatim.
-//
-// Every call bumps the session's preview revision, so re-running `ao preview`
-// with the same target still refreshes the panel.
-func (c *SessionsController) setPreview(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/preview")
-		return
-	}
-	var in SetSessionPreviewRequest
-	if err := decodeJSON(r, &in); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
-		return
-	}
-	// Get first so a missing session is rejected with the normal 404 before any
-	// write, and so autodetect/local resolution has the workspace path to probe.
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	// Passive preview intentionally accepts an explicit external URL or an
-	// existing workspace-local file. Arbitrary local files are rejected by every
-	// browser surface because the target remains available to session automation.
-	// Managed process execution uses the separately capability-protected
-	// /preview/server route.
-	previewURL := strings.TrimSpace(in.URL)
-	if previewURL == "" {
-		if entry, ok := discoverPreviewEntry(sess.Metadata.WorkspacePath); ok {
-			previewURL, err = previewFileURL(r, sessionID(r), entry)
-			if err != nil {
-				writePreviewResolveError(w, r, err)
-				return
-			}
-		} else if existing := strings.TrimSpace(sess.Metadata.PreviewURL); existing != "" {
-			var resolveErr error
-			previewURL, resolveErr = resolvePreviewTarget(r, sessionID(r), sess.Metadata.WorkspacePath, sess.Metadata.ArtifactDir, existing, false)
-			if resolveErr != nil {
-				writePreviewResolveError(w, r, resolveErr)
-				return
-			}
-		} else {
-			envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_PREVIEW_ENTRY", "No preview entry point found in session workspace", nil)
-			return
-		}
-	} else {
-		var resolveErr error
-		previewURL, resolveErr = resolvePreviewTarget(r, sessionID(r), sess.Metadata.WorkspacePath, sess.Metadata.ArtifactDir, previewURL, in.RequireWorkspaceFile)
-		if resolveErr != nil {
-			writePreviewResolveError(w, r, resolveErr)
-			return
-		}
-	}
-	updated, err := c.Svc.SetPreview(r.Context(), sessionID(r), previewURL)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
-}
-
-// clearPreview resets a session's browser preview to empty (`ao preview
-// clear`). Unlike setPreview with an empty url it never autodetects: it persists
-// an empty target so the desktop browser panel returns to its blank state. The
-// write still bumps the preview revision, so the panel hears the change over
-// CDC even though the url field is now empty.
-func (c *SessionsController) clearPreview(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "DELETE", "/api/v1/sessions/{sessionId}/preview")
-		return
-	}
-	updated, err := c.Svc.SetPreview(r.Context(), sessionID(r), "")
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
-}
-
-func (c *SessionsController) previewServerStatus(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil || c.PreviewServer == nil || c.Capabilities == nil {
-		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/sessions/{sessionId}/preview/server")
-		return
-	}
-	if !c.authorizePreviewServer(w, r) {
-		return
-	}
-	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(c.PreviewServer.Status(sessionID(r))))
-}
-
-func (c *SessionsController) startPreviewServer(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil || c.PreviewServer == nil || c.Capabilities == nil {
-		apispec.NotImplemented(w, r, http.MethodPost, "/api/v1/sessions/{sessionId}/preview/server")
-		return
-	}
-	var in StartPreviewServerRequest
-	if err := decodeJSON(r, &in); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
-		return
-	}
-	if !c.authorizePreviewServer(w, r) {
-		return
-	}
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	var projectEnv map[string]string
-	if sess.ProjectID != "" && c.Projects != nil {
-		project, err := c.Projects.Get(r.Context(), sess.ProjectID)
-		if err != nil {
-			envelope.WriteError(w, r, err)
-			return
-		}
-		if project.Project != nil && project.Project.Config != nil {
-			projectEnv = project.Project.Config.Env
-		}
-	}
-	previous := c.PreviewServer.Status(sessionID(r))
-	status, err := c.PreviewServer.Start(
-		r.Context(),
-		sessionID(r),
-		sess.Metadata.WorkspacePath,
-		strings.TrimSpace(in.Configuration),
-		projectEnv,
-	)
-	if err != nil {
-		currentStatus := c.PreviewServer.Status(sessionID(r))
-		if previous.URL != "" &&
-			(currentStatus.State != previewserver.StateReady || currentStatus.URL != previous.URL) {
-			if current, getErr := c.Svc.Get(r.Context(), sessionID(r)); getErr == nil &&
-				current.Metadata.PreviewURL == previous.URL {
-				clearCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
-				_, _ = c.Svc.SetPreview(clearCtx, sessionID(r), "")
-				cancel()
-			}
-		}
-		writePreviewServerError(w, r, err)
-		return
-	}
-	if status.TargetKind == previewserver.TargetApp {
-		if _, err := c.Svc.SetPreview(r.Context(), sessionID(r), status.URL); err != nil {
-			_, _ = c.PreviewServer.Stop(context.Background(), sessionID(r))
-			envelope.WriteError(w, r, err)
-			return
-		}
-	}
-	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(status))
-}
-
-func (c *SessionsController) stopPreviewServer(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil || c.PreviewServer == nil || c.Capabilities == nil {
-		apispec.NotImplemented(w, r, http.MethodDelete, "/api/v1/sessions/{sessionId}/preview/server")
-		return
-	}
-	if !c.authorizePreviewServer(w, r) {
-		return
-	}
-	previous := c.PreviewServer.Status(sessionID(r))
-	status, err := c.PreviewServer.Stop(r.Context(), sessionID(r))
-	if err != nil {
-		writePreviewServerError(w, r, err)
-		return
-	}
-	current, getErr := c.Svc.Get(r.Context(), sessionID(r))
-	if getErr != nil {
-		envelope.WriteError(w, r, getErr)
-		return
-	}
-	if previous.URL != "" && current.Metadata.PreviewURL == previous.URL {
-		if _, err := c.Svc.SetPreview(r.Context(), sessionID(r), ""); err != nil {
-			envelope.WriteError(w, r, err)
-			return
-		}
-	}
-	envelope.WriteJSON(w, http.StatusOK, previewServerStatusResponse(status))
-}
-
-func (c *SessionsController) authorizePreviewServer(w http.ResponseWriter, r *http.Request) bool {
-	id := sessionID(r)
-	sess, err := c.Svc.Get(r.Context(), id)
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return false
-	}
-	if sess.IsTerminated {
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "SESSION_TERMINATED", "Session is terminated", nil)
-		return false
-	}
-	if c.Capabilities.Valid(
-		id,
-		strings.TrimSpace(r.Header.Get(browserCapabilityHeader)),
-		sess.Metadata.BrowserCapabilityVerifier,
-	) {
-		return true
-	}
-	if c.ShellPreviewCapabilities != nil {
-		valid, err := c.ShellPreviewCapabilities.ValidPreviewCapability(
-			r.Context(), id, strings.TrimSpace(r.Header.Get("X-AO-Preview-Capability")),
-		)
-		if err != nil {
-			envelope.WriteError(w, r, err)
-			return false
-		}
-		if valid {
-			return true
-		}
-	}
-	envelope.WriteAPIError(
-		w,
-		r,
-		http.StatusForbidden,
-		"forbidden",
-		"PREVIEW_CAPABILITY_INVALID",
-		"Preview capability is invalid",
-		nil,
-	)
-	return false
-}
-
-func previewServerStatusResponse(status previewserver.Status) PreviewServerStatusResponse {
-	logs := status.Logs
-	if logs == nil {
-		logs = []string{}
-	}
-	return PreviewServerStatusResponse{
-		SessionID:     status.SessionID,
-		State:         string(status.State),
-		Configuration: status.Configuration,
-		TargetKind:    string(status.TargetKind),
-		URL:           status.URL,
-		Port:          status.Port,
-		StartedAt:     status.StartedAt,
-		Error:         status.Error,
-		Logs:          logs,
-	}
-}
-
-func writePreviewServerError(w http.ResponseWriter, r *http.Request, err error) {
-	var serviceErr previewserver.Error
-	if !errors.As(err, &serviceErr) {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	status := http.StatusUnprocessableEntity
-	typeName := "unprocessable"
-	switch serviceErr.Code {
-	case "PREVIEW_CONFIG_NOT_FOUND", "PREVIEW_CONFIGURATION_NOT_FOUND":
-		status = http.StatusNotFound
-		typeName = "not_found"
-	case "PREVIEW_CONFIGURATION_REQUIRED":
-		status = http.StatusBadRequest
-		typeName = "bad_request"
-	case "PREVIEW_NOT_READY":
-		status = http.StatusGatewayTimeout
-		typeName = "timeout"
-	case "PREVIEW_START_CANCELED":
-		status = http.StatusRequestTimeout
-		typeName = "timeout"
-	case "PREVIEW_START_FAILED", "PREVIEW_EXITED", "PREVIEW_STOP_FAILED":
-		status = http.StatusInternalServerError
-		typeName = "internal_error"
-	}
-	envelope.WriteAPIError(w, r, status, typeName, serviceErr.Code, serviceErr.Message, nil)
 }
 
 func (c *SessionsController) listPRs(w http.ResponseWriter, r *http.Request) {
@@ -2758,198 +2108,6 @@ func writeSessionPRError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func discoverPreviewEntry(workspacePath string) (string, bool) {
-	// Use DiscoverWebEntrypoint (index.html variants only), not DiscoverEntry
-	// (which falls back to mostRecentPreviewable — the newest .md/.html in the
-	// workspace). Bare `ao preview` (no args) hits this path, and agent
-	// harnesses run that automatically on new sessions via the using-ao skill.
-	// With the .md fallback, every new session in a Markdown-rich repo opened
-	// its browser panel to an arbitrary repo doc (e.g. test/cli/README.md)
-	// instead of staying empty. Mirrors the poller fix from PR #2860.
-	// See issue #2859.
-	entry, ok := previewutil.DiscoverWebEntrypoint(workspacePath)
-	return entry.Path, ok
-}
-
-// resolveLocalPreview maps a workspace-local path (e.g. "index.html" or
-// "./dist/index.html") to its preview/files proxy URL when the path resolves to
-// a regular file inside the session workspace. It returns ok=false for anything
-// that already looks like a URL (an http(s)/file scheme, or a host:port dev
-// server) and for paths that do not point at a workspace file, so the caller
-// keeps those targets verbatim. Explicit parent traversal is rejected by
-// resolvePreviewTarget before this function is called.
-func resolveLocalPreview(r *http.Request, id domain.SessionID, workspacePath, raw string) (string, bool, error) {
-	if raw == "" || hasURLScheme(raw) {
-		return "", false, nil
-	}
-	entry, ok := previewutil.EntryAtPath(workspacePath, raw)
-	if !ok {
-		return "", false, nil
-	}
-	resolved, err := previewFileURL(r, id, entry.Path)
-	return resolved, true, err
-}
-
-func resolvePreviewTarget(r *http.Request, id domain.SessionID, workspacePath, artifactDir, raw string, requireWorkspaceFile bool) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if filePath, isFileURL, err := previewFileURLPath(raw); isFileURL {
-		if err != nil {
-			return "", err
-		}
-		return absolutePreviewURL(r, id, workspacePath, artifactDir, filePath)
-	}
-	if isAbsolutePreviewPath(raw) {
-		return absolutePreviewURL(r, id, workspacePath, artifactDir, raw)
-	}
-	if !hasURLScheme(raw) && containsParentPathSegment(raw) {
-		return "", errPreviewFileOutsideWorkspace
-	}
-	if resolved, ok, err := resolveLocalPreview(r, id, workspacePath, raw); ok || err != nil {
-		return resolved, err
-	}
-	if requireWorkspaceFile {
-		return "", errPreviewFileNotFound
-	}
-	return raw, nil
-}
-
-func containsParentPathSegment(raw string) bool {
-	raw = strings.ReplaceAll(raw, `\`, "/")
-	for _, segment := range strings.Split(raw, "/") {
-		if segment == ".." {
-			return true
-		}
-	}
-	return false
-}
-
-func isAbsolutePreviewPath(raw string) bool {
-	return filepath.IsAbs(raw) || isWindowsAbsolutePath(raw)
-}
-
-func isWindowsAbsolutePath(raw string) bool {
-	return len(raw) >= 3 && ((raw[0] >= 'a' && raw[0] <= 'z') || (raw[0] >= 'A' && raw[0] <= 'Z')) && raw[1] == ':' && (raw[2] == '\\' || raw[2] == '/')
-}
-
-func previewFileURLPath(raw string) (string, bool, error) {
-	if len(raw) < len("file:") || !strings.EqualFold(raw[:len("file:")], "file:") {
-		return "", false, nil
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", true, errPreviewFileNotFound
-	}
-	if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
-		return "", true, errPreviewFileOutsideWorkspace
-	}
-	filePath := parsed.Path
-	if len(filePath) > 1 && filePath[0] == '/' && isWindowsAbsolutePath(filePath[1:]) {
-		filePath = filePath[1:]
-	}
-	filePath = filepath.FromSlash(filePath)
-	if !isAbsolutePreviewPath(filePath) {
-		return "", true, errPreviewFileNotFound
-	}
-	return filePath, true, nil
-}
-
-// absolutePreviewURL opens an absolute file path only when its fully resolved
-// target is a file inside the fully resolved session workspace or session
-// artifact directory. Each root keeps its own isolated preview origin.
-func absolutePreviewURL(
-	r *http.Request,
-	id domain.SessionID,
-	workspacePath,
-	artifactDir,
-	filePath string,
-) (string, error) {
-	fileAbs, err := filepath.Abs(filePath)
-	if err != nil {
-		return "", errPreviewFileNotFound
-	}
-	fileResolved, err := filepath.EvalSymlinks(fileAbs)
-	if err != nil {
-		return "", errPreviewFileNotFound
-	}
-	if root, rel, ok := resolvedRootRelative(workspacePath, fileResolved); ok {
-		entry, found := previewutil.EntryAtPath(root, rel)
-		if !found {
-			return "", errPreviewFileNotFound
-		}
-		return previewFileURL(r, id, entry.Path)
-	}
-	// Deliverables live in the artifact directory, outside the workspace, and
-	// agents open them by their absolute path.
-	if root, rel, ok := resolvedRootRelative(artifactDir, fileResolved); ok {
-		entry, found := previewutil.EntryAtPath(root, rel)
-		if !found {
-			return "", errPreviewFileNotFound
-		}
-		return previewutil.ArtifactFileURL("http://"+r.Host, id, entry.Path)
-	}
-	return "", errPreviewFileOutsideWorkspace
-}
-
-// resolvedRootRelative returns root with its symlinks resolved and target's
-// slash path below it. It reports false for an empty or missing root and for a
-// target that is root itself or outside it.
-func resolvedRootRelative(root, target string) (string, string, bool) {
-	if root == "" {
-		return "", "", false
-	}
-	rootAbs, err := filepath.Abs(root)
-	if err != nil {
-		return "", "", false
-	}
-	rootResolved, err := filepath.EvalSymlinks(rootAbs)
-	if err != nil {
-		return "", "", false
-	}
-	rel, err := filepath.Rel(rootResolved, target)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", "", false
-	}
-	return rootResolved, filepath.ToSlash(rel), true
-}
-
-func writePreviewResolveError(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, errPreviewFileOutsideWorkspace) {
-		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "PREVIEW_FILE_OUTSIDE_WORKSPACE", "Preview files must stay inside the session workspace or artifact directory", nil)
-		return
-	}
-	if errors.Is(err, errPreviewFileNotFound) {
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "PREVIEW_FILE_NOT_FOUND", "Preview file not found", nil)
-		return
-	}
-	if errors.Is(err, previewutil.ErrPreviewHostUnsupported) {
-		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "PREVIEW_SESSION_ID_UNSUPPORTED", "Session ID is too long for an isolated preview hostname", nil)
-		return
-	}
-	envelope.WriteError(w, r, err)
-}
-
-// hasURLScheme reports whether raw begins with an RFC-3986 "scheme:" prefix
-// (http:, https:, file:, or a host:port like localhost:5173). It mirrors the
-// renderer's withDefaultScheme heuristic so the daemon and browser panel agree
-// on what counts as a URL versus a workspace-relative path.
-func hasURLScheme(raw string) bool {
-	for i := 0; i < len(raw); i++ {
-		c := raw[i]
-		if c == ':' {
-			return i > 0
-		}
-		isSchemeChar := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '.' || c == '-'
-		if !isSchemeChar {
-			return false
-		}
-	}
-	return false
-}
-
-func previewFileURL(r *http.Request, id domain.SessionID, entry string) (string, error) {
-	return previewutil.FileURL("http://"+r.Host, id, entry)
-}
-
 func sessionView(r *http.Request, s domain.Session) SessionView {
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
@@ -2958,8 +2116,6 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 		TaskOperationID:    s.TaskOperationID,
 		Branch:             s.Metadata.Branch,
 		TerminalGeneration: terminalGeneration,
-		PreviewURL:         s.Metadata.PreviewURL,
-		PreviewRevision:    s.Metadata.PreviewRevision,
 		Model:              s.Metadata.Model,
 		LastUserMessageAt: func() *time.Time {
 			if s.Metadata.LatestUserPromptAt.IsZero() {

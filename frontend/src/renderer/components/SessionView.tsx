@@ -20,7 +20,6 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { isFileViewCapture } from "../../shared/chat-file-reference";
-import { BrowserPanelView } from "../../thin-client/renderer/RemoteBrowser";
 import { SessionPaneTab, CenterPane } from "./CenterPane";
 import { AgentAvatar } from "./AgentAvatar";
 import { SplitCloseFocusedContext, SplitHiddenTabKeysContext } from "./split-pane-context";
@@ -71,12 +70,11 @@ import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { useFilesPreview } from "../hooks/useFilesPreview";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
-import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { SessionInspector } from "./SessionInspector";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
 import { activatePRTab, closePRTab, deactivatePRTab, prTabKey, prTabUrl, usePRTabs, type PRTabsState } from "../lib/pr-tabs";
@@ -90,7 +88,6 @@ import { SessionTopbarHost } from "./SessionTopbarPortal";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useAgentAccountLabel } from "../hooks/useAgentAccounts";
-import { useBrowserView } from "../../thin-client/renderer/useRemoteBrowser";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import {
 	adoptedShellHandle,
@@ -174,28 +171,8 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 type ReviewerTerminalTarget = { handleId: string; harness: string };
 type ReviewerChatTarget = { reviewId: string; harness: string };
 
-type BrowserPopOutPhase = "docked" | "mounting" | "open";
-type BrowserPopOutState = {
-	sessionId: string;
-	phase: BrowserPopOutPhase;
-};
-
 function topbarSecondaryLabelMode(width: number): "compact" | "expanded" {
 	return width <= TOPBAR_SECONDARY_COMPACT_MAX_PX ? "compact" : "expanded";
-}
-
-function previewRevealKey(previewUrl?: string, previewRevision?: number): string {
-	const target = previewUrl?.trim();
-	if (!target) return "";
-	if (typeof previewRevision === "number") return `revision:${previewRevision}`;
-	return `url:${target}`;
-}
-
-
-function browserIsVisible(sessionId: string, browserPoppedOut: boolean): boolean {
-	if (browserPoppedOut) return true;
-	const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
-	return isInspectorOpen && (inspectorSessions[sessionId]?.view ?? "summary") === "browser";
 }
 
 // workingReviewerSurface is the live reviewer to show when the selected one is
@@ -245,9 +222,8 @@ type SessionViewProps = {
 // handle gets a clean xterm/mux binding.
 //
 // The inspector uses the same Motion spring as the left sidebar (gap width +
-// x-transform). Summary/Reviews/Files share a utility width, while Browser
-// automatically grows into a co-work canvas. Chat readability clamps either
-// profile before the conversation can become unusably narrow.
+// x-transform). Chat readability clamps its width before the conversation
+// can become unusably narrow.
 const CHAT_VIEW_LEASE_MS = 30_000;
 
 export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }: SessionViewProps) {
@@ -288,6 +264,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const [linkedWorktree, setLinkedWorktree] = useState<{ sessionId: string; hostId?: string; path: string }>();
 	const linkedWorktreePath = linkedWorktree?.sessionId === sessionId && linkedWorktree.hostId === hostId ? linkedWorktree.path : undefined;
 	const setLinkedWorktreePath = useCallback((path?: string) => setLinkedWorktree(path ? { sessionId, hostId, path } : undefined), [sessionId, hostId]);
+	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiSessionId]?.fileLinkRequest);
+	useLayoutEffect(() => {
+		// Workspace navigation must mount the explorer that consumes its request,
+		// including when Files currently displays another linked checkout.
+		if (fileLinkRequest) setLinkedWorktreePath(undefined);
+	}, [fileLinkRequest, setLinkedWorktreePath]);
 	// The Files review offers only what the session's kind of project has.
 	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);
@@ -328,7 +310,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	);
 	// The session's own organization decides whether it can be shared (feature=share).
 	const theme = useResolvedTheme();
-	const browserOnly = Boolean(session && isOrchestratorSession(session));
+	const isOrchestratorInspector = Boolean(session && isOrchestratorSession(session));
 	const isInspectorOpen = useUiStore((state) => state.isInspectorOpen);
 	const [sideChatContainer, setSideChatContainer] = useState<HTMLDivElement | null>(null);
 	const sideChatsAvailable = useSideChatsAvailable(session, hostId);
@@ -336,7 +318,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// The chat reports this while it lists any subagents; it clears it when it unmounts.
 	const subagentsAvailable = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.subagentsAvailable));
 	const inspectorView = useUiStore((state) => state.inspectorSessions[uiSessionId]?.view ?? "summary");
-	const browserUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen));
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const toggleInspector = useUiStore((state) => state.toggleInspector);
 	const setInspectorViewForSession = useUiStore((state) => state.setInspectorView);
@@ -346,8 +327,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const workspaceFileOpenRequest = useUiStore((state) => state.workspaceFileOpenRequest);
 	const clearWorkspaceFileOpenRequest = useUiStore((state) => state.clearWorkspaceFileOpenRequest);
 	const initializeInspectorSession = useUiStore((state) => state.initializeInspectorSession);
-	const setBrowserContentRevealed = useUiStore((state) => state.setBrowserContentRevealed);
-	const setBrowserUnseen = useUiStore((state) => state.setBrowserUnseen);
 	const setArtifactsUnseen = useUiStore((state) => state.setArtifactsUnseen);
 	const { daemonStatus } = useShell();
 	const resumeStatus = useSessionInterfaceTransitionStatus(canResumeAgentOnOpen(session) ? session?.id : undefined, hostId);
@@ -390,7 +369,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		openedSession.current.checked = true;
 		resumeOnOpen(session.id);
 	}, [canResume, daemonStatus.state, hostId, importBlock.block, importBlock.checking, resumeOnOpen, session, uiSessionId]);
-	const previewBaselineRef = useRef<{ sessionId: string; key: string } | null>(null);
 	const sessionSplitRef = useRef<HTMLDivElement | null>(null);
 	const terminalLiveResizeTimerRef = useRef<number | null>(null);
 	const workspaceResizeTimerRef = useRef<number | null>(null);
@@ -398,11 +376,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const inspectorPanelVisible = isInspectorOpen || !inspectorSettledClosed;
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
-	const [browserPopOutState, setBrowserPopOutState] = useState<BrowserPopOutState>({
-		sessionId,
-		phase: "docked",
-	});
 	const [filesPoppedOut, setFilesPoppedOut] = useState(false);
+	const filesPreview = useFilesPreview(uiSessionId);
 	const [filesSplit, setFilesSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
@@ -464,17 +439,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		},
 		[uiSessionId],
 	);
-	const browserPopOutPhase = browserPopOutState.sessionId === sessionId ? browserPopOutState.phase : "docked";
-	const browserPopOutMounted = browserPopOutPhase !== "docked";
-	const browserPoppedOut = browserPopOutPhase === "open";
-	const [browserPopoutTopbarHost, setBrowserPopoutTopbarHost] = useState<HTMLDivElement | null>(null);
-	useLayoutEffect(() => {
-		if (browserPopOutPhase !== "mounting" || !browserPopoutTopbarHost) return;
-		// Establish the portal destination before moving the browser. This layout
-		// effect completes before paint, so the user sees one atomic geometry change
-		// and the address/tabs never spend a frame underneath the native view.
-		setBrowserPopOutState({ sessionId, phase: "open" });
-	}, [browserPopOutPhase, browserPopoutTopbarHost, sessionId]);
 	// One SessionView serves every local session, so session-scoped UI state must
 	// reset on a switch. Reset during render, not in an effect: children must never
 	// mount (or fetch) against the previous session's reviewer, popout, or dialog.
@@ -483,7 +447,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		setStateSessionId(sessionId);
 		setTerminalTarget({ kind: "worker" });
 		setReviewerChatId(null);
-		setBrowserPopOutState({ sessionId, phase: "docked" });
 		setFilesPoppedOut(false);
 	}
 	const stopTerminalLiveResize = useCallback(() => {
@@ -575,7 +538,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			allowResume={reviewId === reviewerQuery.data?.reviewerSurface?.reviewId}
 			onOpenFile={handleOpenFile}
 			onOpenArtifact={handleOpenArtifact}
-			onOpenLinkInBrowser={browserView.openLink}
 			// The reviewer runs in this session's worktree, so its stopped banner's
 			// Open shell opens the same shell the worker's banner does.
 			onOpenShell={addShellTerminal}
@@ -1104,11 +1066,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const isOrchestrator = session ? isOrchestratorSession(session) : false;
 	const hasInspector = Boolean(session);
 	const sizing = useMemo(() => inspectorSizing(inspectorView), [inspectorView]);
-	const browserEntryWidthFloorRef = useRef<number | null>(null);
 
 	// Arm the shared width transition before the selected inspector surface
-	// changes its CSS variable. Browser becomes a co-work canvas; utility views
-	// return to their stable rail width on the same spring as the shell sidebar.
+	// changes its CSS variable, using the same spring as the shell sidebar.
 	const armWorkspaceTransition = useCallback(() => {
 		const split = sessionSplitRef.current;
 		if (!split) return;
@@ -1146,12 +1106,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const transitionInspectorView = useCallback(
 		(next: InspectorView) => {
 			if (next === inspectorView) return;
-			if (next === "browser") {
-				const currentWidth = Number(window.localStorage.getItem(sizing.storageKey));
-				browserEntryWidthFloorRef.current = Number.isFinite(currentWidth) ? currentWidth : null;
-			} else {
-				browserEntryWidthFloorRef.current = null;
-			}
 			const nextSizing = inspectorSizing(next);
 			if (!sizingGeometryEqual(sizing, nextSizing)) prepareWorkspaceProfile(nextSizing);
 			setInspectorViewForSession(uiSessionId, next);
@@ -1288,37 +1242,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			: shownGroup && !leafKeys(shownGroup.root).includes(SESSION_TAB_KEY)
 				? groupTabKey(shownGroup)
 				: undefined);
-	const previewUrl = session?.previewUrl?.trim() || undefined;
-	const previewRevision = session?.previewRevision;
-	const browserSlotVisible = Boolean(
-		session &&
-			hasInspector &&
-			(browserPoppedOut || (inspectorPanelVisible && inspectorView === "browser")),
-	);
-	useEffect(() => {
-		if (hostId && remoteBase && browserSlotVisible) void remoteSessionQuery.refetch();
-	}, [hostId, remoteBase, browserSlotVisible, remoteSessionQuery.refetch]);
 	const terminated = session ? !sessionIsActive(session) : false;
-	// A completed session's HTML artifact is static output the daemon keeps
-	// serving, so an artifact preview the user opened stays visible; every other
-	// preview of a terminated session is a stale DB fact and is still torn down.
-	const browserTerminated = sessionBrowserUnavailable(session, hostId);
-	const browserView = useBrowserView({
-		sessionId: uiSessionId,
-		origin: hostId ? { hostId, sessionId, proxyBase: remoteBase ?? "" } : undefined,
-		active: browserSlotVisible,
-		poppedOut: browserPoppedOut,
-		terminated: browserTerminated,
-		sessionEnded: session?.isTerminated,
-		previewUrl,
-		previewRevision,
-	});
-	const browserUrl = browserView.navState.url.trim();
-	// A terminated session's `previewUrl` is a stale DB fact; useBrowserView
-	// suppresses and destroys the live preview for it, so it must not count as
-	// content here either — otherwise a merged/terminated session with an old
-	// preview auto-opens Browser onto a view the hook has already torn down.
-	const hasBrowserContent = !browserTerminated && Boolean(previewUrl || browserUrl);
 
 	// Entering a session for the first time ever always starts on Summary. This
 	// must fire exactly once per session's *lifetime*, not once per "was this
@@ -1326,13 +1250,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// the initialized flag lives in the ui-store (inspectorSessions[sessionId])
 	// rather than a component-local ref, and survives both re-entering a
 	// different previously-visited session and unmounting/remounting this view
-	// entirely (e.g. across route transitions). Treat browser content that
-	// already existed when the route resolved as the baseline for that visit;
-	// only preview work arriving afterward may reveal Browser automatically.
+	// entirely (e.g. across route transitions).
 	useLayoutEffect(() => {
 		if (!session) return;
-		initializeInspectorSession(uiSessionId, hasBrowserContent, hasInspector);
-	}, [hasBrowserContent, hasInspector, session, uiSessionId, initializeInspectorSession]);
+		initializeInspectorSession(uiSessionId, hasInspector);
+	}, [hasInspector, session, uiSessionId, initializeInspectorSession]);
 
 	// Keep rejecting another session's shell/reviewer handle here as well, so it
 	// can never be cached under the destination session.
@@ -1934,13 +1856,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	}, [clearVisibleTerminalKind, reviewerChatId, routedTerminalTarget.kind, uiSessionId, setVisibleTerminalKind]);
 
 	const prepareFilesInspector = useCallback(() => {
-		if (browserOnly) return;
-		setBrowserPopOutState({ sessionId, phase: "docked" });
 		setFilesPoppedOut(false);
 		setFilesChangedOnly(uiSessionId, true);
 		transitionInspectorView("files");
 		setInspectorOpen(true);
-	}, [browserOnly, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpen, transitionInspectorView]);
+	}, [isOrchestratorInspector, sessionId, uiSessionId, setFilesChangedOnly, setInspectorOpen, transitionInspectorView]);
 
 	const fetchWorkspaceFiles = useCallback(async () => {
 		return queryClient.fetchQuery(
@@ -1950,7 +1870,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const handleOpenArtifact = useCallback(
 		(target: { feedback?: boolean; path: string }) => {
-			setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpen(true);
@@ -1962,14 +1881,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		[sessionId, setInspectorOpen, transitionInspectorView, uiSessionId],
 	);
 
-	// A deliverable the agent registers with `ao artifact add` while the user
-	// watches opens in the Artifacts tab, whatever its file type; agents no
-	// longer hand artifacts to the Browser panel. Artifacts already registered
-	// when the session is entered are the baseline and never reveal anything.
-	// While the user is watching a live page in Browser or reviewing Files,
-	// docked or popped out, a registration only badges Artifacts instead of
-	// taking the view, so an agent registering screenshots as it iterates on a
-	// UI does not steal the running app.
+	// Newly registered artifacts open unless Files is in use; then badge Artifacts.
 	// A remote host's session can first show what the sidebar kept from an
 	// earlier read, which can predate artifacts registered since. Fresh data is
 	// authoritative at once; stale data is refetched on mount, and until that
@@ -2001,12 +1913,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		if (added.length === 0 || terminated) return;
 		const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
 		const inspector = inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut || (browserPoppedOut && hasBrowserContent)
-			|| Boolean(isInspectorOpen && (inspector?.view === "files" || (inspector?.view === "browser" && hasBrowserContent)));
+		const busy = filesPoppedOut
+			|| Boolean(isInspectorOpen && inspector?.view === "files");
 		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
-			// The badge sits on the rail, which a maximized Browser covers and a
+			// The badge sits on the rail, which maximized Files cover and a
 			// screen reader does not announce; the toast stays above overlays and
 			// is a polite status. One per session, so a burst of screenshots
 			// replaces it rather than stacking.
@@ -2018,7 +1930,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			return;
 		}
 		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, browserPoppedOut, filesPoppedOut, handleOpenArtifact, hasBrowserContent, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+	}, [artifactFiles, filesPoppedOut, handleOpenArtifact, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -2152,7 +2064,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const handleToggleFilesPopOut = useCallback(
 		(next: boolean) => {
-			if (next) setBrowserPopOutState({ sessionId, phase: "docked" });
 			setFilesPoppedOut(next);
 			transitionInspectorView("files");
 			setInspectorOpen(true);
@@ -2160,111 +2071,25 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		[sessionId, uiSessionId, setInspectorOpen, transitionInspectorView],
 	);
 
-	const handleToggleBrowserPopOut = useCallback(
-		(next: boolean) => {
-			if (next) setFilesPoppedOut(false);
-			setBrowserPopOutState((current) => {
-				if (next) {
-					if (current.sessionId === sessionId && current.phase !== "docked") return current;
-					return { sessionId, phase: "mounting" };
-				}
-				if (current.sessionId !== sessionId || current.phase === "docked") return current;
-				return { sessionId, phase: "docked" };
-			});
-		},
-		[sessionId],
-	);
-
-	useEffect(() => {
-		if (!hasInspector) return;
-		const current = useUiStore.getState().inspectorSessions[uiSessionId];
-		if (browserOnly) {
-			if (terminated && current?.browserUnseen) setBrowserUnseen(uiSessionId, false);
-			return;
-		}
-		if (!hasBrowserContent) {
-			if (current?.browserContentRevealed) setBrowserContentRevealed(uiSessionId, false);
-			else if (current?.browserUnseen) setBrowserUnseen(uiSessionId, false);
-			return;
-		}
-		if (current?.browserContentRevealed) return;
-		setBrowserContentRevealed(uiSessionId, true);
-	}, [
-		hasBrowserContent,
-		browserOnly,
-		hasInspector,
-		previewRevision,
-		uiSessionId,
-		setBrowserContentRevealed,
-		setBrowserUnseen,
-		terminated,
-	]);
-
-	// A subagent row opens its tab like any tab switch, so leaving the Browser canvas
-	// resizes the inspector to the utility width instead of snapping to it.
+	// A subagent row opens its inspector tab.
 	const revealSubagentsPanel = useCallback(() => {
 		transitionInspectorView("subagents");
 		setInspectorOpen(true);
 	}, [setInspectorOpen, transitionInspectorView, uiSessionId]);
 
-	const revealBrowserPanel = useCallback(() => {
-		setBrowserContentRevealed(uiSessionId, true);
-		setBrowserUnseen(uiSessionId, false);
-		if (browserIsVisible(uiSessionId, browserPoppedOut)) return;
-		setFilesPoppedOut(false);
-		transitionInspectorView("browser");
-		setInspectorOpen(true);
-	}, [browserPoppedOut, uiSessionId, setBrowserContentRevealed, setBrowserUnseen, transitionInspectorView, setInspectorOpen]);
-
-	useEffect(() => {
-		if (!hasInspector) return;
-		const previewKey = previewRevealKey(previewUrl, previewRevision);
-		const baseline = previewBaselineRef.current;
-		if (!baseline || baseline.sessionId !== uiSessionId) {
-			previewBaselineRef.current = { sessionId: uiSessionId, key: previewKey };
-			return;
-		}
-		if (baseline.key === previewKey) return;
-		previewBaselineRef.current = { sessionId: uiSessionId, key: previewKey };
-		if (!previewKey || terminated) return;
-		// Only the routed session mounts SessionView. A new explicit preview
-		// reveals its panel; entering a session with an existing target does not.
-		revealBrowserPanel();
-	}, [
-		hasInspector,
-		previewRevision,
-		previewUrl,
-		uiSessionId,
-		terminated,
-		revealBrowserPanel,
-	]);
-
-
-
-	// Opening Browser consumes the pending activity indicator, including the
-	// case where the inspector was collapsed while already parked on Browser.
-	useEffect(() => {
-		if (hasInspector && browserIsVisible(uiSessionId, browserPoppedOut)) {
-			setBrowserUnseen(uiSessionId, false);
-		}
-	}, [browserPoppedOut, hasInspector, inspectorView, isInspectorOpen, uiSessionId, setBrowserUnseen]);
-
 	const handleToggleInspector = useCallback(() => {
-		if (browserOnly && inspectorView === "browser") setBrowserContentRevealed(uiSessionId, true);
 		toggleInspector();
-	}, [browserOnly, inspectorView, uiSessionId, toggleInspector, setBrowserContentRevealed]);
+	}, [toggleInspector]);
 
 	// Keyboard commands scoped to the session on screen. The main process matches
-	// the chord (see main/app-shortcuts.ts), so these also work from xterm and the
-	// native Browser view.
+	// the chord (see main/app-shortcuts.ts), so these also work from xterm.
 	useSessionShortcut("toggle-inspector", handleToggleInspector, hasInspector);
 	useSessionMenuAvailable("toggle-inspector", hasInspector);
 	useSessionMenuAvailable("new-shell-terminal", Boolean(session) && !isOrchestrator);
 	useSessionShortcut(
 		"toggle-diff",
 		() => {
-			if (browserOnly) return;
-			const showingDiff =
+				const showingDiff =
 				isInspectorOpen &&
 				inspectorView === "files" &&
 				(useUiStore.getState().inspectorSessions[uiSessionId]?.filesChangedOnly ?? true);
@@ -2326,7 +2151,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			if (workspaceResizeTimerRef.current !== null) window.clearTimeout(workspaceResizeTimerRef.current);
 			workspaceResizeTimerRef.current = null;
 			sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
-			browserEntryWidthFloorRef.current = null;
 		}
 	}, [hasInspector, isInspectorOpen, uiSessionId, stopTerminalLiveResize]);
 	useEffect(() => {
@@ -2477,7 +2301,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 									shellError={
 										openShellTerminal.error ? apiErrorMessage(openShellTerminal.error) : undefined
 									}
-									onOpenFiles={browserOnly ? undefined : handleOpenFiles}
+									onOpenFiles={handleOpenFiles}
 									onOpenFile={handleOpenFile}
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
          onOpenFileAnnotation={(reference,resolution)=>{
@@ -2490,7 +2314,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
            : {kind:"workspace"};
           openCenterFile(path,{source,previousPath:reference.previousPath,commitSha:reference.commitSha,scope:reference.scope as FileOpenOptions["scope"],mode:isFileViewCapture(reference)?"file":"diff",annotationRange:resolution.state==="changed" ? undefined : {...reference,line:resolution.line??reference.line,endLine:resolution.endLine??reference.endLine,lines:reference.lines.map(row=>({...row,oldNo:row.oldNo==null?null:row.oldNo+(resolution.oldLineOffset??0),newNo:row.newNo==null?null:row.newNo+(resolution.newLineOffset??0)})),requestKey:0}});
          }}
-									onOpenLinkInBrowser={browserView.openLink}
 								/>
 								</>
 							) : (
@@ -2691,9 +2514,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 						sessionKey={uiSessionId}
 						isOpen={isInspectorOpen}
 						onCloseAnimationComplete={handleInspectorCloseAnimationComplete}
-						restoreMinWidth={
-							sizing.mode === "browser" ? (browserEntryWidthFloorRef.current ?? undefined) : undefined
-						}
 						sizing={sizing}
 						settledClosed={!isInspectorOpen && inspectorSettledClosed}
 						splitRef={sessionSplitRef}
@@ -2702,12 +2522,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 							sideChatView={sideChatsAvailable ? <div ref={setSideChatContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							subagentsView={subagentsAvailable ? <div ref={setSubagentContainer} className="h-full min-h-0 flex-1" /> : undefined}
 							hostId={hostId}
-							orchestrator={browserOnly}
-							browserPoppedOut={browserPoppedOut}
+							orchestrator={isOrchestratorInspector}
 							filesView={
 								inspectorView === "files" && session ? (
 									(
 										linkedWorktreePath ? <LinkedWorktreeReview sessionId={session.id} hostId={hostId} path={linkedWorktreePath} onBack={() => setLinkedWorktreePath(undefined)} /> : <SessionFileExplorer
+											preview={filesPreview}
 											hostId={hostId}
 											onOpenFile={openCenterFile}
 											onSplitChange={setFilesSplit}
@@ -2724,15 +2544,13 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
 							onArtifactRequestConsumed={handleArtifactRequestConsumed}
 							onOpenArtifact={handleOpenArtifact}
-							onOpenFiles={browserOnly ? undefined : handleOpenFiles}
+							onOpenFiles={handleOpenFiles}
 							onOpenReviewFile={handleOpenReviewFile}
 							onOpenReviewerTerminal={selectReviewerTerminal}
 							onOpenReviewerChat={selectReviewerChat}
 							onWorkerMessageSent={showChatSurface || reviewerChatId ? selectSessionTerminal : undefined}
-							onToggleBrowserPopOut={handleToggleBrowserPopOut}
 							onViewChange={transitionInspectorView}
 							view={inspectorView}
-							browserView={hostId || inspectorView === "browser" ? browserView : undefined}
 							session={session}
 						/>
 					</SessionInspectorRail>
@@ -2752,13 +2570,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 						>
 							<span className="relative inline-flex">
 								<PanelRight className="size-icon-md" aria-hidden="true" />
-								{browserOnly && !isInspectorOpen && browserUnseen ? (
-									<span
-										aria-hidden="true"
-										className="pointer-events-none absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary ring-2 ring-background"
-										data-testid="orchestrator-browser-unseen-indicator"
-									/>
-								) : null}
 							</span>
 						</Button>
 					</TooltipTrigger>
@@ -2768,9 +2579,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				</Tooltip> : null}
 			</PageTopbarTrailingAction>
 			{interfaceUi.dialogs}
-			{/* Maximized files wear the maximized browser's chrome: a backdrop, the
-          filter pinned in the titlebar band where the browser's address bar
-          sits, and an inset frame for the explorer. The explorer mounts once
+			{/* Maximized files have a backdrop, a filter pinned in the titlebar band,
+          and an inset frame for the explorer. The explorer mounts once
           the band exists so the filter never renders inline first. */}
 			{filesPoppedOut && session
 				? createPortal(
@@ -2778,6 +2588,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 							<FilesTopbarHostContext.Provider value={topbarHost}>
 								{(
 									<SessionFileExplorer
+										preview={filesPreview}
  onOpenFile={openCenterFile}
 										hostId={hostId}
 										isMaximized
@@ -2794,26 +2605,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 						document.body,
 					)
 				: null}
-			{/* Maximized browser: a fixed overlay across the app workspace,
-          portaled to <body> so it escapes the shell layout (covering the
-          sidebar + topbar, not just the session area) and sits outside any
-          `[data-panel]` column, so the native WebContentsView is not clamped
-          and fills the window below any native titlebar overlay. */}
-			{browserPopOutMounted && session
-				? createPortal(
-						<SessionBrowserPopOut onClose={() => handleToggleBrowserPopOut(false)} onTopbarHost={setBrowserPopoutTopbarHost} phase={browserPopOutPhase === "open" ? "open" : "mounting"}>
-								{browserPoppedOut && browserPopoutTopbarHost ? <BrowserPanelView
-									active
-									browserView={browserView}
-									onTogglePopOut={handleToggleBrowserPopOut}
-									poppedOut
-									session={session}
-									topbarHost={browserPopoutTopbarHost}
-								/> : null}
-						</SessionBrowserPopOut>,
-						document.body,
-					)
-				: null}
+
 		</div>
 	);
 }

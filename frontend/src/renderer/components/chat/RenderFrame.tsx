@@ -20,13 +20,11 @@ import {
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import type { ArtifactRef, RenderRef } from "../../types/conversation";
-import { BrowserIcon } from "../icons";
 import { Button, type ButtonProps } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
 import { useChatArtifactLinks, useChatRemoteHost } from "./chat-image-source";
-import { useChatBrowserOpen } from "./ChatMarkdown";
 
 type RenderImage = { src: string; alt: string };
 
@@ -282,7 +280,6 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 		setImage(next);
 		setImageOpen(true);
 	};
-	const openInBrowserPanel = useChatBrowserOpen();
 	// The local daemon has no copy of a remote host's render, and the remote
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
@@ -328,7 +325,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// The page on its own, as a tab opens it. A render opens from its render
 	// route, whose sandbox CSP keeps it off the daemon wherever it is opened.
 	// An HTML artifact opens from its preview origin, the same URL the
-	// Artifacts tab and `ao preview` open: the daemon serves the artifact-files
+	// Artifacts tab opens: the daemon serves the artifact-files
 	// route the chat frames only to the app's own frames, and refuses a
 	// browser tab there (ORIGIN_FORBIDDEN). With no preview URL listed for it,
 	// the artifact does not open outside the chat.
@@ -341,17 +338,6 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 		const url = standaloneUrl();
 		if (url) open(url);
 	};
-	const browserPanelAction = openInBrowserPanel && opensStandalone ? (
-		<RenderAction
-			label={t("inspector.openInAOBrowser")}
-			onClick={() => {
-				setExpanded(false);
-				openStandalone(openInBrowserPanel);
-			}}
-		>
-			<BrowserIcon aria-hidden="true" className="size-3.5" />
-		</RenderAction>
-	) : null;
 	return (
 		<div className="group/render relative min-w-0">
 			{"artifact" in props ? (
@@ -372,7 +358,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 				)}
 			>
 				{wrapAction}
-				{browserPanelAction}
+
 				<RenderAction
 					label={t("chat.render.expand")}
 					onClick={() => {
@@ -422,7 +408,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 						{links && "artifact" in props ? (
 							<OpenInPanelAction sessionId={links.sessionId} path={props.artifact.path} onOpen={() => setExpanded(false)} />
 						) : null}
-						{browserPanelAction}
+
 						{opensStandalone ? (
 							<RenderAction
 								label={t("chat.render.openInBrowser")}

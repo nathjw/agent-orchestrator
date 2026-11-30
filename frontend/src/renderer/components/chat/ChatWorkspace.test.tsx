@@ -1,3 +1,4 @@
+import { aoBridge } from "../../lib/bridge";
 import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -125,6 +126,7 @@ const terminalPaneState = vi.hoisted(() => ({
 vi.mock("../../lib/bridge", () => ({
 	aoBridge: {
 		app: {
+			openExternal: vi.fn().mockResolvedValue(undefined),
 			onPreviousTabShortcut: (listener: () => void) => {
 				previousTabListeners.add(listener);
 				return () => previousTabListeners.delete(listener);
@@ -370,7 +372,7 @@ describe("HumanMessage attachments", () => {
 		expect(screen.getByText("attachment-remote.png")).toBeInTheDocument();
 	});
 
-	it("keeps offline remote preview links classified as remote", () => {
+	it("keeps offline remote web links available externally", () => {
 		const assistant = chatFixture.items.find((item): item is ConversationMessage => item.kind === "message" && item.role === "assistant");
 		if (!assistant) throw new Error("Fixture needs an assistant message");
 		const snapshot: ConversationSnapshot = {
@@ -380,7 +382,7 @@ describe("HumanMessage attachments", () => {
 		};
 		render(<ChatWorkspace snapshot={snapshot} remoteHostId="box-a" />);
 		expect(screen.getByText("preview")).toBeInTheDocument();
-		expect(screen.queryByRole("link", { name: "preview" })).not.toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "preview" })).toBeInTheDocument();
 	});
 
 	it("hides appended worker report context from the human message", async () => {
@@ -2980,7 +2982,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("chat-timeline")).toHaveStyle({ contain: "layout paint" });
 	});
 
-	it("routes rendered message links through the session link handler", async () => {
+	it("opens rendered web links in the system browser", async () => {
 		const user = userEvent.setup();
 		const snapshot = structuredClone(chatFixtureSettled);
 		const message = snapshot.items.find(
@@ -2993,7 +2995,8 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onLinkOpen={onLinkOpen} />);
 		await user.click(screen.getByRole("link", { name: "local preview" }));
 
-		expect(onLinkOpen).toHaveBeenCalledWith("http://localhost:5173");
+		expect(aoBridge.app.openExternal).toHaveBeenCalledWith("http://localhost:5173");
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it.each([

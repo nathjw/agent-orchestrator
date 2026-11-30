@@ -102,7 +102,7 @@ describe("ChatMarkdown", () => {
 		await user.click(screen.getByRole("link", { name: "website" }));
 		expect(before).not.toHaveBeenCalled();
 		expect(after).toHaveBeenCalledWith("src/app.ts", 12);
-		expect(after).toHaveBeenCalledWith("https://example.com");
+		expect(after).toHaveBeenCalledTimes(1);
 	});
 
 	it("updates file links when their catalog or opening capability changes", () => {
@@ -327,30 +327,8 @@ describe("ChatMarkdown", () => {
 
 		await user.click(screen.getByRole("link", { name: "the issue" }));
 
-		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com/i/1");
-		expect(openExternal).not.toHaveBeenCalled();
-		openExternal.mockRestore();
-	});
-
-	it.each([
-		"http://localhost:5173",
-		"http://127.0.0.1:5173",
-		"http://[::1]:5173",
-		"http://0.0.0.0:5173",
-		"http://127.0.0.2:5173",
-	])("does not open a remote host-local preview on the client: %s", (href) => {
-		const onLinkOpen = vi.fn();
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost><ChatMarkdown text={`[preview](${href})`} /></ChatLinkProvider>);
-
-		const preview = screen.getByText("preview");
-		expect(preview.closest("a")).toBeNull();
-		expect(preview.closest("[title]")).toHaveAttribute("title", expect.stringContaining("remote host"));
-		fireEvent.click(preview);
-		fireEvent.click(preview, { altKey: true });
-		fireEvent.contextMenu(preview);
+		expect(openExternal).toHaveBeenCalledWith("https://example.com/i/1");
 		expect(onLinkOpen).not.toHaveBeenCalled();
-		expect(openExternal).not.toHaveBeenCalled();
 		openExternal.mockRestore();
 	});
 
@@ -387,27 +365,6 @@ describe("ChatMarkdown", () => {
 		}
 	});
 
-	it("renders remote workspace paths as text while keeping external links working", async () => {
-		const onLinkOpen = vi.fn();
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost>
-			<ChatMarkdown text="[report](reports/new-report.html) and [issue](https://example.com/i/1)" />
-		</ChatLinkProvider>);
-
-		const report = screen.getByText("report");
-		expect(report.closest("a")).toBeNull();
-		expect(report.closest("[title]")).toHaveAttribute("title", expect.stringContaining("remote host"));
-		fireEvent.click(report);
-		fireEvent.click(report, { metaKey: true });
-		fireEvent.contextMenu(report);
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy path"]);
-		await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
-		await user.click(screen.getByRole("link", { name: "issue" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("https://example.com/i/1");
-		expect(openExternal).not.toHaveBeenCalled();
-		openExternal.mockRestore();
-	});
-
 	it("opens remote source links in Files without opening the client browser", async () => {
 		const onFileOpen = vi.fn();
 		const onLinkOpen = vi.fn();
@@ -419,26 +376,9 @@ describe("ChatMarkdown", () => {
 		await user.click(screen.getByRole("link", { name: "new" }));
 		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/App.tsx");
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "src/new.ts", 8);
-		expect(screen.getByText("preview").closest("a")).toBeNull();
+		await user.click(screen.getByRole("link", { name: "preview" }));
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "reports/index.html");
 		expect(onLinkOpen).not.toHaveBeenCalled();
-	});
-
-	it("blocks remote host-local links inside Mermaid diagrams", async () => {
-		vi.mocked(renderMermaidDiagram).mockResolvedValueOnce('<svg xmlns="http://www.w3.org/2000/svg"><a href="http://localhost:5173"><text>preview</text></a></svg>');
-		const onLinkOpen = vi.fn();
-		const openExternal = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
-		render(<ChatLinkProvider onLinkOpen={onLinkOpen} remoteHost>
-			<ChatMarkdown text={'```mermaid\ngraph LR\n  A-->B\n```'} />
-		</ChatLinkProvider>);
-
-		const preview = await screen.findByText("preview");
-		fireEvent.click(preview);
-		fireEvent.click(preview, { altKey: true });
-		fireEvent(preview, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
-		fireEvent.contextMenu(preview);
-		expect(onLinkOpen).not.toHaveBeenCalled();
-		expect(openExternal).not.toHaveBeenCalled();
-		openExternal.mockRestore();
 	});
 
 	it("does not load a remote host-local markdown image from the client", () => {
@@ -687,10 +627,10 @@ describe("ChatMarkdown", () => {
 		expect(onLinkOpen).not.toHaveBeenCalled();
 		await user.click(screen.getByRole("link", { name: "plan" }));
 		expect(onFileOpen).toHaveBeenLastCalledWith("/workspace/.ao/worker/artifacts/s1/plan.md");
-		// Any other HTML file still opens as a page.
+		// Workspace HTML also opens with the file opener.
 		await user.click(screen.getByRole("link", { name: "site" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("/workspace/repository/site/index.html");
-		expect(onFileOpen).toHaveBeenCalledTimes(2);
+		expect(onFileOpen).toHaveBeenLastCalledWith("/workspace/repository/site/index.html");
+		expect(onFileOpen).toHaveBeenCalledTimes(3);
 	});
 
 	it("opens an HTML page in this session's artifact directory with the file opener when a workspace file shares its name", async () => {

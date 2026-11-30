@@ -104,8 +104,6 @@ async function publishReadySession(kind: SessionEventKind = "ancillary", convers
 					activity: "idle",
 					isTerminated: false,
 					terminateOnPrMerge: false,
-					previewUrl: "",
-					previewRevision: 0,
 					isPinned: false,
 					mode: "chat",
 					autoInjectReview: false,

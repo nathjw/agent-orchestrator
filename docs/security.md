@@ -8,7 +8,6 @@ The thin desktop never launches or manages a daemon, harness, shell, local Git o
 - Pairing credentials stay in Electron main-process storage, encrypted through the OS facilities when available. Renderer host lists contain no credentials. IPC is allowlisted and restricted to the trusted app frame.
 - Keep renderer sandboxing, context isolation, CSP, Origin checks, preview-host checks, and bounded request/response handling. Do not add generic filesystem, shell, IPC, or arbitrary protocol execution bridges.
 - AO-owned state belongs under `~/.ao`, with supported data/run-file overrides for isolated testing. Never commit credentials, run state, database files, worktrees, or build outputs.
-- The remote Browser panel receives pixels and sends bounded input/navigation commands to the daemon. Chrome runs with a daemon-owned profile and private transport. The client does not execute remote page HTML, start a local browser, import user profiles, or expose arbitrary CDP/evaluation commands.
 - Local token/cost accounting for agent sessions is product data, not permission to restore external telemetry or a public pricing-catalog runtime.
 - Do not force-delete dirty registered worktrees, bypass agent locks, infer permission from credentials, or deploy while merely validating a build.
 

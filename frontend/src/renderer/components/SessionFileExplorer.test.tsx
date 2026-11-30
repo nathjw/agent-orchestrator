@@ -1,3 +1,6 @@
+import { useFilesPreview } from "../hooks/useFilesPreview";
+import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
+import type { WorkspaceSession } from "../types/workspace";
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -76,7 +79,7 @@ vi.mock("./FileTree", () => ({
 }));
 
 vi.mock("./FileContentPane", () => ({
-	FileContentPane: ({ onOpenInCenter, commitSha, initialEditing, initialMode, path, previousPath, split }: { onOpenInCenter?:(mode:"file")=>void; commitSha?: string; initialEditing?: boolean; initialMode?: string; path: string | null; previousPath?: string; split?: boolean }) => <div data-commit-sha={commitSha ?? ""} data-editing={String(Boolean(initialEditing))} data-mode={initialMode ?? "default"} data-previous-path={previousPath} data-split={String(Boolean(split))} data-testid="content-pane">{path ?? "none"}{onOpenInCenter ? <button onClick={()=>onOpenInCenter("file")} type="button">Open preview in center</button> : null}</div>,
+	FileContentPane: ({ initialLine, initialRequestKey, onInitialLineConsumed, onOpenInCenter, commitSha, initialEditing, initialMode, path, previousPath, split }: { initialLine?: number; initialRequestKey?: number; onInitialLineConsumed?: (key: number) => void; onOpenInCenter?:(mode:"file")=>void; commitSha?: string; initialEditing?: boolean; initialMode?: string; path: string | null; previousPath?: string; split?: boolean }) => <div data-line={initialLine} data-request-key={initialRequestKey} data-commit-sha={commitSha ?? ""} data-editing={String(Boolean(initialEditing))} data-mode={initialMode ?? "default"} data-previous-path={previousPath} data-split={String(Boolean(split))} data-testid="content-pane">{path ?? "none"}<button onClick={() => onInitialLineConsumed?.(initialRequestKey!)} type="button">Consume line request</button>{onOpenInCenter ? <button onClick={()=>onOpenInCenter("file")} type="button">Open preview in center</button> : null}</div>,
 }));
 
 vi.mock("./diffs/WorkspaceReviewPane", () => ({
@@ -128,6 +131,62 @@ describe("SessionFileExplorer", () => {
 				workspaceVersion: "version-1",
 			},
 		});
+	});
+
+	it("shows a linked workspace file in the docked Files pane", async () => {
+		const onOpenInCenter = vi.fn();
+		renderWithQuery(<SessionFileExplorer sessionId="sess-1" onOpenFile={onOpenInCenter} />);
+		act(() => useUiStore.getState().openInspectorFile("sess-1", "docs/report.md", 12));
+		const pane = await screen.findByTestId("content-pane");
+		expect(pane).toHaveTextContent("docs/report.md");
+		expect(pane).toHaveAttribute("data-mode", "file");
+		expect(screen.getByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onOpenInCenter).not.toHaveBeenCalled();
+	});
+
+	it("reveals successive line links to the same file and consumes each line", async () => {
+		function LinkedFiles() {
+			const { openLink } = useSessionLinkOpener({ id: "line-session" } as WorkspaceSession);
+			return <><button onClick={() => openLink("src/App.tsx#L120")}>Line 120</button><button onClick={() => openLink("src/App.tsx#L240")}>Line 240</button><SessionFileExplorer sessionId="line-session" /></>;
+		}
+		renderWithQuery(<LinkedFiles />);
+		await userEvent.click(screen.getByRole("button", { name: "Line 120" }));
+		const pane = await screen.findByTestId("content-pane");
+		expect(pane).toHaveAttribute("data-line", "120");
+		const firstKey = pane.getAttribute("data-request-key");
+		await userEvent.click(screen.getByRole("button", { name: "Consume line request" }));
+		expect(pane).not.toHaveAttribute("data-line");
+		await userEvent.click(screen.getByRole("button", { name: "Line 240" }));
+		expect(pane).toHaveAttribute("data-line", "240");
+		expect(pane.getAttribute("data-request-key")).not.toBe(firstKey);
+	});
+
+	it("keeps a consumed link's file and line in a newly maximized viewer", async () => {
+		function Subject() {
+			const preview = useFilesPreview("maximize-line-session");
+			const [maximized, setMaximized] = useState(false);
+			const { openLink } = useSessionLinkOpener({ id: "maximize-line-session" } as WorkspaceSession);
+			return <><button onClick={() => openLink("src/App.tsx#L120")}>Line 120</button>
+				<div data-testid="docked"><SessionFileExplorer sessionId="maximize-line-session" preview={preview} onToggleMaximized={setMaximized} /></div>
+				{maximized ? <div data-testid="maximized"><SessionFileExplorer sessionId="maximize-line-session" preview={preview} isMaximized onToggleMaximized={setMaximized} /></div> : null}</>;
+		}
+		renderWithQuery(<Subject />);
+		await userEvent.click(screen.getByRole("button", { name: "Line 120" }));
+		const docked = within(screen.getByTestId("docked"));
+		expect(await docked.findByTestId("content-pane")).toHaveAttribute("data-line", "120");
+		await userEvent.click(docked.getByRole("button", { name: "Consume line request" }));
+		expect(docked.getByTestId("content-pane")).not.toHaveAttribute("data-line");
+		expect(useUiStore.getState().inspectorSessions["maximize-line-session"]?.fileLinkRequest).toBeUndefined();
+		await userEvent.click(docked.getByRole("button", { name: "Maximize" }));
+		const maximized = within(screen.getByTestId("maximized"));
+		expect(maximized.getByTestId("content-pane")).toHaveTextContent("src/App.tsx");
+		expect(maximized.getByTestId("content-pane")).toHaveAttribute("data-line", "120");
+		await userEvent.click(maximized.getByRole("button", { name: "Consume line request" }));
+		expect(maximized.getByTestId("content-pane")).not.toHaveAttribute("data-line");
+		await userEvent.click(maximized.getByRole("button", { name: "Return to panel" }));
+		expect(docked.getByTestId("content-pane")).toHaveTextContent("src/App.tsx");
+		await userEvent.click(docked.getByRole("button", { name: "Maximize" }));
+		expect(within(screen.getByTestId("maximized")).getByTestId("content-pane")).toHaveAttribute("data-line", "120");
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
@@ -609,6 +668,28 @@ describe("SessionFileExplorer review pickers", () => {
 	const selectionRequests = () => postMock.mock.calls.filter(([path]) => String(path).endsWith("/workspace/history/selection"));
 
 	beforeEach(() => routeReads());
+
+	it("does not replay a consumed workspace link after choosing another branch and remounting", async () => {
+		const rect = HTMLElement.prototype.getBoundingClientRect;
+		const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.dataset.slot === "resizable-handle" ? new DOMRect(-1000, -1000, 1, 1) : rect.call(this);
+		});
+		try {
+			const sessionId = "linked-branch-session";
+			const first = renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
+			act(() => useUiStore.getState().openInspectorFile(sessionId, "src/App.tsx"));
+			expect(await screen.findByTestId("content-pane")).toHaveTextContent("src/App.tsx");
+			await userEvent.click(await screen.findByRole("button", { name: "Branch to review: feature/login" }));
+			await userEvent.click(await screen.findByRole("menuitemradio", { name: /^main/ }));
+			expect(useUiStore.getState().inspectorSessions[sessionId]?.filesChangedOnly).toBe(false);
+			first.unmount(); // Summary unmounts Files; returning must retain the selected branch.
+			renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
+			expect(await screen.findByRole("button", { name: "Branch to review: main" })).toBeInTheDocument();
+			expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+			expect(screen.queryByTestId("content-pane")).not.toBeInTheDocument();
+			expect(useUiStore.getState().inspectorSessions[sessionId]?.fileLinkRequest).toBeUndefined();
+		} finally { rectSpy.mockRestore(); }
+	});
 
 	it("shows Changes and Branch dropdowns side by side instead of the Workspace button", async () => {
 		renderWithQuery(<SessionFileExplorer sessionId="sess-pickers" />);

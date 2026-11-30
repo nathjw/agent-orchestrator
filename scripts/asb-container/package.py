@@ -55,12 +55,6 @@ def package_bundle(root, destination, commit, compatibility):
         raise ValueError("Expected a Linux x64 tmux runtime")
     if not re.fullmatch(r"ao-sqlite-[0-9a-f]{40}", compatibility):
         raise ValueError("Expected the source migration-tree compatibility marker")
-    browser = json.loads((root / "browser/manifest.json").read_text())
-    if browser.get("target") != "linux/amd64" or not (root / "browser/install.py").is_file():
-        raise ValueError("Expected the pinned Linux x64 browser runtime installer")
-    with (root / "browser/chrome.deb").open("rb") as source:
-        if hashlib.file_digest(source, "sha256").hexdigest() != browser.get("sha256"):
-            raise ValueError("Browser runtime package checksum does not match")
     for executable in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
         path = root / executable
         if not path.is_file() or not os.access(path, os.X_OK):
@@ -71,7 +65,7 @@ def package_bundle(root, destination, commit, compatibility):
     metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit,
                 "compatibility": compatibility, "runtimeSourceCommit": commit,
                 "acpSignature": acp["signature"], "tmux": tmux,
-                "builder": "docker-bookworm", "target": "linux/amd64", "browser": browser}
+                "builder": "docker-bookworm", "target": "linux/amd64"}
     # Previous-release compatibility belongs to ASB's deployment receipt, not a
     # portable artifact built without contacting the destination host.
     (root / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n")

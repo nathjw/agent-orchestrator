@@ -76,7 +76,6 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
 	mountMobile(r, deps.Mobile)
-	mountRemoteBrowser(r, deps.RemoteBrowser, cfg.AllowedOrigins)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
 	mountMobileDevices(r, &controllers.MobileDevicesController{Access: deps.DeviceAccess})
 	api.Register(r)

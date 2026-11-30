@@ -73,6 +73,8 @@ type paneLayoutResponseDTO struct {
 	Layout    paneLayoutDTO `json:"layout"`
 }
 
+const browserCapabilityHeader = "X-AO-Browser-Capability"
+
 func newPaneCommand(ctx *commandContext) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -257,7 +259,7 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 	return cmd
 }
 
-// paneRequest calls this session's pane API. Like `ao browser`, it proves the
+// paneRequest calls this session's pane API. It proves the
 // session with the capability AO injects into that session's agent only.
 func (c *commandContext) paneRequest(ctx context.Context, method, suffix string, body, out any) error {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))

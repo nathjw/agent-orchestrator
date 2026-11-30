@@ -1,6 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { SessionBrowserPopOut } from "../components/SessionBrowserPopOut";
 import { SessionFilesPopOut } from "../components/SessionFilesPopOut";
 import { usePopOutDialog } from "./usePopOutDialog";
 
@@ -64,15 +63,6 @@ describe("usePopOutDialog", () => {
 });
 
 describe("pop-out overlays", () => {
-	it("SessionBrowserPopOut is a dialog that closes on Escape", () => {
-		const onClose = vi.fn();
-		render(<SessionBrowserPopOut onClose={onClose} onTopbarHost={() => undefined} phase="open"><button>child</button></SessionBrowserPopOut>);
-		const dialog = screen.getByRole("dialog");
-		expect(dialog).toHaveAttribute("aria-modal", "true");
-		expect(dialog).toHaveAccessibleName();
-		fireEvent.keyDown(screen.getByText("child"), { key: "Escape" });
-		expect(onClose).toHaveBeenCalledTimes(1);
-	});
 
 	it("SessionFilesPopOut is a dialog that closes on Escape", () => {
 		const onClose = vi.fn();

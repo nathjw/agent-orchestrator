@@ -74,9 +74,9 @@ export type SessionArtifact = {
 	/** The artifact's identity, kept when its file is renamed. */
 	id?: string;
 	kind: ArtifactKind;
+	previewUrl?: string;
 	name: string;
 	path: string;
-	previewUrl?: string;
 	rawUrl?: string;
 	/**
 	 * The page on its own inline origin, for framing it in the chat thread: its
@@ -237,17 +237,6 @@ export type WorkspaceSession = {
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
 	activity?: SessionActivity;
-	/**
-	 * Live preview target set by the daemon (via `ao preview`) and streamed over
-	 * CDC. When non-empty, the browser panel opens and navigates here.
-	 */
-	previewUrl?: string;
-	/**
-	 * Monotonic counter the daemon bumps on every `ao preview` call (even when
-	 * previewUrl is unchanged), so the browser panel can re-navigate / refresh on
-	 * a repeated preview of the same target.
-	 */
-	previewRevision?: number;
 	/** The session's git diff against its base, when known. */
 	changedFiles?: ChangedFile[];
 	/** Pre-filled commit subject for the Git rail, when known. */

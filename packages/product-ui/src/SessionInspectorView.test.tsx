@@ -62,7 +62,7 @@ function expandFirstReviewGroup() {
 const tabs = [
   { id: "summary" as const, icon: <svg />, label: "Summary" },
   { id: "reviews" as const, icon: <svg />, label: "Reviews" },
-  { badge: true, id: "browser" as const, icon: <svg />, label: "Browser" },
+  { badge: true, id: "sideChat" as const, icon: <svg />, label: "Side chat" },
   {
     displayLabel: "2 Files",
     id: "files" as const,
@@ -74,7 +74,7 @@ const tabs = [
 describe("SessionInspectorShellView", () => {
   it("lets side chat own its scrolling and composer padding", () => {
     render(<SessionInspectorShellView
-      activeView="sideChat" ariaLabel="Session inspector" browserPoppedOut={false}
+      activeView="sideChat" ariaLabel="Session inspector"
       sideChatView={<div data-testid="side-slot" />} tabs={tabs} onViewChange={vi.fn()}
     />);
     const body = screen.getByTestId("side-slot").parentElement;
@@ -84,7 +84,7 @@ describe("SessionInspectorShellView", () => {
   it("lets the Subagents panel own its scrolling, like side chat", () => {
     const withSubagents = [...tabs, { id: "subagents" as const, icon: <svg />, label: "Subagents" }];
     render(<SessionInspectorShellView
-      activeView="subagents" ariaLabel="Session inspector" browserPoppedOut={false}
+      activeView="subagents" ariaLabel="Session inspector"
       subagentsView={<div data-testid="subagents-slot" />}
       tabs={withSubagents} onViewChange={vi.fn()}
     />);
@@ -93,19 +93,19 @@ describe("SessionInspectorShellView", () => {
     expect(body).not.toHaveClass("overflow-y-auto");
     expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
   });
-  it("makes summary and review details selectable but leaves the browser's drag chrome alone (#4268)", () => {
-    const slots = { summaryView: <div data-testid="slot" />, reviewsView: <div data-testid="slot" />, browserView: <div data-testid="slot" /> };
-    const { rerender } = render(<SessionInspectorShellView activeView="summary" ariaLabel="Session inspector" browserPoppedOut={false} tabs={tabs} onViewChange={vi.fn()} {...slots} />);
+  it("makes summary and review details selectable but leaves the side chat surface alone (#4268)", () => {
+    const slots = { summaryView: <div data-testid="slot" />, reviewsView: <div data-testid="slot" />, sideChatView: <div data-testid="slot" /> };
+    const { rerender } = render(<SessionInspectorShellView activeView="summary" ariaLabel="Session inspector"  tabs={tabs} onViewChange={vi.fn()} {...slots} />);
     expect(screen.getByTestId("slot").parentElement).toHaveClass("select-text");
-    rerender(<SessionInspectorShellView activeView="reviews" ariaLabel="Session inspector" browserPoppedOut={false} tabs={tabs} onViewChange={vi.fn()} {...slots} />);
+    rerender(<SessionInspectorShellView activeView="reviews" ariaLabel="Session inspector"  tabs={tabs} onViewChange={vi.fn()} {...slots} />);
     expect(screen.getByTestId("slot").parentElement).toHaveClass("select-text");
-    rerender(<SessionInspectorShellView activeView="browser" ariaLabel="Session inspector" browserPoppedOut={false} tabs={tabs} onViewChange={vi.fn()} {...slots} />);
+    rerender(<SessionInspectorShellView activeView="sideChat" ariaLabel="Session inspector"  tabs={tabs} onViewChange={vi.fn()} {...slots} />);
     expect(screen.getByTestId("slot").parentElement).not.toHaveClass("select-text");
   });
   it("renders the artifacts view under its own tab", () => {
     const withArtifacts = [...tabs, { id: "artifacts" as const, icon: <svg />, label: "Artifacts" }];
     render(<SessionInspectorShellView
-      activeView="artifacts" ariaLabel="Session inspector" browserPoppedOut={false}
+      activeView="artifacts" ariaLabel="Session inspector"
       artifactsView={<div data-testid="artifacts-slot" />}
       tabs={withArtifacts} onViewChange={vi.fn()}
     />);
@@ -120,8 +120,8 @@ describe("SessionInspectorShellView", () => {
       <SessionInspectorShellView
         activeView="summary"
         ariaLabel="Session inspector"
-        browserPoppedOut={false}
-        browserView={<div role="tabpanel">browser slot</div>}
+
+        sideChatView={<div role="tabpanel">side chat slot</div>}
         filesView={<div role="tabpanel">files slot</div>}
         onViewChange={onViewChange}
         reviewsView={<div role="tabpanel">reviews slot</div>}
@@ -145,15 +145,15 @@ describe("SessionInspectorShellView", () => {
 		expect(screen.getByRole("tab", { name: "Summary" })).not.toHaveClass("flex-1");
 		expect(screen.getByRole("tab", { name: "Summary" })).not.toHaveClass("min-w-0");
 		expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("tabindex", "0");
-		expect(screen.getByRole("tab", { name: "Browser" })).toHaveAttribute("tabindex", "-1");
+		expect(screen.getByRole("tab", { name: "Side chat" })).toHaveAttribute("tabindex", "-1");
 		const filesLabel = within(screen.getByRole("tab", { name: "Files" })).getByText("2 Files");
 		expect(filesLabel).toHaveClass("sr-only");
 		expect(filesLabel).not.toHaveClass("session-inspector__responsive-label");
 		expect(filesLabel).not.toHaveClass("truncate", "min-w-0");
 		expect(filesLabel).not.toHaveClass("@max-[350px]/inspector:hidden");
 		expect(screen.getByTestId("browser-unseen-indicator")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		expect(onViewChange).toHaveBeenCalledWith("browser");
+		fireEvent.click(screen.getByRole("tab", { name: "Side chat" }));
+		expect(onViewChange).toHaveBeenCalledWith("sideChat");
 		fireEvent.keyDown(screen.getByRole("tab", { name: "Summary" }), { key: "ArrowRight" });
 		expect(onViewChange).toHaveBeenLastCalledWith("reviews");
 		expect(screen.getByRole("tab", { name: "Reviews" })).toHaveFocus();
@@ -162,7 +162,7 @@ describe("SessionInspectorShellView", () => {
       <SessionInspectorShellView
         activeView="reviews"
         ariaLabel="Session inspector"
-        browserPoppedOut={false}
+
         onViewChange={onViewChange}
         reviewsView={<div role="tabpanel">reviews slot</div>}
         tabs={tabs}
@@ -172,24 +172,22 @@ describe("SessionInspectorShellView", () => {
 
     rerender(
       <SessionInspectorShellView
-        activeView="browser"
+        activeView="sideChat"
         ariaLabel="Session inspector"
-        browserPoppedOut={false}
-        browserView={<div role="tabpanel">browser slot</div>}
+
+        sideChatView={<div role="tabpanel">side chat slot</div>}
         onViewChange={onViewChange}
         summaryView={<div role="tabpanel">summary slot</div>}
         tabs={tabs}
       />,
     );
     const body = screen.getByRole("tablist").parentElement?.nextElementSibling;
-    expect(screen.getByRole("tablist").parentElement).toHaveClass("session-inspector__topbar--browser");
     expect(body).toHaveClass(
-      "session-inspector__body--browser",
       "p-0",
       "overflow-hidden",
     );
     expect(body).not.toHaveClass("p-3");
-    expect(screen.getByText("browser slot")).toBeInTheDocument();
+    expect(screen.getByText("side chat slot")).toBeInTheDocument();
   });
 
   it("renders the loading state without tab chrome", () => {
@@ -197,7 +195,7 @@ describe("SessionInspectorShellView", () => {
       <SessionInspectorShellView
         activeView="summary"
         ariaLabel="Session inspector"
-        browserPoppedOut={false}
+
         loadingText="Loading session…"
         onViewChange={vi.fn()}
         tabs={tabs}
@@ -1016,7 +1014,6 @@ describe("portable inspector presentations", () => {
   });
 
   it("offers AO browser, system browser, and worker-send actions for summaries", async () => {
-    const onOpenInAOBrowser = vi.fn();
     const onSendReviewSummary = vi.fn().mockResolvedValue(undefined);
     render(
       <InspectorReviewsView
@@ -1039,7 +1036,6 @@ describe("portable inspector presentations", () => {
         }]}
         isLoading={false}
         labels={reviewLabels}
-        onOpenInAOBrowser={onOpenInAOBrowser}
         onSendReviewSummary={onSendReviewSummary}
         renderAvatar={() => null}
         renderMarkdown={(body) => <p>{body}</p>}
@@ -1056,8 +1052,6 @@ describe("portable inspector presentations", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("link", { name: "Open in System Browser" })).not.toBeInTheDocument();
     fireEvent.click(reviewActions);
-    fireEvent.click(screen.getByRole("button", { name: "Open in AO Browser" }));
-    expect(onOpenInAOBrowser).toHaveBeenCalledWith("https://github.com/example/repo/pull/12#pullrequestreview-1");
     expect(screen.getByRole("link", { name: "Open in System Browser" })).toHaveAttribute(
       "href",
       "https://github.com/example/repo/pull/12#pullrequestreview-1",
@@ -1082,7 +1076,6 @@ const reviewLabels: InspectorReviewLabels = {
   noPastReviewSummaries: "No summaries",
   notInjected: "Not injected",
   openComments: "Open comments",
-  openInAOBrowser: "Open in AO Browser",
   openInSystemBrowser: "Open in System Browser",
   openInlineComments: (count) => `${count} open comments`,
   requestRereviewPR: "Request to re-review PR",

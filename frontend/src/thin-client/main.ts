@@ -155,9 +155,6 @@ void app.whenReady().then(async () => {
 	handle("thin:preview", (hostId, sessionId, url) =>
 		thinArtifactUrl(registry.apiBase(textArgument(hostId)), textArgument(sessionId), textArgument(url)),
 	);
-	handle("thin:resolvePreview", (hostId, sessionId, url) =>
-		registry.resolvePreviewUrl(textArgument(hostId), textArgument(sessionId), textArgument(url)),
-	);
 	handle("thin:externalUrl", (hostId, url) => registry.externalUrl(textArgument(hostId), textArgument(url)));
 
 	window = new BrowserWindow({

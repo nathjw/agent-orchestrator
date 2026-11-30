@@ -42,9 +42,9 @@ import { PageTopbarSurface } from "./PageTopbar";
 import { TooltipProvider } from "./ui/tooltip";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 
-function renderRemoteSession(queryClient: QueryClient, hostId = "box-a") {
+function renderRemoteSession(queryClient: QueryClient, hostId = "box-a", initialTaskAgentId?: string) {
 	return render(<QueryClientProvider client={queryClient}>
-		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId={hostId} sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider>
+		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId={hostId} sessionId="session-1" initialTaskAgentId={initialTaskAgentId} /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider>
 	</QueryClientProvider>);
 }
 
@@ -496,39 +496,10 @@ it.each([
 	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
 	await userEvent.click(await screen.findByRole("link", { name: "the other readme" }));
 	expect(await screen.findByText("This file is outside the session's workspace, so it can't be opened here.")).toBeInTheDocument();
-	expect(resolveRequests).toEqual(["/other-repo/README.md"]);
+	// The unowned-file callback revalidates before showing its outside-workspace message.
+	expect(resolveRequests).toEqual(["/other-repo/README.md", "/other-repo/README.md"]);
 	expect(fileRequests).toEqual([]);
 	expect(localGet).not.toHaveBeenCalled();
-});
-
-it("baselines previews separately when the same session ID is viewed on another host", async () => {
-	remoteConnect.mockImplementation(async (url: string) => url.includes("box-b")
-		? { hostId: "box-b", label: "Box B", url, base: "http://127.0.0.1:4001" }
-		: { hostId: "box-a", label: "Box A", url, base: "http://127.0.0.1:4000" });
-	const revisions = { "4000": 1, "4001": 5 };
-	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-		const url = new URL(input instanceof Request ? input.url : String(input));
-		if (url.pathname.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
-		if (url.pathname.endsWith("/sessions")) return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", previewUrl: "http://127.0.0.1:4600/", previewRevision: revisions[url.port as keyof typeof revisions], prs: [] }] });
-		if (url.pathname.endsWith("/conversation")) return Response.json(conversationBody());
-		return Response.json({});
-	}));
-	await connectHost("http://box-a:3001");
-	await connectHost("http://box-b:3001");
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const view = renderRemoteSession(client);
-	await screen.findByRole("combobox", { name: "Message the agent" });
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.view).toBe("summary");
-	view.rerender(<QueryClientProvider client={client}>
-		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId="box-b" sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider>
-	</QueryClientProvider>);
-	await waitFor(() => expect(client.getQueryData(remoteWorkspaceQueryKey("box-b"))).toBeDefined());
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-b")]?.view).toBe("summary");
-	revisions["4001"]++;
-	await act(async () => { await client.invalidateQueries({ queryKey: remoteWorkspaceQueryKey("box-b") }); });
-	await waitFor(() => expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-b")]?.view).toBe("browser"));
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.view).toBe("summary");
-	expect(useUiStore.getState().inspectorSessions["session-1"]).toBeUndefined();
 });
 
 
@@ -1077,4 +1048,122 @@ it("shows same-harness panel reviewers as separate tabs and preserves the select
  await waitFor(() => expect(screen.getAllByRole("tab", {name: /Reviewer/})).toHaveLength(2));
  expect(await screen.findByText("Saved conversation for review-support-a")).toBeVisible();
  expect(localPost).not.toHaveBeenCalled();
+});
+
+// These exercise the real TaskAgentSurface -> SessionChatSurface -> Files path.
+function fileNavigationHost(text: string, childOnly = false) {
+	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
+	const fileReads: { sessionId: string; path: string }[] = [];
+	const resolutions: { sessionId: string; path: string }[] = [];
+	const files = [{ path: "docs/report.md", status: "added", additions: 1, deletions: 0, size: 25, binary: false }];
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+		const request = input instanceof Request ? input : new Request(input);
+		const url = new URL(request.url);
+		const sessionId = url.pathname.includes("/child-1/") ? "child-1" : "session-1";
+		if (url.pathname.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
+		if (url.pathname.endsWith("/sessions")) return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", kind: "worker", displayName: "Parent task", harness: "codex", activity: { state: "idle" }, mode: "chat", prs: [] }] });
+		if (url.pathname.endsWith("/task-agents")) return Response.json({ agents: [{ id: "child-1", projectId: "project-1", taskParentId: "session-1", kind: "worker", displayName: "Child agent", harness: "codex", activity: { state: "idle" }, mode: "chat", taskAgentLocked: false, taskAgentArchived: false }] });
+		if (url.pathname.endsWith("/conversation")) return Response.json(conversationBody({ sessionId, conversationId: `conversation-${sessionId}`, messages: [{ id: `message-${sessionId}`, role: "assistant", text: childOnly && sessionId !== "child-1" ? "Parent conversation" : text, sequence: 1 }] }));
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId, workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId, commits: [] });
+		if (url.pathname.endsWith("/workspace/resolve")) {
+			const path = url.searchParams.get("path") ?? "";
+			resolutions.push({ sessionId, path });
+			return Response.json({ sessionId, kind: path.startsWith("/linked/") ? "linked_worktree" : "workspace", path: path.startsWith("/linked/") ? path : "docs/report.md" });
+		}
+		if (url.pathname.endsWith("/workspace/linked-worktree")) return Response.json({ sessionId, branch: "feature/linked", manifest: { files: [], truncated: false } });
+		if (url.pathname.endsWith("/workspace/file")) {
+			const path = url.searchParams.get("path") ?? "";
+			fileReads.push({ sessionId, path });
+			return Response.json({ sessionId, path, diff: "", content: "Parent workspace report", binary: false, contentTruncated: false, diffTruncated: false });
+		}
+		return Response.json({});
+	}));
+	return { fileReads, resolutions };
+}
+
+it.each(["docs/report.md", "/checkout/docs/report.md"])("opens active task-agent chat file %s in the parent's Files inspector", async (path) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads, resolutions } = fileNavigationHost(`[child report](${path})`, true);
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }), "box-a", "child-1");
+		await userEvent.click(await screen.findByRole("link", { name: "child report" }));
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/report.md" }));
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.view).toBe("files");
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("child-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+		if (path.startsWith("/")) expect(resolutions).toContainEqual({ sessionId: "child-1", path });
+	} finally { vi.unstubAllEnvs(); }
+});
+
+it("leaves linked-worktree review when a chat link opens a session-workspace file", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads } = fileNavigationHost("[linked checkout](/linked/src/file.ts) and [workspace report](docs/report.md)");
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+		await userEvent.click(await screen.findByRole("link", { name: "linked checkout" }));
+		expect(await screen.findByRole("button", { name: "Session checkout" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("link", { name: "workspace report" }));
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/report.md" }));
+		expect(screen.queryByRole("button", { name: "Session checkout" })).not.toBeInTheDocument();
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+	} finally { vi.unstubAllEnvs(); }
+});
+
+it("preserves the chat-linked file when Files is maximized and restored", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		fileNavigationHost("[workspace report](docs/report.md#L1)");
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+		await userEvent.click(await screen.findByRole("link", { name: "workspace report" }));
+		expect(await screen.findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		const dialog = await screen.findByRole("dialog", { name: "Maximize" });
+		expect(await within(dialog).findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Return to panel" }));
+		expect(screen.queryByRole("dialog", { name: "Maximize" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+	} finally { vi.unstubAllEnvs(); }
+});
+
+
+it("resolves a cold-cache basename from the real chat turn's Open in Files action", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads } = fileNavigationHost("Changed notes.");
+		let releaseManifest!: () => void;
+		const manifestReady = new Promise<void>((resolve) => { releaseManifest = resolve; });
+		const fetchHost = globalThis.fetch;
+		const requests: string[] = [];
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+			const request = input instanceof Request ? input : new Request(input);
+			const url = new URL(request.url);
+			requests.push(url.pathname);
+			if (url.pathname.endsWith("/conversation")) return Response.json(conversationBody({
+				turns: [{ id: "turn-notes", state: "completed", requestedAt: "2026-09-28T00:00:00Z", diff: { files: [{ path: "notes.txt", status: "added", additions: 1, deletions: 0 }] } }],
+				messages: [{ id: "message-notes", turnId: "turn-notes", role: "assistant", origin: "provider", text: "Changed notes.", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
+			}));
+			if (url.pathname.endsWith("/workspace/manifest")) {
+				await manifestReady;
+				const response = await fetchHost(request);
+				const data = await response.json();
+				return Response.json({ ...data, files: [{ path: "docs/notes.txt", status: "added", additions: 1, deletions: 0 }] });
+			}
+			return fetchHost(request);
+		}));
+		await connectHost("http://box-a:3001");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderRemoteSession(queryClient);
+		const openFile = await screen.findByRole("button", { name: "Open notes.txt in Files" });
+		expect(queryClient.getQueryData(["session-workspace-files", "box-a", "session-1"])).toBeUndefined();
+		await userEvent.click(openFile);
+		await act(async () => releaseManifest());
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/notes.txt" }));
+		expect(fileReads.some(({ path }) => path === "notes.txt")).toBe(false);
+		expect(await screen.findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/notes.txt");
+		expect(requests.some((path) => path.endsWith("/preview"))).toBe(false);
+	} finally { vi.unstubAllEnvs(); }
 });

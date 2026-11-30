@@ -103,7 +103,6 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		"thin:hosts:connect",
 		"thin:render",
  "thin:preview",
-		"thin:resolvePreview",
 		"thin:externalUrl",
 	]);
 	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };

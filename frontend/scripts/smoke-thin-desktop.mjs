@@ -1557,8 +1557,14 @@ try {
 		}
 		await page.screenshot({ path: join(evidence, `chat-links-${chatLinksBaseline ? "before" : "after"}.png`) });
 		await link.click({ button: "right" });
-		await page.getByRole("menuitem", { name: "Open in Orchestrator Browser", exact: true }).click();
-		await expect.poll(previewRequests).toBe(chatLinksBaseline ? 2 : 1);
+		if (chatLinksBaseline) {
+			await page.getByRole("menuitem", { name: "Open in Orchestrator Browser", exact: true }).click();
+			await expect.poll(previewRequests).toBe(2);
+		} else {
+			await page.getByRole("menuitem", { name: "Open in external browser", exact: true }).click();
+			await expect.poll(externalUrls).toEqual(Array(4).fill("https://example.test/documentation"));
+			assert.equal(previewRequests(), 0);
+		}
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Chat external browser default", baseline: chatLinksBaseline, ok: true, osSandbox: sandbox.enabled, externalUrls: await externalUrls(), previewRequests: previewRequests(), evidence, errors }));
 		return;

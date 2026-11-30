@@ -1,5 +1,7 @@
+import { AppBrowserLinkContext } from "./AppLink";
+import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
 import { apiErrorException } from "../lib/api-error-exception";
-import { BrowserIcon, SubagentIcon } from "./icons";
+import { SubagentIcon } from "./icons";
 import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { Chat, CheckWaves, Folder, List, Package } from "@/components/app-icons";
@@ -81,7 +83,6 @@ import {
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
 import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { sanitizeWorkerMessagePart } from "../lib/worker-message";
-import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
 import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
@@ -94,8 +95,6 @@ import {
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
 import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
-import { BrowserPanelView } from "../../thin-client/renderer/RemoteBrowser";
-import type { RemoteBrowserModel } from "../../thin-client/renderer/useRemoteBrowser";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { useUiStore } from "../stores/ui-store";
 import { Button } from "./ui/button";
@@ -131,13 +130,12 @@ export type { InspectorView } from "@aoagents/product-ui";
 
 const VIEW_DEFS: {
 	id: InspectorView;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
-	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
@@ -158,9 +156,7 @@ export const SessionInspector = memo(function SessionInspector({
 	session,
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
-	browserPoppedOut = false,
 	isInspectorVisible = true,
-	onToggleBrowserPopOut,
 	artifactRequest,
 	onArtifactRequestConsumed,
 	onOpenArtifact,
@@ -169,21 +165,18 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewerChat,
 	onWorkerMessageSent,
 	filesView,
-	browserView,
 	sideChatView,
 	subagentsView,
 	view: viewProp,
 	onViewChange,
 }: {
-	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
+	/** An orchestrator's rail has Summary, Files, and contextual Artifacts. */
 	orchestrator?: boolean;
 	session?: WorkspaceSession;
 	/** The session is a standalone agent, alone in its own project. */
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
-	browserPoppedOut?: boolean;
 	isInspectorVisible?: boolean;
-	onToggleBrowserPopOut?: (next: boolean) => void;
 	/** The artifact the Artifacts view should show, e.g. one clicked in the Summary. */
 	artifactRequest?: ArtifactOpenRequest | null;
 	onArtifactRequestConsumed?: (key: number) => void;
@@ -193,7 +186,6 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewerChat?: (reviewId: string) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
-	browserView?: RemoteBrowserModel;
 	sideChatView?: ReactNode;
 	/** The chat's Subagents panel; the tab shows only while the chat has subagents to list. */
 	subagentsView?: ReactNode;
@@ -203,16 +195,12 @@ export const SessionInspector = memo(function SessionInspector({
 }) {
 	const { t } = useTranslation();
 	const hostId = hostIdProp ?? session?.hostId;
+	const { openLink: openSessionLink } = useSessionLinkOpener(session);
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
-	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
-	// Badge the Browser tab when a preview target arrived without us opening it.
-	const browserUnseen = useUiStore((state) =>
-		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.browserUnseen) : false,
-	);
-	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
+	// Badge the Artifacts tab when an artifact was registered while Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
 	);
@@ -247,12 +235,10 @@ export const SessionInspector = memo(function SessionInspector({
 	const reviewsAvailable = true;
 	// The orchestrator's rail also offers its chat's Subagents panel while it lists any.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
-		entry.id === "summary" || entry.id === "browser"
+		entry.id === "summary" || entry.id === "files"
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
-		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView)
-			// The host passes a side chat view only where side chats can run.
-			&& (entry.id !== "sideChat" || sideChatView !== undefined)
+		: VIEW_DEFS.filter((entry) =>  (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
@@ -273,7 +259,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "artifacts" && artifactsUnseen),
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -283,12 +269,7 @@ export const SessionInspector = memo(function SessionInspector({
 		};
 	});
 	return (
-		// SessionInspectorShellView (packages/product-ui) doesn't accept a
-		// className, but styles.css's native-composition transparency cascade
-		// targets a `.session-inspector` ancestor around it (to punch a
-		// see-through hole for the live browser page when the compositor's
-		// shell is raised for an overlay). `contents` keeps this wrapper out of
-		// layout/flex entirely — it exists purely as a CSS selector anchor.
+		<AppBrowserLinkContext.Provider value={openSessionLink}>
 		<div className="session-inspector contents">
 			<SessionInspectorShellView
 				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
@@ -298,19 +279,6 @@ export const SessionInspector = memo(function SessionInspector({
 				artifactsView={
 					session ? (
 						<SessionArtifactsView active={isInspectorVisible} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
-					) : undefined
-				}
-				browserPoppedOut={browserPoppedOut}
-				browserView={
-					session && (!hostId || browserView) ? (
-						<BrowserView
-							browserPoppedOut={browserPoppedOut}
-							browserView={browserView}
-							isActive={isInspectorVisible && !browserPoppedOut}
-							onTogglePopOut={onToggleBrowserPopOut}
-							session={session}
-							topbarHost={browserTopbarHost}
-						/>
 					) : undefined
 				}
 				filesView={
@@ -324,9 +292,7 @@ export const SessionInspector = memo(function SessionInspector({
 				}
 				headerActions={
 					<>
-						{view === "browser" && !browserPoppedOut ? (
-							<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-						) : view === "files" && filesView ? (
+{view === "files" && filesView ? (
 							<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
 						) : null}
 						<div className="session-inspector__trailing flex shrink-0 items-center">
@@ -359,6 +325,7 @@ export const SessionInspector = memo(function SessionInspector({
 				tabs={tabs}
 			/>
 		</div>
+		</AppBrowserLinkContext.Provider>
 	);
 });
 
@@ -828,10 +795,10 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 		const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceKey) ?? [];
 		const workspace = workspaces.find((w) => w.id === session.workspaceId);
 		const nextNav = resolveNextNavigationAfterSessionKill(workspace, session.id);
-		
+
 		setConfirmOpen(false);
 		terminate.mutate(hostId ? { ...session, hostId, deleteArtifacts } : { ...session, deleteArtifacts });
-		
+
 		if (nextNav.target === "session") {
 			void navigate(sessionNavigateTarget(session.workspaceId, nextNav.sessionId, hostId));
 		} else {
@@ -1791,7 +1758,6 @@ function MergedReviewsSection({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const openReviewStates = openReviewStatesFor(session, reviewStates);
 	const runsByPR = runsByPRFrom(openReviewStates, runs);
@@ -2089,7 +2055,6 @@ function MergedReviewsSection({
 			labels={labels}
 			onRequestRereview={ requestRereview}
 			onResolveInlineComment={ resolveInlineComment}
-			onOpenInAOBrowser={openInAOBrowser}
 			onSendInlineComment={ sendInlineCommentToWorker}
 			onSendReviewSummary={ sendReviewSummaryToWorker}
 			onViewInlineCommentInFile={(comment) => {
@@ -2119,7 +2084,6 @@ function reviewLabels(t: TFunction): InspectorReviewLabels {
 		noPastReviewSummaries: t("inspector.noPastReviewSummaries"),
 		notInjected: t("inspector.review.notInjected"),
 		openComments: t("inspector.openComments"),
-		openInAOBrowser: t("inspector.openInAOBrowser"),
 		openInSystemBrowser: t("inspector.openInSystemBrowser"),
 		openInlineComments: (count) => t("inspector.openInlineComments", { count }),
 		requestRereviewPR: t("inspector.requestRereviewPR"),
@@ -2527,57 +2491,6 @@ function reviewVerdict(reviewState: PRReviewState): {
 			return { label: appI18n.t("inspector.review.notRun"), tone: "neutral" };
 	}
 	return { label: appI18n.t("inspector.review.notRun"), tone: "neutral" };
-}
-
-function BrowserView({
-	session,
-	isActive,
-	browserPoppedOut,
-	onTogglePopOut,
-	browserView,
-	topbarHost,
-}: {
-	session: WorkspaceSession;
-	isActive: boolean;
-	browserPoppedOut: boolean;
-	onTogglePopOut?: (next: boolean) => void;
-	browserView?: RemoteBrowserModel;
-	topbarHost?: HTMLElement | null;
-}) {
-	// While maximized, the browser is a full-window overlay that covers the rail,
-	// so the inspector's Browser tab has nothing to show (and must not mount a
-	// second BrowserPanelView — it would fight the overlay over the shared native
-	// view slot). Exit is via the overlay's own minimize button.
-	const { t } = useTranslation();
-	// Stable, so the memoized panel skips this view's unrelated renders.
-	const togglePopOut = useCallback((next: boolean) => onTogglePopOut?.(next), [onTogglePopOut]);
-	if (browserPoppedOut) {
-		return (
-			<div className="h-full min-h-0" data-browser-dock-target="" role="tabpanel">
-				<div className={cn(inspectorEmptyClass, "flex flex-col items-center gap-2 py-10 px-5 text-center")}>
-					<p className="text-md-sm text-muted-foreground">{t("inspector.browserInCenter")}</p>
-					<Button onClick={() => onTogglePopOut?.(false)} size="sm" type="button" variant="secondary">
-						{t("inspector.returnToPanel")}
-					</Button>
-				</div>
-			</div>
-		);
-	}
-
-	if (!browserView) {
-		return null;
-	}
-
-	return (
-		<BrowserPanelView
-			active={isActive}
-			browserView={browserView}
-			onTogglePopOut={togglePopOut}
-			poppedOut={false}
-			session={session}
-			topbarHost={topbarHost}
-		/>
-	);
 }
 
 function FilesView({ filesView, onOpenFiles }: { filesView?: ReactNode; onOpenFiles?: () => void }) {

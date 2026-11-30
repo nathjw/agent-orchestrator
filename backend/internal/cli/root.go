@@ -33,7 +33,15 @@ func executeWithDeps(deps Deps, args []string) error {
 	deps = deps.withDefaults()
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	return cmd.Execute()
+	err := cmd.Execute()
+	// Execute initializes Cobra's help and completion commands before finding
+	// the target. Only then can discovery failures be classified as usage.
+	if err != nil {
+		if _, _, findErr := cmd.Find(args); findErr != nil {
+			return usageError{err}
+		}
+	}
+	return err
 }
 
 // usageError marks a command-line misuse (bad flag, wrong arg count). It lets
@@ -240,7 +248,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newWorkQueueCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
-	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))

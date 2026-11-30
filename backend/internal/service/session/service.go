@@ -39,7 +39,6 @@ type Store interface {
 	ClearSessionArtifacts(ctx context.Context, id domain.SessionID) error
 	RenameSession(ctx context.Context, id domain.SessionID, displayName string, updatedAt time.Time) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
-	SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error)
 	SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
 	SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
@@ -1172,23 +1171,6 @@ func (s *Service) Rename(ctx context.Context, id domain.SessionID, displayName s
 	}
 	s.recordRenamed(ctx, id, rec.DisplayName, displayName, domain.ActivityStatusCompleted, nil)
 	return nil
-}
-
-// SetPreview persists the browser preview URL for a session and returns the
-// refreshed read model. The URL is taken verbatim from the caller (the
-// controller resolves it, either an explicit target or an autodetected entry).
-// Persisting it via the store fans out a session_updated CDC event through the
-// sessions_cdc_update trigger, mirroring how other session mutations surface on
-// the live event stream.
-func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewURL string) (domain.Session, error) {
-	updated, err := s.store.SetSessionPreviewURL(ctx, id, previewURL, time.Now().UTC())
-	if err != nil {
-		return domain.Session{}, fmt.Errorf("set preview url %s: %w", id, err)
-	}
-	if !updated {
-		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	return s.Get(ctx, id)
 }
 
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy

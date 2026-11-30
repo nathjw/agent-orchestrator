@@ -1,14 +1,16 @@
+import { TurnChangedFiles } from "./ChatTimelineItems";
+import { TooltipProvider } from "../ui/tooltip";
+import type { WorkspaceSession } from "../../types/workspace";
+import { sessionUiKey } from "../../lib/hosts";
 import { ContextMeter } from "./ContextMeter";
 import { useSessionInsightsStore } from "../../stores/session-insights-store";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatModel, TurnSettings } from "../../types/conversation";
 import { useUiStore } from "../../stores/ui-store";
 import { ReviewerChatSurface } from "./ReviewerChatSurface";
 
 const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn() }));
-
-vi.mock("../../hooks/useSessionBrowserLink", () => ({ useSessionBrowserLink: () => vi.fn() }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useReviewerConversation", () => ({
@@ -36,8 +38,9 @@ vi.mock("../../lib/use-session-link-navigation", () => ({
 	useSessionLinkNavigation: () => mocks.openSessionLink,
 }));
 vi.mock("./ChatWorkspace", () => ({
-	ChatWorkspace: ({ inspectionSessionId, inspectionReviewId, remoteHostId, sessionTitle, onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { inspectionSessionId?: string | null; inspectionReviewId?: string; remoteHostId?: string; sessionTitle?: string; onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
+	ChatWorkspace: ({ onOpenFile, inspectionSessionId, inspectionReviewId, remoteHostId, sessionTitle, onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { onOpenFile?: (path: string, line?: number) => void; inspectionSessionId?: string | null; inspectionReviewId?: string; remoteHostId?: string; sessionTitle?: string; onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
 		<>
+		<TooltipProvider><TurnChangedFiles diff={{ files: [{ path: "Dockerfile", status: "modified", additions: 1, deletions: 0 }] }} onOpenFile={onOpenFile} /></TooltipProvider>
 		<ContextMeter sessionId={inspectionSessionId ?? undefined} reviewId={inspectionReviewId} hostId={remoteHostId} sessionTitle={sessionTitle} />
 		<button type="button" data-message-id={annotationNavigationRequest?.messageId} onClick={() => annotationNavigationRequest && onAnnotationNavigationHandled?.(annotationNavigationRequest.id)}>Navigation request</button>
 		{onResumeAgent ? <button onClick={onResumeAgent}>Resume agent</button> : null}
@@ -51,6 +54,14 @@ vi.mock("./ChatWorkspace", () => ({
 }));
 
 describe("ReviewerChatSurface", () => {
+	it("opens a reviewer diff's extensionless file without cwd or catalog hints", async () => {
+		useUiStore.setState({ inspectorSessions: {} });
+		const workerSession = { id: "worker-files", hostId: "review-host" } as WorkspaceSession;
+		render(<ReviewerChatSurface workerSessionId={workerSession.id} workerSession={workerSession} reviewId="review-files" hostId="review-host" />);
+		fireEvent.click(screen.getByRole("button", { name: "Open Dockerfile in Files" }));
+		await waitFor(() => expect(useUiStore.getState().inspectorSessions[sessionUiKey(workerSession.id, "review-host")]).toMatchObject({ view: "files", fileLinkRequest: { path: "Dockerfile" } }));
+	});
+
 	beforeEach(() => { mocks.openSessionLink.mockReset(); mocks.chooseSettings.mockReset(); });
 
 	it("opens inspection for the selected reviewer on its host before usage is reported", () => {

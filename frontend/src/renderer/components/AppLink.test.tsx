@@ -16,20 +16,20 @@ describe("AppLink", () => {
 			<ProductExternalLink href={url} stopPropagation>PR #42</ProductExternalLink>
 		</AppBrowserLinkContext.Provider>);
 		fireEvent.click(screen.getByRole("link"));
-		expect(open).toHaveBeenCalledExactlyOnceWith(url);
-		expect(external).not.toHaveBeenCalled();
+		expect(open).not.toHaveBeenCalled();
+		expect(external).toHaveBeenCalledExactlyOnceWith(url);
 	});
 
-	it("offers ao, external, and copy actions without opening on right-click", async () => {
+	it("offers external and copy actions without opening on right-click", async () => {
 		const user = userEvent.setup();
-		const open = vi.fn();
+		const open = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(<AppBrowserLinkContext.Provider value={open}><AppLink href={url}>PR</AppLink></AppBrowserLinkContext.Provider>);
 		fireEvent.contextMenu(screen.getByRole("link"));
 		expect(open).not.toHaveBeenCalled();
 		expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual([
-			"Open in Orchestrator Browser", "Open in external browser", "Copy link",
+			"Open in external browser", "Copy link",
 		]);
-		await user.click(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" }));
+		await user.click(screen.getByRole("menuitem", { name: "Open in external browser" }));
 		expect(open).toHaveBeenCalledExactlyOnceWith(url);
 	});
 
@@ -39,7 +39,7 @@ describe("AppLink", () => {
 		fireEvent.click(screen.getByRole("link"));
 		expect(external).toHaveBeenCalledExactlyOnceWith(url);
 		fireEvent.contextMenu(screen.getByRole("link"));
-		expect(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" })).toHaveAttribute("aria-disabled", "true");
+		expect(screen.queryByRole("menuitem", { name: "Open in Orchestrator Browser" })).not.toBeInTheDocument();
 	});
 
 	it("sends system-browser links to the OS on every click and never to ao", async () => {
@@ -119,7 +119,6 @@ describe("AppLink", () => {
 
 		fireEvent.contextMenu(screen.getByRole("link", { name: "Report" }));
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Open in Orchestrator Browser",
 			"Open in Orchestrator",
 			"Copy link",
 		]);

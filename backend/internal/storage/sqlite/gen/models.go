@@ -766,8 +766,6 @@ type Session struct {
 	UpdatedAt                        time.Time
 	DisplayName                      string
 	FirstSignalAt                    sql.NullTime
-	PreviewURL                       string
-	PreviewRevision                  int64
 	CleanupGeneration                int64
 	RuntimeLaunchID                  string
 	WorkspaceRepoPath                string
@@ -987,18 +985,17 @@ type SessionWorktree struct {
 }
 
 type ShellTerminal struct {
-	HandleID                  string
-	ProjectID                 *domain.ProjectID
-	WorkingDir                string
-	Title                     string
-	AppRunID                  string
-	CreatedAt                 time.Time
-	SessionID                 sql.NullString
-	Transient                 bool
-	PreviewCapabilityVerifier string
-	CommandOwner              string
-	TitleExplicit             bool
-	AppTitle                  string
+	HandleID      string
+	ProjectID     *domain.ProjectID
+	WorkingDir    string
+	Title         string
+	AppRunID      string
+	CreatedAt     time.Time
+	SessionID     sql.NullString
+	Transient     bool
+	CommandOwner  string
+	TitleExplicit bool
+	AppTitle      string
 }
 
 type TaskOperation struct {

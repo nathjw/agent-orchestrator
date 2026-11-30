@@ -509,29 +509,6 @@ vi.mock("./CenterPane", () => ({
 		);
 	},
 }));
-vi.mock("../../thin-client/renderer/RemoteBrowser", () => ({
-	BrowserPanelView: ({
-		poppedOut,
-		onTogglePopOut,
-	}: {
-		poppedOut: boolean;
-		onTogglePopOut: (next: boolean) => void;
-	}) => (
-		<button type="button" onClick={() => onTogglePopOut(!poppedOut)}>
-			{poppedOut ? "browser center" : "browser rail"}
-		</button>
-	),
-	useBrowserAnnotationQueue: () => ({
-		status: "idle",
-		error: "",
-		queuedCount: 0,
-		beginPicking: vi.fn(),
-		cancelPicking: vi.fn(),
-		enqueue: vi.fn(),
-		failPicking: vi.fn(),
-		retryQueued: vi.fn(),
-	}),
-}));
 vi.mock("./SessionFileExplorer", () => ({
 	SessionFileExplorer: ({
 		isMaximized,
@@ -603,41 +580,6 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
-const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
-	browserDestroy: vi.fn(),
-	browserViewOptions: { current: undefined as { active: boolean; sessionId: string; terminated: boolean } | undefined },
-	browserViewState: { url: "", tabCount: 1 },
-}));
-vi.mock("../../thin-client/renderer/useRemoteBrowser", () => ({
-	useBrowserView: (options: { active: boolean; sessionId: string; terminated: boolean }) => {
-		browserViewOptions.current = options;
-		return {
-			viewId: "browser:sess-1",
-			navState: {
-				viewId: "browser:sess-1",
-				url: browserViewState.url,
-				title: browserViewState.url ? "Calculator" : "",
-				canGoBack: false,
-				canGoForward: false,
-				isLoading: false,
-			},
-			slotRef: vi.fn(),
-			navigate: vi.fn(),
-			goBack: vi.fn(),
-			goForward: vi.fn(),
-			reload: vi.fn(),
-			stop: vi.fn(),
-			tabs: browserViewState.tabCount ? [{ id: "t1", url: "http://127.0.0.1:4173/", title: "Calculator", active: true }] : [],
-			activeTabId: browserViewState.tabCount ? "t1" : "",
-			tabNotice: "",
-			selectTab: vi.fn(),
-			closeTab: vi.fn(),
-			annotationMode: false,
-			setAnnotationMode: vi.fn(),
-			destroy: browserDestroy,
-		};
-	},
-}));
 function ArtifactsViewMock({
 	onRequestConsumed,
 	request,
@@ -666,7 +608,6 @@ vi.mock("./SessionInspector", () => ({
 		onOpenFiles,
 		onOpenReviewFile,
 		onOpenReviewerChat,
-		onToggleBrowserPopOut,
 		onViewChange,
 		onWorkerMessageSent,
 		view,
@@ -679,7 +620,6 @@ vi.mock("./SessionInspector", () => ({
 		onOpenFiles?: () => void;
 		onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 		onOpenReviewerChat?: (reviewId: string) => void;
-		onToggleBrowserPopOut?: (next: boolean) => void;
 		onViewChange?: (view: InspectorView) => void;
 		onWorkerMessageSent?: () => void;
 		view?: string;
@@ -687,24 +627,12 @@ vi.mock("./SessionInspector", () => ({
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
-				<button role="tab" type="button" onClick={() => onViewChange?.("summary")}>
+				<button role="tab" type="button" data-view={view} onClick={() => onViewChange?.("summary")}>
 					Summary
 				</button>
 				<button role="tab" type="button" onClick={() => onViewChange?.("reviews")}>
 					Reviews
 				</button>
-				<button role="tab" type="button" onClick={() => onViewChange?.("browser")}>
-					Browser
-				</button>
-				<div data-browser-dock-target="">
-					<button
-						type="button"
-						data-view={view}
-						onClick={() => onToggleBrowserPopOut?.(true)}
-					>
-						pop browser
-					</button>
-				</div>
 				<button type="button" onClick={onOpenFiles}>
 					open files
 				</button>
@@ -834,12 +762,8 @@ function inspectorOpen(): boolean {
 	return useUiStore.getState().isInspectorOpen;
 }
 
-function browserUnseen(sessionId: string): boolean {
-	return Boolean(useUiStore.getState().inspectorSessions[sessionId]?.browserUnseen);
-}
-
 function inspectorButton(): HTMLElement {
-	const button = screen.getByText("pop browser").closest("button");
+	const button = screen.getByRole("tab", { name: "Summary" });
 	if (!button) throw new Error("missing inspector button");
 	return button;
 }
@@ -923,8 +847,6 @@ describe("SessionView", () => {
 		window.localStorage.clear();
 		for (const session of workspaces.flatMap((workspace) => workspace.sessions)) {
 			delete session.activity;
-			delete session.previewUrl;
-			delete session.previewRevision;
 			delete session.isTerminated;
 			delete session.needsResume;
 			delete session.taskLifecycle;
@@ -953,10 +875,6 @@ describe("SessionView", () => {
 			visibleTerminalKindBySession: {},
 		});
 		useTerminalResetStore.setState({ nonces: {} });
-		browserDestroy.mockReset();
-		browserViewOptions.current = undefined;
-		browserViewState.url = "";
-		browserViewState.tabCount = 1;
 		shellTerminalsState.data = [];
 		shellTerminalsState.loaded = true;
 		navigateMock.mockReset();
@@ -3812,38 +3730,6 @@ describe("SessionView", () => {
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
 	});
 
-	it("treats a merged terminated session as terminated for Browser preview", () => {
-		const worker = workerSession("sess-1");
-		worker.status = "merged";
-		worker.isTerminated = true;
-
-		render(<SessionView sessionId="sess-1" />);
-
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
-	});
-
-	it("keeps Browser live for a terminated session showing an opened artifact preview", () => {
-		const worker = workerSession("sess-1");
-		worker.status = "merged";
-		worker.isTerminated = true;
-		worker.previewUrl = "http://ao-preview-artifact.abc.localhost:3001/report.html";
-
-		render(<SessionView sessionId="sess-1" />);
-
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: false });
-	});
-
-	it("still tears Browser down for a terminated session with a workspace preview", () => {
-		const worker = workerSession("sess-1");
-		worker.status = "merged";
-		worker.isTerminated = true;
-		worker.previewUrl = "http://ao-preview.abc.localhost:3001/index.html";
-
-		render(<SessionView sessionId="sess-1" />);
-
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", terminated: true });
-	});
-
 	it("mounts the inspector open when the store says open", () => {
 		render(<SessionView sessionId="sess-1" />);
 
@@ -3893,18 +3779,6 @@ describe("SessionView", () => {
 
 		expect(screen.getByTestId("inspector-resize-handle")).toHaveClass("hidden");
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
-	});
-
-	it("keeps the live browser active throughout the inspector close transition", () => {
-		render(<SessionView sessionId="sess-1" />);
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-		expect(browserViewOptions.current).toMatchObject({ active: true });
-
-		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
-		expect(browserViewOptions.current).toMatchObject({ active: true });
 	});
 
 	it("keeps StrictMode mount from collapsing, then collapses on the first user toggle", () => {
@@ -4051,20 +3925,6 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.filesChangedOnly).toBe(true);
 	});
 
-	it("reopens the inspector on the tab it last showed", () => {
-		act(() => useUiStore.getState().setInspectorOpen(true));
-		render(<SessionView sessionId="sess-1" />);
-		// Mounting applies the "entering a session" defaults, so pick the tab afterwards.
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-
-		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen()).toBe(false);
-
-		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-		expect(inspectorOpen()).toBe(true);
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("browser");
-	});
-
 	it("keeps the inspector toggle and trailing notification pinned while the panel changes state", () => {
 		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
@@ -4082,34 +3942,6 @@ describe("SessionView", () => {
 		expect(screen.getByRole("button", { name: "Notifications" })).toBe(notification);
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toBe(toggle);
 		expect(toggle).toHaveAttribute("aria-pressed", "false");
-	});
-
-	it("keeps session chrome expanded when Browser is active", () => {
-		useUiStore.setState({
-			isSidebarOpen: true,
-			inspectorSessions: { "sess-1": { initialized: true, view: "browser" } },
-		});
-
-		render(<SessionView sessionId="sess-1" />);
-
-		const topbar = screen.getByTestId("mock-session-topbar");
-		expect(topbar).toHaveAttribute("data-compact-actions", "false");
-		expect(topbar.closest("[data-compact-session-chrome]")).toHaveAttribute(
-			"data-compact-session-chrome",
-			"false",
-		);
-	});
-
-	it("never shrinks the inspector when entering Browser", async () => {
-		window.localStorage.setItem("ao.inspector.widthPx", "720");
-		window.localStorage.setItem("ao.workspace.browser.canvasWidthPx", "460");
-		render(<SessionView sessionId="sess-1" />);
-		expect(inspectorWidthVariable()).toBe("720px");
-
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		await waitFor(() => {
-			expect(inspectorWidthVariable()).toBe("720px");
-		});
 	});
 
 	it("restores and clamps the persisted inspector width in pixels", () => {
@@ -4142,101 +3974,6 @@ describe("SessionView", () => {
 			expect(inspectorWidthVariable()).toBe("400px");
 			expect(inspectorPanelWidthVariable()).toBe("400px");
 		} finally { raf.mockRestore(); }
-	});
-
-	it("grows Browser into a co-work canvas while utility surfaces (Files included) stay consistent", async () => {
-		render(<SessionView sessionId="sess-1" />);
-		expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
-		expect(inspectorWidthVariable()).toBe("500px");
-
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-		await waitFor(() => {
-			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "browser");
-			expect(inspectorWidthVariable()).toBe("900px");
-			expect(
-				screen.getByTestId("panel-group").style.getPropertyValue("--session-inspector-max-width"),
-			).toBe("min(68%, max(300px, calc(100% - 440px)))");
-		});
-
-		act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
-		await waitFor(() => {
-			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "files");
-			// Files sizes like Summary/Review: opening it doesn't widen the panel.
-			expect(inspectorWidthVariable()).toBe("500px");
-			expect(
-				screen.getByTestId("panel-group").style.getPropertyValue("--session-inspector-max-width"),
-			).toBe("min(55%, max(300px, calc(100% - 560px)))");
-		});
-
-		act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
-		await waitFor(() => {
-			expect(screen.getByTestId("panel-group")).toHaveAttribute("data-workspace-mode", "utility");
-			expect(inspectorWidthVariable()).toBe("500px");
-		});
-	});
-
-	it("keeps Browser entry and utility return on one complete workspace spring", () => {
-		vi.useFakeTimers();
-		try {
-			render(<SessionView sessionId="sess-1" />);
-			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("900px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-
-			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(inspectorWidthVariable()).toBe("500px");
-			act(() => vi.advanceTimersByTime(300));
-			expect(split).not.toHaveAttribute("data-workspace-resizing");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("restores a separate user-sized Browser workspace without changing utility width", () => {
-		window.localStorage.setItem("ao.workspace.browser.canvasWidthPx", "820");
-		render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		expect(inspectorWidthVariable()).toBe("820px");
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-		expect(inspectorWidthVariable()).toBe("500px");
-	});
-
-	it("grows each tab's width back when the window widens after a narrow tab switch", async () => {
-		// A 712px split caps every profile at 300px. A tab switch re-runs the restore
-		// against that cap; widening the window must bring the preferred width back
-		// instead of leaving the rail (and its top bar) pinned narrow.
-		let splitWidth = 712;
-		const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => splitWidth);
-		try {
-			render(<SessionView sessionId="sess-1" />);
-			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("300px"));
-			fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-			fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("300px"));
-
-			splitWidth = 2000;
-			act(() => {
-				window.dispatchEvent(new Event("resize"));
-			});
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("900px"));
-
-			act(() => useUiStore.getState().setInspectorView("sess-1", "files"));
-			await waitFor(() => expect(inspectorWidthVariable()).toBe("500px"));
-			// Nothing about the narrow window was saved as a preference.
-			expect(window.localStorage.getItem("ao.inspector.widthPx")).toBeNull();
-			expect(window.localStorage.getItem("ao.workspace.browser.canvasWidthPx")).toBeNull();
-		} finally {
-			clientWidth.mockRestore();
-		}
 	});
 
 	it("brings Files back to its own floor when the window widens after a narrow switch", async () => {
@@ -4272,28 +4009,6 @@ describe("SessionView", () => {
 		await waitFor(() => expect(inspectorWidthVariable()).toBe("400px"));
 	});
 
-	it("never changes the sidebar preference while browser surfaces open and close", async () => {
-		render(<SessionView sessionId="sess-1" />);
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Reviews" }));
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		fireEvent.click(screen.getByRole("button", { name: "open files" }));
-		expect(useUiStore.getState().isSidebarOpen).toBe(true);
-
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		fireEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
-		await waitFor(() => expect(useUiStore.getState().isSidebarOpen).toBe(true));
-	});
-
 	it.each([false, true])("preserves inspector visibility (%s) across task navigation", (isOpen) => {
 		useUiStore.getState().setInspectorOpen(isOpen);
 		const { rerender } = render(<SessionView sessionId="sess-1" />);
@@ -4307,31 +4022,6 @@ describe("SessionView", () => {
 				expect(pane).toHaveAttribute("inert");
 			}
 			expect(screen.getByTestId("panel-group")).not.toHaveAttribute("data-workspace-resizing");
-		}
-	});
-
-	it("keeps the chat inspector open across standalone remounts until explicitly closed", () => {
-		const standalone: WorkspaceSession = {
-			...workerSession("sess-1"), id: "standalone", workspaceId: "__standalone__", mode: "chat",
-		};
-		workerSession("sess-1").mode = "chat";
-		workspaceQueryState.data = [...workspaces, {
-			id: "__standalone__", name: "Standalone", path: "", type: "main", kind: "standalone", sessions: [standalone],
-		}];
-		useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
-		const view = render(<SessionView key="sess-1" sessionId="sess-1" />);
-		fireEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
-		fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-		view.rerender(<SessionView key="standalone" sessionId="standalone" />);
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		view.rerender(<SessionView key="sess-1" sessionId="sess-1" />);
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		fireEvent.click(screen.getByRole("button", { name: "Close inspector panel" }));
-		for (const sessionId of ["standalone", "sess-2", "sess-1"]) {
-			view.rerender(<SessionView key={sessionId} sessionId={sessionId} />);
-			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 		}
 	});
 
@@ -4375,32 +4065,6 @@ describe("SessionView", () => {
 		expect(inspectorOpen()).toBe(true);
 		expect(screen.getByRole("button", { name: "Close inspector panel" })).toHaveAttribute("aria-pressed", "true");
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
-	});
-
-	it("resizes the orchestrator's inspector from Browser to Subagents when a subagent opens", () => {
-		vi.useFakeTimers();
-		try {
-			workerSession("sess-orch").mode = "chat";
-			render(<SessionView sessionId="sess-orch" />);
-			act(() => {
-				useUiStore.getState().setSubagentsAvailable("sess-orch", true);
-				useUiStore.getState().setInspectorView("sess-orch", "browser");
-				useUiStore.getState().setInspectorOpen(true);
-			});
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-workspace-mode", "browser");
-			act(() => vi.advanceTimersByTime(300));
-
-			fireEvent.click(screen.getByRole("button", { name: "open a subagent" }));
-
-			// The same spring a tab click runs, not a snap from the canvas width.
-			expect(split).toHaveAttribute("data-workspace-resizing", "true");
-			expect(split).toHaveAttribute("data-workspace-mode", "utility");
-			expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("subagents");
-			expect(inspectorOpen()).toBe(true);
-		} finally {
-			vi.useRealTimers();
-		}
 	});
 
 	it("opens an absolute chat path at the workspace-relative path the daemon returns", async () => {
@@ -4582,46 +4246,6 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("keeps Browser on a live page and only badges Artifacts when an artifact is registered", () => {
-		const worker = workerSession("sess-1");
-		worker.artifactFiles = [];
-		worker.previewUrl = "http://localhost:5173/";
-		try {
-			const view = render(<SessionView sessionId="sess-1" />);
-			act(() => {
-				useUiStore.getState().setInspectorOpen(true);
-				useUiStore.getState().setInspectorView("sess-1", "browser");
-			});
-			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
-			view.rerender(<SessionView sessionId="sess-1" />);
-
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("browser");
-			expect(inspectorOpen()).toBe(true);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.artifactsUnseen).toBe(true);
-			expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
-		} finally {
-			delete worker.artifactFiles;
-			delete worker.previewUrl;
-		}
-	});
-
-	it("opens Artifacts for a registration while Browser has no page", () => {
-		const worker = workerSession("sess-1");
-		worker.artifactFiles = [];
-		try {
-			const view = render(<SessionView sessionId="sess-1" />);
-			act(() => {
-				useUiStore.getState().setInspectorOpen(true);
-				useUiStore.getState().setInspectorView("sess-1", "browser");
-			});
-			worker.artifactFiles = [{ id: "a1", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
-			view.rerender(<SessionView sessionId="sess-1" />);
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-		} finally {
-			delete worker.artifactFiles;
-		}
-	});
-
 	it("dismisses a session's artifact toast when the user leaves that session", () => {
 		const worker = workerSession("sess-1");
 		worker.artifactFiles = [];
@@ -4731,68 +4355,6 @@ describe("SessionView", () => {
 		await waitFor(() => expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument());
 		expect(inspectorOpen()).toBe(false);
 		expect(useUiStore.getState().inspectorSessions["sess-orch"]?.view).toBe("summary");
-	});
-
-	it("switches the browser between its dock and the whole app window immediately", () => {
-		const dockRect = {
-			x: 780,
-			y: 96,
-			top: 96,
-			left: 780,
-			right: 1280,
-			bottom: 796,
-			width: 500,
-			height: 700,
-			toJSON: () => ({}),
-		} as DOMRect;
-		const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(dockRect);
-		act(() => useUiStore.getState().setInspectorOpen(true));
-		try {
-			render(<SessionView sessionId="sess-1" />);
-
-			expect(screen.getByText("terminal center")).toBeInTheDocument();
-			fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-
-			// Native browser geometry switches atomically. Animating it would require
-			// resizing the WebContentsView over IPC on every frame and leaves the
-			// portaled URL bar visible until the animation finishes.
-			const overlay = document.querySelector(".browser-popout-overlay");
-			expect(overlay).toHaveAttribute("data-phase", "open");
-			expect(overlay).toHaveClass("browser-popout-overlay--mac-windowed");
-			expect(overlay?.querySelector(".browser-popout-titlebar")).toBeInTheDocument();
-			expect(overlay?.querySelector(".browser-popout-frame")?.contains(overlay?.querySelector(".browser-popout-titlebar") ?? null)).toBe(false);
-			expect(screen.getByRole("button", { name: "browser center" })).toBeInTheDocument();
-			expect(screen.getByText("terminal center")).toBeInTheDocument();
-			fireEvent.click(screen.getByRole("button", { name: "browser center" }));
-			expect(document.querySelector(".browser-popout-overlay")).not.toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: "browser center" })).not.toBeInTheDocument();
-			expect(screen.getByText("terminal center")).toBeInTheDocument();
-			expect(browserDestroy).not.toHaveBeenCalled();
-		} finally {
-			rect.mockRestore();
-		}
-	});
-
-	it("does not reserve the traffic-light band during native macOS fullscreen", () => {
-		nativeFullScreenMock.mockReturnValue(true);
-		act(() => useUiStore.getState().setInspectorOpen(true));
-		render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-
-		expect(document.querySelector(".browser-popout-overlay")).not.toHaveClass("browser-popout-overlay--mac-windowed");
-	});
-
-	it("does not carry popped-out browser visibility into the next session", () => {
-		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-1", active: true });
-
-		rerender(<SessionView sessionId="sess-2" />);
-
-		expect(browserViewOptions.current).toMatchObject({ sessionId: "sess-2", active: false });
 	});
 
 	it("opens the files view in the inspector rail first", () => {
@@ -4951,25 +4513,6 @@ describe("SessionView", () => {
 		}
 	});
 
-	it("opens a requested HTML artifact in the Artifacts tab", async () => {
-		const worker = workspaces[0].sessions[0];
-		const previewUrl = "http://ao-preview-artifact.abc.localhost:3001/report.html";
-		worker.artifactFiles = [{ kind: "html", name: "report.html", path: "report.html", previewUrl, size: 10, updatedAt: "2026-06-10T00:00:00Z" }];
-		try {
-			act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "report.html", undefined, "artifact"));
-
-			render(<SessionView sessionId="sess-1" />);
-
-			expect(screen.getByText("selected report.html")).toBeInTheDocument();
-			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
-			expect(chatViewPostMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
-			expect(inspectorOpen()).toBe(true);
-			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
-		} finally {
-			delete worker.artifactFiles;
-		}
-	});
-
 	it.each([
 		["direct HTML file", "direct.html"],
 		["render saved as an artifact", "renders/chart.html"],
@@ -5120,80 +4663,6 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("files-popout-topbar")).not.toHaveClass("files-popout-titlebar--mac-windowed");
 	});
 
-	it("reveals Browser for a new live preview target in the viewed session", () => {
-		const worker = workerSession("sess-1");
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(screen.getByText("terminal center")).toBeInTheDocument();
-		expect(inspectorOpen()).toBe(true);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-1")).toBe(false);
-		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
-	it("opens a collapsed inspector on Browser when a new live preview arrives", () => {
-		const worker = workerSession("sess-1");
-		act(() => useUiStore.getState().setInspectorOpen(false));
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(inspectorOpen()).toBe(true);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-1")).toBe(false);
-	});
-
-	it("keeps Summary on session entry and reveals Browser only for later preview work", () => {
-		const secondWorker = workerSession("sess-2");
-		secondWorker.previewUrl = "http://localhost:5173/";
-		secondWorker.previewRevision = 1;
-
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
-		expect(screen.getByTestId("panel-inspector")).not.toHaveAttribute("inert");
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-
-		rerender(<SessionView sessionId="sess-2" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-2")).toBe(false);
-
-		secondWorker.previewRevision = 2;
-		rerender(<SessionView sessionId="sess-2" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-2")).toBe(false);
-	});
-
-	it("keeps the foreground view when a background session previews, and baselines that target on entry", () => {
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		workerSession("sess-2").previewUrl = "http://localhost:5173/";
-		workerSession("sess-2").previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		rerender(<SessionView sessionId="sess-2" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
-	it("dismisses maximized Files when an explicit preview reveals Browser", () => {
-		const worker = workerSession("sess-1");
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		fireEvent.click(screen.getByRole("button", { name: "open files" }));
-		fireEvent.click(within(screen.getByTestId("panel-inspector")).getByRole("button", { name: "files rail" }));
-		expect(document.querySelector(".files-popout-overlay")).toBeInTheDocument();
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(document.querySelector(".files-popout-overlay")).not.toBeInTheDocument();
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-	});
-
 	// Regression: the session-entry effect that defaults a brand-new session to
 	// Summary tracked only the single most-recently-initialized session ID, so
 	// re-entering ANY session that was not the immediately preceding one looked
@@ -5230,98 +4699,5 @@ describe("SessionView", () => {
 
 		render(<SessionView sessionId="sess-1" />);
 		expect(inspectorButton()).toHaveAttribute("data-view", "files");
-	});
-
-	it("keeps Summary selected when preview content arrives with the async workspace response", () => {
-		const secondWorker = workerSession("sess-2");
-		secondWorker.previewUrl = "http://localhost:5173/";
-		secondWorker.previewRevision = 1;
-		workspaceQueryState.data = undefined;
-		workspaceQueryState.isLoading = true;
-
-		const { rerender } = render(<SessionView sessionId="sess-2" />);
-
-		workspaceQueryState.data = workspaces;
-		workspaceQueryState.isLoading = false;
-		rerender(<SessionView sessionId="sess-2" />);
-
-		expect(inspectorOpen()).toBe(true);
-		expect(screen.getByTestId("panel-inspector")).not.toHaveAttribute("inert");
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-2")).toBe(false);
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
-	});
-
-	it("does not let a previous session's popout consume the destination session's preview glow", () => {
-		const secondWorker = workerSession("sess-2");
-		secondWorker.previewUrl = "http://localhost:4173/";
-		secondWorker.previewRevision = 2;
-		act(() => {
-			useUiStore.setState({
-				inspectorSessions: {
-					"sess-1": { view: "summary" },
-					"sess-2": {
-						view: "summary",
-						browserContentRevealed: true,
-					},
-				},
-			});
-		});
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-		fireEvent.click(screen.getByRole("button", { name: "pop browser" }));
-		expect(screen.getByRole("button", { name: "browser center" })).toBeInTheDocument();
-
-		rerender(<SessionView sessionId="sess-2" />);
-
-		expect(browserUnseen("sess-2")).toBe(false);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-	});
-
-	it("does not open Browser when `ao preview clear` removes the target", () => {
-		const worker = workerSession("sess-1");
-		const { rerender } = render(<SessionView sessionId="sess-1" />);
-
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-		rerender(<SessionView sessionId="sess-1" />);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-1")).toBe(false);
-
-		act(() => {
-			useUiStore.getState().setInspectorView("sess-1", "summary");
-			useUiStore.getState().setInspectorOpen(false);
-		});
-
-		worker.previewUrl = undefined;
-		worker.previewRevision = 2;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(inspectorOpen()).toBe(false);
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(browserUnseen("sess-1")).toBe(false);
-
-		worker.previewUrl = "http://localhost:3000/";
-		worker.previewRevision = 3;
-		rerender(<SessionView sessionId="sess-1" />);
-
-		expect(inspectorOpen()).toBe(true);
-		expect(inspectorButton()).toHaveAttribute("data-view", "browser");
-		expect(browserUnseen("sess-1")).toBe(false);
-	});
-
-	// Regression: a terminated session's `previewUrl` is a stale DB fact —
-	// useBrowserView suppresses and destroys the live preview for terminated
-	// sessions, so it must not count as active Browser content.
-	it("keeps Summary selected for a terminated session with a stale previewUrl", () => {
-		const worker = workerSession("sess-1");
-		worker.status = "merged";
-		worker.isTerminated = true;
-		worker.previewUrl = "http://localhost:5173/";
-		worker.previewRevision = 1;
-
-		render(<SessionView sessionId="sess-1" />);
-
-		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
-		expect(useUiStore.getState().inspectorSessions["sess-1"]?.browserContentRevealed).toBeFalsy();
 	});
 });

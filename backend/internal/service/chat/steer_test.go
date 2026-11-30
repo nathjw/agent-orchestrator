@@ -1147,7 +1147,7 @@ func TestPromoteQueuedUserAuthoredAutomationTurnIntoTheRunningTurn(t *testing.T)
 	}
 }
 
-// The annotation text is generated from the Browser panel, so it is not
+// The annotation text is generated from the annotation UI, so it is not
 // editable even though the user may steer or cancel it.
 func TestQueuedUserAuthoredAutomationTurnCanBeCancelledButNotEdited(t *testing.T) {
 	h, _ := steerHarness(t)
