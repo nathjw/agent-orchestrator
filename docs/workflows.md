@@ -114,6 +114,14 @@ published native result, or a changed head block launch. The API reports
 addressed feedback after pushing fixes before requesting another review; a
 disputed finding requires a decision, not an unsupported resolution.
 
+Worker review instructions follow the session's effective automatic-review setting,
+including queue/task overrides and saved choices on restore. When enabled, the
+daemon owns review launch without another approval request. Waiting for checks,
+review admission or bounded retries is checkpoint progress, not a `needs_input`
+report by itself. Concrete decisions, missing information and exhausted recovery
+still require attention. With automatic review off, the project's worker-request
+or ask-before-review policy applies.
+
 ## Artifacts and inspection
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads. Self-contained rendered pages and remote Browser inspection use the restricted remote surfaces; they do not grant the desktop local execution or general web automation.

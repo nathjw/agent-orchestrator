@@ -456,6 +456,44 @@ func TestBuildSystemPrompt_WorkerNativeReviewFollowsProjectPolicy(t *testing.T) 
 	}
 }
 
+func TestBuildSystemPrompt_AutomaticReviewDoesNotRequestInput(t *testing.T) {
+	for _, requestReview := range []bool{false, true} {
+		for _, orchestrated := range []bool{false, true} {
+			cfg := systemPromptConfig{
+				Role: sessionPromptRoleWorker, AutoReviewEnabled: true,
+				Project: promptProject{ID: "mer", Repo: "https://github.com/acme/mercury", WorkersRequestReview: requestReview},
+			}
+			if orchestrated {
+				cfg.OrchestratorSessionID = "mer-orchestrator"
+			}
+			got := buildSystemPromptText(cfg)
+			for _, want := range []string{
+				"Automatic review is enabled for this session",
+				"leave review launch to the daemon",
+				"`needs_review` means the current head has no review yet",
+				"Use `ao report --checkpoint` for that progress",
+				"only for a concrete decision or missing information that actually blocks progress",
+				"Report exhausted retries or persistent application failures for human intervention",
+				"An Orchestrator approval is not a GitHub approval",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("requestReview=%v orchestrated=%v: missing %q", requestReview, orchestrated, want)
+				}
+			}
+			for _, forbidden := range []string{
+				"This project leaves starting a review to people",
+				"This project asks workers to request it",
+				"whether to start a built-in review",
+				"run `ao review trigger` again for the new head",
+			} {
+				if strings.Contains(got, forbidden) {
+					t.Errorf("requestReview=%v orchestrated=%v: contradictory policy %q", requestReview, orchestrated, forbidden)
+				}
+			}
+		}
+	}
+}
+
 func TestBuildTaskPrompt_StackedTaskNamesItsBase(t *testing.T) {
 	got := buildTaskPrompt(taskPromptConfig{Role: sessionPromptRoleWorker, Prompt: "Add search", BaseBranch: "feat/parent"})
 	if !strings.HasPrefix(got, "Add search\n\n") || !strings.Contains(got, "Open your pull request against `feat/parent`") {
