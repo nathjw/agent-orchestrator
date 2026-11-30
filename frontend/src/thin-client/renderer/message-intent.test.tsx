@@ -1,4 +1,5 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
 import { MessageRow } from "./MessageRow";
@@ -16,7 +17,7 @@ function presentation(source = "work_result", intent = "response_result"): Messa
 }
 beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
-it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("keeps %s result independent of callback delivery and misleading text", outcome => {
+it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("keeps %s result independent of callback delivery and misleading text", async outcome => {
 	const p = presentation(); p.metadata!.requestedTurnOutcome = outcome;
 	p.metadata!.result = { text: "Actual useful outcome", diagnostic: outcome === "failed" ? "Provider rejected the request" : undefined, artifacts: [{ path: "report.md", href: "ao://sessions/project/worker/artifacts/report.md" }] };
 	render(<MessageRow id="notice" text="[AO project work queue] misleading envelope" presentation={p} />);
@@ -27,6 +28,13 @@ it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])
 	expect(row.querySelector("pre")).not.toBeVisible();
 	expect(screen.queryByText("Processed")).not.toBeInTheDocument();
 	expect(screen.queryByText("Task started")).not.toBeInTheDocument();
+	await userEvent.click(within(row).getByText("Details"));
+	expect(within(row).getByText("Actual useful outcome")).toBeVisible();
+	expect(row.querySelector("pre")).not.toBeVisible();
+	expect(within(row).queryByText("[AO project work queue] misleading envelope", { selector: "p" })).toBeNull();
+	await userEvent.click(within(row).getByText("Diagnostics"));
+	expect(row.querySelector("pre")).toBeVisible();
+	expect(row.querySelector("pre")).toHaveTextContent("[AO project work queue] misleading envelope");
 });
 it("retains mixed join failures, exact commands and artifact links with details closed", () => {
 	const p = presentation("work_result", "combined_result"); p.metadata!.requestedTurnOutcome = "completed";
@@ -96,25 +104,43 @@ it("does not repeat the decision when its summary already contains the question"
 	const result = messageIntent(text, p.metadata);
 	expect(result.text).toBe("Should I start the review?\nThe checks passed.");
 });
-it.each(["requested", "acknowledged", "paused", "resuming", "resumed", "cancelled"])("uses the structured %s pause fact and preserves raw instructions", state => {
+it.each(["requested", "acknowledged", "paused", "resuming", "resumed", "cancelled"])("uses the structured %s pause fact and preserves raw instructions", async state => {
 	const p = presentation("pause_notice", "workflow_followup");
 	p.metadata!.pause = { id: "pause", state, checkpoint: "Before publishing", reason: "Waiting for review", continuation: "Apply the agreed change" };
 	render(<MessageRow id="pause" text="[AO resume: fake]\npinned executable and retry instructions" presentation={p} />);
 	expect(screen.getAllByText(/Before publishing/)[0]).toBeVisible();
 	if (state === "resuming") { expect(screen.getByText("Resume requested")).toBeVisible(); expect(screen.queryByText("Resumed")).not.toBeInTheDocument(); }
 	expect(document.querySelector("pre")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.getByText(/Before publishing/, { selector: "p" })).toBeVisible();
+	expect(screen.getByText(/Before publishing/, { selector: "p" })).toHaveTextContent("Waiting for review Apply the agreed change");
+	expect(document.querySelector("article > p")).toBeNull();
+	expect(document.querySelector("pre")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Diagnostics"));
+	expect(document.querySelector("pre")).toBeVisible();
+	expect(document.querySelector("pre")).toHaveTextContent("pinned executable and retry instructions");
 });
-it.each([["start_requested", "Task start requested"], ["started", "Task started"], ["followup", "Follow-up"]])("distinguishes %s workflow fact", (state, label) => {
+it.each([["start_requested", "Task start requested"], ["started", "Task started"], ["followup", "Follow-up"]])("distinguishes %s workflow fact", async (state, label) => {
 	const p = presentation("queue_notice", "progress"); p.metadata!.workflow = { state, title: "Saved task", reason: "Review feedback needs addressing" };
 	render(<MessageRow id="queue" text="pinned command and long control prose" presentation={p} />);
 	expect(screen.getByText(label)).toBeVisible(); expect(screen.getAllByText(/Saved task/)[0]).toBeVisible();
 	expect(screen.queryByText("Recorded")).not.toBeInTheDocument();
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.getByText(/Saved task/, { selector: "p" })).toBeVisible();
+	expect(screen.getByText(/Saved task/, { selector: "p" })).toHaveTextContent("Review feedback needs addressing");
+	expect(document.querySelector("pre")).not.toBeVisible();
+	await userEvent.click(screen.getByText("Diagnostics"));
+	expect(document.querySelector("pre")).toBeVisible();
+	expect(document.querySelector("pre")).toHaveTextContent("pinned command and long control prose");
 });
-it("shows an explicit missing response and unknown evolved content without inventing a summary", () => {
+it("shows an explicit missing response and unknown evolved content without inventing a summary", async () => {
 	const p = presentation(); p.metadata!.result = { text: "" }; p.metadata!.requestedTurnOutcome = "completed";
 	render(<MessageRow id="missing" text="raw envelope" presentation={p} />);
 	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
 	expect(messageIntent("Unknown evolved envelope", { ...p.metadata!, version: 2 }).text).toBe("Unknown evolved envelope");
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
+	expect(screen.queryByText("raw envelope", { selector: "p" })).toBeNull();
 });
 
 it("records passive pause facts without claiming input processing", () => {
@@ -146,4 +172,21 @@ it.each(["stuck", "needs_input", "checkpoint"])("retains the original notice whe
 	expect(screen.queryByText("No response text was included in this notice.")).not.toBeInTheDocument();
 	expect(row.querySelector("details")).not.toHaveAttribute("open");
 	expect(row.querySelector("pre")?.textContent).toBe(original);
+});
+
+it.each([
+	["agent_message", "guidance"],
+	["agent_message", "decision_request"],
+	["worker_report", "report"],
+])("expands full %s/%s text rather than its authored summary", async (source, intent) => {
+	const p = presentation(source, intent);
+	p.metadata!.summary = "Short authored summary";
+	if (source === "worker_report") p.metadata!.reportState = "checkpoint";
+	const text = "Which platform should ship?\nAdditional context omitted from the summary.";
+	render(<MessageRow id="summary" text={text} presentation={p} />);
+	expect(screen.getByText(/Short authored summary/, { selector: "p" })).toBeVisible();
+	await userEvent.click(screen.getByText("Details"));
+	expect(screen.queryByText("Short authored summary", { selector: "p" })).toBeNull();
+	expect(screen.getByText(/Additional context omitted from the summary/, { selector: "p" })).toBeVisible();
+	expect(document.querySelector("pre")).not.toBeVisible();
 });

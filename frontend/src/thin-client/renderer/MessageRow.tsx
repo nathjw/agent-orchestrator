@@ -70,6 +70,7 @@ export function MessageRow(props: MessageRowProps) {
 	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const excerpt = props.reportProjectionMissing ? text : specialized.text;
+	const fullText = props.reportProjectionMissing ? text : specialized.fullText ?? text;
 	const questionLines = [...new Set(text.split(/\n+/).filter((line) => /[?？]/.test(line)))];
 	const preview = excerpt && questionLines.find(line => line.includes(excerpt)) || excerpt;
 	const questions = questionLines.filter(line => !preview.includes(line)).join("\n");
@@ -94,8 +95,8 @@ export function MessageRow(props: MessageRowProps) {
 			</span>
 		</div>
 		{props.reportProjectionMissing && <p className="mt-1 text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
-		<p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && !/[?？]/.test(preview) && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>
-		{questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap">{questions}</p>}
+		{!open && <p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && !/[?？]/.test(preview) && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>}
+		{!open && questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap">{questions}</p>}
 		{props.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{props.diagnostic.slice(0, 2000)}</p>}
 		{specialized.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{specialized.diagnostic}</p>}
   {specialized.explanation && <p className="mt-1 text-xs text-muted-foreground">{t(specialized.explanation)}</p>}
@@ -106,15 +107,20 @@ export function MessageRow(props: MessageRowProps) {
   {specialized.artifactText && <ChatMarkdown text={specialized.artifactText} safeOrigin />}
   {props.actions}
   {props.notice}
-		<details open={open} onToggle={(event) => { const next = event.currentTarget.open; setExpanded({ id: props.id, scope: savedDetails, open: next }); savedDetails?.set(props.id, next); }} className="group/message mt-1 text-xs text-muted-foreground">
+		<details open={open} onToggle={(event) => { if (event.target !== event.currentTarget) return; const next = event.currentTarget.open; setExpanded({ id: props.id, scope: savedDetails, open: next }); savedDetails?.set(props.id, next); }} className="group/message mt-1 text-xs text-muted-foreground">
 			<summary aria-label={t("chat.messageRow.detailsLabel", { message: label })} className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/message:rotate-180" />{t("chat.messageRow.details")}</summary>
 			<div className="mt-2 space-y-2">
 				{specialized.requestId && <p>{t("chat.intent.exactResult")} <code>ao work result {specialized.requestId}</code></p>}
     {specialized.children?.map(child => <p key={child.requestId}><code>ao work result {child.requestId}</code> · {child.outcome}</p>)}
-    <ChatMarkdown text={text} safeOrigin className="text-sm" />
+    {open && <ChatMarkdown text={fullText || (!props.reportProjectionMissing ? t("chat.intent.noResponse") : "")} safeOrigin className="text-sm" />}
 				{props.children}
-				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
-				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
+				<details className="group/diagnostics">
+					<summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/diagnostics:rotate-180" />{t("chat.messageRow.diagnostics")}</summary>
+					<div className="mt-2 space-y-2">
+						<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
+						<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
+					</div>
+				</details>
 			</div>
 		</details>
 	</article>;

@@ -72,6 +72,8 @@ it("leads with the result, keeps identifiers collapsed and offers the artifact",
 	expect(raw).toHaveTextContent(requestId);
 	expect(raw).not.toBeVisible();
 	await userEvent.click(within(card).getByText("Details"));
+	expect(raw).not.toBeVisible();
+	await userEvent.click(within(card).getByText("Diagnostics"));
 	expect(raw).toBeVisible();
 	expect(raw.textContent).toBe(receipt());
 });

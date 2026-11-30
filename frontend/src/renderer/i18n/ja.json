@@ -4050,6 +4050,7 @@
 	"chat.messageRow.followup": "フォローアップ",
 	"chat.messageRow.timeUnavailable": "時刻不明",
 	"chat.messageRow.details": "詳細",
+	"chat.messageRow.diagnostics": "診断",
 	"chat.messageRow.detailsLabel": "詳細: {{message}}",
 	"chat.messageRow.processedHelp": "エージェント入力への追加を記録。理解やタスク完了を意味しません。",
 	"chat.messageRow.recordedHelp": "履歴への記録のみ。エージェントは起動されていません。",

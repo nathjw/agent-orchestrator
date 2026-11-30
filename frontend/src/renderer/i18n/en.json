@@ -4031,6 +4031,7 @@
 	"chat.messageRow.followup": "Follow-up",
 	"chat.messageRow.timeUnavailable": "Time unavailable",
 	"chat.messageRow.details": "Details",
+	"chat.messageRow.diagnostics": "Diagnostics",
 	"chat.messageRow.detailsLabel": "Details: {{message}}",
 	"chat.messageRow.processedHelp": "Recorded inclusion in agent input; not understanding or task completion.",
 	"chat.messageRow.recordedHelp": "Timeline only; the agent was not woken.",

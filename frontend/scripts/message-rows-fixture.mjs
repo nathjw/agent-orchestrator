@@ -1,5 +1,5 @@
 /** Disposable daemon responses for the production thin renderer; never model input. */
-export const messageRowCases = process.env.AO_THIN_SMOKE_MESSAGE_REPORT_ERRORS_ONLY === "1" ? ["report-uncertain"] : process.env.AO_THIN_SMOKE_MESSAGE_REGRESSIONS_ONLY === "1"
+export const messageRowCases = process.env.AO_THIN_SMOKE_MESSAGE_DETAILS_ONLY === "1" ? ["queued", "report-pending"] : process.env.AO_THIN_SMOKE_MESSAGE_REPORT_ERRORS_ONLY === "1" ? ["report-uncertain"] : process.env.AO_THIN_SMOKE_MESSAGE_REGRESSIONS_ONLY === "1"
 	? ["question", "report-pending", "report-batch", "report-uncertain", "report"]
 	: ["queued", "processed", "steer", "progress", "sent", "failed", "unconfirmed", "unknown", "decision", "report", "question", "report-pending", "report-batch", "report-uncertain"];
 export function messageRowsConversation(phase) {
@@ -48,7 +48,7 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 			const row = page.getByTestId("message-row");
 			if (!baseline) {
 				await expect(row).toBeVisible();
-				await expect(row.locator("details")).not.toHaveAttribute("open");
+				await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
 				await expect(row.locator("pre").first()).not.toBeVisible();
 				if (name === "failed") await expect(row.getByText("The recipient is locked. This message was not accepted.", { exact: true })).toBeVisible();
 				if (["failed", "unconfirmed"].includes(name)) await expect(row.getByText("Sent", { exact: true })).toHaveCount(0);
@@ -77,14 +77,25 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 			}
 			await page.screenshot({ path: join(evidence, `${name}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
 		}
+		const row = page.getByTestId("message-row"), summary = row.locator(":scope > details > summary");
+		await summary.focus(); await page.keyboard.press("Enter");
+		await expect(row.locator(":scope > details")).toHaveAttribute("open");
 		if (!baseline) {
-			const row = page.getByTestId("message-row"), summary = row.locator("summary");
-			await summary.focus(); await page.keyboard.press("Enter");
-			await expect(row.locator("details")).toHaveAttribute("open");
-			await expect(row.locator("pre").first()).toBeVisible();
-			await page.screenshot({ path: join(evidence, `${name}-details-after.png`) });
-			await summary.focus(); await page.keyboard.press("Space");
-			await expect(row.locator("details")).not.toHaveAttribute("open");
+			await expect(row.locator("pre").first()).not.toBeVisible();
+			await expect(row.locator(":scope > p.whitespace-pre-wrap:not(.text-status-needs-you)")).toHaveCount(0);
+			await expect(row.getByText("Diagnostics", { exact: true })).toBeVisible();
 		}
+		await page.screenshot({ path: join(evidence, `${name}-details-${baseline ? "before" : "after"}.png`) });
+		if (!baseline) {
+			const diagnostics = row.getByText("Diagnostics", { exact: true });
+			await diagnostics.focus(); await page.keyboard.press("Enter");
+			await expect(row.locator("pre").first()).toBeVisible();
+			await page.screenshot({ path: join(evidence, `${name}-diagnostics-after.png`) });
+			await diagnostics.focus(); await page.keyboard.press("Space");
+			await expect(row.locator("pre").first()).not.toBeVisible();
+			await expect(row.locator(":scope > details")).toHaveAttribute("open");
+		}
+		await summary.focus(); await page.keyboard.press("Space");
+		await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
 	}
 }
