@@ -35,6 +35,7 @@ import {
 	DEFAULT_AGENT_PRIORITY_RANK,
 	isLaunchableAgent,
 	isReadyAgent,
+	preferredAgentList,
 	unknownAgentReadiness,
 	type AgentInfo,
 } from "../lib/agent-select-options";
@@ -54,11 +55,8 @@ import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
 import { SessionApprovalPicker, SessionInterfacePicker } from "../../thin-client/renderer/SessionInterfacePicker";
-import {
-	readTaskComposerPreferences,
-	rememberTaskComposerPreference,
-	type TaskComposerAgentPreference,
-} from "../lib/task-composer-preferences";
+
+type AgentDraft = { model: string; mode: string; effort?: string };
 
 type Project = components["schemas"]["Project"];
 type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
@@ -215,14 +213,18 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	} = useFileAttachments();
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
 	const sessionDefaults = useSessionDefaults(import.meta.env.VITE_AO_THIN_CLIENT === "1" && isStandalone ? hostId : undefined);
-	const preferenceContext = hostId ? `${hostId}:${projectId ?? ""}` : projectId ?? "";
-	const persistedPreferences = useMemo(
-		() => readTaskComposerPreferences(preferenceContext),
-		[preferenceContext],
-	);
-	const agentDrafts = useRef<Record<string, TaskComposerAgentPreference>>({
-		...persistedPreferences?.agents,
-	}).current;
+	// Choices belong to this draft only; new tasks always start from configured defaults.
+	const agentDrafts = useMemo<Record<string, AgentDraft>>(() => ({}), [hostId, projectId, taskParentId]);
+	useEffect(() => {
+		setAgent("");
+		setAgentTouched(false);
+		setModel("");
+		setMode("");
+		setModelTouched(false);
+		setEffort("");
+		setEffortTouched(false);
+		setApprovalMode(undefined);
+	}, [hostId, projectId, taskParentId]);
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
@@ -369,19 +371,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const globalDefaultAgent = projectQuery.data?.agent ?? "";
 	const configuredProjectAgent = projectWorkerAgent || globalDefaultAgent;
 	const agentCatalog = agentsQuery.data;
-	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
-		agents: agentCatalog.agents,
-		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
-		fallbackAgents: [],
-	}).find(isReadyAgent)?.id ?? "" : "";
-	const configuredDefaultAgent = isStandalone ? readyFallbackAgent
-		: configuredProjectAgent || (readyFallbackAgent);
-	const rememberedAgent = sessionDefaults?.harness ?? persistedPreferences?.lastAgent ?? "";
+	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data)
+		? preferredAgentList(agentCatalog.agents.filter(isReadyAgent))[0] ?? "" : "";
+	const defaultWorkerAgent = isStandalone
+		? sessionDefaults?.harness || readyFallbackAgent
+		: configuredProjectAgent || readyFallbackAgent;
 	const availableAgents = agentCatalog?.agents;
-	const rememberedAgentIsAvailable = Boolean(
-		availableAgents?.some((candidate) => candidate.id === rememberedAgent && (hostId ? isLaunchableAgent(candidate) : isReadyAgent(candidate))),
-	);
-	const defaultWorkerAgent = rememberedAgentIsAvailable ? rememberedAgent : configuredDefaultAgent;
 	const selectedAgent = agent || defaultWorkerAgent;
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider ? accountPicks[accountProvider] : undefined;
@@ -396,11 +391,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const projectModeForSelectedAgent = selectedAgent === configuredProjectAgent
 		? defaultWorkerMode
 		: "";
-	const rememberedConfigForSelectedAgent = sessionDefaults?.harness === selectedAgent
-		? { model: sessionDefaults.model, mode: sessionDefaults.mode, effort: sessionDefaults.effort, effortChosen: true as const }
-		: agentDrafts[selectedAgent];
-	const rememberedModel = rememberedConfigForSelectedAgent?.model ?? "";
-	const rememberedMode = rememberedConfigForSelectedAgent?.mode ?? "";
+	const draftOrSessionConfig = agentDrafts[selectedAgent] ?? (sessionDefaults?.harness === selectedAgent
+		? { model: sessionDefaults.model, mode: sessionDefaults.mode, effort: sessionDefaults.effort }
+		: undefined);
+	const draftOrSessionModel = draftOrSessionConfig?.model ?? "";
+	const draftOrSessionMode = draftOrSessionConfig?.mode ?? "";
 	// Shares the picker's query key, so this is the same fetch, not a second one.
 	const localModelCatalogQuery = useQuery({
 		...agentModelsQueryOptions(selectedAgent, hostId),
@@ -466,37 +461,31 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const catalogDefaultOption =
 		selectableModels.find((item) => item.isDefault)?.id ?? "";
 	const catalogUsesModes = modelCatalog?.selectionMode === "mode";
-	const lastUsedOption = selectableModels
-			.filter((item) => item.lastUsedAt)
-			.sort((a, b) => Date.parse(b.lastUsedAt ?? "") - Date.parse(a.lastUsedAt ?? ""))[0]?.id ?? "";
 	const claudeFallbackOption =
 		selectedAgent === "claude-code" && !catalogUsesModes
 			? (splitClaudeModels(selectableModels).current.find((item) => /opus/i.test(modelChoiceLabel(item))))?.id ?? ""
 			: "";
-	const rememberedModelIsValid =
-		isConcreteModelID(rememberedModel) &&
-		!catalogModels.some((item) => item.id === rememberedModel && !isModelSelectable(item)) &&
+	const draftOrSessionModelIsValid =
+		isConcreteModelID(draftOrSessionModel) &&
+		!catalogModels.some((item) => item.id === draftOrSessionModel && !isModelSelectable(item)) &&
 		Boolean(
 			modelCatalog &&
-				(modelCatalog.allowCustom || catalogModels.some((item) => item.id === rememberedModel)),
+				(modelCatalog.allowCustom || catalogModels.some((item) => item.id === draftOrSessionModel)),
 		);
 	const projectModelIsValid = isConcreteModelID(projectModelForSelectedAgent);
-	const rememberedModeIsValid =
-		isConcreteModelID(rememberedMode) && catalogModels.some((item) => item.id === rememberedMode);
+	const draftOrSessionModeIsValid =
+		isConcreteModelID(draftOrSessionMode) && catalogModels.some((item) => item.id === draftOrSessionMode);
 	const catalogPick = catalogDefaultOption || selectableModels[0]?.id || "";
-	// The user's pick for this project and agent, else the project's worker
-	// model, then the agent catalog default.
+	// Current draft choices and configured defaults precede the agent catalog default.
 	const defaultModelForSelectedAgent =
-		(rememberedModelIsValid ? rememberedModel : "") ||
+		(draftOrSessionModelIsValid ? draftOrSessionModel : "") ||
 		(projectModelIsValid ? projectModelForSelectedAgent : "") ||
-		(!catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? "" : catalogDefaultOption) ||
 		claudeFallbackOption ||
 		(catalogUsesModes ? "" : catalogPick);
 	const defaultModeForSelectedAgent =
-		(rememberedModeIsValid ? rememberedMode : "") ||
+		(draftOrSessionModeIsValid ? draftOrSessionMode : "") ||
 		(isConcreteModelID(projectModeForSelectedAgent) ? projectModeForSelectedAgent : "") ||
-		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? catalogPick : "");
 	const selectedModel = model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
@@ -511,17 +500,17 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				selectedModelOrMode !== catalogDefaultOption || isConcreteModelID(projectModelOrMode) ||
 				(!catalogUsesModes && !projectModelOrMode)
 			) ? selectedModelOrMode : undefined;
-	const rememberedEffortIsExplicit = Boolean(
-		rememberedConfigForSelectedAgent &&
-			Object.prototype.hasOwnProperty.call(rememberedConfigForSelectedAgent, "effort"),
+	const draftOrSessionEffortIsExplicit = Boolean(
+		draftOrSessionConfig &&
+			Object.prototype.hasOwnProperty.call(draftOrSessionConfig, "effort"),
 	);
 	const projectEffortForSelectedAgent = selectedAgent === configuredProjectAgent ? defaultWorkerEffort : "";
 	const effortWithSelectedModel = projectEffortForSelectedAgent;
-	const defaultEffortForSelectedAgent = rememberedEffortIsExplicit
-		? (rememberedConfigForSelectedAgent?.effort ?? "")
+	const defaultEffortForSelectedAgent = draftOrSessionEffortIsExplicit
+		? (draftOrSessionConfig?.effort ?? "")
 		: effortWithSelectedModel;
-	// The effort shown comes from what this project remembers, so a launch sends it as a choice.
-	const effortFromPreference = rememberedEffortIsExplicit;
+	// Draft and standalone defaults must be sent explicitly; project defaults are inherited.
+	const effortFromPreference = draftOrSessionEffortIsExplicit;
 	const { selected: effortModel } = useModelTuning({
 		models: catalogModels,
 		model: selectedModel,
@@ -648,16 +637,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	}, [defaultEffortForSelectedAgent, effortTouched]);
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
-	const rememberedPreference = (on: "launch" | "agent-switch"): TaskComposerAgentPreference => {
-		const modelChosen = modelTouched || rememberedModelIsValid || rememberedModeIsValid;
-		const keepModel = on === "agent-switch" || modelChosen;
-		return {
-			model: selectedModel && keepModel ? requestedModel ?? "" : "",
-			mode: selectedMode && keepModel ? requestedModel ?? "" : "",
-			...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
-		};
-	};
-
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
@@ -744,11 +723,6 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			// token, instead of leaving that unused worktree until TTL expiry.
 			cancelTaskPreparation(submittedPreparation, hostId);
 			cancelTaskPreparation(preparationAfterSubmit, hostId);
-			if (selectedAgent) {
-				const preference = rememberedPreference("launch");
-				agentDrafts[selectedAgent] = preference;
-				rememberTaskComposerPreference(preferenceContext, selectedAgent, preference);
-			}
 			return sessionId;
 		} catch (err) {
 			const canBypassApprovals =
@@ -818,7 +792,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		setStatus(undefined);
 		setErrorAction(undefined);
 		setBranchOverride("");
-		if (selectedAgent) agentDrafts[selectedAgent] = rememberedPreference("agent-switch");
+		if (selectedAgent) agentDrafts[selectedAgent] = {
+			model: selectedModel ? requestedModel ?? "" : "",
+			mode: selectedMode ? requestedModel ?? "" : "",
+			...(requestedEffort !== undefined ? { effort: requestedEffort } : {}),
+		};
 		setAgent(value);
 		setAgentTouched(true);
 		setModel("");

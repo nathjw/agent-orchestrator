@@ -1,5 +1,6 @@
 const retiredKeys = new Set([
 	"ao.cloudPreparedSessions.v1", "ao.cloudShellTerminals",
+	"ao.taskComposer.preferences.v1",
 	"ao.chat.modelFavorites", "ao.clone.lastDestinationParent", "ao.import.lastRemoteUrl",
 ]);
 const retiredPrefixes = [

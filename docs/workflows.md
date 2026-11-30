@@ -4,6 +4,13 @@
 
 A project task owns its checkout and main agent. Additional named agents share that checkout and receive their own instructions and model settings. Assign distinct file scopes when editing concurrently. They do not claim the parent's PR or perform its cleanup. Standalone sessions support the same agent tabs within their scratch workspace.
 
+New task and agent launch forms use the project's worker settings; general
+sessions use the host's Session defaults saved in the desktop. One-off harness,
+model, mode and effort choices apply only to the current draft and never become
+defaults for the next launch. Without configured defaults, the form uses a fixed
+harness priority and the harness's reported model default, regardless of recent
+usage. Switching projects, hosts or parent tasks resets draft overrides.
+
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
 ## Messaging and completion
