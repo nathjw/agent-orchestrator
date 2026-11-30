@@ -1,5 +1,5 @@
 /** Disposable daemon responses for the production thin renderer; never model input. */
-export const messageRowCases = process.env.AO_THIN_SMOKE_MESSAGE_REGRESSIONS_ONLY === "1"
+export const messageRowCases = process.env.AO_THIN_SMOKE_MESSAGE_REPORT_ERRORS_ONLY === "1" ? ["report-uncertain"] : process.env.AO_THIN_SMOKE_MESSAGE_REGRESSIONS_ONLY === "1"
 	? ["question", "report-pending", "report-batch", "report-uncertain", "report"]
 	: ["queued", "processed", "steer", "progress", "sent", "failed", "unconfirmed", "unknown", "decision", "report", "question", "report-pending", "report-batch", "report-uncertain"];
 export function messageRowsConversation(phase) {
@@ -31,7 +31,7 @@ export function messageRowsConversation(phase) {
 		messages: activity ? [{ id: "fixture-prompt", turnId: "fixture-turn", role: "user", origin: "human", text: "Review keyboard navigation", sequence: 1, createdAt: queuedAt }] : [{ ...row, role: "user", origin: "automation", text, ...senderFields }],
 		activities: activity ? [
 			...(outgoing ? [{ id: "fixture-tool", turnId: "fixture-turn", activityKind: "command", status: "completed", sequence: 2, revision: 0, createdAt: queuedAt, summary: "ao send", detail: { command: "ao send --session smoke-child --request-id fixture-request --message 'Check focus order' --notify none", output: "Work request fixture-request; inspect with: ao work get fixture-request\n" } }] : []),
-			{ ...row, activityKind: outgoing ? "ao_action" : "system", status: "completed", summary: "Agent message", detail: { text, ...senderFields, ...(outgoing ? { version: 1, action: "message.outgoing", state: name === "report-pending" ? "pending" : state, diagnostic: name === "failed" ? "The recipient is locked. This message was not accepted." : undefined } : { event: name === "steer" ? "steer" : "agent.progress" }) } },
+			{ ...row, activityKind: outgoing ? "ao_action" : "system", status: "completed", summary: "Agent message", detail: { text, ...senderFields, ...(outgoing ? { version: 1, action: "message.outgoing", state: ["report-pending", "report-uncertain"].includes(name) ? "pending" : state, diagnostic: name === "report-uncertain" ? "prompt submission was not observed" : name === "failed" ? "The recipient is locked. This message was not accepted." : undefined } : { event: name === "steer" ? "steer" : "agent.progress" }) } },
 			{ id: "fixture-unrelated", turnId: "fixture-turn", activityKind: "command", status: "completed", sequence: 4, revision: 0, createdAt: processedAt, summary: "Read checklist", detail: { command: "cat checklist.md", output: "Unrelated tool work is retained." } },
 		] : [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" } };
 }
@@ -62,7 +62,12 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 					await expect(row).toHaveAccessibleName("To Project orchestrator · Pending delivery");
 					await expect(row.getByText("Pending delivery", { exact: true })).not.toHaveClass(/text-status-needs-you/);
 				}
-				if (name === "report-uncertain") await expect(row).toHaveAccessibleName("To Project orchestrator · Delivery unconfirmed");
+				if (name === "report-uncertain") {
+					await expect(row).toHaveAccessibleName("To Project orchestrator · Delivery unconfirmed");
+					await expect(row.getByText("Delivery unconfirmed", { exact: true })).toHaveClass(/text-status-needs-you/);
+					await expect(row.getByText("prompt submission was not observed", { exact: true })).toBeVisible();
+					await expect(row.locator("time")).toHaveCount(0);
+				}
 				if (name === "report-batch") {
 					await expect(row).toHaveAccessibleName("From Accessibility review · Report batch: Processed");
 					await expect(row.locator("time")).toHaveCount(2);

@@ -115,7 +115,7 @@ it.each(["agent_message", "worker_report"])("distinguishes pending %s from uncer
 	row.presentation = presentation("outgoing", "unconfirmed");
 	Object.assign(row.presentation.metadata!, { sourceKind, reportId: sourceKind === "worker_report" ? "report-1" : undefined, reportState: sourceKind === "worker_report" ? "checkpoint" : undefined });
 	delete row.presentation.metadata!.recipient;
-	row.detail = { ...row.detail, version: 1, state: "pending" } as typeof row.detail;
+	row.detail = { ...row.detail, version: 1, state: "pending", diagnostic: "" } as typeof row.detail;
 	if (sourceKind === "worker_report") row.presentation.reports = [{ id: "report-1", text: "Check the focus order." }];
 	const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
 	expect(screen.getByText("Pending delivery")).not.toHaveClass("text-status-needs-you");
@@ -125,6 +125,29 @@ it.each(["agent_message", "worker_report"])("distinguishes pending %s from uncer
 	view.rerender(<ChatWorkspace snapshot={snapshot([sent], "completed")} />);
 	expect(screen.getByRole("article", { name: "To Captured orchestrator · Sent" })).toBeVisible();
 	expect(document.querySelector("article time")).toHaveAttribute("dateTime", processedAt);
+});
+
+it.each(["agent_message", "worker_report"])("preserves a pending %s delivery error until a confirmed receipt replaces it", (sourceKind) => {
+	const diagnostic = "prompt submission was not observed";
+	const row = outgoing();
+	row.presentation = presentation("outgoing", "unconfirmed");
+	Object.assign(row.presentation.metadata!, { sourceKind, reportId: sourceKind === "worker_report" ? "report-1" : undefined, reportState: sourceKind === "worker_report" ? "checkpoint" : undefined });
+	row.detail = { ...row.detail, version: 1, state: "pending", diagnostic } as typeof row.detail;
+	if (sourceKind === "worker_report") row.presentation.reports = [{ id: "report-1", text: "Check the focus order." }];
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	const article = screen.getByRole("article", { name: "To Task lead · Delivery unconfirmed" });
+	expect(within(article).getByText("Delivery unconfirmed")).toHaveClass("text-status-needs-you");
+	expect(within(article).getByText(diagnostic)).toBeVisible();
+	expect(within(article).getByText(diagnostic).closest("details")).toBeNull();
+	expect(article.querySelector("details")).not.toHaveAttribute("open");
+	expect(screen.queryByText("Pending delivery")).toBeNull();
+	expect(article.querySelector("time")).toBeNull();
+	// Report acknowledgement retains last_error; a confirmed retry supersedes it.
+	const sent = { ...row, revision: 1, detail: { ...row.detail, state: "sent", diagnostic: sourceKind === "worker_report" ? diagnostic : "" }, presentation: { ...row.presentation, delivery: { state: "sent" as const, sentAt: processedAt } } };
+	view.rerender(<ChatWorkspace snapshot={snapshot([sent], "completed")} />);
+	expect(screen.getByRole("article", { name: "To Task lead · Sent" })).toBeVisible();
+	expect(screen.queryByText(diagnostic)).toBeNull();
+	if (sourceKind === "worker_report") expect(screen.getByRole("article").querySelector("details")).toHaveTextContent(diagnostic);
 });
 
 it("keeps uncertain sends and unsupported outgoing envelopes distinct from pending intake", () => {

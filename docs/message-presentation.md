@@ -130,7 +130,12 @@ preview are shown once, without clamping; questions omitted by an authored summa
 remain visible in ordinary text. Declared decisions and failures retain their
 attention labels. An exact v1 outgoing activity with `state=pending` displays
 “Pending delivery” without a receipt time, even on hosts whose projection calls
-pending intake `unconfirmed`. Uncertain attempts retain “Delivery unconfirmed”.
+pending intake `unconfirmed`. Pending records with a nonempty diagnostic retain
+“Delivery unconfirmed”: report retries also remain pending until acknowledged,
+and that state alone does not establish clean intake. Outgoing report rows keep
+their unresolved producer diagnostic visible outside Details; confirmed retries
+retain earlier diagnostics in Details only. Uncertain attempts retain
+“Delivery unconfirmed”.
 
 Recorded identity names take precedence over current names. Missing names resolve
 only against `ChatLinkProvider`'s owning-host workspaces and an unambiguous session;
