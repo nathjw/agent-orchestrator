@@ -6384,6 +6384,19 @@ describe("ChatWorkspace message actions", () => {
 });
 
 describe("ChatWorkspace reviewer tabs", () => {
+	it.each([false, true])("shows review-owned cost in the toolbar (agent switch: %s)", async (withSwitch) => {
+		const get = vi.fn(async () => ({ data: { supported: true, amount: 12.34, currency: "USD", source: "claude" }, response: new Response() }));
+		vi.spyOn(clientForSessionHost(), "GET").mockImplementation(get as never);
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			harness: "claude-code",
+			usage: { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 1.75, currency: "USD" },
+		};
+		render(<ChatWorkspace snapshot={snapshot} inspectionReviewId="review-cost" onChooseSettings={vi.fn()}
+			agentSwitch={withSwitch ? { projectId: "project", onPendingChange: vi.fn() } : undefined} />);
+		expect(await screen.findByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();
+		expect(get.mock.calls.some((call) => (call as unknown[])[0] === "/api/v1/sessions/{sessionId}/cost")).toBe(false);
+	});
 	const reviewerTerminal = { handleId: "review-1", harness: "codex" };
 	const reviewerTarget = {
 		kind: "reviewer" as const,

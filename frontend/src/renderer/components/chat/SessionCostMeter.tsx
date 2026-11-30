@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 type SessionCost = components["schemas"]["SessionCostResponse"];
 type Props = {
 	sessionId: string;
+	reviewId?: string;
 	hostId?: string;
 	harness: string;
 	usage?: ConversationUsage;
@@ -22,19 +23,22 @@ type Props = {
 export function SessionCostMeter(props: Props) {
 	if (props.harness !== "claude-code") return null;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (!props.hostId || props.hostId === LOCAL_HOST)) return null;
-	return <ClaudeSessionCostMeter {...props} />;
+	return <ClaudeSessionCostMeter key={JSON.stringify([props.hostId, props.sessionId, props.reviewId])} {...props} />;
 }
 
-function ClaudeSessionCostMeter({ sessionId, hostId, usage, running }: Props) {
+function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }: Props) {
 	const { t } = useTranslation();
-	const canRead = Boolean(sessionId && ((hostId && hostId !== LOCAL_HOST) || hasTrustedApiBaseUrl()));
+	// Reviewer snapshots carry the lead's sessionId. Their own reported usage is
+	// authoritative here; the session cost endpoint prices only the lead.
+	const canRead = Boolean(!reviewId && sessionId && ((hostId && hostId !== LOCAL_HOST) || hasTrustedApiBaseUrl()));
 	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
 	const native = useRef({ amount: fallback, revision: 0 });
 	if (native.current.amount !== fallback) native.current = { amount: fallback, revision: native.current.revision + 1 };
 	const query = useQuery({
-		queryKey: ["session-cost", hostId ?? "local", sessionId],
+		queryKey: reviewId ? ["review-cost", hostId ?? "local", reviewId] : ["session-cost", hostId ?? "local", sessionId],
 		enabled: canRead,
 		queryFn: async () => {
+			if (reviewId) return null;
 			const nativeRevision = native.current.revision;
 			const { data, error, response } = await clientForSessionHost(hostId).GET(
 				"/api/v1/sessions/{sessionId}/cost", { params: { path: { sessionId } } },

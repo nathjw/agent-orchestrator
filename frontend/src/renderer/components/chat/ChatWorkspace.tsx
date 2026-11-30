@@ -1782,7 +1782,7 @@ function ChatWorkspaceContent({
 				<TurnSettingsBar
  afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle /> : undefined}
 					agentSwitch={agentSwitch}
-					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
+					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter reviewId={inspectionReviewId} sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
 					modelsLoading={settingsLoading}
 					lastModel={lastModel}
@@ -1830,6 +1830,7 @@ function ChatWorkspaceContent({
 			models,
 			agentSwitch,
 			stableUsage,
+			inspectionReviewId,
 			stableRateLimits,
 			activeRemoteHostId,
 			snapshot.sessionId,
@@ -2401,7 +2402,7 @@ function ChatWorkspaceContent({
 										onContinue={canContinue && !queueEdit && !openingStarting ? onContinueTurn : undefined}
 										commandError={queueDraftError ?? (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId) ? "chat.draft.queueMissing" : commandError)}
 										settings={draftSettings ?? <>
-											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
+											{agentSwitch ? null : <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={snapshot.usage} rateLimits={snapshot.rateLimits} compactsAt={compactsAt} /><SessionCostMeter reviewId={inspectionReviewId} sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={snapshot.usage} running={Boolean(durableTurn)} /></div>}
 											{composerSettings}
 										</>}
 										addMenuItems={agentSwitch ? (
