@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
+	for _, autoMerge := range []bool{false, true} {
+		prompt := WorkQueueWorkflowInstructions(WorkQueueItem{
+			ID: "wq-test", ProjectID: "project",
+			Settings: WorkQueueSettings{AutoMerge: autoMerge},
+		})
+		for _, want := range []string{
+			"Do not send free-form or checkpoint progress reports",
+			"ao report <text> or ao report --checkpoint",
+			"milestones, PR/CI progress, review waits and retries",
+			"do not replace reports with progress messages to the Orchestrator",
+			"Register artifacts as soon as they exist",
+			"attach them to the next genuine blocker or final completion report",
+			"ao report --needs-input for decisions or missing input",
+			"ao report --stuck for genuine blockers",
+			"ao report --done only when the saved workflow is complete",
+			"saved joins still report their synthesis automatically",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)
+			}
+		}
+	}
+}
+
 func TestWorkQueueSettingsValidation(t *testing.T) {
 	valid := WorkQueueSettings{Lead: RoleOverride{Harness: HarnessOpenCodeV2, AgentConfig: AgentConfig{Model: "local/model", Effort: "max", Permissions: PermissionModeBypassPermissions}}, Mode: SessionModeChat, TaskAgents: []AgentPreset{}}
 	if err := valid.Validate(); err != nil {

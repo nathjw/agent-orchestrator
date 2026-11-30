@@ -258,7 +258,11 @@ func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
 	})
 	for _, want := range []string{
 		"## Worker Reports",
+		"For assignments outside the work queue, after a meaningful milestone",
 		"ao report --checkpoint --note <text>",
+		"Queue task leads must not send free-form or checkpoint progress reports",
+		"Do not replace reports with progress messages to the Orchestrator",
+		"Queue task leads attach it to their next blocker or final completion report",
 		"ao report --needs-input --note <text>",
 		"ao report --stuck --note <text>",
 		"ao report --done --note <text>",
@@ -471,7 +475,8 @@ func TestBuildSystemPrompt_AutomaticReviewDoesNotRequestInput(t *testing.T) {
 				"Automatic review is enabled for this session",
 				"leave review launch to the daemon",
 				"`needs_review` means the current head has no review yet",
-				"Use `ao report --checkpoint` for that progress",
+				"Queue task leads keep that progress in the task conversation without reporting it to the Orchestrator",
+				"other workers may use `ao report --checkpoint`",
 				"only for a concrete decision or missing information that actually blocks progress",
 				"Report exhausted retries or persistent application failures for human intervention",
 				"An Orchestrator approval is not a GitHub approval",

@@ -31,6 +31,14 @@ response. The daemon automatically sends that turn's result/artifacts to the
 original caller; do not also submit `ao report --done` or a completion ping for
 it. Ordinary project assignments still use the reports below.
 
+Queue task leads do not send free-form or checkpoint progress reports, including
+milestones, PR/CI progress, review waits and retries. Keep progress updates in the
+task conversation; do not replace reports with progress messages to the
+Orchestrator. Use `--needs-input` for decisions or missing input, `--stuck` for
+genuine blockers, and `--done` only when the saved queue workflow is complete.
+Register artifacts as soon as they exist and attach them to the next blocker or
+final completion report; an artifact does not require a progress report.
+
 Notes and free-form text are limited to 1000 characters. Use one short summary
 sentence and attach the detailed deliverable; do not squeeze the document into
 the note. Successful submission prints the saved report ID (or returns it with
@@ -38,11 +46,13 @@ the note. Successful submission prints the saved report ID (or returns it with
 has read it. Do not resend. `ao report list` reads this worker's saved reports;
 `--project` reads the project list.
 
-Use reports for meaningful transitions, decisions, blockers, required input,
-outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
-imply completion, and `--done` does not terminate the session.
+For assignments outside the work queue, use reports for meaningful transitions,
+decisions, blockers, required input, outputs, and terminal judgment. Do not file a
+report for routine commands. Outputs do not imply completion, and `--done` does
+not terminate the session.
 
-Attach a reviewable deliverable as soon as it is ready, not only at `--done`:
+For assignments outside the work queue, attach a reviewable deliverable as soon
+as it is ready, not only at `--done`:
 use `--artifact <absolute-path>` on the report for the milestone that produced it,
 one flag per deliverable, not its supporting files. Examples include a requested
 document, a rendered dashboard, or another output the orchestrator or human
