@@ -347,7 +347,7 @@ describe("TaskComposer", () => {
 		expect(changed).not.toBe(firstID);
 	});
 
-	it("preselects the highest-ranked ready agent for a standalone task", async () => {
+	it("uses fixed harness priority for standalone tasks regardless of usage", async () => {
 		h.agentCatalog = {
 			agents: [
 				agentReadiness("claude-code", "Claude Code"),
@@ -362,7 +362,7 @@ describe("TaskComposer", () => {
 			</Wrap>,
 		);
 
-		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "claude-code"));
 		await waitFor(() => expect(screen.queryByRole("status", { name: "Loading models…" })).not.toBeInTheDocument());
 	});
 
@@ -381,9 +381,9 @@ describe("TaskComposer", () => {
 			</Wrap>,
 		);
 
-		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "claude-code"));
 		fireEvent.click(screen.getByLabelText("Agent"));
-		expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "claude-code");
+		expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex");
 
 		h.agentCatalog = {
 			agents: [
@@ -398,7 +398,7 @@ describe("TaskComposer", () => {
 		);
 
 		await waitFor(() =>
-			expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "claude-code"),
+			expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"),
 		);
 	});
 
@@ -437,6 +437,7 @@ describe("TaskComposer", () => {
 
 		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
 
+		fireEvent.click(await screen.findByLabelText("Agent"));
 		const model = await screen.findByRole("button", { name: "Model" });
 		await waitFor(() => expect(model).toHaveTextContent("GPT-6-Astra"));
 		await userEvent.click(model);
@@ -450,7 +451,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-5.5"));
 	});
 
-	it("restores the last successfully spawned standalone harness and model in a new composer", async () => {
+	it("starts a new standalone composer from defaults after an explicit launch override", async () => {
 		h.agentCatalog = {
 			agents: [
 				agentReadiness("codex", "Codex", { usageCount: 3, lastUsedAt: "2026-09-20T12:00:00Z" }),
@@ -486,10 +487,12 @@ describe("TaskComposer", () => {
 
 		const first = render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
 		fireEvent.click(await screen.findByLabelText("Agent"));
-		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("Fable 5.1");
+		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("GPT-6-Astra");
 		fireEvent.change(task(), { target: { value: "Remember this setup" } });
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+		expect(h.post.mock.calls[0][1].body.harness).toBe("codex");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 		first.unmount();
 
 		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
@@ -498,7 +501,7 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("Fable 5.1");
 	});
 
-	it("persists successful model choices per project without leaking them to another project", async () => {
+	it("returns to configured project defaults in every new composer", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -514,7 +517,7 @@ describe("TaskComposer", () => {
 					},
 				};
 			}
-			return { data: { status: "ok", project: { agent: "codex", config: {} } } };
+			return { data: { status: "ok", project: { agent: "codex", config: { worker: { agent: "codex", agentConfig: { model: "gpt-6-astra" } } } } } };
 		});
 		h.post.mockResolvedValueOnce({ data: { workerId: "project-remembered" } });
 
@@ -525,11 +528,13 @@ describe("TaskComposer", () => {
 		fireEvent.change(task(), { target: { value: "Remember this project setup" } });
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
+		expect(h.post.mock.calls[0][1].body.model).toBe("gpt-5.5");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 		first.unmount();
 
-		const remembered = render(<Wrap><TaskComposer projectId="project-a" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-5.5"));
-		remembered.unmount();
+		const reopened = render(<Wrap><TaskComposer projectId="project-a" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-6-Astra"));
+		reopened.unmount();
 
 		render(<Wrap><TaskComposer projectId="project-b" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT-6-Astra"));
@@ -1708,9 +1713,20 @@ describe("TaskComposer", () => {
 		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("GPT-5 Codex");
 	});
 
+	it.each(["catalog", "mode"])("uses the %s default instead of the most recently used option", async (selectionMode) => {
+		h.get.mockImplementation(async (path: string) => path.includes("/models")
+			? { data: { agent: "codex", selectionMode, models: [
+				{ id: "recent", label: "Recent", lastUsedAt: "2026-11-30T10:00:00Z" },
+				{ id: "configured", label: "Configured", isDefault: true },
+			] } }
+			: { data: { status: "ok", project: { agent: "codex", config: {} } } });
+		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Configured"));
+	});
+
 	it.each([
 		{ name: "the newest Opus when nothing was run", agent: "claude-code", lastUsed: {}, expected: "Opus 5.5" },
-		{ name: "the most recently run model, ahead of Opus", agent: "claude-code", lastUsed: { "claude-fable-5-1": "2026-10-01T12:00:00Z", "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, expected: "Sonnet 5.5" },
+		{ name: "Opus even when another model was run most recently", agent: "claude-code", lastUsed: { "claude-fable-5-1": "2026-10-01T12:00:00Z", "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, expected: "Opus 5.5" },
 		{ name: "the project model, ahead of the last run", agent: "claude-code", lastUsed: { "claude-sonnet-5-5": "2026-10-05T12:00:00Z" }, projectModel: "claude-opus-4-8", expected: "Opus 4.8" },
 		{ name: "the first listed model for another agent", agent: "codex", lastUsed: {}, expected: "Claude Fable 5.1" },
 	])("opens $agent on $name", async ({ agent, lastUsed, projectModel, expected }) => {
@@ -1890,7 +1906,7 @@ describe("TaskComposer", () => {
 		await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
 		expect(h.post.mock.calls[0][1].body).toEqual(expect.objectContaining({ agent: "codex" }));
 		expect(h.post.mock.calls[0][1].body).not.toHaveProperty("model");
-		expect(JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"].agents.codex.model).toBe("");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 	});
 
 	it("forwards model refresh metadata to the task picker", async () => {
@@ -2113,7 +2129,7 @@ describe("TaskComposer", () => {
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(3));
 		expect(h.post.mock.calls[2][1].body).not.toHaveProperty("effort");
-		expect(JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"].agents.codex).not.toHaveProperty("effort");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 	});
 
 	it("returns to the reported agent effort without pinning it", async () => {
@@ -2134,7 +2150,7 @@ describe("TaskComposer", () => {
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
 		expect(h.post.mock.calls[0][1].body).not.toHaveProperty("effort");
-		expect(JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"].agents.codex).not.toHaveProperty("effort");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 	});
 
 	it("offers only concrete effort choices when the agent reports no preferred level", async () => {
@@ -2168,13 +2184,13 @@ describe("TaskComposer", () => {
 		fireEvent.click(screen.getByText("Start task"));
 		await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
 		expect(h.post.mock.calls[0][1].body).not.toHaveProperty("model");
-		expect(JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"].agents.codex.model).toBe("");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 	});
 
 	it.each([
-		{ selectionMode: "catalog", preferred: "GPT New", alternative: "GPT Old", preferenceField: "model", expectedModel: "preferred" },
-		{ selectionMode: "mode", preferred: "Plan", alternative: "Fast", preferenceField: "mode", expectedModel: undefined },
-	] as const)("returns $selectionMode to the provider's choice after a custom selection", async ({ selectionMode, preferred, alternative, preferenceField, expectedModel }) => {
+		{ selectionMode: "catalog", preferred: "GPT New", alternative: "GPT Old", expectedModel: "preferred" },
+		{ selectionMode: "mode", preferred: "Plan", alternative: "Fast", expectedModel: undefined },
+	] as const)("returns $selectionMode to the provider's choice after a custom selection", async ({ selectionMode, preferred, alternative, expectedModel }) => {
 		h.get.mockImplementation(async (path: string) => path.includes("/models")
 			? { data: { agent: "codex", selectionMode, models: [
 				{ id: "preferred", label: preferred, isDefault: true },
@@ -2198,8 +2214,7 @@ describe("TaskComposer", () => {
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledTimes(2));
 		expect(h.post.mock.calls[1][1].body.model).toBe(expectedModel);
-		const saved = JSON.parse(window.localStorage.getItem("ao.taskComposer.preferences.v1") ?? "{}")["proj-1"].agents.codex;
-		expect(saved[preferenceField]).toBe(expectedModel ?? "");
+		expect(localStorage.getItem("ao.taskComposer.preferences.v1")).toBeNull();
 	});
 
 	it("overrides an explicitly configured project model when choosing the provider's model", async () => {
@@ -2353,9 +2368,8 @@ describe("TaskComposer", () => {
 	});
 });
 
-describe("TaskComposer local saved choices", () => {
+describe("TaskComposer draft choices", () => {
 	const PREFERENCES = "ao.taskComposer.preferences.v1";
-	const savedCodex = () => JSON.parse(window.localStorage.getItem(PREFERENCES) ?? "{}")["proj-1"]?.agents?.codex;
 
 	/** A local Codex project, with the worker effort `projectEffort` names, and one model list for every agent. */
 	function localProject(projectEffort?: string) {
@@ -2368,32 +2382,62 @@ describe("TaskComposer local saved choices", () => {
 		h.post.mockResolvedValue({ data: { workerId: "sess-1" } });
 	}
 
-	it("keeps an effort saved before this release over the project's worker effort", async () => {
+	it("ignores a previously saved effort in favor of the project default", async () => {
 		window.localStorage.setItem(PREFERENCES, JSON.stringify({
 			"proj-1": { lastAgent: "codex", agents: { codex: { model: "", mode: "", effort: "low" } } },
 		}));
 		localProject("high");
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		const effort = await screen.findByRole("button", { name: "Effort" });
-		await waitFor(() => expect(effort).toHaveTextContent("Low"));
+		await waitFor(() => expect(effort).toHaveTextContent("High"));
 		fireEvent.change(task(), { target: { value: "Keep my effort" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.anything()));
-		expect(delegated()[0]).toEqual(expect.objectContaining({ effort: "low" }));
-		expect(savedCodex()).toEqual({ model: "", mode: "", effort: "low" });
+		expect(delegated()[0]).not.toHaveProperty("effort");
 	});
 
-	it("saves on launch what it always did, the effort shown included", async () => {
+	it.each([undefined, "box-a"])("ignores saved harness, model and mode choices for project tasks on %s", async (hostId) => {
+		localStorage.setItem(PREFERENCES, JSON.stringify({
+			[hostId ? `${hostId}:proj-1` : "proj-1"]: {
+				lastAgent: "claude-code", agents: { codex: { model: "gpt-b", mode: "old-mode", effort: "low" } },
+			},
+		}));
+		localProject("high");
+		h.remoteGet.mockImplementation(h.get.getMockImplementation()!);
+		h.remotePost.mockResolvedValue({ data: { workerId: "remote-1" } });
+		render(<Wrap><TaskComposer hostId={hostId} projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("GPT A");
+		expect(await screen.findByRole("button", { name: "Effort" })).toHaveTextContent("High");
+	});
+
+	it("resets explicit choices when moving to another project in the same composer", async () => {
+		localProject("high");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = (projectId: string) => <Wrap queryClient={client}><TaskComposer projectId={projectId} onCreated={vi.fn()} /></Wrap>;
+		const { rerender } = render(page("proj-1"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		await userEvent.click(screen.getByRole("button", { name: "Model" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "GPT B" }));
+		fireEvent.click(screen.getByLabelText("Agent"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "claude-code"));
+		rerender(page("proj-2"));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT A");
+		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
+	});
+
+	it("does not save launch choices as defaults", async () => {
 		localProject();
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("GPT A"));
 		fireEvent.change(task(), { target: { value: "Untouched" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
-		expect(savedCodex()).toEqual({ model: "", mode: "", effort: "low" });
+		expect(localStorage.getItem(PREFERENCES)).toBeNull();
 	});
 
-	it("keeps the model shown for an agent switched away from and back to, as it always did", async () => {
+	it("keeps model choices within the current draft when switching agents", async () => {
 		localProject();
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
@@ -2405,8 +2449,9 @@ describe("TaskComposer local saved choices", () => {
 		fireEvent.change(task(), { target: { value: "Back on Codex" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(delegated()).toHaveLength(1));
-		// The model the switch saved is remembered as a pick, so the launch keeps it.
-		expect(savedCodex()).toEqual(expect.objectContaining({ model: "gpt-a" }));
+		// Switching agents preserves this draft, without changing future defaults.
+		expect(delegated()[0].model).toBe("gpt-a");
+		expect(localStorage.getItem(PREFERENCES)).toBeNull();
 	});
 });
 
@@ -2531,7 +2576,7 @@ describe("useTaskLaunch on the new chat page", () => {
 		} finally { vi.unstubAllEnvs(); }
 	});
 
-	it("uses thin host session defaults in the actual general-session launch payload", async () => {
+	it.each([undefined, "parent-task"])("uses host session defaults after an explicit override with parent %s", async (taskParentId) => {
 		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "accept-edits" }));
 		try {
@@ -2543,7 +2588,14 @@ describe("useTaskLaunch on the new chat page", () => {
 			h.remotePost.mockResolvedValue({ data: { session: { id: "standalone-defaults-test" } } });
 			h.ensureTargetedReadiness.mockResolvedValue(h.agentCatalog);
 			let launch!: ReturnType<typeof useTaskLaunch>;
-			function Launcher() { launch = useTaskLaunch({ projectId: "__standalone__", hostId: "box-a" }); return null; }
+			function Launcher() { launch = useTaskLaunch({ projectId: "__standalone__", hostId: "box-a", taskParentId, taskAgentName: "Helper" }); return null; }
+			const first = render(<Wrap><Launcher /></Wrap>);
+			await waitFor(() => expect(launch.canSubmit).toBe(true));
+			act(() => launch.switchAgent("codex", { model: "local/deepseek", effort: "tiny" }));
+			await waitFor(() => expect(launch.canSubmit).toBe(true));
+			await act(async () => { await launch.launch("One-off Codex choice", { interfaceMode: "chat" }); });
+			expect(h.remotePost).toHaveBeenCalledWith("/api/v1/sessions", expect.objectContaining({ body: expect.objectContaining({ harness: "codex", effort: "tiny" }) }));
+			first.unmount();
 			render(<Wrap><Launcher /></Wrap>);
 			await waitFor(() => expect(launch.canSubmit).toBe(true));
 			expect(launch.agent.value).toBe("opencode-v2");

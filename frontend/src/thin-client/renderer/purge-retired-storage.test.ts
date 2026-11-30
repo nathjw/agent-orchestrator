@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { purgeRetiredStorage } from "./purge-retired-storage";
 
 const retired = [
+	"ao.taskComposer.preferences.v1",
 	"ao.chat.modelFavorites", "ao.clone.lastDestinationParent", "ao.import.lastRemoteUrl",
 	'ao.agentModels.v1:["box","codex"]:""',
 	'ao.agentModels.v1:["local","codex"]:"@cred:openai_api_key"',
