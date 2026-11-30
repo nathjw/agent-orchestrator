@@ -1619,6 +1619,8 @@
 	"archiveModal.restore": "Restaurer",
 	"shell.board": "Tableau",
 	"shell.closeInspector": "Fermer le panneau inspecteur",
+	"shell.expandInspectorWidth": "Agrandir l’inspecteur à sa largeur maximale",
+	"shell.restoreInspectorWidth": "Rétablir la largeur précédente de l’inspecteur",
 	"shell.cloudProjectBadge": "Cloud",
 	"shell.collapseSidebar": "Réduire la barre latérale",
 	"shell.couldNotLoadProjects": "Impossible de charger les projets.",

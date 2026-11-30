@@ -1889,6 +1889,8 @@
 	"archiveModal.restore": "Восстановить",
 	"shell.board": "Доска",
 	"shell.closeInspector": "Закрыть панель инспектора",
+	"shell.expandInspectorWidth": "Развернуть инспектор до максимальной ширины",
+	"shell.restoreInspectorWidth": "Восстановить предыдущую ширину инспектора",
 	"shell.cloudProjectBadge": "Облако",
 	"shell.collapseSidebar": "Свернуть боковую панель",
 	"shell.couldNotLoadProjects": "Не удалось загрузить проекты.",
