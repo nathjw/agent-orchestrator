@@ -2788,7 +2788,7 @@ func reviewOperations() []operation {
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/sessions/{sessionId}/reviews/settings", id: "setTaskReviewerSettings", tag: "reviews",
-			summary:    "Save reviewer settings for retries and future reviews; skip optional waiting members",
+			summary:    "Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.SetTaskReviewerSettingsRequest{},
 			resps:      []respUnit{{http.StatusOK, controllers.TaskReviewerSettingsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},

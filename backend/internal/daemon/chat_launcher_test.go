@@ -66,32 +66,43 @@ func (p *reviewerApprovalProbe) Start(_ context.Context, cfg ports.ChatStartConf
 	return nil, errReviewerApprovalProbe
 }
 
-func TestCodexReviewerLaunchCarriesConfiguredApprovalsThroughDaemon(t *testing.T) {
-	for _, mode := range []ports.PermissionMode{"", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
-		t.Run(string(mode), func(t *testing.T) {
-			ctx := context.Background()
-			store := sqlitetest.MustOpen(t)
-			path := t.TempDir()
-			now := time.Now().UTC()
-			if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: path, RegisteredAt: now}); err != nil {
-				t.Fatal(err)
-			}
-			worker, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := store.UpsertReview(ctx, domain.Review{ID: "approval-review", SessionID: worker.ID, ProjectID: "p", Harness: domain.ReviewerCodex, CreatedAt: now, UpdatedAt: now}); err != nil {
-				t.Fatal(err)
-			}
-			probe := &reviewerApprovalProbe{}
-			launcher := chatLauncher{svc: chatsvc.New(chatsvc.Options{Store: store, Sessions: store, Drivers: probe, Log: slog.New(slog.DiscardHandler), NewID: func() string { return "approval-conversation" }})}
-			_, err = launcher.StartReviewChat(ctx, reviewcore.ReviewerChatStart{ReviewID: "approval-review", WorkerID: worker.ID, ProjectID: "p", Harness: domain.HarnessCodex, WorkspacePath: path, Permissions: mode})
-			if !errors.Is(err, errReviewerApprovalProbe) {
-				t.Fatalf("launch err=%v", err)
-			}
-			want := ports.NormalizePermissionMode(mode)
-			if probe.started.Permissions != want || probe.started.ReadOnly != (want == ports.PermissionModeDefault) {
-				t.Fatalf("driver approval=%q readonly=%v, want %q", probe.started.Permissions, probe.started.ReadOnly, want)
+func TestReviewerLaunchApprovalCapabilitiesThroughDaemon(t *testing.T) {
+	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessClaudeCode} {
+		t.Run(string(harness), func(t *testing.T) {
+			for _, mode := range []ports.PermissionMode{"", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+				t.Run(string(mode), func(t *testing.T) {
+					ctx := context.Background()
+					store := sqlitetest.MustOpen(t)
+					path := t.TempDir()
+					now := time.Now().UTC()
+					if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: path, RegisteredAt: now}); err != nil {
+						t.Fatal(err)
+					}
+					worker, err := store.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := store.UpsertReview(ctx, domain.Review{ID: "approval-review", SessionID: worker.ID, ProjectID: "p", Harness: domain.ReviewerHarness(harness), CreatedAt: now, UpdatedAt: now}); err != nil {
+						t.Fatal(err)
+					}
+					probe := &reviewerApprovalProbe{}
+					launcher := chatLauncher{svc: chatsvc.New(chatsvc.Options{Store: store, Sessions: store, Drivers: probe, Log: slog.New(slog.DiscardHandler), NewID: func() string { return "approval-conversation" }})}
+					_, err = launcher.StartReviewChat(ctx, reviewcore.ReviewerChatStart{ReviewID: "approval-review", WorkerID: worker.ID, ProjectID: "p", Harness: harness, WorkspacePath: path, Permissions: mode})
+					if !errors.Is(err, errReviewerApprovalProbe) {
+						t.Fatalf("launch err=%v", err)
+					}
+					want := ports.NormalizePermissionMode(mode)
+					readOnly := want == ports.PermissionModeDefault
+					if harness == domain.HarnessOpenCodeV2 {
+						want = mode
+					}
+					if harness == domain.HarnessClaudeCode {
+						want, readOnly = ports.PermissionModeAuto, true
+					}
+					if probe.started.Permissions != want || probe.started.ReadOnly != readOnly {
+						t.Fatalf("driver approval=%q readonly=%v, want %q", probe.started.Permissions, probe.started.ReadOnly, want)
+					}
+				})
 			}
 		})
 	}

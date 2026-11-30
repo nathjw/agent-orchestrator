@@ -12568,8 +12568,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Save reviewer settings for retries and future reviews; skip optional
-        waiting members
+      summary: Save or append task reviewers for future reviews; preserve existing
+        identities and skip optional waiting members
       tags:
       - reviews
   /api/v1/sessions/{sessionId}/reviews/submit:

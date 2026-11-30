@@ -625,3 +625,34 @@ func containsPair(argv []string, flag, value string) bool {
 	}
 	return false
 }
+
+func TestReviewerApprovalOverridesCannotChangeFixedPolicy(t *testing.T) {
+	for _, mode := range []ports.PermissionMode{"", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+		t.Run(string(mode), func(t *testing.T) {
+			agent := &captureAgent{}
+			reviewer := &Reviewer{agent: agent}
+			inv := ports.ReviewInvocation{ReviewerID: "review-fixed", AgentSessionID: "native-fixed", Config: ports.AgentConfig{Permissions: mode}}
+			fresh, err := reviewer.ReviewCommand(t.Context(), inv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, ok, err := reviewer.ReviewRestoreCommand(t.Context(), inv)
+			if err != nil || !ok {
+				t.Fatalf("restore ok=%v error=%v", ok, err)
+			}
+			for _, spec := range []ports.ReviewCommandSpec{fresh, restored} {
+				if !containsPair(spec.Argv, "--permission-mode", "default") {
+					t.Fatalf("fixed policy lost: %v", spec.Argv)
+				}
+			}
+			if agent.got.Permissions != ports.PermissionModeDefault || agent.gotRestore.Permissions != ports.PermissionModeDefault {
+				t.Fatal("approval override escaped fixed reviewer policy")
+			}
+			for _, denied := range []string{"Write", "Edit", "Bash(gh pr merge:*)"} {
+				if !contains(agent.got.DisallowedTools, denied) || !contains(agent.gotRestore.DisallowedTools, denied) {
+					t.Fatalf("fresh or restore lost restriction: %s", denied)
+				}
+			}
+		})
+	}
+}

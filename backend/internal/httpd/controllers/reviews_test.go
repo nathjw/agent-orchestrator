@@ -2,6 +2,7 @@ package controllers_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -578,5 +579,20 @@ func TestReviewsTaskSettingsWithoutPR(t *testing.T) {
 	_, status, _ = doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("invalid JSON status=%d", status)
+	}
+}
+
+func TestReviewsTaskSettingsAppendedConfigurationRoundTrip(t *testing.T) {
+	srv := newReviewTestServer(t, &fakeReviewService{})
+	body, status, _ := doRequest(t, srv, "PUT", "/api/v1/sessions/mer-1/reviews/settings", `{"reviewers":[{"id":"primary","harness":"codex","agentConfig":{},"disabled":false},{"id":"new-supporter","harness":"claude-code","agentConfig":{"model":"custom","effort":"high","permissions":"accept-edits"},"disabled":false}]}`)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	var got domain.TaskReviewerSettings
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Reviewers) != 2 || got.Reviewers[1].ID != "new-supporter" || got.Reviewers[1].Harness != domain.ReviewerClaudeCode || got.Reviewers[1].AgentConfig != (domain.AgentConfig{Model: "custom", Effort: "high", Permissions: domain.PermissionModeAcceptEdits}) {
+		t.Fatalf("configuration lost: %+v", got)
 	}
 }

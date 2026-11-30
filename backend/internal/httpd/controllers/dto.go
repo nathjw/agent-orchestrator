@@ -4630,5 +4630,6 @@ type RecoverTaskOperationRequest struct {
 // TaskReviewerSettingsResponse is the editable, resolved roster for a task.
 type TaskReviewerSettingsResponse = domain.TaskReviewerSettings
 
-// SetTaskReviewerSettingsRequest preserves roster identities; primary cannot be disabled.
+// SetTaskReviewerSettingsRequest preserves existing roster identities and order,
+// and permits appending up to eight supporting reviewers. Primary cannot be disabled.
 type SetTaskReviewerSettingsRequest = domain.TaskReviewerSettings
