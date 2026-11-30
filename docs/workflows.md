@@ -128,8 +128,12 @@ Artifacts are session-owned files registered with the daemon. Preserve host/sess
 
 Task reviewers can be managed from the inspector's Reviews tab before a PR exists
 or while a review is running. The task roster starts with its queue snapshot or
-project defaults; editing it saves task-local choices. Harness, model and effort
-changes apply to subsequent launches, including normal failed-review retries,
+project defaults; editing it saves task-local choices. Supporting reviewers can be
+added with their own harness, model, effort and approval settings, up to eight supporting members. Additions join the next review;
+they do not extend an in-progress panel. The primary drafts independently and waits
+for every required supporting report before publishing its synthesis. Harness,
+model, effort and approval changes apply to subsequent launches, including normal
+failed-review retries,
 without replacing current attempts. The primary reviewer is always required.
 Supporting reviewers can be skipped or required again for future reviews. Skipping
 also releases their reports from a primary reviewer that is still waiting; the

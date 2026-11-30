@@ -1,4 +1,12 @@
 {
+	"reviewerSettings.add": "Add reviewer",
+	"reviewerSettings.newReviewer": "New supporting reviewer",
+	"reviewerSettings.newPicker": "New reviewer harness and model",
+	"reviewerSettings.newApproval": "New reviewer approval",
+	"reviewerSettings.primaryApproval": "Main reviewer approval",
+	"reviewerSettings.supportingApproval": "Supporting reviewer {{number}} approval",
+	"reviewerSettings.addHint": "Joins the next review. The main reviewer drafts independently, then waits for all required supporting reports before publishing.",
+	"reviewerSettings.limit": "Up to eight supporting reviewers can be configured.",
 	"reviewerSettings.heading": "Reviewer",
 	"reviewerSettings.label": "Reviewer der Aufgabe",
 	"reviewerSettings.description": "Änderungen an Harness und Modell gelten für erneute Versuche und künftige Reviews. Laufende Versuche behalten ihre Einstellungen. Wird ein unterstützender Reviewer übersprungen, muss der Hauptreviewer nicht mehr auf ihn warten.",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -46,6 +47,7 @@ func (e *Engine) taskReviewerSettings(ctx context.Context, worker domain.Session
 	return settings, nil
 }
 
+// TaskReviewerSettings resolves the task-local roster or its inherited defaults.
 func (e *Engine) TaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, error) {
 	worker, found, err := e.sessions.GetSession(ctx, id)
 	if err != nil {
@@ -66,18 +68,28 @@ func (e *Engine) SaveTaskReviewerSettings(ctx context.Context, id domain.Session
 	if err != nil {
 		return domain.TaskReviewerSettings{}, err
 	}
-	if len(settings.Reviewers) != len(current.Reviewers) || len(settings.Reviewers) == 0 {
-		return domain.TaskReviewerSettings{}, fmt.Errorf("%w: preserve the task reviewer roster", ErrInvalid)
+	if len(settings.Reviewers) < len(current.Reviewers) || len(settings.Reviewers) == 0 {
+		return domain.TaskReviewerSettings{}, fmt.Errorf("%w: preserve existing reviewers when appending to the task roster", ErrInvalid)
 	}
 	disabled := map[string]bool{}
+	var additional []domain.ReviewerConfig
 	for index, member := range settings.Reviewers {
-		if member.ID != current.Reviewers[index].ID || !member.Harness.IsKnown() || index == 0 && member.Disabled {
+		_, duplicate := disabled[member.ID]
+		if member.ID == "" || strings.TrimSpace(member.ID) != member.ID || duplicate ||
+			index < len(current.Reviewers) && member.ID != current.Reviewers[index].ID ||
+			!member.Harness.IsKnown() || index == 0 && member.Disabled {
 			return domain.TaskReviewerSettings{}, fmt.Errorf("%w: invalid reviewer or skipped primary", ErrInvalid)
 		}
 		if err := member.AgentConfig.Validate(); err != nil {
-			return domain.TaskReviewerSettings{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+			return domain.TaskReviewerSettings{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 		}
 		disabled[member.ID] = member.Disabled
+		if index > 0 {
+			additional = append(additional, domain.ReviewerConfig{Harness: member.Harness, AgentConfig: member.AgentConfig})
+		}
+	}
+	if err := domain.ValidateAdditionalReviewers(additional); err != nil {
+		return domain.TaskReviewerSettings{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	store, ok := e.store.(taskReviewerSettingsStore)
 	if !ok {

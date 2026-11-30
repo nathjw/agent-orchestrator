@@ -63,3 +63,73 @@ it("only disables edits while a settings save is pending", async () => {
   finish({data:roster()});
   await waitFor(() => expect(screen.getByRole("button",{name:"Main reviewer harness and model"})).toBeEnabled());
 });
+
+it("configures and adds a supporting reviewer atomically on the selected host", async () => {
+  const client = show("host-b");
+  await userEvent.click(await screen.findByRole("button", {name:"Add reviewer"}));
+  expect(put).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", {name:"New reviewer harness and model"}));
+  await userEvent.click(screen.getByRole("button", {name:"Model New reviewer harness and model"}));
+  await userEvent.click(screen.getByRole("button", {name:"New reviewer approval"}));
+  await userEvent.click(screen.getByRole("menuitem", {name:"Accept edits"}));
+  expect(put).not.toHaveBeenCalled();
+  expect(screen.getByText(/Joins the next review/)).toHaveTextContent("waits for all required supporting reports");
+  await userEvent.click(screen.getByRole("button", {name:"Add reviewer"}));
+  await screen.findByRole("button", {name:"Supporting reviewer 2 harness and model"});
+  const saved = put.mock.lastCall?.[1].body.reviewers;
+  expect(saved.slice(0,2)).toEqual(roster().reviewers);
+  expect(saved[2]).toEqual({id:expect.any(String),harness:"claude-code",agentConfig:{model:"replacement",mode:"",effort:"high",permissions:"accept-edits"},disabled:false});
+  expect(new Set(saved.map((r: {id:string}) => r.id)).size).toBe(3);
+  expect(clients).toHaveBeenCalledWith("host-b");
+  expect(client.getQueryData(taskReviewerSettingsKey("task","host-b"))).toEqual({reviewers:saved});
+  await userEvent.click(screen.getByRole("button", {name:"Skip supporting reviewer 2"}));
+  await screen.findByRole("button", {name:"Require supporting reviewer 2"});
+  expect(put.mock.lastCall?.[1].body.reviewers[2]).toEqual({...saved[2],disabled:true});
+});
+
+it("saves approval edits without discarding reviewer configuration", async () => {
+  show();
+  await userEvent.click(await screen.findByRole("button", {name:"Main reviewer approval"}));
+  await userEvent.click(screen.getByRole("menuitem", {name:"Accept edits"}));
+  await waitFor(() => expect(put.mock.lastCall?.[1].body.reviewers[0]).toEqual({...roster().reviewers[0],agentConfig:{model:"original",permissions:"accept-edits"}}));
+});
+
+it("cancels additions without saving and retains the draft on save failure", async () => {
+  show();
+  await userEvent.click(await screen.findByRole("button", {name:"Add reviewer"}));
+  await userEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  expect(put).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", {name:"New reviewer harness and model"})).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", {name:"Add reviewer"}));
+  await userEvent.click(screen.getByRole("button", {name:"Model New reviewer harness and model"}));
+  put.mockResolvedValueOnce({error:{message:"Save refused"}});
+  await userEvent.click(screen.getByRole("button", {name:"Add reviewer"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Save refused");
+  expect(screen.getByRole("button", {name:"New reviewer harness and model"})).toHaveTextContent("replacement");
+  const failed = put.mock.lastCall?.[1].body;
+  await userEvent.click(screen.getByRole("button", {name:"Add reviewer"}));
+  await screen.findByRole("button", {name:"Supporting reviewer 2 harness and model"});
+  expect(put.mock.lastCall?.[1].body).toEqual(failed);
+});
+
+it("locks addition and approval controls during a save", async () => {
+  let finish!: (value: unknown) => void;
+  put.mockImplementation(() => new Promise(resolve => {finish=resolve;}));
+  show();
+  await userEvent.click(await screen.findByRole("button", {name:"Add reviewer"}));
+  await userEvent.click(screen.getByRole("button", {name:"Add reviewer"}));
+  for (const name of ["Add reviewer", "Cancel", "New reviewer approval", "Main reviewer approval", "Supporting reviewer 1 approval"]) {
+    expect(screen.getByRole("button",{name})).toBeDisabled();
+  }
+  finish({data:put.mock.lastCall?.[1].body});
+  await screen.findByRole("button",{name:"Supporting reviewer 2 harness and model"});
+  expect(screen.getByRole("button",{name:"Add reviewer"})).toBeEnabled();
+});
+
+it("keeps skipped members and limits the roster to eight supporting reviewers", async () => {
+  get.mockResolvedValue({data:{reviewers:[roster().reviewers[0],...Array.from({length:8},(_,i)=>({...roster().reviewers[1],id:`support-${i}`,disabled:true}))]}});
+  show();
+  expect(await screen.findByRole("button", {name:"Add reviewer"})).toBeDisabled();
+  expect(screen.getAllByRole("button",{name:/Require supporting reviewer/})).toHaveLength(8);
+  expect(screen.getByText("Up to eight supporting reviewers can be configured.")).toBeInTheDocument();
+});

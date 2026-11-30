@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
+const reviewerAdditions = process.env.AO_THIN_SMOKE_REVIEWER_ADDITIONS === "1";
 const reviewerSettingsBaseline = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_BASELINE === "1";
 const reviewerSettingsRunning = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_RUNNING === "1";
 let taskReviewerSettings;
@@ -1023,7 +1024,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1154,6 +1155,28 @@ try {
             await page.screenshot({path:join(evidence,`reviewer-settings-${phase}-skipped.png`)});
             await page.getByRole("button",{name:"Require supporting reviewer 1",exact:true}).click();
             await expect(page.getByRole("button",{name:"Skip supporting reviewer 1",exact:true})).toBeEnabled();
+        }
+        if (reviewerAdditions) {
+            const add = page.getByRole("button", {name:"Add reviewer",exact:true});
+            await add.click();
+            await page.getByRole("button", {name:"New reviewer harness and model",exact:true}).click();
+            await page.getByRole("menuitem", {name:/^Agent/}).hover();
+            await page.getByRole("menuitemradio", {name:"OpenCode 2",exact:true}).click();
+            await page.getByRole("menuitem", {name:/^Model/}).click();
+            await page.getByRole("menuitemradio", {name:"Fixture alternate",exact:true}).click();
+            await page.getByRole("menuitem", {name:/^Effort/}).click();
+            await page.getByRole("menuitemradio", {name:"High",exact:true}).click();
+            await page.keyboard.press("Escape");
+            await page.getByRole("button", {name:"New reviewer approval",exact:true}).click();
+            await page.getByRole("menuitem", {name:"Accept edits",exact:true}).press("Enter");
+            await page.screenshot({path:join(evidence,`reviewer-addition-${phase}-draft.png`)});
+            await add.click();
+            await expect(page.getByRole("button", {name:"Supporting reviewer 2 harness and model",exact:true})).toBeVisible();
+            assert.equal(taskReviewerSettings.reviewers.length,3);
+            assert.deepEqual(taskReviewerSettings.reviewers[2].agentConfig,{model:"fixture-alternate",mode:"",effort:"high",permissions:"accept-edits"});
+            assert.equal(taskReviewerSettings.reviewers[2].harness,"opencode-v2");
+            assert.equal(new Set(taskReviewerSettings.reviewers.map(r=>r.id)).size,3);
+            await page.screenshot({path:join(evidence,`reviewer-addition-${phase}-saved.png`)});
         }
         assert.equal(errors.filter(error=>/TypeError|ReferenceError/.test(error)).length,0,errors.join("\n"));
         console.log(JSON.stringify({scope:"task reviewer settings",phase,baseline:reviewerSettingsBaseline,osSandbox:sandbox.enabled,evidence}));

@@ -4097,7 +4097,7 @@ export interface paths {
         };
         /** Get the task reviewer roster, including before a PR exists */
         get: operations["getTaskReviewerSettings"];
-        /** Save reviewer settings for retries and future reviews; skip optional waiting members */
+        /** Save or append task reviewers for future reviews; preserve existing identities and skip optional waiting members */
         put: operations["setTaskReviewerSettings"];
         post?: never;
         delete?: never;

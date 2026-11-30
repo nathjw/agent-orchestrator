@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
@@ -7,9 +8,12 @@ import { apiErrorMessage } from "../lib/api-client";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { ReviewerPicker } from "./ReviewerPicker";
+import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 
 type Settings = components["schemas"]["TaskReviewerSettings"];
+type Reviewer = Settings["reviewers"][number];
+const MAX_REVIEWERS = 9;
 
 export const taskReviewerSettingsKey = (sessionId: string, hostId?: string) =>
 	["task-reviewer-settings", hostId, sessionId];
@@ -37,6 +41,7 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 }) {
 	const { t } = useTranslation();
 	const query = useTaskReviewerSettings(sessionId, hostId);
+	const [draft, setDraft] = useState<Reviewer | null>(null);
 	const client = useQueryClient();
 	const agents = useAgentReadinessQuery(true, hostId);
 	const save = useMutation({
@@ -55,7 +60,7 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 	});
 	const settings = query.data;
 	const patch = (index: number, change: Partial<Settings["reviewers"][number]>) => {
-		if (!settings) return;
+		if (!settings || save.isPending) return;
 		save.mutate({
 			...settings,
 			reviewers: settings.reviewers.map((reviewer, i) => i === index ? { ...reviewer, ...change } : reviewer),
@@ -93,24 +98,88 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 							</Button>
 						)}
 					</div>
-					<ReviewerPicker
-						ariaLabel={index === 0 ? t("reviewerSettings.primaryPicker") : t("reviewerSettings.supportingPicker", { number: index })}
-						allowInherit={false}
+					<ReviewerControls
+						reviewer={reviewer}
+						label={index === 0 ? t("reviewerSettings.primaryPicker") : t("reviewerSettings.supportingPicker", { number: index })}
+						approvalLabel={index === 0 ? t("reviewerSettings.primaryApproval") : t("reviewerSettings.supportingApproval", { number: index })}
 						agents={agents.data?.agents}
 						hostId={hostId}
-						defaultHarness={reviewer.harness}
-						value={reviewer.harness}
-						model={reviewer.agentConfig?.model ?? ""}
-						mode={reviewer.agentConfig?.mode ?? ""}
-						effort={reviewer.agentConfig?.effort ?? ""}
 						disabled={save.isPending}
-						onAgentChange={(harness) => patch(index, { harness, agentConfig: {} })}
-						onConfigChange={(config) => patch(index, {
-							agentConfig: { ...reviewer.agentConfig, model: "", mode: "", effort: "", ...config },
-						})}
+						onChange={(change) => patch(index, change)}
 					/>
 				</div>
 			))}
+			{settings && (draft ? (
+				<div className="space-y-2 rounded-md border border-border/50 p-2">
+					<h4 className="text-xs font-medium">{t("reviewerSettings.newReviewer")}</h4>
+					<ReviewerControls
+						reviewer={draft}
+						label={t("reviewerSettings.newPicker")}
+						approvalLabel={t("reviewerSettings.newApproval")}
+						agents={agents.data?.agents}
+						hostId={hostId}
+						disabled={save.isPending}
+						onChange={(change) => setDraft({ ...draft, ...change })}
+					/>
+					<p className="text-xs text-muted-foreground">{t("reviewerSettings.addHint")}</p>
+					<div className="flex justify-end gap-2">
+						<Button variant="ghost" size="sm" disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); }}>{t("confirm.cancel")}</Button>
+						<Button size="sm" disabled={save.isPending || settings.reviewers.length >= MAX_REVIEWERS} onClick={() => save.mutate(
+							{ ...settings, reviewers: [...settings.reviewers, draft] },
+							{ onSuccess: () => setDraft(null) },
+						)}>{t("reviewerSettings.add")}</Button>
+					</div>
+				</div>
+			) : (
+				<Button variant="outline" size="sm" disabled={save.isPending || settings.reviewers.length >= MAX_REVIEWERS} onClick={() => {
+					save.reset();
+					setDraft({ id: crypto.randomUUID(), harness: settings.reviewers[0].harness, agentConfig: {}, disabled: false });
+				}}>{t("reviewerSettings.add")}</Button>
+			))}
+			{settings && settings.reviewers.length >= MAX_REVIEWERS && <p className="text-xs text-muted-foreground">{t("reviewerSettings.limit")}</p>}
 		</section>
 	);
+}
+
+function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disabled, onChange }: {
+	reviewer: Reviewer;
+	label: string;
+	approvalLabel: string;
+	agents?: components["schemas"]["AgentReadinessSnapshot"][];
+	hostId?: string;
+	disabled: boolean;
+	onChange: (change: Partial<Reviewer>) => void;
+}) {
+	const { t } = useTranslation();
+	return <>
+		<ReviewerPicker
+			ariaLabel={label}
+			allowInherit={false}
+			agents={agents}
+			hostId={hostId}
+			defaultHarness={reviewer.harness}
+			value={reviewer.harness}
+			model={reviewer.agentConfig?.model ?? ""}
+			mode={reviewer.agentConfig?.mode ?? ""}
+			effort={reviewer.agentConfig?.effort ?? ""}
+			disabled={disabled}
+			onAgentChange={(harness) => onChange({ harness, agentConfig: {} })}
+			onConfigChange={(config) => onChange({
+				agentConfig: { ...reviewer.agentConfig, model: "", mode: "", effort: "", ...config },
+			})}
+		/>
+		<div className="flex items-center justify-between gap-2 text-xs">
+			<span>{t("settings.project.approval")}</span>
+			<ProjectRolePermissions
+				role="reviewer"
+				label={approvalLabel}
+				agent={reviewer.harness}
+				value={reviewer.agentConfig?.permissions ?? ""}
+				disabled={disabled}
+				onChange={(permissions) => onChange({ agentConfig: {
+					...reviewer.agentConfig, permissions: permissions as components["schemas"]["AgentConfig"]["permissions"],
+				} })}
+			/>
+		</div>
+	</>;
 }
