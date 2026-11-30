@@ -38,6 +38,7 @@ type taskPromptConfig struct {
 type systemPromptConfig struct {
 	Role                  sessionPromptRole
 	Standalone            bool
+	AutoReviewEnabled     bool
 	Project               promptProject
 	OrchestratorSessionID string
 	ProjectRules          string
@@ -118,7 +119,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
-			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != ""))
+			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != "", cfg.AutoReviewEnabled))
 		}
 		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
@@ -410,11 +411,11 @@ Use `+"`ao report`"+` to persist meaningful progress for the active project orch
 %s`, taskSourceRules, parallelHelpRules, repoRules, projectContextSection(project))
 }
 
-// workerNativeReviewPrompt teaches a worker AO's native reviewer. The project
-// opt-in decides whether the worker requests it on its own when its PR is
-// ready, or checks first. This is for an AO worker's own implementation PR;
+// workerNativeReviewPrompt teaches a worker AO's native reviewer. Session
+// automation takes precedence over the project's manual request policy.
+// This is for an AO worker's own implementation PR;
 // an AO approval is never presented as a GitHub approval.
-func workerNativeReviewPrompt(project promptProject, hasOrchestrator bool) string {
+func workerNativeReviewPrompt(project promptProject, hasOrchestrator, autoReviewEnabled bool) string {
 	askWho := "the user"
 	if hasOrchestrator {
 		askWho = "the user or the orchestrator"
@@ -428,6 +429,14 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator bool) strin
 - Once your PR is pushed, the checks you can run locally pass, and you consider it ready, run ` + "`ao review trigger`" + `. Right after opening a new PR, pass its URL: ` + "`ao review trigger --pr <url>`" + `.
 - The reviewer's findings arrive in this session as PR review comments. Address each one, push, and run ` + "`ao review trigger`" + ` again for the new head.
 - An approval adds no comments, so check ` + "`ao review ls`" + ` for the verdict before reporting the work done. If it shows the run failed or was cancelled, leave recovery to the daemon's bounded automatic retries when enabled, otherwise flag the blocker for human intervention. Do not manually retry or diagnose application failures.`
+	}
+	if autoReviewEnabled {
+		policy = `Automatic review is enabled for this session. The daemon starts reviews of eligible tracked PR heads without further approval:
+
+- Once your PR is pushed and tracked and local checks pass, leave review launch to the daemon. Do not ask the user or orchestrator to authorize automatic review or manually trigger it.
+- ` + "`needs_review`" + ` means the current head has no review yet; it is not by itself a request for human input. Pending checks, review admission, a running review, or automatic retries are normal workflow progress. Use ` + "`ao report --checkpoint`" + ` for that progress, not ` + "`--needs-input`" + ` or ` + "`--stuck`" + ` solely because review has not finished. You may end the current turn while the daemon continues; an ended turn is not task completion.
+- Address delivered review findings, verify and push fixes, and resolve the threads you fixed. The daemon handles review of the new head and bounded retries. Do not manually retrigger failed reviews or change permissions/models to bypass a failure.
+- Use ` + "`--needs-input`" + ` only for a concrete decision or missing information that actually blocks progress. Report exhausted retries or persistent application failures for human intervention; automatic review does not remove genuine blockers or authorize merging.`
 	}
 	return `## Native Review
 

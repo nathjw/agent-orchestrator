@@ -6554,7 +6554,14 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 		// original here; restores read it from the lineage.
 		ctx = withForkOrigin(ctx, cfg.Fork.SourceSessionID, cfg.Fork.SourceTitle, cfg.Fork.SourceWorkspace)
 	}
-	systemPrompt, err = m.buildSystemPrompt(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput)
+	project, err := m.loadProject(ctx, cfg.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	// A prepared task's row is promoted after prompt construction. Use the
+	// launch settings, including queue overrides, rather than that older row.
+	autoReview := seedRecord(cfg, project.Config, m.clock()).AutoReviewEnabled
+	systemPrompt, err = m.buildSystemPromptWithReviewPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &autoReview)
 	if err != nil {
 		return "", "", err
 	}
@@ -6572,6 +6579,12 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput) (string, error) {
+	return m.buildSystemPromptWithReviewPolicy(ctx, kind, projectID, sessionID, requestedOutput, nil)
+}
+
+// A nil override reads the durable session policy for restores and context
+// refreshes; spawn supplies its resolved policy before prepared-row promotion.
+func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, autoReview *bool) (string, error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return "", err
@@ -6610,6 +6623,17 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		}
 		cfg.ProjectRules = rules
 	case domain.KindWorker:
+		if autoReview != nil {
+			cfg.AutoReviewEnabled = *autoReview
+		} else if m.store != nil {
+			rec, ok, err := m.store.GetSession(ctx, sessionID)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				cfg.AutoReviewEnabled = rec.AutoReviewEnabled
+			}
+		}
 		if projectID != "" {
 			orchestratorID, ok, err := m.activeOrchestratorSessionID(ctx, projectID)
 			if err != nil {
