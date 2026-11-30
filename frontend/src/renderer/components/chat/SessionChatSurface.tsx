@@ -97,6 +97,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError,
 	onOpenFiles,
 	onOpenFile,
+	fileSessionId,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	headerActions,
@@ -154,12 +155,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	shellError?: string;
 	/** Opens the Files inspector from a turn's changed-files Review control. */
 	onOpenFiles?: (path?: string) => void;
-	/** Opens the Files inspector focused on one changed path. */
+	/** Handles file targets outside the source session workspace. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Inspector owner for shared-checkout task agents; defaults to this session. */
+	fileSessionId?: string;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
-	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
 	sessionTabActionPinned?: boolean;
@@ -543,7 +545,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 	};
 
-	const { openLink: openContentLink, openFile: openContentFile } = useSessionLinkOpener(session, paths, onOpenFile);
+	const { openLink: openContentLink, openFile: openContentFile } = useSessionLinkOpener(session, paths, onOpenFile, fileSessionId);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
 	// A switch from the terminal shows the chat before the daemon has a

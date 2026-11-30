@@ -42,9 +42,9 @@ import { PageTopbarSurface } from "./PageTopbar";
 import { TooltipProvider } from "./ui/tooltip";
 import { ShellProvider, type ShellContextValue } from "../lib/shell-context";
 
-function renderRemoteSession(queryClient: QueryClient, hostId = "box-a") {
+function renderRemoteSession(queryClient: QueryClient, hostId = "box-a", initialTaskAgentId?: string) {
 	return render(<QueryClientProvider client={queryClient}>
-		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId={hostId} sessionId="session-1" /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider>
+		<TooltipProvider><SessionTopbarProvider><PageTopbarSurface notifications><SessionView hostId={hostId} sessionId="session-1" initialTaskAgentId={initialTaskAgentId} /></PageTopbarSurface></SessionTopbarProvider></TooltipProvider>
 	</QueryClientProvider>);
 }
 
@@ -1048,4 +1048,65 @@ it("shows same-harness panel reviewers as separate tabs and preserves the select
  await waitFor(() => expect(screen.getAllByRole("tab", {name: /Reviewer/})).toHaveLength(2));
  expect(await screen.findByText("Saved conversation for review-support-a")).toBeVisible();
  expect(localPost).not.toHaveBeenCalled();
+});
+
+// These exercise the real TaskAgentSurface -> SessionChatSurface -> Files path.
+function fileNavigationHost(text: string, childOnly = false) {
+	remoteConnect.mockResolvedValue({ hostId: "box-a", label: "Box A", url: "http://box-a:3001", base: "http://127.0.0.1:4000" });
+	const fileReads: { sessionId: string; path: string }[] = [];
+	const resolutions: { sessionId: string; path: string }[] = [];
+	const files = [{ path: "docs/report.md", status: "added", additions: 1, deletions: 0, size: 25, binary: false }];
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+		const request = input instanceof Request ? input : new Request(input);
+		const url = new URL(request.url);
+		const sessionId = url.pathname.includes("/child-1/") ? "child-1" : "session-1";
+		if (url.pathname.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
+		if (url.pathname.endsWith("/sessions")) return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", kind: "worker", displayName: "Parent task", harness: "codex", activity: { state: "idle" }, mode: "chat", prs: [] }] });
+		if (url.pathname.endsWith("/task-agents")) return Response.json({ agents: [{ id: "child-1", projectId: "project-1", taskParentId: "session-1", kind: "worker", displayName: "Child agent", harness: "codex", activity: { state: "idle" }, mode: "chat", taskAgentLocked: false, taskAgentArchived: false }] });
+		if (url.pathname.endsWith("/conversation")) return Response.json(conversationBody({ sessionId, conversationId: `conversation-${sessionId}`, messages: [{ id: `message-${sessionId}`, role: "assistant", text: childOnly && sessionId !== "child-1" ? "Parent conversation" : text, sequence: 1 }] }));
+		if (url.pathname.endsWith("/workspace/manifest")) return Response.json({ sessionId, workspaceVersion: "version-1", files, sections: { uncommitted: files, committed: [], staged: [], unstaged: [], untracked: files }, commits: [], summary: { additions: 1, deletions: 0, files: 1 }, truncated: false });
+		if (url.pathname.endsWith("/workspace/history")) return Response.json({ sessionId, commits: [] });
+		if (url.pathname.endsWith("/workspace/resolve")) {
+			const path = url.searchParams.get("path") ?? "";
+			resolutions.push({ sessionId, path });
+			return Response.json({ sessionId, kind: path.startsWith("/linked/") ? "linked_worktree" : "workspace", path: path.startsWith("/linked/") ? path : "docs/report.md" });
+		}
+		if (url.pathname.endsWith("/workspace/linked-worktree")) return Response.json({ sessionId, branch: "feature/linked", manifest: { files: [], truncated: false } });
+		if (url.pathname.endsWith("/workspace/file")) {
+			const path = url.searchParams.get("path") ?? "";
+			fileReads.push({ sessionId, path });
+			return Response.json({ sessionId, path, diff: "", content: "Parent workspace report", binary: false, contentTruncated: false, diffTruncated: false });
+		}
+		return Response.json({});
+	}));
+	return { fileReads, resolutions };
+}
+
+it.each(["docs/report.md", "/checkout/docs/report.md"])("opens active task-agent chat file %s in the parent's Files inspector", async (path) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads, resolutions } = fileNavigationHost(`[child report](${path})`, true);
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }), "box-a", "child-1");
+		await userEvent.click(await screen.findByRole("link", { name: "child report" }));
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/report.md" }));
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.view).toBe("files");
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("child-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+		if (path.startsWith("/")) expect(resolutions).toContainEqual({ sessionId: "child-1", path });
+	} finally { vi.unstubAllEnvs(); }
+});
+
+it("leaves linked-worktree review when a chat link opens a session-workspace file", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads } = fileNavigationHost("[linked checkout](/linked/src/file.ts) and [workspace report](docs/report.md)");
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+		await userEvent.click(await screen.findByRole("link", { name: "linked checkout" }));
+		expect(await screen.findByRole("button", { name: "Session checkout" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("link", { name: "workspace report" }));
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/report.md" }));
+		expect(screen.queryByRole("button", { name: "Session checkout" })).not.toBeInTheDocument();
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+	} finally { vi.unstubAllEnvs(); }
 });

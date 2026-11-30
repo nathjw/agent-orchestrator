@@ -263,6 +263,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const [linkedWorktree, setLinkedWorktree] = useState<{ sessionId: string; hostId?: string; path: string }>();
 	const linkedWorktreePath = linkedWorktree?.sessionId === sessionId && linkedWorktree.hostId === hostId ? linkedWorktree.path : undefined;
 	const setLinkedWorktreePath = useCallback((path?: string) => setLinkedWorktree(path ? { sessionId, hostId, path } : undefined), [sessionId, hostId]);
+	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiSessionId]?.fileLinkRequest);
+	useLayoutEffect(() => {
+		// Workspace navigation must mount the explorer that consumes its request,
+		// including when Files currently displays another linked checkout.
+		if (fileLinkRequest) setLinkedWorktreePath(undefined);
+	}, [fileLinkRequest, setLinkedWorktreePath]);
 	// The Files review offers only what the session's kind of project has.
 	const remoteWorkspaceKind = useRemoteSessionProjectKind(sessionId, hostId);
 	const sessionWorkspace = hostId ? undefined : workspaces.find((workspace) => workspace.id === session?.workspaceId);

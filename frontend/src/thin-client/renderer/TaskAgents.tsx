@@ -641,6 +641,7 @@ function TaskAgentSurface({
 					<TaskAgentHistory id={agent.id} hostId={hostId} onOpenFile={onOpenFile} onOpenFiles={onOpenFiles} />
 				) : (
 					<SessionChatSurface
+						fileSessionId={fileSessionId}
 						hideHeader
 						session={session}
 						hostId={hostId}

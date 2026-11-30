@@ -6,11 +6,12 @@ import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import { resolveSessionWorkspacePath } from "./useSessionWorkspaceFiles";
 
-/** Open web links externally and workspace files in the session's Files tab. */
+/** Resolve files against their source session and open them in the owning inspector. */
 export function useSessionLinkOpener(
 	session?: WorkspaceSession,
 	workspacePaths: string[] = [],
-	onUnownedFile?: (reference: string) => void,
+	onUnownedFile?: (reference: string, line?: number) => void,
+	inspectorSessionId = session?.id,
 ): {
 	openLink: (uri: string, line?: number) => void;
 	openFile: (reference: string, line?: number) => void;
@@ -20,27 +21,27 @@ export function useSessionLinkOpener(
 	const sessionId = session?.id;
 	const resolutionGeneration = useRef(0);
 	// Retire pending lookups on navigation, including away and back to the same session.
-	useLayoutEffect(() => () => { resolutionGeneration.current++; }, [sessionId, hostId]);
+	useLayoutEffect(() => () => { resolutionGeneration.current++; }, [sessionId, hostId, inspectorSessionId]);
 	const openFile = useCallback((uri: string, line?: number) => {
-		if (!sessionId || uri.trim().startsWith("//")) return;
+		if (!sessionId || !inspectorSessionId || uri.trim().startsWith("//")) return;
 		const reference = normalizeWorkspaceFileReference(uri);
 		if (!reference) return;
 		const revealFile = (path: string) => openInspectorFile(
-			sessionUiKey(sessionId, hostId), path, line ?? workspaceFileReferenceLine(uri),
+			sessionUiKey(inspectorSessionId, hostId), path, line ?? workspaceFileReferenceLine(uri),
 		);
 		if (isAbsoluteFileReference(reference)) {
 			const generation = resolutionGeneration.current;
 			void resolveSessionWorkspacePath(sessionId, reference, hostId).then((resolved) => {
 				if (resolutionGeneration.current !== generation) return;
 				if (resolved?.kind === "workspace") revealFile(resolved.path);
-				else onUnownedFile?.(reference);
+				else onUnownedFile?.(reference, line ?? workspaceFileReferenceLine(uri));
 			});
 			return;
 		}
 		// Explicit file actions (diff rows, attachments) already identify a file.
 		// They must work for extensionless paths and without a loaded catalog.
 		revealFile(reference);
-	}, [hostId, onUnownedFile, openInspectorFile, sessionId]);
+	}, [hostId, inspectorSessionId, onUnownedFile, openInspectorFile, sessionId]);
 	const openLink = useCallback((uri: string, line?: number) => {
 		if (isWebLink(uri)) {
 			void openLinkInSystemBrowser(uri);

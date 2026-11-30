@@ -49,9 +49,20 @@ describe("useSessionLinkOpener", () => {
   const unowned = vi.fn();
   const { result } = renderHook(() => useSessionLinkOpener(session, ["docs/report.md"], unowned));
   act(() => result.current.openLink("/outside/docs/report.md"));
-  await waitFor(() => expect(unowned).toHaveBeenCalledWith("/outside/docs/report.md"));
+  await waitFor(() => expect(unowned).toHaveBeenCalledWith("/outside/docs/report.md", undefined));
   expect(useUiStore.getState().inspectorSessions).toEqual({});
   expect(postMock).not.toHaveBeenCalled();
+ });
+ it.each([
+  ["/outside/child-owned.ts:80", undefined, 80],
+  ["/outside/child-owned.ts#L80", 120, 120],
+ ] as const)("forwards the line for recorded-change fallback %s", async (uri, line, expectedLine) => {
+  getMock.mockResolvedValue({ data: { kind: "recorded_change", path: "/outside/child-owned.ts" } });
+  const fallback = vi.fn();
+  const { result } = renderHook(() => useSessionLinkOpener(session, [], fallback));
+  act(() => result.current.openFile(uri, line));
+  await waitFor(() => expect(fallback).toHaveBeenCalledWith("/outside/child-owned.ts", expectedLine));
+  expect(useUiStore.getState().inspectorSessions).toEqual({});
  });
  it("discards a pending path lookup after switching sessions", async () => {
   let finish!: (value: unknown) => void;
