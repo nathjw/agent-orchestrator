@@ -13,7 +13,7 @@
  */
 
 import { mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type ComponentProps } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type ComponentProps, type KeyboardEventHandler } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Copy, Download, X } from "@/components/app-icons";
@@ -269,10 +269,13 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	);
 }
 
-export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRestoreFocus }: {
+export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRestoreFocus, children, onKeyDown }: {
 	open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string;
 	gallery?: { index: number; count: number; onNavigate: (offset: number) => void };
 	onRestoreFocus?: () => void;
+	/** Optional artifact media renderer, retaining its zoom and pan controls. */
+	children?: ReactNode;
+	onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }) {
 	const { t } = useTranslation();
 	const maximized = import.meta.env.VITE_AO_THIN_CLIENT === "1";
@@ -300,6 +303,7 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 				onCloseAutoFocus={restoreFocus}
 				onEscapeKeyDown={(event) => event.stopPropagation()}
 				onKeyDown={(event) => {
+					onKeyDown?.(event);
 					if (!gallery || event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
 					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 					event.preventDefault();
@@ -318,7 +322,7 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 				</div> : <DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>}
 				<ChatImageMenu url={url} label={label}>
 					{maximized ? <div className="flex min-h-0 flex-1 items-center justify-center p-2">
-						{failedSrc === url ? <p role="status" className="text-sm text-muted-foreground">{t("files.imagePreviewFailed")}</p> : <img key={url} crossOrigin={mediaCrossOrigin(url)} src={url} alt={label} onError={() => setFailedSrc(url)} className="size-full min-h-0 min-w-0 object-contain" />}
+						{children ?? (failedSrc === url ? <p role="status" className="text-sm text-muted-foreground">{t("files.imagePreviewFailed")}</p> : <img key={url} crossOrigin={mediaCrossOrigin(url)} src={url} alt={label} onError={() => setFailedSrc(url)} className="size-full min-h-0 min-w-0 object-contain" />)}
 					</div> :
 					<img
 						crossOrigin={mediaCrossOrigin(url)}

@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatImage, ChatImageLinkScope, ChatImageViewerScope } from "../../renderer/components/chat/ChatImage";
 import { ChatImageSourceProvider } from "../../renderer/components/chat/chat-image-source";
-import { ChatMarkdown } from "../../renderer/components/chat/ChatMarkdown";
+import { ChatLinkProvider, ChatMarkdown } from "../../renderer/components/chat/ChatMarkdown";
 import { ConversationContentItems } from "../../renderer/components/chat/ConversationContentItems";
 import { Dialog, DialogContent, DialogTitle } from "../../renderer/components/ui/dialog";
 
@@ -185,4 +185,18 @@ it("opens an image linked to an artifact in the gallery instead of navigating to
 	expect(screen.getByRole("dialog", { name: "chart" })).toHaveTextContent("1 / 2");
 	await user.keyboard("{ArrowRight}");
 	expect(screen.getByRole("dialog", { name: "next" })).toBeInTheDocument();
+});
+
+
+it.each(["report.pdf", "report.html", "recording.mp4"])("keeps a thumbnail linked to %s navigable as an artifact", async (path) => {
+	const user = userEvent.setup();
+	const open = vi.fn();
+	const href = `ao://sessions/project/session/artifacts/${path}`;
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><ChatLinkProvider onSessionLinkOpen={open}><ChatImageViewerScope>
+		<ChatMarkdown text={`[![Report](https://example.test/preview.png)](${href})`} />
+	</ChatImageViewerScope></ChatLinkProvider></QueryClientProvider>);
+	await user.click(screen.getByRole("link", { name: "Report" }));
+	expect(open).toHaveBeenCalledWith(href);
+	expect(screen.queryByRole("dialog")).toBeNull();
 });
