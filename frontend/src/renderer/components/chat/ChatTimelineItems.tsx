@@ -17,7 +17,7 @@ import { useAgentAccountLabel } from "../../hooks/useAgentAccounts";
  */
 
 import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlineImagePaths } from "./messageAttachments";
-import { ChatImage } from "./ChatImage";
+import { ChatImage, ChatImageButton } from "./ChatImage";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -27,6 +27,8 @@ import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { useChatArtifactFiles, useChatSessionId } from "./chat-image-source";
+import { artifactContentUrl } from "../../lib/artifact-content-url";
+import { isRasterImagePath, isSvgPath } from "../../lib/image-files";
 import { ArtifactThumbnail } from "../ArtifactThumbnail";
 import { splitTurnArtifacts, type TurnArtifact } from "../../lib/turn-artifacts";
 import type { ArtifactRow } from "../../lib/artifacts";
@@ -4124,6 +4126,7 @@ export function TurnArtifacts({
 				{artifacts.map(({ artifact, status }) => {
 					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "" };
 					const verb = fileChangeVerb(status);
+					const imageUrl = isRasterImagePath(artifact.path) || isSvgPath(artifact.path) ? artifactContentUrl(sessionId, artifact.path, artifact.rawUrl) : undefined;
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
@@ -4138,7 +4141,12 @@ export function TurnArtifacts({
 					const tileClass = "group flex w-full min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:ring-1 focus-visible:ring-ring";
 					return (
 						<li key={artifact.path} className="min-w-0">
-							{onOpenArtifact ? (
+							{imageUrl ? (
+								<ChatImageButton url={imageUrl} label={artifact.name} className={tileClass}
+									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`} title={artifact.path}>
+									{body}
+								</ChatImageButton>
+							) : onOpenArtifact ? (
 								<Pressable
 									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`}
 									className={tileClass}

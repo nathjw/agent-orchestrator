@@ -682,3 +682,26 @@ describe("SessionArtifactsView", () => {
 		expect(viewer).toHaveAttribute("data-feedback-key", "7");
 	});
 });
+
+
+it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restores the grid focus on Escape", async (name) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const image: SessionArtifact = { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt: "2026-11-30T00:00:00Z", registered: true };
+	const view = renderView(<SessionArtifactsView hostId="host-a" session={session([image])} />);
+	const opener = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+	await user.click(opener);
+	const dialog = screen.getByRole("dialog", { name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(within(dialog).getByRole("img")).toHaveAttribute("src", image.rawUrl);
+	expect(screen.queryByTestId("artifact-view")).toBeNull();
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(opener).toHaveFocus();
+	expect(screen.getByRole("list")).toBeInTheDocument();
+	await user.keyboard("{Enter}");
+	expect(screen.getByRole("dialog", { name })).toBeInTheDocument();
+	view.rerender(<SessionArtifactsView hostId="host-b" session={session([image])} />);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	vi.unstubAllEnvs();
+});

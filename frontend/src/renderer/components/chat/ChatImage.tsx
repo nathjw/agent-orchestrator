@@ -13,7 +13,7 @@
  */
 
 import { mediaCrossOrigin } from "../../lib/file-media";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type ComponentProps } from "react";
 import type { ExtraProps } from "react-markdown";
 import { useTranslation } from "react-i18next";
 import { ChevronLeft, ChevronRight, Copy, Download, X } from "@/components/app-icons";
@@ -144,6 +144,26 @@ function ChatImageMenu({ url, label, children }: { url: string; label: string; c
 	);
 }
 
+/** A custom thumbnail that participates in the surrounding transcript gallery. */
+export function ChatImageButton({ url, label, children, ...props }: {
+	url: string; label: string;
+} & Omit<ComponentProps<typeof Pressable>, "ref" | "onClick">) {
+	const viewer = useContext(ImageViewerContext);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const [open, setOpen] = useState(false);
+	useEffect(() => {
+		if (viewer && trigger.current) return viewer.register(trigger.current, { url, label });
+		return undefined;
+	}, [viewer, url, label]);
+	return <>
+		<ChatImageMenu url={url} label={label}>
+			<Pressable {...props} ref={trigger} onClick={() => viewer && trigger.current ? viewer.open(trigger.current) : setOpen(true)}>{children}</Pressable>
+		</ChatImageMenu>
+		<ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label}
+			onRestoreFocus={() => trigger.current?.focus({ preventScroll: true })} />
+	</>;
+}
+
 /**
  * react-markdown's `img` override for chat.
  *
@@ -162,18 +182,11 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	const inGallery = useContext(InGallery);
 	const inAttachmentRow = useContext(InAttachmentRow);
 	const inLink = useContext(InLink);
-	const viewer = useContext(ImageViewerContext);
-	const trigger = useRef<HTMLButtonElement>(null);
-	const [open, setOpen] = useState(false);
 	// The failed URL rather than a boolean: a new URL deserves its own attempt.
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const rawUrl = typeof src === "string" ? src : undefined;
 	const url = useChatImageSrc(rawUrl);
 	const label = alt ?? "";
-	useEffect(() => {
-		if (viewer && trigger.current && url && url !== failedSrc && !inLink) return viewer.register(trigger.current, { url, label });
-		return undefined;
-	}, [viewer, url, label, failedSrc, inLink]);
 
 	if (!url || url === failedSrc)
 		return (
@@ -209,56 +222,50 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	}
 
 	return (
-		<>
-			<ChatImageMenu url={url} label={label}>
-				<Pressable
-					ref={trigger}
-					onClick={() => viewer && trigger.current ? viewer.open(trigger.current) : setOpen(true)}
-					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
-					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-						// A tile's edge is on the image, so its border counts inside the 64px.
-						!inAttachmentRow && "border border-border bg-background",
-						inline
-							? "mx-0.5 inline-flex items-center gap-1 py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none"
-							: "inline-block align-top",
-					)}
-				>
-					{inline ? (
-						<>
-							<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
-							<span>{label}</span>
-						</>
-					) : (
-					<img
-						crossOrigin={mediaCrossOrigin(url)}
-						src={url}
-						alt={label}
-						loading="lazy"
-						onError={onError}
-						className={cn(
-							// Never `object-cover`: a wide screenshot in a narrow conversation
-							// column is clamped by `max-w-full` to less than its aspect-ratio
-							// width, and cropping there cuts the edges off the before/after pair
-							// this layout exists for.
-							"block max-w-full object-contain",
-							// One height makes the row read as a set. The width floor is for the
-							// decode: a lazy image has no width until it lands, so without it the
-							// row wraps against zero-width boxes and reflows image by image.
-							// A tile is the exception: it is a thumbnail that opens full size, so an
-							// image fills between one square and two rather than letterboxing.
-							inAttachmentRow
-								? "h-16 w-auto min-w-16 max-w-32 rounded-md border border-border bg-background object-cover"
-								: inGallery
-									? "h-40 w-auto min-w-24"
-									: "h-auto max-h-80",
-						)}
-					/>
-					)}
-				</Pressable>
-			</ChatImageMenu>
-			<ChatImageDialog open={open} onOpenChange={setOpen} url={url} label={label} />
-		</>
+		<ChatImageButton
+			url={url} label={label}
+			aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
+			className={cn(
+				"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+				// A tile's edge is on the image, so its border counts inside the 64px.
+				!inAttachmentRow && "border border-border bg-background",
+				inline
+					? "mx-0.5 inline-flex items-center gap-1 py-0.5 pl-0.5 pr-1.5 align-middle text-[0.9em] leading-none"
+					: "inline-block align-top",
+			)}
+		>
+			{inline ? (
+				<>
+					<img crossOrigin={mediaCrossOrigin(url)} src={url} alt="" onError={onError} className="size-4 shrink-0 rounded-sm object-cover" />
+					<span>{label}</span>
+				</>
+			) : (
+			<img
+				crossOrigin={mediaCrossOrigin(url)}
+				src={url}
+				alt={label}
+				loading="lazy"
+				onError={onError}
+				className={cn(
+					// Never `object-cover`: a wide screenshot in a narrow conversation
+					// column is clamped by `max-w-full` to less than its aspect-ratio
+					// width, and cropping there cuts the edges off the before/after pair
+					// this layout exists for.
+					"block max-w-full object-contain",
+					// One height makes the row read as a set. The width floor is for the
+					// decode: a lazy image has no width until it lands, so without it the
+					// row wraps against zero-width boxes and reflows image by image.
+					// A tile is the exception: it is a thumbnail that opens full size, so an
+					// image fills between one square and two rather than letterboxing.
+					inAttachmentRow
+						? "h-16 w-auto min-w-16 max-w-32 rounded-md border border-border bg-background object-cover"
+						: inGallery
+							? "h-40 w-auto min-w-24"
+							: "h-auto max-h-80",
+				)}
+			/>
+			)}
+		</ChatImageButton>
 	);
 }
 
@@ -269,6 +276,13 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 }) {
 	const { t } = useTranslation();
 	const maximized = import.meta.env.VITE_AO_THIN_CLIENT === "1";
+	const content = useRef<HTMLDivElement>(null);
+	const navigate = (offset: number) => {
+		// A navigation button can become disabled at either end. Keep focus
+		// on the viewer so subsequent arrows and Escape still reach it.
+		content.current?.focus({ preventScroll: true });
+		gallery?.onNavigate(offset);
+	};
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	const restoreFocus = useCallback((event: Event) => {
 		if (!onRestoreFocus) return;
@@ -278,6 +292,8 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
 			<DialogContent
+				ref={content}
+				onOpenAutoFocus={(event) => { event.preventDefault(); content.current?.focus({ preventScroll: true }); }}
 				aria-describedby={undefined}
 				className={maximized ? "z-overlay h-svh w-screen max-w-none gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:rounded-none" : "z-overlay w-max max-w-[calc(100vw-4rem)] gap-0 bg-popover p-2 pt-10"}
 				showCloseButton={!maximized}
@@ -288,15 +304,15 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 					event.preventDefault();
 					event.stopPropagation();
-					gallery.onNavigate(event.key === "ArrowLeft" ? -1 : 1);
+					navigate(event.key === "ArrowLeft" ? -1 : 1);
 				}}
 			>
 				{maximized ? <div className={cn("flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-2", isMacPlatform() && "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html:has(.native-fullscreen)_&]:min-h-9 [html:has(.native-fullscreen)_&]:pl-2")}>
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{label || t("chat.image.untitled")}</DialogTitle>
 					{gallery && gallery.count > 1 ? <>
 						<span aria-live="polite" aria-atomic="true" className="text-xs tabular-nums text-muted-foreground">{gallery.index + 1} / {gallery.count}</span>
-						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.previousImage")} disabled={gallery.index === 0} onClick={() => gallery.onNavigate(-1)}><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
-						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.nextImage")} disabled={gallery.index === gallery.count - 1} onClick={() => gallery.onNavigate(1)}><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
+						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.previousImage")} disabled={gallery.index === 0} onClick={() => navigate(-1)}><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
+						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.nextImage")} disabled={gallery.index === gallery.count - 1} onClick={() => navigate(1)}><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
 					</> : null}
 					<DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label={t("common.close")}><X aria-hidden="true" className="size-icon-sm" /></Button></DialogClose>
 				</div> : <DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>}

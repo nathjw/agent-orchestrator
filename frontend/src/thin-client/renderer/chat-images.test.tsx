@@ -1,3 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { TurnArtifacts } from "../../renderer/components/chat/ChatTimelineItems";
+import type { SessionArtifact } from "../../renderer/types/workspace";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,6 +10,8 @@ import { ChatImageSourceProvider } from "../../renderer/components/chat/chat-ima
 import { ChatMarkdown } from "../../renderer/components/chat/ChatMarkdown";
 import { ConversationContentItems } from "../../renderer/components/chat/ConversationContentItems";
 import { Dialog, DialogContent, DialogTitle } from "../../renderer/components/ui/dialog";
+
+vi.mock("../../renderer/components/ArtifactThumbnail", () => ({ ArtifactThumbnail: () => <span>Thumbnail</span> }));
 
 beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
@@ -144,4 +149,40 @@ it("keeps upstream's compact dialog outside the thin client", async () => {
 	await user.click(screen.getByRole("button", { name: "Open image: first" }));
 	expect(screen.getByRole("dialog")).not.toHaveClass("h-svh");
 	expect(screen.queryByRole("button", { name: "Next image" })).toBeNull();
+});
+
+
+it("opens turn artifact images directly and navigates with prose and attachments in transcript order", async () => {
+	const user = userEvent.setup();
+	const onOpenArtifact = vi.fn();
+	const artifact = (path: string): SessionArtifact => ({ kind: "file", path, name: path, rawUrl: `http://127.0.0.1:4000/host-a/${path}`, size: 12, updatedAt: "2026-11-30T00:00:00Z" });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><ChatImageViewerScope>
+		<ChatMarkdown text="![first](https://example.test/first.png)" />
+		<TurnArtifacts sessionId="session" artifacts={["chart.png", "notes.txt", "drawing.svg"].map((path) => ({ artifact: artifact(path), status: "added" }))} onOpenArtifact={onOpenArtifact} />
+		<ConversationContentItems content={[{ type: "image", mimeType: "image/png", data: "last" }]} ariaLabel="Attachments" imageLabel="Image" imageAlt={() => "last"} />
+	</ChatImageViewerScope></QueryClientProvider>);
+	const opener = screen.getByRole("button", { name: /Open chart.png/ });
+	await user.click(opener);
+	expect(onOpenArtifact).not.toHaveBeenCalled();
+	expect(screen.getByRole("dialog", { name: "chart.png" })).toHaveClass("h-svh", "w-screen");
+	expect(screen.getByRole("dialog")).toHaveTextContent("2 / 4");
+	await user.keyboard("{ArrowLeft}");
+	expect(screen.getByRole("dialog", { name: "first" })).toBeInTheDocument();
+	await user.keyboard("{ArrowRight}{ArrowRight}");
+	expect(within(screen.getByRole("dialog", { name: "drawing.svg" })).getByRole("img")).toHaveAttribute("src", "http://127.0.0.1:4000/host-a/drawing.svg");
+	await user.keyboard("{ArrowRight}{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(opener).toHaveFocus();
+	await user.click(screen.getByRole("button", { name: /Open notes.txt/ }));
+	expect(onOpenArtifact).toHaveBeenCalledWith({ path: "notes.txt" });
+});
+
+it("opens an image linked to an artifact in the gallery instead of navigating to the inspector", async () => {
+	const user = userEvent.setup();
+	render(<ChatImageViewerScope><ChatMarkdown text="[![chart](https://example.test/chart.png)](ao://sessions/project/session/artifacts/chart.png)" />{image("next")}</ChatImageViewerScope>);
+	await user.click(screen.getByRole("button", { name: "Open image: chart" }));
+	expect(screen.getByRole("dialog", { name: "chart" })).toHaveTextContent("1 / 2");
+	await user.keyboard("{ArrowRight}");
+	expect(screen.getByRole("dialog", { name: "next" })).toBeInTheDocument();
 });

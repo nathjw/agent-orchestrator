@@ -14,7 +14,9 @@ import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-me
 import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ARTIFACT_ZOOM, ZOOM_CONTROLS_REVEAL_PX, applyZoomShortcut, useArtifactZoomState, wheelZoomFactor, zoomShortcut } from "../lib/artifact-zoom";
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
-import { artifactContentRoot } from "../lib/artifact-content-url";
+import { artifactContentRoot, artifactContentUrl } from "../lib/artifact-content-url";
+import { isRasterImagePath, isSvgPath } from "../lib/image-files";
+import { ChatImageDialog } from "./chat/ChatImage";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
 import { type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
@@ -552,6 +554,8 @@ export function SessionArtifactsView({
 			|| (/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts]);
+	const [image, setImage] = useState<{ url: string; label: string; uiKey: string } | null>(null);
+	const imageOpener = useRef<HTMLElement | null>(null);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
@@ -571,7 +575,7 @@ export function SessionArtifactsView({
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
 
-	useEffect(() => { setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
+	useEffect(() => { setImage(null); setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
 	// History is per file: opening another one starts on its live content.
 	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
 	// Every file, and each look at its page or source, opens at fit.
@@ -610,6 +614,7 @@ export function SessionArtifactsView({
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
 	useEffect(() => {
 		if (request) {
+			setImage(null);
 			setEditingPath(null);
 			setHtmlSourcePath(null);
 			setSelectedPath(request.path);
@@ -633,7 +638,13 @@ export function SessionArtifactsView({
 		sessionTitle: session.title ?? "",
 		hostId,
 	});
-	const openArtifact = (artifact: Pick<SessionArtifact, "path">) => {
+	const openArtifact = (artifact: SessionArtifact) => {
+		const url = isRasterImagePath(artifact.path) || isSvgPath(artifact.path) ? artifactContentUrl(session.id, artifact.path, artifact.rawUrl) : undefined;
+		if (url) {
+			imageOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+			setImage({ url, label: artifact.name, uiKey });
+			return;
+		}
 		setEditingPath(null);
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
@@ -742,6 +753,9 @@ export function SessionArtifactsView({
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col" role="tabpanel">
+			<ChatImageDialog open={Boolean(image && image.uiKey === uiKey)} onOpenChange={(open) => { if (!open) setImage(null); }}
+				url={image?.url ?? ""} label={image?.label ?? ""}
+				onRestoreFocus={() => { if (imageOpener.current?.isConnected) imageOpener.current.focus({ preventScroll: true }); }} />
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
 				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}

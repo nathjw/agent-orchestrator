@@ -121,7 +121,9 @@ const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1" || page
 const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
 const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
 const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
-const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1";
+const artifactImagesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_ONLY === "1";
+const artifactImagesBaseline = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_BASELINE === "1";
+const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1" || artifactImagesFocus;
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
 const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1";
 const renderPreviewBaseline = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_BASELINE === "1";
@@ -604,8 +606,8 @@ const server = createServer(async (req, res) => {
  if(path.startsWith("/api/v1/sessions/smoke-library-child/preview/files/") || path.startsWith("/api/v1/sessions/smoke-standalone/preview/files/")){
   res.writeHead(200,{"content-type":"text/markdown"});return res.end(path.includes("smoke-library-child")?"# Archived research output\nRetained artifact.":"# Standalone artifact output\nRetained scratch artifact.");
  }
- if (chatImagesFocus && path === "/api/v1/sessions/smoke-session/workspace/file/blob") {
-  const name = new URL(req.url, "http://host").searchParams.get("path");
+ if (chatImagesFocus && (path === "/api/v1/sessions/smoke-session/workspace/file/blob" || (artifactImagesFocus && path.endsWith("/preview/files/chart.svg")))) {
+  const name = path.endsWith("/chart.svg") ? "images/second.png" : new URL(req.url, "http://host").searchParams.get("path");
   const index = ["images/first.png", "images/second.png", "images/third.png"].indexOf(name);
   assert.ok(index >= 0);
   res.writeHead(200, { "content-type": "image/svg+xml" });
@@ -658,7 +660,7 @@ const server = createServer(async (req, res) => {
  }
 	const smokeSession = {
 		id: "smoke-session",
-		artifactFiles: artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
+		artifactFiles: artifactImagesFocus ? [{ ...libraryArtifact("smoke-session", "chart.svg"), kind: "file" }] : artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: pauseFocus || coordinationFocus || noticesFocus ? "orchestrator" : "worker",
@@ -757,7 +759,7 @@ const server = createServer(async (req, res) => {
 	});
 	if (chatImagesFocus && path.endsWith("/conversation")) return send({
 		conversationId: "image-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 3, activeBranchId: "root",
-		turns: [{ id: "image-turn", state: "completed", requestedAt: "2026-11-27T00:00:00Z", completedAt: "2026-11-27T00:00:05Z" }],
+		turns: [{ ...(artifactImagesFocus ? { artifacts: { files: [{ path: "chart.svg", status: "added" }] } } : {}), id: "image-turn", state: "completed", requestedAt: "2026-11-27T00:00:00Z", completedAt: "2026-11-27T00:00:05Z" }],
 		messages: [
 			{ id: "image-prompt", turnId: "image-turn", role: "user", origin: "human", text: "Compare the three image previews.", sequence: 1 },
 			{ id: "image-reply", turnId: "image-turn", role: "assistant", text: "Here are the images to review.\n\n![First image](images/first.png) ![Second image](images/second.png) ![Third image](images/third.png)", sequence: 2 },
@@ -2010,6 +2012,54 @@ try {
 		assert.deepEqual(errors, []);
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
 		console.log(JSON.stringify({ scope: "Full-app HTML preview", baseline: renderPreviewBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (artifactImagesFocus) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1000));
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+		const card = page.getByRole("button", { name: "Open chart.svg, created in this turn", exact: true });
+		await expect(card).toBeVisible();
+		await card.click();
+		if (artifactImagesBaseline) {
+			await expect(page.getByRole("button", { name: "Maximize", exact: true })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "artifact-chat-before.png") });
+			await page.getByRole("button", { name: "Back to artifacts", exact: true }).click();
+		} else {
+			const dialog = page.getByRole("dialog", { name: "chart.svg", exact: true });
+			await expect(dialog).toBeVisible();
+			await expect.poll(() => dialog.getByRole("img").evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+			await expect(dialog).toContainText("4 / 4");
+			await page.screenshot({ path: join(evidence, "artifact-chat-after.png") });
+			await page.keyboard.press("ArrowLeft");
+			await expect(page.getByRole("dialog")).toContainText("3 / 4");
+			await page.keyboard.press("ArrowLeft");
+			await page.keyboard.press("ArrowLeft");
+			await expect(page.getByRole("dialog")).toContainText("1 / 4");
+			await page.keyboard.press("ArrowRight");
+			await expect(page.getByRole("dialog")).toContainText("2 / 4");
+			await page.keyboard.press("Escape");
+			await expect(page.getByRole("dialog")).toHaveCount(0);
+			await expect(card).toBeFocused();
+			const openInspector = page.getByRole("button", { name: "Open inspector panel", exact: true });
+			if (await openInspector.count()) await openInspector.click();
+			await page.getByRole("tab", { name: "Artifacts", exact: true }).click({ timeout: 15000 });
+		}
+		const assetCard = page.getByRole("button", { name: /^chart\.svg/ });
+		await expect(assetCard).toBeVisible();
+		await assetCard.click();
+		if (artifactImagesBaseline) {
+			await expect(page.getByRole("button", { name: "Maximize", exact: true })).toBeVisible();
+			await page.screenshot({ path: join(evidence, "artifact-assets-before.png") });
+		} else {
+			const dialog = page.getByRole("dialog", { name: "chart.svg", exact: true });
+			await expect(dialog).toBeVisible();
+			await page.screenshot({ path: join(evidence, "artifact-assets-after.png") });
+			await page.keyboard.press("Escape");
+			await expect(dialog).toHaveCount(0);
+			await expect(assetCard).toBeFocused();
+		}
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Direct expanded artifact images", baseline: artifactImagesBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (chatImagesFocus) {

@@ -509,6 +509,10 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 		: undefined;
 	const sessionLink = Boolean(href && isAoLink(href));
 	if (safeOriginContent && !sessionLink) return <>{children}</>;
+	// Image thumbnails linked to artifacts open in the transcript gallery.
+	// Keep ordinary text links and external image links on their existing path.
+	if (href && sessionLink && !isSessionLink(href) && linksImage(node)
+		&& node?.children.every((child) => child.type === "element" && child.tagName === "img" || child.type === "text" && !child.value.trim())) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
 	// That file is named by the link's own path, never by a workspace file that
