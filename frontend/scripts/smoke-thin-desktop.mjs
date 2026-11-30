@@ -297,6 +297,7 @@ let projectConfig = {
 };
 const readiness = {
 	agents: [
+        ...(reviewerAdditions ? [{id:"claude-code",label:"Claude Code",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
 		{
 			id: "codex",
 			label: "Codex",
@@ -1157,8 +1158,10 @@ try {
             await expect(page.getByRole("button",{name:"Skip supporting reviewer 1",exact:true})).toBeEnabled();
         }
         if (reviewerAdditions) {
+            await expect(page.getByRole("button", {name:"Main reviewer approval",exact:true})).toHaveText("Read-only (default)");
             const add = page.getByRole("button", {name:"Add reviewer",exact:true});
             await add.click();
+            await expect(page.getByRole("button", {name:"New reviewer approval",exact:true})).toHaveText("Read-only (default)");
             await page.getByRole("button", {name:"New reviewer harness and model",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Agent/}).hover();
             await page.getByRole("menuitemradio", {name:"OpenCode 2",exact:true}).click();
@@ -1177,6 +1180,19 @@ try {
             assert.equal(taskReviewerSettings.reviewers[2].harness,"opencode-v2");
             assert.equal(new Set(taskReviewerSettings.reviewers.map(r=>r.id)).size,3);
             await page.screenshot({path:join(evidence,`reviewer-addition-${phase}-saved.png`)});
+            await page.getByRole("button", {name:"Supporting reviewer 2 approval",exact:true}).click();
+            await page.getByRole("menuitem", {name:"Read-only (default)",exact:true}).press("Enter");
+            await expect(page.getByRole("button", {name:"Supporting reviewer 2 approval",exact:true})).toHaveText("Read-only (default)");
+            assert.equal(taskReviewerSettings.reviewers[2].agentConfig.permissions,"default");
+            await page.screenshot({path:join(evidence,`reviewer-default-${phase}.png`)});
+            await page.getByRole("button", {name:"Supporting reviewer 2 harness and model",exact:true}).click();
+            await page.getByRole("menuitem", {name:/^Agent/}).hover();
+            await page.getByRole("menuitemradio", {name:"Claude Code",exact:true}).click();
+            await expect(page.getByLabel("Supporting reviewer 2 approval",{exact:true})).toHaveText("Fixed reviewer policy");
+            await expect(page.getByRole("button", {name:"Supporting reviewer 2 approval",exact:true})).toHaveCount(0);
+            assert.equal(taskReviewerSettings.reviewers[2].harness,"claude-code");
+            assert.deepEqual(taskReviewerSettings.reviewers[2].agentConfig,{});
+            await page.screenshot({path:join(evidence,`reviewer-fixed-${phase}.png`)});
         }
         assert.equal(errors.filter(error=>/TypeError|ReferenceError/.test(error)).length,0,errors.join("\n"));
         console.log(JSON.stringify({scope:"task reviewer settings",phase,baseline:reviewerSettingsBaseline,osSandbox:sandbox.enabled,evidence}));

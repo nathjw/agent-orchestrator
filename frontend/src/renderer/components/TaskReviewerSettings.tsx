@@ -8,7 +8,7 @@ import { apiErrorMessage } from "../lib/api-client";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { ReviewerPicker } from "./ReviewerPicker";
-import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
+import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
 
 type Settings = components["schemas"]["TaskReviewerSettings"];
@@ -170,10 +170,9 @@ function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disa
 		/>
 		<div className="flex items-center justify-between gap-2 text-xs">
 			<span>{t("settings.project.approval")}</span>
-			<ProjectRolePermissions
-				role="reviewer"
+			<ReviewerPermissions
 				label={approvalLabel}
-				agent={reviewer.harness}
+				harness={reviewer.harness}
 				value={reviewer.agentConfig?.permissions ?? ""}
 				disabled={disabled}
 				onChange={(permissions) => onChange({ agentConfig: {
@@ -182,4 +181,33 @@ function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disa
 			/>
 		</div>
 	</>;
+}
+
+// Reviewer launch policy differs from worker/project defaults. Only these two
+// adapters apply explicit approvals in both Chat and Terminal; the others keep
+// their fixed reviewer policy regardless of a saved override.
+function ReviewerPermissions({ harness, value, label, disabled, onChange }: {
+	harness: string;
+	value: string;
+	label: string;
+	disabled: boolean;
+	onChange: (value: string) => void;
+}) {
+	const { t } = useTranslation();
+	if (harness !== "codex" && harness !== "opencode-v2") {
+		return <span aria-label={label} title={t("reviewerSettings.fixedApprovalHint")} className="text-muted-foreground">{t("reviewerSettings.fixedApproval")}</span>;
+	}
+	return <SettingsOptionMenu
+		aria-label={label}
+		value={value || "default"}
+		disabled={disabled}
+		triggerClassName="w-fit"
+		options={[
+			{ value: "default", label: t("reviewerSettings.readOnlyDefault") },
+			{ value: "auto", label: t("settings.project.permissionAuto") },
+			{ value: "accept-edits", label: t("settings.project.permissionAcceptEdits") },
+			{ value: "bypass-permissions", label: t("settings.project.permissionBypass") },
+		]}
+		onChange={(next) => { if (!disabled) onChange(next); }}
+	/>;
 }

@@ -1,4 +1,7 @@
 {
+	"reviewerSettings.readOnlyDefault": "Read-only (default)",
+	"reviewerSettings.fixedApproval": "Fixed reviewer policy",
+	"reviewerSettings.fixedApprovalHint": "This harness uses a fixed reviewer policy; approval overrides are not supported.",
 	"reviewerSettings.heading": "Reviewers",
 	"reviewerSettings.label": "Task reviewers",
 	"reviewerSettings.description": "Reviewer settings apply to retries and future reviews. Current attempts keep their settings. Skipping a supporting reviewer also releases the main reviewer’s wait.",
