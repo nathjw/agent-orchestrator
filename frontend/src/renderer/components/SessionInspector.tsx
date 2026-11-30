@@ -195,7 +195,7 @@ export const SessionInspector = memo(function SessionInspector({
 }) {
 	const { t } = useTranslation();
 	const hostId = hostIdProp ?? session?.hostId;
-	const openSessionLink = useSessionLinkOpener(session);
+	const { openLink: openSessionLink } = useSessionLinkOpener(session);
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);

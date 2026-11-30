@@ -43,7 +43,7 @@ export function ReviewerChatSurface({
 	const { snapshot, isLoading, error, hasOlder, isLoadingOlder, loadOlder } = useReviewerConversation(reviewId, hostId);
 	const catalog = useReviewerConversationModels(reviewId, Boolean(snapshot && snapshot.controller.state !== "stopped") && !hostUnreachable, hostId);
 	const commands = useReviewerConversationCommands(reviewId, hostId);
-	const openLink = useSessionLinkOpener(workerSession, [], onOpenFile);
+	const { openLink, openFile } = useSessionLinkOpener(workerSession, [], onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftOwner = useMemo(() => ({ sessionId: sessionUiKey(`review:${reviewId}`, hostId), incarnation: reviewId }), [hostId, reviewId]);
@@ -66,7 +66,7 @@ export function ReviewerChatSurface({
 		);
 	return (
 		<ChatWorkspace
-			onOpenFile={openLink}
+			onOpenFile={openFile}
 			onOpenArtifact={onOpenArtifact}
 			onLinkOpen={openLink}
 			annotationNavigationRequest={annotationNavigation.request}

@@ -97,6 +97,7 @@ export function SessionFileExplorer({
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	// Maximized, the review pane's edit/preview actions open the file in this
 	// view's own preview (the center pane is hidden behind the overlay).
+	const previewSequence = useRef(0);
 	const [previewRequest, setPreviewRequest] = useState<(FileOpenOptions & { key: number }) | null>(null);
 	const filesTopbarHost = useFilesTopbarHost();
 	const filesActionsHost = useFilesActionsHost();
@@ -106,11 +107,20 @@ export function SessionFileExplorer({
 	const [treeOpen, setTreeOpen] = useState(true);
 	const uiKey = sessionUiKey(sessionId, hostId);
 	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiKey]?.fileLinkRequest);
+	const consumeFileLinkRequest = useUiStore((state) => state.consumeInspectorFileRequest);
+	useLayoutEffect(() => {
+		setSelectedPath(null);
+		setPreviewRequest(null);
+		setFilter("");
+	}, [uiKey]);
 	useLayoutEffect(() => {
 		if (!fileLinkRequest) return;
 		setSelectedPath(fileLinkRequest.path);
-		setPreviewRequest({ key: fileLinkRequest.key, line: fileLinkRequest.line, mode: "file", source: { kind: "workspace" } });
-	}, [fileLinkRequest]);
+		setPreviewRequest({ key: ++previewSequence.current, line: fileLinkRequest.line, mode: "file", source: WORKSPACE_SOURCE });
+		setFilter("");
+		// The pending navigation is consumed once; the displayed preview is local.
+		consumeFileLinkRequest(uiKey, fileLinkRequest.key);
+	}, [consumeFileLinkRequest, fileLinkRequest, uiKey]);
 	const queryClient = useQueryClient();
 	const connectionState = useWorkspaceFileConnectionState(sessionId, hostId);
 	useLayoutEffect(() => markFileViewerPerformance("files-shell-painted"), []);
@@ -152,14 +162,9 @@ export function SessionFileExplorer({
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
 	const showChanges = changedOnly && (!filesData || hasChanges || onOtherBranch);
  const source = review.target.source ?? WORKSPACE_SOURCE;
-	const splitView = !showChanges && (isMaximized || Boolean(fileLinkRequest));
+	const splitView = !showChanges && (isMaximized || Boolean(previewRequest));
 	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
 	const branchMenu = review.branchMenu;
-
-	useEffect(() => {
-		setSelectedPath(fileLinkRequest?.path ?? null);
-		setFilter("");
-	}, [uiKey, fileLinkRequest]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {
@@ -197,7 +202,7 @@ export function SessionFileExplorer({
 		setFilesChangedOnly(uiKey, next);
 	};
 	const openInMaximizedPreview = (path: string, options?: FileOpenOptions) => {
-		setPreviewRequest((current) => ({ ...options, key: (current?.key ?? 0) + 1 }));
+		setPreviewRequest({ ...options, key: ++previewSequence.current });
 		setSelectedPath(path);
 		setFilesChangedOnly(uiKey, false);
 	};
@@ -528,7 +533,7 @@ export function SessionFileExplorer({
 				<ResizablePanelGroup className={cn("min-h-0 flex-1", headerInFrame && "border-t border-border")}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialLine={previewRequest?.line} onInitialLineConsumed={(key) => setPreviewRequest((current) => current?.key === key ? { ...current, line: undefined } : current)} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (

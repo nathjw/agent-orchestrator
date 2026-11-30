@@ -1099,7 +1099,7 @@ function AttachedTerminal({
 			return;
 		}
 	}, [initFailed, onFatal, onTerminalStateChange]);
-	const handleLinkOpen = useSessionLinkOpener(session);
+	const { openLink: handleLinkOpen } = useSessionLinkOpener(session);
 	const handleSessionLinkOpen = useSessionLinkNavigation(session?.hostId);
 	const restoreSession = useCallback(async () => {
 		if (!session?.id || !canRestoreSession || isRestoring) return;

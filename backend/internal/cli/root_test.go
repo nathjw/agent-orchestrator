@@ -359,3 +359,26 @@ func TestPreviewIsAnUnknownCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestExecuteInitializesHelpAndCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help"}, "Usage:"},
+		{[]string{"help", "session"}, "Usage:"},
+		{[]string{"__complete", "ses"}, "session"},
+		{[]string{"__completeNoDesc", "ses"}, "session"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := executeWithDeps(Deps{Out: &out, Err: &stderr}, tc.args)
+			if err != nil || ExitCode(err) != 0 {
+				t.Fatalf("execute: %v (exit %d)", err, ExitCode(err))
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Fatalf("output = %q; want %q", out.String(), tc.want)
+			}
+		})
+	}
+}

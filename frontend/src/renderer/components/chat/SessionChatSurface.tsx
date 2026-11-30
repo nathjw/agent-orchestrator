@@ -543,7 +543,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 	};
 
-	const openContentLink = useSessionLinkOpener(session, paths, onOpenFile);
+	const { openLink: openContentLink, openFile: openContentFile } = useSessionLinkOpener(session, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
 	// A switch from the terminal shows the chat before the daemon has a
@@ -883,7 +883,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
-				onOpenFile={openContentLink}
+				onOpenFile={openContentFile}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={commands.retryControl}

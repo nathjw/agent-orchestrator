@@ -62,6 +62,7 @@ export type InspectorView = "summary" | "reviews" | "sideChat" | "subagents" | "
 export type InspectorSessionState = {
 	view: InspectorView;
 	fileLinkRequest?: { path: string; key: number; line?: number };
+	fileLinkSequence?: number;
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Files. */
@@ -328,6 +329,7 @@ export type UiState = {
 	toggleInspector: () => void;
 	setInspectorView: (sessionId: string, view: InspectorView) => void;
 	openInspectorFile: (sessionId: string, path: string, line?: number) => void;
+	consumeInspectorFileRequest: (sessionId: string, key: number) => void;
 	/**
 	 * Runs the "entering this session" defaults — Summary tab — exactly once per session's lifetime. Backed by persisted store
 	 * state (not a component-local ref) so it stays a no-op across unmount and
@@ -686,6 +688,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	toggleInspector: () => set((state) => ({ isInspectorOpen: !state.isInspectorOpen })),
 	openInspectorFile: (sessionId, path, line) => set((state) => {
 		const current = inspectorState(state.inspectorSessions, sessionId);
+		const key = (current.fileLinkSequence ?? current.fileLinkRequest?.key ?? 0) + 1;
 		return {
 			isInspectorOpen: true,
 			inspectorSessions: {
@@ -696,10 +699,16 @@ export const useUiStore = create<UiState>((set, get) => ({
 					view: "files",
 					filesChangedOnly: false,
 					filesSelection: undefined,
-					fileLinkRequest: { path, line, key: (current.fileLinkRequest?.key ?? 0) + 1 },
+					fileLinkSequence: key,
+					fileLinkRequest: { path, line, key },
 				},
 			},
 		};
+	}),
+	consumeInspectorFileRequest: (sessionId, key) => set((state) => {
+		const current = state.inspectorSessions[sessionId];
+		if (current?.fileLinkRequest?.key !== key) return state;
+		return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, fileLinkRequest: undefined } } };
 	}),
 	setInspectorView: (sessionId, view) =>
 		set((state) => {

@@ -33,12 +33,15 @@ func executeWithDeps(deps Deps, args []string) error {
 	deps = deps.withDefaults()
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
-	// Cobra reports unknown commands before argument validation runs. Classify
-	// command discovery failures as usage errors, just like invalid flags.
-	if _, _, err := cmd.Find(args); err != nil {
-		return usageError{err}
+	err := cmd.Execute()
+	// Execute initializes Cobra's help and completion commands before finding
+	// the target. Only then can discovery failures be classified as usage.
+	if err != nil {
+		if _, _, findErr := cmd.Find(args); findErr != nil {
+			return usageError{err}
+		}
 	}
-	return cmd.Execute()
+	return err
 }
 
 // usageError marks a command-line misuse (bad flag, wrong arg count). It lets
