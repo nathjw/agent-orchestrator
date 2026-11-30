@@ -26,6 +26,7 @@ import {
 	useWorkspaceFileConnectionState,
 	workspaceFilesRefetchInterval,
 } from "../hooks/useSessionWorkspaceFiles";
+import { useFilesPreview } from "../hooks/useFilesPreview";
 import { useFilesReviewSelection } from "../hooks/useFilesReviewSelection";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
@@ -76,6 +77,7 @@ type SessionFileExplorerProps = {
 	/** The session's branch, shown on the branch picker before its list loads. */
 	checkedOutBranch?: string;
 	split?: boolean;
+	preview?: ReturnType<typeof useFilesPreview>;
 };
 
 export function SessionFileExplorer({
@@ -88,39 +90,38 @@ export function SessionFileExplorer({
 	projectKind,
 	checkedOutBranch,
 	split: controlledSplit,
+	preview,
 }: SessionFileExplorerProps) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
-	const [selectedPath, setSelectedPath] = useState<string | null>(null);
-	// Maximized, the review pane's edit/preview actions open the file in this
-	// view's own preview (the center pane is hidden behind the overlay).
-	const previewSequence = useRef(0);
-	const [previewRequest, setPreviewRequest] = useState<(FileOpenOptions & { key: number }) | null>(null);
+	const uiKey = sessionUiKey(sessionId, hostId);
+	const localPreview = useFilesPreview(uiKey);
+	const { selectedPath, setSelectedPath, previewRequest, setPreviewRequest, previewSequence } = preview ?? localPreview;
+	// Each mounted viewer reveals the active location once. Keep that location
+	// in the shared selection so a newly maximized viewer can reveal it too.
+	const [consumedLineKey, setConsumedLineKey] = useState<number>();
 	const filesTopbarHost = useFilesTopbarHost();
 	const filesActionsHost = useFilesActionsHost();
 	// The review owns collapsed paths; the toolbar requests a toggle-all action.
 	const [reviewAllCollapsed, setReviewAllCollapsed] = useState(false);
 	const [collapseRequest, setCollapseRequest] = useState<{ expand: boolean; key: number }>();
 	const [treeOpen, setTreeOpen] = useState(true);
-	const uiKey = sessionUiKey(sessionId, hostId);
 	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiKey]?.fileLinkRequest);
 	const consumeFileLinkRequest = useUiStore((state) => state.consumeInspectorFileRequest);
 	useLayoutEffect(() => {
-		setSelectedPath(null);
-		setPreviewRequest(null);
 		setFilter("");
 	}, [uiKey]);
 	useLayoutEffect(() => {
-		if (!fileLinkRequest) return;
+		if (!fileLinkRequest || useUiStore.getState().inspectorSessions[uiKey]?.fileLinkRequest?.key !== fileLinkRequest.key) return;
 		setSelectedPath(fileLinkRequest.path);
 		setPreviewRequest({ key: ++previewSequence.current, line: fileLinkRequest.line, mode: "file", source: WORKSPACE_SOURCE });
 		setFilter("");
-		// The pending navigation is consumed once; the displayed preview is local.
+		// Consume navigation once, independently of the shared active selection.
 		consumeFileLinkRequest(uiKey, fileLinkRequest.key);
-	}, [consumeFileLinkRequest, fileLinkRequest, uiKey]);
+	}, [consumeFileLinkRequest, fileLinkRequest, previewSequence, setPreviewRequest, setSelectedPath, uiKey]);
 	const queryClient = useQueryClient();
 	const connectionState = useWorkspaceFileConnectionState(sessionId, hostId);
 	useLayoutEffect(() => markFileViewerPerformance("files-shell-painted"), []);
@@ -533,7 +534,7 @@ export function SessionFileExplorer({
 				<ResizablePanelGroup className={cn("min-h-0 flex-1", headerInFrame && "border-t border-border")}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialLine={previewRequest?.line} onInitialLineConsumed={(key) => setPreviewRequest((current) => current?.key === key ? { ...current, line: undefined } : current)} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialLine={previewRequest?.key === consumedLineKey ? undefined : previewRequest?.line} onInitialLineConsumed={setConsumedLineKey} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (

@@ -70,6 +70,7 @@ import { SessionChatSurface } from "./chat/SessionChatSurface";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { useFilesPreview } from "../hooks/useFilesPreview";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
@@ -376,6 +377,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
 	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
 	const [filesPoppedOut, setFilesPoppedOut] = useState(false);
+	const filesPreview = useFilesPreview(uiSessionId);
 	const [filesSplit, setFilesSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
@@ -2525,6 +2527,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 								inspectorView === "files" && session ? (
 									(
 										linkedWorktreePath ? <LinkedWorktreeReview sessionId={session.id} hostId={hostId} path={linkedWorktreePath} onBack={() => setLinkedWorktreePath(undefined)} /> : <SessionFileExplorer
+											preview={filesPreview}
 											hostId={hostId}
 											onOpenFile={openCenterFile}
 											onSplitChange={setFilesSplit}
@@ -2585,6 +2588,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 							<FilesTopbarHostContext.Provider value={topbarHost}>
 								{(
 									<SessionFileExplorer
+										preview={filesPreview}
  onOpenFile={openCenterFile}
 										hostId={hostId}
 										isMaximized

@@ -1110,3 +1110,21 @@ it("leaves linked-worktree review when a chat link opens a session-workspace fil
 		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.fileLinkRequest).toBeUndefined();
 	} finally { vi.unstubAllEnvs(); }
 });
+
+it("preserves the chat-linked file when Files is maximized and restored", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		fileNavigationHost("[workspace report](docs/report.md#L1)");
+		await connectHost("http://box-a:3001");
+		renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+		await userEvent.click(await screen.findByRole("link", { name: "workspace report" }));
+		expect(await screen.findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]?.fileLinkRequest).toBeUndefined();
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		const dialog = await screen.findByRole("dialog", { name: "Maximize" });
+		expect(await within(dialog).findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+		await userEvent.click(within(dialog).getByRole("button", { name: "Return to panel" }));
+		expect(screen.queryByRole("dialog", { name: "Maximize" })).not.toBeInTheDocument();
+		expect(screen.getByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
+	} finally { vi.unstubAllEnvs(); }
+});

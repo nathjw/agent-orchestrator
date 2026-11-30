@@ -1,3 +1,4 @@
+import { useFilesPreview } from "../hooks/useFilesPreview";
 import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
 import type { WorkspaceSession } from "../types/workspace";
 import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
@@ -158,6 +159,34 @@ describe("SessionFileExplorer", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Line 240" }));
 		expect(pane).toHaveAttribute("data-line", "240");
 		expect(pane.getAttribute("data-request-key")).not.toBe(firstKey);
+	});
+
+	it("keeps a consumed link's file and line in a newly maximized viewer", async () => {
+		function Subject() {
+			const preview = useFilesPreview("maximize-line-session");
+			const [maximized, setMaximized] = useState(false);
+			const { openLink } = useSessionLinkOpener({ id: "maximize-line-session" } as WorkspaceSession);
+			return <><button onClick={() => openLink("src/App.tsx#L120")}>Line 120</button>
+				<div data-testid="docked"><SessionFileExplorer sessionId="maximize-line-session" preview={preview} onToggleMaximized={setMaximized} /></div>
+				{maximized ? <div data-testid="maximized"><SessionFileExplorer sessionId="maximize-line-session" preview={preview} isMaximized onToggleMaximized={setMaximized} /></div> : null}</>;
+		}
+		renderWithQuery(<Subject />);
+		await userEvent.click(screen.getByRole("button", { name: "Line 120" }));
+		const docked = within(screen.getByTestId("docked"));
+		expect(await docked.findByTestId("content-pane")).toHaveAttribute("data-line", "120");
+		await userEvent.click(docked.getByRole("button", { name: "Consume line request" }));
+		expect(docked.getByTestId("content-pane")).not.toHaveAttribute("data-line");
+		expect(useUiStore.getState().inspectorSessions["maximize-line-session"]?.fileLinkRequest).toBeUndefined();
+		await userEvent.click(docked.getByRole("button", { name: "Maximize" }));
+		const maximized = within(screen.getByTestId("maximized"));
+		expect(maximized.getByTestId("content-pane")).toHaveTextContent("src/App.tsx");
+		expect(maximized.getByTestId("content-pane")).toHaveAttribute("data-line", "120");
+		await userEvent.click(maximized.getByRole("button", { name: "Consume line request" }));
+		expect(maximized.getByTestId("content-pane")).not.toHaveAttribute("data-line");
+		await userEvent.click(maximized.getByRole("button", { name: "Return to panel" }));
+		expect(docked.getByTestId("content-pane")).toHaveTextContent("src/App.tsx");
+		await userEvent.click(docked.getByRole("button", { name: "Maximize" }));
+		expect(within(screen.getByTestId("maximized")).getByTestId("content-pane")).toHaveAttribute("data-line", "120");
 	});
 
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
