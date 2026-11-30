@@ -19,7 +19,7 @@ function message(): ConversationMessage { return { kind: "message", id: "message
 function outgoing(): ConversationActivity { return { kind: "activity", id: "outgoing", turnId: "turn", activityKind: "ao_action", status: "completed", summary: "Outgoing message", detail: { text: "Check the focus order.", action: "message.outgoing" }, sequence: 3, revision: 0, createdAt: queuedAt, presentation: presentation("outgoing", "sent") }; }
 function snapshot(items: ConversationSnapshot["items"], state: "queued" | "completed" = "queued"): ConversationSnapshot { return { ...chatFixtureEmpty, items, latestSequence: 5, turns: [{ id: "turn", state, requestedAt: queuedAt, ...(state === "completed" ? { completedAt: processedAt } : {}) }] }; }
 beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it.each(["orchestrator", "worker"] as const)("retains exact queued facts in the %s direct-message path", (sessionRole) => {
 	renderChat(<ChatWorkspace snapshot={snapshot([message()])} sessionRole={sessionRole} />);
@@ -69,7 +69,7 @@ it("keeps urgent questions visible and full original text collapsed, with keyboa
 	const summary = screen.getByText("Details");
 	summary.focus(); expect(summary).toHaveFocus();
 	await userEvent.click(summary);
-	expect(document.querySelector("details")).toHaveAttribute("open");
+	expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "true");
 	expect(document.querySelector("pre")?.textContent).toBe(`[from sender]\n${text}`);
 	expect(document.querySelector("article > p")).toBeNull();
 	expect(document.querySelector("pre")).not.toBeVisible();
@@ -100,7 +100,7 @@ it.each(["incoming", "outgoing"] as const)("shows one full %s message with diagn
 	expect(blocks[0]).toHaveTextContent(raw);
 	expect(blocks[1]).toHaveTextContent('"retained": "source payload"');
 	await userEvent.click(diagnostics);
-	expect(details.closest("details")).toHaveAttribute("open");
+	expect(details).toHaveAttribute("aria-expanded", "true");
 	expect(fullText()).toBeVisible();
 	// Refreshing the source does not restore its duplicate preview or open diagnostics.
 	view.rerender(<MessageRow id="disclosure" text={text} originalText={raw} presentation={{ ...p }} />);
@@ -112,13 +112,15 @@ it.each(["incoming", "outgoing"] as const)("shows one full %s message with diagn
 });
 
 it("replaces a long clamped preview with one expanded message", async () => {
+	vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 200 : 0; });
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 40 : 0; });
 	const text = "Long context. ".repeat(40) + "End of the full message.";
 	render(<MessageRow id="long" text={text} presentation={presentation()} />);
 	const row = screen.getByTestId("message-row");
-	expect(row.querySelector(":scope > p")).toHaveClass("line-clamp-2");
+	expect(row.querySelector("[data-message-body]")).toHaveClass("line-clamp-2");
 	await userEvent.click(screen.getByText("Details"));
 	expect(row.querySelector(":scope > p")).toBeNull();
-	expect(row.querySelector("details > div > div")).toHaveTextContent(text);
+	expect(row.querySelector("[data-message-body]")).toHaveTextContent(text);
 	expect(row.querySelector("pre")).not.toBeVisible();
 });
 
@@ -127,18 +129,18 @@ it.each(["unknown", "request", "guidance", "progress", "answer", "decision_reque
 	const p = presentation("incoming", "processed"); p.metadata!.intent = intent;
 	render(<MessageRow id="question" text={text} presentation={p} />);
 	const row = screen.getByTestId("message-row");
-	const visibleParagraphs = [...row.querySelectorAll(":scope > p")];
+	const visibleParagraphs = [...row.querySelectorAll("[data-message-body] p")];
 	expect(visibleParagraphs).toHaveLength(1);
 	expect(visibleParagraphs[0]).toHaveTextContent(text);
 	expect(visibleParagraphs[0]).not.toHaveClass("text-status-needs-you");
-	expect(visibleParagraphs[0]).not.toHaveClass("line-clamp-2");
+	expect(row.querySelector("[data-message-body]")).not.toHaveClass("line-clamp-2");
 });
 
 it("does not repeat a summary that is part of the question's original line", () => {
 	const p = presentation(); p.metadata!.summary = "Checks passed.";
 	const text = "Checks passed. Should I start the review?";
 	render(<MessageRow id="summary-prefix" text={text} presentation={p} />);
-	const paragraphs = document.querySelectorAll("article > p");
+	const paragraphs = document.querySelectorAll("[data-message-body] p");
 	expect(paragraphs).toHaveLength(1);
 	expect(paragraphs[0]).toHaveTextContent(text);
 });
@@ -146,10 +148,10 @@ it("does not repeat a summary that is part of the question's original line", () 
 it("retains a question omitted from the summary once, in ordinary text", () => {
 	const p = presentation(); p.metadata!.summary = "Checks passed.";
 	render(<MessageRow id="summary" text={"Checks passed.\nShould I start the review?"} presentation={p} />);
-	const question = screen.getAllByText("Should I start the review?").find(node => !node.closest("details"))!;
+	const question = screen.getByText("Should I start the review?", { selector: "p" });
 	expect(question).toBeVisible();
 	expect(question).not.toHaveClass("text-status-needs-you");
-	expect(document.querySelectorAll("article > p")).toHaveLength(2);
+	expect(screen.getByTestId("message-content").querySelectorAll("p")).toHaveLength(2);
 });
 
 it.each(["worker_report", "agent_message", "work_result"])("does not borrow the sender identity for an outgoing %s with no recipient", (sourceKind) => {
@@ -213,12 +215,12 @@ it("keeps uncertain sends and unsupported outgoing envelopes distinct from pendi
 it("preserves disclosure across refresh, name change and row remount within one Chat", async () => {
 	const state = new Map<string, boolean>();
 	const view = (p: MessagePresentation, show = true) => <MessageDetailsContext.Provider value={state}>{show && <MessageRow id="stable" text="Check focus" presentation={p} />}</MessageDetailsContext.Provider>;
-	const p = presentation(); const rendered = render(view(p));
+	const p = presentation(); p.metadata!.summary = "Short summary"; const rendered = render(view(p));
 	await userEvent.click(screen.getByText("Details"));
-	const next = presentation("incoming", "processed"); next.metadata!.sender!.displayName = "Renamed review";
-	rendered.rerender(view(next)); expect(document.querySelector("details")).toHaveAttribute("open");
+	const next = presentation("incoming", "processed"); next.metadata!.summary = "Short summary"; next.metadata!.sender!.displayName = "Renamed review";
+	rendered.rerender(view(next)); expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "true");
 	rendered.rerender(view(next, false)); rendered.rerender(view(next));
-	expect(document.querySelector("details")).toHaveAttribute("open");
+	expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "true");
 });
 
 it("shows accepted outgoing communication outside work folds and replaces only the correlated single command", async () => {
@@ -227,7 +229,7 @@ it("shows accepted outgoing communication outside work folds and replaces only t
 	renderChat(<ChatWorkspace snapshot={snapshot([message(), tool, outgoing(), other], "completed")} />);
 	const row = screen.getByRole("article", { name: "To Task lead · Sent" }); expect(row).toBeVisible();
 	expect(screen.queryByText("Messaged session")).toBeNull();
-	await userEvent.click(within(row).getByText("Details"));
+	await userEvent.click(within(row).getByText("Diagnostics"));
 	expect(within(row).getAllByText(/--request-id request-1/).length).toBeGreaterThan(0);
 	expect(screen.getByRole("button", { name: /Worked/ })).toBeVisible();
 });
@@ -274,15 +276,14 @@ it("leaves full-desktop presentation unchanged", () => {
 	expect(screen.queryByTestId("message-row")).toBeNull();
 });
 
-it.each(["steer", "agent.progress"])("uses structured %s delivery and keeps resource content in Details", async (event) => {
+it.each(["steer", "agent.progress"])("uses structured %s delivery and keeps resource content below its body", async (event) => {
 	const item: ConversationActivity = { ...outgoing(), presentation: presentation("incoming", event === "steer" ? "processed" : "recorded"), activityKind: "system", detail: { event: event as "steer", text: "Please check focus order.", senderSessionId: "sender", deliveredBeforeDelete: event === "steer", content: [{ type: "resource", name: "Checklist", uri: "file:///fixture/checklist.txt" }] } };
 	item.presentation!.delivery.recordedAt = processedAt;
 	renderChat(<ChatWorkspace snapshot={snapshot([item], "completed")} />);
 	const row = screen.getByRole("article", { name: event === "steer" ? "From Keyboard review · Processed" : "From Keyboard review · Recorded" });
 	if (event === "steer") expect(screen.getByText("Received before it could be deleted.")).toBeVisible();
-	expect(within(row).getByText("Checklist")).not.toBeVisible();
-	await userEvent.click(within(row).getByText("Details"));
 	expect(within(row).getByText("Checklist")).toBeVisible();
+	expect(within(row).getByTestId("message-content")).toContainElement(within(row).getByText("Checklist"));
 });
 
 it("correlates generated request receipts without hiding other recipients", () => {
@@ -310,7 +311,6 @@ it("opens exact encoded session and artifact links through the owning Chat", asy
 	</ChatLinkProvider>);
 	await userEvent.click(screen.getByRole("link", { name: "Captured name" }));
 	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a");
-	await userEvent.click(screen.getByText("Details"));
 	await userEvent.click(screen.getByRole("link", { name: "Checklist" }));
 	expect(onOpen).toHaveBeenLastCalledWith("ao://sessions/project-b/agent-a/artifacts/check%20list.md");
 });
@@ -319,21 +319,19 @@ it.each([false, true])("renders retained outgoing attachment JSON (request envel
 	const content = [{ type: "resource", name: "Outgoing checklist", uri: "file:///fixture/checklist.txt" }];
 	const row = outgoing(); row.detail = { ...row.detail, content: JSON.stringify(envelope ? { text: "Check focus", content } : content) as never };
 	renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
-	expect(screen.getByText("Outgoing checklist")).not.toBeVisible();
-	await userEvent.click(screen.getByText("Details"));
 	expect(screen.getByText("Outgoing checklist")).toBeVisible();
 });
 
 it("keeps disclosures closed when switching to another host with colliding session and source IDs", async () => {
 	const { ChatLinkProvider } = await import("../../renderer/components/chat/ChatMarkdown");
 	const view = (host: string) => <ChatLinkProvider remoteHost sessionId="same-session" sessionLinkHostId={host}>
-		<MessageRow key={host} id="same-source" text="Check the host-specific result" presentation={presentation()} />
+		<MessageRow key={host} id="same-source" text="Check the host-specific result" presentation={{ ...presentation(), metadata: { ...presentation().metadata!, summary: "Short summary" } }} />
 	</ChatLinkProvider>;
 	const rendered = render(view("a"));
 	await userEvent.click(screen.getByText("Details"));
-	expect(document.querySelector("details")).toHaveAttribute("open");
+	expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "true");
 	rendered.rerender(view("b"));
-	expect(document.querySelector("details")).not.toHaveAttribute("open");
+	expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "false");
 });
 
 it("moves the same queued incoming source to its accepted steer without duplicating it", () => {

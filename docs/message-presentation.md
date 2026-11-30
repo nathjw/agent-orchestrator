@@ -146,21 +146,25 @@ recipient identify the destination role as “Project orchestrator”, without a
 session link; other outgoing messages say “Recipient not recorded”.
 Attachment files use the receiving Chat's session and host API. Retained outgoing
 content JSON and full steer requests are decoded for attachment display while
-their original envelopes stay inspectable. Native Details
+their original envelopes stay inspectable. Details
 starts closed and its state lives in that Chat's host/session-scoped context,
 keyed by source identity, surviving row refresh/remount without writing storage.
-Opening Details replaces the compact preview with the full readable message once.
-Structured results, pauses and workflow notices expand their readable producer
-content; ordinary messages and reports expand the original text rather than an
-authored summary. Transport envelopes remain available in Diagnostics.
-Raw message text and source JSON sit inside a separate Diagnostics disclosure
-that starts closed and is only visible inside expanded Details.
+A single content region renders the body and attachments in both states. Opening
+Details reveals the complete original message plus producer content absent from
+it, so title-only workflow metadata never replaces a task's full prompt.
+Attachments and artifact actions remain after the body, including while expanded.
+Details appears only when the complete text differs from the preview or the
+rendered preview overflows its two-line limit. Overflow is remeasured on resize;
+urgent questions and failures remain unclamped. Short complete messages have no
+Details control. Diagnostics is directly available for those messages, and is
+revealed when a longer message is expanded. It always starts closed and retains
+raw text, source JSON and exact result inspection commands.
 
 Outgoing events remain outside Worked for and activity folds. A completed single
 CLI send/report with an exact request, report or delivery ID (explicit flag or
 recorded CLI receipt) and a matching recipient, if named, is replaced by the
 structured row. Its original
-tool data moves into Details. Compound commands, failed tools, uncorrelated or
+tool data moves into Diagnostics. Compound commands, failed tools, uncorrelated or
 ambiguous calls remain available. Absence of a tool correlation never hides an
 outgoing event and tool exit status never supplies a delivery fact.
 
@@ -177,8 +181,8 @@ The thin client uses `MessageRow` for supported incoming specialized producers a
 well as outgoing rows. The header separates intent/result/report claim from the
 message's delivery label and clocks. A completed response can still be Queued;
 report Done says “Task reported complete”, never authoritative task/PR completion.
-Non-successful join children stay visible with exact request IDs, and Details
-retains each `ao work result` command. Registered artifact actions stay visible
+Non-successful join children stay visible, and Diagnostics
+retains the exact request IDs and each `ao work result` command. Registered artifact actions stay visible
 and use the owning Chat host's existing artifact handling.
 
 Decision requests lead with exact question lines and a declared summary or first
@@ -226,3 +230,10 @@ original carrier notice for context. That fallback ignores a source summary and
 is not line-clamped, so a late blocker/question remains visible with Details
 closed. Present report projections still use their exact report text. Missing
 projection is not evidence that the original notice contained no response.
+
+Layout regression fixtures: set `AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY=1` and
+`AO_THIN_SMOKE_MESSAGE_LAYOUT_ONLY=1` to check full task prompts with title-only
+metadata, short/long results, report attachments and supplemental producer content.
+The same fixtures support `AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE=1` for before
+captures. They check body/attachment order and node continuity, useful expansion,
+direct Diagnostics, keyboard controls and narrow/wide layouts.
