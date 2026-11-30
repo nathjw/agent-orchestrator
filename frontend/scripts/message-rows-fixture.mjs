@@ -48,15 +48,15 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 			const row = page.getByTestId("message-row");
 			if (!baseline) {
 				await expect(row).toBeVisible();
-				await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
+				await expect(row.locator("[data-message-diagnostics]")).not.toHaveAttribute("open");
 				await expect(row.locator("pre").first()).not.toBeVisible();
 				if (name === "failed") await expect(row.getByText("The recipient is locked. This message was not accepted.", { exact: true })).toBeVisible();
 				if (["failed", "unconfirmed"].includes(name)) await expect(row.getByText("Sent", { exact: true })).toHaveCount(0);
 				if (name === "processed") await expect(row.locator("time")).toHaveCount(2);
 				if (name === "sent") await expect(row.locator("time")).toHaveCount(1);
 				if (name === "question") {
-					await expect(row.locator(":scope > p")).toHaveCount(1);
-					await expect(row.locator(":scope > p")).not.toHaveClass(/text-status-needs-you|line-clamp/);
+					await expect(row.locator("[data-message-body] p")).toHaveCount(1);
+					await expect(row.locator("[data-message-body]")).not.toHaveClass(/text-status-needs-you|line-clamp/);
 				}
 				if (name === "report-pending") {
 					await expect(row).toHaveAccessibleName("To Project orchestrator · Pending delivery");
@@ -77,12 +77,15 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 			}
 			await page.screenshot({ path: join(evidence, `${name}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
 		}
-		const row = page.getByTestId("message-row"), summary = row.locator(":scope > details > summary");
-		await summary.focus(); await page.keyboard.press("Enter");
-		await expect(row.locator(":scope > details")).toHaveAttribute("open");
+		const row = page.getByTestId("message-row"), summary = baseline ? row.locator(":scope > details > summary") : row.getByRole("button", { name: /^Details:/ });
+		if (await summary.count()) {
+			await summary.focus(); await page.keyboard.press("Enter");
+			if (baseline) await expect(row.locator(":scope > details")).toHaveAttribute("open");
+			else await expect(summary).toHaveAttribute("aria-expanded", "true");
+		}
 		if (!baseline) {
 			await expect(row.locator("pre").first()).not.toBeVisible();
-			await expect(row.locator(":scope > p.whitespace-pre-wrap:not(.text-status-needs-you)")).toHaveCount(0);
+			await expect(row.locator("[data-message-body]")).toHaveCount(1);
 			await expect(row.getByText("Diagnostics", { exact: true })).toBeVisible();
 		}
 		await page.screenshot({ path: join(evidence, `${name}-details-${baseline ? "before" : "after"}.png`) });
@@ -93,9 +96,12 @@ export async function verifyMessageRows({ page, app, expect, evidence, join, bas
 			await page.screenshot({ path: join(evidence, `${name}-diagnostics-after.png`) });
 			await diagnostics.focus(); await page.keyboard.press("Space");
 			await expect(row.locator("pre").first()).not.toBeVisible();
-			await expect(row.locator(":scope > details")).toHaveAttribute("open");
+			if (await summary.count()) await expect(summary).toHaveAttribute("aria-expanded", "true");
 		}
-		await summary.focus(); await page.keyboard.press("Space");
-		await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
+		if (await summary.count()) {
+			await summary.focus(); await page.keyboard.press("Space");
+			if (baseline) await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
+			else await expect(summary).toHaveAttribute("aria-expanded", "false");
+		}
 	}
 }

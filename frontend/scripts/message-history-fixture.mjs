@@ -48,11 +48,22 @@ export async function verifyMessageHistory({ page, app, expect, evidence, join, 
    }
    await page.screenshot({ path: join(evidence, `history-${state}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
   }
-  const summary = page.getByTestId("message-row").first().locator(":scope > details > summary");
-  await summary.focus(); await page.keyboard.press("Enter");
-  await expect(page.getByTestId("message-row").first().locator(":scope > details")).toHaveAttribute("open");
-  await summary.focus(); await page.keyboard.press("Space");
-  await expect(page.getByTestId("message-row").first().locator(":scope > details")).not.toHaveAttribute("open");
+  const row = page.getByTestId("message-row").first();
+  const summary = baseline ? row.locator(":scope > details > summary") : row.getByRole("button", { name: /^Details:/ });
+  if (await summary.count()) {
+   await summary.focus(); await page.keyboard.press("Enter");
+   if (baseline) await expect(row.locator(":scope > details")).toHaveAttribute("open");
+   else await expect(summary).toHaveAttribute("aria-expanded", "true");
+   await summary.focus(); await page.keyboard.press("Space");
+   if (baseline) await expect(row.locator(":scope > details")).not.toHaveAttribute("open");
+   else await expect(summary).toHaveAttribute("aria-expanded", "false");
+  } else {
+   const diagnostics = row.getByText("Diagnostics", { exact: true });
+   await diagnostics.focus(); await page.keyboard.press("Enter");
+   await expect(row.locator("[data-message-diagnostics]")).toHaveAttribute("open");
+   await diagnostics.focus(); await page.keyboard.press("Space");
+   await expect(row.locator("[data-message-diagnostics]")).not.toHaveAttribute("open");
+  }
   await page.reload();
   await expect(page.getByTestId("message-row")).toHaveCount(state === "steered" ? 5 : 4);
  }

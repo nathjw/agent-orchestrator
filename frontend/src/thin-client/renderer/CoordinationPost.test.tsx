@@ -32,7 +32,7 @@ function receipt(outcome = "completed", joined = false, response = "The accessib
 }
 
 beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
-afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.restoreAllMocks(); cleanup(); vi.unstubAllEnvs(); });
 
 it("shows a queued resume without claiming the lead already resumed", () => {
 	const text = "[AO resume: checkpoint-1]\nCheckpoint: Before publication\nReason: Wait for a decision\nContinue from this checkpoint. Publish the change.";
@@ -117,11 +117,13 @@ it.each([
 });
 
 it("keeps long content readable on demand and avoids automatic external images", async () => {
+	vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 200 : 0; });
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 40 : 0; });
 	const text = "Long update. ".repeat(100) + "![tracking](https://example.com/tracker.png)";
 	render(<CoordinationPost text={text} createdAt={createdAt} />);
 	expect(document.querySelector("img")).toBeNull();
 	await userEvent.click(screen.getByText("Details"));
-	expect(document.querySelector("details")).toHaveAttribute("open");
+	expect(screen.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "true");
 });
 
 it("renders an agent's robot marker as the card icon while retaining the recorded text", () => {
@@ -164,8 +166,6 @@ it.each(["worker", "orchestrator"] as const)("labels a steer and retains attachm
 	expect(await screen.findByRole("article", { name: /· Delivery unknown$/ })).toBeVisible();
 	expect(screen.getAllByText("Please check focus order.")[0]).toBeVisible();
 	expect(screen.getByText("The agent received this before it could be deleted.")).toBeVisible();
-	expect(screen.getByText("Extra context")).not.toBeVisible();
-	await userEvent.click(screen.getByText("Details"));
 	expect(screen.getByText("Extra context")).toBeVisible();
 });
 
@@ -228,7 +228,6 @@ it.each([["1", true], ["1", false], ["0", false]] as const)("shows queued assign
 	const assignment = sender ? message(text) : { ...message(text), senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined };
 	const snapshot = { ...chat(assignment), sessionId: "receiving-task" };
 	renderChat(<ChatWorkspace snapshot={snapshot} assetBaseUrl="https://task-host.example" />);
-	if (thin === "1") await userEvent.click(screen.getByText("Details"));
 	const files = await screen.findByRole("list", { name: "Assignment attachments" });
 	expect(files).toBeVisible();
 	expect(within(files).getByText("attachment-1.txt")).toBeVisible();

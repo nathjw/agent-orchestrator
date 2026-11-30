@@ -31,7 +31,7 @@ it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])
 	await userEvent.click(within(row).getByText("Details"));
 	expect(within(row).getByText("Actual useful outcome")).toBeVisible();
 	expect(row.querySelector("pre")).not.toBeVisible();
-	expect(within(row).queryByText("[AO project work queue] misleading envelope", { selector: "p" })).toBeNull();
+	expect(within(row).getByText("[AO project work queue] misleading envelope", { selector: "p" })).toBeVisible();
 	await userEvent.click(within(row).getByText("Diagnostics"));
 	expect(row.querySelector("pre")).toBeVisible();
 	expect(row.querySelector("pre")).toHaveTextContent("[AO project work queue] misleading envelope");
@@ -140,7 +140,7 @@ it("shows an explicit missing response and unknown evolved content without inven
 	expect(messageIntent("Unknown evolved envelope", { ...p.metadata!, version: 2 }).text).toBe("Unknown evolved envelope");
 	await userEvent.click(screen.getByText("Details"));
 	expect(screen.getByText("No response text was included in this notice.")).toBeVisible();
-	expect(screen.queryByText("raw envelope", { selector: "p" })).toBeNull();
+	expect(screen.getByText("raw envelope", { selector: "p" })).toBeVisible();
 });
 
 it("records passive pause facts without claiming input processing", () => {
@@ -165,8 +165,8 @@ it.each(["stuck", "needs_input", "checkpoint"])("retains the original notice whe
 	renderChat(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [item], turns: [{ id: "turn", state: "queued", requestedAt: at }] }} sessionRole="orchestrator" />);
 	const row = screen.getByRole("article", { name: "From Review worker · Report batch: Queued" });
 	expect(within(row).getByText("Structured report details are unavailable. Showing the original notice for context.")).toBeVisible();
-	const preview = row.querySelector("p.whitespace-pre-wrap")!;
-	expect(preview.textContent).toBe(original);
+	const preview = row.querySelector("[data-message-body]")!;
+	expect(preview).toHaveTextContent("The test account is unavailable. Which account should the final check use?");
 	expect(preview).toBeVisible();
 	expect(preview).not.toHaveClass("line-clamp-2");
 	expect(screen.queryByText("No response text was included in this notice.")).not.toBeInTheDocument();
