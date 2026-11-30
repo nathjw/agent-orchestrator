@@ -73,6 +73,94 @@ it("keeps urgent questions visible and full original text collapsed, with keyboa
 	expect(document.querySelector("pre")?.textContent).toBe(`[from sender]\n${text}`);
 });
 
+it.each(["unknown", "request", "guidance", "progress", "answer", "decision_request"])("renders a %s message containing a question once without red prose", (intent) => {
+	const text = "The checks passed. The native review still needs a decision. Should I start it?";
+	const p = presentation("incoming", "processed"); p.metadata!.intent = intent;
+	render(<MessageRow id="question" text={text} presentation={p} />);
+	const row = screen.getByTestId("message-row");
+	const visibleParagraphs = [...row.querySelectorAll(":scope > p")];
+	expect(visibleParagraphs).toHaveLength(1);
+	expect(visibleParagraphs[0]).toHaveTextContent(text);
+	expect(visibleParagraphs[0]).not.toHaveClass("text-status-needs-you");
+	expect(visibleParagraphs[0]).not.toHaveClass("line-clamp-2");
+});
+
+it("does not repeat a summary that is part of the question's original line", () => {
+	const p = presentation(); p.metadata!.summary = "Checks passed.";
+	const text = "Checks passed. Should I start the review?";
+	render(<MessageRow id="summary-prefix" text={text} presentation={p} />);
+	const paragraphs = document.querySelectorAll("article > p");
+	expect(paragraphs).toHaveLength(1);
+	expect(paragraphs[0]).toHaveTextContent(text);
+});
+
+it("retains a question omitted from the summary once, in ordinary text", () => {
+	const p = presentation(); p.metadata!.summary = "Checks passed.";
+	render(<MessageRow id="summary" text={"Checks passed.\nShould I start the review?"} presentation={p} />);
+	const question = screen.getAllByText("Should I start the review?").find(node => !node.closest("details"))!;
+	expect(question).toBeVisible();
+	expect(question).not.toHaveClass("text-status-needs-you");
+	expect(document.querySelectorAll("article > p")).toHaveLength(2);
+});
+
+it.each(["worker_report", "agent_message", "work_result"])("does not borrow the sender identity for an outgoing %s with no recipient", (sourceKind) => {
+	const p = presentation("outgoing", "unconfirmed"); delete p.metadata!.recipient; p.metadata!.sourceKind = sourceKind;
+	render(<MessageRow id="missing-recipient" text="Checks passed" presentation={p} legacyIdentity={p.metadata!.sender} />);
+	expect(screen.getByRole("article")).toHaveAccessibleName(`To ${sourceKind === "worker_report" ? "Project orchestrator" : "Recipient not recorded"} · Delivery unconfirmed`);
+	expect(screen.queryByRole("link", { name: "Keyboard review" })).toBeNull();
+});
+
+it.each(["agent_message", "worker_report"])("distinguishes pending %s from uncertain delivery and updates to the captured recipient", (sourceKind) => {
+	const row = outgoing();
+	row.presentation = presentation("outgoing", "unconfirmed");
+	Object.assign(row.presentation.metadata!, { sourceKind, reportId: sourceKind === "worker_report" ? "report-1" : undefined, reportState: sourceKind === "worker_report" ? "checkpoint" : undefined });
+	delete row.presentation.metadata!.recipient;
+	row.detail = { ...row.detail, version: 1, state: "pending", diagnostic: "" } as typeof row.detail;
+	if (sourceKind === "worker_report") row.presentation.reports = [{ id: "report-1", text: "Check the focus order." }];
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	expect(screen.getByText("Pending delivery")).not.toHaveClass("text-status-needs-you");
+	expect(screen.queryByText("Delivery unconfirmed")).toBeNull();
+	expect(document.querySelector("article time")).toBeNull();
+	const sent = { ...row, revision: 1, detail: { ...row.detail, state: "sent" }, presentation: { ...row.presentation, metadata: { ...row.presentation.metadata!, recipient: { kind: "session", sessionId: "orchestrator", projectId: "project", displayName: "Captured orchestrator" } }, delivery: { state: "sent" as const, sentAt: processedAt } } };
+	view.rerender(<ChatWorkspace snapshot={snapshot([sent], "completed")} />);
+	expect(screen.getByRole("article", { name: "To Captured orchestrator · Sent" })).toBeVisible();
+	expect(document.querySelector("article time")).toHaveAttribute("dateTime", processedAt);
+});
+
+it.each(["agent_message", "worker_report"])("preserves a pending %s delivery error until a confirmed receipt replaces it", (sourceKind) => {
+	const diagnostic = "prompt submission was not observed";
+	const row = outgoing();
+	row.presentation = presentation("outgoing", "unconfirmed");
+	Object.assign(row.presentation.metadata!, { sourceKind, reportId: sourceKind === "worker_report" ? "report-1" : undefined, reportState: sourceKind === "worker_report" ? "checkpoint" : undefined });
+	row.detail = { ...row.detail, version: 1, state: "pending", diagnostic } as typeof row.detail;
+	if (sourceKind === "worker_report") row.presentation.reports = [{ id: "report-1", text: "Check the focus order." }];
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+	const article = screen.getByRole("article", { name: "To Task lead · Delivery unconfirmed" });
+	expect(within(article).getByText("Delivery unconfirmed")).toHaveClass("text-status-needs-you");
+	expect(within(article).getByText(diagnostic)).toBeVisible();
+	expect(within(article).getByText(diagnostic).closest("details")).toBeNull();
+	expect(article.querySelector("details")).not.toHaveAttribute("open");
+	expect(screen.queryByText("Pending delivery")).toBeNull();
+	expect(article.querySelector("time")).toBeNull();
+	// Report acknowledgement retains last_error; a confirmed retry supersedes it.
+	const sent = { ...row, revision: 1, detail: { ...row.detail, state: "sent", diagnostic: sourceKind === "worker_report" ? diagnostic : "" }, presentation: { ...row.presentation, delivery: { state: "sent" as const, sentAt: processedAt } } };
+	view.rerender(<ChatWorkspace snapshot={snapshot([sent], "completed")} />);
+	expect(screen.getByRole("article", { name: "To Task lead · Sent" })).toBeVisible();
+	expect(screen.queryByText(diagnostic)).toBeNull();
+	if (sourceKind === "worker_report") expect(screen.getByRole("article").querySelector("details")).toHaveTextContent(diagnostic);
+});
+
+it("keeps uncertain sends and unsupported outgoing envelopes distinct from pending intake", () => {
+	for (const detail of [{ version: 1, state: "unconfirmed" }, { version: 2, state: "pending" }, { state: "pending" }]) {
+		const row = outgoing(); row.presentation = presentation("outgoing", "unconfirmed");
+		row.detail = { ...row.detail, ...detail } as typeof row.detail;
+		const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} />);
+		expect(screen.getByText("Delivery unconfirmed")).toHaveClass("text-status-needs-you");
+		expect(screen.queryByText("Pending delivery")).toBeNull();
+		view.unmount();
+	}
+});
+
 it("preserves disclosure across refresh, name change and row remount within one Chat", async () => {
 	const state = new Map<string, boolean>();
 	const view = (p: MessagePresentation, show = true) => <MessageDetailsContext.Provider value={state}>{show && <MessageRow id="stable" text="Check focus" presentation={p} />}</MessageDetailsContext.Provider>;

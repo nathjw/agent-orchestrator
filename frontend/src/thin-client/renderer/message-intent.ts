@@ -67,9 +67,10 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 	if (queue) return { text: queue.body, label: queue.attention ? "chat.messageRow.followup" : "chat.intent.startRequested", attention: queue.attention };
 	if (metadata?.intent === "decision_request") {
 		const lines = clean.split(/\n+/).filter(Boolean);
-		const questions = lines.filter(line => /[?？]/.test(line));
-		const reason = metadata.summary?.trim() || lines.find(line => !/[?？]/.test(line));
-		return { text: questions.length ? [...questions, ...(reason && !questions.includes(reason) ? [reason] : [])].join("\n") : clean };
+		const questions = [...new Set(lines.filter(line => /[?？]/.test(line)))];
+		const summary = metadata.summary?.trim();
+		const reason = summary && !questions.some(question => summary.includes(question) || question.includes(summary)) ? summary : lines.find(line => !/[?？]/.test(line));
+		return { text: questions.length ? [...questions, ...(reason ? [reason] : [])].join("\n") : clean };
 	}
 	return { text: metadata?.summary?.trim() || clean };
 }

@@ -4,6 +4,17 @@ import type { ConversationItem, ConversationActivity, ConversationContentSummary
 export type MessagePresentation = components["schemas"]["MessagePresentation"];
 export type MessageIdentity = components["schemas"]["MessageIdentity"];
 
+/** Older projections map durable outbox intake to unconfirmed. Keep it distinct from uncertain I/O. */
+export function pendingOutgoingMessage(item: ConversationItem): boolean {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action") return false;
+	const detail = item.detail as Record<string, unknown> | undefined;
+	// Reports also stay pending after unsuccessful/uncertain delivery attempts.
+	// Their last_error is retained here; never neutralize that unresolved evidence.
+	if (typeof detail?.diagnostic === "string" && detail.diagnostic.trim()) return false;
+	return item.presentation?.version === 1 && item.presentation.direction === "outgoing" && item.presentation.delivery.state === "unconfirmed"
+		&& detail?.version === 1 && detail.action === "message.outgoing" && detail.state === "pending";
+}
+
 /** Supported producer families; future contracts retain their original text. */
 export function compactMessagePresentation(item: ConversationItem): MessagePresentation | undefined {
 	const p = item.presentation;

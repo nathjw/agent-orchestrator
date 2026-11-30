@@ -15,6 +15,9 @@ export interface MessageRowProps {
 	text: string;
 	originalText?: string;
 	presentation?: MessagePresentation;
+	/** Batch receipt, explicitly separate from this report's own unknown delivery. */
+	carrierDelivery?: MessagePresentation["delivery"];
+	pendingDelivery?: boolean;
 	legacyIdentity?: MessageIdentity;
 	/** Older hosts: queue/progress are positive evidence; absence proves nothing. */
 	queued?: boolean;
@@ -41,29 +44,35 @@ export function MessageRow(props: MessageRowProps) {
 	const p = props.presentation;
 	const outgoing = p?.direction === "outgoing";
 	const metadata = p?.metadata;
-	const identity = (outgoing ? metadata?.recipient : metadata?.subject ?? metadata?.sender ?? metadata?.emitter) ?? props.legacyIdentity;
+	// Legacy report identity describes the author, never an outgoing recipient.
+	const identity = outgoing ? metadata?.recipient : metadata?.subject ?? metadata?.sender ?? metadata?.emitter ?? props.legacyIdentity;
 	const candidates = identity?.sessionId ? workspaces.filter((workspace) => !identity.projectId || workspace.id === identity.projectId)
 		.flatMap((workspace) => workspace.sessions.filter((session) => session.id === identity.sessionId)) : [];
 	const session = candidates.length === 1 ? candidates[0] : undefined;
 	const projectId = identity?.projectId ?? session?.workspaceId;
-	const name = identity?.displayName?.trim() || (session?.kind === "orchestrator" ? t("chat.messageRow.orchestrator") : session?.title?.trim()) || identity?.sessionId || t(identity?.kind === "daemon" ? "chat.messageRow.daemon" : "chat.messageRow.unknownAgent");
+	const name = identity?.displayName?.trim() || (session?.kind === "orchestrator" ? t("chat.messageRow.orchestrator") : session?.title?.trim()) || identity?.sessionId || t(identity?.kind === "daemon" ? "chat.messageRow.daemon" : outgoing ? metadata?.sourceKind === "worker_report" ? "chat.messageRow.projectOrchestrator" : "chat.messageRow.unknownRecipient" : "chat.messageRow.unknownAgent");
 	const href = identity?.sessionId && projectId ? `ao://sessions/${encodeURIComponent(projectId)}/${encodeURIComponent(identity.sessionId)}` : undefined;
-	const delivery = p?.delivery ?? (props.progress ? { state: "recorded", recordedAt: props.createdAt } : props.queued ? { state: "queued", queuedAt: props.createdAt } : { state: "unknown" });
+	const batch = !outgoing && Boolean(props.carrierDelivery);
+	const delivery = (batch ? props.carrierDelivery : p?.delivery) ?? (props.progress ? { state: "recorded", recordedAt: props.createdAt } : props.queued ? { state: "queued", queuedAt: props.createdAt } : { state: "unknown" });
 	// Outgoing never displays recipient input state, even on a malformed future record.
 	const knownState = ["queued", "processed", "sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? delivery.state : "unknown";
 	const state = outgoing && !["sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? "unconfirmed" : knownState;
-	const status = t(state === "failed" && outgoing ? "chat.messageRow.failedSend" : `chat.messageRow.${state}` as "chat.messageRow.unknown");
+	const pending = outgoing && state === "unconfirmed" && props.pendingDelivery;
+	const deliveryStatus = t(pending ? "chat.messageRow.pending" : state === "failed" && outgoing ? "chat.messageRow.failedSend" : `chat.messageRow.${state}` as "chat.messageRow.unknown");
+	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? t("chat.messageRow.batch") : t("chat.messageRow.batchStatus", { status: deliveryStatus }) : deliveryStatus;
 	const direction = t(outgoing ? "chat.messageRow.to" : "chat.messageRow.from");
 	const intent = metadata?.intent ?? (props.progress ? "progress" : "unknown");
 	const intentKeys = { request: "request", guidance: "guidance", decision_request: "decision", answer: "answer", progress: "progress", report: "report", response_result: "result", combined_result: "combined", task_start_request: "taskStart", workflow_followup: "followup" } as const;
 	const intentKey = Object.hasOwn(intentKeys, intent) ? intentKeys[intent as keyof typeof intentKeys] : "message";
 	const label = `${direction} ${name} · ${status}`;
 	const specialized = props.intentContent ?? (props.progress && !metadata ? { text: props.text } : messageIntent(props.text, metadata, props.legacyState));
-	const attention = (!props.superseded && specialized.attention) || ["failed", "unconfirmed", "cancelled"].includes(state) || intent === "decision_request";
+	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !batch) || intent === "decision_request";
 	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
 	// Questions stay visible even when a sender supplied a less useful summary.
-	const questions = text.split(/\n+/).filter((line) => /[?？]/.test(line)).join("\n");
-	const preview = props.reportProjectionMissing ? text : specialized.text;
+	const excerpt = props.reportProjectionMissing ? text : specialized.text;
+	const questionLines = [...new Set(text.split(/\n+/).filter((line) => /[?？]/.test(line)))];
+	const preview = excerpt && questionLines.find(line => line.includes(excerpt)) || excerpt;
+	const questions = questionLines.filter(line => !preview.includes(line)).join("\n");
 	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
 		: state === "recorded" ? [["recorded", delivery.recordedAt]]
 		: state === "queued" ? [["queued", delivery.queuedAt]]
@@ -76,7 +85,7 @@ export function MessageRow(props: MessageRowProps) {
 			{href ? <SessionLabelLink href={href} className="font-medium text-foreground hover:underline">{name}</SessionLabelLink> : <span className="font-medium text-foreground">{name}</span>}
 			<span>{t(`chat.messageRow.${intentKey}` as "chat.messageRow.message")}</span>
    {specialized.label && <span className={cn("font-medium", specialized.attention && !props.superseded && "text-status-needs-you")}>{t(specialized.label)}</span>}
-			<span className={cn("font-medium", attention && "text-status-needs-you")} title={state === "processed" ? t("chat.messageRow.processedHelp") : state === "recorded" ? t("chat.messageRow.recordedHelp") : undefined}>{status}</span>
+			<span className={cn("font-medium", attention && "text-status-needs-you")} title={batch ? t("chat.messageRow.batchHelp") : state === "processed" ? t("chat.messageRow.processedHelp") : state === "recorded" ? t("chat.messageRow.recordedHelp") : undefined}>{status}</span>
 			<span className="ml-auto flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
 				{times.map(([kind, value]) => { const date = value ? new Date(value) : undefined; const valid = date && !Number.isNaN(date.valueOf()); return <span key={kind} className="inline-flex gap-1">
 					{state === "processed" && <span>{t(`chat.messageRow.${kind}` as "chat.messageRow.queued")}</span>}
@@ -85,8 +94,8 @@ export function MessageRow(props: MessageRowProps) {
 			</span>
 		</div>
 		{props.reportProjectionMissing && <p className="mt-1 text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
-		<p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>
-		{questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{questions}</p>}
+		<p className={cn("mt-1 whitespace-pre-wrap", !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && !/[?？]/.test(preview) && "line-clamp-2")}>{preview || (!props.reportProjectionMissing && t("chat.intent.noResponse"))}</p>
+		{questions && !props.reportProjectionMissing && !specialized.attention && intent !== "decision_request" && <p className="mt-1 whitespace-pre-wrap">{questions}</p>}
 		{props.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{props.diagnostic.slice(0, 2000)}</p>}
 		{specialized.diagnostic && <p className="mt-1 whitespace-pre-wrap text-status-needs-you">{specialized.diagnostic}</p>}
   {specialized.explanation && <p className="mt-1 text-xs text-muted-foreground">{t(specialized.explanation)}</p>}
@@ -105,7 +114,7 @@ export function MessageRow(props: MessageRowProps) {
     <ChatMarkdown text={text} safeOrigin className="text-sm" />
 				{props.children}
 				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{props.originalText ?? props.text}</pre>
-				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
+				<pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-background p-2">{JSON.stringify({ presentation: p, carrierDelivery: props.carrierDelivery, pendingDelivery: props.pendingDelivery, identity, reportState: props.legacyState, content: props.content, envelope: props.envelope }, null, 2)}</pre>
 			</div>
 		</details>
 	</article>;

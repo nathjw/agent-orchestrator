@@ -125,11 +125,25 @@ state is unknown, never processed. Structured facts always take precedence.
 Outgoing rows never display recipient processing times. Known states without
 exact times say “Time unavailable”. Questions and failure diagnostics remain
 outside Details even when the normal preview is clamped to two lines.
+Question punctuation alone does not make prose urgent: questions already in the
+preview are shown once, without clamping; questions omitted by an authored summary
+remain visible in ordinary text. Declared decisions and failures retain their
+attention labels. An exact v1 outgoing activity with `state=pending` displays
+“Pending delivery” without a receipt time, even on hosts whose projection calls
+pending intake `unconfirmed`. Pending records with a nonempty diagnostic retain
+“Delivery unconfirmed”: report retries also remain pending until acknowledged,
+and that state alone does not establish clean intake. Outgoing report rows keep
+their unresolved producer diagnostic visible outside Details; confirmed retries
+retain earlier diagnostics in Details only. Uncertain attempts retain
+“Delivery unconfirmed”.
 
 Recorded identity names take precedence over current names. Missing names resolve
 only against `ChatLinkProvider`'s owning-host workspaces and an unambiguous session;
 otherwise the original ID is displayed. Explicit project/session IDs form exact
 canonical links through that provider, including artifact links in full text.
+Outgoing rows never fall back to the author's identity. Reports without a captured
+recipient identify the destination role as “Project orchestrator”, without a
+session link; other outgoing messages say “Recipient not recorded”.
 Attachment files use the receiving Chat's session and host API. Retained outgoing
 content JSON and full steer requests are decoded for attachment display while
 their original envelopes stay inspectable. Native Details
@@ -173,7 +187,10 @@ Report carriers expand into top-level source rows with retained report texts and
 outputs; there is no Agent Reports disclosure in the thin client. A human carrier
 keeps its own message, including in the queued-prompt dock. Each coalesced source
 has unknown delivery because carrier processing does not prove every retained
-source was included. Outgoing single-report rows keep their own Sent facts. Older
+source was included. The UI labels the carrier's state and exact clocks explicitly
+as “Report batch”, keeping that receipt separate from each source's unknown
+delivery in Details. Missing batch receipts show a neutral “Report batch” label.
+Outgoing single-report rows keep their own Sent facts. Older
 reports retain supersession context and their original text. Nothing deletes or
 rewrites duplicates in native history.
 

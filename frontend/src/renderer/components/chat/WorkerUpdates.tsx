@@ -26,8 +26,13 @@ import { usePlainReferences } from "./agent-prose";
 export { usePlainReferences } from "./agent-prose";
 
 import type { MessagePresentation } from "../../../thin-client/renderer/message-row";
+import { pendingOutgoingMessage } from "../../../thin-client/renderer/message-row";
 export interface WorkerUpdate {
 	reportProjectionMissing?: boolean;
+	carrierDelivery?: MessagePresentation["delivery"];
+	pendingDelivery?: boolean;
+	diagnostic?: string;
+	envelope?: unknown;
  presentation?: MessagePresentation;
  outputs?: NonNullable<NonNullable<MessagePresentation["reports"]>[number]["outputs"]>;
 	key: string;
@@ -102,19 +107,24 @@ export function cachedBy<T>(read: (item: ConversationItem) => T): (item: Convers
  * What a worker sent, when this item is one: a direct `ao send` (a message, or a
  * steer when it arrived mid-turn) or a batch of reports.
  */
-/** Report sources keep unknown delivery: a carrier receipt is not a receipt for each report. */
+/** Keep the carrier receipt separate: it is not a receipt for each retained report. */
 export function structuredReportUpdates(item: ConversationItem): WorkerUpdate[] | undefined {
  const p = item.presentation;
  if (!p || p.version !== 1 || p.metadata?.version !== 1 || p.metadata.sourceKind !== "worker_report") return undefined;
  const originalText = item.kind === "message" ? item.text : item.detail?.text ?? item.summary;
+ const detail = item.kind === "activity" ? item.detail as Record<string, unknown> | undefined : undefined;
+ const diagnostic = p.direction === "outgoing" && !["sent", "recorded"].includes(p.delivery.state) && typeof detail?.diagnostic === "string" ? detail.diagnostic : undefined;
  const sources = p.metadata.sources?.length ? p.metadata.sources : p.metadata.reportId ? [p.metadata] : [];
  return sources.map(source => {
   const report = p.reports?.find(report => report.id === source.reportId);
   const identity = source.sender ?? source.emitter;
+  const carried = source !== p.metadata;
   return { key: `${item.id}:${source.reportId ?? source.id}`, state: source.reportState || "information",
    name: identity.displayName || identity.sessionId || "", sessionId: identity.sessionId, projectId: identity.projectId,
    body: report?.text ?? originalText, originalText, reportProjectionMissing: !report,
    createdAt: item.createdAt, outputs: report?.outputs,
+   carrierDelivery: carried ? p.delivery : undefined, pendingDelivery: pendingOutgoingMessage(item), diagnostic,
+   envelope: item.kind === "activity" ? { detail, replacedTools: item.messageTools } : undefined,
    presentation: { ...p, embedded: false, metadata: source, reports: report ? [report] : [],
     delivery: sources.length === 1 && source === p.metadata ? p.delivery : { state: "unknown" } } };
  });
@@ -360,8 +370,8 @@ function WorkerUpdateRow({ update, queued }: { update: WorkerUpdate; queued?: bo
 	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
 	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
 	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
-		<CoordinationPost reportProjectionMissing={update.reportProjectionMissing} presentation={update.presentation} id={update.key} text={text} originalText={update.originalText ?? update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
-			artifacts={<>{update.outputs?.map((output, i) => output.kind === "artifact" ? <ArtifactPathCode key={i} text={artifactReference(output.reference, update.sessionId)}>{output.label || output.reference.split("/").at(-1)}</ArtifactPathCode> : <ChatMarkdown key={i} text={output.reference} safeOrigin />)}{artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined}</>} />
+		<CoordinationPost reportProjectionMissing={update.reportProjectionMissing} presentation={update.presentation} carrierDelivery={update.carrierDelivery} pendingDelivery={update.pendingDelivery} diagnostic={update.diagnostic} envelope={update.envelope} id={update.key} text={text} originalText={update.originalText ?? update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
+			artifacts={<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">{update.outputs?.map((output, i) => output.kind === "artifact" ? <ArtifactPathCode key={i} text={artifactReference(output.reference, update.sessionId)}>{output.label || output.reference.split("/").at(-1)}</ArtifactPathCode> : <ChatMarkdown key={i} text={output.reference} safeOrigin />)}{artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined}</div>} />
 	);
 	return (
 		<div className="min-w-0 text-xs" data-testid="worker-update">
