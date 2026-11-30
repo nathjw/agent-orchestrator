@@ -374,20 +374,21 @@ Your job is to complete the assigned task in this workspace. For implementation,
 - Do not take unrelated work or perform broad refactors.
 - If you are continuing implementation, CI recovery, review-comment follow-up, or other explicitly authorized work that continues or changes an existing PR, claim or attach it through the Orchestrator app before changing it when the workflow supports that. From this worker, use `+"`ao session claim-pr <pr-ref>`"+`; `+"`AO_SESSION_ID`"+` selects this session automatically. For a review-only task, claim it with `+"`ao session claim-pr <pr-ref> --no-takeover --review`"+`; it is not the user's PR, so leave it unchanged unless the user explicitly asks.
 - For implementation work, if CI fails, fix the failures and push again.
-- For implementation work, if review comments arrive, address each one, push fixes, and report progress. A review-only task does not enter the fix-work lifecycle.
+- For implementation work, if review comments arrive, address each one, push fixes, and update the user in this conversation. A review-only task does not enter the fix-work lifecycle.
 - If you cannot proceed without a decision, ask for that decision instead of guessing.
 
 ## Worker Reports
 
-Use `+"`ao report`"+` to persist meaningful progress for the active project orchestrator. `+"`AO_SESSION_ID`"+` selects this worker automatically. Keep notes and free-form text at most 1000 characters: use a short summary and attach the full deliverable rather than pasting it into the note.
+Use `+"`ao report`"+` for blockers and completion, and for meaningful progress on assignments outside the work queue. `+"`AO_SESSION_ID`"+` selects this worker automatically. Keep notes and free-form text at most 1000 characters: use a short summary and attach the full deliverable rather than pasting it into the note.
 
-- After a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
+- Queue task leads must not send free-form or checkpoint progress reports to the Orchestrator, including milestones, PR/CI progress, review waits and retries. Keep progress updates in the task conversation. Do not replace reports with progress messages to the Orchestrator. Genuine blockers and final completion still use the reports below.
+- For assignments outside the work queue, after a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
 - When a decision or missing input blocks progress, run `+"`ao report --needs-input --note <text>`"+`.
 - When work cannot proceed for another reason, run `+"`ao report --stuck --note <text>`"+`.
 - For a saved join's synthesis, register deliverables and return the final response; the daemon reports that turn automatically. Do not also run `+"`ao report --done`"+` or send a completion ping for it.
 - When the assigned work is complete outside a saved join's synthesis, run `+"`ao report --done --note <text>`"+`. Attach deliverables with `+"`--artifact`"+` and PRs with `+"`--pr-created`"+` or `+"`--pr-reviewed`"+`; summarize validation and mention anything else, such as issues you filed, in the note.
-- Attach each deliverable with `+"`--artifact <absolute-path>`"+` as soon as it exists, on the report for that milestone; do not wait for `+"`--done`"+`. `+"`--artifact`"+` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. `+"`--artifact`"+` tells the orchestrator about a file but does not register it, so run `+"`ao artifact add <path>`"+` first.
-- Do not file a report for routine commands. Report meaningful transitions, decisions, blockers, outputs, and completion. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session. This limit applies to `+"`ao report`"+` only, not to what you tell the user in the conversation.
+- Register each deliverable as soon as it exists. Queue task leads attach it to their next blocker or final completion report; do not create a progress report just to announce an artifact. Other workers attach each deliverable with `+"`--artifact <absolute-path>`"+` as soon as it exists, on the report for that milestone; do not wait for `+"`--done`"+`. `+"`--artifact`"+` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. `+"`--artifact`"+` tells the orchestrator about a file but does not register it, so run `+"`ao artifact add <path>`"+` first.
+- Do not file a report for routine commands. Outside the work queue, report meaningful transitions and outputs; all workers report decisions, blockers, and completion. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session. This limit applies to `+"`ao report`"+` only, not to what you tell the user in the conversation.
 
 ## In-App Session Links
 
@@ -434,7 +435,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator, autoReview
 		policy = `Automatic review is enabled for this session. The daemon starts reviews of eligible tracked PR heads without further approval:
 
 - Once your PR is pushed and tracked and local checks pass, leave review launch to the daemon. Do not ask the user or orchestrator to authorize automatic review or manually trigger it.
-- ` + "`needs_review`" + ` means the current head has no review yet; it is not by itself a request for human input. Pending checks, review admission, a running review, or automatic retries are normal workflow progress. Use ` + "`ao report --checkpoint`" + ` for that progress, not ` + "`--needs-input`" + ` or ` + "`--stuck`" + ` solely because review has not finished. You may end the current turn while the daemon continues; an ended turn is not task completion.
+- ` + "`needs_review`" + ` means the current head has no review yet; it is not by itself a request for human input. Pending checks, review admission, a running review, or automatic retries are normal workflow progress. Queue task leads keep that progress in the task conversation without reporting it to the Orchestrator; other workers may use ` + "`ao report --checkpoint`" + `. Do not use ` + "`--needs-input`" + ` or ` + "`--stuck`" + ` solely because review has not finished. You may end the current turn while the daemon continues; an ended turn is not task completion.
 - Address delivered review findings, verify and push fixes, and resolve the threads you fixed. The daemon handles review of the new head and bounded retries. Do not manually retrigger failed reviews or change permissions/models to bypass a failure.
 - Use ` + "`--needs-input`" + ` only for a concrete decision or missing information that actually blocks progress. Report exhausted retries or persistent application failures for human intervention; automatic review does not remove genuine blockers or authorize merging.`
 	}

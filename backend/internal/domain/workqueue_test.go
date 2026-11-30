@@ -6,6 +6,31 @@ import (
 	"testing"
 )
 
+func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
+	for _, autoMerge := range []bool{false, true} {
+		prompt := WorkQueueWorkflowInstructions(WorkQueueItem{
+			ID: "wq-" + strings.Repeat("i", 64), ProjectID: ProjectID(strings.Repeat("p", 8192)),
+			Settings: WorkQueueSettings{AutoMerge: autoMerge},
+		})
+		if prompt != WorkQueueWorkflowInstructions(WorkQueueItem{Settings: WorkQueueSettings{AutoMerge: autoMerge}}) {
+			t.Errorf("autoMerge=%v: identifiers changed the rendered instructions", autoMerge)
+		}
+		if size := len(prompt + "\n\nFollow-up:\n" + strings.Repeat("x", 2048)); size > 4096 {
+			t.Errorf("autoMerge=%v: corrective payload is %d bytes, exceeds 4096", autoMerge, size)
+		}
+		for _, want := range []string{
+			"Keep progress here",
+			"no free-form/checkpoint reports or Orchestrator updates",
+			"Register artifacts now",
+			"attach to reports for missing input, blockers or completion only",
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)
+			}
+		}
+	}
+}
+
 func TestWorkQueueSettingsValidation(t *testing.T) {
 	valid := WorkQueueSettings{Lead: RoleOverride{Harness: HarnessOpenCodeV2, AgentConfig: AgentConfig{Model: "local/model", Effort: "max", Permissions: PermissionModeBypassPermissions}}, Mode: SessionModeChat, TaskAgents: []AgentPreset{}}
 	if err := valid.Validate(); err != nil {

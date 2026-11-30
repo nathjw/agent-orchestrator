@@ -47,8 +47,17 @@ func TestQueuePublishingContextRequiresCurrentLeadProvenance(t *testing.T) {
 			if err != nil || (prompt != "") != tc.want {
 				t.Fatal(prompt, err)
 			}
-			if tc.want && (!strings.Contains(prompt, "push it") || !strings.Contains(prompt, "Auto merge is enabled") || !strings.Contains(prompt, "Direct human read-only, local-only") || !strings.Contains(prompt, "Never diagnose or delegate diagnosis")) {
-				t.Fatal("queue context lost scope/restrictions", prompt)
+			if tc.want {
+				for _, want := range []string{
+					"push it", "Auto merge is enabled", "Direct human read-only, local-only",
+					"Never diagnose or delegate diagnosis",
+					"no free-form/checkpoint reports or Orchestrator updates",
+					"attach to reports for missing input, blockers or completion only",
+				} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("queue context missing %q", want)
+					}
+				}
 			}
 		})
 	}

@@ -258,7 +258,8 @@ func TestCorrectiveMessageHasDurableCompletionAndKeepsItsIdentity(t *testing.T) 
 	}
 	sink := &queueMessageSink{}
 	rt := SessionRuntime{Store: st, Coordination: coordination.New(coordination.Deps{Store: st, Messenger: sink})}
-	i := domain.WorkQueueItem{ID: "item", OrchestratorID: caller.ID, LeadSessionID: lead.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	// Long valid IDs also leave the derived corrective request ID within its 96-byte limit.
+	i := domain.WorkQueueItem{ID: "wq-" + strings.Repeat("i", 48), ProjectID: domain.ProjectID(strings.Repeat("p", 170)), OrchestratorID: caller.ID, LeadSessionID: lead.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
 	first, err := rt.Message(t.Context(), i, "fix-pr", "Push this branch and open its PR.", "steer")
 	if err != nil {
 		t.Fatal(err)
@@ -277,8 +278,32 @@ func TestCorrectiveMessageHasDurableCompletionAndKeepsItsIdentity(t *testing.T) 
 	if _, err := rt.Message(t.Context(), i, "fix-pr", "Different work", "steer"); err == nil {
 		t.Fatal("changed request reused identity")
 	}
-	if _, err := rt.Message(t.Context(), i, "max-length", strings.Repeat("x", 2048), "queue"); err != nil {
-		t.Fatal("documented message budget failed", err)
+	for _, tc := range []struct {
+		name, delivery string
+		projectLength  int
+	}{
+		{"long-queue", "queue", 170},
+		{"long-steer", "steer", 170},
+		{"oversized-queue", "queue", 8192},
+		{"oversized-steer", "steer", 8192},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := i
+			item.ProjectID = domain.ProjectID(strings.Repeat("p", tc.projectLength))
+			message := strings.Repeat("x", 2048)
+			calls := sink.calls
+			work, err := rt.Message(t.Context(), item, "max-length-"+tc.name, message, tc.delivery)
+			if err != nil {
+				t.Fatalf("documented message budget failed (%d composed bytes): %v", len(domain.WorkQueueWorkflowInstructions(item)+"\n\nFollow-up:\n"+message), err)
+			}
+			var input coordination.Input
+			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
+				t.Fatal(err)
+			}
+			if len(input.Message) > 4096 || !strings.HasSuffix(input.Message, "\n\nFollow-up:\n"+message) || sink.calls != calls+1 {
+				t.Fatal("full operator message was not delivered within the transport budget", len(input.Message), sink.calls-calls)
+			}
+		})
 	}
 }
 

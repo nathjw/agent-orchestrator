@@ -38,6 +38,12 @@ using the saved prompt and settings. After confirmed startup it sends a deduplic
 Orchestrator command or acknowledgement is required; notice delivery does not gate
 task progress.
 
+Queue task leads keep routine progress in their task conversation. They do not
+send free-form or checkpoint reports to the Orchestrator for milestones, PR/CI
+progress, review waits or retries. They still report genuine blockers, decisions
+and final completion. Artifacts are registered when ready and attached to the
+next blocker or completion report, without a separate progress report.
+
 The launch request's completion notice to the orchestrator is also informational.
 Once that request has finished with known delivery, its pending notification does
 not prevent a settled, reviewed task from merging or releasing its queue lane.
@@ -119,8 +125,9 @@ including queue/task overrides and saved choices on restore. When enabled, the
 daemon owns review launch without another approval request. Waiting for checks,
 review admission or bounded retries is checkpoint progress, not a `needs_input`
 report by itself. Concrete decisions, missing information and exhausted recovery
-still require attention. With automatic review off, the project's worker-request
-or ask-before-review policy applies.
+still require attention. Queue leads keep this progress in the task conversation
+without sending checkpoint reports to the Orchestrator. With automatic review off,
+the project's worker-request or ask-before-review policy applies.
 
 ## Artifacts and inspection
 
