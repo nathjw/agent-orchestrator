@@ -51,8 +51,8 @@ func TestQueuePublishingContextRequiresCurrentLeadProvenance(t *testing.T) {
 				for _, want := range []string{
 					"push it", "Auto merge is enabled", "Direct human read-only, local-only",
 					"Never diagnose or delegate diagnosis",
-					"no free-form/checkpoint reports or replacement Orchestrator messages",
-					"Report missing input, blockers and completed workflows only",
+					"no free-form/checkpoint reports or Orchestrator updates",
+					"attach to reports for missing input, blockers or completion only",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("queue context missing %q", want)

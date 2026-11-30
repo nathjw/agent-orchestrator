@@ -9,15 +9,17 @@ import (
 func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
 	for _, autoMerge := range []bool{false, true} {
 		prompt := WorkQueueWorkflowInstructions(WorkQueueItem{
-			ID: "wq-test", ProjectID: "project",
+			ID: "wq-" + strings.Repeat("i", 64), ProjectID: ProjectID(strings.Repeat("p", 70)),
 			Settings: WorkQueueSettings{AutoMerge: autoMerge},
 		})
+		if size := len(prompt + "\n\nFollow-up:\n" + strings.Repeat("x", 2048)); size > 4096 {
+			t.Errorf("autoMerge=%v: corrective payload is %d bytes, exceeds 4096", autoMerge, size)
+		}
 		for _, want := range []string{
-			"Keep progress in this conversation",
-			"no free-form/checkpoint reports or replacement Orchestrator messages",
-			"Register artifacts when ready",
-			"attach them to genuine blocker or completion reports",
-			"Report missing input, blockers and completed workflows only",
+			"Keep progress here",
+			"no free-form/checkpoint reports or Orchestrator updates",
+			"Register artifacts now",
+			"attach to reports for missing input, blockers or completion only",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)
