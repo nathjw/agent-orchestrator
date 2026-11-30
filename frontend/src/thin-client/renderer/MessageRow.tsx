@@ -82,6 +82,7 @@ export function MessageRow(props: MessageRowProps) {
 	const hasAdditionalText = normalize(fullText || emptyText) !== normalize(compactText);
 	const bodyId = useId();
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const [previewHasFocus, setPreviewHasFocus] = useState(false);
 	const [overflow, setOverflow] = useState({ text: preview, clipped: false });
 	const hasDetails = hasAdditionalText || (canClamp && overflow.text === preview && overflow.clipped);
 	const open = hasDetails && requestedOpen;
@@ -95,7 +96,7 @@ export function MessageRow(props: MessageRowProps) {
 		const measure = () => {
 			if (!node.clientHeight) return; // Hidden rows have no reliable layout yet.
 			const lineHeight = Number.parseFloat(getComputedStyle(node).lineHeight) || 20;
-			const clipped = node.scrollHeight > (open ? lineHeight * 2 : node.clientHeight) + 1;
+			const clipped = node.scrollHeight > (open || previewHasFocus ? lineHeight * 2 : node.clientHeight) + 1;
 			setOverflow(current => current.text === preview && current.clipped === clipped ? current : { text: preview, clipped });
 		};
 		measure();
@@ -104,7 +105,7 @@ export function MessageRow(props: MessageRowProps) {
 		observer.observe(node);
 		if (node.firstElementChild) observer.observe(node.firstElementChild);
 		return () => observer.disconnect();
-	}, [preview, fullText, open, canClamp]);
+	}, [preview, fullText, open, canClamp, previewHasFocus]);
 	const times: [string, string | null | undefined][] = state === "sent" ? [["sent", delivery.sentAt]]
 		: state === "recorded" ? [["recorded", delivery.recordedAt]]
 		: state === "queued" ? [["queued", delivery.queuedAt]]
@@ -127,7 +128,15 @@ export function MessageRow(props: MessageRowProps) {
 		</div>
 		<div id={bodyId} data-testid="message-content" className="mt-1 space-y-2">
 			{props.reportProjectionMissing && <p className="text-xs text-muted-foreground">{t("chat.intent.reportUnavailable")}</p>}
-			<div ref={bodyRef} data-message-body onFocusCapture={() => { if (!open && !hasAdditionalText && canClamp && overflow.clipped) setOpen(true); }} className={cn(!open && canClamp && "line-clamp-2")}>
+			<div ref={bodyRef} data-message-body
+				onFocusCapture={() => {
+					// Keep differing previews mounted: the focused control may exist only
+					// in the summary, or move to a different Markdown node in the full body.
+					if (hasAdditionalText) setPreviewHasFocus(true);
+					else if (!open && canClamp && overflow.clipped) setOpen(true);
+				}}
+				onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPreviewHasFocus(false); }}
+				className={cn(!open && !previewHasFocus && canClamp && "line-clamp-2")}>
 				<ChatMarkdown text={(open ? fullText : preview) || emptyText} safeOrigin className="text-sm" />
 			</div>
 			{!open && showQuestions && <ChatMarkdown text={questions} safeOrigin className="text-sm" />}

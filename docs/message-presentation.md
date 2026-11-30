@@ -155,9 +155,12 @@ it, so title-only workflow metadata never replaces a task's full prompt.
 Attachments and artifact actions remain after the body, including while expanded.
 Details appears only when the complete text differs from the preview or the
 rendered preview overflows its two-line limit. Overflow is remeasured on resize;
-urgent questions and failures remain unclamped. Short complete messages have no
-Details control. Diagnostics is directly available for those messages, and is
-revealed when a longer message is expanded. It always starts closed and retains
+urgent questions and failures remain unclamped. Keyboard focus temporarily
+unclamps a differing preview without replacing its Markdown, keeping summary-only
+links visible and focused. Leaving the preview restores truncation; selecting
+Details reveals the full body. Short complete messages have no Details control.
+Diagnostics is directly available for those messages, and is revealed when a
+longer message is expanded. It always starts closed and retains
 raw text, source JSON and exact result inspection commands.
 
 Outgoing events remain outside Worked for and activity folds. A completed single

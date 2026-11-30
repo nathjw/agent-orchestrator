@@ -129,3 +129,34 @@ it("reveals a clipped link when keyboard navigation reaches the message body", a
 	expect(button).toHaveAttribute("aria-expanded", "true");
 	expect(document.querySelector("[data-message-body]")).not.toHaveClass("line-clamp-2");
 });
+
+it.each(["contained summary", "summary-only links", "structured excerpt"])("reveals focused controls in a differing %s without replacing them", async kind => {
+	vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 200 : 0; });
+	vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-message-body") ? 40 : 0; });
+	const summary = "Context. ".repeat(40) + "[Report](ao://sessions/project/worker/artifacts/report.md) [Evidence](ao://sessions/project/worker/artifacts/evidence.md)";
+	const p = presentation(kind === "structured excerpt" ? "work_result" : "agent_message");
+	if (kind === "structured excerpt") { p.metadata!.result = { text: summary }; p.metadata!.requestedTurnOutcome = "completed"; }
+	else p.metadata!.summary = summary;
+	const text = kind === "contained summary" ? summary + "\n\nAdditional original detail." : "Additional original detail.";
+	render(<MessageRow id="summary-keyboard" text={text} presentation={p} />);
+	const body = document.querySelector("[data-message-body]")!;
+	const report = screen.getByRole("link", { name: "Report" });
+	const evidence = screen.getByRole("link", { name: "Evidence" });
+	const details = screen.getByRole("button", { name: /^Details:/ });
+	expect(body).toHaveClass("line-clamp-2");
+	await userEvent.tab();
+	expect(report).toHaveFocus();
+	expect(screen.getByRole("link", { name: "Report" })).toBe(report);
+	expect(body).not.toHaveClass("line-clamp-2");
+	expect(details).toHaveAttribute("aria-expanded", "false");
+	await userEvent.tab();
+	expect(evidence).toHaveFocus();
+	expect(body).not.toHaveClass("line-clamp-2");
+	await userEvent.tab();
+	expect(details).toHaveFocus();
+	expect(body).toHaveClass("line-clamp-2");
+	await userEvent.keyboard("{Enter}");
+	expect(details).toHaveAttribute("aria-expanded", "true");
+	expect(body).not.toHaveClass("line-clamp-2");
+	expect(body).toHaveTextContent("Additional original detail.");
+});

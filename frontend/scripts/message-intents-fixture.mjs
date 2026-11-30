@@ -1,6 +1,6 @@
 /** Disposable display facts, no real agents or model interaction. */
 const layoutFocus = process.env.AO_THIN_SMOKE_MESSAGE_LAYOUT_ONLY === "1";
-export const intentCases = layoutFocus ? ["task_prompt", "short_result", "long_result", "attachments", "metadata"] : ["decision", "answer", "checkpoint", "stuck", "needs_input", "done", "completed", "failed", "interrupted", "cancelled", "delivery_unknown", "join", "missing", "start_requested", "started", "followup", "resuming", "paused", "unknown", "truncated_report"];
+export const intentCases = layoutFocus ? ["task_prompt", "short_result", "long_result", "attachments", "metadata", "summary_link", "summary_only_link"] : ["decision", "answer", "checkpoint", "stuck", "needs_input", "done", "completed", "failed", "interrupted", "cancelled", "delivery_unknown", "join", "missing", "start_requested", "started", "followup", "resuming", "paused", "unknown", "truncated_report"];
 export function messageIntentsConversation(phase) {
  const name = intentCases[phase], at = "2026-11-28T01:00:00Z";
  const identity = { kind: "session", sessionId: "smoke-child", projectId: "smoke-project", displayName: "Accessibility review" };
@@ -51,6 +51,11 @@ export function messageIntentsConversation(phase) {
   text = "Keyboard navigation checks passed.\n\nThe remaining screen reader check needs a separate test account. Keep the original keyboard shortcut and verify the narrow settings layout before publishing.";
   context = { reportId: "fixture-report", reportState: "checkpoint", sender: identity, summary: "Keyboard checks passed." };
  }
+ if (["summary_link", "summary_only_link"].includes(name)) {
+  const summary = "Keyboard checks passed with additional context to review. ".repeat(10) + "[Review report](ao://sessions/smoke-project/smoke-child/artifacts/report.md)";
+  context = { summary };
+  text = (name === "summary_link" ? summary + "\n\n" : "") + "Additional original detail about the screen reader check.";
+ }
  const metadata = { version: 1, id: "fixture-notice", sourceKind, intent, emitter: { kind: "daemon" }, subject: identity, requestId: "fixture-result", ...context };
  const presentation = { version: 1, direction: "incoming", metadata, source: { kind: "conversation_message", id: "fixture-notice" }, text: { kind: "conversation_message", id: "fixture-notice", field: "text" }, delivery: { state: "queued", queuedAt: at } };
  if (sourceKind === "worker_report") presentation.reports = [{ id: "fixture-report", text, outputs: [{ kind: "artifact", reference: "report.md", label: "Review report" }] }];
@@ -80,6 +85,25 @@ export async function verifyMessageIntents({ page, app, expect, evidence, join, 
    const body = baseline ? undefined : await row.locator("[data-message-body]").elementHandle();
    const attachment = !baseline && ["task_prompt", "attachments"].includes(name) ? await row.locator("[data-message-attachments]").elementHandle() : undefined;
    await page.screenshot({ path: join(evidence, `intent-${name}-${width}-${theme}-${baseline ? "before" : "after"}.png`) });
+   if (!baseline && ["summary_link", "summary_only_link"].includes(name)) {
+    const preview = row.locator("[data-message-body]");
+    const link = preview.getByRole("link", { name: "Review report" });
+    const originalLink = await link.elementHandle();
+    const clipped = () => link.evaluate(node => node.getBoundingClientRect().bottom > node.closest("[data-message-body]").getBoundingClientRect().bottom + 1);
+    await expect(preview).toHaveClass(/line-clamp-2/);
+    if (!(await clipped())) throw new Error(`Expected clipped preview link: ${name} ${width}`);
+    await row.getByRole("link", { name: "Accessibility review", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(link).toBeFocused();
+    await expect(preview).not.toHaveClass(/line-clamp-2/);
+    if (await clipped()) throw new Error(`Focused link remains clipped: ${name} ${width}`);
+    if (!(await originalLink.evaluate(node => node.isConnected && document.activeElement === node))) throw new Error(`Focused link replaced: ${name}`);
+    await expect(row.getByRole("button", { name: /^Details:/ })).toHaveAttribute("aria-expanded", "false");
+    await page.screenshot({ path: join(evidence, `intent-${name}-${width}-${theme}-focused-after.png`) });
+    await page.keyboard.press("Tab");
+    await expect(row.getByRole("button", { name: /^Details:/ })).toBeFocused();
+    await expect(preview).toHaveClass(/line-clamp-2/);
+   }
    const control = baseline ? row.locator(":scope > details > summary") : row.getByRole("button", { name: /^Details:/ });
    if (!baseline && name === "short_result") await expect(control).toHaveCount(0);
    if (!baseline && ["task_prompt", "long_result", "attachments", "metadata"].includes(name)) await expect(control).toHaveCount(1);
