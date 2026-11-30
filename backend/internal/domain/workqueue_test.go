@@ -13,16 +13,11 @@ func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
 			Settings: WorkQueueSettings{AutoMerge: autoMerge},
 		})
 		for _, want := range []string{
-			"Do not send free-form or checkpoint progress reports",
-			"ao report <text> or ao report --checkpoint",
-			"milestones, PR/CI progress, review waits and retries",
-			"do not replace reports with progress messages to the Orchestrator",
-			"Register artifacts as soon as they exist",
-			"attach them to the next genuine blocker or final completion report",
-			"ao report --needs-input for decisions or missing input",
-			"ao report --stuck for genuine blockers",
-			"ao report --done only when the saved workflow is complete",
-			"saved joins still report their synthesis automatically",
+			"Keep progress in this conversation",
+			"no free-form/checkpoint reports or replacement Orchestrator messages",
+			"Register artifacts when ready",
+			"attach them to genuine blocker or completion reports",
+			"Report missing input, blockers and completed workflows only",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)
