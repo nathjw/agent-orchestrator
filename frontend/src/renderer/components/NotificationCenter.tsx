@@ -629,7 +629,8 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 				side={renderSidebarTrigger ? "right" : "bottom"}
 				align={renderSidebarTrigger ? "start" : "end"}
 				aria-label={t("notify.title")}
-				className="flex max-h-[calc(100dvh-5rem)] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
+				className="flex max-h-[min(calc(100dvh-1rem),var(--radix-popover-content-available-height))] w-notification-width max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg p-0 [&_button]:transition-none [&_a]:transition-none"
+				collisionPadding={8}
 				sideOffset={6}
 			>
 				<div className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-border px-3">
@@ -725,7 +726,7 @@ export function NotificationCenter({ style, renderSidebarTrigger, onOpenSession,
 						<>
 						<div
 						aria-busy={allQuery.isFetchingNextPage || remoteLoadingEarlierHost !== null}
-						className="board-scrollbar min-h-0 max-h-notification-max-height overflow-x-hidden overflow-y-auto overscroll-contain"
+						className="board-scrollbar min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain"
 						onScroll={loadEarlierOnScroll}
 						role="list"
 					>

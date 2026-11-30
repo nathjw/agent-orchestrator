@@ -349,7 +349,6 @@
 	--size-kanban-glow: 130px;
 	--size-kv-label: 74px;
 	--size-notification-width: 460px;
-	--size-notification-max-height: 420px;
 	--size-select-menu-max: 320px; /* agent/select dropdown scroll cap (was max-h-80) */
 	--size-settings-menu-width: 20rem; /* settings option menus — matches agent picker box width */
 	--size-settings-agent-menu-min-width: 20rem; /* agent harness picker — fixed width for status columns */

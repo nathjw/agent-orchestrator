@@ -236,7 +236,6 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-session-tab-max: var(--size-session-tab-max);
 	--spacing-board-empty: var(--size-board-empty);
 	--spacing-notification-width: var(--size-notification-width);
-	--spacing-notification-max-height: var(--size-notification-max-height);
 	--spacing-select-menu-max: var(--size-select-menu-max);
 	--spacing-notification-icon: var(--size-notification-icon);
 	--spacing-daemon-failure-details-max: var(--size-daemon-failure-details-max);
