@@ -62,6 +62,41 @@ describe("Claude session cost", () => {
 		show({ usage: { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 1.75, currency: "USD" } });
 		expect(await screen.findByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();
 	});
+	it("keeps reviewer cost separate from cached and in-flight lead pricing", async () => {
+		const view = show();
+		await screen.findByLabelText("Session cost: $12.34 USD estimated");
+		const client = clients.at(-1)!;
+		const request = Promise.withResolvers<{ data: Cost; response: { status: number } }>();
+		get.mockReturnValueOnce(request.promise);
+		let pending = Promise.resolve();
+		await act(async () => { pending = client.refetchQueries({ queryKey: ["session-cost", "asb-host", "task-1"] }); });
+		const usage = { contextUsed: 1, contextWindow: 10, inputTokens: 1, outputTokens: 1, cachedTokens: 0, totalTokens: 2, cost: 1.75, currency: "USD" };
+		const reviewer = (reviewId: string, cost?: number, running = false) => (
+			<QueryClientProvider client={client}><SessionCostMeter sessionId="task-1" reviewId={reviewId} hostId="asb-host" harness="claude-code" usage={{ ...usage, cost }} running={running} /></QueryClientProvider>
+		);
+		view.rerender(reviewer("primary", 1.75, true));
+		expect(screen.getByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();
+		await act(async () => { request.resolve({ data: estimate({ amount: 15 }), response: { status: 200 } }); await pending; });
+		expect(screen.getByLabelText("Session cost: $1.75 USD estimated")).toBeInTheDocument();
+		view.rerender(reviewer("primary", 2));
+		expect(screen.getByLabelText("Session cost: $2.00 USD estimated")).toBeInTheDocument();
+		view.rerender(reviewer("supporting", 0));
+		expect(screen.getByLabelText("Session cost: $0.00 USD estimated")).toBeInTheDocument();
+		view.rerender(reviewer("new-review"));
+		expect(screen.getByText("Cost pending")).toBeInTheDocument();
+		expect(get).toHaveBeenCalledTimes(2);
+		view.rerender(<QueryClientProvider client={client}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" /></QueryClientProvider>);
+		expect(screen.getByLabelText("Session cost: $15.00 USD estimated")).toBeInTheDocument();
+	});
+	it("never polls lead pricing while a reviewer is running", async () => {
+		vi.useFakeTimers();
+		await act(async () => {
+			show({ reviewId: "review-1", running: true });
+			await vi.advanceTimersByTimeAsync(31_000);
+		});
+		expect(screen.getByText("Cost pending")).toBeInTheDocument();
+		expect(get).not.toHaveBeenCalled();
+	});
 	it("labels native subscription estimates as plan value", async () => {
 		get.mockResolvedValue({ data: estimate({ source: "claude", subscriptionMetered: true }), response: { status: 200 } });
 		show();
