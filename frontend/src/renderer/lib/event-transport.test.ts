@@ -1036,7 +1036,7 @@ describe("id-only session updates", () => {
 			sessionId,
 			type: "session_updated",
 			payload: {
-				id: sessionId, activity, isTerminated: false, terminateOnPrMerge: false, previewUrl: "", previewRevision: 0,
+				id: sessionId, activity, isTerminated: false, terminateOnPrMerge: false,
 				isPinned: false, mode: "chat", autoInjectReview: true, autoInjectCI: true, autoReviewEnabled: false, provisionState: "ready",
 			},
 		}));

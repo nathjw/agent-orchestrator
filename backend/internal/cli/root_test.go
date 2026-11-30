@@ -350,3 +350,12 @@ func closedPort(t *testing.T) int {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPreviewIsAnUnknownCommand(t *testing.T) {
+	for _, args := range [][]string{{"preview"}, {"preview", "https://example.com"}, {"preview", "start"}, {"preview", "stop"}} {
+		err := executeWithDeps(Deps{}, args)
+		if err == nil || !strings.Contains(err.Error(), "unknown command") || ExitCode(err) != 2 {
+			t.Fatalf("%v: error = %v, exit = %d; want unknown command, exit 2", args, err, ExitCode(err))
+		}
+	}
+}

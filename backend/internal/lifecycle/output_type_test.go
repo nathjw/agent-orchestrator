@@ -181,7 +181,7 @@ func TestReconcileSessionOutputType_DoesNotResurrectSessionTerminatedDuringRead(
 		Metadata: domain.SessionMetadata{
 			RuntimeHandleID: "handle-old",
 			AgentSessionID:  "agent-old",
-			PreviewURL:      "http://old-preview",
+			WorkspacePath:   "/old-workspace",
 		},
 	}
 
@@ -192,7 +192,7 @@ func TestReconcileSessionOutputType_DoesNotResurrectSessionTerminatedDuringRead(
 	terminated.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: time.Now()}
 	terminated.Metadata.RuntimeHandleID = ""
 	terminated.Metadata.AgentSessionID = "agent-new"
-	terminated.Metadata.PreviewURL = "http://new-preview"
+	terminated.Metadata.WorkspacePath = "/new-workspace"
 
 	st := newFakeStore()
 	st.sessions["mer-1"] = terminated
@@ -216,8 +216,8 @@ func TestReconcileSessionOutputType_DoesNotResurrectSessionTerminatedDuringRead(
 	if got.Metadata.AgentSessionID != "agent-new" {
 		t.Fatalf("AgentSessionID = %q, want %q", got.Metadata.AgentSessionID, "agent-new")
 	}
-	if got.Metadata.PreviewURL != "http://new-preview" {
-		t.Fatalf("PreviewURL = %q, want %q", got.Metadata.PreviewURL, "http://new-preview")
+	if got.Metadata.WorkspacePath != "/new-workspace" {
+		t.Fatalf("WorkspacePath = %q, want %q", got.Metadata.WorkspacePath, "/new-workspace")
 	}
 	if got.Metadata.ArtifactDir != artifactDir {
 		t.Fatalf("ArtifactDir = %q, want backfilled %q", got.Metadata.ArtifactDir, artifactDir)

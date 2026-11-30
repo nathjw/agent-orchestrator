@@ -8,7 +8,6 @@ import { useUiStore } from "../../stores/ui-store";
 import type { ConversationActivity } from "../../types/conversation";
 import type { SessionArtifact } from "../../types/workspace";
 import { TooltipProvider } from "../ui/tooltip";
-import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -409,14 +408,6 @@ describe("render activity", () => {
 			open.mockRestore();
 		}
 	});
-
-	it("opens the page in the session's Browser panel straight from the inline frame", async () => {
-		const user = userEvent.setup();
-		const onLinkOpen = vi.fn();
-		render(<ChatLinkProvider onLinkOpen={onLinkOpen}><ActivityRow activity={renderActivity()} /></ChatLinkProvider>);
-		await user.click(screen.getByRole("button", { name: "Open in Orchestrator Browser" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^http:\/\/127\.0\.0\.1:3001\/api\/v1\/sessions\/proj-1\/renders\/r1#ao-theme=/));
-	});
 });
 
 describe("artifact activity", () => {
@@ -550,23 +541,6 @@ describe("artifact activity", () => {
 		} finally {
 			open.mockRestore();
 		}
-	});
-
-	it("opens the artifact in the session's Browser panel from its preview origin", async () => {
-		const user = userEvent.setup();
-		const onLinkOpen = vi.fn();
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-		render(
-			<QueryClientProvider client={client}>
-				<ChatLinkProvider onLinkOpen={onLinkOpen}>
-					<ChatImageSourceProvider sessionId="proj-1" artifacts={[sessionArtifact("q3/Q3 (final).html")]}>
-						<ActivityRow activity={artifactActivity} />
-					</ChatImageSourceProvider>
-				</ChatLinkProvider>
-			</QueryClientProvider>,
-		);
-		await user.click(screen.getByRole("button", { name: "Open in Orchestrator Browser" }));
-		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(previewUrl);
 	});
 
 	it("opens the artifact in the Artifacts tab and closes the dialog", async () => {

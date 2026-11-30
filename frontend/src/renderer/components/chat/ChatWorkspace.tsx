@@ -539,7 +539,7 @@ export interface ChatWorkspaceProps {
 	onOpenShell?: () => void;
 	openingShell?: boolean;
 	shellError?: string;
-	/** Open an HTTP(S) link in this session's AO Browser panel. */
+	/** Open a web link externally or a workspace path in Files. */
 	onLinkOpen?: (url: string) => void;
 	onSessionLinkOpen?: (url: string) => void;
 	/** A send or decision is in flight. */

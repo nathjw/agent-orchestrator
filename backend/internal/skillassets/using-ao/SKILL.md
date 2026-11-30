@@ -1,7 +1,7 @@
 ---
 name: using-ao
-description: "Use the Orchestrator `ao` CLI to manage workers, sessions, projects, Cues, messages, browser previews, and daemon control. Also covers importing existing agent sessions."
-trigger: "Using the `ao` CLI, importing existing agent sessions, or managing Orchestrator sessions, projects, Cues, messages, and browser previews."
+description: "Use the Orchestrator `ao` CLI to manage workers, sessions, projects, Cues, messages, and daemon control. Also covers importing existing agent sessions."
+trigger: "Using the `ao` CLI, importing existing agent sessions, or managing Orchestrator sessions, projects, Cues, messages."
 ---
 
 # Orchestrator CLI Catalog
@@ -34,10 +34,8 @@ health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 | `work` | Inspect durable requested-turn outcomes and callback delivery | Checking a known receipt or recovering transport failure, without resending | [commands/work.md](commands/work.md) |
 | `report` | Persist a meaningful worker report | Checkpoints, blockers, decisions, outputs, and completion | [commands/report.md](commands/report.md) |
 | `artifact` | Register files in the artifact directory as deliverables | Making a finished file appear as one of the session's artifacts | [commands/artifact.md](commands/artifact.md) |
-| `preview` | Start a session-owned app or open an exact URL/file | Running and showing the worker's relevant app, Markdown, HTML, PDF, or image | [commands/preview.md](commands/preview.md) |
 | `pane` | Split this session's tabs in the desktop window and run commands in its terminal tabs (Developer Mode preview) | Putting a terminal, file or reviewer beside the chat, or running a command in a terminal the user can see | [commands/pane.md](commands/pane.md) |
 | `render` | Show a self-contained HTML page inline in a chat thread | Answering with a chart, table, diagram, or mockup | [commands/render.md](commands/render.md) |
-| `browser` | Inspect and control the session's shared live browser | Verifying a web app through snapshots, interactions, waits, screenshots, console, and errors | [commands/browser.md](commands/browser.md) |
 | `remote-host` | Link this machine to the user's Orchestrator account, or turn its remote access on or off | Setting up a VM or other headless machine so the user's desktops and phones can use it | [commands/remote-host.md](commands/remote-host.md) |
 | `stop` | Stop the Orchestrator daemon | Shutting down Orchestrator | [commands/stop.md](commands/stop.md) |
 | `status` | Show daemon status | Verifying the daemon is up and healthy | [commands/status.md](commands/status.md) |
@@ -86,14 +84,6 @@ recipe. Read returned files with `ao artifact read FILENAME --session AGENT_ID`.
 - When the user asks to bring a repository's Conductor settings (scripts, run actions, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.
-- For frontend launch or preview selection, read
-  [commands/preview.md](commands/preview.md) before acting. Its static-file,
-  project-runtime, and artifact rules are load-bearing: artifacts render in the
-  Artifacts tab after `ao artifact add`, never through `ao preview` unless the
-  user explicitly asks to see one in the Browser panel.
-- For page inspection, interaction, or request diagnosis, read
-  [commands/browser.md](commands/browser.md). It defines shared-tab behavior
-  and the opt-in network policy.
 
 Use [references.md](references.md) only when a natural-language request does
 not map clearly to a command above.

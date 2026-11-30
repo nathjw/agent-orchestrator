@@ -302,8 +302,6 @@
 	--space-topbar-group: 4px;
 	--radius-topbar-control: 7px;
 	--size-row-md: 52px;
-	--size-browser-url: 29px;
-	--size-browser-min: 320px;
 	--size-sidebar-icon: 48px;
 	--size-sidebar-default: 240px;
 	--size-sidebar-mobile: 288px;
@@ -363,8 +361,6 @@
 	--size-font-size-label: 44px;
 	--size-inspector-status-chip-max: 58%;
 	--size-board-empty: 460px;
-	--size-preview-max: 760px;
-	--size-preview-content: 400px;
 	--size-pr-table-actions: 220px;
 	--size-pr-col-number: 64px;
 	--size-pr-col-state: 96px;
@@ -547,19 +543,6 @@
 	--size-empty-offset-y: 5vh; /* board empty-state vertical nudge */
 
 	/* Browser static preview (light mock page inside dark app) */
-	--color-preview-bg: #f7f8fb;
-	--color-preview-fg: #17202a;
-	--color-preview-muted: #687384;
-	--color-preview-link: #2f5b9d;
-	--color-preview-card-border: #d7dee8;
-	--color-preview-heading: #111827;
-	--color-preview-body: #526070;
-	--color-preview-success-bg: #e7f8ed;
-	--color-preview-tile-border: #e1e7ef;
-	--color-preview-tile-bg: #fbfcfe;
-	--color-preview-terminal-border: #dce4ef;
-	--color-preview-terminal-bg: #0f172a;
-	--color-preview-terminal-fg: #cbd5e1;
 
 	/* Mock project accent swatches (sidebar dots) */
 --color-project-accent-mint: var(--chart-1);
@@ -629,17 +612,6 @@
 	--bridge-interactive-hover: var(--color-interactive-hover);
 	--bridge-interactive-active: var(--color-interactive-active);
 	--bridge-scrim: var(--color-scrim);
-	--bridge-preview-muted: var(--color-preview-muted);
-	--bridge-preview-link: var(--color-preview-link);
-	--bridge-preview-heading: var(--color-preview-heading);
-	--bridge-preview-body: var(--color-preview-body);
-	--bridge-preview-card: var(--color-preview-card-border);
-	--bridge-preview-success: var(--color-preview-success-bg);
-	--bridge-preview-tile: var(--color-preview-tile-bg);
-	--bridge-preview-tile-border: var(--color-preview-tile-border);
-	--bridge-preview-terminal: var(--color-preview-terminal-bg);
-	--bridge-preview-terminal-border: var(--color-preview-terminal-border);
-	--bridge-preview-terminal-fg: var(--color-preview-terminal-fg);
 
 	/* Legacy renderer aliases. The Reverb workspace styles still consume these
 	   names; keep them as semantic pointers rather than reintroducing a second

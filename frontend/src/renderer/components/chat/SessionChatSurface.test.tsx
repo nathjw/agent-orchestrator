@@ -1,13 +1,13 @@
+import { aoBridge } from "../../lib/bridge";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChatConfigOption, ChatModel, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "../../types/conversation";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
-import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import { useConversationConfigOptions, useConversationModels, useConversationSkills } from "../../hooks/useConversation";
@@ -914,138 +914,14 @@ describe("SessionChatSurface link routing", () => {
 		});
 	});
 
-	it("opens a plain Chat link in the active worker AO Browser", async () => {
-		const user = userEvent.setup();
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		const invalidate = vi.spyOn(queryClient, "invalidateQueries").mockResolvedValue(undefined);
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} />
-			</Wrapper>,
-		);
-		await user.click(screen.getByRole("button", { name: "Open chat link" }));
-
-		expect(useUiStore.getState().isInspectorOpen).toBe(true);
-		expect(useUiStore.getState().inspectorSessions[session.id]).toMatchObject({
-			view: "browser",
-		});
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", {
-			params: { path: { sessionId: session.id } },
-			body: { url: LINK },
-		});
-		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: workspaceQueryKey }));
-	});
-
-	it("asks the confined preview resolver to open a report that Files has not indexed yet", async () => {
-		const user = userEvent.setup();
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} onOpenLinkInBrowser={vi.fn()} />
-			</Wrapper>,
-		);
-		await user.click(screen.getByRole("button", { name: "Open report link" }));
-
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", {
-			params: { path: { sessionId: session.id } },
-			body: { url: REPORT_LINK, requireWorkspaceFile: true },
-		});
-	});
-
-	it("opens a plain Chat link from an active orchestrator in its Browser panel", async () => {
-		const user = userEvent.setup();
-		const openInNewTab = vi.fn().mockResolvedValue(undefined);
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-		const orchestratorSession = {
-			...session,
-			id: "proj-1-orchestrator",
-			title: "orchestrator",
-			kind: "orchestrator",
-		} satisfies WorkspaceSession;
-
-		try {
-			render(
-				<Wrapper client={queryClient}>
-					<SessionChatSurface session={orchestratorSession} onOpenLinkInBrowser={openInNewTab} />
-				</Wrapper>,
-			);
-			await user.click(screen.getByRole("button", { name: "Open chat link" }));
-
-			expect(useUiStore.getState().inspectorSessions[orchestratorSession.id]).toMatchObject({ view: "browser" });
-			expect(useUiStore.getState().isInspectorOpen).toBe(true);
-			expect(openInNewTab).toHaveBeenCalledWith(LINK);
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
-		} finally {
-			queryClient.clear();
-		}
-	});
-
-	it("never opens or reveals Browser from a finished agent reply's links, but a click still opens them", async () => {
-		// The app must not guess from reply text: agents open Browser explicitly
-		// with `ao preview` or `ao browser open`.
-		workspacePathsState.paths = ["test-ui.html"];
-		const user = userEvent.setup();
-		const localSession = { ...session, id: "session-reply-links" };
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-		const openInBrowser = vi.fn().mockResolvedValue(undefined);
-		const userMessage = {
-			kind: "message", id: "user-1", sequence: 1, revision: 1, role: "user", origin: "human",
-			text: "Build the page", streaming: false, createdAt: "2026-08-08T00:00:01Z",
-		} satisfies ConversationMessage;
-		const reply = (streaming: boolean, revision: number) => ({
-			kind: "message", id: "assistant-1", sequence: 2, revision, role: "assistant", origin: "provider",
-			text: "Done: https://example.com/result and [`test-ui.html`](/tmp/worktree/test-ui.html)",
-			streaming, createdAt: "2026-08-08T00:00:02Z",
-		}) satisfies ConversationMessage;
-		const renderSurface = () => (
-			<Wrapper client={queryClient}><SessionChatSurface session={localSession} onOpenLinkInBrowser={openInBrowser} /></Wrapper>
-		);
-
-		// A reply already finished when the chat mounts, then one that finishes while it is open.
-		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(false, 1)], latestSequence: 2 };
-		const view = render(renderSurface());
-		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(true, 2)], latestSequence: 2 };
-		view.rerender(renderSurface());
-		conversationState.snapshot = { capabilities: [], items: [userMessage, reply(false, 3)], latestSequence: 2 };
-		view.rerender(renderSurface());
-		await new Promise((resolve) => setTimeout(resolve, 0));
-
-		expect(openInBrowser).not.toHaveBeenCalled();
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
-		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", expect.anything());
-		expect(useUiStore.getState().inspectorSessions[localSession.id]).toBeUndefined();
-
-		await user.click(screen.getByRole("button", { name: "Open chat link" }));
-		expect(openInBrowser).toHaveBeenCalledWith(LINK);
-		expect(useUiStore.getState().inspectorSessions[localSession.id]).toMatchObject({ view: "browser" });
-		expect(useUiStore.getState().isInspectorOpen).toBe(true);
-	});
-
-	it("opens each plain Chat link in a new AO Browser tab", async () => {
-		const user = userEvent.setup();
-		const openInNewTab = vi.fn().mockResolvedValue(undefined);
-		const queryClient = new QueryClient({
-			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-		});
-
-		render(
-			<Wrapper client={queryClient}>
-				<SessionChatSurface session={session} onOpenLinkInBrowser={openInNewTab} />
-			</Wrapper>,
-		);
-		await user.click(screen.getByRole("button", { name: "Open chat link" }));
-
-		expect(openInNewTab).toHaveBeenCalledWith(LINK);
-		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
-	});
+	it("opens a plain Chat link externally without preview requests", async () => {
+ const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+ render(<Wrapper client={queryClient}><SessionChatSurface session={session} /></Wrapper>);
+ await userEvent.click(screen.getByRole("button", { name: "Open chat link" }));
+ expect(external).toHaveBeenCalledWith(LINK);
+ expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
+ });
 
 	it("forwards session tab actions into the chat workspace", () => {
 		const queryClient = new QueryClient({

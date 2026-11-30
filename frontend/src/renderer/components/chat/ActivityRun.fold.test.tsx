@@ -33,22 +33,22 @@ async function openRun(activities: ConversationActivity[]) {
 describe("repeated steps", () => {
 	it("folds back-to-back identical steps into one row that still opens onto every call", async () => {
 		const user = await openRun([
-			command("1", "ao browser console --json | python3 -c 'print(1)'"),
-			command("2", "ao browser console --json | python3 -c 'print(2)'"),
+			command("1", "ao session ls --json | python3 -c 'print(1)'"),
+			command("2", "ao session ls --json | python3 -c 'print(2)'"),
 		]);
-		expect(screen.getAllByText("Checked the browser console")).toHaveLength(1);
-		await user.click(screen.getByRole("button", { name: /Checked the browser console/ }));
+		expect(screen.getAllByText("Listed sessions")).toHaveLength(1);
+		await user.click(screen.getByRole("button", { name: /Listed sessions/ }));
 		expect(screen.getByText(/print\(1\)/)).toBeInTheDocument();
 		expect(screen.getByText(/print\(2\)/)).toBeInTheDocument();
 	});
 
 	it("keeps a failed repeat and a step in between as their own rows", async () => {
 		await openRun([
-			command("1", "ao browser console --json"),
-			command("2", "ao browser console --json", "failed"),
-			command("3", "ao browser errors"),
-			command("4", "ao browser console --json"),
+			command("1", "ao session ls --json"),
+			command("2", "ao session ls --json", "failed"),
+			command("3", "ao project ls"),
+			command("4", "ao session ls --json"),
 		]);
-		expect(screen.getAllByText("Checked the browser console")).toHaveLength(3);
+		expect(screen.getAllByText("Listed sessions")).toHaveLength(3);
 	});
 });

@@ -57,17 +57,14 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-export type InspectorView = "summary" | "reviews" | "browser" | "sideChat" | "subagents" | "files" | "artifacts";
+export type InspectorView = "summary" | "reviews" | "sideChat" | "subagents" | "files" | "artifacts";
 
 export type InspectorSessionState = {
 	view: InspectorView;
-	/** The current non-empty browser content lifecycle has already been revealed. */
-	browserContentRevealed?: boolean;
-	/** Real browser activity occurred while Browser was not visible. */
-	browserUnseen?: boolean;
+	fileLinkRequest?: { path: string; key: number; line?: number };
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
-	/** An artifact was registered while the user was busy in Browser or Files. */
+	/** An artifact was registered while the user was busy in Files. */
 	artifactsUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
 	filesChangedOnly?: boolean;
@@ -75,7 +72,7 @@ export type InspectorSessionState = {
 	filesSelection?: FilesSelection;
 	/** Files: display mode picked per path in a centre tab, restored for the same open request after a remount. */
 	fileDisplayModes?: Record<string, RememberedFileDisplayMode>;
-	/** The session-entry defaulting (Summary tab, baseline browser reveal) has already run once for this session's lifetime. */
+	/** The session-entry defaulting (Summary tab) has already run once for this session's lifetime. */
 	initialized?: boolean;
 };
 
@@ -330,16 +327,14 @@ export type UiState = {
 	setInspectorOpen: (isOpen: boolean) => void;
 	toggleInspector: () => void;
 	setInspectorView: (sessionId: string, view: InspectorView) => void;
+	openInspectorFile: (sessionId: string, path: string, line?: number) => void;
 	/**
-	 * Runs the "entering this session" defaults — Summary tab, baseline browser
-	 * reveal — exactly once per session's lifetime. Backed by persisted store
+	 * Runs the "entering this session" defaults — Summary tab — exactly once per session's lifetime. Backed by persisted store
 	 * state (not a component-local ref) so it stays a no-op across unmount and
 	 * remount of the session view, not just across re-renders of one mounted
 	 * instance.
 	 */
-	initializeInspectorSession: (sessionId: string, hasBrowserContent: boolean, hasInspector: boolean) => void;
-	setBrowserContentRevealed: (sessionId: string, revealed: boolean) => void;
-	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
+	initializeInspectorSession: (sessionId: string, hasInspector: boolean) => void;
 	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
 	setFilesChangedOnly: (sessionId: string, changedOnly: boolean) => void;
@@ -689,26 +684,42 @@ export const useUiStore = create<UiState>((set, get) => ({
 		}),
 	setInspectorOpen: (isInspectorOpen) => set({ isInspectorOpen }),
 	toggleInspector: () => set((state) => ({ isInspectorOpen: !state.isInspectorOpen })),
+	openInspectorFile: (sessionId, path, line) => set((state) => {
+		const current = inspectorState(state.inspectorSessions, sessionId);
+		return {
+			isInspectorOpen: true,
+			inspectorSessions: {
+				...state.inspectorSessions,
+				[sessionId]: {
+					...current,
+					initialized: true,
+					view: "files",
+					filesChangedOnly: false,
+					filesSelection: undefined,
+					fileLinkRequest: { path, line, key: (current.fileLinkRequest?.key ?? 0) + 1 },
+				},
+			},
+		};
+	}),
 	setInspectorView: (sessionId, view) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
-			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, artifactsUnseen },
 				},
 			};
 		}),
-	initializeInspectorSession: (sessionId, hasBrowserContent, hasInspector) =>
+	initializeInspectorSession: (sessionId, hasInspector) =>
 		set((state) => {
 			// Sessions without an inspector (e.g. orchestrator sessions) must not
 			// gain a store entry at all — leave inspectorSessions[sessionId]
 			// undefined so callers that key off its presence stay correct.
 			if (!hasInspector) return state;
 			const current = inspectorState(state.inspectorSessions, sessionId);
-			if (current.initialized) return state;
+			if (current.initialized && (current.view as string) !== "browser") return state;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
@@ -716,34 +727,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 						...current,
 						initialized: true,
 						view: "summary",
-						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
-				},
-			};
-		}),
-	setBrowserContentRevealed: (sessionId, browserContentRevealed) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			if (Boolean(current.browserContentRevealed) === browserContentRevealed) return state;
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: {
-						...current,
-						browserContentRevealed,
-						browserUnseen: browserContentRevealed ? current.browserUnseen : false,
-					},
-				},
-			};
-		}),
-	setBrowserUnseen: (sessionId, browserUnseen) =>
-		set((state) => {
-			const current = inspectorState(state.inspectorSessions, sessionId);
-			if (Boolean(current.browserUnseen) === browserUnseen) return state;
-			return {
-				inspectorSessions: {
-					...state.inspectorSessions,
-					[sessionId]: { ...current, browserUnseen },
 				},
 			};
 		}),

@@ -682,20 +682,6 @@ func (r *fakeRuntime) Interrupt(_ context.Context, handle ports.RuntimeHandle) e
 	return r.interruptErr
 }
 
-type fakePreviewLifecycle struct {
-	stopped []domain.SessionID
-	err     error
-}
-
-func (f *fakePreviewLifecycle) StopSession(_ context.Context, id domain.SessionID) error {
-	f.stopped = append(f.stopped, id)
-	return f.err
-}
-
-func (f *fakePreviewLifecycle) StopTaskPreview(ctx context.Context, id domain.SessionID) error {
-	return f.StopSession(ctx, id)
-}
-
 type fakeRestartRuntime struct {
 	*fakeRuntime
 	restarted     int
@@ -3652,9 +3638,7 @@ func TestSpawn_WorkspaceProjectRollsBackWhenWorktreeRowsFail(t *testing.T) {
 
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
-	preview := &fakePreviewLifecycle{}
 	reviewer := &fakeReviewerTerminator{}
-	m.preview = preview
 	m.SetReviewerTerminator(reviewer)
 	dataDir := t.TempDir()
 	m.dataDir = dataDir
@@ -3668,9 +3652,6 @@ func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	}
 	if rt.destroyed != 1 || ws.destroyed != 1 {
 		t.Fatal("kill should destroy runtime and workspace")
-	}
-	if !reflect.DeepEqual(preview.stopped, []domain.SessionID{"mer-1"}) {
-		t.Fatalf("preview stops = %v, want [mer-1]", preview.stopped)
 	}
 	if !reflect.DeepEqual(reviewer.calls, []domain.SessionID{"mer-1"}) {
 		t.Fatalf("reviewer terminates = %v, want [mer-1]", reviewer.calls)

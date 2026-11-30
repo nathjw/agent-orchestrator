@@ -1,12 +1,10 @@
-import { Copy, FolderOpen, Globe, SquareTerminal, X } from "@/components/app-icons";
-import { useContext } from "react";
+import { Copy, FolderOpen, SquareTerminal, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import type { SessionFileTabState } from "../lib/session-file-tabs";
 import { useUiStore } from "../stores/ui-store";
 import { fileManagerName, terminalName } from "./ArtifactActionsMenu";
-import { AppBrowserLinkContext } from "./AppLink";
 import { useChatPathMenuEntries } from "./ChatPathMenu";
 import type { MenuEntry } from "./menu-model";
 import { useCopyToClipboard } from "./SessionContextMenuItems";
@@ -120,7 +118,7 @@ export type FileTabMenuTarget = {
 
 /**
  * A file tab's own menu rows: the path actions chat paths have (copy, reveal,
- * open with an editor), the workspace-relative path, and Open in AO Browser
+ * open with an editor), and the workspace-relative path
  * for an HTML page. An artifact lives outside the workspace, so it gets the
  * artifact menu's Show in actions instead. Native rows stay listed, disabled,
  * where this machine has no copy of the file. No file, no entries.
@@ -128,7 +126,6 @@ export type FileTabMenuTarget = {
 export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): MenuEntry[] {
 	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
-	const openInBrowser = useContext(AppBrowserLinkContext);
 	const openArtifacts = useOpenSessionArtifacts();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const artifact = file?.source?.kind === "artifact";
@@ -141,7 +138,7 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 		afterCopy: copyRelative,
 	});
 	if (!file) return [];
-	const { path, source, sessionId, remote } = file;
+	const { path, sessionId, remote } = file;
 	if (artifact) {
 		const showIn = (targetId: "file-manager" | "terminal", name: string) => {
 			// The menu unmounts on select, so report failure from the promise.
@@ -156,12 +153,5 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 			...copyRelative,
 		];
 	}
-	if (!/\.html?$/i.test(path)) return pathEntries;
-	// Same rule as the file viewer's button: the Browser serves the live file.
-	const workspaceFile = !source || source.kind === "workspace";
-	return [
-		...pathEntries,
-		{ kind: "separator", id: "browser-sep" },
-		{ kind: "item", id: "open-in-ao-browser", disabled: !openInBrowser || !workspaceFile, icon: <Globe aria-hidden="true" />, label: t("inspector.openInAOBrowser"), onSelect: () => openInBrowser?.(path) },
-	];
+	return pathEntries;
 }

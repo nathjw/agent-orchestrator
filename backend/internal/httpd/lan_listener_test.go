@@ -272,7 +272,6 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/system/install/tmux",
 		"/api/v1/system/install/gh",
 
-		"/api/v1/sessions/ao-1/preview/server",
 		"/api/v1/agents/codex/accounts",
 		"/api/v1/agents/codex/accounts/login-terminal",
 		"/api/v1/agents/codex/accounts/login-operations/op-1/verify",
@@ -289,20 +288,7 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 			t.Fatalf("%s: got %d want 404 (Host-spoof + valid auth must not reach control routes)", path, resp.StatusCode)
 		}
 	}
-	for _, method := range []string{http.MethodPost, http.MethodDelete} {
-		req, _ := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d/api/v1/sessions/ao-1/preview/server", port), nil)
-		req.Host = "127.0.0.1"
-		req.Header.Set("Authorization", "Bearer secret12")
-		req.Header.Set("X-AO-Preview-Capability", "shell-preview-token")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("LAN %s preview/server = %d, want 404", method, resp.StatusCode)
-		}
-	}
+
 	{
 		req, _ := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/v1/mobile/enable-lan-only", port), nil)
 		req.Header.Set("Authorization", "Bearer secret12")
@@ -345,14 +331,14 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	if unauthenticatedResp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated agent install: got %d want 401", unauthenticatedResp.StatusCode)
 	}
-	previewReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/sessions/ao-1/preview/app/index.html", port), nil)
+	previewReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/sessions/ao-1/preview/files/index.html", port), nil)
 	previewReq.Header.Set("Authorization", "Bearer secret12")
 	previewResp, err := http.DefaultClient.Do(previewReq)
 	if err != nil {
-		t.Fatalf("preview app: %v", err)
+		t.Fatalf("preview file: %v", err)
 	}
 	if previewResp.StatusCode != http.StatusOK {
-		t.Fatalf("preview app: got %d want 200", previewResp.StatusCode)
+		t.Fatalf("preview file: got %d want 200", previewResp.StatusCode)
 	}
 
 	// The read-only Codex model routes and the subscription account routes

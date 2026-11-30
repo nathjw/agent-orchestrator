@@ -3,7 +3,6 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sort"
 	"time"
 
@@ -136,11 +135,6 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	}
 	if err := m.importAttachments(ctx, rec); err != nil {
 		return err
-	}
-	if m.preview != nil {
-		if err := m.preview.StopTaskPreview(ctx, rec.ID); err != nil {
-			return fmt.Errorf("stop task preview: %w", err)
-		}
 	}
 	endShells, err := m.beginShellTerminalTeardown(ctx, rec.ID)
 	if err != nil {

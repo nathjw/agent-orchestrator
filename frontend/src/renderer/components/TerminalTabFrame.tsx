@@ -62,7 +62,7 @@ export function TabCloseButton({ label, onClose }: { label: string; onClose: () 
 }
 
 // One chrome for every tab strip: the session pane strip (the session itself,
-// reviewer, shells and files), the Browser panel's pages and the side chats.
+// reviewer, shells and files), and the side chats.
 // Members only supply an icon, a label and the control that replaces the icon
 // on hover, so they cannot drift apart. The floating bar's look (pills,
 // dividers) is styles.css's, keyed on data-terminal-tab-frame; a strip other

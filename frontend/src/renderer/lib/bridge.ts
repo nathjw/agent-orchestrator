@@ -135,7 +135,6 @@ const fallbackBridge = ({
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
-			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			externalUrl: async (_hostId: string, url: string) => url,
 		},
 	} satisfies AoBridge);

@@ -21,7 +21,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 // ShellRuntime is the slice of the runtime adapter a shell terminal needs:
@@ -75,9 +74,6 @@ type Service struct {
 	dataDir             string
 	appRunID            string
 	log                 *slog.Logger
-	previewCapabilities *browser.Authority
-	pendingPreviewMu    sync.Mutex
-	pendingPreview      map[domain.SessionID]string
 	hiddenAuthMu        sync.RWMutex
 	hiddenAuthTerminals map[string]struct{}
 
@@ -243,8 +239,6 @@ func NewService(shellRuntime ShellRuntime, store Store, projects ProjectRootLoca
 		dataDir:             dataDir,
 		appRunID:            appRunID,
 		log:                 log,
-		previewCapabilities: browser.NewAuthority(),
-		pendingPreview:      make(map[domain.SessionID]string),
 		hiddenAuthTerminals: make(map[string]struct{}),
 		now:                 time.Now,
 		newHandleID:         newShellTerminalHandleID,
@@ -290,34 +284,6 @@ func (s *Service) pinnedEnv(projectEnv map[string]string) map[string]string {
 		child[key] = value
 	}
 	return agentlaunch.MergeEnv(projectEnv, child)
-}
-
-// ValidPreviewCapability accepts a shell's preview-only bearer while its
-// launch is in flight or its durable row still belongs to the target session.
-func (s *Service) ValidPreviewCapability(ctx context.Context, sessionID domain.SessionID, token string) (bool, error) {
-	if sessionID == "" || token == "" {
-		return false, nil
-	}
-	s.pendingPreviewMu.Lock()
-	pending := s.pendingPreview[sessionID]
-	s.pendingPreviewMu.Unlock()
-	if s.previewCapabilities.Valid(sessionID, token, pending) {
-		return true, nil
-	}
-	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
-	if err != nil {
-		return false, fmt.Errorf("validate shell preview capability: %w", err)
-	}
-	for _, rec := range recs {
-		if s.previewCapabilities.Valid(sessionID, token, rec.PreviewCapabilityVerifier) {
-			alive, err := s.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: rec.HandleID})
-			if err != nil {
-				return false, fmt.Errorf("probe shell preview owner %s: %w", rec.HandleID, err)
-			}
-			return alive, nil
-		}
-	}
-	return false, nil
 }
 
 // sessionGateFor returns the gate for id, creating it on first use.
@@ -419,33 +385,15 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 	env["AO_PREVIEW_CAPABILITY"] = ""
 	// What the user types here is theirs, not the agent's turn's (see cli caller header).
 	env[caller.ShellTerminalEnv] = "1"
-	var verifier string
 	if in.SessionID != "" {
 		env["AO_SESSION_ID"] = string(in.SessionID)
-		var token string
-		token, verifier, err = s.previewCapabilities.Issue(in.SessionID)
-		if err != nil {
-			return ShellTerminal{}, fmt.Errorf("open shell terminal: preview capability: %w", err)
-		}
-		env["AO_PREVIEW_CAPABILITY"] = token
-		// The shell can issue its first CLI request before runtime.Create returns
-		// and its durable row is inserted. Admit it only during this launch gap.
-		s.pendingPreviewMu.Lock()
-		s.pendingPreview[in.SessionID] = verifier
-		s.pendingPreviewMu.Unlock()
-		defer func() {
-			s.pendingPreviewMu.Lock()
-			delete(s.pendingPreview, in.SessionID)
-			s.pendingPreviewMu.Unlock()
-		}()
 	}
 	return s.openTerminal(ctx, openTerminalConfig{
 		argv: argv, env: env, projectEnv: projectEnv, projectID: projectID, sessionID: in.SessionID,
 		workingDir: workingDir, title: title, titleExplicit: titleExplicit,
-		previewVerifier: verifier,
-		startOnAttach:   in.StartOnAttach,
-		cols:            in.Cols,
-		rows:            in.Rows,
+		startOnAttach: in.StartOnAttach,
+		cols:          in.Cols,
+		rows:          in.Rows,
 	})
 }
 
@@ -740,7 +688,6 @@ type openTerminalConfig struct {
 	transient                bool
 	commandOwner             string
 	cleanupWorkingDirOnError bool
-	previewVerifier          string
 	startOnAttach            bool
 	cols, rows               int
 }
@@ -790,16 +737,15 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		// The resolved project, not the requested one: a session-scoped open
 		// that named no project still belongs to the session's project, and
 		// persisting "" there would leave the row unattributable on the board.
-		ProjectID:                 cfg.projectID,
-		SessionID:                 cfg.sessionID,
-		WorkingDir:                cfg.workingDir,
-		Title:                     cfg.title,
-		TitleExplicit:             cfg.titleExplicit,
-		AppRunID:                  s.appRunID,
-		Transient:                 cfg.transient,
-		CommandOwner:              cfg.commandOwner,
-		CreatedAt:                 createdAt,
-		PreviewCapabilityVerifier: cfg.previewVerifier,
+		ProjectID:     cfg.projectID,
+		SessionID:     cfg.sessionID,
+		WorkingDir:    cfg.workingDir,
+		Title:         cfg.title,
+		TitleExplicit: cfg.titleExplicit,
+		AppRunID:      s.appRunID,
+		Transient:     cfg.transient,
+		CommandOwner:  cfg.commandOwner,
+		CreatedAt:     createdAt,
 	}
 	if err := s.store.InsertShellTerminal(ctx, rec); err != nil {
 		stillAlive, destroyErr := s.destroyRuntimeConfirmed(context.WithoutCancel(ctx), handle)

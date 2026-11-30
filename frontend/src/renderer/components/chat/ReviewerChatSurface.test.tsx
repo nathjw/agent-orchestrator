@@ -8,7 +8,7 @@ import { ReviewerChatSurface } from "./ReviewerChatSurface";
 
 const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn() }));
 
-vi.mock("../../hooks/useSessionBrowserLink", () => ({ useSessionBrowserLink: () => vi.fn() }));
+vi.mock("../../hooks/useSessionLinkOpener", () => ({ useSessionLinkOpener: () => vi.fn() }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useReviewerConversation", () => ({

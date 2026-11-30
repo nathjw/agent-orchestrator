@@ -27,7 +27,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/browser/headless"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
@@ -56,8 +55,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
-	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 	agentsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/agent"
@@ -76,7 +73,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
-	remotebrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/remotebrowser"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
@@ -264,17 +260,6 @@ func Run() (retErr error) {
 	// is handed to httpd, which mounts it at /mux. Raw PTY bytes never flow
 	// through the CDC change_log -- only session-state events do.
 	runtimeAdapter := runtimeselect.New(log, cfg.RunFilePath)
-	managedPreview := previewserver.New(log, cfg.DataDir)
-	managedPreview.SetStartAdmission(func(ctx context.Context, id domain.SessionID) error {
-		blocked, err := store.TaskAgentInputBlocked(ctx, id)
-		if err != nil {
-			return err
-		}
-		if blocked {
-			return previewserver.Error{Code: "TASK_EXECUTION_CLOSED", Message: "Task execution is closed; explicitly resume the task before starting a preview"}
-		}
-		return nil
-	})
 	termMgr := terminal.NewManager(runtimeAdapter, cdcPipe.Broadcaster, log)
 	// Agents split the desktop window's panes through this relay; the window
 	// links to it over the terminal mux (ch "panes").
@@ -567,7 +552,7 @@ func Run() (retErr error) {
 		}
 		return fmt.Errorf("reviewer resolver: %w", err)
 	}
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, notificationWriter, agents, agentSvc, managedPreview, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, notificationWriter, agents, agentSvc, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -680,8 +665,6 @@ func Run() (retErr error) {
 		tunable.SetModelCatalog(agentSvc)
 	}
 
-	// servers isn't clobbered. See preview_wiring.go (issue #4500).
-	wireManagedPreviewExit(managedPreview, sessionSvc, log)
 	sessMgr.SetTerminalInputGate(termMgr)
 	sessionImportSvc := sessionimport.New(store, cfg.DataDir, chatDrivers.SupportsChat)
 	sessMgr.SetImportArchiveRefresher(sessionImportSvc)
@@ -881,11 +864,6 @@ func Run() (retErr error) {
 	// its own bounded backfill and sweep, so a slow transcript read can never
 	// delay the daemon's first response.
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
-	binary := strings.TrimSpace(os.Getenv("AO_REMOTE_BROWSER_BINARY"))
-	if binary == "" {
-		binary = "/opt/ao-remote-browser/current/opt/google/chrome/chrome"
-	}
-	remoteBrowser := &remotebrowsersvc.Service{Sessions: sessionSvc, DataDir: cfg.DataDir, Lifetime: ctx, Driver: headless.Driver{Binary: binary}}
 
 	// Standalone shell terminals: user-opened shells with no agent session
 	// behind them. They reuse the same runtime adapter (and therefore the same
@@ -994,7 +972,6 @@ func Run() (retErr error) {
 	// restoration follows in the background after the listener is live.
 	if reconcileErr := sessMgr.ReconcileStartupSafety(ctx); reconcileErr != nil {
 		stop()
-		managedPreview.Close()
 		lcStack.Stop()
 		if cdcErr := cdcPipe.Stop(); cdcErr != nil {
 			log.Error("cdc pipeline shutdown", "err", cdcErr)
@@ -1037,60 +1014,57 @@ func Run() (retErr error) {
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
-		SessionForks:             sessionForkSvc,
-		Awake:                    awakeSvc,
-		Projects:                 projectSvc,
-		ArtifactVersions:         lcStack.ArtifactVersions,
-		HostID:                   hostIdentity.HostID,
-		Endpoints:                bs,
-		Agents:                   agentSvc,
-		CodexAccounts:            agentSvc,
-		AgentAccounts:            freshAccountUsage{agentAccountSvc, usagePipeline},
-		SystemChecks:             systemChecks,
-		Installer:                systemInstall,
-		Sessions:                 sessionSvc,
-		SessionInsights:          wireSessionInsights(store, sessMgr, chatSvc),
-		Automations:              automationSvc,
-		DesktopWorkspaces:        sessionSvc,
-		PRs:                      prActions,
-		Reviews:                  reviewSvc,
-		Notifications:            notifier,
-		Reports:                  reportSvc,
-		Coordination:             coordinationSvc,
-		WorkQueue:                workQueueSvc,
-		NotificationStream:       notificationHub,
-		ClientTimeZone:           clienttz.NewRecorder(ctx, cfg.DataDir),
-		DeviceAccess:             bs,
-		Import:                   importsvc.New(),
-		SessionImport:            sessionImportSvc,
-		Directories:              fsbrowsersvc.New(),
-		ShellTerminals:           shellTermSvc,
-		PaneTerminals:            shellTermSvc,
-		Cues:                     cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
-		AgentAuth:                agentAuthSvc,
-		GitHub:                   newGitHubStatusService(prReader),
-		Conversations:            chatSvc,
-		ConversationSearch:       store,
-		Settings:                 settingsSvc,
-		CDC:                      store,
-		Events:                   cdcPipe.Broadcaster,
-		Activity:                 hookActivity,
-		PRRefresh:                reviewRefresher,
-		UsageHooks:               usageCollector,
-		UsageSummary:             freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
-		UsageReport:              freshUsageReport{usagesvc.NewReportReader(store), usagePipeline},
-		UsageLimitHistory:        usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
-		UsageLimitSetting:        store,
-		SessionMemory:            memoryReader,
-		SessionSteps:             lcStack.LCM,
-		Mobile:                   mc,
-		RemoteBrowser:            remoteBrowser,
-		Panes:                    paneBroker,
-		LinkPreview:              linkpreviewsvc.New(nil),
-		SessionSearch:            sessionSearchSvc,
-		PreviewServer:            managedPreview,
-		SessionCapabilities:      browserAuthority,
-		ShellPreviewCapabilities: shellTermSvc,
+		SessionForks:        sessionForkSvc,
+		Awake:               awakeSvc,
+		Projects:            projectSvc,
+		ArtifactVersions:    lcStack.ArtifactVersions,
+		HostID:              hostIdentity.HostID,
+		Endpoints:           bs,
+		Agents:              agentSvc,
+		CodexAccounts:       agentSvc,
+		AgentAccounts:       freshAccountUsage{agentAccountSvc, usagePipeline},
+		SystemChecks:        systemChecks,
+		Installer:           systemInstall,
+		Sessions:            sessionSvc,
+		SessionInsights:     wireSessionInsights(store, sessMgr, chatSvc),
+		Automations:         automationSvc,
+		DesktopWorkspaces:   sessionSvc,
+		PRs:                 prActions,
+		Reviews:             reviewSvc,
+		Notifications:       notifier,
+		Reports:             reportSvc,
+		Coordination:        coordinationSvc,
+		WorkQueue:           workQueueSvc,
+		NotificationStream:  notificationHub,
+		ClientTimeZone:      clienttz.NewRecorder(ctx, cfg.DataDir),
+		DeviceAccess:        bs,
+		Import:              importsvc.New(),
+		SessionImport:       sessionImportSvc,
+		Directories:         fsbrowsersvc.New(),
+		ShellTerminals:      shellTermSvc,
+		PaneTerminals:       shellTermSvc,
+		Cues:                cuesvc.New(cuesvc.Deps{Store: store, Sessions: sessionSvc, Terminals: shellTermSvc}),
+		AgentAuth:           agentAuthSvc,
+		GitHub:              newGitHubStatusService(prReader),
+		Conversations:       chatSvc,
+		ConversationSearch:  store,
+		Settings:            settingsSvc,
+		CDC:                 store,
+		Events:              cdcPipe.Broadcaster,
+		Activity:            hookActivity,
+		PRRefresh:           reviewRefresher,
+		UsageHooks:          usageCollector,
+		UsageSummary:        freshUsageSummary{usagesvc.NewSummaryReader(store), usagePipeline},
+		UsageReport:         freshUsageReport{usagesvc.NewReportReader(store), usagePipeline},
+		UsageLimitHistory:   usagesvc.NewLimitHistoryReader(store, agentAccountSvc),
+		UsageLimitSetting:   store,
+		SessionMemory:       memoryReader,
+		SessionSteps:        lcStack.LCM,
+		Mobile:              mc,
+		Panes:               paneBroker,
+		LinkPreview:         linkpreviewsvc.New(nil),
+		SessionSearch:       sessionSearchSvc,
+		SessionCapabilities: browserAuthority,
 	})
 	if err != nil {
 		stop()
@@ -1107,7 +1081,6 @@ func Run() (retErr error) {
 			}
 		}()
 	}
-	previewDone := preview.NewPoller(store, sessionSvc, "http://"+srv.Addr().String(), preview.PollerConfig{Logger: log}).Start(ctx)
 
 	var usageDone <-chan struct{}
 
@@ -1323,8 +1296,6 @@ func Run() (retErr error) {
 		log.Error("Codex account switch worker shutdown", "err", err)
 	}
 	codexSwitchCancel()
-	managedPreview.Close()
-	<-previewDone
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
 	<-workQueueDone

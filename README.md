@@ -2,7 +2,7 @@
 
 A private hard fork for supervising coding agents through a thin Electron client and independently managed Go daemons. A daemon on the desktop's machine is still connected as a remote host. Closing the client leaves daemon sessions running.
 
-The retained product includes Chat and Terminal sessions, task agents, work queues, correlated messaging, checkpoint pauses, PR stacks, multi-agent reviews, artifacts, and a daemon-owned remote browser. It does not use the original desktop, bundled local daemon, Cloud accounts, telemetry, or upstream auto-updates. There is no upstream synchronization workflow.
+The retained product includes Chat and Terminal sessions, task agents, work queues, correlated messaging, checkpoint pauses, PR stacks, multi-agent reviews, and artifacts. It does not use the original desktop, bundled local daemon, Cloud accounts, telemetry, or upstream auto-updates. There is no upstream synchronization workflow.
 
 ## Start here
 

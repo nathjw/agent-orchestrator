@@ -1,4 +1,4 @@
-import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
+import { useSessionLinkOpener } from "../../hooks/useSessionLinkOpener";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useMemo } from "react";
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
@@ -23,7 +23,6 @@ export function ReviewerChatSurface({
 	shellError,
 	onOpenFile,
 	onOpenArtifact,
-	onOpenLinkInBrowser,
 }: {
 	reviewId: string;
 	workerSessionId: string;
@@ -39,13 +38,12 @@ export function ReviewerChatSurface({
 	shellError?: string;
 	onOpenFile?: (path: string, line?: number) => void;
 	onOpenArtifact?: (target: {path: string}) => void;
-	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 }) {
 	const { t } = useTranslation();
 	const { snapshot, isLoading, error, hasOlder, isLoadingOlder, loadOlder } = useReviewerConversation(reviewId, hostId);
 	const catalog = useReviewerConversationModels(reviewId, Boolean(snapshot && snapshot.controller.state !== "stopped") && !hostUnreachable, hostId);
 	const commands = useReviewerConversationCommands(reviewId, hostId);
-	const openLink = useSessionBrowserLink(workerSession, onOpenLinkInBrowser, [], onOpenFile);
+	const openLink = useSessionLinkOpener(workerSession, [], onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const draftOwner = useMemo(() => ({ sessionId: sessionUiKey(`review:${reviewId}`, hostId), incarnation: reviewId }), [hostId, reviewId]);
@@ -68,7 +66,7 @@ export function ReviewerChatSurface({
 		);
 	return (
 		<ChatWorkspace
-			onOpenFile={onOpenFile}
+			onOpenFile={openLink}
 			onOpenArtifact={onOpenArtifact}
 			onLinkOpen={openLink}
 			annotationNavigationRequest={annotationNavigation.request}

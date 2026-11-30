@@ -9,7 +9,6 @@ import { isMacPlatform } from "../lib/platform";
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
-import { AppBrowserLinkContext } from "./AppLink";
 import { SessionArtifactsView } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -266,21 +265,6 @@ describe("SessionArtifactsView", () => {
 
 		expect(await screen.findByRole("textbox")).toBeInTheDocument();
 		expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-feedback-key", "");
-	});
-
-	it("opens an HTML artifact in the session Browser from its menu", async () => {
-		const openInBrowser = vi.fn();
-		renderView(<AppBrowserLinkContext.Provider value={openInBrowser}><SessionArtifactsView session={session()} /></AppBrowserLinkContext.Provider>);
-		await userEvent.click(screen.getByRole("button", { name: /^notes\.md/ }));
-		await userEvent.click(screen.getByRole("button", { name: "notes.md" }));
-		expect(screen.queryByRole("menuitem", { name: "Open in Orchestrator Browser" })).not.toBeInTheDocument();
-		await userEvent.keyboard("{Escape}");
-		await userEvent.click(screen.getByRole("button", { name: "Back to artifacts" }));
-		await userEvent.click(screen.getByRole("button", { name: /^report\.html/ }));
-		expect(screen.queryByRole("button", { name: "Open in Orchestrator Browser" })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "report.html" }));
-		await userEvent.click(screen.getByRole("menuitem", { name: "Open in Orchestrator Browser" }));
-		expect(openInBrowser).toHaveBeenCalledExactlyOnceWith("http://artifact.localhost/report.html");
 	});
 
 	it("opens a page in the default browser from the file's menu", async () => {

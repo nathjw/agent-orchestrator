@@ -252,12 +252,12 @@ func TestTaskPreparationsStayOutOfSessionReads(t *testing.T) {
 
 func TestGetRecordReadsOnlyTheStoredRow(t *testing.T) {
 	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Metadata: domain.SessionMetadata{PreviewURL: "http://localhost:5173/"}}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Metadata: domain.SessionMetadata{WorkspacePath: "/workspace"}}
 	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", IsTaskPreparation: true}
 	svc := &Service{store: st}
 
 	rec, err := svc.GetRecord(context.Background(), "mer-1")
-	if err != nil || rec.Metadata.PreviewURL != "http://localhost:5173/" {
+	if err != nil || rec.Metadata.WorkspacePath != "/workspace" {
 		t.Fatalf("GetRecord = %+v, %v", rec, err)
 	}
 	if st.listPRFactsCalls != 0 || st.listReviewRunsCalls != 0 {
@@ -467,17 +467,6 @@ func (f *fakeStore) SetSessionPinned(_ context.Context, id domain.SessionID, isP
 	}
 	r.IsPinned = isPinned
 	r.PinnedAt = pinnedAt
-	r.UpdatedAt = updatedAt
-	f.sessions[id] = r
-	return true, nil
-}
-
-func (f *fakeStore) SetSessionPreviewURL(_ context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error) {
-	r, ok := f.sessions[id]
-	if !ok {
-		return false, nil
-	}
-	r.Metadata.PreviewURL = previewURL
 	r.UpdatedAt = updatedAt
 	f.sessions[id] = r
 	return true, nil
@@ -753,29 +742,6 @@ func TestSessionPinUnknownSession(t *testing.T) {
 func TestSessionUnpinUnknownSession(t *testing.T) {
 	if _, err := (&Service{store: newFakeStore()}).Unpin(context.Background(), "ghost-1"); err == nil {
 		t.Fatal("expected missing session error")
-	}
-}
-
-func TestSessionSetPreviewPersistsURL(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}
-
-	sess, err := (&Service{store: st, clock: time.Now}).SetPreview(context.Background(), "mer-1", "file:///tmp/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sess.Metadata.PreviewURL != "file:///tmp/index.html" {
-		t.Fatalf("returned preview url = %q, want set value", sess.Metadata.PreviewURL)
-	}
-	if got := st.sessions["mer-1"].Metadata.PreviewURL; got != "file:///tmp/index.html" {
-		t.Fatalf("persisted preview url = %q, want set value", got)
-	}
-}
-
-func TestSessionSetPreviewUnknownSession(t *testing.T) {
-	st := newFakeStore()
-	if _, err := (&Service{store: st}).SetPreview(context.Background(), "ghost-1", "http://x"); err == nil {
-		t.Fatal("want error for unknown session")
 	}
 }
 

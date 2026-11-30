@@ -159,7 +159,6 @@ func (m *Manager) manageTaskAgentLocked(ctx context.Context, id domain.SessionID
 	if releaseShells != nil {
 		defer releaseShells()
 	}
-	m.stopPreviewBestEffort(ctx, id)
 
 	if chat, ok := m.chat.(interface {
 		CancelTaskAgentWork(context.Context, domain.SessionID) error

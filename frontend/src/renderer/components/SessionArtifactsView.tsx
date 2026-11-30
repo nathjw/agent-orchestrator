@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -23,7 +23,6 @@ import { type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
-import { AppBrowserLinkContext } from "./AppLink";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
@@ -33,7 +32,6 @@ import { ArtifactPageFrame } from "./ArtifactPageFrame";
 import { Button } from "./ui/button";
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { BrowserIcon } from "./icons";
 import { FileAnnotationComposer, PanelMessage } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 
@@ -199,14 +197,13 @@ function ArtifactZoomControls({ controller }: { controller: ArtifactZoomControll
 /**
  * The open file's view actions, in its name menu ahead of the file actions:
  * an HTML artifact's page or source, the file view's display modes and
- * actions (Edit, Add feedback), Open in AO Browser, and History. The menu
+ * actions (Edit, Add feedback) and History. The menu
  * mounts this each time it opens, so it reads the file view's current actions.
  * The file actions always follow, so every group ends with a separator.
  */
-function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }: {
+function ArtifactViewMenuItems({ fileActions, history, page }: {
 	fileActions: ArtifactMenuActions;
 	history: ReactNode;
-	onOpenInAOBrowser?: () => void;
 	page?: { showingSource: boolean; onShowSource: (source: boolean) => void };
 }) {
 	const { t } = useTranslation();
@@ -234,15 +231,12 @@ function ArtifactViewMenuItems({ fileActions, history, onOpenInAOBrowser, page }
 			</DropdownMenuRadioGroup>
 		) });
 	}
-	if (others.length > 0 || onOpenInAOBrowser) {
+	if (others.length > 0) {
 		groups.push({ key: "actions", node: (
 			<>
 				{others.map((action: ArtifactMenuAction) => (
 					<DropdownMenuItem disabled={action.disabled} key={action.id} onSelect={action.onSelect}>{action.icon}{action.label}</DropdownMenuItem>
 				))}
-				{onOpenInAOBrowser ? (
-					<DropdownMenuItem onSelect={onOpenInAOBrowser}><BrowserIcon aria-hidden="true" />{t("inspector.openInAOBrowser")}</DropdownMenuItem>
-				) : null}
 			</>
 		) });
 	}
@@ -544,7 +538,6 @@ export function SessionArtifactsView({
 	renderBreadcrumb?: (file?: ReactNode) => ReactNode;
 }) {
 	const { t } = useTranslation();
-	const openInBrowser = useContext(AppBrowserLinkContext);
 	const artifacts = useMemo(() => sortedArtifacts(session.artifactFiles ?? []), [session.artifactFiles]);
 	// The grid lists deliverables only. `artifacts` stays whole, so a link to any
 	// other file of the session still opens below.
@@ -686,9 +679,6 @@ export function SessionArtifactsView({
 		const FullscreenIcon = fullscreen ? Minimize2 : Maximize2;
 		const hasHtmlPreview = selected.kind === "html" && (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl));
 		const showingHtmlSource = htmlSourcePath === selected.path;
-		// The page also opens in the session's Browser, the same target as
-		// `ao preview` on its path; full screen is left first since it covers it.
-		const browserUrl = openInBrowser && previewVersion === null ? selected.previewUrl : undefined;
 		const artifactNameMenu = (
 			<ArtifactActionsMenu artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
@@ -696,7 +686,6 @@ export function SessionArtifactsView({
 					history={(fileMediaKind(selected.path) ? (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
 						<ArtifactHistoryMenu fallbackHarness={session.provider} hostId={hostId} onSelect={setPreviewVersion} path={selected.path} selectedVersion={previewVersion} sessionId={session.id} />
 					)}
-					onOpenInAOBrowser={browserUrl ? () => { setFullscreen(false); openInBrowser?.(browserUrl); } : undefined}
 					page={hasHtmlPreview && previewVersion === null ? { showingSource: showingHtmlSource, onShowSource: (source) => setHtmlSourcePath(source ? selected.path : null) } : undefined}
 				/>
 			</ArtifactActionsMenu>

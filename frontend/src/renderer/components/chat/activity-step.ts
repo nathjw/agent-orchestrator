@@ -702,13 +702,6 @@ function aoStep(args: string[]): CommandStep {
 	const [area, action] = values;
 	const page = (value: string | undefined) => (value ? (/^[a-z]+:\/\//i.test(value) ? { target: value } : fileTarget(value)) : {});
 	switch (area) {
-		case "preview":
-			return values[1]
-				? { done: "Previewed", live: "Previewing", ...page(values[1]), icon: "web" }
-				: { done: "Previewed the page", live: "Previewing the page", icon: "web" };
-		case "browser":
-			// `ao browser tab new <url>` names the page after its `new`.
-			return aoBrowserStep(action, (action === "tab" ? values[3] : values[2]) ?? flagValue(args, ["--url"]), page);
 		case "render":
 			return { done: "Rendered a preview", live: "Rendering a preview", icon: "web" };
 		case "artifact":
@@ -740,44 +733,10 @@ function aoStep(args: string[]): CommandStep {
 	return { done: "Used Orchestrator", live: "Using Orchestrator", icon: "tool" };
 }
 
-function aoBrowserStep(
-	action: string | undefined,
-	url: string | undefined,
-	page: (value: string | undefined) => { target?: string; targetTitle?: string },
-): CommandStep {
-	switch (action) {
-		case "open":
-		case "navigate":
-		case "goto":
-		case "tab":
-			return url
-				? { done: "Opened", live: "Opening", ...page(url), icon: "web" }
-				: { done: "Opened the Browser panel", live: "Opening the Browser panel", icon: "web" };
-		case "console":
-			return { done: "Checked the browser console", live: "Checking the browser console", icon: "web" };
-		case "errors":
-			return { done: "Checked the page for errors", live: "Checking the page for errors", icon: "check" };
-		case "screenshot":
-			return { done: "Took a screenshot", live: "Taking a screenshot", icon: "web" };
-		case "wait":
-			return { done: "Waited for the page", live: "Waiting for the page", icon: "wait" };
-		case "reload":
-			return { done: "Reloaded the page", live: "Reloading the page", icon: "web" };
-		case "snapshot":
-		case "get":
-		case "eval":
-		case "text":
-		case "find":
-			return { done: "Inspected the page", live: "Inspecting the page", icon: "web" };
-	}
-	return { done: "Interacted with the page", live: "Interacting with the page", icon: "web" };
-}
-
 /** `ao` subcommands that only look, so a chain is named by the one that acts. */
 function aoObserves(args: string[]): boolean {
 	if (args.includes("--help") || args.includes("-h")) return true;
 	const [area, action] = positionals(args, AO_VALUE_FLAGS);
-	if (area === "browser") return AO_BROWSER_OBSERVERS.has(action ?? "");
 	if (area === "session" || area === "review" || area === "artifact") return action === "ls" || action === "list" || action === "get";
 	return area === "project" || area === "help";
 }
@@ -1411,7 +1370,6 @@ const SEARCH_VALUE_FLAGS = new Set([
 	"--exclude-dir", "--type-add", "--sort", "--sortr",
 ]);
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
-const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
 const INTERPRETER_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "-W", "-X"]);

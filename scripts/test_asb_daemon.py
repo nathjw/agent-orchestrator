@@ -38,10 +38,6 @@ def fixture(root):
         path.chmod(0o755 if filename in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux") else 0o644)
     (root / "acp-runtime/.ao-acp-runtime.json").write_text(json.dumps({"signature": "c" * 64}))
     (root / "tmux/VERSIONS.json").write_text(json.dumps({"platform": "linux", "arch": "x64", "tmux": "test"}))
-    (root / "browser").mkdir(exist_ok=True)
-    (root / "browser/chrome.deb").write_bytes(b"pinned browser package")
-    (root / "browser/install.py").write_text("# test installer\n")
-    (root / "browser/manifest.json").write_text(json.dumps({"target": "linux/amd64", "version": "1.2.3.4", "sha256": hashlib.sha256(b"pinned browser package").hexdigest()}))
 
 
 class PackagingTests(unittest.TestCase):
@@ -61,6 +57,8 @@ class PackagingTests(unittest.TestCase):
                 metadata = json.load(archive.extractfile("resources/asb-bundle.json"))
                 self.assertEqual(metadata["runtimeSourceCommit"], COMMIT)
                 self.assertEqual(metadata["profile"], "ao_local")
+                self.assertNotIn("browser", metadata)
+                self.assertFalse(any("resources/browser" in name for name in archive.getnames()))
                 self.assertEqual(archive.getmember("resources/daemon/ao").mode, 0o700)
                 self.assertEqual(archive.getmember("resources/asb-bundle.json").mode, 0o600)
                 self.assertEqual(archive.getmember("resources/tmux/bin/alias").linkname, "tmux")
@@ -69,7 +67,7 @@ class PackagingTests(unittest.TestCase):
             self.assertFalse(builder.verify_checksum(artifact))
 
     def test_rejects_missing_executable_wrong_arch_and_escaping_symlink(self):
-        for failure in ("missing", "architecture", "browser", "link"):
+        for failure in ("missing", "architecture", "link"):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp) / "resources"
                 fixture(root)
@@ -77,8 +75,6 @@ class PackagingTests(unittest.TestCase):
                     (root / "acp-runtime/node/bin/node").unlink()
                 elif failure == "architecture":
                     (root / "tmux/VERSIONS.json").write_text('{"platform":"darwin","arch":"arm64"}')
-                elif failure == "browser":
-                    (root / "browser/chrome.deb").write_bytes(b"tampered browser package")
                 else:
                     (root / "escape").symlink_to("../../outside")
                 with self.assertRaises(ValueError):
@@ -242,9 +238,9 @@ class BuildTests(unittest.TestCase):
 
             def git(*args):
                 if args[:2] == ("worktree", "add"):
-                    source = Path(args[3]) / "backend/internal/service/remotebrowser/service.go"
+                    source = Path(args[3]) / "backend/cmd/ao/main.go"
                     source.parent.mkdir(parents=True)
-                    source.write_text("package remotebrowser\n")
+                    source.write_text("package main\n")
                 if args == ("show", COMMIT + ":frontend/package.json"):
                     return json.dumps({"version": "0.15.3"})
                 return COMMIT if args[0] == "rev-parse" else ""

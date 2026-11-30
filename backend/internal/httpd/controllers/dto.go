@@ -660,15 +660,6 @@ type SessionView struct {
 	// may deliberately reuse its terminal handle; clients must still discard the
 	// old attachment when this value changes.
 	TerminalGeneration string `json:"terminalGeneration,omitempty"`
-	// PreviewURL is the browser preview target the desktop app opens for this
-	// session, set via POST /sessions/{sessionId}/preview. Empty (omitted) when
-	// no preview has been requested. Pulled from the json:"-" domain Metadata.
-	PreviewURL string `json:"previewUrl,omitempty"`
-	// PreviewRevision bumps on every `ao preview` call (even when previewUrl is
-	// unchanged) so the desktop browser panel can re-navigate / refresh on a
-	// repeated preview of the same target. Pulled from the json:"-" domain
-	// Metadata.
-	PreviewRevision int64 `json:"previewRevision,omitempty"`
 	// Model is the agent model this session resolved to at spawn time. Empty
 	// means the agent's default model. Pulled from the json:"-" domain Metadata.
 	Model string `json:"model,omitempty"`
@@ -1200,14 +1191,6 @@ type DesktopArtifactLocationResponse struct {
 	ArtifactDir string           `json:"artifactDir"`
 }
 
-// SessionPreviewResponse is the body of GET /api/v1/sessions/{sessionId}/preview.
-type SessionPreviewResponse struct {
-	SessionID  domain.SessionID `json:"sessionId"`
-	PreviewURL string           `json:"previewUrl,omitempty"`
-	Entry      string           `json:"entry,omitempty"`
-	Source     string           `json:"source,omitempty" enum:"workspace,artifact" description:"Root containing the selected static entry; omitted for external app URLs."`
-}
-
 // RenameSessionRequest is the body of PATCH /api/v1/sessions/{sessionId}.
 type RenameSessionRequest struct {
 	DisplayName string `json:"displayName" minLength:"1" maxLength:"100"`
@@ -1242,47 +1225,11 @@ func (r *SetSessionAutoReviewRequest) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// SetSessionPreviewRequest is the body of POST /api/v1/sessions/{sessionId}/preview.
-// An empty url asks the daemon to autodetect a static entry point in the
-// session workspace; a non-empty url is resolved as a workspace file when
-// possible and otherwise retained as an external target.
-type SetSessionPreviewRequest struct {
-	URL                  string `json:"url,omitempty" description:"Preview target URL. When empty, the daemon autodetects a static entry point in the session workspace."`
-	RequireWorkspaceFile bool   `json:"requireWorkspaceFile,omitempty" description:"Reject the target unless it resolves to an existing file in the session workspace."`
-}
-
-// StartPreviewServerRequest selects one named entry from .ao/launch.json. The
-// name may be omitted when the file contains exactly one configuration.
-type StartPreviewServerRequest struct {
-	Configuration string `json:"configuration,omitempty" description:"Named preview configuration. Optional when exactly one configuration exists."`
-}
-
-// PreviewServerStatusResponse reports the deterministic server AO owns for one
-// session. Logs are bounded to the latest lines and never contain global
-// process or port discovery.
-type PreviewServerStatusResponse struct {
-	SessionID     domain.SessionID `json:"sessionId"`
-	State         string           `json:"state" enum:"stopped,starting,ready,stopping,failed"`
-	Configuration string           `json:"configuration,omitempty"`
-	TargetKind    string           `json:"targetKind,omitempty" enum:"app,api"`
-	URL           string           `json:"url,omitempty"`
-	Port          int              `json:"port,omitempty"`
-	StartedAt     time.Time        `json:"startedAt,omitempty"`
-	Error         string           `json:"error,omitempty"`
-	Logs          []string         `json:"logs"`
-}
-
 const browserCapabilityHeader = "X-AO-Browser-Capability"
 
 // BrowserCapabilityHeader proves that the caller owns the target session.
 type BrowserCapabilityHeader struct {
 	Capability string `header:"X-AO-Browser-Capability" description:"Opaque browser capability injected into the owning AO worker."`
-}
-
-// PreviewCapabilityHeader lets a session-scoped user shell manage only its
-// own preview server, without granting browser automation access.
-type PreviewCapabilityHeader struct {
-	Capability string `header:"X-AO-Preview-Capability" description:"Opaque preview-only capability injected into a session-scoped user shell."`
 }
 
 // SetSessionMergePolicyRequest is the body of PATCH /api/v1/sessions/{sessionId}/merge-policy.

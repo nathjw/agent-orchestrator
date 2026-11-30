@@ -105,6 +105,12 @@ export function SessionFileExplorer({
 	const [collapseRequest, setCollapseRequest] = useState<{ expand: boolean; key: number }>();
 	const [treeOpen, setTreeOpen] = useState(true);
 	const uiKey = sessionUiKey(sessionId, hostId);
+	const fileLinkRequest = useUiStore((state) => state.inspectorSessions[uiKey]?.fileLinkRequest);
+	useLayoutEffect(() => {
+		if (!fileLinkRequest) return;
+		setSelectedPath(fileLinkRequest.path);
+		setPreviewRequest({ key: fileLinkRequest.key, line: fileLinkRequest.line, mode: "file", source: { kind: "workspace" } });
+	}, [fileLinkRequest]);
 	const queryClient = useQueryClient();
 	const connectionState = useWorkspaceFileConnectionState(sessionId, hostId);
 	useLayoutEffect(() => markFileViewerPerformance("files-shell-painted"), []);
@@ -146,14 +152,14 @@ export function SessionFileExplorer({
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
 	const showChanges = changedOnly && (!filesData || hasChanges || onOtherBranch);
  const source = review.target.source ?? WORKSPACE_SOURCE;
-	const splitView = !showChanges && isMaximized;
+	const splitView = !showChanges && (isMaximized || Boolean(fileLinkRequest));
 	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
 	const branchMenu = review.branchMenu;
 
 	useEffect(() => {
-		setSelectedPath(null);
+		setSelectedPath(fileLinkRequest?.path ?? null);
 		setFilter("");
-	}, [uiKey]);
+	}, [uiKey, fileLinkRequest]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {

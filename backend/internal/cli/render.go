@@ -54,7 +54,7 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			"--destructive --code --link --chart-1..--chart-6 --radius --font-sans --font-mono.\n" +
 			"Use a fluid width with no outer padding, card, or border; give charts fixed\n" +
 			"pixel heights; never size html/body with 100vh. Chat sessions only: in a\n" +
-			"terminal session use `ao preview` instead.",
+			"terminal session register the file with `ao artifact add` instead.",
 		Example: `ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

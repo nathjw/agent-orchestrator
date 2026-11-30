@@ -60,7 +60,7 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 		envelope.WriteError(w, r, err)
 		return
 	}
-	asset, _, err := wildcardPath(r)
+	asset, err := wildcardPath(r)
 	if err != nil {
 		writeArtifactFileNotFound(w, r)
 		return
@@ -72,14 +72,12 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 // path whenever the request carried a non-default escape, as a page's link to
 // "chart (1).png" or Turbopack's "%40swc" chunk names do; escaped is that
 // tail as sent then, and empty otherwise.
-func wildcardPath(r *http.Request) (tail, escaped string, err error) {
+func wildcardPath(r *http.Request) (tail string, err error) {
 	tail = chi.URLParam(r, "*")
 	if r.URL.RawPath == "" {
-		return tail, "", nil
+		return tail, nil
 	}
-	escaped = tail
-	tail, err = url.PathUnescape(escaped)
-	return tail, escaped, err
+	return url.PathUnescape(tail)
 }
 
 // serveArtifactFile serves asset from the artifact directory root in the

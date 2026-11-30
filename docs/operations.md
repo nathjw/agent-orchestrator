@@ -12,7 +12,7 @@ GitHub access uses `AO_GITHUB_TOKEN` in the daemon environment or `gh auth login
 
 ## Build a daemon bundle
 
-The bundle includes the daemon and its ACP/Node/tmux runtime, plus the pinned remote-browser payload. It does not include Electron or provider CLI installations. Git, Python 3.12+, Docker with Buildx, and working Docker access are required for a fresh container build.
+The bundle includes the daemon and its ACP/Node/tmux runtime. It does not include Electron or provider CLI installations. Git, Python 3.12+, Docker with Buildx, and working Docker access are required for a fresh container build.
 
 ```sh
 ./build-asb-daemon.sh
@@ -49,3 +49,7 @@ Provider processes and the desktop have separate lifecycles. Changed provider ru
 The `private-test-builds.yml` workflow produces test artifacts; `private-asb-bundle.yml` builds daemon bundles. Workflow files define triggers and platform coverage. Repository-level enabled/disabled settings are external to Git and must be checked in GitHub; this guide does not assert their current state.
 
 Verify downloaded archives against their accompanying SHA-256 files, extract the complete directory, and use `run-thin-client.sh` or `run-thin-client.ps1`. On macOS extract app zips with Archive Utility or `ditto -x -k`. These are test builds, not an automatic update or production deployment channel.
+
+## Retired browser files
+
+Existing hosts may delete `/opt/ao-remote-browser` and `<dataDir>/remote-browser/` by hand after updating. The daemon does not delete these directories automatically.

@@ -25,7 +25,7 @@ import {
 	type AttachableTerminal,
 	type TerminalSessionState,
 } from "../hooks/useTerminalSession";
-import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
+import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { getApiBaseUrl } from "../lib/api-client";
 import {
@@ -881,11 +881,11 @@ function workerPreviewLines(session: WorkspaceSession | undefined, provider: str
 	}
 	if (session?.id === "demo-review-stack") {
 		return [
-			'$ rg "previewUrl|Browser" frontend/src/renderer',
-			"frontend/src/renderer/components/SessionInspector.tsx: Browser tab selected after ao preview",
-			"frontend/src/renderer/hooks/useBrowserView.ts: preview revision re-navigates the view",
-			"$ ao preview http://localhost:5173",
-			"DONE preview target set for demo-review-stack",
+			'$ rg "useSessionLinkOpener" frontend/src/renderer',
+			"frontend/src/renderer/components/SessionInspector.tsx: Files tab selected after opening a workspace link",
+			"frontend/src/renderer/hooks/useSessionLinkOpener.ts: opens web links externally",
+			"$ ao artifact list",
+			"DONE artifact registered for demo-review-stack",
 			"$ npm --prefix frontend run typecheck",
 			"PASS TypeScript project references are clean",
 			"TODO wait for reviewer on PR #320 before merging the stack",
@@ -1099,7 +1099,7 @@ function AttachedTerminal({
 			return;
 		}
 	}, [initFailed, onFatal, onTerminalStateChange]);
-	const handleLinkOpen = useSessionBrowserLink(session);
+	const handleLinkOpen = useSessionLinkOpener(session);
 	const handleSessionLinkOpen = useSessionLinkNavigation(session?.hostId);
 	const restoreSession = useCallback(async () => {
 		if (!session?.id || !canRestoreSession || isRestoring) return;

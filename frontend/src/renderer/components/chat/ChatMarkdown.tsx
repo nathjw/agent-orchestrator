@@ -36,7 +36,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
-	type MouseEvent as ReactMouseEvent,
+
 	type ReactNode,
 } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
@@ -504,7 +504,7 @@ function InlineLinkFavicon({ href }: { href: string }) {
 
 function MarkdownLinkTarget({ href, children, className, menuPath, node }: MarkdownLinkProps) {
 	const safeOriginContent = useContext(SafeOriginContent);
-	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, remoteHost, sessionLinkHostId, workspacePaths, findFile } = useContext(OpenChatLink);
+	const { sessionId, open: onLinkOpen, openFile: onFileOpen, openSession: onSessionLinkOpen, sessionLinkHostId, workspacePaths, findFile } = useContext(OpenChatLink);
 	const filePath = href && onFileOpen
 		? workspaceFilePath(href, workspacePaths) ?? findFile(href) ?? explicitWorkspaceFilePath(href)
 		: undefined;
@@ -522,16 +522,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 	// is still encoded, so a name's own "#" or "?" (%23, %3F) stays.
 	const linkedFile = href && sessionId && onFileOpen ? explicitWorkspaceFilePath(href.split(/[?#]/, 1)[0]!) : undefined;
 	const ownArtifact = linkedFile && sessionId && sessionArtifactPath(linkedFile, sessionId) ? linkedFile : undefined;
-	const openInFiles = ownArtifact ?? (filePath && href && !/\.html?$/i.test(filePath) ? workspaceFileOpenTarget(href, filePath) : undefined);
-	if (remoteHost && href && (isHostLocalWebLink(href) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
-		const unavailable = <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
-			{children}<span className="sr-only"> (remote preview unavailable)</span>
-		</span>;
-		return isPotentialWorkspaceFileLink(href)
-			? <ChatPathMenu path={normalizeWorkspaceFileReference(href)}>{unavailable}</ChatPathMenu>
-			: unavailable;
-	}
-	const browserLink = href ? !sessionLink && (isWebLink(href) || (!remoteHost && (!!filePath || isPotentialWorkspaceFileLink(href)))) : false;
+	const openInFiles = ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : undefined);
+	const browserLink = href ? !sessionLink && (isWebLink(href) || (!!filePath || isPotentialWorkspaceFileLink(href))) : false;
 	return (
 		<AppLink
 			href={href}
@@ -650,17 +642,8 @@ export const SessionLinkedText = memo(function SessionLinkedText({ text }: { tex
  */
 function MermaidFence({ code }: { code: string }) {
 	const streaming = useContext(StreamingProse);
-	const { open: onLinkOpen, remoteHost } = useContext(OpenChatLink);
-	const blockHostLocalLink = (event: ReactMouseEvent<HTMLDivElement>) => {
-		const href = (event.target as Element).closest?.("a[href]")?.getAttribute("href");
-		if (!href || !isHostLocalWebLink(href)) return;
-		event.preventDefault();
-		event.stopPropagation();
-	};
-	const diagram = <MermaidBlock code={code} streaming={streaming} onLinkOpen={onLinkOpen} />;
-	return remoteHost
-		? <div onClickCapture={blockHostLocalLink} onAuxClickCapture={blockHostLocalLink} onContextMenuCapture={blockHostLocalLink}>{diagram}</div>
-		: diagram;
+	const { open: onLinkOpen } = useContext(OpenChatLink);
+ return <MermaidBlock code={code} streaming={streaming} onLinkOpen={onLinkOpen} />;
 }
 
 /** A path this chat can open in Files, and how to open it (at a line when given); undefined when it cannot. */
@@ -686,7 +669,7 @@ export function FileReference({ path, line, className, children }: { path: strin
 	);
 }
 
-/** Opens a URL in this chat session's Browser panel; undefined when the chat cannot. */
+/** Opens a link through the session link handler. */
 export function useChatBrowserOpen() {
 	return useContext(OpenChatLink).open;
 }
@@ -860,7 +843,7 @@ const COMPONENTS: Components = {
 		<summary {...props} className="cursor-pointer text-muted-foreground transition-colors hover:text-foreground">{children}</summary>
 	),
 
-	// Match terminal links: a plain HTTP(S) click uses the session's AO Browser;
+	// Match terminal links: HTTP(S) clicks use the system browser;
 	// Cmd/Ctrl- or Option/Alt-click and non-web schemes use the system browser,
 	// and right-click offers the system browser and copying the address.
 	a: MarkdownLink,

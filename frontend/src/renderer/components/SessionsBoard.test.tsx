@@ -2023,7 +2023,7 @@ describe("SessionsBoard artifacts", () => {
 		if (count > 10) {
 			await userEvent.click(within(list).getByRole("button", { name: "Open in inspector" }));
 			// SessionView initializes the inspector when navigation mounts a session.
-			useUiStore.getState().initializeInspectorSession("s-art", false, true);
+			useUiStore.getState().initializeInspectorSession("s-art", true);
 			expect(useUiStore.getState().isInspectorOpen).toBe(true);
 			expect(useUiStore.getState().inspectorSessions["s-art"]).toMatchObject({
 				initialized: true, view: "artifacts",

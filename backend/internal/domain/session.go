@@ -390,14 +390,6 @@ type SessionMetadata struct {
 	// controller that is dying cannot mutate the session that replaced it. Not
 	// the same fence as RuntimeLaunchID, which covers terminal runtimes.
 	ControllerGeneration string `json:"controllerGeneration,omitempty"`
-	// PreviewURL is the browser preview target the desktop app opens for this
-	// session. Set via `ao preview` (POST /sessions/{id}/preview); persisted so
-	// it survives a daemon restart. Empty means no preview has been requested.
-	PreviewURL string `json:"previewUrl,omitempty"`
-	// PreviewRevision is a monotonic counter bumped on every `ao preview` call,
-	// even when PreviewURL is unchanged. The desktop browser panel keys
-	// navigation on it so a repeated `ao preview <same-url>` still refreshes.
-	PreviewRevision int64 `json:"previewRevision,omitempty"`
 	// Model is the agent model this session resolved to at spawn time, including
 	// any per-spawn --model override. Empty means the agent's default model.
 	Model string `json:"model,omitempty"`

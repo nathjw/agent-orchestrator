@@ -113,7 +113,7 @@ type PaneSessionLookup interface {
 // PanesController serves split-pane layouts and requests for agents, and
 // lets an agent drive its own session's terminal tabs.
 //
-// Like `ao browser`, every route requires the session's capability
+// Every route requires the session's capability
 // (X-AO-Browser-Capability, injected into the owning agent only): a session
 // id alone is not proof, and without it any local process could type into
 // another session's terminals.

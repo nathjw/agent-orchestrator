@@ -17,19 +17,11 @@ export type InspectorSizing = {
 	defaultWidth: number;
 	minWidth: number;
 	maxPercent: number;
-	mode: "utility" | "browser" | "files";
+	mode: "utility" | "files";
 	storageKey: string;
 };
 
 export function inspectorSizing(view: InspectorView): InspectorSizing {
-	if (view === "browser") return {
-		chatMinWidth: 440,
-		defaultWidth: 900,
-		minWidth: 460,
-		maxPercent: 68,
-		mode: "browser",
-		storageKey: "ao.workspace.browser.canvasWidthPx",
-	};
 	return {
 		chatMinWidth: 560,
 		defaultWidth: 500,

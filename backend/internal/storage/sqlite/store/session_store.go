@@ -795,24 +795,6 @@ func (s *Store) SetSessionPinned(ctx context.Context, id domain.SessionID, isPin
 	})
 }
 
-// SetSessionPreviewURL updates only the browser preview URL for an existing
-// session. It returns ok=false when the session id does not exist. The
-// sessions_cdc_update trigger fans out a session_updated CDC event when the
-// preview URL actually changes.
-func (s *Store) SetSessionPreviewURL(ctx context.Context, id domain.SessionID, previewURL string, updatedAt time.Time) (bool, error) {
-	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
-		rows, err := q.SetSessionPreviewURL(ctx, gen.SetSessionPreviewURLParams{
-			ID:         id,
-			PreviewURL: previewURL,
-			UpdatedAt:  updatedAt,
-		})
-		if err != nil {
-			return false, fmt.Errorf("set preview url for session %s: %w", id, err)
-		}
-		return rows > 0, nil
-	})
-}
-
 // SetSessionTerminateOnPRMerge updates the user's merge-completion lifecycle
 // policy. It returns ok=false when the session id does not exist.
 func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.SessionID, terminate bool, updatedAt time.Time) (bool, error) {
@@ -1409,8 +1391,6 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 			NativeTranscriptPath:             row.NativeTranscriptPath,
 			ClaudeActivityFacts:              row.ClaudeActivityFacts,
 			CodexActivityFacts:               row.CodexActivityFacts,
-			PreviewURL:                       row.PreviewURL,
-			PreviewRevision:                  row.PreviewRevision,
 			ArtifactDir:                      row.ArtifactDir,
 			BrowserCapabilityVerifier:        row.BrowserCapabilityVerifier,
 			ProviderConversationID:           row.ProviderConversationID,
@@ -1516,8 +1496,6 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		NativeCheckpointEvidence:         rec.Metadata.NativeCheckpointEvidence,
 		ConversationCheckpointUnsettled:  rec.Metadata.ConversationCheckpointUnsettled,
 		NativeTranscriptPath:             rec.Metadata.NativeTranscriptPath,
-		PreviewURL:                       rec.Metadata.PreviewURL,
-		PreviewRevision:                  rec.Metadata.PreviewRevision,
 		TerminateOnPRMerge:               rec.TerminateOnPRMerge,
 		AutoInjectReview:                 rec.AutoInjectReview,
 		AutoInjectCI:                     rec.AutoInjectCI,
@@ -1586,8 +1564,6 @@ func recordToUpdate(rec domain.SessionRecord) gen.UpdateSessionParams {
 		NativeCheckpointEvidence:         rec.Metadata.NativeCheckpointEvidence,
 		ConversationCheckpointUnsettled:  rec.Metadata.ConversationCheckpointUnsettled,
 		NativeTranscriptPath:             rec.Metadata.NativeTranscriptPath,
-		PreviewURL:                       rec.Metadata.PreviewURL,
-		PreviewRevision:                  rec.Metadata.PreviewRevision,
 		TerminateOnPRMerge:               rec.TerminateOnPRMerge,
 		AutoInjectReview:                 rec.AutoInjectReview,
 		AutoInjectCI:                     rec.AutoInjectCI,

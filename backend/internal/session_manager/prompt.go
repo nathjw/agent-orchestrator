@@ -157,7 +157,7 @@ func userOrientationPrompt() string {
 
 The user follows your work as it happens, and tool calls show only as short rows. Before each tool call, or each batch of related calls, write a short, friendly sentence saying what you are about to do or what you just found. Name the specific things involved, such as files, functions, tests, branches or errors. Skip this only for a single trivial step.
 
-When a step uses Orchestrator's ` + "`ao`" + ` commands, describe what it does in plain technical terms, not the command: "Opening the page in the Browser panel", "Checking the page's console for errors", "Saving the page as a deliverable", "Letting the orchestrator know this is done". Do not mention the ` + "`ao`" + ` CLI, its command names, flags or output, the guides you read to use it, or how Orchestrator works internally, unless the user asks. Reading those guides and running ` + "`--help`" + ` need no narration at all. When you name the app, call it Orchestrator, not AO.`
+When a step uses Orchestrator's ` + "`ao`" + ` commands, describe what it does in plain technical terms, not the command: "Opening the file in the Files tab", "Checking the test results", "Saving the page as a deliverable", "Letting the orchestrator know this is done". Do not mention the ` + "`ao`" + ` CLI, its command names, flags or output, the guides you read to use it, or how Orchestrator works internally, unless the user asks. Reading those guides and running ` + "`--help`" + ` need no narration at all. When you name the app, call it Orchestrator, not AO.`
 }
 
 func externalCommunicationPrompt() string {

@@ -215,7 +215,7 @@ const (
 	// session. AO_DATA_DIR is durable storage, not daemon discovery; custom and
 	// isolated daemons therefore need this coordinate explicitly.
 	EnvRunFile = "AO_RUN_FILE"
-	// EnvBrowserCapability proves ownership of the session's browser target.
+	// EnvBrowserCapability proves session ownership for pane commands.
 	EnvBrowserCapability = "AO_BROWSER_CAPABILITY"
 )
 
@@ -450,7 +450,6 @@ type Manager struct {
 		Models(context.Context, string, bool) (ports.AgentModelCatalog, error)
 	}
 	lcm                         lifecycleRecorder
-	preview                     PreviewLifecycle
 	browserCapabilities         BrowserCapabilityIssuer
 	agentAccounts               ports.AgentAccountLaunchEnv
 	accountOverrideMu           sync.Mutex
@@ -821,13 +820,6 @@ func (m *Manager) restoreReviewer(ctx context.Context, id domain.SessionID) erro
 	return reviewer.RestoreReviewer(ctx, id)
 }
 
-// PreviewLifecycle is the narrow teardown hook consumed by Session Manager.
-// Keeping it here follows the consumer-owned interface boundary.
-type PreviewLifecycle interface {
-	StopSession(ctx context.Context, id domain.SessionID) error
-	StopTaskPreview(ctx context.Context, id domain.SessionID) error
-}
-
 // BrowserCapabilityIssuer mints the split capability injected into a worker
 // and persisted as a one-way verifier on its session row.
 type BrowserCapabilityIssuer interface {
@@ -888,7 +880,6 @@ type Deps struct {
 	// Chat preference falls back to TUI.
 	Chat                ChatLauncher
 	Lifecycle           lifecycleRecorder
-	Preview             PreviewLifecycle
 	BrowserCapabilities BrowserCapabilityIssuer
 	// DataDir owns durable attachment storage and is exported to spawned agents
 	// as AO_DATA_DIR so their hook commands can open the same store.
@@ -955,7 +946,6 @@ func New(d Deps) *Manager {
 		defaults:                       d.Defaults,
 		chat:                           d.Chat,
 		lcm:                            d.Lifecycle,
-		preview:                        d.Preview,
 		browserCapabilities:            d.BrowserCapabilities,
 		attachments:                    attachmentstore.New(d.DataDir),
 		attachmentSuffix:               randomSuffix,
@@ -2987,7 +2977,6 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 		return KillResult{}, err
 	}
 
-	m.stopPreviewBestEffort(ctx, id)
 	handle := runtimeHandle(rec.Metadata)
 	ws := workspaceInfo(rec)
 
@@ -3169,7 +3158,6 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	if !ok || rec.IsTerminated {
 		return nil
 	}
-	m.stopPreviewBestEffort(ctx, id)
 	if rec.Metadata.WorkspacePath == "" || rec.Metadata.Branch == "" {
 		if err := m.store.DeleteSessionWorktrees(ctx, rec.ID); err != nil {
 			return fmt.Errorf("retire replacement %s: clear restore markers: %w", id, err)
@@ -3243,15 +3231,6 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	}
 	m.cleanupAgentWorkspace(ctx, rec, ws.Path)
 	return nil
-}
-
-func (m *Manager) stopPreviewBestEffort(ctx context.Context, id domain.SessionID) {
-	if m.preview == nil {
-		return
-	}
-	if err := m.preview.StopSession(ctx, id); err != nil {
-		m.logger.Warn("session preview cleanup failed", "sessionID", id, "error", err)
-	}
 }
 
 func (m *Manager) terminateNativeSession(ctx context.Context, rec domain.SessionRecord) error {

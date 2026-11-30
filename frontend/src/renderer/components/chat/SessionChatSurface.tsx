@@ -43,7 +43,7 @@ import {
 } from "../../hooks/useConversation";
 import { useRememberProjectPermissions } from "../../hooks/useRememberProjectPermissions";
 import { useLatestCallback } from "../../hooks/useStable";
-import { useSessionBrowserLink } from "../../hooks/useSessionBrowserLink";
+import { useSessionLinkOpener } from "../../hooks/useSessionLinkOpener";
 import { subscribeSessionSearchReveal, takeSessionSearchReveal, type SessionSearchReveal } from "../../lib/session-search-reveal";
 import { sessionUiKey } from "../../lib/hosts";
 import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-model";
@@ -99,7 +99,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenFile,
 	onOpenArtifact,
 	onOpenFileAnnotation,
-	onOpenLinkInBrowser,
 	headerActions,
 	sessionTabAction,
 	sessionTabActionPinned = false,
@@ -161,7 +160,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	/** Opens a chat link in the active blank tab or a new tab in this session's AO Browser. */
-	onOpenLinkInBrowser?: (uri: string) => Promise<void>;
 	headerActions?: ReactNode;
 	sessionTabAction?: ReactNode;
 	sessionTabActionPinned?: boolean;
@@ -545,7 +543,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 	};
 
-	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
+	const openContentLink = useSessionLinkOpener(session, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
 	const renderShellFallback = Boolean(shellTarget && session);
 	// A switch from the terminal shows the chat before the daemon has a
@@ -696,7 +694,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : pendingSwitch?.unavailableReason ?? (pendingSwitch?.resolving ? "Loading the target agent's model and effort defaults…" : undefined)}
 				savedCopy={hostUnreachable}
 				importBlock={importBlock}
-				onLinkOpen={openLinkInBrowser}
+				onLinkOpen={openContentLink}
 				onSessionLinkOpen={openSessionLink}
 				sessionTitle={session.title}
 				sessionRole={session.kind}
@@ -885,7 +883,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				rollbackPending={commands.rollbackPending}
 				rollbackError={commands.rollbackError}
 				onOpenFiles={onOpenFiles}
-				onOpenFile={onOpenFile}
+				onOpenFile={openContentLink}
 				onOpenArtifact={onOpenArtifact}
 				onOpenFileAnnotation={onOpenFileAnnotation}
 				retryControl={commands.retryControl}

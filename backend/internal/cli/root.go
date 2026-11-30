@@ -33,6 +33,11 @@ func executeWithDeps(deps Deps, args []string) error {
 	deps = deps.withDefaults()
 	cmd := NewRootCommand(deps)
 	cmd.SetArgs(args)
+	// Cobra reports unknown commands before argument validation runs. Classify
+	// command discovery failures as usage errors, just like invalid flags.
+	if _, _, err := cmd.Find(args); err != nil {
+		return usageError{err}
+	}
 	return cmd.Execute()
 }
 
@@ -240,7 +245,6 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newWorkQueueCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
-	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
 	root.AddCommand(newMCPCommand(ctx))

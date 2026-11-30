@@ -130,6 +130,17 @@ describe("SessionFileExplorer", () => {
 		});
 	});
 
+	it("shows a linked workspace file in the docked Files pane", async () => {
+		const onOpenInCenter = vi.fn();
+		renderWithQuery(<SessionFileExplorer sessionId="sess-1" onOpenFile={onOpenInCenter} />);
+		act(() => useUiStore.getState().openInspectorFile("sess-1", "docs/report.md", 12));
+		const pane = await screen.findByTestId("content-pane");
+		expect(pane).toHaveTextContent("docs/report.md");
+		expect(pane).toHaveAttribute("data-mode", "file");
+		expect(screen.getByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onOpenInCenter).not.toHaveBeenCalled();
+	});
+
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
 		useUiStore.getState().setFilesChangedOnly("hover-session", false);
 		const detail = { sessionId: "hover-session", path: "src/App.tsx", content: "ready before click" };

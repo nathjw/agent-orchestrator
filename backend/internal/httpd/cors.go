@@ -202,7 +202,7 @@ func isPreviewFileRequest(r *http.Request) bool {
 		return false
 	}
 	parts := strings.SplitN(rest, "/", 4)
-	return len(parts) == 4 && parts[0] != "" && parts[1] == "preview" && (parts[2] == "files" || parts[2] == "artifacts")
+	return len(parts) == 4 && parts[0] != "" && parts[1] == "preview" && parts[2] == "files"
 }
 
 // Render documents are always served with an opaque-origin CSP sandbox. Allow

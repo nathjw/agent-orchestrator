@@ -62,19 +62,16 @@ type APIDeps struct {
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
 	// Settings is the daemon-owned preference surface.
-	Settings      controllers.SettingsService
-	CDC           cdc.Source
-	Events        cdcSubscriber
-	Mobile        *controllers.MobileController
-	RemoteBrowser RemoteBrowserService
+	Settings controllers.SettingsService
+	CDC      cdc.Source
+	Events   cdcSubscriber
+	Mobile   *controllers.MobileController
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
-	PaneTerminals            controllers.PaneTerminalService
-	PreviewServer            controllers.ManagedPreviewServer
-	SessionCapabilities      controllers.SessionCapabilityValidator
-	ShellPreviewCapabilities controllers.ShellPreviewCapabilityValidator
-	SystemChecks             controllers.SystemChecker
+	PaneTerminals       controllers.PaneTerminalService
+	SessionCapabilities controllers.SessionCapabilityValidator
+	SystemChecks        controllers.SystemChecker
 	// HostID is this machine's stable, machine-bound identity, served by the
 	// unauthenticated GET /api/v1/identity probe so a phone can confirm which
 	// machine answered before presenting a credential.
@@ -163,18 +160,15 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
 		sessions: &controllers.SessionsController{
-			Svc:                      deps.Sessions,
-			Insights:                 deps.SessionInsights,
-			Projects:                 deps.Projects,
-			Activity:                 deps.Activity,
-			PRRefresh:                deps.PRRefresh,
-			DataDir:                  cfg.DataDir,
-			Usage:                    deps.UsageHooks,
-			Attachments:              attachmentstore.New(cfg.DataDir),
-			PreviewServer:            deps.PreviewServer,
-			Capabilities:             deps.SessionCapabilities,
-			ArtifactVersions:         deps.ArtifactVersions,
-			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
+			Svc:              deps.Sessions,
+			Insights:         deps.SessionInsights,
+			Projects:         deps.Projects,
+			Activity:         deps.Activity,
+			PRRefresh:        deps.PRRefresh,
+			DataDir:          cfg.DataDir,
+			Usage:            deps.UsageHooks,
+			Attachments:      attachmentstore.New(cfg.DataDir),
+			ArtifactVersions: deps.ArtifactVersions,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -297,12 +291,6 @@ func (a *API) Register(root chi.Router) {
 					// An import scan reads every local history.
 					if attachmentUploadRoute(req) || sessionImportRoute(req) {
 						upload.ServeHTTP(w, req)
-						return
-					}
-					// A managed preview carries the dev server's HMR socket and event
-					// streams, which stay open as long as the page does.
-					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" {
-						next.ServeHTTP(w, req)
 						return
 					}
 					ordinary.ServeHTTP(w, req)
