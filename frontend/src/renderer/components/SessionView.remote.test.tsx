@@ -1128,3 +1128,42 @@ it("preserves the chat-linked file when Files is maximized and restored", async 
 		expect(screen.getByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/report.md");
 	} finally { vi.unstubAllEnvs(); }
 });
+
+
+it("resolves a cold-cache basename from the real chat turn's Open in Files action", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	try {
+		const { fileReads } = fileNavigationHost("Changed notes.");
+		let releaseManifest!: () => void;
+		const manifestReady = new Promise<void>((resolve) => { releaseManifest = resolve; });
+		const fetchHost = globalThis.fetch;
+		const requests: string[] = [];
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+			const request = input instanceof Request ? input : new Request(input);
+			const url = new URL(request.url);
+			requests.push(url.pathname);
+			if (url.pathname.endsWith("/conversation")) return Response.json(conversationBody({
+				turns: [{ id: "turn-notes", state: "completed", requestedAt: "2026-09-28T00:00:00Z", diff: { files: [{ path: "notes.txt", status: "added", additions: 1, deletions: 0 }] } }],
+				messages: [{ id: "message-notes", turnId: "turn-notes", role: "assistant", origin: "provider", text: "Changed notes.", sequence: 1, revision: 0, streaming: false, createdAt: "2026-09-28T00:00:01Z" }],
+			}));
+			if (url.pathname.endsWith("/workspace/manifest")) {
+				await manifestReady;
+				const response = await fetchHost(request);
+				const data = await response.json();
+				return Response.json({ ...data, files: [{ path: "docs/notes.txt", status: "added", additions: 1, deletions: 0 }] });
+			}
+			return fetchHost(request);
+		}));
+		await connectHost("http://box-a:3001");
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		renderRemoteSession(queryClient);
+		const openFile = await screen.findByRole("button", { name: "Open notes.txt in Files" });
+		expect(queryClient.getQueryData(["session-workspace-files", "box-a", "session-1"])).toBeUndefined();
+		await userEvent.click(openFile);
+		await act(async () => releaseManifest());
+		await waitFor(() => expect(fileReads).toContainEqual({ sessionId: "session-1", path: "docs/notes.txt" }));
+		expect(fileReads.some(({ path }) => path === "notes.txt")).toBe(false);
+		expect(await screen.findByRole("navigation", { name: "File path" })).toHaveAttribute("title", "docs/notes.txt");
+		expect(requests.some((path) => path.endsWith("/preview"))).toBe(false);
+	} finally { vi.unstubAllEnvs(); }
+});

@@ -4,7 +4,7 @@ import type { WorkspaceSession } from "../../types/workspace";
 import { sessionUiKey } from "../../lib/hosts";
 import { ContextMeter } from "./ContextMeter";
 import { useSessionInsightsStore } from "../../stores/session-insights-store";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatModel, TurnSettings } from "../../types/conversation";
 import { useUiStore } from "../../stores/ui-store";
@@ -54,12 +54,12 @@ vi.mock("./ChatWorkspace", () => ({
 }));
 
 describe("ReviewerChatSurface", () => {
-	it("opens a reviewer diff's extensionless file without cwd or catalog hints", () => {
+	it("opens a reviewer diff's extensionless file without cwd or catalog hints", async () => {
 		useUiStore.setState({ inspectorSessions: {} });
 		const workerSession = { id: "worker-files", hostId: "review-host" } as WorkspaceSession;
 		render(<ReviewerChatSurface workerSessionId={workerSession.id} workerSession={workerSession} reviewId="review-files" hostId="review-host" />);
 		fireEvent.click(screen.getByRole("button", { name: "Open Dockerfile in Files" }));
-		expect(useUiStore.getState().inspectorSessions[sessionUiKey(workerSession.id, "review-host")]).toMatchObject({ view: "files", fileLinkRequest: { path: "Dockerfile" } });
+		await waitFor(() => expect(useUiStore.getState().inspectorSessions[sessionUiKey(workerSession.id, "review-host")]).toMatchObject({ view: "files", fileLinkRequest: { path: "Dockerfile" } }));
 	});
 
 	beforeEach(() => { mocks.openSessionLink.mockReset(); mocks.chooseSettings.mockReset(); });
