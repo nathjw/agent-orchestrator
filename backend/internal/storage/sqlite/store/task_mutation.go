@@ -301,6 +301,13 @@ func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.Sessi
 }
 
 func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	budget, err := q.GetTaskCostLimit(ctx, id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && budget.Reached {
+		return domain.ErrTaskCostLimitReached
+	}
 	if err := requireTaskObservation(ctx, q, id); err != nil {
 		return err
 	}

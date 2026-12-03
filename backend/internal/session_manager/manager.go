@@ -1028,6 +1028,9 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if err := domain.ValidateMaxCost(cfg.MaxCostUSD); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	// The Setup-extended budget is a child of ctx that expires just before it,
 	// so a stage killed by that deadline returns while ctx itself is still live.
 	requestCtx := ctx
@@ -6279,6 +6282,7 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
+		MaxCostUSD:          cfg.MaxCostUSD,
 		ProjectID:           cfg.ProjectID,
 		TaskParentID:        cfg.TaskParentID,
 		IssueID:             cfg.IssueID,

@@ -1,3 +1,4 @@
+import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -434,6 +435,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				composerTray={
 					<>
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
+						{task.costLimit ? <TaskCostLimitField {...task.costLimit} disabled={frozen} /> : null}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
 					</>

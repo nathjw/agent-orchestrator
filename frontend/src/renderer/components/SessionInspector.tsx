@@ -1,3 +1,4 @@
+import { TaskCostLimitEditor } from "./TaskCostLimit";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -509,7 +510,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<SessionForksSection session={session} />}
+			workers={<><SessionForksSection session={session} />{!orchestrator ? <TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} /> : null}</>}
 		/>
 	);
 });

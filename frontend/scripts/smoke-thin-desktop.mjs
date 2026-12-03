@@ -1,3 +1,4 @@
+import { handleTaskCostFixture, verifyTaskCosts } from "./task-cost-fixture.mjs";
 import { verifyArtifactDownloads } from "./artifact-download-fixture.mjs";
 import { messageHistoryConversation, verifyMessageHistory } from "./message-history-fixture.mjs";
 import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
@@ -379,6 +380,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (await handleTaskCostFixture(req,path,send)) return;
 	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
 	if (prStacksFocus && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)) {
 		const url = new URL(req.url, "http://host").searchParams.get("prUrl");
@@ -1138,6 +1140,10 @@ try {
         assert.deepEqual(errors, []);
         console.log(JSON.stringify({ scope: "artifact downloads", evidence, sandbox: sandbox.enabled, errors }));
         return;
+    }
+    if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY==="1"){
+      await verifyTaskCosts({page,expect,evidence,openHostPanel,baseline:process.env.AO_THIN_SMOKE_TASK_COST_BASELINE==="1"});
+      assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task costs",evidence,sandbox:sandbox.enabled,errors}));return;
     }
     if (reviewerSettingsFocus) {
         await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});

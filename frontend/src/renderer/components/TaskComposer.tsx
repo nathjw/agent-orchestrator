@@ -1,3 +1,4 @@
+import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -62,6 +63,7 @@ type Project = components["schemas"]["Project"];
 type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
 type CreateTaskInput = {
+	maxCostUsd?: number;
 	clientRequestId?: string;
 	projectId: string;
 	brief: string;
@@ -146,6 +148,7 @@ export type TaskLaunchOptions = {
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = {
+	maxCostUsd?: number;
 	agent?: string;
 	model?: string;
 	effort?: string;
@@ -169,6 +172,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
+	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
+	const [costValid, setCostValid] = useState(true);
+	useEffect(() => {
+		setMaxCostUsd(null);
+		setCostValid(true);
+	}, [projectId, hostId, taskParentId]);
 	const [model, setModel] = useState("");
 	const [mode, setMode] = useState("");
 	const [effort, setEffort] = useState("");
@@ -232,6 +241,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
 						clientRequestId: input.clientRequestId,
+					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
@@ -281,6 +291,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 				body: {
 					clientRequestId: input.clientRequestId,
+					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 					...(taskParentId ? { taskParentId, displayNameExplicit: true } : {}),
 					kind: "worker",
 					harness: input.agent as components["schemas"]["SpawnSessionRequest"]["harness"],
@@ -639,7 +650,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 
 	// Rejects with the create error after recording it (and any fallback) here.
 	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
-		if (!projectId || !canSubmit || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
+		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
 
 		setIsSubmitting(true);
 		setError(undefined);
@@ -665,6 +676,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
 			const request: CreateTaskInput = {
+				...(taskParentId ? {} : { maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
 				projectId,
 				brief,
 				...(branchOverride && !isStandalone ? { branch: branchOverride } : {}),
@@ -876,10 +888,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	};
 
 	return {
+		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
 		launchFallback,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
+			maxCostUsd: maxCostUsd ?? undefined,
 			agent: selectedAgent || undefined,
 			model: requestedModel,
 			effort: requestedEffort,
@@ -904,9 +918,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
-		canSubmit,
+		canSubmit: canSubmit && costValid,
 		isSubmitting,
-		isDirty: modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1056,6 +1070,7 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
+		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}
 			canSubmit={task.canSubmit}

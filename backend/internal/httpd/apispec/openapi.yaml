@@ -10643,6 +10643,77 @@ paths:
       summary: Read the current native harness session's cost estimate
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/cost-limit:
+    get:
+      operationId: getTaskCostLimit
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskCostLimitResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Read a task cost limit and reported USD total
+      tags:
+      - sessions
+    put:
+      operationId: setTaskCostLimit
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTaskCostLimitRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskCostLimitResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Set or remove a task cost limit
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/exit-agent:
     post:
       operationId: exitAgent
@@ -14532,6 +14603,43 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Replace the named General agent defaults
+      tags:
+      - settings
+  /api/v1/settings/harness-costs:
+    get:
+      operationId: getHarnessCostSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HarnessCostSettingsResponse'
+          description: OK
+      summary: Read host harness cost counting settings
+      tags:
+      - settings
+    put:
+      operationId: setHarnessCostSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetHarnessCostSettingRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HarnessCostSettingsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+      summary: Set whether a harness counts towards task cost limits
       tags:
       - settings
   /api/v1/settings/harness-defaults/{agent}:
@@ -19321,6 +19429,8 @@ components:
           type: boolean
         taskAgentStopPending:
           type: boolean
+        taskCostLimitReached:
+          type: boolean
         taskLifecycle:
           enum:
           - open
@@ -20983,6 +21093,12 @@ components:
           type:
           - "null"
           - string
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
         mode:
           enum:
           - tui
@@ -21529,6 +21645,25 @@ components:
       required:
       - repoPath
       - approvedActions
+      type: object
+    HarnessCostSetting:
+      properties:
+        countsTowardsLimit:
+          type: boolean
+        harness:
+          type: string
+      required:
+      - harness
+      - countsTowardsLimit
+      type: object
+    HarnessCostSettingsResponse:
+      properties:
+        harnesses:
+          items:
+            $ref: '#/components/schemas/HarnessCostSetting'
+          type: array
+      required:
+      - harnesses
       type: object
     HarnessDefault:
       properties:
@@ -25349,6 +25484,16 @@ components:
       required:
       - title
       type: object
+    SetHarnessCostSettingRequest:
+      properties:
+        countsTowardsLimit:
+          type: boolean
+        harness:
+          type: string
+      required:
+      - harness
+      - countsTowardsLimit
+      type: object
     SetProjectConfigInput:
       properties:
         config:
@@ -25485,6 +25630,17 @@ components:
           - opencode
           - opencode-v2
           type: string
+      type: object
+    SetTaskCostLimitRequest:
+      properties:
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
+      required:
+      - maxCostUsd
       type: object
     SetTurnAutoResumeRequest:
       properties:
@@ -26077,6 +26233,12 @@ components:
           - worker
           - orchestrator
           type: string
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
         mode:
           enum:
           - chat
@@ -26649,6 +26811,34 @@ components:
           type: array
       required:
       - agents
+      type: object
+    TaskCostLimitResponse:
+      properties:
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        reached:
+          type: boolean
+        reportedCostUsd:
+          format: double
+          type: number
+        revision:
+          format: int64
+          type: integer
+        stopPending:
+          type: boolean
+        taskId:
+          type: string
+      required:
+      - taskId
+      - maxCostUsd
+      - reportedCostUsd
+      - reached
+      - stopPending
+      - revision
       type: object
     TaskReviewer:
       properties:
@@ -27967,6 +28157,12 @@ components:
           type: boolean
         lead:
           $ref: '#/components/schemas/RoleOverride'
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
         mode:
           enum:
           - chat

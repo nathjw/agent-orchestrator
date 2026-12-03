@@ -159,7 +159,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -415,7 +415,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if err != nil {
 		return false, err
 	}
-	if task.Metadata.ConversationCheckpointUnsettled {
+	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
 	merged := task.Status == domain.StatusMerged

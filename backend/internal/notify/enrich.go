@@ -38,6 +38,9 @@ func titleForIntent(intent Intent) string {
 	case domain.NotificationWorkQueueStartFailed:
 		return fmt.Sprintf("Work item failed to start: %s", intent.WorkItemLabel)
 	case domain.NotificationNeedsInput:
+		if strings.HasPrefix(intent.SourceKey, "task-cost:") {
+			return fmt.Sprintf("%s reached its cost limit", sessionLabel(intent))
+		}
 		return fmt.Sprintf("%s needs your input", sessionLabel(intent))
 	case domain.NotificationReadyToMerge:
 		if title := strings.TrimSpace(intent.PRTitle); title != "" {
@@ -65,6 +68,9 @@ func bodyForIntent(intent Intent) string {
 	case domain.NotificationWorkQueueStartFailed, domain.NotificationWorkQueueFailed:
 		return intent.FailureReason
 	case domain.NotificationNeedsInput:
+		if strings.HasPrefix(intent.SourceKey, "task-cost:") {
+			return intent.FailureReason
+		}
 		return "Your agent is waiting on you to continue."
 	case domain.NotificationReadyToMerge:
 		if session := sessionLabel(intent); session != "session" {

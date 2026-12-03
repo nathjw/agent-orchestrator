@@ -1,3 +1,4 @@
+import { TaskCostLimitField } from "../../renderer/components/TaskCostLimit";
 import { AdditionalReviewersEditor } from "./AdditionalReviewersEditor";
 import { useCallback, useEffect, useState } from "react";
 import type { components } from "../../api/schema";
@@ -14,12 +15,14 @@ type Settings = WorkItemSettings;
 export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange}: {
  settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
 }) {
+ const [costValid,setCostValid]=useState(true);
  const [additionalValid,setAdditionalValid]=useState(true);
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
- const valid=leadValid&&presetsValid&&additionalValid&&(!settings.autoReview||reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
+ const valid=costValid&&leadValid&&presetsValid&&additionalValid&&(!settings.autoReview||reviewerValid)&&Boolean(settings.lead.agent)&&Boolean(settings.lead.agentConfig?.model||settings.lead.agentConfig?.mode);
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  return <>
+ <TaskCostLimitField value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/>
   <label className="flex items-center gap-2 text-sm">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label>
     <div className="rounded-xl bg-muted/20 p-4"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
      const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});

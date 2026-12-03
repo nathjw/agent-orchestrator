@@ -57,6 +57,7 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 		want   bool
 	}{
 		{"explicit checkpoint pause", func(_ *readySessions, s *readyStore) { s.paused = true }, false},
+		{"cost limit reached", func(s *readySessions, _ *readyStore) { s.task.TaskCostLimitReached = true }, false},
 		{"approved current head", func(*readySessions, *readyStore) {}, true},
 		{"no PR is not ready", func(s *readySessions, _ *readyStore) { s.task.PRs = nil }, false},
 		{"building", func(s *readySessions, _ *readyStore) { s.task.KanbanColumn = domain.KanbanBuilding }, false},
@@ -230,6 +231,8 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			coord := coordination.New(coordination.Deps{Store: st, HoldWork: func(context.Context, domain.CoordinationWork) (bool, error) { return true, nil }})
 			rt := SessionRuntime{Store: st, Coordination: coord}
 			item := domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: caller.ID, Attachments: []domain.WorkQueueAttachment{{Path: "attachment-content.txt", Name: "spec.txt", Bytes: 4}}, Title: tc.title, Prompt: "Original prompt heading\nFull instructions", Settings: settingsFixture()}
+			limit := int64(50)
+			item.Settings.MaxCostUSD = &limit
 			work, err := rt.Launch(t.Context(), item)
 			if err != nil {
 				t.Fatal(err)
@@ -240,6 +243,9 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			}
 			if input.Spawn == nil || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
+			}
+			if input.Spawn.MaxCostUSD == nil || *input.Spawn.MaxCostUSD != limit {
+				t.Fatalf("launch lost cost limit: %+v", input.Spawn)
 			}
 			if !strings.Contains(input.Spawn.Prompt, ".ao/attachments/attachment-1.txt") {
 				t.Fatal("deferred prompt lost attachments", input.Spawn.Prompt)

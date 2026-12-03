@@ -1,0 +1,184 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+)
+
+func budgetFromRow(r gen.TaskCostLimit) domain.TaskCostLimit {
+	b := domain.TaskCostLimit{TaskID: domain.SessionID(r.TaskID), ReportedCostUSD: r.ReportedCostUsd, Reached: r.Reached, StopPending: r.StopPending, Revision: r.Revision}
+	if r.MaxCostUsd.Valid {
+		v := r.MaxCostUsd.Int64
+		b.MaxCostUSD = &v
+	}
+	return b
+}
+
+// TaskCostLimit reads a task's budget without admitting agent execution.
+func (s *Store) TaskCostLimit(ctx context.Context, id domain.SessionID) (domain.TaskCostLimit, error) {
+	rec, found, err := s.GetSession(ctx, id)
+	if err != nil {
+		return domain.TaskCostLimit{}, err
+	}
+	if !found {
+		return domain.TaskCostLimit{}, sql.ErrNoRows
+	}
+	if rec.Kind == domain.KindOrchestrator {
+		return domain.TaskCostLimit{}, errors.New("cost limits require a task")
+	}
+	if rec.TaskParentID != "" {
+		id = rec.TaskParentID
+	}
+	row, err := s.qr.GetTaskCostLimit(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		cost, e := reportedTaskCost(ctx, s.qr, id)
+		return domain.TaskCostLimit{TaskID: id, ReportedCostUSD: cost}, e
+	}
+	if err != nil {
+		return domain.TaskCostLimit{}, err
+	}
+	b := budgetFromRow(row)
+	b.ReportedCostUSD, err = reportedTaskCost(ctx, s.qr, id)
+	return b, err
+}
+
+// SetTaskCostLimit changes user policy atomically with the current cost check.
+func (s *Store) SetTaskCostLimit(ctx context.Context, id domain.SessionID, limit *int64) (domain.TaskCostLimit, error) {
+	if err := domain.ValidateMaxCost(limit); err != nil {
+		return domain.TaskCostLimit{}, err
+	}
+	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
+		rec, err := q.GetSession(ctx, id)
+		if err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		if rec.TaskParentID.Valid || rec.Kind != domain.KindWorker {
+			return domain.TaskCostLimit{}, errors.New("edit the root task's cost limit")
+		}
+		v := sql.NullInt64{}
+		if limit != nil {
+			v = sql.NullInt64{Int64: *limit, Valid: true}
+		}
+		if err := q.SetTaskCostLimit(ctx, gen.SetTaskCostLimitParams{TaskID: string(id), MaxCostUsd: v}); err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		cost, err := reportedTaskCost(ctx, q, id)
+		if err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		if _, err = q.ObserveTaskCostLimit(ctx, gen.ObserveTaskCostLimitParams{TaskID: string(id), Cost: cost}); err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		if err := q.ClearTaskCostHold(ctx, string(id)); err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		row, err := q.GetTaskCostLimit(ctx, id)
+		return budgetFromRow(row), err
+	})
+}
+
+// ReconcileTaskCostLimits persists holds before any shutdown effect starts.
+func (s *Store) ReconcileTaskCostLimits(ctx context.Context) ([]domain.TaskCostLimit, error) {
+	rows, err := s.qr.ListTaskCostLimits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.TaskCostLimit{}
+	for _, row := range rows {
+		b, err := taskWrite(ctx, s, domain.SessionID(row.TaskID), func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
+			cost, err := reportedTaskCost(ctx, q, domain.SessionID(row.TaskID))
+			if err != nil {
+				return domain.TaskCostLimit{}, err
+			}
+			r, err := q.ObserveTaskCostLimit(ctx, gen.ObserveTaskCostLimitParams{TaskID: row.TaskID, Cost: cost})
+			return budgetFromRow(r), err
+		})
+		if err != nil {
+			return nil, err
+		}
+		if b.Reached {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+// ConfirmTaskCostStop retains the hold after successful shutdown.
+func (s *Store) ConfirmTaskCostStop(ctx context.Context, b domain.TaskCostLimit) error {
+	return s.taskWrite(ctx, b.TaskID, func(ctx context.Context, q *gen.Queries) error {
+		return q.ConfirmTaskCostStop(ctx, gen.ConfirmTaskCostStopParams{TaskID: string(b.TaskID), Revision: b.Revision})
+	})
+}
+
+// HarnessCostSettings defaults every supported harness to counting reported USD.
+func (s *Store) HarnessCostSettings(ctx context.Context) ([]domain.HarnessCostSetting, error) {
+	rows, err := s.qr.ListHarnessCostSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []domain.HarnessCostSetting{}
+	for _, r := range rows {
+		out = append(out, domain.HarnessCostSetting{Harness: domain.AgentHarness(r.Harness), CountsTowardsLimit: r.CountsTowardsLimit})
+	}
+	return out, nil
+}
+
+// SetHarnessCostSetting saves a host-local reported-cost inclusion policy.
+func (s *Store) SetHarnessCostSetting(ctx context.Context, h domain.AgentHarness, counts bool) error {
+	if !h.IsKnown() {
+		return errors.New("unknown harness")
+	}
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	return s.qw.SetHarnessCostSetting(ctx, gen.SetHarnessCostSettingParams{Harness: string(h), CountsTowardsLimit: counts})
+}
+
+func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) (float64, error) {
+	settings, err := q.ListHarnessCostSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	excluded := map[string]bool{}
+	for _, r := range settings {
+		excluded[r.Harness] = !r.CountsTowardsLimit
+	}
+	samples, err := q.TaskReportedConversationCosts(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	// Same native source can be exposed by both Chat and transcript ingestion.
+	// Keep the larger cumulative measurement, rather than counting it twice.
+	type key struct{ h, kind, owner, native string }
+	amounts := map[key]float64{}
+	for _, r := range samples {
+		if !excluded[r.Harness] {
+			k := key{r.Harness, r.OwnerKind, r.OwnerID, r.NativeID}
+			amounts[k] = max(amounts[k], r.Amount)
+		}
+	}
+	native, err := q.TaskReportedTranscriptCosts(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range native {
+		if !excluded[string(r.Harness)] {
+			k := key{string(r.Harness), "session", string(r.SessionID), r.NativeRootID}
+			amounts[k] = max(amounts[k], r.Amount)
+		}
+	}
+	total := 0.0
+	for _, v := range amounts {
+		total += v
+	}
+	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
+		return 0, errors.New("invalid reported task cost")
+	}
+	return total, nil
+}

@@ -740,6 +740,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	MaxCostUSD         *int64 `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
 	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
@@ -1458,6 +1459,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	MaxCostUSD      *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
 	ProjectID       domain.ProjectID `json:"projectId"`
 	Brief           string           `json:"brief" maxLength:"102400"`
@@ -4633,3 +4635,22 @@ type TaskReviewerSettingsResponse = domain.TaskReviewerSettings
 // SetTaskReviewerSettingsRequest preserves existing roster identities and order,
 // and permits appending up to eight supporting reviewers. Primary cannot be disabled.
 type SetTaskReviewerSettingsRequest = domain.TaskReviewerSettings
+
+// TaskCostLimitResponse is the task-wide reported-USD policy and observed total.
+type TaskCostLimitResponse = domain.TaskCostLimit
+
+// SetTaskCostLimitRequest replaces a task limit; null explicitly means unlimited.
+type SetTaskCostLimitRequest struct {
+	MaxCostUSD *int64 `json:"maxCostUsd" minimum:"0" maximum:"1000000000"`
+}
+
+// HarnessCostSettingsResponse contains host-local reported-cost policies.
+type HarnessCostSettingsResponse struct {
+	Harnesses []domain.HarnessCostSetting `json:"harnesses"`
+}
+
+// SetHarnessCostSettingRequest changes reported-cost inclusion for one harness.
+type SetHarnessCostSettingRequest struct {
+	Harness            domain.AgentHarness `json:"harness"`
+	CountsTowardsLimit bool                `json:"countsTowardsLimit"`
+}

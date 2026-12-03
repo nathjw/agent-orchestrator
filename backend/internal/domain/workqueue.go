@@ -17,6 +17,7 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
+	MaxCostUSD          *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	Lead                RoleOverride     `json:"lead"`
 	TaskAgents          []AgentPreset    `json:"taskAgents"`
 	Reviewer            ReviewerConfig   `json:"reviewer"`
@@ -42,6 +43,9 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 
 // Validate bounds settings before any queue item can reserve a lane.
 func (s WorkQueueSettings) Validate() error {
+	if err := ValidateMaxCost(s.MaxCostUSD); err != nil {
+		return err
+	}
 	if !s.Lead.Harness.IsKnown() {
 		return fmt.Errorf("choose a lead harness")
 	}

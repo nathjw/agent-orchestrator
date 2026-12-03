@@ -456,6 +456,11 @@ type DeletedSessionAccountUsage struct {
 	EstimatedCostNanos int64
 }
 
+type HarnessCostSetting struct {
+	Harness            string
+	CountsTowardsLimit bool
+}
+
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string
@@ -996,6 +1001,15 @@ type ShellTerminal struct {
 	CommandOwner  string
 	TitleExplicit bool
 	AppTitle      string
+}
+
+type TaskCostLimit struct {
+	TaskID          string
+	MaxCostUsd      sql.NullInt64
+	ReportedCostUsd float64
+	Reached         bool
+	StopPending     bool
+	Revision        int64
 }
 
 type TaskOperation struct {

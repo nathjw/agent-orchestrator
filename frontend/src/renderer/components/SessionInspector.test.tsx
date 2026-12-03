@@ -1,3 +1,4 @@
+vi.mock("./TaskCostLimit", () => ({ TaskCostLimitEditor: () => null }));
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {

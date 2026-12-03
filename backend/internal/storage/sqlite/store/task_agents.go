@@ -50,7 +50,7 @@ func (s *Store) TaskAgentInputBlocked(ctx context.Context, id domain.SessionID) 
 		return blocked, err
 	}
 	rec, found, err := s.GetSession(ctx, id)
-	return found && rec.WorkQueueHeld, err
+	return found && (rec.WorkQueueHeld || rec.TaskCostLimitReached), err
 }
 
 // prepareTaskAgentDeletion extends the existing explicit parent deletion. The

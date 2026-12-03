@@ -177,6 +177,17 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
 	}
+	if rec.MaxCostUSD != nil {
+		if err := domain.ValidateMaxCost(rec.MaxCostUSD); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		if rec.TaskParentID != "" || rec.Kind != domain.KindWorker {
+			return domain.SessionRecord{}, false, errors.New("cost limits require a root task")
+		}
+		if err := q.InsertTaskCostLimit(ctx, gen.InsertTaskCostLimitParams{TaskID: string(rec.ID), MaxCostUsd: sql.NullInt64{Int64: *rec.MaxCostUSD, Valid: true}}); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+	}
 	row, err := q.GetSession(ctx, rec.ID)
 	if err != nil {
 		return domain.SessionRecord{}, false, err
@@ -345,6 +356,9 @@ func (s *Store) SetSessionBranchState(ctx context.Context, id domain.SessionID, 
 // touching workspace facts that may be published by the preparation goroutine.
 func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID, rec domain.SessionRecord) (bool, error) {
 	return taskExecutionWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		if err := domain.ValidateMaxCost(rec.MaxCostUSD); err != nil {
+			return false, err
+		}
 		activity := normalActivity(rec.Activity, rec.UpdatedAt)
 		rows, err := q.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
 			IssueID:             rec.IssueID,
@@ -371,6 +385,11 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		})
 		if err != nil {
 			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		}
+		if rows > 0 && rec.MaxCostUSD != nil {
+			if err := q.InsertTaskCostLimit(ctx, gen.InsertTaskCostLimitParams{TaskID: string(id), MaxCostUsd: sql.NullInt64{Int64: *rec.MaxCostUSD, Valid: true}}); err != nil {
+				return false, err
+			}
 		}
 		return rows > 0, nil
 	})
@@ -1324,6 +1343,7 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
 		TaskLifecycle:               domain.TaskLifecycle(row.TaskLifecycle),
+		TaskCostLimitReached:        row.TaskCostLimitReached != 0,
 		TaskOperationID:             row.TaskOperationID,
 		TaskParentID:                domain.SessionID(row.TaskParentID.String),
 		TaskAgentLocked:             row.TaskAgentLocked,

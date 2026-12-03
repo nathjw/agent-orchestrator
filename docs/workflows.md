@@ -161,3 +161,24 @@ also releases their reports from a primary reviewer that is still waiting; the
 synthesis receives an explicit skipped report, never an approval. Requiring a
 reviewer again does not reopen a report already skipped in the current panel.
 Existing retry limits and stopped-task execution boundaries still apply.
+
+## Task cost limits
+
+A task can have a maximum cost in whole US dollars, or an explicit Unlimited
+setting. Set it when creating an ad-hoc task or work queue item; add, change or
+remove it in the task inspector. Existing tasks default to unlimited. The limit
+covers the lead, retained task agents and every reviewer round, including archived
+agents. Only reported USD costs count; token counts and token-derived price
+estimates do not. Repeated cumulative provider readings count once.
+
+Hosts → Harnesses → Account has a “Count reported costs towards task limits”
+setting for each harness, enabled by default. Disabling it excludes that harness's
+reported costs from task budgets on that host.
+
+When observed spend reaches the limit, the daemon persists an execution hold,
+stops the lead, task agents and reviewers, and raises a notification requiring
+user action. Failed stops remain pending and are retried, including after a daemon
+restart. The hold blocks queued input, agent starts, reviews and queue completion.
+Raise or remove the limit after shutdown, then explicitly resume the task. Costs
+arrive asynchronously from harnesses, so delayed reporting and in-flight calls can
+overshoot the limit; this is an observed-spend stop, not a provider billing cap.
