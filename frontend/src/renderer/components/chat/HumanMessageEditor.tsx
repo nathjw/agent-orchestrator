@@ -26,7 +26,7 @@ export interface HumanMessageEditorProps {
 	className?: string;
 	/** Places Cancel and Send in the row the message's hover actions use. */
 	actionsClassName?: string;
-	/** Drawn first in the row above the box, where the message draws it. */
+	/** Drawn in its own panel-bounded row above the files and edit box. */
 	leading?: ReactNode;
 	pending: boolean;
 	/** Durable unresolved delivery: lock edits, but allow explicit safe recovery. */
@@ -152,9 +152,9 @@ export function HumanMessageEditor({
 	return (
 		<>
 			{/* Above the box and outside its fold, where the bubble draws them. */}
-			{leading || attachments.length > 0 || otherContent.length > 0 ? (
+			{leading ? <div className="w-full max-w-[90%]">{leading}</div> : null}
+			{attachments.length > 0 || otherContent.length > 0 ? (
 				<AttachmentStrip>
-					{leading}
 					<StagedAttachmentItems
 						paths={attachments}
 						sessionId={sessionId}
