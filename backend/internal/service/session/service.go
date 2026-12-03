@@ -1630,6 +1630,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("TASK_UNSETTLED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskDeliveryUnaccepted):
 		return apierr.Conflict("TASK_DELIVERY_UNACCEPTED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskCostLimitReached):
+		return apierr.Conflict("TASK_COST_LIMIT_REACHED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskExecutionClosed):
 		return apierr.Conflict("TASK_EXECUTION_CLOSED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrNotFound):

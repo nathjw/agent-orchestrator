@@ -3,8 +3,17 @@ package sessionmanager
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -141,5 +150,167 @@ func TestStopAgentsRejectsAmbiguousSelections(t *testing.T) {
 	}
 	if rt.destroyed != 0 {
 		t.Fatal("invalid selection stopped agents")
+	}
+}
+
+func TestTaskCostRestartStopsChildWithoutArchiving(t *testing.T) {
+	for _, startup := range []bool{true, false} {
+		for _, intent := range []struct {
+			name             string
+			locked, archived bool
+		}{{"ordinary", false, false}, {"locked", true, false}, {"archived", false, true}, {"both", true, true}} {
+			t.Run(fmt.Sprintf("startup=%t/%s", startup, intent.name), func(t *testing.T) {
+				m, st, chat, ids, _ := archiveChatFixture(t)
+				if err := st.SetTaskAgentState(t.Context(), ids[1], intent.locked, intent.archived, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				zero := int64(0)
+				if _, err := st.SetTaskCostLimit(t.Context(), ids[0], &zero); err != nil {
+					t.Fatal(err)
+				}
+				restarted := New(Deps{Store: st, Chat: integrationChatLauncher{chat}, Lifecycle: m.lcm, Runtime: m.runtime, Workspace: m.workspace, Messenger: &fakeMessenger{}, DataDir: t.TempDir()})
+				if startup {
+					if err := restarted.ReconcileStartupSafety(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					rows, err := st.ListAllSessions(t.Context())
+					if err != nil {
+						t.Fatal(err)
+					}
+					restarted.reconcileTaskAgentStops(t.Context(), rows)
+				}
+				child, _, err := st.GetSession(t.Context(), ids[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if child.Activity.State != domain.ActivityExited || child.TaskAgentArchived != intent.archived || child.TaskAgentLocked != intent.locked || child.TaskAgentStopPending {
+					t.Fatalf("cost recovery changed agent intent: %+v", child)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskCostStopConfirmsProviderHostsBeforeReleasingPending(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	provider := newIntegrationChatConversation("budget-provider")
+	fail := true
+	hostCalls := 0
+	life := lifecycle.New(st, nil)
+	chat := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Activity: life, NewID: uuid.NewString,
+		Drivers:          integrationChatRegistry{domain.HarnessCodex: integrationChatDriver{harness: domain.HarnessCodex, start: func() ports.ChatConversation { return provider }}},
+		StopProviderHost: func(context.Context, domain.SessionID) error { return nil },
+		StopTaskProviderHosts: func(context.Context, domain.SessionID) error {
+			hostCalls++
+			if fail {
+				return errors.New("side provider host still running")
+			}
+			return nil
+		},
+	})
+	t.Cleanup(func() { chat.StopAll(context.Background()) })
+	rec, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeChat, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = chat.StartChat(t.Context(), ChatStart{SessionID: rec.ID, Harness: domain.HarnessCodex}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(Deps{Store: st, Chat: integrationChatLauncher{chat}, Lifecycle: life, Runtime: &fakeRuntime{}, Messenger: &fakeMessenger{}, DataDir: t.TempDir()})
+	zero := int64(0)
+	if _, err = st.SetTaskCostLimit(t.Context(), rec.ID, &zero); err != nil {
+		t.Fatal(err)
+	}
+	svc := &taskbudget.Service{Store: st, Stop: func(ctx context.Context, id domain.SessionID) error {
+		results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: id})
+		if err != nil {
+			return err
+		}
+		for _, r := range results {
+			if r.Err != nil {
+				return r.Err
+			}
+		}
+		return nil
+	}}
+	if err = errors.Join(svc.Reconcile(t.Context()), svc.Wait(t.Context())); err == nil {
+		t.Fatal("provider-host failure was not propagated")
+	}
+	b, err := st.TaskCostLimit(t.Context(), rec.ID)
+	if err != nil || !b.StopPending || hostCalls != 1 {
+		t.Fatalf("unconfirmed stop lost pending state: %+v calls=%d err=%v", b, hostCalls, err)
+	}
+	if chat.HasLiveChatController(rec.ID) {
+		t.Fatal("main controller did not stop before provider-host failure")
+	}
+	fail = false
+	if err = errors.Join(svc.Reconcile(t.Context()), svc.Wait(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	b, err = st.TaskCostLimit(t.Context(), rec.ID)
+	if err != nil || b.StopPending || !b.Reached || hostCalls != 2 {
+		t.Fatalf("retry failed: %+v calls=%d err=%v", b, hostCalls, err)
+	}
+	current, _, err := st.GetSession(t.Context(), rec.ID)
+	if err != nil || current.IsTerminated || current.TaskAgentArchived {
+		t.Fatalf("stop archived task: %+v %v", current, err)
+	}
+}
+
+type blockedBudgetChat struct {
+	ChatLauncher
+	lead             domain.SessionID
+	entered, release chan struct{}
+}
+
+func (c *blockedBudgetChat) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	if id == c.lead {
+		close(c.entered)
+		<-c.release
+	}
+	return c.ChatLauncher.(interface {
+		StopTaskChat(context.Context, domain.SessionID) error
+	}).StopTaskChat(ctx, id)
+}
+
+type signalledBudgetReviewer struct {
+	fakeReviewerTerminator
+	stopped chan struct{}
+}
+
+func (r *signalledBudgetReviewer) TerminateReviewer(context.Context, domain.SessionID, string) error {
+	close(r.stopped)
+	return nil
+}
+func TestTaskCostBlockedLeadDoesNotDelayReviewers(t *testing.T) {
+	m, st, _, ids, _ := archiveChatFixture(t)
+	zero := int64(0)
+	if _, err := st.SetTaskCostLimit(t.Context(), ids[0], &zero); err != nil {
+		t.Fatal(err)
+	}
+	blocker := &blockedBudgetChat{ChatLauncher: m.chat, lead: ids[0], entered: make(chan struct{}), release: make(chan struct{})}
+	m.chat = blocker
+	reviewer := &signalledBudgetReviewer{stopped: make(chan struct{})}
+	m.SetReviewerTerminator(reviewer)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = m.StopAgents(t.Context(), StopAgentsSelection{Scope: "task", SessionID: ids[0]})
+	}()
+	defer func() { close(blocker.release); <-done }()
+	select {
+	case <-blocker.entered:
+	case <-time.After(time.Second):
+		t.Fatal("lead did not enter stop")
+	}
+	select {
+	case <-reviewer.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("blocked lead prevented reviewer shutdown")
+	}
+	budget, err := st.TaskCostLimit(t.Context(), ids[0])
+	if err != nil || !budget.StopPending {
+		t.Fatalf("unconfirmed lead lost pending: %+v %v", budget, err)
 	}
 }

@@ -45,8 +45,10 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			svc := &Service{store: st, manager: cmd, runBackground: runInline}
 			brief := "  Fix the renderer\nwithout changing the API.  "
 
+			limit := int64(25)
 			out, err := svc.DelegateTask(context.Background(), DelegateTaskInput{
-				ProjectID: "ao", Brief: brief, RequestedAgent: tt.agent, Model: tt.model,
+				MaxCostUSD: &limit,
+				ProjectID:  "ao", Brief: brief, RequestedAgent: tt.agent, Model: tt.model,
 				Effort: effort, RequestedMode: tt.mode, TaskPreparation: "prep-token",
 			})
 			if err != nil {
@@ -66,6 +68,9 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			}
 			if len(cmd.backgroundCalls) != 1 {
 				t.Fatalf("background calls = %#v, want one", cmd.backgroundCalls)
+			}
+			if cmd.spawnedCfg.MaxCostUSD == nil || *cmd.spawnedCfg.MaxCostUSD != limit {
+				t.Fatalf("task cost limit = %v", cmd.spawnedCfg.MaxCostUSD)
 			}
 			if cmd.spawnedCfg.TaskPreparation != "prep-token" {
 				t.Fatalf("task preparation = %q", cmd.spawnedCfg.TaskPreparation)

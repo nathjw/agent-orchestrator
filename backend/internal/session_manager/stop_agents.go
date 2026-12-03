@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -47,6 +48,9 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 		}
 		if selection.Scope == "task" && (root.Kind != domain.KindWorker || root.TaskParentID != "") {
 			return nil, fmt.Errorf("%w: task scope requires a task lead", ErrInvalidStopScope)
+		}
+		if selection.Scope == "task" && root.TaskCostLimitReached {
+			return m.stopCostHeldTask(ctx, root.ID)
 		}
 		match = func(rec domain.SessionRecord) bool {
 			return rec.ID == root.ID || selection.Scope == "task" && rec.TaskParentID == root.ID
@@ -115,5 +119,42 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 			results = append(results, result)
 		}
 	}
+	return results, nil
+}
+
+// The durable budget hold already fences wakes and new owners, so sessions and
+// reviewers can stop independently without the user-stop caller-first ordering.
+func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]StopAgentResult, error) {
+	rows, err := m.store.ListAllSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var selected []domain.SessionRecord
+	for _, rec := range rows {
+		if rec.ID == id || rec.TaskParentID == id {
+			selected = append(selected, rec)
+		}
+	}
+	results := make([]StopAgentResult, len(selected))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	for index, rec := range selected {
+		results[index] = StopAgentResult{SessionID: rec.ID, AlreadyStopped: rec.IsTerminated || rec.Activity.State == domain.ActivityExited && rec.HibernatedAt == nil}
+		run := func(key string, stop func(context.Context) error) {
+			wg.Go(func() {
+				err := m.budgetStops.Do(ctx, key, 2*time.Minute, stop)
+				mu.Lock()
+				results[index].Err = errors.Join(results[index].Err, err)
+				mu.Unlock()
+			})
+		}
+		if !rec.IsTerminated {
+			run("session:"+string(rec.ID), func(stopCtx context.Context) error { _, err := m.exitAgent(stopCtx, rec.ID, true); return err })
+		}
+		if rec.TaskParentID == "" {
+			run("reviewers:"+string(rec.ID), func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })
+		}
+	}
+	wg.Wait()
 	return results, nil
 }

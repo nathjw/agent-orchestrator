@@ -1,3 +1,4 @@
+import { HarnessCostSetting } from "../../TaskCostLimit";
 import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/components/app-icons";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -127,6 +128,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 			</HarnessDetailRow>}
 			{loginPanel}
 		</HarnessDetailGroup> : null}
+		<HarnessCostSetting key={`${hostId}/${details.agentId}`} harness={details.agentId} hostId={hostId}/>
 		{savedKeys}
 		{accountProvider ? <AgentAccountsPanel provider={accountProvider} hostId={hostId} cliLogin={{
 			disabled: authBusy || authWorkflowActive || details.busy || !authPlan?.available || authPlan.action === "instructions",

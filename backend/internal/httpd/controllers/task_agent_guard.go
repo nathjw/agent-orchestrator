@@ -42,6 +42,12 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Changing the policy is the recovery action for a reached cost limit.
+		// Exempt only this exact route; it does not admit agent execution.
+		if r.Method == http.MethodPut && len(parts) == 5 && parts[4] == "cost-limit" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Input fences must not prevent stopping or archiving an agent. The
 		// existing lifecycle handlers retain their ownership/worktree checks.
 		if r.Method == http.MethodPost && len(parts) == 5 && (parts[4] == "kill" || parts[4] == "exit-agent") {

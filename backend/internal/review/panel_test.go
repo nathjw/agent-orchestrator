@@ -39,6 +39,8 @@ func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult,
 	return LaunchResult{HandleID: reviewerSpecHandleID(spec), LaunchID: spec.LaunchID}, nil
 }
 func (l *panelLauncher) Destroy(ctx context.Context, handle string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.destroyedHandles = append(l.destroyedHandles, handle)
 	return l.fakeLauncher.Destroy(ctx, handle)
 }
@@ -891,5 +893,101 @@ func TestReviewPanelRecoveryWithUnsubmittedPrimaryDraft(t *testing.T) {
 				t.Fatal("reattached primary did not receive the complete synthesis")
 			}
 		})
+	}
+}
+
+type failingPanelStopLauncher struct {
+	*panelLauncher
+	failedHandle string
+	stopErr      error
+	attempts     []string
+	stopped      map[string]bool
+}
+
+func (l *failingPanelStopLauncher) Destroy(_ context.Context, handle string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.attempts = append(l.attempts, handle)
+	if handle == l.failedHandle && l.stopErr != nil {
+		return l.stopErr
+	}
+	l.stopped[handle] = true
+	return nil
+}
+func TestTerminateReviewerAttemptsEveryPanelOwnerAfterFailure(t *testing.T) {
+	eng, st, launcher, _ := panelFixture(t, 1)
+	reviews, err := st.ListReviewsBySession(t.Context(), "mer-1")
+	if err != nil || len(reviews) != 2 {
+		t.Fatalf("panel: %d %v", len(reviews), err)
+	}
+	failure := errors.New("first reviewer still running")
+	stops := &failingPanelStopLauncher{panelLauncher: launcher, failedHandle: reviews[0].ReviewerHandleID, stopErr: failure, stopped: map[string]bool{}}
+	eng.launcher = stops
+	for range 2 {
+		if _, err = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached"); !errors.Is(err, failure) {
+			t.Fatalf("lost unconfirmed stop: %v", err)
+		}
+		if !stops.stopped[reviews[1].ReviewerHandleID] {
+			t.Fatal("first stop failure prevented second reviewer shutdown")
+		}
+		saved, _, err := st.GetReviewByID(t.Context(), reviews[0].ID)
+		if err != nil || saved.ReviewerHandleID == "" {
+			t.Fatalf("failed owner was forgotten: %+v %v", saved, err)
+		}
+	}
+	if len(stops.attempts) != 4 {
+		t.Fatalf("not every owner attempted on each retry: %v", stops.attempts)
+	}
+	stops.stopErr = nil
+	if _, err = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range reviews {
+		saved, _, err := st.GetReviewByID(t.Context(), r.ID)
+		if err != nil || saved.ReviewerHandleID != "" {
+			t.Fatalf("confirmed stop not cleared: %+v %v", saved, err)
+		}
+	}
+}
+
+type blockedPanelStopLauncher struct {
+	*panelLauncher
+	blocked                   string
+	entered, release, healthy chan struct{}
+}
+
+func (l *blockedPanelStopLauncher) Destroy(ctx context.Context, handle string) error {
+	if handle == l.blocked {
+		close(l.entered)
+		<-l.release
+		return ctx.Err()
+	}
+	close(l.healthy)
+	return nil
+}
+func TestTerminateReviewerBlockedOwnerDoesNotDelayPanel(t *testing.T) {
+	eng, st, launcher, _ := panelFixture(t, 1)
+	reviews, err := st.ListReviewsBySession(t.Context(), "mer-1")
+	if err != nil || len(reviews) != 2 {
+		t.Fatalf("reviews: %v %v", reviews, err)
+	}
+	stops := &blockedPanelStopLauncher{panelLauncher: launcher, blocked: reviews[0].ReviewerHandleID, entered: make(chan struct{}), release: make(chan struct{}), healthy: make(chan struct{})}
+	eng.launcher = stops
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached") }()
+	defer func() { close(stops.release); <-done }()
+	select {
+	case <-stops.entered:
+	case <-time.After(time.Second):
+		t.Fatal("first reviewer did not enter stop")
+	}
+	select {
+	case <-stops.healthy:
+	case <-time.After(time.Second):
+		t.Fatal("blocked first reviewer prevented healthy panel shutdown")
+	}
+	saved, _, err := st.GetReviewByID(t.Context(), reviews[0].ID)
+	if err != nil || saved.ReviewerHandleID == "" {
+		t.Fatalf("unconfirmed reviewer lost ownership: %+v %v", saved, err)
 	}
 }

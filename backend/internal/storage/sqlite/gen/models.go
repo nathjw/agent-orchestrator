@@ -456,6 +456,11 @@ type DeletedSessionAccountUsage struct {
 	EstimatedCostNanos int64
 }
 
+type HarnessCostSetting struct {
+	Harness            string
+	CountsTowardsLimit bool
+}
+
 type ManagedHarnessRelease struct {
 	Harness   string
 	Release   string
@@ -726,6 +731,12 @@ type ReviewChatRetirement struct {
 	LastError            string
 }
 
+type ReviewReportedCostEvent struct {
+	BindingID int64
+	EventKey  string
+	CostNanos int64
+}
+
 type ReviewRun struct {
 	ID               string
 	ReviewID         string
@@ -745,6 +756,14 @@ type ReviewRun struct {
 	ParentRunID      string
 	PanelSnapshot    string
 	PanelDispatched  bool
+}
+
+type ReviewUsageBinding struct {
+	ID       int64
+	ReviewID string
+	Harness  string
+	NativeID string
+	Cursor   int64
 }
 
 type Session struct {
@@ -996,6 +1015,15 @@ type ShellTerminal struct {
 	CommandOwner  string
 	TitleExplicit bool
 	AppTitle      string
+}
+
+type TaskCostLimit struct {
+	TaskID          string
+	MaxCostUsd      sql.NullInt64
+	ReportedCostUsd float64
+	Reached         bool
+	StopPending     bool
+	Revision        int64
 }
 
 type TaskOperation struct {

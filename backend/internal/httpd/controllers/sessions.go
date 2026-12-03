@@ -34,6 +34,7 @@ import (
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/workspacewatch"
@@ -169,6 +170,7 @@ type UsageHookRecorder interface {
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
 	Insights SessionInsightsService
+	Budgets  *taskbudget.Service
 	Svc      SessionService
 	Projects interface {
 		Get(context.Context, domain.ProjectID) (projectsvc.GetResult, error)
@@ -187,6 +189,10 @@ type SessionsController struct {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Get("/usage/tasks", c.taskUsage)
+	r.Get("/sessions/{sessionId}/cost-limit", c.taskCostLimit)
+	r.Put("/sessions/{sessionId}/cost-limit", c.taskCostLimit)
+	r.Get("/settings/harness-costs", c.harnessCostSettings)
+	r.Put("/settings/harness-costs", c.harnessCostSettings)
 	r.Post("/sessions", c.spawn)
 	r.Post("/sessions/cleanup", c.cleanup)
 	r.Post("/sessions/stop-agents", c.stopAgents)
@@ -319,6 +325,11 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := domain.ValidateMaxCost(in.MaxCostUSD); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_COST_LIMIT", err.Error(), nil))
+		return
+	}
+
 	if !validClientRequestID(in.ClientRequestID) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
@@ -370,7 +381,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1693,6 +1704,11 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := domain.ValidateMaxCost(in.MaxCostUSD); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_COST_LIMIT", err.Error(), nil))
+		return
+	}
+
 	if !validClientRequestID(in.ClientRequestID) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_CLIENT_REQUEST_ID", "clientRequestId must be 1-128 visible characters", nil)
 		return
@@ -1735,7 +1751,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

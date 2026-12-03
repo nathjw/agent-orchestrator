@@ -3557,6 +3557,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/cost-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a task cost limit and reported USD total */
+        get: operations["getTaskCostLimit"];
+        /** Set or remove a task cost limit */
+        put: operations["setTaskCostLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/exit-agent": {
         parameters: {
             query?: never;
@@ -4662,6 +4680,24 @@ export interface paths {
         get?: never;
         /** Replace the named General agent defaults */
         put: operations["updateGeneralAgents"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/harness-costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read host harness cost counting settings */
+        get: operations["getHarnessCostSettings"];
+        /** Set whether a harness counts towards task cost limits */
+        put: operations["setHarnessCostSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6449,6 +6485,7 @@ export interface components {
             taskAgentArchived?: boolean;
             taskAgentLocked?: boolean;
             taskAgentStopPending?: boolean;
+            taskCostLimitReached?: boolean;
             /** @enum {string} */
             taskLifecycle?: "open" | "completed" | "archived";
             taskOperationId?: string;
@@ -7077,6 +7114,7 @@ export interface components {
             brief: string;
             clientRequestId?: string;
             effort?: null | string;
+            maxCostUsd?: null | number;
             /** @enum {string} */
             mode?: "tui" | "chat";
             model?: string;
@@ -7296,6 +7334,13 @@ export interface components {
             initialCommitMessage?: string;
             remoteUrl?: string;
             repoPath: string;
+        };
+        HarnessCostSetting: {
+            countsTowardsLimit: boolean;
+            harness: string;
+        };
+        HarnessCostSettingsResponse: {
+            harnesses: components["schemas"]["HarnessCostSetting"][];
         };
         HarnessDefault: {
             disabledModels?: string[];
@@ -8785,6 +8830,10 @@ export interface components {
         SetConversationTitleResponse: {
             title: string;
         };
+        SetHarnessCostSettingRequest: {
+            countsTowardsLimit: boolean;
+            harness: string;
+        };
         SetProjectConfigInput: {
             config: components["schemas"]["ProjectConfig"];
         };
@@ -8841,6 +8890,9 @@ export interface components {
             agentConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
+        };
+        SetTaskCostLimitRequest: {
+            maxCostUsd: null | number;
         };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
@@ -9075,6 +9127,7 @@ export interface components {
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
+            maxCostUsd?: null | number;
             /** @enum {string} */
             mode?: "chat" | "tui";
             model?: string;
@@ -9304,6 +9357,16 @@ export interface components {
         };
         TaskAgentsResponse: {
             agents: components["schemas"]["ControllersSessionView"][];
+        };
+        TaskCostLimitResponse: {
+            maxCostUsd: null | number;
+            reached: boolean;
+            /** Format: double */
+            reportedCostUsd: number;
+            /** Format: int64 */
+            revision: number;
+            stopPending: boolean;
+            taskId: string;
         };
         TaskReviewer: {
             agentConfig: components["schemas"]["AgentConfig"];
@@ -9698,6 +9761,7 @@ export interface components {
             laneId: string;
             lead: components["schemas"]["RoleOverride"];
             leadSessionId?: string;
+            maxCostUsd?: null | number;
             /** @enum {string} */
             mode: "chat" | "tui";
             /** @enum {string} */
@@ -9794,6 +9858,7 @@ export interface components {
             autoMerge?: boolean;
             autoReview: boolean;
             lead: components["schemas"]["RoleOverride"];
+            maxCostUsd?: null | number;
             /** @enum {string} */
             mode: "chat" | "tui";
             reviewer: components["schemas"]["DomainReviewerConfig"];
@@ -23229,6 +23294,92 @@ export interface operations {
             };
         };
     };
+    getTaskCostLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCostLimitResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setTaskCostLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskCostLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskCostLimitResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     exitAgent: {
         parameters: {
             query?: never;
@@ -27637,6 +27788,59 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getHarnessCostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessCostSettingsResponse"];
+                };
+            };
+        };
+    };
+    setHarnessCostSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetHarnessCostSettingRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HarnessCostSettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ownedstop"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -411,6 +412,7 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
+	budgetStops  ownedstop.Group
 	taskWorkflow *taskworkflow.Engine
 	runtime      runtimeController
 	agents       ports.AgentResolver
@@ -1028,6 +1030,9 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if err := domain.ValidateMaxCost(cfg.MaxCostUSD); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	// The Setup-extended budget is a child of ctx that expires just before it,
 	// so a stage killed by that deadline returns while ctx itself is still live.
 	requestCtx := ctx
@@ -3523,6 +3528,16 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 		if m.chat == nil {
 			return ErrIncompleteHandle
 		}
+		// A cost stop requires proof for side and retained provider hosts too.
+		if rec.TaskCostLimitReached {
+			stopper, ok := m.chat.(interface {
+				StopTaskChat(context.Context, domain.SessionID) error
+			})
+			if !ok {
+				return errors.New("confirmed task Chat stop is unavailable")
+			}
+			return stopper.StopTaskChat(ctx, rec.ID)
+		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}
 	handle := ports.RuntimeHandle{ID: strings.TrimSpace(rec.Metadata.RuntimeHandleID)}
@@ -4623,11 +4638,7 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 				continue
 			}
 			if rec.TaskParentID != "" && (rec.TaskAgentStopPending || (rec.ExecutionBlocked() && rec.Activity.State != domain.ActivityExited)) {
-				action := "archive"
-				if rec.TaskAgentLocked {
-					action = "lock"
-				}
-				if _, stopErr := m.ManageTaskAgent(ctx, rec.ID, action, ""); stopErr != nil {
+				if stopErr := m.reconcileTaskAgentStop(ctx, rec, false); stopErr != nil {
 					m.logger.Error("task agent stop remains pending after restart", "sessionID", rec.ID, "error", stopErr)
 				}
 			}
@@ -6279,6 +6290,7 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
+		MaxCostUSD:          cfg.MaxCostUSD,
 		ProjectID:           cfg.ProjectID,
 		TaskParentID:        cfg.TaskParentID,
 		IssueID:             cfg.IssueID,

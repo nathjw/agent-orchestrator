@@ -1,3 +1,4 @@
+vi.mock("../../TaskCostLimit", () => ({ HarnessCostSetting: () => null }));
 import { cleanup, render, screen } from "@testing-library/react";
 import type { TFunction } from "i18next";
 import { appI18n } from "../../../i18n";

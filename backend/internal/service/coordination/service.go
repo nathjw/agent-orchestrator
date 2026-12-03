@@ -47,6 +47,7 @@ type Input struct {
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
 // callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
 type SpawnSpec struct {
+	MaxCostUSD          *int64                 `json:"maxCostUsd,omitempty"`
 	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
 	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
 	IssueID             domain.IssueID         `json:"issueId,omitempty"`
@@ -77,7 +78,7 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 	if kind == "" {
 		kind = domain.KindWorker
 	}
-	cfg := ports.SpawnConfig{TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
+	cfg := ports.SpawnConfig{MaxCostUSD: spec.MaxCostUSD, TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
 		CoordinationRequestID: requestID, CoordinationPrompt: spec.Prompt,
 		ParentSessionID: caller, TrackerProvider: spec.TrackerProvider, Kind: kind, Harness: spec.Harness,
 		Branch: spec.Branch, BaseBranch: spec.BaseBranch, RequireNewBranch: spec.Branch != "" && spec.BaseBranch != "",

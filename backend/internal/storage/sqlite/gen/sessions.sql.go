@@ -192,7 +192,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
-    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
+    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE sessions.id = ?
 `
 
@@ -279,6 +280,7 @@ type GetSessionRow struct {
 	TaskAgentTerminalGeneration      string
 	TaskLifecycle                    string
 	TaskOperationID                  string
+	TaskCostLimitReached             int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -367,6 +369,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.TaskAgentTerminalGeneration,
 		&i.TaskLifecycle,
 		&i.TaskOperationID,
+		&i.TaskCostLimitReached,
 	)
 	return i, err
 }
@@ -392,7 +395,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
-    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
+    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -479,6 +483,7 @@ type GetSessionByAutomationRunIDRow struct {
 	TaskAgentTerminalGeneration      string
 	TaskLifecycle                    string
 	TaskOperationID                  string
+	TaskCostLimitReached             int64
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -567,6 +572,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.TaskAgentTerminalGeneration,
 		&i.TaskLifecycle,
 		&i.TaskOperationID,
+		&i.TaskCostLimitReached,
 	)
 	return i, err
 }
@@ -768,7 +774,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
-    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
+    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
 FROM sessions ORDER BY project_id, num
 `
 
@@ -855,6 +862,7 @@ type ListAllSessionsRow struct {
 	TaskAgentTerminalGeneration      string
 	TaskLifecycle                    string
 	TaskOperationID                  string
+	TaskCostLimitReached             int64
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -949,6 +957,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.TaskAgentTerminalGeneration,
 			&i.TaskLifecycle,
 			&i.TaskOperationID,
+			&i.TaskCostLimitReached,
 		); err != nil {
 			return nil, err
 		}
@@ -1073,7 +1082,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
-    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id
+    CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
+    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1160,6 +1170,7 @@ type ListSessionsByProjectRow struct {
 	TaskAgentTerminalGeneration      string
 	TaskLifecycle                    string
 	TaskOperationID                  string
+	TaskCostLimitReached             int64
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1254,6 +1265,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.TaskAgentTerminalGeneration,
 			&i.TaskLifecycle,
 			&i.TaskOperationID,
+			&i.TaskCostLimitReached,
 		); err != nil {
 			return nil, err
 		}

@@ -23,3 +23,12 @@ func TestQueueSummaryUsesSavedReviewers(t *testing.T) {
 		t.Fatalf("summary lost saved agent settings: %+v", got)
 	}
 }
+
+func TestQueueSummaryPreservesCostLimit(t *testing.T) {
+	for _, limit := range []*int64{nil, new(int64), new(int64(50))} {
+		got := summary(domain.WorkQueueItem{Settings: domain.WorkQueueSettings{MaxCostUSD: limit}})
+		if !reflect.DeepEqual(got.MaxCostUSD, limit) {
+			t.Fatalf("limit = %v, want %v", got.MaxCostUSD, limit)
+		}
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ownedstop"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -115,6 +116,7 @@ type Deps struct {
 
 // Engine is the core code-review engine.
 type Engine struct {
+	ownerStops    ownedstop.Group
 	feedbackCheck func(stdctx.Context, domain.PullRequest) error
 	harnessUse    HarnessUseGate
 	store         Store
@@ -2183,20 +2185,34 @@ func (e *Engine) terminateReviewer(ctx stdctx.Context, workerID domain.SessionID
 		return TerminateResult{}, err
 	}
 	destroyedHandle := ""
-	for _, review := range reviews {
-		if archive && review.InterfaceMode == domain.ReviewerInterfaceChat {
-			if err := e.stopReviewChatWork(ctx, review); err != nil {
-				return TerminateResult{}, err
-			}
-		} else if review.ReviewerHandleID != "" {
-			if err := e.launcher.Destroy(ctx, review.ReviewerHandleID); err != nil {
-				return TerminateResult{}, err
-			}
-		}
+	failures := make([]error, len(reviews))
+	var stops sync.WaitGroup
+	for index, review := range reviews {
 		if destroyedHandle == "" {
 			destroyedHandle = review.ReviewerHandleID
 		}
+		stops.Go(func() {
+			failures[index] = e.ownerStops.Do(ctx, review.ID, 2*time.Minute, func(stopCtx stdctx.Context) error {
+				var err error
+				if archive && review.InterfaceMode == domain.ReviewerInterfaceChat {
+					err = e.stopReviewChatWork(stopCtx, review)
+				} else if review.ReviewerHandleID != "" {
+					err = e.launcher.Destroy(stopCtx, review.ReviewerHandleID)
+				}
+				if err != nil {
+					return fmt.Errorf("stop reviewer %s: %w", review.ID, err)
+				}
+				return nil
+			})
+		})
 	}
+	stops.Wait()
+	// Keep ownership and running receipts until the complete panel is confirmed.
+	// A failed owner must not prevent stop attempts for the remaining reviewers.
+	if err := errors.Join(failures...); err != nil {
+		return TerminateResult{}, err
+	}
+
 	if !archive && len(reviews) > 0 {
 		if err := e.store.ClearReviewerHandle(ctx, workerID); err != nil {
 			return TerminateResult{}, err

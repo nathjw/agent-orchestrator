@@ -28,6 +28,7 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
+	MaxCostUSD        *int64
 	ProjectID         domain.ProjectID
 	Brief             string
 	BaseBranch        string
@@ -97,7 +98,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	}
 
 	effort, effortOverride := optionalTuningValue(in.Effort)
-	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{
+	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,

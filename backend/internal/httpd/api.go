@@ -19,6 +19,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 )
 
 // APIDeps bundles every service the API layer's controllers depend on.
@@ -32,6 +33,7 @@ type APIDeps struct {
 	Projects           projectsvc.Manager
 	Sessions           controllers.SessionService
 	SessionInsights    controllers.SessionInsightsService
+	TaskBudgets        *taskbudget.Service
 	ArtifactVersions   controllers.ArtifactVersionService
 	Automations        controllers.AutomationService
 	DesktopWorkspaces  controllers.DesktopWorkspaceService
@@ -162,6 +164,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessions: &controllers.SessionsController{
 			Svc:              deps.Sessions,
 			Insights:         deps.SessionInsights,
+			Budgets:          deps.TaskBudgets,
 			Projects:         deps.Projects,
 			Activity:         deps.Activity,
 			PRRefresh:        deps.PRRefresh,

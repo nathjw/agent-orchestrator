@@ -74,12 +74,14 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/sessionimport"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellagent"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systemcheck"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/taskbudget"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/terminaltitle"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
@@ -592,6 +594,38 @@ func Run() (retErr error) {
 	agentAccountSvc.SetLimitLog(store)
 	go agentAccountSvc.KeepReadingLimits(ctx, time.Minute)
 	// The mode-aware messenger, so a Chat original is told as a chat message.
+	budgetSvc := &taskbudget.Service{Store: store, Notifications: notificationWriter, Stop: func(stopCtx context.Context, id domain.SessionID) error {
+		result, err := sessionSvc.StopAgents(stopCtx, sessionsvc.StopAgentsRequest{Scope: "task", SessionID: id})
+		if err != nil {
+			return err
+		}
+		for _, agent := range result.Agents {
+			if agent.State == "failed" {
+				return fmt.Errorf("budget stop %s: %s", agent.SessionID, agent.Error)
+			}
+		}
+		return nil
+	}}
+	budgetCtx, cancelBudget := context.WithCancel(ctx)
+	budgetDone := make(chan struct{})
+	go func() {
+		defer close(budgetDone)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			if err := budgetSvc.Reconcile(budgetCtx); err != nil && ctx.Err() == nil {
+				log.Warn("task cost enforcement failed", "err", err)
+			}
+			select {
+			case <-budgetCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	// Reconcile dispatches per-task jobs. Joining this scanner never joins a
+	// provider's cancellation-independent close; pending stops recover on boot.
+	defer func() { cancelBudget(); <-budgetDone }()
 	sessionForkSvc := wireSessionFork(store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
@@ -911,6 +945,24 @@ func Run() (retErr error) {
 			}
 		})
 
+		reviewerCosts := usagepipeline.NewReviewerCosts(store, usageCollector)
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := reviewerCosts.Reconcile(readCtx)
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					log.Warn("reviewer reported cost scan", "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		ingestor := usagepipeline.NewIngestor(store, usagepipeline.IngestorConfig{})
 		usagePipeline = usagepipeline.NewPipeline(store, ingestor, usagePipelineWatchRoots(roots), usagepipeline.CoordinatorConfig{
 			Logger:     log,
@@ -1026,6 +1078,7 @@ func Run() (retErr error) {
 		SystemChecks:        systemChecks,
 		Installer:           systemInstall,
 		Sessions:            sessionSvc,
+		TaskBudgets:         budgetSvc,
 		SessionInsights:     wireSessionInsights(store, sessMgr, chatSvc),
 		Automations:         automationSvc,
 		DesktopWorkspaces:   sessionSvc,
