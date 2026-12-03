@@ -3108,3 +3108,22 @@ func SourceIdentityFromFile(file *os.File) (string, error) {
 	}
 	return fileID, nil
 }
+
+// ReviewUsagePath applies the same provider-root and native-attribution checks
+// as ordinary transcript collection, without inventing an AO session binding.
+func (c *Collector) ReviewUsagePath(ctx context.Context, binding domain.ReviewUsageBinding) (string, error) {
+	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeID, "")
+	if err != nil || path == "" {
+		return path, err
+	}
+	resolved, _, _, err := c.validateSourcePath(ctx, binding.Harness, "", path)
+	if err != nil {
+		return "", err
+	}
+	kind, ok := sourceKindForHarness(binding.Harness)
+	if !ok {
+		return "", fmt.Errorf("unsupported review usage harness")
+	}
+	err = validateSourceAttribution(ctx, domain.UsageBindingRecord{Harness: binding.Harness, NativeRootID: binding.NativeID}, kind, binding.NativeID, "", resolved, "")
+	return resolved, err
+}

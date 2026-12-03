@@ -731,6 +731,12 @@ type ReviewChatRetirement struct {
 	LastError            string
 }
 
+type ReviewReportedCostEvent struct {
+	BindingID int64
+	EventKey  string
+	CostNanos int64
+}
+
 type ReviewRun struct {
 	ID               string
 	ReviewID         string
@@ -750,6 +756,14 @@ type ReviewRun struct {
 	ParentRunID      string
 	PanelSnapshot    string
 	PanelDispatched  bool
+}
+
+type ReviewUsageBinding struct {
+	ID       int64
+	ReviewID string
+	Harness  string
+	NativeID string
+	Cursor   int64
 }
 
 type Session struct {

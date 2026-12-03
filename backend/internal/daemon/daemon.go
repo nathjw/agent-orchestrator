@@ -945,6 +945,24 @@ func Run() (retErr error) {
 			}
 		})
 
+		reviewerCosts := usagepipeline.NewReviewerCosts(store, usageCollector)
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				err := reviewerCosts.Reconcile(readCtx)
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					log.Warn("reviewer reported cost scan", "err", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
 		ingestor := usagepipeline.NewIngestor(store, usagepipeline.IngestorConfig{})
 		usagePipeline = usagepipeline.NewPipeline(store, ingestor, usagePipelineWatchRoots(roots), usagepipeline.CoordinatorConfig{
 			Logger:     log,

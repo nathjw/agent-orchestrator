@@ -178,6 +178,16 @@ func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) 
 			amounts[k] = max(amounts[k], r.Amount)
 		}
 	}
+	reviews, err := q.TaskReportedReviewTranscriptCosts(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range reviews {
+		if !excluded[r.Harness] {
+			k := key{r.Harness, "review", r.ReviewID, r.NativeID}
+			amounts[k] = max(amounts[k], r.Amount)
+		}
+	}
 	total := 0.0
 	for _, v := range amounts {
 		total += v
