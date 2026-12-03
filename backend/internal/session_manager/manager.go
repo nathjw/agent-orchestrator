@@ -3526,6 +3526,16 @@ func (m *Manager) stopAgentController(ctx context.Context, rec domain.SessionRec
 		if m.chat == nil {
 			return ErrIncompleteHandle
 		}
+		// A cost stop requires proof for side and retained provider hosts too.
+		if rec.TaskCostLimitReached {
+			stopper, ok := m.chat.(interface {
+				StopTaskChat(context.Context, domain.SessionID) error
+			})
+			if !ok {
+				return errors.New("confirmed task Chat stop is unavailable")
+			}
+			return stopper.StopTaskChat(ctx, rec.ID)
+		}
 		return m.chat.StopChat(ctx, rec.ID)
 	}
 	handle := ports.RuntimeHandle{ID: strings.TrimSpace(rec.Metadata.RuntimeHandleID)}
@@ -4626,11 +4636,7 @@ func (m *Manager) ReconcileStartupSafety(ctx context.Context) error {
 				continue
 			}
 			if rec.TaskParentID != "" && (rec.TaskAgentStopPending || (rec.ExecutionBlocked() && rec.Activity.State != domain.ActivityExited)) {
-				action := "archive"
-				if rec.TaskAgentLocked {
-					action = "lock"
-				}
-				if _, stopErr := m.ManageTaskAgent(ctx, rec.ID, action, ""); stopErr != nil {
+				if stopErr := m.reconcileTaskAgentStop(ctx, rec, false); stopErr != nil {
 					m.logger.Error("task agent stop remains pending after restart", "sessionID", rec.ID, "error", stopErr)
 				}
 			}

@@ -34,6 +34,7 @@ type Service struct {
 	Stop          func(context.Context, domain.SessionID) error
 	Notifications Notifier
 	mu            sync.Mutex
+	taskLocks     map[domain.SessionID]chan struct{}
 }
 
 // Get returns the task-wide reported spend and limit.
@@ -43,8 +44,11 @@ func (s *Service) Get(ctx context.Context, id domain.SessionID) (domain.TaskCost
 
 // Set applies an explicit user budget change and resolves released holds.
 func (s *Service) Set(ctx context.Context, id domain.SessionID, limit *int64) (domain.TaskCostLimit, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lockTask(ctx, id)
+	if err != nil {
+		return domain.TaskCostLimit{}, err
+	}
+	defer unlock()
 	previous, err := s.Store.TaskCostLimit(ctx, id)
 	if err != nil {
 		return domain.TaskCostLimit{}, err
@@ -72,41 +76,65 @@ func (s *Service) SetHarness(ctx context.Context, h domain.AgentHarness, counts 
 // Reconcile also retries unfinished stops after a daemon restart. A confirmed
 // stop never clears a budget hold: a person must edit the limit to release it.
 func (s *Service) Reconcile(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	budgets, err := s.Store.ReconcileTaskCostLimits(ctx)
+	failures := []error{err}
+	// Successful observations still require shutdown if another task was busy.
+	for _, b := range budgets {
+		if err := s.reconcileTask(ctx, b.TaskID); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (s *Service) lockTask(ctx context.Context, id domain.SessionID) (func(), error) {
+	s.mu.Lock()
+	if s.taskLocks == nil {
+		s.taskLocks = make(map[domain.SessionID]chan struct{})
+	}
+	lock := s.taskLocks[id]
+	if lock == nil {
+		lock = make(chan struct{}, 1)
+		s.taskLocks[id] = lock
+	}
+	s.mu.Unlock()
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Service) reconcileTask(ctx context.Context, id domain.SessionID) error {
+	unlock, err := s.lockTask(ctx, id)
 	if err != nil {
 		return err
 	}
+	defer unlock()
+	// A user may have edited the policy since the scan. Serialize effects only
+	// against this task and use its current revision for shutdown confirmation.
+	b, err := s.Store.TaskCostLimit(ctx, id)
+	if err != nil || !b.Reached {
+		return err
+	}
+	rec, found, err := s.Store.GetSession(ctx, id)
+	if err != nil || !found {
+		return err
+	}
 	var failures []error
-	for _, b := range budgets {
-		rec, found, e := s.Store.GetSession(ctx, b.TaskID)
-		if e != nil {
-			failures = append(failures, e)
-			continue
+	if s.Notifications != nil {
+		err = s.Notifications.Notify(ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID, SessionDisplayName: rec.DisplayName, SourceKey: fmt.Sprintf("task-cost:%s:%d", id, b.Revision), FailureReason: fmt.Sprintf("Reported task cost is $%.2f. All task agents and reviewers are being stopped. Raise or remove the limit in the inspector, then resume the task.", b.ReportedCostUSD)})
+		failures = append(failures, err)
+	}
+	if b.StopPending {
+		if s.Stop == nil {
+			return errors.Join(append(failures, errors.New("task budget stop unavailable"))...)
 		}
-		if !found {
-			continue
+		if err = s.Stop(ctx, id); err != nil {
+			return errors.Join(append(failures, err)...)
 		}
-		if s.Notifications != nil {
-			e = s.Notifications.Notify(ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: b.TaskID, ProjectID: rec.ProjectID, SessionDisplayName: rec.DisplayName, SourceKey: fmt.Sprintf("task-cost:%s:%d", b.TaskID, b.Revision), FailureReason: fmt.Sprintf("Reported task cost is $%.2f. All task agents and reviewers are being stopped. Raise or remove the limit in the inspector, then resume the task.", b.ReportedCostUSD)})
-			if e != nil {
-				failures = append(failures, e)
-			}
-		}
-		if b.StopPending {
-			if s.Stop == nil {
-				failures = append(failures, errors.New("task budget stop unavailable"))
-				continue
-			}
-			if e = s.Stop(ctx, b.TaskID); e != nil {
-				failures = append(failures, e)
-				continue
-			}
-			if e = s.Store.ConfirmTaskCostStop(ctx, b); e != nil {
-				failures = append(failures, e)
-			}
-		}
+		failures = append(failures, s.Store.ConfirmTaskCostStop(ctx, b))
 	}
 	return errors.Join(failures...)
 }

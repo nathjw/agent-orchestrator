@@ -254,3 +254,99 @@ func TestTaskCostLimitPreparedTaskPromotionRetry(t *testing.T) {
 		t.Fatalf("promotion lost limit %+v %v", b, err)
 	}
 }
+
+func TestTaskCostLimitBusyTaskDoesNotBlockOtherBudgets(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "budget-busy")
+	create := func() domain.SessionRecord {
+		r, err := s.CreateSession(t.Context(), sampleRecord("budget-busy"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	a, b, c := create(), create(), create()
+	zero := int64(0)
+	for _, id := range []domain.SessionID{a.ID, b.ID} {
+		if _, err := s.SetTaskCostLimit(t.Context(), id, &zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wf := taskWorkflow(t, s, a.ID)
+	op, _, err := s.BeginTaskOperation(t.Context(), a.ID, "blocked-stop", domain.TaskStopAndArchive, "accepted", wf.Revision, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	advanceTask(t, s, op, domain.TaskOperationRecovery)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	svc := &taskbudget.Service{Store: s, Stop: func(ctx context.Context, id domain.SessionID) error {
+		if id != b.ID {
+			return fmt.Errorf("unexpected stop %s", id)
+		}
+		close(entered)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		return nil
+	}}
+	done := make(chan error, 1)
+	go func() { done <- svc.Reconcile(ctx) }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("healthy budget never stopped: %v", err)
+	case <-ctx.Done():
+		t.Fatal("busy task blocked healthy budget")
+	}
+	current, _, err := s.GetSession(t.Context(), b.ID)
+	if err != nil || !current.ExecutionBlocked() {
+		t.Fatalf("healthy budget not fenced: %+v %v", current, err)
+	}
+	edited := make(chan error, 1)
+	go func() { limit := int64(20); _, err := svc.Set(ctx, c.ID, &limit); edited <- err }()
+	select {
+	case err := <-edited:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("unrelated edit blocked by shutdown")
+	}
+	cancelled, stopWaiting := context.WithCancel(ctx)
+	stopWaiting()
+	if _, err = svc.Set(cancelled, b.ID, &zero); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled edit did not leave the task lease: %v", err)
+	}
+	// Admission for the busy task must also return, rather than monopolizing a lock.
+	if _, err = svc.Set(ctx, a.ID, &zero); !errors.Is(err, domain.ErrTaskOperationActive) {
+		t.Fatalf("busy edit: %v", err)
+	}
+
+	close(release)
+	released = true
+	select {
+	case err := <-done:
+		if !errors.Is(err, domain.ErrTaskOperationActive) {
+			t.Fatalf("busy task error not retained: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("healthy task stop did not complete")
+	}
+	budget, err := s.TaskCostLimit(t.Context(), b.ID)
+	if err != nil || budget.StopPending || !budget.Reached {
+		t.Fatalf("healthy task stop not confirmed: %+v %v", budget, err)
+	}
+}

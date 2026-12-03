@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 
 	"github.com/go-chi/chi/v5"
 
@@ -16,12 +19,16 @@ import (
 
 type budgetStore struct {
 	taskbudget.Store
+	setErr error
 	limit  *int64
 	h      domain.AgentHarness
 	counts bool
 }
 
 func (s *budgetStore) SetTaskCostLimit(_ context.Context, id domain.SessionID, v *int64) (domain.TaskCostLimit, error) {
+	if s.setErr != nil {
+		return domain.TaskCostLimit{}, s.setErr
+	}
 	s.limit = v
 	return domain.TaskCostLimit{TaskID: id, MaxCostUSD: v}, nil
 }
@@ -67,5 +74,73 @@ func TestHarnessCostSettingRequiresExplicitBoolean(t *testing.T) {
 		if w.Code != 400 {
 			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
 		}
+	}
+}
+
+type guardedBudgetSessions struct {
+	controllers.SessionService
+	blocked interface {
+		TaskAgentInputBlocked(context.Context, domain.SessionID) (bool, error)
+	}
+}
+
+func (s guardedBudgetSessions) TaskAgentMutationAllowed(ctx context.Context, id domain.SessionID) error {
+	blocked, err := s.blocked.TaskAgentInputBlocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	if blocked {
+		return domain.ErrTaskAgentReadOnly
+	}
+	return nil
+}
+func TestTaskCostLimitGuardAllowsRecoveryOnly(t *testing.T) {
+	for _, body := range []string{`{"maxCostUsd":25}`, `{"maxCostUsd":null}`} {
+		t.Run(body, func(t *testing.T) {
+			st := sqlitetest.MustOpen(t)
+			rec, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessCodex, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			zero := int64(0)
+			b, err := st.SetTaskCostLimit(t.Context(), rec.ID, &zero)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = st.ConfirmTaskCostStop(t.Context(), b); err != nil {
+				t.Fatal(err)
+			}
+			c := &controllers.SessionsController{Svc: guardedBudgetSessions{blocked: st}, Budgets: &taskbudget.Service{Store: st}}
+			r := chi.NewRouter()
+			r.Use(c.TaskAgentMutationGuard)
+			r.Route("/api/v1", c.Register)
+			for _, path := range []string{"/send", "/cost-limit/extra"} {
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/sessions/"+string(rec.ID)+path, strings.NewReader(body)))
+				if w.Code != 409 {
+					t.Fatalf("execution path %s escaped hold: %d", path, w.Code)
+				}
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/v1/sessions/"+string(rec.ID)+"/cost-limit", strings.NewReader(body)))
+			if w.Code != 200 {
+				t.Fatalf("recovery blocked: %d %s", w.Code, w.Body.String())
+			}
+			b, err = st.TaskCostLimit(t.Context(), rec.ID)
+			if err != nil || b.Reached || b.StopPending {
+				t.Fatalf("hold not released: %+v %v", b, err)
+			}
+		})
+	}
+}
+
+func TestTaskCostLimitBusyEditReturnsConflict(t *testing.T) {
+	st := &budgetStore{setErr: domain.ErrTaskOperationActive}
+	r := chi.NewRouter()
+	(&controllers.SessionsController{Budgets: &taskbudget.Service{Store: st}}).Register(r)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/sessions/task/cost-limit", strings.NewReader(`{"maxCostUsd":20}`)))
+	if w.Code != 409 || !strings.Contains(w.Body.String(), "TASK_OPERATION_ACTIVE") {
+		t.Fatalf("busy edit: %d %s", w.Code, w.Body.String())
 	}
 }

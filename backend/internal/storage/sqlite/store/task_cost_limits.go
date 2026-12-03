@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -52,7 +54,7 @@ func (s *Store) SetTaskCostLimit(ctx context.Context, id domain.SessionID, limit
 	if err := domain.ValidateMaxCost(limit); err != nil {
 		return domain.TaskCostLimit{}, err
 	}
-	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
+	return taskCostWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
 		rec, err := q.GetSession(ctx, id)
 		if err != nil {
 			return domain.TaskCostLimit{}, err
@@ -89,8 +91,9 @@ func (s *Store) ReconcileTaskCostLimits(ctx context.Context) ([]domain.TaskCostL
 		return nil, err
 	}
 	out := []domain.TaskCostLimit{}
+	var failures []error
 	for _, row := range rows {
-		b, err := taskWrite(ctx, s, domain.SessionID(row.TaskID), func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
+		b, err := taskCostWrite(ctx, s, domain.SessionID(row.TaskID), func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
 			cost, err := reportedTaskCost(ctx, q, domain.SessionID(row.TaskID))
 			if err != nil {
 				return domain.TaskCostLimit{}, err
@@ -99,20 +102,22 @@ func (s *Store) ReconcileTaskCostLimits(ctx context.Context) ([]domain.TaskCostL
 			return budgetFromRow(r), err
 		})
 		if err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("task %s budget: %w", row.TaskID, err))
+			continue
 		}
 		if b.Reached {
 			out = append(out, b)
 		}
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 
 // ConfirmTaskCostStop retains the hold after successful shutdown.
 func (s *Store) ConfirmTaskCostStop(ctx context.Context, b domain.TaskCostLimit) error {
-	return s.taskWrite(ctx, b.TaskID, func(ctx context.Context, q *gen.Queries) error {
-		return q.ConfirmTaskCostStop(ctx, gen.ConfirmTaskCostStopParams{TaskID: string(b.TaskID), Revision: b.Revision})
+	_, err := taskCostWrite(ctx, s, b.TaskID, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		return struct{}{}, q.ConfirmTaskCostStop(ctx, gen.ConfirmTaskCostStopParams{TaskID: string(b.TaskID), Revision: b.Revision})
 	})
+	return err
 }
 
 // HarnessCostSettings defaults every supported harness to counting reported USD.
@@ -181,4 +186,13 @@ func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) 
 		return 0, errors.New("invalid reported task cost")
 	}
 	return total, nil
+}
+
+// Budget polling and policy edits must not wait for a durable lifecycle owner.
+// Bound physical-lock and database admission too, so one busy task cannot hold
+// the host-wide scan. The transaction still verifies cross-process ownership.
+func taskCostWrite[T any](ctx context.Context, s *Store, id domain.SessionID, fn func(context.Context, *gen.Queries) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	return taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, fn)
 }

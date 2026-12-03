@@ -42,6 +42,9 @@ func (c *SessionsController) taskCostLimit(w http.ResponseWriter, r *http.Reques
 	} else {
 		out, err = c.Budgets.Get(r.Context(), sessionID(r))
 	}
+	if errors.Is(err, domain.ErrTaskOperationActive) {
+		err = apierr.Conflict("TASK_OPERATION_ACTIVE", err.Error(), nil)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = apierr.NotFound("TASK_NOT_FOUND", "Task not found")
 	}

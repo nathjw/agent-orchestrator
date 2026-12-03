@@ -255,11 +255,7 @@ func (m *Manager) reconcileTaskAgentStops(ctx context.Context, recs []domain.Ses
 		if !needsArchive && !needsStop {
 			continue
 		}
-		action := "archive"
-		if rec.TaskAgentLocked && !parentArchived {
-			action = "lock"
-		}
-		if _, err := m.ManageTaskAgent(ctx, rec.ID, action, ""); err != nil {
+		if err := m.reconcileTaskAgentStop(ctx, rec, parentArchived); err != nil {
 			m.logger.Warn("task agent stop remains pending", "sessionID", rec.ID, "error", err)
 		}
 	}
@@ -285,4 +281,21 @@ A task can have independent named agent tabs sharing its checkout and branch. Wh
 - Stop and retain history: ao task-agent lock AGENT_ID or ao task-agent archive AGENT_ID
 
 An orchestrator supplies the target task's session ID in place of TASK_ID. Respect locks and archives; do not unlock, restore or resume an agent just to bypass its state. Shared files can change concurrently, so assign clear scopes. Do not automatically poll, message or react to extra agents; coordinate when requested.`, target, target)
+}
+
+// A cost-only execution hold requests a reversible process stop. It must never
+// manufacture a user archive/lock intent while recovering an interrupted stop.
+func (m *Manager) reconcileTaskAgentStop(ctx context.Context, rec domain.SessionRecord, parentArchived bool) error {
+	withoutCost := rec
+	withoutCost.TaskCostLimitReached = false
+	if rec.TaskCostLimitReached && !parentArchived && !withoutCost.ExecutionBlocked() {
+		_, err := m.exitAgent(ctx, rec.ID, true)
+		return err
+	}
+	action := "archive"
+	if rec.TaskAgentLocked && !parentArchived {
+		action = "lock"
+	}
+	_, err := m.ManageTaskAgent(ctx, rec.ID, action, "")
+	return err
 }
