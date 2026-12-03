@@ -234,7 +234,7 @@ func TestTaskCostStopConfirmsProviderHostsBeforeReleasingPending(t *testing.T) {
 		}
 		return nil
 	}}
-	if err = svc.Reconcile(t.Context()); err == nil {
+	if err = errors.Join(svc.Reconcile(t.Context()), svc.Wait(t.Context())); err == nil {
 		t.Fatal("provider-host failure was not propagated")
 	}
 	b, err := st.TaskCostLimit(t.Context(), rec.ID)
@@ -245,7 +245,7 @@ func TestTaskCostStopConfirmsProviderHostsBeforeReleasingPending(t *testing.T) {
 		t.Fatal("main controller did not stop before provider-host failure")
 	}
 	fail = false
-	if err = svc.Reconcile(t.Context()); err != nil {
+	if err = errors.Join(svc.Reconcile(t.Context()), svc.Wait(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	b, err = st.TaskCostLimit(t.Context(), rec.ID)

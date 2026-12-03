@@ -2183,20 +2183,28 @@ func (e *Engine) terminateReviewer(ctx stdctx.Context, workerID domain.SessionID
 		return TerminateResult{}, err
 	}
 	destroyedHandle := ""
+	var failures []error
 	for _, review := range reviews {
+		var stopErr error
 		if archive && review.InterfaceMode == domain.ReviewerInterfaceChat {
-			if err := e.stopReviewChatWork(ctx, review); err != nil {
-				return TerminateResult{}, err
-			}
+			stopErr = e.stopReviewChatWork(ctx, review)
 		} else if review.ReviewerHandleID != "" {
-			if err := e.launcher.Destroy(ctx, review.ReviewerHandleID); err != nil {
-				return TerminateResult{}, err
-			}
+			stopErr = e.launcher.Destroy(ctx, review.ReviewerHandleID)
+		}
+		if stopErr != nil {
+			failures = append(failures, fmt.Errorf("stop reviewer %s: %w", review.ID, stopErr))
+			continue
 		}
 		if destroyedHandle == "" {
 			destroyedHandle = review.ReviewerHandleID
 		}
 	}
+	// Keep ownership and running receipts until the complete panel is confirmed.
+	// A failed owner must not prevent stop attempts for the remaining reviewers.
+	if err := errors.Join(failures...); err != nil {
+		return TerminateResult{}, err
+	}
+
 	if !archive && len(reviews) > 0 {
 		if err := e.store.ClearReviewerHandle(ctx, workerID); err != nil {
 			return TerminateResult{}, err

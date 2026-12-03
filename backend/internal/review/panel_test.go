@@ -893,3 +893,55 @@ func TestReviewPanelRecoveryWithUnsubmittedPrimaryDraft(t *testing.T) {
 		})
 	}
 }
+
+type failingPanelStopLauncher struct {
+	*panelLauncher
+	failedHandle string
+	stopErr      error
+	attempts     []string
+	stopped      map[string]bool
+}
+
+func (l *failingPanelStopLauncher) Destroy(_ context.Context, handle string) error {
+	l.attempts = append(l.attempts, handle)
+	if handle == l.failedHandle && l.stopErr != nil {
+		return l.stopErr
+	}
+	l.stopped[handle] = true
+	return nil
+}
+func TestTerminateReviewerAttemptsEveryPanelOwnerAfterFailure(t *testing.T) {
+	eng, st, launcher, _ := panelFixture(t, 1)
+	reviews, err := st.ListReviewsBySession(t.Context(), "mer-1")
+	if err != nil || len(reviews) != 2 {
+		t.Fatalf("panel: %d %v", len(reviews), err)
+	}
+	failure := errors.New("first reviewer still running")
+	stops := &failingPanelStopLauncher{panelLauncher: launcher, failedHandle: reviews[0].ReviewerHandleID, stopErr: failure, stopped: map[string]bool{}}
+	eng.launcher = stops
+	for range 2 {
+		if _, err = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached"); !errors.Is(err, failure) {
+			t.Fatalf("lost unconfirmed stop: %v", err)
+		}
+		if !stops.stopped[reviews[1].ReviewerHandleID] {
+			t.Fatal("first stop failure prevented second reviewer shutdown")
+		}
+		saved, _, err := st.GetReviewByID(t.Context(), reviews[0].ID)
+		if err != nil || saved.ReviewerHandleID == "" {
+			t.Fatalf("failed owner was forgotten: %+v %v", saved, err)
+		}
+	}
+	if len(stops.attempts) != 4 {
+		t.Fatalf("not every owner attempted on each retry: %v", stops.attempts)
+	}
+	stops.stopErr = nil
+	if _, err = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range reviews {
+		saved, _, err := st.GetReviewByID(t.Context(), r.ID)
+		if err != nil || saved.ReviewerHandleID != "" {
+			t.Fatalf("confirmed stop not cleared: %+v %v", saved, err)
+		}
+	}
+}

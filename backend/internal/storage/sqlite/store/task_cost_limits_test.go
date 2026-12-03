@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,7 +133,7 @@ func TestTaskCostLimitShutdownRetryAndNotificationSurviveRestart(t *testing.T) {
 		}
 		return errors.New("unconfirmed stop")
 	}}
-	if err := svc.Reconcile(ctx); err == nil {
+	if err := errors.Join(svc.Reconcile(ctx), svc.Wait(ctx)); err == nil {
 		t.Fatal("unconfirmed stop accepted")
 	}
 	if err := writer.Reconcile(ctx); err != nil {
@@ -143,10 +144,10 @@ func TestTaskCostLimitShutdownRetryAndNotificationSurviveRestart(t *testing.T) {
 		t.Fatalf("notification disappeared: %d %v", count, err)
 	}
 	svc = &taskbudget.Service{Store: s, Notifications: writer, Stop: func(context.Context, domain.SessionID) error { attempts++; return nil }}
-	if err = svc.Reconcile(ctx); err != nil {
+	if err = errors.Join(svc.Reconcile(ctx), svc.Wait(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	if err = svc.Reconcile(ctx); err != nil {
+	if err = errors.Join(svc.Reconcile(ctx), svc.Wait(ctx)); err != nil {
 		t.Fatal(err)
 	}
 	if attempts != 2 {
@@ -302,12 +303,11 @@ func TestTaskCostLimitBusyTaskDoesNotBlockOtherBudgets(t *testing.T) {
 		}
 		return nil
 	}}
-	done := make(chan error, 1)
-	go func() { done <- svc.Reconcile(ctx) }()
+	if err := svc.Reconcile(ctx); !errors.Is(err, domain.ErrTaskOperationActive) {
+		t.Fatalf("busy task error not retained: %v", err)
+	}
 	select {
 	case <-entered:
-	case err := <-done:
-		t.Fatalf("healthy budget never stopped: %v", err)
 	case <-ctx.Done():
 		t.Fatal("busy task blocked healthy budget")
 	}
@@ -337,16 +337,158 @@ func TestTaskCostLimitBusyTaskDoesNotBlockOtherBudgets(t *testing.T) {
 
 	close(release)
 	released = true
-	select {
-	case err := <-done:
-		if !errors.Is(err, domain.ErrTaskOperationActive) {
-			t.Fatalf("busy task error not retained: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("healthy task stop did not complete")
+	if err := svc.Wait(ctx); err != nil {
+		t.Fatal(err)
 	}
 	budget, err := s.TaskCostLimit(t.Context(), b.ID)
 	if err != nil || budget.StopPending || !budget.Reached {
 		t.Fatalf("healthy task stop not confirmed: %+v %v", budget, err)
+	}
+}
+
+func TestTaskCostSlowShutdownDoesNotBlockOtherStopsOrNewBreaches(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "budget-slow")
+	create := func() domain.SessionRecord {
+		r, err := s.CreateSession(t.Context(), sampleRecord("budget-slow"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	a, b, c := create(), create(), create()
+	zero, one := int64(0), int64(1)
+	for _, id := range []domain.SessionID{a.ID, b.ID} {
+		if _, err := s.SetTaskCostLimit(t.Context(), id, &zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.SetTaskCostLimit(t.Context(), c.ID, &one); err != nil {
+		t.Fatal(err)
+	}
+	conv, err := s.CreateConversation(t.Context(), "later-cost", domain.ConversationScopeSession, c.ProjectID, c.ID, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{}, 3)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseA := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseA()
+	stopped := make(chan domain.SessionID, 4)
+	svc := &taskbudget.Service{Store: s, Stop: func(_ context.Context, id domain.SessionID) error {
+		if id == a.ID {
+			entered <- struct{}{}
+			<-release
+		} else {
+			stopped <- id
+		}
+		return nil
+	}}
+	t.Cleanup(func() {
+		releaseA()
+		joinCtx, stop := context.WithTimeout(context.Background(), time.Second)
+		defer stop()
+		if err := svc.Wait(joinCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	scan := make(chan error, 1)
+	go func() { scan <- svc.Reconcile(ctx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("A never entered Stop")
+	}
+	select {
+	case id := <-stopped:
+		if id != b.ID {
+			t.Fatalf("stopped %s, want B", id)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("A shutdown blocked B stop")
+	}
+	select {
+	case err := <-scan:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("scan waited for A shutdown")
+	}
+	cost := 2.0
+	if err = s.RecordConversationUsageSample(t.Context(), domain.ConversationUsageSample{ID: "later-cost", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(c.ID), Harness: domain.HarnessClaudeCode, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true, Usage: domain.ConversationUsage{Cost: &cost, Currency: "USD"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-stopped:
+		if id != c.ID {
+			t.Fatalf("stopped %s, want C", id)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("A shutdown blocked C enforcement")
+	}
+	rec, _, err := s.GetSession(t.Context(), c.ID)
+	if err != nil || !rec.ExecutionBlocked() {
+		t.Fatalf("C was not fenced: %+v %v", rec, err)
+	}
+	select {
+	case <-entered:
+		t.Fatal("duplicate A shutdown dispatched")
+	default:
+	}
+	// Confirm the healthy tasks finish their durable stop receipts while A is
+	// still blocked, rather than merely entering their stop callbacks.
+	for _, id := range []domain.SessionID{b.ID, c.ID} {
+		deadline := time.After(time.Second)
+		ticker := time.NewTicker(time.Millisecond)
+		for {
+			budget, err := s.TaskCostLimit(t.Context(), id)
+			if err != nil {
+				ticker.Stop()
+				t.Fatal(err)
+			}
+			if !budget.StopPending {
+				break
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline:
+				ticker.Stop()
+				t.Fatalf("stop receipt blocked for %s", id)
+			}
+		}
+		ticker.Stop()
+	}
+	cancel()
+	if err := svc.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled join did not return: %v", err)
+	}
+	// A intentionally ignores cancellation, like a controller's detached close.
+	// The scan must still return without inheriting that uninterruptible wait.
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- svc.Reconcile(ctx) }()
+	select {
+	case err := <-cancelled:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled scan result: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled scan waited for A shutdown")
+	}
+	releaseA()
+	joinCtx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if err := svc.Wait(joinCtx); err != nil {
+		t.Fatal(err)
+	}
+	held, err := s.TaskCostLimit(t.Context(), a.ID)
+	if err != nil || !held.StopPending {
+		t.Fatalf("cancelled shutdown lost durable recovery intent: %+v %v", held, err)
 	}
 }

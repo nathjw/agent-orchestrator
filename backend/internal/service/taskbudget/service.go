@@ -30,11 +30,13 @@ type Notifier interface {
 
 // Service coordinates durable budget holds and task-wide shutdown.
 type Service struct {
-	Store         Store
-	Stop          func(context.Context, domain.SessionID) error
-	Notifications Notifier
-	mu            sync.Mutex
-	taskLocks     map[domain.SessionID]chan struct{}
+	Store           Store
+	Stop            func(context.Context, domain.SessionID) error
+	Notifications   Notifier
+	mu              sync.Mutex
+	taskLocks       map[domain.SessionID]chan struct{}
+	running         map[domain.SessionID]chan struct{}
+	completedErrors []error
 }
 
 // Get returns the task-wide reported spend and limit.
@@ -73,18 +75,71 @@ func (s *Service) SetHarness(ctx context.Context, h domain.AgentHarness, counts 
 	return s.Store.SetHarnessCostSetting(ctx, h, counts)
 }
 
-// Reconcile also retries unfinished stops after a daemon restart. A confirmed
-// stop never clears a budget hold: a person must edit the limit to release it.
+// Reconcile persists new holds and dispatches independent task shutdowns. It
+// never waits for external stop effects. Failures are returned by a later scan
+// or Wait; durable pending intent is retried after each failed job or restart.
 func (s *Service) Reconcile(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	budgets, err := s.Store.ReconcileTaskCostLimits(ctx)
-	failures := []error{err}
-	// Successful observations still require shutdown if another task was busy.
 	for _, b := range budgets {
-		if err := s.reconcileTask(ctx, b.TaskID); err != nil {
-			failures = append(failures, err)
+		s.dispatch(ctx, b.TaskID)
+	}
+	s.mu.Lock()
+	failures := s.completedErrors
+	s.completedErrors = nil
+	s.mu.Unlock()
+	return errors.Join(append(failures, err)...)
+}
+
+func (s *Service) dispatch(ctx context.Context, id domain.SessionID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil || s.running[id] != nil {
+		return
+	}
+	if s.running == nil {
+		s.running = make(map[domain.SessionID]chan struct{})
+	}
+	done := make(chan struct{})
+	s.running[id] = done
+	go func() {
+		err := s.reconcileTask(ctx, id)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err != nil && ctx.Err() == nil {
+			s.completedErrors = append(s.completedErrors, fmt.Errorf("task %s budget shutdown: %w", id, err))
+		}
+		delete(s.running, id)
+		close(done)
+	}()
+}
+
+// Wait joins dispatched jobs only while ctx permits, and reports collected
+// failures. The daemon scan loop deliberately does not join external shutdowns
+// on cancellation: providers may continue their own bounded close protocol.
+func (s *Service) Wait(ctx context.Context) error {
+	for {
+		s.mu.Lock()
+		var done chan struct{}
+		for _, running := range s.running {
+			done = running
+			break
+		}
+		if done == nil {
+			failures := s.completedErrors
+			s.completedErrors = nil
+			s.mu.Unlock()
+			return errors.Join(failures...)
+		}
+		s.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
-	return errors.Join(failures...)
 }
 
 func (s *Service) lockTask(ctx context.Context, id domain.SessionID) (func(), error) {
@@ -133,6 +188,11 @@ func (s *Service) reconcileTask(ctx context.Context, id domain.SessionID) error 
 		}
 		if err = s.Stop(ctx, id); err != nil {
 			return errors.Join(append(failures, err)...)
+		}
+		// Cancellation never proves shutdown. Leave durable pending intent for
+		// recovery even if a provider's detached close eventually succeeds.
+		if ctx.Err() != nil {
+			return errors.Join(append(failures, ctx.Err())...)
 		}
 		failures = append(failures, s.Store.ConfirmTaskCostStop(ctx, b))
 	}

@@ -623,6 +623,8 @@ func Run() (retErr error) {
 			}
 		}
 	}()
+	// Reconcile dispatches per-task jobs. Joining this scanner never joins a
+	// provider's cancellation-independent close; pending stops recover on boot.
 	defer func() { cancelBudget(); <-budgetDone }()
 	sessionForkSvc := wireSessionFork(store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
