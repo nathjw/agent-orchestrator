@@ -527,7 +527,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 	return (
 		<AppLink
 			href={href}
-			artifactDownload={artifactTarget ? { hostId: sessionLinkHostId, sessionId: artifactTarget.sessionId, path: artifactTarget.path } : undefined}
+			artifactDownload={artifactTarget ? { hostId: sessionLinkHostId, projectId: artifactTarget.projectId, sessionId: artifactTarget.sessionId, path: artifactTarget.path } : undefined}
 			externalByDefault={import.meta.env.VITE_AO_THIN_CLIENT === "1"}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
