@@ -120,6 +120,7 @@ export type AoBridge = {
 		remove: (url: string) => Promise<void>;
 		connect: (url: string, hostId?: string) => Promise<ConnectedHostView>;
 		disconnect: (url: string) => Promise<void>;
+		downloadArtifact: (hostId: string, request: { sessionId: string; path: string; version?: number }) => Promise<{ status: "saved" | "cancelled" }>;
 		previewUrl: (hostId: string, sessionId: string, sourceUrl: string) => Promise<string>;
 		externalUrl: (hostId: string, url: string) => Promise<string>;
 	};

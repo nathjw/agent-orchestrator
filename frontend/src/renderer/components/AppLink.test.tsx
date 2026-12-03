@@ -137,3 +137,12 @@ describe("AppLink", () => {
 		expect(preview).toHaveBeenCalled();
 	});
 });
+
+
+it("downloads a chat artifact link from its explicit source host", async () => {
+	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
+	render(<AppLink href="ao://sessions/project/child/artifacts/report.md" artifactDownload={{ hostId: "host-b", sessionId: "child", path: "report.md" }}>Report</AppLink>);
+	fireEvent.contextMenu(screen.getByRole("link", { name: "Report" }));
+	await userEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+	expect(save).toHaveBeenCalledExactlyOnceWith("host-b", { sessionId: "child", path: "report.md" });
+});

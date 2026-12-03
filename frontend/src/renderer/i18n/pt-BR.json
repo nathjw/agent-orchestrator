@@ -1,4 +1,8 @@
 {
+	"artifacts.downloadFailed": "Falha no download: {{name}}",
+	"artifacts.download": "Baixar",
+	"artifacts.downloading": "Baixando…",
+	"artifacts.downloaded": "Artefato baixado",
 	"reviewerSettings.readOnlyDefault": "Read-only (default)",
 	"reviewerSettings.fixedApproval": "Fixed reviewer policy",
 	"reviewerSettings.fixedApprovalHint": "This harness uses a fixed reviewer policy; approval overrides are not supported.",

@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => {
 		webContents,
 		handlers: new Map<string, (...args: any[]) => unknown>(),
 		external: vi.fn(),
+		saveDialog: vi.fn(),
+		saveArtifact: vi.fn(),
 		requestFilter: vi.fn(),
 		permissions: vi.fn(),
 		permissionCheck: vi.fn(),
@@ -32,6 +34,7 @@ vi.mock("electron", () => ({
 		whenReady: async () => undefined,
 		on: vi.fn(),
 		getVersion: () => "test",
+		getPath: () => "/tmp/downloads",
 		quit: vi.fn(),
 	},
 	BrowserWindow: class {
@@ -43,6 +46,7 @@ vi.mock("electron", () => ({
 		isFocused = () => true;
 	},
 	clipboard: { writeText: vi.fn() },
+	dialog: { showSaveDialog: mocks.saveDialog },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
 	Menu: { buildFromTemplate: (items: unknown) => { mocks.menuTemplate(items); return { popup: mocks.popup }; }, setApplicationMenu: vi.fn() },
 	protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
@@ -56,6 +60,11 @@ vi.mock("electron", () => ({
 		},
 	},
 	shell: { openExternal: mocks.external },
+}));
+
+vi.mock("./artifact-download", async (original) => ({
+	...await original<typeof import("./artifact-download")>(),
+	saveArtifactDownload: mocks.saveArtifact,
 }));
 
 let directory: string | undefined;
@@ -104,9 +113,13 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		"thin:hosts:disconnect",
 		"thin:hosts:connect",
 		"thin:render",
- "thin:preview",
+		"thin:preview",
+		"thin:artifact:download",
 		"thin:externalUrl",
 	]);
+	const untrusted = { sender: mocks.webContents, senderFrame: { url: "http://render.localhost/" } };
+	expect(() => mocks.handlers.get("thin:artifact:download")!(untrusted, "host", { sessionId: "agent", path: "report.md" })).toThrow("Untrusted IPC");
+	expect(mocks.saveDialog).not.toHaveBeenCalled();
 	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
 	expect(() => mocks.handlers.get("thin:render")!(sender, "host", "session", { renderId: "page" }))
 		.toThrow("Update the thin desktop"); // Node fixture has no supported Chromium engine.
@@ -162,3 +175,46 @@ it.each(["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", 
 		expect(mocks.enableSandbox).not.toHaveBeenCalled();
 	},
 );
+
+
+async function downloadHandler() {
+	directory = await mkdtemp(join(tmpdir(), "ao-thin-main-download-"));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	const { RemoteRegistry } = await import("../main/remote-registry");
+	const base = vi.spyOn(RemoteRegistry.prototype, "apiBase").mockReturnValue("http://127.0.0.1:43123/host-token");
+	await import("./main");
+	await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
+	return { base, run: (request = { sessionId: "child", path: "reports/chart.svg" }) => mocks.handlers.get("thin:artifact:download")!(sender, "host-b", request) };
+}
+it("cancels without fetching or writing and retains the owning host", async () => {
+	const { base, run } = await downloadHandler();
+	mocks.saveDialog.mockResolvedValue({ canceled: true });
+	await expect(run()).resolves.toEqual({ status: "cancelled" });
+	expect(base).toHaveBeenCalledWith("host-b");
+	expect(mocks.saveArtifact).not.toHaveBeenCalled();
+});
+it("saves only to the native dialog's selected destination", async () => {
+	const { run } = await downloadHandler();
+	mocks.saveDialog.mockResolvedValue({ canceled: false, filePath: "/tmp/chosen.svg" });
+	await expect(run()).resolves.toEqual({ status: "saved" });
+	expect(mocks.saveArtifact).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:43123/host-token/api/v1/sessions/child/preview/files/reports/chart.svg?source=artifact&raw=true", "/tmp/chosen.svg", "app://renderer");
+});
+it("rejects a host connection changed while the native dialog was open", async () => {
+	const { base, run } = await downloadHandler();
+	mocks.saveDialog.mockImplementation(async () => { base.mockReturnValue("http://127.0.0.1:43123/replaced-token"); return { canceled: false, filePath: "/tmp/chosen.svg" }; });
+	await expect(run()).rejects.toThrow("host connection changed");
+	expect(mocks.saveArtifact).not.toHaveBeenCalled();
+});
+it("rejects unsafe paths before opening a dialog and serializes native save operations", async () => {
+	const { run } = await downloadHandler();
+	await expect(run({ sessionId: "child", path: "../secret" })).rejects.toThrow("Invalid artifact path");
+	expect(mocks.saveDialog).not.toHaveBeenCalled();
+	let finish!: (result: { canceled: true }) => void;
+	mocks.saveDialog.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+	const first = run();
+	await expect(run()).rejects.toThrow("already in progress");
+	finish({ canceled: true });
+	await expect(first).resolves.toEqual({ status: "cancelled" });
+});

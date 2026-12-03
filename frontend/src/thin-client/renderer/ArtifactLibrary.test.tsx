@@ -11,7 +11,7 @@ import type { components } from "../../api/schema";
 vi.mock("../../renderer/hooks/useHostConnection", () => ({
 	useHostConnection: () => ({ baseUrl: "http://fixture.localhost" }),
 }));
-const mocks = vi.hoisted(() => ({ get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), download: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
 beforeEach(() => {
 	mocks.get.mockReset();
@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); mocks.history.destroy(); });
 vi.mock("../../renderer/lib/host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
-vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: vi.fn() } } }));
+vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: vi.fn(), downloadArtifact: mocks.download } } }));
 vi.mock("../../renderer/components/SessionArtifactsView", () => ({
 	SessionArtifactsView: ({ session, request, renderBreadcrumb }: { session: { id: string }; request?: { path: string }; renderBreadcrumb?: () => React.ReactNode }) => <><div aria-label="Selected artifact">{session.id}: {request?.path}</div>{renderBreadcrumb?.()}</>,
 }));
@@ -180,4 +180,18 @@ it("links transcripts to the owning remote session or agent tab", () => {
 	expect(
 		artifactTranscriptHref("remote A", { id: "research", projectId: "project A", taskParentId: "worker" } as Session),
 	).toBe("#/host/remote%20A/project/project%20A/session/worker?agent=research");
+});
+
+it("downloads a library file without navigating away from the owning agent", async () => {
+	const { ArtifactLibrary } = await import("./ArtifactLibrary");
+	const parent = { id: "lead", projectId: "project", kind: "worker", updatedAt: "2026-12-01", artifactFiles: [] };
+	const child = { ...parent, id: "child", taskParentId: "lead", artifactFiles: [{ path: "nested/report.md", name: "report.md" }] };
+	mocks.get.mockImplementation(async path => path.endsWith("task-agents") ? { data: { agents: [child] } } : { data: { sessions: [parent] } });
+	mocks.download.mockResolvedValue({ status: "saved" });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><ArtifactLibrary hostId="host-b" projectId="project" /></QueryClientProvider>);
+	await userEvent.click(await screen.findByRole("button", { name: "Download: report.md" }));
+	expect(mocks.download).toHaveBeenCalledWith("host-b", { sessionId: "child", path: "nested/report.md" });
+	expect(screen.queryByLabelText("Selected artifact")).toBeNull();
+	client.clear();
 });

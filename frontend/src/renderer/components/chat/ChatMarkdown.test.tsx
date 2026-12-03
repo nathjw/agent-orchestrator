@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as hostClients from "../../lib/host-clients";
 import { aoBridge } from "../../lib/bridge";
 import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "../../lib/chat-find";
 import { setApiBaseUrl } from "../../lib/api-client";
@@ -1320,4 +1321,46 @@ describe("ChatMarkdown math", () => {
 		expect(container.querySelectorAll('[data-math="inline"] .katex')).toHaveLength(1);
 		expect(container).toHaveTextContent("$\\notacommand{x}$");
 	});
+});
+
+
+it.each([false, true])("downloads an old artifact link using current host metadata (exact path reused: %s)", async (reused) => {
+	const renamed = { path: "final/summary.md", previousPaths: ["draft.md"] };
+	const get = vi.fn().mockResolvedValue({ data: { session: {
+		id: "archived-child", projectId: "project", taskParentId: "lead", isTerminated: true,
+		artifactFiles: [renamed, ...(reused ? [{ path: "draft.md" }] : [])],
+	} } });
+	const client = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: get } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
+	try {
+		// The linked child is deliberately absent from the navigation cache.
+		renderWithQueries(<ChatLinkProvider sessionId="lead" sessionLinkHostId="owning-host">
+			<ChatMarkdown text="[Report](ao://sessions/project/archived-child/artifacts/draft.md)" />
+		</ChatLinkProvider>);
+		fireEvent.contextMenu(screen.getByRole("link", { name: "Report" }));
+		await user.click(screen.getByRole("menuitem", { name: "Download" }));
+		await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith("owning-host", {
+			sessionId: "archived-child", path: reused ? "draft.md" : "final/summary.md",
+		}));
+		expect(client).toHaveBeenCalledWith("owning-host");
+		expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "archived-child" } } });
+	} finally { client.mockRestore(); save.mockRestore(); }
+});
+
+
+it.each([
+	{ error: { message: "Host disconnected" } },
+	{ data: { session: { id: "child", projectId: "other-project" } } },
+])("does not download an old link when its owning session cannot be verified: %j", async (response) => {
+	const client = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: vi.fn().mockResolvedValue(response) } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
+	try {
+		renderWithQueries(<ChatLinkProvider sessionLinkHostId="owning-host">
+			<ChatMarkdown text="[Report](ao://sessions/project/child/artifacts/draft.md)" />
+		</ChatLinkProvider>);
+		fireEvent.contextMenu(screen.getByRole("link", { name: "Report" }));
+		await user.click(screen.getByRole("menuitem", { name: "Download" }));
+		await screen.findByRole("alert");
+		expect(save).not.toHaveBeenCalled();
+	} finally { client.mockRestore(); save.mockRestore(); }
 });

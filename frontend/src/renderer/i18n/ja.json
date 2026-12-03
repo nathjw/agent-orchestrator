@@ -1,4 +1,8 @@
 {
+	"artifacts.downloadFailed": "ダウンロードに失敗しました: {{name}}",
+	"artifacts.download": "ダウンロード",
+	"artifacts.downloading": "ダウンロード中…",
+	"artifacts.downloaded": "成果物をダウンロードしました",
 	"reviewerSettings.readOnlyDefault": "Read-only (default)",
 	"reviewerSettings.fixedApproval": "Fixed reviewer policy",
 	"reviewerSettings.fixedApprovalHint": "This harness uses a fixed reviewer policy; approval overrides are not supported.",
