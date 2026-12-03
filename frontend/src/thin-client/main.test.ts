@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => {
 		permissionCheck: vi.fn(),
 		downloads: vi.fn(),
 		preferences: vi.fn(),
+		menuTemplate: vi.fn(),
+		popup: vi.fn(),
 		hasSwitch: vi.fn((_flag: string) => false),
 		enableSandbox: vi.fn(),
 	};
@@ -42,7 +44,7 @@ vi.mock("electron", () => ({
 	},
 	clipboard: { writeText: vi.fn() },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
-	Menu: { buildFromTemplate: vi.fn(), setApplicationMenu: vi.fn() },
+	Menu: { buildFromTemplate: (items: unknown) => { mocks.menuTemplate(items); return { popup: mocks.popup }; }, setApplicationMenu: vi.fn() },
 	protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
 	safeStorage: { isEncryptionAvailable: () => false },
 	session: {
@@ -113,6 +115,18 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	).toThrow("Untrusted IPC");
 	expect(() => mocks.handlers.get("thin:openExternal")!(sender, "file:///tmp/run")).toThrow("Only HTTP(S)");
 	expect(mocks.external).not.toHaveBeenCalled();
+	const contextMenu = mocks.webContents.on.mock.calls.find(([name]) => name === "context-menu")![1];
+	const textContext = {
+		frame: mocks.frame, isEditable: false, selectionText: "Selected message",
+		editFlags: { canCopy: true, canSelectAll: true },
+	};
+	contextMenu({}, textContext);
+	expect(mocks.menuTemplate).toHaveBeenLastCalledWith([
+		{ role: "copy", enabled: true }, { type: "separator" }, { role: "selectAll", enabled: true },
+	]);
+	expect(mocks.popup).toHaveBeenCalledWith({ window: expect.objectContaining({ webContents: mocks.webContents }), frame: mocks.frame });
+	contextMenu({}, { ...textContext, selectionText: "" });
+	expect(mocks.popup).toHaveBeenCalledOnce();
 	const permission = vi.fn();
 	mocks.permissions.mock.calls[0][0]({}, "media", permission);
 	expect(permission).toHaveBeenCalledWith(false);

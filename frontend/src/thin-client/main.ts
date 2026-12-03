@@ -8,6 +8,7 @@ import { thinArtifactUrl } from "./artifact-url";
 import { sealSavedPasswords, setPasswordCipher } from "../main/remotes-store";
 import { readUiSettings, writeUiSettings } from "../main/ui-settings";
 import { ThinClientHosts } from "./hosts";
+import { textContextMenu } from "./text-context-menu";
 import { externalWebUrl, rendererNavigationAllowed, rendererRequestAllowed } from "./security";
 
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
@@ -177,6 +178,12 @@ void app.whenReady().then(async () => {
 		},
 	});
 	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	// Renderer-owned menus prevent the DOM contextmenu event; this handles the
+	// remaining text surfaces using native edit commands, without a new IPC API.
+	window.webContents.on("context-menu", (_event, params) => {
+		const template = textContextMenu(params);
+		if (template.length) Menu.buildFromTemplate(template).popup({ window, frame: params.frame ?? undefined });
+	});
 	window.webContents.on("will-navigate", (event, url) => {
 		if (!rendererNavigationAllowed(url, devOrigin)) event.preventDefault();
 	});
