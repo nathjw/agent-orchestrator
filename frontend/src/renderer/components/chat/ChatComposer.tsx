@@ -2462,6 +2462,10 @@ export const ChatComposer = memo(function ChatComposer({
 							items={suggestions}
 							highlighted={activeIndex}
 							onPick={pick}
+							onDismiss={() => {
+								dismissedKeyRef.current = trigger.key;
+								setDismissedKey(trigger.key);
+							}}
 							truncated={trigger?.kind === "file" && filePathsTruncated}
 						/>
 					) : null}

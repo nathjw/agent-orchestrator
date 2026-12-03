@@ -81,6 +81,28 @@ try {
 					if (query[0] === "@") await expect(editor.locator('[data-composer-token="file"]')).toHaveAttribute("data-value", "src/example.ts");
 				}
 			}
+			if (!baseline) {
+				const query = side ? "/rev" : "@src";
+				await editor.fill(""); await editor.fill(query);
+				await expect(page.getByRole("listbox")).toBeVisible();
+				await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+				await expect(page.getByRole("listbox")).toHaveCount(0);
+				await expect(editor).toHaveText(query);
+				await editor.fill(""); await editor.fill(query);
+				await expect(page.getByRole("listbox")).toBeVisible();
+				await page.getByRole("button", { name: "Open file pane" }).click();
+				await expect(page.getByRole("region", { name: "File viewer" })).toBeVisible();
+				await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
+				await page.screenshot({ path: join(evidence, `${side ? "side" : "main"}-${tall ? "tall" : "short"}-queue-${queue}-inactive.png`) });
+				await page.getByRole("button", { name: "Return to chat" }).click();
+				await expect(editor).toHaveText(query);
+				await editor.fill(""); await editor.fill(query);
+				await expect(page.getByRole("listbox")).toBeVisible();
+				// Programmatic pane changes have no outside pointer event to dismiss it.
+				await page.getByTestId("chat-pane").evaluate(el => { el.inert = true; el.classList.add("invisible"); });
+				await expect(page.getByRole("listbox", { includeHidden: true })).toHaveCount(0);
+				assert.equal(await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))), true, "hidden composer must not consume Escape");
+			}
 			assert.deepEqual(errors, []);
 			console.log(JSON.stringify({ side, queue, tall: Boolean(tall), baseline, passed: true, evidence }));
 			await context.close();

@@ -230,6 +230,7 @@ export function SideComposer({
 								items={suggestions}
 								highlighted={Math.min(highlighted, suggestions.length - 1)}
 								onPick={choose}
+								onDismiss={() => setDismissed(trigger.key)}
 							/>
 						) : null}
 						<ComposerEditor

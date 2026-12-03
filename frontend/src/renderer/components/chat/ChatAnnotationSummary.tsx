@@ -53,6 +53,7 @@ export function ChatAnnotationSummary({
 	if (annotations.length === 0) return null;
 	return (
 		<div
+			data-excerpt-exclude=""
 			className={cn("flex w-full min-w-0 max-w-full items-start gap-1.5", className)}
 			// Composer padding focuses its editor on mousedown. Let annotation text
 			// keep the browser default so dragging can start a native selection.

@@ -28,10 +28,14 @@ const messages: QueuedMessage[] = Array.from({ length: count }, (_, index) => ({
 function Fixture() {
 	const [text, setText] = useState("");
 	const [action, setAction] = useState("");
+	const [inactive, setInactive] = useState(false);
 	const queuedDock = count ? <QueuedMessageDock messages={messages}
 		onBeginQueuedEdit={(id) => setAction(`edit ${id}`)}
 		onCancelQueuedTurn={async (id) => { setAction(`delete ${id}`); }} /> : undefined;
 	return <TooltipProvider>
+		<button onClick={() => setInactive(!inactive)}>{inactive ? "Return to chat" : "Open file pane"}</button>
+		{inactive ? <div role="region" aria-label="File viewer">File content</div> : null}
+		<div data-testid="chat-pane" inert={inactive || undefined} className={inactive ? "invisible pointer-events-none" : ""}>
 		<section className="cursor-chat-surface relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background"
 			style={{ width: "min(700px, calc(100vw - 32px))", height: "calc(100vh - 70px)", margin: 16, border: "1px solid gray" }}>
 			<div className="shrink-0 p-3">{side ? "Side" : "Main"} composer regression fixture</div>
@@ -47,6 +51,7 @@ function Fixture() {
 						onSend={async (value) => { setAction(`send ${value}`); }} queuedDock={queuedDock} />
 				</div>}
 		</section>
+		</div>
 		<output>{action}</output>
 	</TooltipProvider>;
 }

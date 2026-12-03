@@ -64,6 +64,15 @@ function renderSideComposer(
 }
 
 describe("side composer slash menu", () => {
+	it("dismisses slash suggestions on Escape outside the editor", async () => {
+		const { field } = renderSideComposer();
+		await typeInLexicalEditor(field, "/rev");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+		expect(field).toHaveTextContent("/rev");
+	});
+
 	it("portals slash suggestions outside an annotated side composer and keeps typing focus", async () => {
 		const { field } = renderSideComposer({ ...emptySideChatDraft(), references: [
 			{ id: "ref", conversationId: "side", messageId: "source", revision: 0, text: "selected text", role: "assistant" },

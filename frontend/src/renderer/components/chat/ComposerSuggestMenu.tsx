@@ -11,7 +11,7 @@
  * input rather than a focus move).
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CornerDownLeft } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
@@ -26,6 +26,7 @@ export function ComposerSuggestMenu({
 	items,
 	highlighted,
 	onPick,
+	onDismiss,
 	truncated,
 }: {
 	/** Shared with the editor's `aria-controls`, so the pairing is announced. */
@@ -34,10 +35,26 @@ export function ComposerSuggestMenu({
 	items: Suggestion[];
 	highlighted: number;
 	onPick: (value: string) => void;
+	onDismiss: () => void;
 	/** The candidate list was capped by the daemon, so it is not exhaustive. */
 	truncated?: boolean;
 }) {
 	const list = useRef<HTMLUListElement>(null);
+	const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
+	// Session panes stay mounted when another tab is selected. Close the layer
+	// when its ancestry becomes inactive so it cannot intercept document Escape.
+	useEffect(() => {
+		if (!anchor) return;
+		const dismissInactive = () => {
+			if (anchor.closest("[inert], [hidden]")) onDismiss();
+		};
+		const observer = new MutationObserver(dismissInactive);
+		for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
+			observer.observe(parent, { attributes: true, attributeFilter: ["inert", "hidden"] });
+		}
+		dismissInactive();
+		return () => observer.disconnect();
+	}, [anchor, onDismiss]);
 	const previousHighlighted = useRef(highlighted);
 	// The list unmounts while nothing matches, so the fade reattaches when it returns.
 	useEdgeFade(list, "y", [items.length === 0]);
@@ -59,12 +76,17 @@ export function ComposerSuggestMenu({
 	if (items.length === 0) return null;
 
 	return (
-		<Popover open>
+		<Popover open onOpenChange={(open) => { if (!open) onDismiss(); }}>
 			<PopoverAnchor asChild>
-				<span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
+				<span ref={setAnchor} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
 			</PopoverAnchor>
 			<PopoverContent
+				portalContainer={anchor?.closest<HTMLElement>(".cursor-chat-surface") ?? undefined}
 				role="presentation"
+				onInteractOutside={(event) => {
+					// Editing/caret moves are outside the portal but still belong to it.
+					if (event.target instanceof Node && anchor?.parentElement?.contains(event.target)) event.preventDefault();
+				}}
 				align="start"
 				side="top"
 				collisionPadding={8}

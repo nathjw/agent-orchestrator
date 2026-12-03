@@ -273,6 +273,16 @@ describe("send keys", () => {
 		expect(onSelectAnnotation).not.toHaveBeenCalled();
 	});
 
+	it.each(["Escape", "inactive pane"])("dismisses suggestions on %s outside the editor", async (reason) => {
+		const { field } = renderComposer({ skills: SKILLS, filePaths: ["src/a.ts"] });
+		await typeInComposer(field, "@src");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		if (reason === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
+		else act(() => field.closest("form")!.parentElement!.setAttribute("inert", ""));
+		await waitFor(() => expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument());
+		expect(composerWireText(field)).toBe("@src");
+	});
+
 	it.each(["/", "@"])("portals %s suggestions outside an annotated composer while retaining editor focus", async (query) => {
 		const sessionId = `annotation-suggestion-${query}`;
 		writeChatExcerptReferences(sessionId, EXCERPTS);

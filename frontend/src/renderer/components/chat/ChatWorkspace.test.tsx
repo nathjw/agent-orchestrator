@@ -2130,6 +2130,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(selection?.isCollapsed).toBe(false);
 	});
 
+	it.each(["Referenced quote", "Existing comment"])("does not capture %s from an annotation-only sent message", (selectedText) => {
+		const original = chatFixtureSettled.items.find((item) => item.kind === "message" && item.role === "user")!;
+		const snapshot = { ...chatFixtureSettled, items: chatFixtureSettled.items.map((item) => item === original ? {
+			...item, text: "Use the attached 1 chat excerpt(s) as context", content: [{ type: "excerpt", text: "Referenced quote", comment: "Existing comment", sourceConversationId: "source-conversation", sourceMessageId: "source-message", sourceRevision: 0 }],
+		} as ConversationMessage : item) };
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const source = log.querySelector(`[data-chat-message-id="${original.id}"]`)!;
+		expect(source.querySelector("[data-chat-message-body]")).toBeNull();
+		const text = within(source as HTMLElement).getByText(selectedText);
+		const range = document.createRange(); range.selectNodeContents(text);
+		const selection = window.getSelection()!;
+		selection.removeAllRanges(); selection.addRange(range);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40, 150, 100, 20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		fireEvent.pointerUp(document.body);
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		expect(selection.toString()).toBe(selectedText);
+		selection.removeAllRanges();
+	});
+
 	it("adds the selected excerpt through a compact neutral action without clearing selection on mouse down", () => {
 		render(<ChatWorkspace snapshot={chatFixtureSettled} excerptsEnabled />);
 		const log = screen.getByRole("log", { name: "Conversation" });
