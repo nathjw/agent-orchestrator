@@ -31,7 +31,7 @@ describe("ChatAnnotationSummary", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Show more" }));
 		const preview = screen.getByRole("region", { name: "Referenced chat annotations" }).querySelector("pre");
 		expect(preview).toHaveTextContent("line 20");
-		expect(preview).not.toHaveClass("max-h-48", "overflow-auto", "line-clamp-6");
+		for (const className of ["max-h-48", "overflow-auto", "line-clamp-6"]) expect(preview).not.toHaveClass(className);
 	});
 
 	it("navigates from the preview body and keeps a standalone keyboard-accessible header", async () => {
@@ -106,7 +106,9 @@ describe("ChatAnnotationSummary", () => {
 		await user.click(screen.getByRole("button", { name: "Show more" }));
 		expect(screen.getByText(text, { selector: "pre", exact: true, normalizer: value => value })).toBeVisible();
 		expect(item).not.toHaveAttribute("title");
-		expect(screen.getByText(text, { selector: "pre", exact: true, normalizer: value => value })).not.toHaveClass("max-h-48", "overflow-auto");
+		for (const className of ["max-h-48", "overflow-auto"]) {
+			expect(screen.getByText(text, { selector: "pre", exact: true, normalizer: value => value })).not.toHaveClass(className);
+		}
 		await user.hover(item);
 		expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 		await user.unhover(item);

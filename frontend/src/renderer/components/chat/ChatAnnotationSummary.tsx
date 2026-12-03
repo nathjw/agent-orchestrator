@@ -52,9 +52,16 @@ export function ChatAnnotationSummary({
 	}, [annotations]);
 	if (annotations.length === 0) return null;
 	return (
-		<div className={cn("flex w-full min-w-0 max-w-full items-start gap-1.5", className)} onClick={(event) => event.stopPropagation()}>
+		<div
+			className={cn("flex w-full min-w-0 max-w-full items-start gap-1.5", className)}
+			// Composer padding focuses its editor on mousedown. Let annotation text
+			// keep the browser default so dragging can start a native selection.
+			onMouseDown={(event) => event.stopPropagation()}
+			onClick={(event) => event.stopPropagation()}
+		>
 			<div
 				role="region"
+				data-chat-annotations=""
 				aria-label={t("chat.annotationReferences")}
 				tabIndex={0}
 				className="flex min-w-0 flex-1 items-stretch gap-1.5 overflow-x-auto overflow-y-hidden p-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"

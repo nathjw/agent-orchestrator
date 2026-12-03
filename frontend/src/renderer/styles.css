@@ -2856,6 +2856,16 @@ html.sidebar-reordering * {
 	background: transparent;
 }
 
+/* Annotation cards keep their full height and only scroll horizontally. When
+   they exceed a panel, scroll the surrounding dock so its editor, Send and
+   collapse controls remain reachable in both main and side chats. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) {
+	max-height: 70%;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+
 .cursor-chat-composer textarea {
 	font-size: 16px !important;
 }

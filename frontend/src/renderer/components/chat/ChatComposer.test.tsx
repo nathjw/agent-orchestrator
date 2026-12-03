@@ -256,6 +256,23 @@ describe("send keys", () => {
 		expect(removeImage).toBeInTheDocument();
 		expect(field).toHaveTextContent("keep this draft");
 	});
+	it.each(["quote", "comment", "code"])("preserves native mouse selection on inline annotation %s", (kind) => {
+		const sessionId = `composer-selection-${kind}`;
+		writeChatExcerptReferences(sessionId, [{ ...EXCERPTS[0], comment: "user comment" }]);
+		writeChatFileReferences(sessionId, [captureFileReference({ path: "src/a.ts", side: "file", line: 1, endLine: 1,
+			lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "captured code" }],
+		}, sessionId)]);
+		const onSelectAnnotation = vi.fn();
+		const { field } = renderComposer({ draftSessionId: sessionId, onSelectAnnotation });
+		field.blur();
+		const target = screen.getByText(kind === "quote" ? "selected context" : kind === "comment" ? "user comment" : "captured code",
+			{ selector: kind === "comment" ? "span" : "pre" });
+		// A cancelled mousedown prevents the browser from starting native selection.
+		expect(fireEvent.mouseDown(target, { button: 0 })).toBe(true);
+		expect(field).not.toHaveFocus();
+		expect(onSelectAnnotation).not.toHaveBeenCalled();
+	});
+
 	it("navigates to the selected annotation from the inline composer row", async () => {
 		const excerpt = { id: "navigation", conversationId: "conversation-1", messageId: "source-1", revision: 2, text: "navigate here", role: "assistant" as const };
 		writeChatExcerptReferences("composer-navigation", [excerpt]);
