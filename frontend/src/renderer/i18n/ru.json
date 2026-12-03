@@ -1,4 +1,5 @@
 {
+	"taskCost.compactPlaceholder": "Макс. цена (USD)",
 	"taskCost.label": "Максимальная стоимость задачи (USD)",
 	"taskCost.placeholder": "Целые доллары",
 	"taskCost.unlimited": "Без ограничений",

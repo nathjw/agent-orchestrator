@@ -13,11 +13,13 @@ export function TaskCostLimitField({
   onChange,
   onValidityChange,
   disabled,
+  compact = false,
 }: {
   value: number | null | undefined;
   onChange: (value: number | null) => void;
   onValidityChange?: (valid: boolean) => void;
   disabled?: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -35,19 +37,38 @@ export function TaskCostLimitField({
     onValidityChange?.(valid);
   }, [valid, onValidityChange]);
   return (
-    <div className="space-y-2 text-sm">
-      <label htmlFor={id} className="font-medium">
+    <div
+      className={
+        compact
+          ? "shrink-0 space-y-1 text-xs text-muted-foreground"
+          : "space-y-2 text-sm"
+      }
+    >
+      <label htmlFor={id} className={compact ? "sr-only" : "font-medium"}>
         {t("taskCost.label")}
       </label>
-      <div className="flex items-center gap-3">
-        <span aria-hidden="true">$</span>
+      <div
+        className={
+          compact
+            ? "flex h-7 items-center gap-2 px-2"
+            : "flex items-center gap-3"
+        }
+      >
+        {!compact ? <span aria-hidden="true">$</span> : null}
         <Input
           id={id}
+          className={
+            compact
+              ? "h-7 w-28 rounded-lg bg-transparent px-2 text-xs hover:bg-muted/50 focus:bg-input/50 disabled:opacity-100"
+              : undefined
+          }
           inputMode="numeric"
           value={text}
           disabled={disabled || unlimited}
           aria-invalid={!valid}
-          placeholder={t("taskCost.placeholder")}
+          placeholder={t(
+            compact ? "taskCost.compactPlaceholder" : "taskCost.placeholder",
+          )}
           onChange={(event) => {
             const next = event.target.value.replace(/^\$/, "");
             setText(next);
@@ -58,6 +79,7 @@ export function TaskCostLimitField({
         <label className="flex items-center gap-2 whitespace-nowrap">
           <input
             type="checkbox"
+            className={compact ? "size-3 accent-primary" : undefined}
             checked={unlimited}
             disabled={disabled}
             onChange={(event) => {

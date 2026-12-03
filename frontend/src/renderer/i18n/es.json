@@ -1,4 +1,5 @@
 {
+	"taskCost.compactPlaceholder": "Coste máx. (USD)",
 	"taskCost.label": "Coste máximo de la tarea (USD)",
 	"taskCost.placeholder": "Dólares enteros",
 	"taskCost.unlimited": "Sin límite",
