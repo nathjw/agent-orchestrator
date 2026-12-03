@@ -64,6 +64,19 @@ function renderSideComposer(
 }
 
 describe("side composer slash menu", () => {
+	it.each(["Enter", "Tab"])("does not complete a dismissed suggestion on %s", async (key) => {
+		const { field, onSend } = renderSideComposer();
+		await typeInLexicalEditor(field, "/rev");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		await userEvent.keyboard(`{${key}}`);
+		expect(field).toHaveTextContent(/^\/rev$/);
+		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
+		if (key === "Enter") expect(onSend).toHaveBeenCalledWith("/rev");
+		else expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it("dismisses slash suggestions on Escape outside the editor", async () => {
 		const { field } = renderSideComposer();
 		await typeInLexicalEditor(field, "/rev");

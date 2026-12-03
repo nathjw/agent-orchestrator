@@ -108,6 +108,17 @@ try {
 				await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
 				await expect(page.getByRole("listbox")).toHaveCount(0);
 				await expect(editor).toHaveText(query);
+				if (side) {
+					await page.keyboard.press("Tab");
+					await expect(editor).toHaveText(query);
+					await expect(editor.locator('[data-composer-token="skill"]')).toHaveCount(0);
+					await expect(page.locator("output")).not.toContainText("send ");
+					await editor.fill(""); await editor.fill(query);
+					await page.keyboard.press("Escape");
+					await page.keyboard.press("Enter");
+					await expect(page.locator("output")).toHaveText(`send ${query}`);
+					await expect(editor.locator('[data-composer-token="skill"]')).toHaveCount(0);
+				}
 				await editor.fill(""); await editor.fill(query);
 				await expect(page.getByRole("listbox")).toBeVisible();
 				await page.getByRole("button", { name: "Open file pane" }).click();

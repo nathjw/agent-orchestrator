@@ -129,7 +129,9 @@ export function SideComposer({
 		],
 		[skills, onFocusSide],
 	);
-	const suggestions = trigger?.kind === "skill" && trigger.key !== dismissed ? rankSkills(commands, trigger.query) : [];
+	const suggestionsFor = (candidate?: ComposerTrigger) =>
+		candidate?.kind === "skill" && candidate.key !== dismissed ? rankSkills(commands, candidate.query) : [];
+	const suggestions = suggestionsFor(trigger);
 	const choose = (value: string) => {
 		if (trigger) editor.current?.insertToken(trigger, value);
 	};
@@ -255,7 +257,7 @@ export function SideComposer({
 								setHighlighted(0);
 							}}
 							onComplete={(next, key) => {
-								const matches = next.trigger?.kind === "skill" ? rankSkills(commands, next.trigger.query) : [];
+								const matches = suggestionsFor(next.trigger);
 								const chosen = matches[Math.min(highlighted, matches.length - 1)];
 								if (chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
 									compactHandled.current = true;
