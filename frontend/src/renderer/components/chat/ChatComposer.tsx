@@ -2111,7 +2111,8 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-		if (event.key === "Escape" && editingQueuedTurnId && onCancelQueuedEdit && !queuedEditRecovery && !submitInFlight.current) {
+		// A suggestion layer may already have handled Escape during document capture.
+		if (event.key === "Escape" && !event.defaultPrevented && editingQueuedTurnId && onCancelQueuedEdit && !queuedEditRecovery && !submitInFlight.current) {
 			event.preventDefault();
 			onCancelQueuedEdit();
 		}

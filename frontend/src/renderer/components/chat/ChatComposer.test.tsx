@@ -1342,6 +1342,27 @@ describe("send keys", () => {
 --------------------------------------------------------------------------- */
 
 describe("queued message edit", () => {
+	it.each(["/rev", "@src"])("preserves a queued edit when Escape dismisses %s suggestions", async (query) => {
+		const onCancelQueuedEdit = vi.fn();
+		const { field } = renderComposer({
+			editingQueuedTurnId: "queued-escape",
+			draftSeed: { id: "queued-escape", text: query.slice(0, 2) },
+			onCancelQueuedEdit, skills: SKILLS, filePaths: ["src/example.ts"],
+		});
+		await waitFor(() => expect(field).toHaveTextContent(query.slice(0, 2)));
+		await typeInComposer(field, query.slice(2));
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(onCancelQueuedEdit).not.toHaveBeenCalled();
+		expect(screen.getByText("Editing queued message")).toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+
+		await userEvent.keyboard("{Escape}");
+		expect(onCancelQueuedEdit).toHaveBeenCalledTimes(1);
+	});
+
 	it("saves a queued edit while the composer is busy", async () => {
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(
