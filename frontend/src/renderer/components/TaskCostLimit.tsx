@@ -235,6 +235,7 @@ export function TaskCostLimitSummary({
           : new Intl.NumberFormat(undefined, {
               style: "currency",
               currency: "USD",
+              currencyDisplay: "narrowSymbol",
               maximumFractionDigits: 0,
             }).format(value)}
       </span>
