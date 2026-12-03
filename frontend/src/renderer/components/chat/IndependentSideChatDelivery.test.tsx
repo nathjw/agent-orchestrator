@@ -635,12 +635,10 @@ describe("side panel navigation and recovery", () => {
 		const rangeBounds = vi
 			.spyOn(Range.prototype, "getBoundingClientRect")
 			.mockReturnValue(new DOMRect(40, 150, 100, 20));
-		await userEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		await userEvent.click(await screen.findByRole("button", { name: "Juniper" }));
 		expect(text.closest("[data-chat-message-body]")).not.toHaveClass("chat-annotation-target");
 		expect(scrollTo).not.toHaveBeenCalled();
 		rangeBounds.mockReturnValue(new DOMRect(40, 800, 100, 20));
-		await userEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		await userEvent.click(await screen.findByRole("button", { name: "Juniper" }));
 		await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ top: 560, behavior: "smooth" }));
 		vi.restoreAllMocks();

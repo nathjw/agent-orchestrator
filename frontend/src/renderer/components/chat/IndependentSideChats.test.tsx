@@ -64,6 +64,40 @@ function renderSideComposer(
 }
 
 describe("side composer slash menu", () => {
+	it.each(["Enter", "Tab"])("does not complete a dismissed suggestion on %s", async (key) => {
+		const { field, onSend } = renderSideComposer();
+		await typeInLexicalEditor(field, "/rev");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		await userEvent.keyboard(`{${key}}`);
+		expect(field).toHaveTextContent(/^\/rev$/);
+		expect(field.querySelector('[data-composer-token="skill"]')).toBeNull();
+		if (key === "Enter") expect(onSend).toHaveBeenCalledWith("/rev");
+		else expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("dismisses slash suggestions on Escape outside the editor", async () => {
+		const { field } = renderSideComposer();
+		await typeInLexicalEditor(field, "/rev");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		await waitFor(() => expect(screen.queryByRole("listbox")).not.toBeInTheDocument());
+		expect(field).toHaveTextContent("/rev");
+	});
+
+	it("portals slash suggestions outside an annotated side composer and keeps typing focus", async () => {
+		const { field } = renderSideComposer({ ...emptySideChatDraft(), references: [
+			{ id: "ref", conversationId: "side", messageId: "source", revision: 0, text: "selected text", role: "assistant" },
+		] });
+		await typeInLexicalEditor(field, "/review");
+		expect(field.closest("form")).not.toContainElement(screen.getByRole("listbox"));
+		expect(field).toHaveFocus();
+		await userEvent.click(screen.getByRole("option", { name: /^Review/ }));
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+	});
+
 	it("preserves provider commands when a new side cannot open", async () => {
 		const { onSend, onFocusSide, field } = renderSideComposer(emptySideChatDraft(), {}, false);
 		await typeInLexicalEditor(field, "/btw");
@@ -124,9 +158,8 @@ describe("side composer slash menu", () => {
 		const { onRemoveAllReferences, onNavigate } = renderSideComposer(draft);
 		const row = screen.getByTestId("side-chat-attachments-and-annotations");
 		expect(row).toHaveClass("flex", "flex-wrap", "items-center");
-		expect(row).toContainElement(screen.getByRole("button", { name: "2 annotations" }));
+		expect(row).toContainElement(screen.getByRole("region", { name: "Referenced chat annotations" }));
 		expect(row).toContainElement(screen.getByRole("button", { name: "Remove shot.png" }));
-		await userEvent.click(screen.getByRole("button", { name: "2 annotations" }));
 		expect(screen.getByRole("button", { name: "sun" })).toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: /Remove annotation/ })).toHaveLength(2);
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
@@ -160,7 +193,7 @@ describe("side composer slash menu", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		expect(onSend).not.toHaveBeenCalled();
 	});
-	it("navigates to the original main selection from its compact popover", async () => {
+	it("navigates to the original main selection from its inline annotation", async () => {
 		const reference = {
 			id: "ref",
 			conversationId: "main",
@@ -173,7 +206,6 @@ describe("side composer slash menu", () => {
 			...emptySideChatDraft(),
 			references: [reference],
 		});
-		await userEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		await userEvent.click(screen.getByRole("button", { name: "selected text" }));
 		expect(onNavigate).toHaveBeenCalledWith(reference);
 	});

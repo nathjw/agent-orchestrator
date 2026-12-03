@@ -2856,6 +2856,24 @@ html.sidebar-reordering * {
 	background: transparent;
 }
 
+/* Annotation cards keep their full height and only scroll horizontally. When
+   they exceed a panel, scroll the surrounding dock so its editor, Send and
+   collapse controls remain reachable in both main and side chats. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) {
+	max-height: 70%;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+
+/* Notices above/below the composer cannot float beyond a scrolling dock's
+   bounds. Reserve their height when annotations make the dock scrollable. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) [data-mcp-notice] {
+	position: static;
+	translate: none;
+	margin-inline: auto;
+}
+
 .cursor-chat-composer textarea {
 	font-size: 16px !important;
 }
@@ -3039,6 +3057,16 @@ html.sidebar-reordering * {
 	right: 0;
 	bottom: 0;
 	left: 0;
+}
+
+/* A scrolling annotation dock cannot expose a queue that floats above its
+   scroll origin. Reserve the expanded queue's real height in that dock. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) .cursor-chat-composer-queue {
+	height: auto;
+}
+
+.cursor-chat-composer-dock:has([data-chat-annotations]) .cursor-chat-composer-queue .queue-dock {
+	position: relative;
 }
 
 /* On a translucent window bg-surface is a 5% tint, so the transcript under the

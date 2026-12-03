@@ -249,20 +249,103 @@ describe("send keys", () => {
 		const row = screen.getByTestId("composer-attachments-and-annotations");
 		expect(row).toHaveClass("flex", "flex-wrap", "items-center");
 		expect(row).toContainElement(removeImage);
-		expect(row).toContainElement(screen.getByRole("button", { name: "1 annotation" }));
+		expect(row).toContainElement(screen.getByRole("region", { name: "Referenced chat annotations" }));
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
-		expect(screen.queryByRole("button", { name: "1 annotation" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Referenced chat annotations" })).not.toBeInTheDocument();
 		expect(readChatSessionDraft(sessionId).composer.excerpts).toEqual([]);
 		expect(removeImage).toBeInTheDocument();
 		expect(field).toHaveTextContent("keep this draft");
 	});
-	it("navigates to the selected annotation from the composer popover", async () => {
+	it.each(["quote", "comment", "code"])("preserves native mouse selection on inline annotation %s", (kind) => {
+		const sessionId = `composer-selection-${kind}`;
+		writeChatExcerptReferences(sessionId, [{ ...EXCERPTS[0], comment: "user comment" }]);
+		writeChatFileReferences(sessionId, [captureFileReference({ path: "src/a.ts", side: "file", line: 1, endLine: 1,
+			lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "captured code" }],
+		}, sessionId)]);
+		const onSelectAnnotation = vi.fn();
+		const { field } = renderComposer({ draftSessionId: sessionId, onSelectAnnotation });
+		field.blur();
+		const target = screen.getByText(kind === "quote" ? "selected context" : kind === "comment" ? "user comment" : "captured code",
+			{ selector: kind === "comment" ? "span" : "pre" });
+		// A cancelled mousedown prevents the browser from starting native selection.
+		expect(fireEvent.mouseDown(target, { button: 0 })).toBe(true);
+		expect(field).not.toHaveFocus();
+		expect(onSelectAnnotation).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["/rev", { isComposing: true }], ["@src", { isComposing: true }],
+		["/rev", { keyCode: 229 }], ["@src", { keyCode: 229 }],
+	] as const)("keeps %s suggestions when Escape belongs to IME (%j)", async (query, composition) => {
+		const { field, onSend } = renderComposer({ skills: SKILLS, filePaths: ["src/example.ts"] });
+		await typeInComposer(field, query);
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		fireEvent.keyDown(field, { key: "Escape", ...composition });
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+		expect(onSend).not.toHaveBeenCalled();
+		// A subsequent ordinary Escape still explicitly rejects this token.
+		fireEvent.keyDown(field, { key: "Escape" });
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+	});
+
+	it.each(["padding", "outside", "inactive", "Escape"])("continues the same file token after %s interaction", async (reason) => {
+		const { field, onSend } = renderComposer({ filePaths: ["src/example.ts"] });
+		await typeInComposer(field, "@sr");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		if (reason === "padding") await userEvent.click(field.closest("form")!);
+		else if (reason === "outside") await userEvent.click(document.body);
+		else if (reason === "Escape") await userEvent.keyboard("{Escape}");
+		else {
+			act(() => field.closest("form")!.parentElement!.setAttribute("inert", ""));
+			await waitFor(() => expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument());
+			act(() => field.closest("form")!.parentElement!.removeAttribute("inert"));
+		}
+		if (reason === "padding") expect(screen.getByRole("listbox")).toBeInTheDocument();
+		else expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		await typeInComposer(field, "c");
+		expect(composerWireText(field)).toBe("@src");
+		if (reason === "Escape") {
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+			return;
+		}
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		await userEvent.keyboard("{Enter}");
+		expect(field.querySelector('[data-composer-token="file"]')).toHaveAttribute("data-value", "src/example.ts");
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it.each(["Escape", "inactive pane"])("dismisses suggestions on %s outside the editor", async (reason) => {
+		const { field } = renderComposer({ skills: SKILLS, filePaths: ["src/a.ts"] });
+		await typeInComposer(field, "@src");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		if (reason === "Escape") fireEvent.keyDown(document.body, { key: "Escape" });
+		else act(() => field.closest("form")!.parentElement!.setAttribute("inert", ""));
+		await waitFor(() => expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument());
+		expect(composerWireText(field)).toBe("@src");
+	});
+
+	it.each(["/", "@"])("portals %s suggestions outside an annotated composer while retaining editor focus", async (query) => {
+		const sessionId = `annotation-suggestion-${query}`;
+		writeChatExcerptReferences(sessionId, EXCERPTS);
+		const { field } = renderComposer({ draftSessionId: sessionId, skills: SKILLS, filePaths: ["src/a.ts"] });
+		await typeInComposer(field, query);
+		const list = screen.getByRole("listbox");
+		expect(field.closest("form")).not.toContainElement(list);
+		expect(field).toHaveFocus();
+		await userEvent.click(within(list).getByRole("option", { name: query === "@" ? /a.ts/ : /^Review/ }));
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(composerWireText(field)).toContain(query.startsWith("@") ? "src/a.ts" : "/review");
+	});
+
+	it("navigates to the selected annotation from the inline composer row", async () => {
 		const excerpt = { id: "navigation", conversationId: "conversation-1", messageId: "source-1", revision: 2, text: "navigate here", role: "assistant" as const };
 		writeChatExcerptReferences("composer-navigation", [excerpt]);
 		const onSelectAnnotation = vi.fn();
 		renderComposer({ draftSessionId: "composer-navigation", onSelectAnnotation });
 		const user = userEvent.setup();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
 		await user.click(screen.getByRole("button", { name: "navigate here" }));
 		expect(onSelectAnnotation).toHaveBeenCalledWith(excerpt);
 	});
@@ -746,7 +829,7 @@ describe("send keys", () => {
   const reference = captureFileReference({ path: "src/retry.ts", side: "new", line: 3, endLine: 3,
    lines: [{kind: "add", oldNo: null, newNo: 3, text: "await retry();"}] }, sessionId);
   act(() => { expect(sendReferenceToChat(sessionId, reference)).toBe(true); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "1 annotation" })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("region", { name: "Referenced chat annotations" })).toBeInTheDocument());
   expect(field).not.toHaveTextContent("retry.ts");
   expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].lines).toEqual(reference.lines);
   await typeInComposer(field, "why twice?");
@@ -1302,6 +1385,27 @@ describe("send keys", () => {
 --------------------------------------------------------------------------- */
 
 describe("queued message edit", () => {
+	it.each(["/rev", "@src"])("preserves a queued edit when Escape dismisses %s suggestions", async (query) => {
+		const onCancelQueuedEdit = vi.fn();
+		const { field } = renderComposer({
+			editingQueuedTurnId: "queued-escape",
+			draftSeed: { id: "queued-escape", text: query.slice(0, 2) },
+			onCancelQueuedEdit, skills: SKILLS, filePaths: ["src/example.ts"],
+		});
+		await waitFor(() => expect(field).toHaveTextContent(query.slice(0, 2)));
+		await typeInComposer(field, query.slice(2));
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(onCancelQueuedEdit).not.toHaveBeenCalled();
+		expect(screen.getByText("Editing queued message")).toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+
+		await userEvent.keyboard("{Escape}");
+		expect(onCancelQueuedEdit).toHaveBeenCalledTimes(1);
+	});
+
 	it("saves a queued edit while the composer is busy", async () => {
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(

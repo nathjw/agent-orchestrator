@@ -27,11 +27,9 @@ function setup(onOpen?: () => void, generation = { current: 0 }, reference = ref
 	return client;
 }
 describe("captured file source state", () => {
-	it("loads only when opened, revalidates invalidation, and preserves captured code", async () => {
+	it("loads inline, revalidates invalidation, and preserves captured code", async () => {
 		request.mockResolvedValue({ data: { state: "changed" } });
 		const client = setup();
-		expect(request).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Source changed"));
 		expect(screen.getByText("captured();")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /src\/a.ts/ })).not.toBeInTheDocument();
@@ -47,7 +45,6 @@ it("rechecks before opening and cancels an older click", async () => {
 	const open = vi.fn(),
 		generation = { current: 0 };
 	setup(open, generation);
-	fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 	const button = await screen.findByRole("button", { name: /^Open file:/ });
 	let finish!: (value: unknown) => void;
 	request.mockImplementationOnce(
@@ -71,12 +68,10 @@ it("opens from the whole annotation and supports keyboard activation", async () 
 	request.mockResolvedValue({ data: { state: "unchanged", path: ref.path, line: 1, endLine: 1 } });
 	const open = vi.fn();
 	setup(open);
-	await user.click(screen.getByRole("button", { name: "1 annotation" }));
 	await screen.findByRole("button", { name: /^Open file: src\/a.ts/ });
 	expect(screen.queryByText("Open selected lines")).not.toBeInTheDocument();
 	await user.click(screen.getByText("captured();"));
 	await waitFor(() => expect(open).toHaveBeenCalledOnce());
-	await user.click(screen.getByRole("button", { name: "1 annotation" }));
 	(await screen.findByRole("button", { name: /^Open file: src\/a.ts/ })).focus();
 	await user.keyboard("{Enter}");
 	await waitFor(() => expect(open).toHaveBeenCalledTimes(2));
@@ -85,7 +80,6 @@ it("opens from the whole annotation and supports keyboard activation", async () 
 it("keeps capture-truncated references static even if the resolver reports unchanged", async () => {
 	request.mockResolvedValue({ data: { state: "unchanged" } });
 	setup(vi.fn(), { current: 0 }, { ...ref, truncated: true });
-	fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 	await waitFor(() => expect(request).toHaveBeenCalledOnce());
 	expect(screen.queryByRole("button", { name: /^Open file:/ })).not.toBeInTheDocument();
 	expect(screen.getByText("Captured selection truncated")).toBeInTheDocument();
@@ -97,7 +91,6 @@ it.each([
 ])("does not report request errors as missing source (%j)", async (response, label) => {
  request.mockResolvedValue(response);
  setup();
- fireEvent.click(screen.getByRole("button", {name:"1 annotation"}));
  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent(label));
  expect(screen.getByRole("status")).not.toHaveTextContent("Source unavailable");
  expect(screen.getByText("captured();")).toBeInTheDocument();
@@ -105,7 +98,6 @@ it.each([
 });
 it("distinguishes a disconnected source check from an unavailable source", async () => {
  request.mockRejectedValue(new TypeError("Failed to fetch"));setup();
- fireEvent.click(screen.getByRole("button", {name:"1 annotation"}));
  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent("Source check failed"));
  expect(screen.getByRole("status")).not.toHaveTextContent("Source unavailable");
 });
@@ -113,7 +105,6 @@ it("distinguishes a disconnected source check from an unavailable source", async
 it("blocks navigation after revalidation rejects the annotation", async () => {
  request.mockResolvedValue({data:{state:"unchanged",path:ref.path,line:1,endLine:1}});
  const open=vi.fn();setup(open);
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  const card=await screen.findByRole("button",{name:/^Open file:/});
  request.mockResolvedValueOnce({error:{code:"CHAT_FILE_REFERENCE_INVALID"}});
  fireEvent.click(card);
@@ -128,7 +119,6 @@ it("opens a uniquely moved source without rewriting its captured reference", asy
 	request.mockResolvedValue({ data: moved });
 	const open = vi.fn();
 	setup(open);
-	fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 	await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Source moved"));
 	fireEvent.click(screen.getByRole("button", { name: /^Open file:/ }));
 	await waitFor(() => expect(open).toHaveBeenCalledWith(ref, moved));
@@ -139,7 +129,6 @@ it("opens a uniquely moved source without rewriting its captured reference", asy
 it("can retry a failed check without navigating or replacing captured code", async () => {
  request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
  const open=vi.fn();setup(open);
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent("Source check failed"));
  request.mockResolvedValue({data:{state:"unchanged",path:ref.path,line:1,endLine:1}});
  fireEvent.click(screen.getByRole("button",{name:"Retry source check"}));
@@ -148,7 +137,6 @@ it("can retry a failed check without navigating or replacing captured code", asy
 });
 it("does not offer retry for an invalid saved capture", async () => {
  request.mockResolvedValue({error:{code:"CHAT_FILE_REFERENCE_INVALID"}});setup(vi.fn());
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  await waitFor(()=>expect(screen.getByRole("status")).toHaveTextContent("Remove it and add the selection again"));
  expect(screen.queryByRole("button",{name:"Retry source check"})).not.toBeInTheDocument();
 });
@@ -156,7 +144,6 @@ it("does not offer retry for an invalid saved capture", async () => {
 it("opens a changed source after revalidation without replacing captured code", async () => {
  request.mockResolvedValue({data:{state:"changed"}});
  const open=vi.fn();setup(open);
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  const card=await screen.findByRole("button",{name:/^Open file:/});
  fireEvent.click(card);
  await waitFor(()=>expect(open).toHaveBeenCalledWith(ref,{state:"changed"}));
@@ -167,7 +154,6 @@ it("opens a changed source after revalidation without replacing captured code", 
 it("does not open a file deleted between preview and click", async () => {
  request.mockResolvedValue({data:{state:"changed"}});
  const open=vi.fn();setup(open);
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  const card=await screen.findByRole("button",{name:/^Open file:/});
  request.mockResolvedValueOnce({data:{state:"unavailable"}});
  fireEvent.click(card);
@@ -181,7 +167,6 @@ it.each([undefined, "ambiguous"])("opens a verified renamed but changed file (%s
  const resolution={state:"changed",path:"src/renamed.ts",reason};
  request.mockResolvedValue({data:resolution});
  const open=vi.fn();setup(open);
- fireEvent.click(screen.getByRole("button",{name:"1 annotation"}));
  const card=await screen.findByRole("button",{name:/^Open file: src\/a.ts/});
  fireEvent.click(card);
  await waitFor(()=>expect(open).toHaveBeenCalledWith(ref,resolution));

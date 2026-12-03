@@ -129,7 +129,9 @@ export function SideComposer({
 		],
 		[skills, onFocusSide],
 	);
-	const suggestions = trigger?.kind === "skill" && trigger.key !== dismissed ? rankSkills(commands, trigger.query) : [];
+	const suggestionsFor = (candidate?: ComposerTrigger) =>
+		candidate?.kind === "skill" && candidate.key !== dismissed ? rankSkills(commands, candidate.query) : [];
+	const suggestions = suggestionsFor(trigger);
 	const choose = (value: string) => {
 		if (trigger) editor.current?.insertToken(trigger, value);
 	};
@@ -165,15 +167,6 @@ export function SideComposer({
 						if (event.target === event.currentTarget) editor.current?.focus();
 					}}
 				>
-					{suggestions.length && trigger ? (
-						<ComposerSuggestMenu
-							id="side-chat-completions"
-							kind="skill"
-							items={suggestions}
-							highlighted={Math.min(highlighted, suggestions.length - 1)}
-							onPick={choose}
-						/>
-					) : null}
 					{draft.references.length || draft.attachments.length || files.length ? (
 						<div className="flex flex-wrap items-center gap-1.5" data-testid="side-chat-attachments-and-annotations">
 							<ChatAnnotationSummary
@@ -231,70 +224,82 @@ export function SideComposer({
 							) : null}
 						</div>
 					) : null}
-					<ComposerEditor
-						ref={editor}
-						enterSends={enterSends}
-						concealed={sending && !concealExpired}
-						label="Side chat question"
-						placeholder={
-							ready
-								? running
-									? t("sideChat.nextMessageQueued")
-									: t("sideChat.messageTheAgent")
-								: t("sideChat.theControllerIsNotConnected")
-						}
-						menuOpen={suggestions.length > 0}
-						menuId="side-chat-completions"
-						activeIndex={Math.min(highlighted, suggestions.length - 1)}
-						onChange={(next) => {
-							onChange(next.text);
-							setTrigger(next.trigger);
-							setDismissed(undefined);
-							setHighlighted(0);
-						}}
-						onComplete={(next, key) => {
-							const matches = next.trigger?.kind === "skill" ? rankSkills(commands, next.trigger.query) : [];
-							const chosen = matches[Math.min(highlighted, matches.length - 1)];
-							if (chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
-								compactHandled.current = true;
-								onCompact();
-								return undefined;
+					<div className="relative">
+						{suggestions.length && trigger ? (
+							<ComposerSuggestMenu
+								id="side-chat-completions"
+								kind="skill"
+								items={suggestions}
+								highlighted={Math.min(highlighted, suggestions.length - 1)}
+								onPick={choose}
+								onDismiss={() => setDismissed(trigger.key)}
+							/>
+						) : null}
+						<ComposerEditor
+							ref={editor}
+							enterSends={enterSends}
+							concealed={sending && !concealExpired}
+							label="Side chat question"
+							placeholder={
+								ready
+									? running
+										? t("sideChat.nextMessageQueued")
+										: t("sideChat.messageTheAgent")
+									: t("sideChat.theControllerIsNotConnected")
 							}
-							return chosen?.value;
-						}}
-						onEnter={(next, event) => {
-							if (event.shiftKey) return false;
-							if (compactHandled.current) {
-								compactHandled.current = false;
+							menuOpen={suggestions.length > 0}
+							menuId="side-chat-completions"
+							activeIndex={Math.min(highlighted, suggestions.length - 1)}
+							onChange={(next) => {
+								onChange(next.text);
+								setTrigger(next.trigger);
+								setDismissed(undefined);
+								setHighlighted(0);
+							}}
+							onComplete={(next, key) => {
+								const matches = suggestionsFor(next.trigger);
+								const chosen = matches[Math.min(highlighted, matches.length - 1)];
+								if (chosen?.value === "compact" && key === "Enter" && next.text.trim() === "/compact") {
+									compactHandled.current = true;
+									onCompact();
+									return undefined;
+								}
+								return chosen?.value;
+							}}
+							onEnter={(next, event) => {
+								if (event.shiftKey) return false;
+								if (compactHandled.current) {
+									compactHandled.current = false;
+									return true;
+								}
+								if (/^\/btw$/i.test(next.text.trim()) && onFocusSide) {
+									onChange("");
+									onFocusSide();
+									return true;
+								}
+								if (next.text.trim() === "/compact") {
+									onCompact();
+									return true;
+								}
+								if (
+									ready &&
+									!sending &&
+									!deliveryPending &&
+									(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
+								)
+									onSend(next.text);
 								return true;
-							}
-							if (/^\/btw$/i.test(next.text.trim()) && onFocusSide) {
-								onChange("");
-								onFocusSide();
-								return true;
-							}
-							if (next.text.trim() === "/compact") {
-								onCompact();
-								return true;
-							}
-							if (
-								ready &&
-								!sending &&
-								!deliveryPending &&
-								(next.text.trim() || files.length || draft.attachments.length || draft.references.length)
-							)
-								onSend(next.text);
-							return true;
-						}}
-						onCompositionChange={() => {}}
-						onKeyDown={(event) => {
-							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-								event.preventDefault();
-								setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
-							}
-						}}
-						onPaste={() => {}}
-					/>
+							}}
+							onCompositionChange={() => {}}
+							onKeyDown={(event) => {
+								if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+									event.preventDefault();
+									setHighlighted((value) => moveHighlight(value, event.key === "ArrowDown" ? 1 : -1, suggestions.length));
+								}
+							}}
+							onPaste={() => {}}
+						/>
+					</div>
 					<div className="flex h-7 items-center gap-1.5">
 						<div
 							role="group"

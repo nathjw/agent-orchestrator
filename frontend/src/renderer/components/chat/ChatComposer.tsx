@@ -508,6 +508,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 	const dismissedKeyRef = useRef<string | null>(null);
+	// Incidental dismissal lasts only until this query changes; Escape rejects
+	// the whole token and leaves this undefined.
+	const dismissedQueryRef = useRef<string | undefined>(undefined);
 	const [highlighted, setHighlighted] = useState(0);
 	const highlightedRef = useRef(0);
 	const [isComposing, setIsComposing] = useState(false);
@@ -755,7 +758,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [compactUnavailable, onCompact, skills]);
 
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
-		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
+		if (!currentTrigger || (currentTrigger.key === dismissedKeyRef.current &&
+			(dismissedQueryRef.current === undefined || currentTrigger.query === dismissedQueryRef.current))) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
 		// no commands or skills there is nothing to open, so `/` types a slash.
 		if (currentTrigger.kind === "skill") {
@@ -1439,7 +1443,9 @@ export const ChatComposer = memo(function ChatComposer({
 			previousTrigger.current = next;
 			setTrigger(next);
 		}
-		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+		if (dismissedKeyRef.current && (next?.key !== dismissedKeyRef.current ||
+			(dismissedQueryRef.current !== undefined && next?.query !== dismissedQueryRef.current))) {
+			dismissedQueryRef.current = undefined;
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
@@ -2100,6 +2106,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
+				dismissedQueryRef.current = undefined;
 				dismissedKeyRef.current = liveTrigger?.key ?? null;
 				setDismissedKey(dismissedKeyRef.current);
 				return;
@@ -2111,7 +2118,8 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-		if (event.key === "Escape" && editingQueuedTurnId && onCancelQueuedEdit && !queuedEditRecovery && !submitInFlight.current) {
+		// A suggestion layer may already have handled Escape during document capture.
+		if (event.key === "Escape" && !event.defaultPrevented && editingQueuedTurnId && onCancelQueuedEdit && !queuedEditRecovery && !submitInFlight.current) {
 			event.preventDefault();
 			onCancelQueuedEdit();
 		}
@@ -2321,16 +2329,6 @@ export const ChatComposer = memo(function ChatComposer({
 				className="cursor-chat-composer relative flex cursor-text flex-col gap-1.5 px-3 pt-3 pb-3"
 			>
 				<span aria-hidden="true" className="chat-composer-startup-shimmer" />
-				{menuOpen && trigger ? (
-					<ComposerSuggestMenu
-						id={menuId}
-						kind={trigger.kind}
-						items={suggestions}
-						highlighted={activeIndex}
-						onPick={pick}
-						truncated={trigger?.kind === "file" && filePathsTruncated}
-					/>
-				) : null}
 
 				{editingQueuedTurnId ? (
 					<div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -2464,31 +2462,48 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 				) : null}
 
-				<ComposerEditor
-					ref={editor}
-					images={composerImages}
-					disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
-					readOnly={typingLocked}
-					enterSends={enterSends}
-					concealed={sendConcealed && !optimisticSend}
-					label="Message the agent"
-					placeholder={
-						disabledPlaceholder ?? (disabled
-							? "The controller is not connected"
-							: willQueue
-								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
-					}
-					menuOpen={menuOpen}
-					menuId={menuId}
-					activeIndex={activeIndex}
-					onChange={onEditorChange}
-					onComplete={completeFromEditor}
-					onEnter={onEditorEnter}
-					onCompositionChange={setIsComposing}
-					onKeyDown={onKeyDown}
-					onPaste={onPaste}
-				/>
+				<div className="relative">
+					{menuOpen && trigger ? (
+						<ComposerSuggestMenu
+							id={menuId}
+							kind={trigger.kind}
+							items={suggestions}
+							highlighted={activeIndex}
+							onPick={pick}
+							onDismiss={(reason) => {
+								dismissedQueryRef.current = reason === "escape" ? undefined : trigger.query;
+								dismissedKeyRef.current = trigger.key;
+								setDismissedKey(trigger.key);
+							}}
+							truncated={trigger?.kind === "file" && filePathsTruncated}
+						/>
+					) : null}
+					<ComposerEditor
+						ref={editor}
+						images={composerImages}
+						disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
+						readOnly={typingLocked}
+						enterSends={enterSends}
+						concealed={sendConcealed && !optimisticSend}
+						label="Message the agent"
+						placeholder={
+							disabledPlaceholder ?? (disabled
+								? "The controller is not connected"
+								: willQueue
+									? (queuePlaceholder ?? "Next message you send will be queued")
+									: emptyPlaceholder ?? "Message the agent")
+						}
+						menuOpen={menuOpen}
+						menuId={menuId}
+						activeIndex={activeIndex}
+						onChange={onEditorChange}
+						onComplete={completeFromEditor}
+						onEnter={onEditorEnter}
+						onCompositionChange={setIsComposing}
+						onKeyDown={onKeyDown}
+						onPaste={onPaste}
+					/>
+				</div>
 
 				{attachmentError ? (
 					<p role="alert" className="px-1.5 text-xs leading-snug text-destructive">

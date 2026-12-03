@@ -2130,6 +2130,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(selection?.isCollapsed).toBe(false);
 	});
 
+	it.each(["Referenced quote", "Existing comment"])("does not capture %s from an annotation-only sent message", (selectedText) => {
+		const original = chatFixtureSettled.items.find((item) => item.kind === "message" && item.role === "user")!;
+		const snapshot = { ...chatFixtureSettled, items: chatFixtureSettled.items.map((item) => item === original ? {
+			...item, text: "Use the attached 1 chat excerpt(s) as context", content: [{ type: "excerpt", text: "Referenced quote", comment: "Existing comment", sourceConversationId: "source-conversation", sourceMessageId: "source-message", sourceRevision: 0 }],
+		} as ConversationMessage : item) };
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const source = log.querySelector(`[data-chat-message-id="${original.id}"]`)!;
+		expect(source.querySelector("[data-chat-message-body]")).toBeNull();
+		const text = within(source as HTMLElement).getByText(selectedText);
+		const range = document.createRange(); range.selectNodeContents(text);
+		const selection = window.getSelection()!;
+		selection.removeAllRanges(); selection.addRange(range);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40, 150, 100, 20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		fireEvent.pointerUp(document.body);
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		expect(selection.toString()).toBe(selectedText);
+		selection.removeAllRanges();
+	});
+
 	it("adds the selected excerpt through a compact neutral action without clearing selection on mouse down", () => {
 		render(<ChatWorkspace snapshot={chatFixtureSettled} excerptsEnabled />);
 		const log = screen.getByRole("log", { name: "Conversation" });
@@ -2161,9 +2183,8 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.mouseDown(button);
 		expect(selection.toString().trim()).toBe(selectedText);
 		fireEvent.click(button);
-		expect(screen.getByRole("button", { name: "1 annotation" })).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Referenced chat annotations" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Annotation 1" })).toHaveTextContent("1");
-		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		expect(screen.getByRole("button", { name: selectedText })).toBeInTheDocument();
 		selection.removeAllRanges();
 	});
@@ -2399,6 +2420,29 @@ describe("ChatWorkspace timeline", () => {
 			expect(get.mock.calls.filter(([path]) => String(path).endsWith("find-window"))).toHaveLength(1);
 			expect(onLoadOlder).not.toHaveBeenCalled();
 		} finally { vi.restoreAllMocks(); }
+	});
+
+	it.each(["/rev", "@src"])("dismisses %s suggestions before Find without restoring focus twice", async (query) => {
+		const get = vi.spyOn(clientForSessionHost(), "GET").mockResolvedValue({ data: { conversationId: chatFixtureSettled.conversationId, transcriptRevision: "escape", occurrences: [], total: 0 }, response: new Response() } as never);
+		const interrupt = vi.fn();
+		try {
+			render(<ChatWorkspace snapshot={chatFixtureSettled} onSend={vi.fn()} onInterrupt={interrupt}
+				skills={[{ name: "review", displayName: "review", source: "repo" }]} filePaths={["src/example.ts"]}
+				findRequest={{ id: "escape-layers", query: "hello" }} />);
+			const find = await screen.findByRole("searchbox", { name: "Find in chat" });
+			await waitFor(() => expect(find).toHaveFocus());
+			const composer = screen.getByLabelText("Message the agent");
+			await typeInLexicalEditor(composer, query);
+			expect(await screen.findByRole("listbox")).toBeInTheDocument();
+			fireEvent.keyDown(composer, { key: "Escape" });
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+			expect(find).toBeInTheDocument();
+			expect(composer).toHaveFocus();
+			expect(composer).toHaveTextContent(query);
+			fireEvent.keyDown(composer, { key: "Escape" });
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(interrupt).not.toHaveBeenCalled();
+		} finally { get.mockRestore(); }
 	});
 
 	// A search result opens find in chat through findRequest. Its owner is told

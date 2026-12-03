@@ -1281,9 +1281,12 @@ export function HumanMessage({
 			) : (
 				<>
 					{/* Attachments sit above the text they came with, outside its bubble and fold. */}
-					{hasAttachments ? (
+					{/* Annotations size against the panel, not the intrinsic-width file strip. */}
+					{annotationSummary ? (
+						<div className={cn("w-full max-w-[90%]", animateIn && "chat-human-message-enter")}>{annotationSummary}</div>
+					) : null}
+					{attachments.length > 0 ? (
 						<AttachmentStrip className={cn(animateIn && "chat-human-message-enter")}>
-							{annotationSummary}
 							<StagedAttachmentItems
 								paths={attachments}
 								sessionId={sessionId}
@@ -3647,9 +3650,9 @@ export function SteerMessage({
 			) : (
 				<>
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
-					{annotationSummary || attachments.length > 0 || remainingContent.length > 0 ? (
+					{annotationSummary ? <div className="w-full max-w-[90%]">{annotationSummary}</div> : null}
+					{attachments.length > 0 || remainingContent.length > 0 ? (
 						<AttachmentStrip>
-							{annotationSummary}
 							<StagedAttachmentItems
 								paths={attachments}
 								sessionId={sessionId}
