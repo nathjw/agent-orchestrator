@@ -7,6 +7,7 @@ import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { clientForSessionHost } from "../../renderer/lib/host-clients";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
+import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { SessionArtifactsView } from "../../renderer/components/SessionArtifactsView";
 import { AgentAvatar } from "../../renderer/components/AgentAvatar";
 import { Package, ChevronRight, MessageSquare } from "../../renderer/components/app-icons";
@@ -229,10 +230,10 @@ export function ArtifactLibrary({
 	const files = (session: Session) => (
 		<div className="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
 			{session.artifactFiles?.map((file) => (
+				<div key={file.path} className="flex min-w-0 items-center">
 				<button
-					key={file.path}
 					type="button"
-					className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-raised"
+					className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-raised"
 					onClick={() => setSelection({ sessionId: session.id, path: file.path, key: Date.now() })}
 				>
 					<Package aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -240,6 +241,8 @@ export function ArtifactLibrary({
 						{file.name || file.path}
 					</span>
 				</button>
+				<ArtifactDownloadButton hostId={hostId} sessionId={session.id} path={file.path} name={file.name || file.path} />
+				</div>
 			))}
 		</div>
 	);

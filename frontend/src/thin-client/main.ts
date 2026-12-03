@@ -1,9 +1,10 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { RemoteRegistry } from "../main/remote-registry";
 import { startRemoteProxy } from "../main/remote-proxy";
+import { artifactDownloadUrl, saveArtifactDownload, type ArtifactDownloadRequest } from "./artifact-download";
 import { thinArtifactUrl } from "./artifact-url";
 import { sealSavedPasswords, setPasswordCipher } from "../main/remotes-store";
 import { readUiSettings, writeUiSettings } from "../main/ui-settings";
@@ -33,6 +34,7 @@ const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefine
 const devOrigin = devUrl ? new URL(devUrl).origin : undefined;
 const registry = new RemoteRegistry((entry) => startRemoteProxy(entry, devOrigin ?? "app://renderer"));
 const hosts = new ThinClientHosts(path.join(stateDir, "remotes.json"), registry);
+let downloadingArtifact = false;
 const proxyBases = new Map<string, string>();
 
 // Renderer-created frames may never invoke main-process operations. This entry
@@ -156,6 +158,27 @@ void app.whenReady().then(async () => {
 	handle("thin:preview", (hostId, sessionId, url) =>
 		thinArtifactUrl(registry.apiBase(textArgument(hostId)), textArgument(sessionId), textArgument(url)),
 	);
+	handle("thin:artifact:download", async (hostId, request: ArtifactDownloadRequest) => {
+		if (downloadingArtifact) throw new Error("An artifact download is already in progress.");
+		const host = textArgument(hostId);
+		const base = registry.apiBase(host);
+		const url = artifactDownloadUrl(base, request);
+		downloadingArtifact = true;
+		try {
+			const result = await dialog.showSaveDialog(window!, {
+				title: "Download artifact",
+				defaultPath: path.join(app.getPath("downloads"), request.path.split("/").at(-1)!.replace(/[<>:"|?*]/g, "_")),
+				buttonLabel: "Download",
+				properties: ["showOverwriteConfirmation"],
+			});
+			if (result.canceled || !result.filePath) return { status: "cancelled" };
+			if (registry.apiBase(host) !== base) throw new Error("The artifact host connection changed. Try again.");
+			await saveArtifactDownload(url, result.filePath, devOrigin ?? "app://renderer");
+			return { status: "saved" };
+		} finally {
+			downloadingArtifact = false;
+		}
+	});
 	handle("thin:externalUrl", (hostId, url) => registry.externalUrl(textArgument(hostId), textArgument(url)));
 
 	window = new BrowserWindow({

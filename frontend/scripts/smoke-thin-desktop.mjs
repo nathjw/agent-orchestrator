@@ -1,3 +1,4 @@
+import { verifyArtifactDownloads } from "./artifact-download-fixture.mjs";
 import { messageHistoryConversation, verifyMessageHistory } from "./message-history-fixture.mjs";
 import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
 import { messageRowsConversation, verifyMessageRows } from "./message-rows-fixture.mjs";
@@ -1131,6 +1132,13 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if (process.env.AO_THIN_SMOKE_ARTIFACT_DOWNLOADS_ONLY === "1") {
+        showLibraryFixture = true;
+        await verifyArtifactDownloads({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_DOWNLOADS_BASELINE === "1", artifactText });
+        assert.deepEqual(errors, []);
+        console.log(JSON.stringify({ scope: "artifact downloads", evidence, sandbox: sandbox.enabled, errors }));
+        return;
+    }
     if (reviewerSettingsFocus) {
         await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});
         await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();

@@ -597,9 +597,9 @@ describe("SessionArtifactsView", () => {
 
 	it.each([
 		{ location: "local", hostId: undefined, path: "chart.png", separators: 1, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Open in browser", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", path: "chart.png", separators: 0, actions: ["Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", path: "chart.png", separators: 0, actions: ["Download", "Delete artifact"] },
 		{ location: "local", hostId: undefined, path: "notes.md", separators: 2, actions: [expect.stringMatching(/^Show in /), expect.stringMatching(/^Show in /), "Copy as Markdown", "Delete artifact"] },
-		{ location: "remote", hostId: "remote-1", path: "notes.md", separators: 1, actions: ["Copy as Markdown", "Delete artifact"] },
+		{ location: "remote", hostId: "remote-1", path: "notes.md", separators: 1, actions: ["Download", "Copy as Markdown", "Delete artifact"] },
 	])("separates only populated action groups for $location $path", async ({ hostId, path, separators, actions }) => {
 		const artifact: SessionArtifact = { kind: "file", name: path, path, size: 2, updatedAt: "2026-09-24T00:00:00Z" };
 		const currentSession = session([artifact]);
@@ -625,7 +625,7 @@ describe("SessionArtifactsView", () => {
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "data.json" }} session={session([other])} />);
 
 		await userEvent.click(screen.getByRole("button", { name: "data.json" }));
-		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Copy contents", "Delete artifact"]);
+		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Version history", "Download", "Copy contents", "Delete artifact"]);
 		await userEvent.click(screen.getByRole("menuitem", { name: "Copy contents" }));
 
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("contents of data.json"));

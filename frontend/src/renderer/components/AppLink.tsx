@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { Copy, ExternalLink, FileText, } from "@/components/app-icons";
+import { Copy, Download, ExternalLink, FileText, } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
+import { useArtifactDownload, type ArtifactDownloadTarget } from "../hooks/useArtifactDownload";
 import { aoBridge } from "../lib/bridge";
 import { isSystemBrowserLink, isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { useLinkPreview } from "../hooks/useLinkPreview";
@@ -19,7 +20,7 @@ import { HoverCard, HoverCardTrigger } from "./ui/hover-card";
 export const AppBrowserLinkContext = createContext<((url: string) => void) | undefined>(undefined);
 
 /** Shared web-link behavior; native fragments and special schemes retain their handlers. */
-export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, externalByDefault: _externalByDefault, filePath, menuPath, onFileOpen, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
+export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, systemBrowser, externalByDefault: _externalByDefault, filePath, menuPath, onFileOpen, artifactDownload, hoverPreview, noHoverPreview, ref, ...props }: ComponentProps<"a"> & {
 	onBrowserOpen?: (url: string) => void;
 	inAppLink?: (url: string) => boolean;
 	/** Default web activations to the OS browser, retaining the explicit Browser menu action. */
@@ -33,12 +34,14 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 	filePath?: string;
 	/** A displayed filesystem path whose click navigates elsewhere, such as an artifact link. */
 	menuPath?: string;
+	artifactDownload?: ArtifactDownloadTarget;
 	onFileOpen?: (path: string) => void;
 	hoverPreview?: (open: boolean) => ReactNode;
 	/** For links in a dense list, where a preview card would cover the rows around it. */
 	noHoverPreview?: boolean;
 }) {
 	const { t } = useTranslation();
+	const download = useArtifactDownload(artifactDownload);
 	const sessionBrowserOpen = useContext(AppBrowserLinkContext);
 	const pathMenuContext = useContext(ChatPathMenuContext);
 	const contextPath = menuPath ?? filePath;
@@ -101,6 +104,9 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 		<ContextMenu>
 			{trigger}
 			<ContextMenuContent className="min-w-52">
+				{download.available && <ContextMenuItem disabled={download.pending} onSelect={() => void download.download()}>
+					<Download aria-hidden="true" />{t(download.pending ? "artifacts.downloading" : "artifacts.download")}
+				</ContextMenuItem>}
 				{filePath && onFileOpen && (
 					<ContextMenuItem onSelect={() => onFileOpen(filePath)}>
 						<FileText aria-hidden="true" />
@@ -123,10 +129,11 @@ export function AppLink({ href, onClick, onAuxClick, onBrowserOpen, inAppLink, s
 			</ContextMenuContent>
 		</ContextMenu>
 	);
-	if (!hasHoverPreview) return menu;
+	const feedback = <>{download.error && <span role="alert" className="text-caption text-destructive">{download.error}</span>}{download.saved && <span role="status" className="sr-only">{t("artifacts.downloaded")}</span>}</>;
+	if (!hasHoverPreview) return <>{menu}{feedback}</>;
 	return (
 		<HoverCard onOpenChange={setPreviewOpen}>
-			{menu}
+			{menu}{feedback}
 			{previewOpen && webLink && <LinkPreviewHoverCard url={href} query={previewQuery} onBrowserOpen={defaultBrowser} />}
 			{previewOpen && !webLink && hoverPreview?.(previewOpen)}
 		</HoverCard>

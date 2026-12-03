@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, ChevronDown, Copy, Ellipsis, ExternalLink, FolderOpen, MoreVertical, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from "@/components/app-icons";
+import { ArrowUpRight, ChevronDown, Copy, Download, Ellipsis, ExternalLink, FolderOpen, MoreVertical, Pencil, Pin, PinOff, SquareTerminal, Trash2 } from "@/components/app-icons";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { isBrowserArtifactPath } from "../../shared/editor-handoff";
+import { useArtifactDownload } from "../hooks/useArtifactDownload";
 import { useOpenArtifactInBrowser, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { deleteSessionArtifactFile, sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -33,6 +34,7 @@ export function terminalName(): string {
 export function ArtifactActionsMenu({
 	artifact,
 	hostId,
+	downloadVersion,
 	session,
 	iconOnly = false,
 	verticalDots = false,
@@ -49,6 +51,7 @@ export function ArtifactActionsMenu({
 }: {
 	artifact: Pick<SessionArtifact, "name" | "path" | "rawUrl" | "updatedAt">;
 	hostId?: string;
+	downloadVersion?: number;
 	session: Pick<WorkspaceSession, "id">;
 	iconOnly?: boolean;
 	/** Draws the icon-only trigger as a vertical ellipsis. */
@@ -66,6 +69,7 @@ export function ArtifactActionsMenu({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const download = useArtifactDownload({ hostId, sessionId: session.id, path: artifact.path, version: downloadVersion });
 	const open = useOpenSessionArtifacts();
 	const browser = useOpenArtifactInBrowser();
 	const [copyError, setCopyError] = useState("");
@@ -114,7 +118,7 @@ export function ArtifactActionsMenu({
 	};
 	const copyable = !fileMediaKind(artifact.path);
 
-	const error = open.error?.message || browser.error?.message || copyError;
+	const error = open.error?.message || browser.error?.message || copyError || download.error;
 	const resetOpen = open.reset;
 	const resetBrowser = browser.reset;
 	useEffect(() => {
@@ -196,7 +200,7 @@ export function ArtifactActionsMenu({
 					<TooltipContent side="bottom">{t("artifacts.openInSession")}</TooltipContent>
 				</Tooltip>
 			) : null}
-			{!sidebar || local ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+			{!sidebar || local || download.available ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
 				{menuTrigger}
 				<DropdownMenuContent
 					align={iconOnly ? "end" : "start"}
@@ -222,6 +226,10 @@ export function ArtifactActionsMenu({
 							<DropdownMenuSeparator />
 						</>
 					) : null}
+					{download.available && <DropdownMenuItem disabled={download.pending} onSelect={() => void download.download()}>
+						<Download aria-hidden="true" />
+						{t(download.pending ? "artifacts.downloading" : "artifacts.download")}
+					</DropdownMenuItem>}
 					{local ? (
 						<>
 							<DropdownMenuItem onSelect={() => reveal("file-manager")}>
@@ -265,6 +273,7 @@ export function ArtifactActionsMenu({
 					) : null}
 				</DropdownMenuContent>
 			</DropdownMenu> : null}
+			{download.saved && <span className="sr-only" role="status">{t("artifacts.downloaded")}</span>}
 			<ConfirmDialog
 				busy={remove.isPending}
 				confirmLabel={t("artifacts.delete")}

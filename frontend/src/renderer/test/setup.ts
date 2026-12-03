@@ -238,6 +238,7 @@ if (typeof window !== "undefined") {
 			remove: async () => undefined,
 			connect: async () => { throw new Error("no remote hosts in test bridge"); },
 			disconnect: async () => undefined,
+			downloadArtifact: async () => { throw new Error("Artifact downloads require the desktop app."); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			externalUrl: async (_hostId: string, url: string) => url,
 		},

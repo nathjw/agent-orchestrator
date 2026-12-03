@@ -1,4 +1,7 @@
 {
+	"artifacts.download": "Скачать",
+	"artifacts.downloading": "Скачивание…",
+	"artifacts.downloaded": "Артефакт скачан",
 	"reviewerSettings.readOnlyDefault": "Read-only (default)",
 	"reviewerSettings.fixedApproval": "Fixed reviewer policy",
 	"reviewerSettings.fixedApprovalHint": "This harness uses a fixed reviewer policy; approval overrides are not supported.",

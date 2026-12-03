@@ -23,6 +23,7 @@ import { type ArtifactRow } from "../lib/artifacts";
 import { sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
+import { ArtifactDownloadButton } from "./ArtifactDownloadButton";
 import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { artifactAtPath, deliverableArtifacts } from "../../../../packages/shared/artifacts/deliverables";
 import { ArtifactGalleryCard } from "./ArtifactGalleryCard";
@@ -680,7 +681,7 @@ export function SessionArtifactsView({
 		const hasHtmlPreview = selected.kind === "html" && (selected.inlineUrl && isInlineArtifactUrl(selected.inlineUrl));
 		const showingHtmlSource = htmlSourcePath === selected.path;
 		const artifactNameMenu = (
-			<ArtifactActionsMenu artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
+			<ArtifactActionsMenu downloadVersion={previewVersion ?? undefined} artifact={selected} className="w-fit min-w-0 max-w-full shrink justify-start" hostId={hostId} key={selected.path} session={session}>
 				<ArtifactViewMenuItems
 					fileActions={fileMenuActions}
 					history={(fileMediaKind(selected.path) ? (hostId && !hostServesMediaVersions) : selectedFile.data?.binary) ? null : (
@@ -710,6 +711,7 @@ export function SessionArtifactsView({
 					{!renderBreadcrumb && <div aria-hidden="true" className="min-w-0 flex-1" />}
 					<div className="flex shrink-0 items-center gap-0.5">
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
+						<ArtifactDownloadButton key={`${selected.path}:${previewVersion}`} hostId={hostId} sessionId={session.id} path={selected.path} name={selected.name} version={previewVersion ?? undefined} />
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button

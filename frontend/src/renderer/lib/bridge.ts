@@ -134,6 +134,7 @@ const fallbackBridge = ({
 			remove: async () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
+			downloadArtifact: async () => { throw new Error("Artifact downloads require the desktop app."); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			externalUrl: async (_hostId: string, url: string) => url,
 		},

@@ -10,6 +10,7 @@
  */
 
 import { MAX_CHAT_IMAGE_BYTES } from "../../../shared/chat-image";
+import { connectedHost, connectedHosts } from "../../lib/host-clients";
 import { aoBridge } from "../../lib/bridge";
 
 const EXTENSION_BY_MIME: Record<string, string> = {
@@ -86,6 +87,23 @@ export async function copyChatImage(url: string): Promise<void> {
 
 /** Resolves false when the user cancels the save dialog. */
 export async function saveChatImage(url: string, label: string): Promise<boolean> {
+	// Artifact URLs are host-qualified API capabilities. Pass only the decoded
+	// artifact identity to main; it resolves the current host connection itself.
+	for (const hostId of connectedHosts()) {
+		const base = connectedHost(hostId)?.base;
+		if (!base || !url.startsWith(`${base}/api/v1/sessions/`)) continue;
+		const parsed = new URL(url);
+		const relative = parsed.pathname.slice(new URL(base).pathname.length);
+		const match = /^\/api\/v1\/sessions\/([^/]+)\/preview\/files\/(.+)$/.exec(relative);
+		if (!match || parsed.searchParams.get("source") !== "artifact") continue;
+		const version = parsed.searchParams.get("artifactVersion");
+		const result = await aoBridge.remotes.downloadArtifact(hostId, {
+			sessionId: decodeURIComponent(match[1]!),
+			path: match[2]!.split("/").map(decodeURIComponent).join("/"),
+			...(version === null ? {} : { version: Number(version) }),
+		});
+		return result.status === "saved";
+	}
 	const image = await loadChatImage(url);
 	return aoBridge.chatImage.save({ name: chatImageSaveName(url, label, image.mimeType), bytes: image.bytes });
 }

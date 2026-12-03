@@ -4,6 +4,7 @@ import type { RemoteRenderResource } from "../../main/render-resource";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { connectedHost, connectedHosts } from "../../renderer/lib/host-clients";
 import { useChatRenderSource } from "../../renderer/components/chat/chat-image-source";
+import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { Button } from "../../renderer/components/ui/button";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
@@ -61,9 +62,12 @@ export function RemoteRenderFrame({
 		>
 			<header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1">
 				<span className="truncate text-sm font-medium">{title}</span>
+				<div className="flex items-center gap-1">
+				{source && "artifactPath" in resource && <ArtifactDownloadButton hostId={hostId} sessionId={source.sessionId} path={resource.artifactPath} name={title} />}
 				<Button size="xs" variant="quiet" aria-expanded={expanded} onClick={() => resize(!expanded)}>
 					{expanded ? "Reduce preview" : "Expand preview"}
 				</Button>
+				</div>
 			</header>
 			{page.isError ? (
 				<p role="alert" className="p-3 text-sm">
