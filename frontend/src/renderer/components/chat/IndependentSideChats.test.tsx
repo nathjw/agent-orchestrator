@@ -124,9 +124,8 @@ describe("side composer slash menu", () => {
 		const { onRemoveAllReferences, onNavigate } = renderSideComposer(draft);
 		const row = screen.getByTestId("side-chat-attachments-and-annotations");
 		expect(row).toHaveClass("flex", "flex-wrap", "items-center");
-		expect(row).toContainElement(screen.getByRole("button", { name: "2 annotations" }));
+		expect(row).toContainElement(screen.getByRole("region", { name: "Referenced chat annotations" }));
 		expect(row).toContainElement(screen.getByRole("button", { name: "Remove shot.png" }));
-		await userEvent.click(screen.getByRole("button", { name: "2 annotations" }));
 		expect(screen.getByRole("button", { name: "sun" })).toBeInTheDocument();
 		expect(screen.getAllByRole("button", { name: /Remove annotation/ })).toHaveLength(2);
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
@@ -160,7 +159,7 @@ describe("side composer slash menu", () => {
 		fireEvent.keyDown(field, { key: "Enter" });
 		expect(onSend).not.toHaveBeenCalled();
 	});
-	it("navigates to the original main selection from its compact popover", async () => {
+	it("navigates to the original main selection from its inline annotation", async () => {
 		const reference = {
 			id: "ref",
 			conversationId: "main",
@@ -173,7 +172,6 @@ describe("side composer slash menu", () => {
 			...emptySideChatDraft(),
 			references: [reference],
 		});
-		await userEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		await userEvent.click(screen.getByRole("button", { name: "selected text" }));
 		expect(onNavigate).toHaveBeenCalledWith(reference);
 	});

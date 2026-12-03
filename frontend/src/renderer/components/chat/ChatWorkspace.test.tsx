@@ -2161,9 +2161,8 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.mouseDown(button);
 		expect(selection.toString().trim()).toBe(selectedText);
 		fireEvent.click(button);
-		expect(screen.getByRole("button", { name: "1 annotation" })).toBeInTheDocument();
+		expect(screen.getByRole("region", { name: "Referenced chat annotations" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Annotation 1" })).toHaveTextContent("1");
-		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		expect(screen.getByRole("button", { name: selectedText })).toBeInTheDocument();
 		selection.removeAllRanges();
 	});

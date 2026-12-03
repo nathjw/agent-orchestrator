@@ -249,20 +249,19 @@ describe("send keys", () => {
 		const row = screen.getByTestId("composer-attachments-and-annotations");
 		expect(row).toHaveClass("flex", "flex-wrap", "items-center");
 		expect(row).toContainElement(removeImage);
-		expect(row).toContainElement(screen.getByRole("button", { name: "1 annotation" }));
+		expect(row).toContainElement(screen.getByRole("region", { name: "Referenced chat annotations" }));
 		await userEvent.click(screen.getByRole("button", { name: "Remove all annotations" }));
-		expect(screen.queryByRole("button", { name: "1 annotation" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("region", { name: "Referenced chat annotations" })).not.toBeInTheDocument();
 		expect(readChatSessionDraft(sessionId).composer.excerpts).toEqual([]);
 		expect(removeImage).toBeInTheDocument();
 		expect(field).toHaveTextContent("keep this draft");
 	});
-	it("navigates to the selected annotation from the composer popover", async () => {
+	it("navigates to the selected annotation from the inline composer row", async () => {
 		const excerpt = { id: "navigation", conversationId: "conversation-1", messageId: "source-1", revision: 2, text: "navigate here", role: "assistant" as const };
 		writeChatExcerptReferences("composer-navigation", [excerpt]);
 		const onSelectAnnotation = vi.fn();
 		renderComposer({ draftSessionId: "composer-navigation", onSelectAnnotation });
 		const user = userEvent.setup();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
 		await user.click(screen.getByRole("button", { name: "navigate here" }));
 		expect(onSelectAnnotation).toHaveBeenCalledWith(excerpt);
 	});
@@ -746,7 +745,7 @@ describe("send keys", () => {
   const reference = captureFileReference({ path: "src/retry.ts", side: "new", line: 3, endLine: 3,
    lines: [{kind: "add", oldNo: null, newNo: 3, text: "await retry();"}] }, sessionId);
   act(() => { expect(sendReferenceToChat(sessionId, reference)).toBe(true); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "1 annotation" })).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("region", { name: "Referenced chat annotations" })).toBeInTheDocument());
   expect(field).not.toHaveTextContent("retry.ts");
   expect(readChatSessionDraft(sessionId).composer.fileReferences?.[0].lines).toEqual(reference.lines);
   await typeInComposer(field, "why twice?");
