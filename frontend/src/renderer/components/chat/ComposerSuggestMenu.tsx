@@ -35,7 +35,7 @@ export function ComposerSuggestMenu({
 	items: Suggestion[];
 	highlighted: number;
 	onPick: (value: string) => void;
-	onDismiss: () => void;
+	onDismiss: (reason: "escape" | "outside" | "inactive") => void;
 	/** The candidate list was capped by the daemon, so it is not exhaustive. */
 	truncated?: boolean;
 }) {
@@ -46,7 +46,7 @@ export function ComposerSuggestMenu({
 	useEffect(() => {
 		if (!anchor) return;
 		const dismissInactive = () => {
-			if (anchor.closest("[inert], [hidden]")) onDismiss();
+			if (anchor.closest("[inert], [hidden]")) onDismiss("inactive");
 		};
 		const observer = new MutationObserver(dismissInactive);
 		for (let parent = anchor.parentElement; parent; parent = parent.parentElement) {
@@ -76,16 +76,21 @@ export function ComposerSuggestMenu({
 	if (items.length === 0) return null;
 
 	return (
-		<Popover open onOpenChange={(open) => { if (!open) onDismiss(); }}>
+		<Popover open onOpenChange={(open) => { if (!open) onDismiss("outside"); }}>
 			<PopoverAnchor asChild>
 				<span ref={setAnchor} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
 			</PopoverAnchor>
 			<PopoverContent
 				portalContainer={anchor?.closest<HTMLElement>(".cursor-chat-surface") ?? undefined}
 				role="presentation"
+				onEscapeKeyDown={(event) => {
+					event.preventDefault();
+					onDismiss("escape");
+				}}
 				onInteractOutside={(event) => {
-					// Editing/caret moves are outside the portal but still belong to it.
-					if (event.target instanceof Node && anchor?.parentElement?.contains(event.target)) event.preventDefault();
+					// Editor and form padding preserve the live caret and completion.
+					if (event.target instanceof Node &&
+						(anchor?.parentElement?.contains(event.target) || event.target === anchor?.closest("form"))) event.preventDefault();
 				}}
 				align="start"
 				side="top"

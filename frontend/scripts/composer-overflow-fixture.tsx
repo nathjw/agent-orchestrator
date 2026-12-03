@@ -3,6 +3,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/renderer/styles.css";
 import "../src/renderer/i18n/instance";
+import { McpServerBanner } from "../src/renderer/components/chat/ChatStatusBanners";
 import { ChatComposer } from "../src/renderer/components/chat/ChatComposer";
 import { SideComposer } from "../src/renderer/components/chat/IndependentSideChats";
 import { QueuedMessageDock, type QueuedMessage } from "../src/renderer/components/chat/QueuedMessageDock";
@@ -12,6 +13,7 @@ import { writeChatExcerptReferences, type ChatDraftExcerptReference } from "../s
 const params = new URLSearchParams(location.search);
 const side = params.get("side") === "1";
 const count = Number(params.get("queue") ?? 0);
+const mcp = params.get("mcp") === "1";
 const tall = params.get("tall") === "1";
 const references: ChatDraftExcerptReference[] = [{
 	id: "annotation", conversationId: "fixture", messageId: "source", revision: 0, role: "assistant",
@@ -47,8 +49,11 @@ function Fixture() {
 				onSettings={() => {}} onRemoveReference={() => {}} onRemoveAllReferences={() => {}} onCompact={() => {}}
 				focusKey={0} queuedDock={queuedDock} /> :
 				<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
+					<div className="relative">
+					{mcp ? <McpServerBanner sessionId="overflow-mcp" servers={[{ name: "playwright", status: "failed" }]} placement="above" /> : null}
 					<ChatComposer draftSessionId="composer-overflow-fixture" skills={skills} filePaths={["src/example.ts"]}
 						onSend={async (value) => { setAction(`send ${value}`); }} queuedDock={queuedDock} />
+					</div>
 				</div>}
 		</section>
 		</div>

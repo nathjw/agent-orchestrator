@@ -273,6 +273,32 @@ describe("send keys", () => {
 		expect(onSelectAnnotation).not.toHaveBeenCalled();
 	});
 
+	it.each(["padding", "outside", "inactive", "Escape"])("continues the same file token after %s interaction", async (reason) => {
+		const { field, onSend } = renderComposer({ filePaths: ["src/example.ts"] });
+		await typeInComposer(field, "@sr");
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		if (reason === "padding") await userEvent.click(field.closest("form")!);
+		else if (reason === "outside") await userEvent.click(document.body);
+		else if (reason === "Escape") await userEvent.keyboard("{Escape}");
+		else {
+			act(() => field.closest("form")!.parentElement!.setAttribute("inert", ""));
+			await waitFor(() => expect(screen.queryByRole("listbox", { hidden: true })).not.toBeInTheDocument());
+			act(() => field.closest("form")!.parentElement!.removeAttribute("inert"));
+		}
+		if (reason === "padding") expect(screen.getByRole("listbox")).toBeInTheDocument();
+		else expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		await typeInComposer(field, "c");
+		expect(composerWireText(field)).toBe("@src");
+		if (reason === "Escape") {
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+			return;
+		}
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		await userEvent.keyboard("{Enter}");
+		expect(field.querySelector('[data-composer-token="file"]')).toHaveAttribute("data-value", "src/example.ts");
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
 	it.each(["Escape", "inactive pane"])("dismisses suggestions on %s outside the editor", async (reason) => {
 		const { field } = renderComposer({ skills: SKILLS, filePaths: ["src/a.ts"] });
 		await typeInComposer(field, "@src");

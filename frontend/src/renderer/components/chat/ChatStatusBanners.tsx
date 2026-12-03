@@ -240,6 +240,7 @@ export const McpServerBanner = memo(function McpServerBanner({
 
 	return (
 		<div
+			data-mcp-notice={placement}
 			role={phase === "shown" ? "status" : undefined}
 			className={cn(
 				"pointer-events-none absolute left-1/2 z-10 flex w-max max-w-full -translate-x-1/2 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-muted-foreground transition-opacity duration-200 ease-out motion-reduce:transition-none",

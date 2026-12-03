@@ -29,16 +29,24 @@ const hit = (locator) => locator.evaluate(el => {
 });
 try {
 	for (const side of [false, true]) {
-		for (const { queue, tall } of [{ queue: 0 }, { queue: 2 }, { queue: 5 }, { queue: 0, tall: true }]) {
+		for (const { queue, tall, mcp } of [{ queue: 0 }, { queue: 2 }, { queue: 5 }, { queue: 0, tall: true }, ...(!side ? [{ queue: 0, mcp: true }] : [])]) {
 			const context = await browser.newContext({ viewport: { width: 1000, height: 900 } });
 			const page = await context.newPage();
 			const errors = [];
 			page.on("pageerror", error => errors.push(error.message));
-			await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__composer-overflow__?side=${Number(side)}&queue=${queue}&tall=${Number(Boolean(tall))}`);
+			await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__composer-overflow__?side=${Number(side)}&queue=${queue}&tall=${Number(Boolean(tall))}&mcp=${Number(Boolean(mcp))}`);
 			const editor = page.getByRole("combobox", { name: side ? "Side chat question" : "Message the agent" });
 			await expect(editor).toBeVisible({ timeout: 60000 });
 			const annotations = page.getByRole("region", { name: "Referenced chat annotations" });
 			await expect(annotations).toBeVisible();
+			if (mcp) {
+				const notice = page.getByText("Playwright didn’t start. Continuing without it.", { exact: true });
+				await expect(notice).toBeVisible();
+				const bounds = await notice.boundingBox();
+				const dock = await page.locator(".cursor-chat-composer-dock").boundingBox();
+				await page.screenshot({ path: join(evidence, "main-mcp-notice.png") });
+				assert.ok(bounds && dock && bounds.y >= dock.y && bounds.y + bounds.height <= dock.y + dock.height, "MCP notice must be within the dock scroll bounds");
+			}
 			if (tall && !baseline) {
 				const sizes = await page.locator(".cursor-chat-composer-dock").evaluate(el => ({ height: el.clientHeight, scrollHeight: el.scrollHeight, parent: el.parentElement.clientHeight }));
 				assert.ok(sizes.height <= sizes.parent * .71 && sizes.scrollHeight > sizes.height);
@@ -81,8 +89,20 @@ try {
 					if (query[0] === "@") await expect(editor.locator('[data-composer-token="file"]')).toHaveAttribute("data-value", "src/example.ts");
 				}
 			}
+			if (!baseline && !side && !tall) {
+				await editor.fill("@sr");
+				await expect(page.getByRole("listbox")).toBeVisible();
+				await page.locator("form.cursor-chat-composer").click({ position: { x: 5, y: 5 } });
+				await expect(editor).toBeFocused();
+				await expect(page.getByRole("listbox")).toBeVisible();
+				await page.keyboard.type("c");
+				await expect(editor).toHaveText("@src");
+				await page.keyboard.press("Enter");
+				await expect(editor.locator('[data-composer-token="file"]')).toHaveAttribute("data-value", "src/example.ts");
+				await expect(page.locator("output")).not.toContainText("send ");
+			}
 			if (!baseline) {
-				const query = side ? "/rev" : "@src";
+				const query = side ? "/rev" : "@sr";
 				await editor.fill(""); await editor.fill(query);
 				await expect(page.getByRole("listbox")).toBeVisible();
 				await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
@@ -96,7 +116,9 @@ try {
 				await page.screenshot({ path: join(evidence, `${side ? "side" : "main"}-${tall ? "tall" : "short"}-queue-${queue}-inactive.png`) });
 				await page.getByRole("button", { name: "Return to chat" }).click();
 				await expect(editor).toHaveText(query);
-				await editor.fill(""); await editor.fill(query);
+				// Resume the same token after the pane switch; do not replace the draft.
+				await editor.focus(); await page.keyboard.press("End");
+				await page.keyboard.type(side ? "i" : "c");
 				await expect(page.getByRole("listbox")).toBeVisible();
 				// Programmatic pane changes have no outside pointer event to dismiss it.
 				await page.getByTestId("chat-pane").evaluate(el => { el.inert = true; el.classList.add("invisible"); });
@@ -104,7 +126,7 @@ try {
 				assert.equal(await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))), true, "hidden composer must not consume Escape");
 			}
 			assert.deepEqual(errors, []);
-			console.log(JSON.stringify({ side, queue, tall: Boolean(tall), baseline, passed: true, evidence }));
+			console.log(JSON.stringify({ side, queue, tall: Boolean(tall), mcp: Boolean(mcp), baseline, passed: true, evidence }));
 			await context.close();
 		}
 	}

@@ -2866,6 +2866,14 @@ html.sidebar-reordering * {
 	overscroll-behavior-y: contain;
 }
 
+/* Notices above/below the composer cannot float beyond a scrolling dock's
+   bounds. Reserve their height when annotations make the dock scrollable. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) [data-mcp-notice] {
+	position: static;
+	translate: none;
+	margin-inline: auto;
+}
+
 .cursor-chat-composer textarea {
 	font-size: 16px !important;
 }

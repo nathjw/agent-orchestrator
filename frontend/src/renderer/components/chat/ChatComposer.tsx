@@ -508,6 +508,9 @@ export const ChatComposer = memo(function ChatComposer({
 	 */
 	const [dismissedKey, setDismissedKey] = useState<string | null>(null);
 	const dismissedKeyRef = useRef<string | null>(null);
+	// Incidental dismissal lasts only until this query changes; Escape rejects
+	// the whole token and leaves this undefined.
+	const dismissedQueryRef = useRef<string | undefined>(undefined);
 	const [highlighted, setHighlighted] = useState(0);
 	const highlightedRef = useRef(0);
 	const [isComposing, setIsComposing] = useState(false);
@@ -755,7 +758,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [compactUnavailable, onCompact, skills]);
 
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
-		if (!currentTrigger || currentTrigger.key === dismissedKeyRef.current) return [];
+		if (!currentTrigger || (currentTrigger.key === dismissedKeyRef.current &&
+			(dismissedQueryRef.current === undefined || currentTrigger.query === dismissedQueryRef.current))) return [];
 		// An empty candidate list is the whole reason the sigil stays ordinary: with
 		// no commands or skills there is nothing to open, so `/` types a slash.
 		if (currentTrigger.kind === "skill") {
@@ -1439,7 +1443,9 @@ export const ChatComposer = memo(function ChatComposer({
 			previousTrigger.current = next;
 			setTrigger(next);
 		}
-		if (dismissedKeyRef.current && next?.key !== dismissedKeyRef.current) {
+		if (dismissedKeyRef.current && (next?.key !== dismissedKeyRef.current ||
+			(dismissedQueryRef.current !== undefined && next?.query !== dismissedQueryRef.current))) {
+			dismissedQueryRef.current = undefined;
 			dismissedKeyRef.current = null;
 			setDismissedKey(null);
 		}
@@ -2100,6 +2106,7 @@ export const ChatComposer = memo(function ChatComposer({
 			if (event.key === "Escape") {
 				event.preventDefault();
 				event.stopPropagation();
+				dismissedQueryRef.current = undefined;
 				dismissedKeyRef.current = liveTrigger?.key ?? null;
 				setDismissedKey(dismissedKeyRef.current);
 				return;
@@ -2463,7 +2470,8 @@ export const ChatComposer = memo(function ChatComposer({
 							items={suggestions}
 							highlighted={activeIndex}
 							onPick={pick}
-							onDismiss={() => {
+							onDismiss={(reason) => {
+								dismissedQueryRef.current = reason === "escape" ? undefined : trigger.query;
 								dismissedKeyRef.current = trigger.key;
 								setDismissedKey(trigger.key);
 							}}
