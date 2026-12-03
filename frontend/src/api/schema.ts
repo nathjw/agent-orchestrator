@@ -9761,6 +9761,7 @@ export interface components {
             laneId: string;
             lead: components["schemas"]["RoleOverride"];
             leadSessionId?: string;
+            maxCostUsd?: null | number;
             /** @enum {string} */
             mode: "chat" | "tui";
             /** @enum {string} */

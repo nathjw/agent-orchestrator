@@ -636,3 +636,12 @@ it("shows empty completed history and dismisses it through Back",async()=>{
  await user.click(screen.getByRole("button",{name:"Completed items, 0"}));
  expect(screen.getByText("No completed items")).toBeVisible();back();expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it.each([0, 50, null])("shows saved cost limit %s under work-item automation settings", async (maxCostUsd) => {
+ data.items=[make("budget",{maxCostUsd,autoReview:true,autoMerge:true})];
+ await setup();
+ const card=within(screen.getByRole("article"));
+ expect(card.getByText("Max cost",{exact:true})).toBeVisible();
+ expect(card.getByText(maxCostUsd==null?"Unlimited":`$${maxCostUsd}`,{exact:true})).toBeVisible();
+ expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
+});

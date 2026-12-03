@@ -5,7 +5,7 @@ import { useState } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { TaskCostLimitField } from "./TaskCostLimit";
+import { TaskCostLimitField, TaskCostLimitBadge } from "./TaskCostLimit";
 
 describe("TaskCostLimitField", () => {
   it("defaults to unlimited and accepts a dollar-prefixed whole amount", async () => {
@@ -138,4 +138,30 @@ it("edits the shared task budget from an agent's inspector and removes it explic
     ),
   );
   expect(api.host).toHaveBeenLastCalledWith("host-a");
+});
+
+it("shows the board's host-qualified limit and updates from inspector cache changes", async () => {
+  api.get.mockResolvedValue({
+    data: { taskId: "lead", maxCostUsd: 0, reportedCostUsd: 0 },
+  });
+  const cache = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={cache}>
+      <TaskCostLimitBadge hostId="host-b" sessionId="lead" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("$0")).toBeVisible();
+  expect(api.host).toHaveBeenCalledWith("host-b");
+  expect(api.get).toHaveBeenCalledWith(
+    "/api/v1/sessions/{sessionId}/cost-limit",
+    { params: { path: { sessionId: "lead" } } },
+  );
+  cache.setQueryData(["task-cost-limit", "host-b", "lead"], {
+    taskId: "lead",
+    maxCostUsd: null,
+    reportedCostUsd: 0,
+  });
+  expect(await screen.findByText("Unlimited")).toBeVisible();
 });

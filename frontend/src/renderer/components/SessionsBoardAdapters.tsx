@@ -1,3 +1,4 @@
+import { TaskCostLimitBadge } from "./TaskCostLimit";
 import { TaskUsageBadge } from "../../thin-client/renderer/TaskUsageBadge";
 import { TaskPRStacks } from "../../thin-client/renderer/TaskPRStacks";
 import { BOARD_STACK_REFRESH_MS, useTaskPRStacks } from "../../thin-client/renderer/task-pr-stacks";
@@ -336,7 +337,7 @@ function DesktopSessionCard({
 			footer={
 				<>
 					{footer}
-{import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId ? <TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /> : null}
+{import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
 				</>
 			}
 			interactive={interactive}

@@ -1,3 +1,4 @@
+import { InspectorSection } from "@aoagents/product-ui";
 import { useTranslation } from "react-i18next";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useEffect, useId, useState } from "react";
@@ -14,12 +15,16 @@ export function TaskCostLimitField({
   onValidityChange,
   disabled,
   compact = false,
+  inline = false,
+  hideLabel = false,
 }: {
   value: number | null | undefined;
   onChange: (value: number | null) => void;
   onValidityChange?: (valid: boolean) => void;
   disabled?: boolean;
   compact?: boolean;
+  inline?: boolean;
+  hideLabel?: boolean;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -44,7 +49,10 @@ export function TaskCostLimitField({
           : "space-y-2 text-sm"
       }
     >
-      <label htmlFor={id} className={compact ? "sr-only" : "font-medium"}>
+      <label
+        htmlFor={id}
+        className={compact || inline || hideLabel ? "sr-only" : "font-medium"}
+      >
         {t("taskCost.label")}
       </label>
       <div
@@ -54,19 +62,26 @@ export function TaskCostLimitField({
             : "flex items-center gap-3"
         }
       >
+        {inline ? (
+          <span aria-hidden="true" className="shrink-0">
+            {t("taskCost.label")}
+          </span>
+        ) : null}
         {compact ? (
           <span aria-hidden="true" className="whitespace-nowrap">
             {t("taskCost.compactLabel")}
           </span>
-        ) : (
+        ) : !inline ? (
           <span aria-hidden="true">$</span>
-        )}
+        ) : null}
         <Input
           id={id}
           className={
             compact
               ? "h-7 w-20 rounded-lg bg-transparent px-2 text-xs hover:bg-muted/50 focus:bg-input/50 disabled:opacity-100"
-              : undefined
+              : inline
+                ? "h-8 w-28 shrink-0"
+                : undefined
           }
           inputMode="numeric"
           value={text}
@@ -164,40 +179,104 @@ export function TaskCostLimitEditor({
     );
   const budget = query.data;
   return (
-    <div className="space-y-3 rounded-lg border border-border p-3">
-      <TaskCostLimitField
-        value={draft === undefined ? budget.maxCostUsd : draft}
-        onChange={setDraft}
-        onValidityChange={setValid}
-        disabled={!connected || save.isPending || budget.stopPending}
-      />
-      <p className="text-xs text-muted-foreground">
-        {t("taskCost.spend", { amount: budget.reportedCostUsd.toFixed(2) })}
-      </p>
-      {budget.reached ? (
-        <p role="alert" className="text-sm text-error">
-          {t(budget.stopPending ? "taskCost.stopping" : "taskCost.reached")}
+    <InspectorSection surface={false} title={t("taskCost.label")}>
+      <div className="space-y-3">
+        <TaskCostLimitField
+          hideLabel
+          value={draft === undefined ? budget.maxCostUsd : draft}
+          onChange={setDraft}
+          onValidityChange={setValid}
+          disabled={!connected || save.isPending || budget.stopPending}
+        />
+        <p className="text-xs text-muted-foreground">
+          {t("taskCost.spend", { amount: budget.reportedCostUsd.toFixed(2) })}
         </p>
-      ) : null}
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled={
-          !connected ||
-          !valid ||
-          draft === undefined ||
-          save.isPending ||
-          budget.stopPending
-        }
-        onClick={() => save.mutate()}
-      >
-        {t("taskCost.save")}
-      </Button>
-      {save.error ? (
-        <p role="alert" className="text-xs text-error">
-          {save.error.message}
-        </p>
-      ) : null}
+        {budget.reached ? (
+          <p role="alert" className="text-sm text-error">
+            {t(budget.stopPending ? "taskCost.stopping" : "taskCost.reached")}
+          </p>
+        ) : null}
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={
+            !connected ||
+            !valid ||
+            draft === undefined ||
+            save.isPending ||
+            budget.stopPending
+          }
+          onClick={() => save.mutate()}
+        >
+          {t("taskCost.save")}
+        </Button>
+        {save.error ? (
+          <p role="alert" className="text-xs text-error">
+            {save.error.message}
+          </p>
+        ) : null}
+      </div>
+    </InspectorSection>
+  );
+}
+
+export function TaskCostLimitSummary({
+  value,
+}: {
+  value: number | null | undefined;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <span>{t("taskCost.compactLabel")}</span>
+      <span className="tabular-nums">
+        {value == null
+          ? t("taskCost.unlimited")
+          : new Intl.NumberFormat(undefined, {
+              style: "currency",
+              currency: "USD",
+              maximumFractionDigits: 0,
+            }).format(value)}
+      </span>
+    </>
+  );
+}
+
+/** Uses the same host-qualified cache as inspector edits. */
+export function TaskCostLimitBadge({
+  sessionId,
+  hostId,
+}: {
+  sessionId: string;
+  hostId: string;
+}) {
+  const { t } = useTranslation();
+  const hosts = useConnectedHosts();
+  const query = useQuery({
+    queryKey: ["task-cost-limit", hostId, sessionId],
+    enabled: hosts.includes(hostId),
+    refetchInterval: 15_000,
+    queryFn: async () => {
+      const { data, error } = await clientForSessionHost(hostId).GET(
+        "/api/v1/sessions/{sessionId}/cost-limit",
+        { params: { path: { sessionId } } },
+      );
+      if (error || !data) throw apiErrorException(error);
+      return data;
+    },
+  });
+  return (
+    <div
+      className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-2 text-[11px] leading-4 text-muted-foreground"
+      title={t("taskCost.label")}
+    >
+      {query.data ? (
+        <TaskCostLimitSummary value={query.data.maxCostUsd} />
+      ) : (
+        <span>
+          {t(query.isError ? "taskCost.unavailable" : "taskCost.loading")}
+        </span>
+      )}
     </div>
   );
 }

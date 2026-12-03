@@ -27894,6 +27894,12 @@ components:
           $ref: '#/components/schemas/RoleOverride'
         leadSessionId:
           type: string
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
         mode:
           enum:
           - chat

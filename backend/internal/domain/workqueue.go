@@ -161,6 +161,7 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
+	MaxCostUSD      *int64          `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	RaisedByAgent   *WorkQueueAgent `json:"raisedByAgent,omitempty"`
 	ID              string          `json:"id"`
 	ProjectID       ProjectID       `json:"projectId"`

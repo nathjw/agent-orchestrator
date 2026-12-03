@@ -22,7 +22,7 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSup
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  return <>
- <TaskCostLimitField value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/>
+ <TaskCostLimitField inline value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/>
   <label className="flex items-center gap-2 text-sm">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label>
     <div className="rounded-xl bg-muted/20 p-4"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
      const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});

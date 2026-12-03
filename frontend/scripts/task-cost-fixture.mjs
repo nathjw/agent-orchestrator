@@ -72,6 +72,10 @@ export async function verifyTaskCosts({
       exact: true,
     })
     .click();
+  await expect(
+    page.getByRole("article").filter({ hasText: "Review the workspace" }),
+  ).toBeVisible();
+  await shot("queue-card");
   await page.getByRole("button", { name: "Work item", exact: true }).click();
   const editor = page.getByRole("dialog", { name: "New work item" });
   await expect(editor).toBeVisible();
@@ -120,6 +124,35 @@ export async function verifyTaskCosts({
     await expect(page.getByText(/Cost limit reached\. Raise/)).toHaveCount(0);
     assert.equal(costFixture.maxCostUsd, null);
   }
+  if (!baseline) {
+    await page
+      .getByRole("checkbox", { name: "Unlimited", exact: true })
+      .uncheck();
+    await page.getByLabel("Maximum task cost (USD)").fill("25");
+    await page
+      .getByRole("button", { name: "Save cost limit", exact: true })
+      .click();
+    await expect.poll(() => costFixture.maxCostUsd).toBe(25);
+  }
+  await page
+    .getByRole("button", {
+      name: "Board in Smoke project on ASB smoke",
+      exact: true,
+    })
+    .click();
+  const boardCard = page
+    .getByTestId("board-session-card")
+    .filter({
+      has: page.getByRole("button", { name: "Smoke agent", exact: true }),
+    });
+  await expect(boardCard).toBeVisible();
+  if (process.env.AO_THIN_SMOKE_COST_CARDS === "1") {
+    await expect(boardCard.getByText("$25", { exact: true })).toBeVisible();
+    await expect(
+      boardCard.getByText("Task total", { exact: true }),
+    ).toBeVisible();
+  }
+  await shot("board-card");
   await openHostPanel("Harnesses");
   await page.locator('button[data-agent="codex"]').click();
   await page.getByRole("tab", { name: "Account", exact: true }).click();

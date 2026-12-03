@@ -1,3 +1,4 @@
+import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
 import { useCallback, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -178,6 +179,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
     {item.autoReview&&<span className="inline-flex items-center gap-1" title="This task’s PRs will be automatically reviewed."><ShieldCheck className="size-3.5 shrink-0"/>Auto review</span>}
     {item.autoMerge&&<span className="inline-flex items-center gap-1" title="This lane stays occupied until all of this task’s PRs are merged."><GitMerge className="size-3.5 shrink-0"/>Auto merge</span>}
    </div>}
+   <div className="flex items-center gap-1.5"><TaskCostLimitSummary value={item.maxCostUsd}/></div>
   </div>
   {item.error&&<p className="mt-2 break-words text-xs text-destructive">{item.error}</p>}
   {onCancelFollowup&&<Button variant="secondary" size="sm" className="mt-3" disabled={busy} onClick={onCancelFollowup}>Cancel follow-up</Button>}
