@@ -1,5 +1,6 @@
 {
-	"taskCost.compactPlaceholder": "费用上限 (USD)",
+	"taskCost.compactPlaceholder": "USD",
+	"taskCost.compactLabel": "费用上限",
 	"taskCost.label": "任务最高费用（美元）",
 	"taskCost.placeholder": "整数美元金额",
 	"taskCost.unlimited": "不限制",

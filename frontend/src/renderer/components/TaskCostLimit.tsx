@@ -50,16 +50,22 @@ export function TaskCostLimitField({
       <div
         className={
           compact
-            ? "flex h-7 items-center gap-2 px-2"
+            ? "flex h-7 items-center gap-1 px-2"
             : "flex items-center gap-3"
         }
       >
-        {!compact ? <span aria-hidden="true">$</span> : null}
+        {compact ? (
+          <span aria-hidden="true" className="whitespace-nowrap">
+            {t("taskCost.compactLabel")}
+          </span>
+        ) : (
+          <span aria-hidden="true">$</span>
+        )}
         <Input
           id={id}
           className={
             compact
-              ? "h-7 w-28 rounded-lg bg-transparent px-2 text-xs hover:bg-muted/50 focus:bg-input/50 disabled:opacity-100"
+              ? "h-7 w-20 rounded-lg bg-transparent px-2 text-xs hover:bg-muted/50 focus:bg-input/50 disabled:opacity-100"
               : undefined
           }
           inputMode="numeric"

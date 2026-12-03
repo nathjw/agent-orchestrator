@@ -1,5 +1,6 @@
 {
-	"taskCost.compactPlaceholder": "上限費用 (USD)",
+	"taskCost.compactPlaceholder": "USD",
+	"taskCost.compactLabel": "上限費用",
 	"taskCost.label": "タスクの最大費用 (USD)",
 	"taskCost.placeholder": "整数のドル額",
 	"taskCost.unlimited": "無制限",

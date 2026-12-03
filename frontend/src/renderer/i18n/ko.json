@@ -1,5 +1,6 @@
 {
-	"taskCost.compactPlaceholder": "최대 비용 (USD)",
+	"taskCost.compactPlaceholder": "USD",
+	"taskCost.compactLabel": "최대 비용",
 	"taskCost.label": "작업 최대 비용 (USD)",
 	"taskCost.placeholder": "정수 달러 금액",
 	"taskCost.unlimited": "무제한",
