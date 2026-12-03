@@ -2321,16 +2321,6 @@ export const ChatComposer = memo(function ChatComposer({
 				className="cursor-chat-composer relative flex cursor-text flex-col gap-1.5 px-3 pt-3 pb-3"
 			>
 				<span aria-hidden="true" className="chat-composer-startup-shimmer" />
-				{menuOpen && trigger ? (
-					<ComposerSuggestMenu
-						id={menuId}
-						kind={trigger.kind}
-						items={suggestions}
-						highlighted={activeIndex}
-						onPick={pick}
-						truncated={trigger?.kind === "file" && filePathsTruncated}
-					/>
-				) : null}
 
 				{editingQueuedTurnId ? (
 					<div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -2464,31 +2454,43 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 				) : null}
 
-				<ComposerEditor
-					ref={editor}
-					images={composerImages}
-					disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
-					readOnly={typingLocked}
-					enterSends={enterSends}
-					concealed={sendConcealed && !optimisticSend}
-					label="Message the agent"
-					placeholder={
-						disabledPlaceholder ?? (disabled
-							? "The controller is not connected"
-							: willQueue
-								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
-					}
-					menuOpen={menuOpen}
-					menuId={menuId}
-					activeIndex={activeIndex}
-					onChange={onEditorChange}
-					onComplete={completeFromEditor}
-					onEnter={onEditorEnter}
-					onCompositionChange={setIsComposing}
-					onKeyDown={onKeyDown}
-					onPaste={onPaste}
-				/>
+				<div className="relative">
+					{menuOpen && trigger ? (
+						<ComposerSuggestMenu
+							id={menuId}
+							kind={trigger.kind}
+							items={suggestions}
+							highlighted={activeIndex}
+							onPick={pick}
+							truncated={trigger?.kind === "file" && filePathsTruncated}
+						/>
+					) : null}
+					<ComposerEditor
+						ref={editor}
+						images={composerImages}
+						disabled={Boolean(disabled || queuedEditRecovery || (!optimisticSend && (submitting || draftMutationPending)))}
+						readOnly={typingLocked}
+						enterSends={enterSends}
+						concealed={sendConcealed && !optimisticSend}
+						label="Message the agent"
+						placeholder={
+							disabledPlaceholder ?? (disabled
+								? "The controller is not connected"
+								: willQueue
+									? (queuePlaceholder ?? "Next message you send will be queued")
+									: emptyPlaceholder ?? "Message the agent")
+						}
+						menuOpen={menuOpen}
+						menuId={menuId}
+						activeIndex={activeIndex}
+						onChange={onEditorChange}
+						onComplete={completeFromEditor}
+						onEnter={onEditorEnter}
+						onCompositionChange={setIsComposing}
+						onKeyDown={onKeyDown}
+						onPaste={onPaste}
+					/>
+				</div>
 
 				{attachmentError ? (
 					<p role="alert" className="px-1.5 text-xs leading-snug text-destructive">

@@ -64,6 +64,18 @@ function renderSideComposer(
 }
 
 describe("side composer slash menu", () => {
+	it("portals slash suggestions outside an annotated side composer and keeps typing focus", async () => {
+		const { field } = renderSideComposer({ ...emptySideChatDraft(), references: [
+			{ id: "ref", conversationId: "side", messageId: "source", revision: 0, text: "selected text", role: "assistant" },
+		] });
+		await typeInLexicalEditor(field, "/review");
+		expect(field.closest("form")).not.toContainElement(screen.getByRole("listbox"));
+		expect(field).toHaveFocus();
+		await userEvent.click(screen.getByRole("option", { name: /^Review/ }));
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+	});
+
 	it("preserves provider commands when a new side cannot open", async () => {
 		const { onSend, onFocusSide, field } = renderSideComposer(emptySideChatDraft(), {}, false);
 		await typeInLexicalEditor(field, "/btw");

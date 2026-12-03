@@ -3051,6 +3051,16 @@ html.sidebar-reordering * {
 	left: 0;
 }
 
+/* A scrolling annotation dock cannot expose a queue that floats above its
+   scroll origin. Reserve the expanded queue's real height in that dock. */
+.cursor-chat-composer-dock:has([data-chat-annotations]) .cursor-chat-composer-queue {
+	height: auto;
+}
+
+.cursor-chat-composer-dock:has([data-chat-annotations]) .cursor-chat-composer-queue .queue-dock {
+	position: relative;
+}
+
 /* On a translucent window bg-surface is a 5% tint, so the transcript under the
    open dock showed through it. The queue box keeps its solid fill there. */
 html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue-dock-body) {

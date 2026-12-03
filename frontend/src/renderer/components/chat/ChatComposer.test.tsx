@@ -273,6 +273,20 @@ describe("send keys", () => {
 		expect(onSelectAnnotation).not.toHaveBeenCalled();
 	});
 
+	it.each(["/", "@"])("portals %s suggestions outside an annotated composer while retaining editor focus", async (query) => {
+		const sessionId = `annotation-suggestion-${query}`;
+		writeChatExcerptReferences(sessionId, EXCERPTS);
+		const { field } = renderComposer({ draftSessionId: sessionId, skills: SKILLS, filePaths: ["src/a.ts"] });
+		await typeInComposer(field, query);
+		const list = screen.getByRole("listbox");
+		expect(field.closest("form")).not.toContainElement(list);
+		expect(field).toHaveFocus();
+		await userEvent.click(within(list).getByRole("option", { name: query === "@" ? /a.ts/ : /^Review/ }));
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(field).toHaveFocus();
+		expect(composerWireText(field)).toContain(query.startsWith("@") ? "src/a.ts" : "/review");
+	});
+
 	it("navigates to the selected annotation from the inline composer row", async () => {
 		const excerpt = { id: "navigation", conversationId: "conversation-1", messageId: "source-1", revision: 2, text: "navigate here", role: "assistant" as const };
 		writeChatExcerptReferences("composer-navigation", [excerpt]);

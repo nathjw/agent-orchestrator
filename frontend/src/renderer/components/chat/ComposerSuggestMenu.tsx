@@ -5,11 +5,10 @@
  * which is highlighted, and what a selection inserts are all decided by the
  * composer, so the keyboard and the mouse cannot disagree about what is selected.
  *
- * Not a Popover or a Command: both want focus. The editor must keep it — the user
- * is still typing, and every keystroke has to reach the field and re-filter the
- * list. So this is a plain positioned panel wired to the editor's own key
- * handling, following the listbox pattern (`aria-activedescendant` on the input
- * rather than a focus move).
+ * The positioned portal escapes the composer dock's scroll clipping. Its focus
+ * management is disabled: the editor owns keyboard handling and keeps focus
+ * while typing, following the listbox pattern (`aria-activedescendant` on the
+ * input rather than a focus move).
  */
 
 import { useEffect, useRef } from "react";
@@ -17,6 +16,7 @@ import { CornerDownLeft } from "@/components/app-icons";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
+import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
 import { composerFileIcon } from "./composerFileIcon";
 import type { Suggestion, TriggerKind } from "./composerSuggest";
 
@@ -59,92 +59,103 @@ export function ComposerSuggestMenu({
 	if (items.length === 0) return null;
 
 	return (
-		<div
-			className="absolute bottom-full left-0 z-overlay mb-1.5 flex w-full max-w-md flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay p-1 text-popover-foreground shadow-(--shadow-popover)"
-			// The composer owns the keyboard; a pointerdown here must not pull focus
-			// out of the textarea on its way to the click.
-			onMouseDown={(event) => event.preventDefault()}
-		>
-			<ul
-				ref={list}
-				id={id}
-				role="listbox"
-				// Rows are 32px, so the edge fade is short enough to leave a row readable.
-				// The scroll padding keeps a keyboard-highlighted row clear of it.
-				className="model-menu-scroll edge-fade flex max-h-64 scroll-py-4 flex-col overflow-y-auto overscroll-contain [--edge-fade-size:16px]"
+		<Popover open>
+			<PopoverAnchor asChild>
+				<span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px" />
+			</PopoverAnchor>
+			<PopoverContent
+				role="presentation"
+				align="start"
+				side="top"
+				collisionPadding={8}
+				onOpenAutoFocus={(event) => event.preventDefault()}
+				onCloseAutoFocus={(event) => event.preventDefault()}
+				className="flex w-[min(var(--radix-popover-trigger-width),28rem)] max-h-[var(--radix-popover-content-available-height)] flex-col overflow-hidden p-1"
+				// The composer owns the keyboard; a pointerdown here must not pull focus
+				// out of the textarea on its way to the click.
+				onMouseDown={(event) => event.preventDefault()}
 			>
-				{items.map((item, index) => {
-					const active = index === highlighted;
-					const badge = displayBadge(item.badge);
-					const Icon = kind === "file" ? composerFileIcon(item.value) : undefined;
-					return (
-						<li key={item.value} data-index={index}>
-							<Pressable
-								tabIndex={-1}
-								role="option"
-								id={`${id}-option-${index}`}
-								aria-selected={active}
-								onClick={() => onPick(item.value)}
-								className={cn(
-									"flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-muted-foreground outline-none !transition-none",
-									active
-										? "bg-interactive-active text-foreground"
-										: "bg-transparent hover:bg-interactive-hover hover:text-foreground",
-								)}
-							>
-								{Icon ? (
-									<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-								) : null}
-								{/* Name first, then its description or folder on the same line,
-								    so a row stays one line tall. In the `/` menu the name is
-								    what the eye scans for, so it reads bright and its
-								    description stays quiet at the same size. A file's folder
-								    stays smaller. */}
-								<span className="flex min-w-0 flex-1 items-baseline gap-2">
-									<span
-										className={cn(
-											"truncate",
-											item.detail ? "max-w-3/5 shrink-0" : "min-w-0",
-											kind === "skill" && "text-foreground",
-										)}
-									>
-										{item.label}
-									</span>
-									{item.detail ? (
+				<ul
+					ref={list}
+					id={id}
+					role="listbox"
+					// Rows are 32px, so the edge fade is short enough to leave a row readable.
+					// The scroll padding keeps a keyboard-highlighted row clear of it.
+					className="model-menu-scroll edge-fade flex min-h-0 max-h-64 scroll-py-4 flex-col overflow-y-auto overscroll-contain [--edge-fade-size:16px]"
+				>
+					{items.map((item, index) => {
+						const active = index === highlighted;
+						const badge = displayBadge(item.badge);
+						const Icon = kind === "file" ? composerFileIcon(item.value) : undefined;
+						return (
+							<li key={item.value} data-index={index}>
+								<Pressable
+									tabIndex={-1}
+									role="option"
+									id={`${id}-option-${index}`}
+									aria-selected={active}
+									onClick={() => onPick(item.value)}
+									className={cn(
+										"flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs text-muted-foreground outline-none !transition-none",
+										active
+											? "bg-interactive-active text-foreground"
+											: "bg-transparent hover:bg-interactive-hover hover:text-foreground",
+									)}
+								>
+									{Icon ? (
+										<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+									) : null}
+									{/* Name first, then its description or folder on the same line,
+									    so a row stays one line tall. In the `/` menu the name is
+									    what the eye scans for, so it reads bright and its
+									    description stays quiet at the same size. A file's folder
+									    stays smaller. */}
+									<span className="flex min-w-0 flex-1 items-baseline gap-2">
 										<span
 											className={cn(
-												"min-w-0 flex-1 truncate text-muted-foreground",
-												kind === "file" && "text-caption",
+												"truncate",
+												item.detail ? "max-w-3/5 shrink-0" : "min-w-0",
+												kind === "skill" && "text-foreground",
 											)}
 										>
-											{item.detail}
+											{item.label}
+										</span>
+										{item.detail ? (
+											<span
+												className={cn(
+													"min-w-0 flex-1 truncate text-muted-foreground",
+													kind === "file" && "text-caption",
+												)}
+											>
+												{item.detail}
+											</span>
+										) : null}
+									</span>
+									{badge ? <span className="shrink-0 text-micro text-muted-foreground">{badge}</span> : null}
+									{active ? (
+										<span
+											aria-label="Press Tab or Enter to insert"
+											className="flex shrink-0 items-center text-muted-foreground"
+										>
+											<CornerDownLeft aria-hidden="true" className="size-3" />
 										</span>
 									) : null}
-								</span>
-								{badge ? <span className="shrink-0 text-micro text-muted-foreground">{badge}</span> : null}
-								{active ? (
-									<span
-										aria-label="Press Tab or Enter to insert"
-										className="flex shrink-0 items-center text-muted-foreground"
-									>
-										<CornerDownLeft aria-hidden="true" className="size-3" />
-									</span>
-								) : null}
-							</Pressable>
-						</li>
-					);
-				})}
-			</ul>
+								</Pressable>
+							</li>
+						);
+					})}
+				</ul>
 
-			{truncated ? (
-				// Said out loud rather than letting a capped list read as the whole
-				// worktree: a file that is missing because of the cap looks identical to
-				// one that does not exist.
-				<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground">
-					Showing part of a large worktree — type more to narrow it.
-				</p>
-			) : null}
-		</div>
+				{truncated ? (
+					// Said out loud rather than letting a capped list read as the whole
+					// worktree: a file that is missing because of the cap looks identical to
+					// one that does not exist.
+					<p className="mt-1 border-t border-border px-2 pt-1.5 pb-0.5 text-micro text-muted-foreground">
+						Showing part of a large worktree — type more to narrow it.
+					</p>
+				) : null}
+			</PopoverContent>
+		</Popover>
 	);
 }
 
