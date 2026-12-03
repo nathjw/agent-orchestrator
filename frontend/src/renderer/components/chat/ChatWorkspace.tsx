@@ -1991,7 +1991,8 @@ function ChatWorkspaceContent({
 		if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || !conversationEmpty) return;
 		const dock = composerDockRef.current;
 		const placement = dock?.parentElement;
-		if (!dock || !placement) return;
+		const column = dock?.querySelector<HTMLElement>("[data-chat-composer-column]");
+		if (!dock || !placement || !column) return;
 
 		// Grow into the welcome screen's spare space, keeping the heading, tray,
 		// attachments and settings visible. Their sizes can change independently
@@ -2001,20 +2002,36 @@ function ChatWorkspaceContent({
 			if (!editor || !placement.clientHeight) return;
 			const padding = getComputedStyle(placement);
 			const available = placement.clientHeight - parseFloat(padding.paddingTop) - parseFloat(padding.paddingBottom);
-			const chrome = dock.offsetHeight - editor.offsetHeight;
+			const dockStyle = getComputedStyle(dock);
+			const maximum = parseFloat(dockStyle.maxHeight);
+			const usable = Number.isFinite(maximum)
+				? Math.min(available, dockStyle.maxHeight.endsWith("%") ? available * maximum / 100 : maximum)
+				: available;
+			// The dock may be clipped by its annotation height cap. Measure chrome
+			// from its natural-height column so a tall editor cannot make it negative.
+			const chrome = Math.max(0, column.offsetHeight - editor.offsetHeight)
+				+ parseFloat(dockStyle.paddingTop) + parseFloat(dockStyle.paddingBottom)
+				+ parseFloat(dockStyle.borderTopWidth) + parseFloat(dockStyle.borderBottomWidth);
 			const field = editor.querySelector<HTMLElement>("[contenteditable]");
 			const minimum = field ? parseFloat(getComputedStyle(field).minHeight) || 0 : 0;
-			const height = `${Math.max(minimum, Math.floor(available - chrome - 12))}px`;
+			const height = `${Math.max(minimum, Math.floor(usable - chrome - 12))}px`;
 			if (dock.style.getPropertyValue("--ao-composer-max-height") !== height) {
 				dock.style.setProperty("--ao-composer-max-height", height);
 			}
 		};
 		resize();
-		const observer = new ResizeObserver(resize);
+		let frame = 0;
+		const observer = new ResizeObserver(() => {
+			// The budget changes the column we observe. Write on the next frame
+			// rather than causing another resize inside this observer delivery.
+			if (!frame) frame = requestAnimationFrame(() => { frame = 0; resize(); });
+		});
 		observer.observe(placement);
 		observer.observe(dock);
+		observer.observe(column);
 		return () => {
 			observer.disconnect();
+			cancelAnimationFrame(frame);
 			dock.style.removeProperty("--ao-composer-max-height");
 		};
 	}, [conversationEmpty, uiSessionId, hideComposer]);

@@ -273,6 +273,23 @@ describe("send keys", () => {
 		expect(onSelectAnnotation).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["/rev", { isComposing: true }], ["@src", { isComposing: true }],
+		["/rev", { keyCode: 229 }], ["@src", { keyCode: 229 }],
+	] as const)("keeps %s suggestions when Escape belongs to IME (%j)", async (query, composition) => {
+		const { field, onSend } = renderComposer({ skills: SKILLS, filePaths: ["src/example.ts"] });
+		await typeInComposer(field, query);
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		fireEvent.keyDown(field, { key: "Escape", ...composition });
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+		expect(onSend).not.toHaveBeenCalled();
+		// A subsequent ordinary Escape still explicitly rejects this token.
+		fireEvent.keyDown(field, { key: "Escape" });
+		expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+		expect(composerWireText(field)).toBe(query);
+	});
+
 	it.each(["padding", "outside", "inactive", "Escape"])("continues the same file token after %s interaction", async (reason) => {
 		const { field, onSend } = renderComposer({ filePaths: ["src/example.ts"] });
 		await typeInComposer(field, "@sr");

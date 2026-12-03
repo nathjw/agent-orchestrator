@@ -2422,6 +2422,29 @@ describe("ChatWorkspace timeline", () => {
 		} finally { vi.restoreAllMocks(); }
 	});
 
+	it.each(["/rev", "@src"])("dismisses %s suggestions before Find without restoring focus twice", async (query) => {
+		const get = vi.spyOn(clientForSessionHost(), "GET").mockResolvedValue({ data: { conversationId: chatFixtureSettled.conversationId, transcriptRevision: "escape", occurrences: [], total: 0 }, response: new Response() } as never);
+		const interrupt = vi.fn();
+		try {
+			render(<ChatWorkspace snapshot={chatFixtureSettled} onSend={vi.fn()} onInterrupt={interrupt}
+				skills={[{ name: "review", displayName: "review", source: "repo" }]} filePaths={["src/example.ts"]}
+				findRequest={{ id: "escape-layers", query: "hello" }} />);
+			const find = await screen.findByRole("searchbox", { name: "Find in chat" });
+			await waitFor(() => expect(find).toHaveFocus());
+			const composer = screen.getByLabelText("Message the agent");
+			await typeInLexicalEditor(composer, query);
+			expect(await screen.findByRole("listbox")).toBeInTheDocument();
+			fireEvent.keyDown(composer, { key: "Escape" });
+			expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+			expect(find).toBeInTheDocument();
+			expect(composer).toHaveFocus();
+			expect(composer).toHaveTextContent(query);
+			fireEvent.keyDown(composer, { key: "Escape" });
+			expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+			expect(interrupt).not.toHaveBeenCalled();
+		} finally { get.mockRestore(); }
+	});
+
 	// A search result opens find in chat through findRequest. Its owner is told
 	// once it applied and drops it: the chat remounts when its conversation
 	// reloads, and a request still held would open find again after the reader

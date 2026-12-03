@@ -89,7 +89,10 @@ export function ComposerSuggestMenu({
 				portalContainer={anchor?.closest<HTMLElement>(".cursor-chat-surface") ?? undefined}
 				role="presentation"
 				onEscapeKeyDown={(event) => {
+					// Always stop Radix's fallback dismissal, including IME candidate
+					// cancellation, which belongs to the input method rather than us.
 					event.preventDefault();
+					if (event.isComposing || event.keyCode === 229) return;
 					onDismiss("escape");
 				}}
 				onInteractOutside={(event) => {
