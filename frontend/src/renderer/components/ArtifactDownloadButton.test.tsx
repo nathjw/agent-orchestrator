@@ -37,3 +37,40 @@ it("does not offer a download without an explicit host", () => {
 	render(<ArtifactDownloadButton {...target} hostId={undefined} />);
 	expect(screen.queryByRole("button")).toBeNull();
 });
+
+it("clears failed-download feedback after five seconds without retrying", async () => {
+	vi.useFakeTimers();
+	try {
+		const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockRejectedValue(new Error("Host disconnected"));
+		render(<ArtifactDownloadButton {...target} />);
+		await act(async () => { fireEvent.click(screen.getByRole("button")); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Host disconnected");
+		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(save).toHaveBeenCalledTimes(1);
+	} finally { vi.useRealTimers(); }
+});
+
+it.each([
+	{ version: 5 }, { path: "other.bin" }, { sessionId: "agent-3" }, { hostId: "host-c" }, { projectId: "other-project" },
+])("clears feedback when the download target changes: %j", async (changed) => {
+	vi.spyOn(aoBridge.remotes, "downloadArtifact").mockRejectedValue(new Error("Host disconnected"));
+	const view = render(<ArtifactDownloadButton {...target} />);
+	fireEvent.click(screen.getByRole("button"));
+	await screen.findByRole("alert");
+	view.rerender(<ArtifactDownloadButton {...target} {...changed} />);
+	expect(screen.queryByRole("alert")).toBeNull();
+	view.rerender(<ArtifactDownloadButton {...target} />);
+	expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("does not show an earlier version's late failure after switching versions", async () => {
+	let fail!: (error: Error) => void;
+	vi.spyOn(aoBridge.remotes, "downloadArtifact").mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+	const view = render(<ArtifactDownloadButton {...target} />);
+	fireEvent.click(screen.getByRole("button"));
+	view.rerender(<ArtifactDownloadButton {...target} version={5} />);
+	await act(async () => fail(new Error("Old version failed")));
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(screen.getByRole("button")).toBeEnabled();
+});

@@ -121,15 +121,17 @@ export function ArtifactActionsMenu({
 	const error = open.error?.message || browser.error?.message || copyError || download.error;
 	const resetOpen = open.reset;
 	const resetBrowser = browser.reset;
+	const resetDownload = download.reset;
 	useEffect(() => {
 		if (!error) return;
 		const timer = setTimeout(() => {
 			resetOpen();
 			resetBrowser();
+			resetDownload();
 			setCopyError("");
 		}, ERROR_CLEAR_MS);
 		return () => clearTimeout(timer);
-	}, [error, resetBrowser, resetOpen]);
+	}, [error, resetBrowser, resetOpen, resetDownload]);
 	const menuTrigger = (
 		<DropdownMenuTrigger asChild>
 			<Button

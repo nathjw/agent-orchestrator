@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -18,13 +18,31 @@ export function useArtifactDownload(target?: ArtifactDownloadTarget) {
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState("");
 	const [saved, setSaved] = useState(false);
+	const feedbackGeneration = useRef(0);
+	const reset = useCallback(() => {
+		feedbackGeneration.current += 1;
+		setError("");
+		setSaved(false);
+	}, []);
+	useLayoutEffect(() => {
+		reset();
+		// An earlier target's in-flight result must not restore cleared feedback.
+		return () => { feedbackGeneration.current += 1; };
+	}, [reset, target?.hostId, target?.projectId, target?.sessionId, target?.path, target?.version]);
+	useEffect(() => {
+		if (!error) return;
+		// Every surface, including standalone buttons and chat links, clears
+		// failures without requiring another transfer or a component remount.
+		const timer = setTimeout(reset, 5_000);
+		return () => clearTimeout(timer);
+	}, [error, reset]);
 	const available = Boolean(target?.hostId);
 	const download = async () => {
 		if (!target?.hostId || busy.current) return;
 		busy.current = true;
 		setPending(true);
-		setError("");
-		setSaved(false);
+		reset();
+		const generation = feedbackGeneration.current;
 		try {
 			const { hostId, projectId, ...request } = target;
 			if (projectId !== undefined) {
@@ -41,13 +59,13 @@ export function useArtifactDownload(target?: ArtifactDownloadTarget) {
 				request.path = artifactAtPath(session.artifactFiles, request.path)?.path ?? request.path;
 			}
 			const result = await aoBridge.remotes.downloadArtifact(hostId, request);
-			setSaved(result.status === "saved");
+			if (generation === feedbackGeneration.current) setSaved(result.status === "saved");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : String(cause));
+			if (generation === feedbackGeneration.current) setError(cause instanceof Error ? cause.message : String(cause));
 		} finally {
 			busy.current = false;
 			setPending(false);
 		}
 	};
-	return { available, pending, error, saved, download };
+	return { available, pending, error, saved, download, reset };
 }

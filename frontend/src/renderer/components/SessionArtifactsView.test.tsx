@@ -9,6 +9,7 @@ import { isMacPlatform } from "../lib/platform";
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
+import { ArtifactActionsMenu } from "./ArtifactActionsMenu";
 import { SessionArtifactsView } from "./SessionArtifactsView";
 import { TooltipProvider } from "./ui/tooltip";
 
@@ -724,4 +725,36 @@ it("retains image zoom, pan, pinch and native shortcuts when an Assets card open
 	onShortcut.mockRestore();
 	engaged.mockRestore();
 	vi.unstubAllEnvs();
+});
+
+
+it("clears an artifact menu's failed-download alert when the historical version changes", async () => {
+	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockRejectedValue(new Error("Version unavailable"));
+	try {
+		const artifact = { name: "report.md", path: "report.md", updatedAt: "2026-12-03" };
+		const menu = (version: number) => <ArtifactActionsMenu hostId="remote-1" session={{ id: "sess-1" }} artifact={artifact} downloadVersion={version} />;
+		const view = renderView(menu(1));
+		await userEvent.click(screen.getByRole("button", { name: "report.md" }));
+		await userEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Version unavailable");
+		view.rerender(menu(2));
+		expect(screen.queryByRole("alert")).toBeNull();
+		view.rerender(menu(1));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(save).toHaveBeenCalledTimes(1);
+	} finally { save.mockRestore(); }
+});
+
+it("expires an artifact menu's failed-download alert without retrying", async () => {
+	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockRejectedValue(new Error("Host disconnected"));
+	try {
+		renderView(<ArtifactActionsMenu hostId="remote-1" session={{ id: "sess-1" }} artifact={{ name: "report.md", path: "report.md", updatedAt: "2026-12-03" }} />);
+		await userEvent.click(screen.getByRole("button", { name: "report.md" }));
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: "Download" })); });
+		expect(screen.getByRole("alert")).toHaveTextContent("Host disconnected");
+		await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(save).toHaveBeenCalledTimes(1);
+	} finally { save.mockRestore(); vi.useRealTimers(); }
 });
