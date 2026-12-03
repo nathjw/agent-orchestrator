@@ -187,7 +187,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
 
 function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];hostId:string;projectId:string}) {
  if(!agent)return null;
- return <p className="mt-2 text-xs text-muted-foreground">Raised by agent · <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:agent.sessionId}} search={{}} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</Link></p>;
+ return <p className="mt-2 text-xs text-muted-foreground">🤖 Raised by agent · <Link to="/host/$hostId/project/$projectId/session/$sessionId" params={{hostId,projectId,sessionId:agent.sessionId}} search={{}} className="text-primary hover:underline" title="Open agent transcript">{agent.name||agent.sessionId}</Link></p>;
 }
 
 function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,autoMergeSupported,draftSupported,attachmentsSupported,categorySupported,hostId,projectId,busy,error,onClose,onSave}: {draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;draftSupported:boolean;attachmentsSupported:boolean;categorySupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,category:Category,files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {
