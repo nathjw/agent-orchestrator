@@ -29,12 +29,12 @@ const hit = (locator) => locator.evaluate(el => {
 });
 try {
 	for (const side of [false, true]) {
-		for (const { queue, tall, mcp } of [{ queue: 0 }, { queue: 2 }, { queue: 5 }, { queue: 0, tall: true }, ...(!side ? [{ queue: 0, mcp: true }] : [])]) {
+		for (const { queue, tall, mcp, long } of [{ queue: 0 }, { queue: 2 }, { queue: 5 }, { queue: 0, tall: true }, { queue: 0, long: true }, ...(!side ? [{ queue: 0, mcp: true }] : [])]) {
 			const context = await browser.newContext({ viewport: { width: 1000, height: 900 } });
 			const page = await context.newPage();
 			const errors = [];
 			page.on("pageerror", error => errors.push(error.message));
-			await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__composer-overflow__?side=${Number(side)}&queue=${queue}&tall=${Number(Boolean(tall))}&mcp=${Number(Boolean(mcp))}`);
+			await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__composer-overflow__?side=${Number(side)}&queue=${queue}&tall=${Number(Boolean(tall))}&mcp=${Number(Boolean(mcp))}&long=${Number(Boolean(long))}`);
 			const editor = page.getByRole("combobox", { name: side ? "Side chat question" : "Message the agent" });
 			await expect(editor).toBeVisible({ timeout: 60000 });
 			const annotations = page.getByRole("region", { name: "Referenced chat annotations" });
@@ -77,6 +77,20 @@ try {
 				await editor.fill(query);
 				const option = page.getByRole("option").first();
 				await expect(option).toBeVisible();
+				if (long) {
+					const list = page.getByRole("listbox");
+					assert.ok(await list.evaluate(el => el.scrollHeight > el.clientHeight));
+					await page.screenshot({ path: join(evidence, `${side ? "side" : "main"}-long-${query[0] === "/" ? "slash" : "file"}-top.png`) });
+					await expect(list).toHaveAttribute("data-fade-end", "");
+					await expect(list).not.toHaveAttribute("data-fade-start");
+					await list.evaluate(el => { el.scrollTop = el.scrollHeight; });
+					await expect(list).toHaveAttribute("data-fade-start", "");
+					await expect(list).not.toHaveAttribute("data-fade-end");
+					await page.screenshot({ path: join(evidence, `${side ? "side" : "main"}-long-${query[0] === "/" ? "slash" : "file"}-bottom.png`) });
+					await list.evaluate(el => { el.scrollTop = 0; });
+					await expect(list).toHaveAttribute("data-fade-end", "");
+					await expect(list).not.toHaveAttribute("data-fade-start");
+				}
 				// With no preceding queue/notices the old absolute menu starts above
 				// the scroll origin even for one short annotation.
 				if (!queue || !baseline) assert.equal(await hit(option), !baseline, "suggestion pointer access");
@@ -137,7 +151,7 @@ try {
 				assert.equal(await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))), true, "hidden composer must not consume Escape");
 			}
 			assert.deepEqual(errors, []);
-			console.log(JSON.stringify({ side, queue, tall: Boolean(tall), mcp: Boolean(mcp), baseline, passed: true, evidence }));
+			console.log(JSON.stringify({ side, queue, tall: Boolean(tall), mcp: Boolean(mcp), long: Boolean(long), baseline, passed: true, evidence }));
 			await context.close();
 		}
 	}

@@ -11,9 +11,9 @@
  * input rather than a focus move).
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CornerDownLeft } from "@/components/app-icons";
-import { useEdgeFade } from "../../hooks/useEdgeFade";
+import { useEdgeFadeRef } from "../../hooks/useEdgeFade";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover";
@@ -56,8 +56,13 @@ export function ComposerSuggestMenu({
 		return () => observer.disconnect();
 	}, [anchor, onDismiss]);
 	const previousHighlighted = useRef(highlighted);
-	// The list unmounts while nothing matches, so the fade reattaches when it returns.
-	useEdgeFade(list, "y", [items.length === 0]);
+	// The portal mounts after this component's layout effects. Attach to the
+	// actual list mount, including each reopening and portal-container change.
+	const edgeFadeRef = useEdgeFadeRef<HTMLUListElement>();
+	const listRef = useCallback((node: HTMLUListElement | null) => {
+		list.current = node;
+		edgeFadeRef(node);
+	}, [edgeFadeRef]);
 
 	// Keep the highlighted row visible when it moves by keyboard past the edge of
 	// the scroll area.
@@ -103,7 +108,7 @@ export function ComposerSuggestMenu({
 				onMouseDown={(event) => event.preventDefault()}
 			>
 				<ul
-					ref={list}
+					ref={listRef}
 					id={id}
 					role="listbox"
 					// Rows are 32px, so the edge fade is short enough to leave a row readable.

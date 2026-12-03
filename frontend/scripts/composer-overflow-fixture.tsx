@@ -13,6 +13,7 @@ import { writeChatExcerptReferences, type ChatDraftExcerptReference } from "../s
 const params = new URLSearchParams(location.search);
 const side = params.get("side") === "1";
 const count = Number(params.get("queue") ?? 0);
+const long = params.get("long") === "1";
 const mcp = params.get("mcp") === "1";
 const tall = params.get("tall") === "1";
 const references: ChatDraftExcerptReference[] = [{
@@ -20,7 +21,9 @@ const references: ChatDraftExcerptReference[] = [{
 	text: "Selected quote\n".repeat(tall ? 100 : 1), comment: "A comment\n".repeat(tall ? 100 : 1),
 }];
 if (!side) writeChatExcerptReferences("composer-overflow-fixture", references);
-const skills = [{ name: "review", displayName: "review", source: "repo" }];
+const skills = [{ name: "review", displayName: "review", source: "repo" },
+	...(long ? Array.from({ length: 30 }, (_, i) => ({ name: `review-${i}`, displayName: `review-${i}`, source: "repo" })) : [])];
+const filePaths = ["src/example.ts", ...(long ? Array.from({ length: 30 }, (_, i) => `src/example-${i}.ts`) : [])];
 const messages: QueuedMessage[] = Array.from({ length: count }, (_, index) => ({
 	turnId: `queued-${index + 1}`,
 	message: { kind: "message", id: `message-${index + 1}`, turnId: `queued-${index + 1}`, sequence: index + 1, revision: 0,
@@ -51,7 +54,7 @@ function Fixture() {
 				<div className="cursor-chat-composer-dock shrink-0 px-4 pb-3">
 					<div className="relative">
 					{mcp ? <McpServerBanner sessionId="overflow-mcp" servers={[{ name: "playwright", status: "failed" }]} placement="above" /> : null}
-					<ChatComposer draftSessionId="composer-overflow-fixture" skills={skills} filePaths={["src/example.ts"]}
+					<ChatComposer draftSessionId="composer-overflow-fixture" skills={skills} filePaths={filePaths}
 						onSend={async (value) => { setAction(`send ${value}`); }} queuedDock={queuedDock} />
 					</div>
 				</div>}
