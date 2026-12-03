@@ -402,6 +402,7 @@ func (sqliteReviewChatController) RetireIdleReviewChat(context.Context, string) 
 }
 
 type fakeLauncher struct {
+	destroyMu        sync.Mutex
 	chatBusy         bool
 	retireErr        error
 	interfaceMode    domain.ReviewerInterfaceMode
@@ -515,6 +516,8 @@ func (f *fakeLauncher) Cancel(_ context.Context, handleID string, harness domain
 	return f.cancelErr
 }
 func (f *fakeLauncher) Destroy(_ context.Context, handleID string) error {
+	f.destroyMu.Lock()
+	defer f.destroyMu.Unlock()
 	f.destroyed = true
 	f.destroyedHandle = handleID
 	f.destroyCalls++

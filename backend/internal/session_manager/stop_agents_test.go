@@ -257,3 +257,60 @@ func TestTaskCostStopConfirmsProviderHostsBeforeReleasingPending(t *testing.T) {
 		t.Fatalf("stop archived task: %+v %v", current, err)
 	}
 }
+
+type blockedBudgetChat struct {
+	ChatLauncher
+	lead             domain.SessionID
+	entered, release chan struct{}
+}
+
+func (c *blockedBudgetChat) StopTaskChat(ctx context.Context, id domain.SessionID) error {
+	if id == c.lead {
+		close(c.entered)
+		<-c.release
+	}
+	return c.ChatLauncher.(interface {
+		StopTaskChat(context.Context, domain.SessionID) error
+	}).StopTaskChat(ctx, id)
+}
+
+type signalledBudgetReviewer struct {
+	fakeReviewerTerminator
+	stopped chan struct{}
+}
+
+func (r *signalledBudgetReviewer) TerminateReviewer(context.Context, domain.SessionID, string) error {
+	close(r.stopped)
+	return nil
+}
+func TestTaskCostBlockedLeadDoesNotDelayReviewers(t *testing.T) {
+	m, st, _, ids, _ := archiveChatFixture(t)
+	zero := int64(0)
+	if _, err := st.SetTaskCostLimit(t.Context(), ids[0], &zero); err != nil {
+		t.Fatal(err)
+	}
+	blocker := &blockedBudgetChat{ChatLauncher: m.chat, lead: ids[0], entered: make(chan struct{}), release: make(chan struct{})}
+	m.chat = blocker
+	reviewer := &signalledBudgetReviewer{stopped: make(chan struct{})}
+	m.SetReviewerTerminator(reviewer)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = m.StopAgents(t.Context(), StopAgentsSelection{Scope: "task", SessionID: ids[0]})
+	}()
+	defer func() { close(blocker.release); <-done }()
+	select {
+	case <-blocker.entered:
+	case <-time.After(time.Second):
+		t.Fatal("lead did not enter stop")
+	}
+	select {
+	case <-reviewer.stopped:
+	case <-time.After(time.Second):
+		t.Fatal("blocked lead prevented reviewer shutdown")
+	}
+	budget, err := st.TaskCostLimit(t.Context(), ids[0])
+	if err != nil || !budget.StopPending {
+		t.Fatalf("unconfirmed lead lost pending: %+v %v", budget, err)
+	}
+}

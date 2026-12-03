@@ -39,6 +39,8 @@ func (l *panelLauncher) Spawn(_ context.Context, spec LaunchSpec) (LaunchResult,
 	return LaunchResult{HandleID: reviewerSpecHandleID(spec), LaunchID: spec.LaunchID}, nil
 }
 func (l *panelLauncher) Destroy(ctx context.Context, handle string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.destroyedHandles = append(l.destroyedHandles, handle)
 	return l.fakeLauncher.Destroy(ctx, handle)
 }
@@ -903,6 +905,8 @@ type failingPanelStopLauncher struct {
 }
 
 func (l *failingPanelStopLauncher) Destroy(_ context.Context, handle string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.attempts = append(l.attempts, handle)
 	if handle == l.failedHandle && l.stopErr != nil {
 		return l.stopErr
@@ -943,5 +947,47 @@ func TestTerminateReviewerAttemptsEveryPanelOwnerAfterFailure(t *testing.T) {
 		if err != nil || saved.ReviewerHandleID != "" {
 			t.Fatalf("confirmed stop not cleared: %+v %v", saved, err)
 		}
+	}
+}
+
+type blockedPanelStopLauncher struct {
+	*panelLauncher
+	blocked                   string
+	entered, release, healthy chan struct{}
+}
+
+func (l *blockedPanelStopLauncher) Destroy(ctx context.Context, handle string) error {
+	if handle == l.blocked {
+		close(l.entered)
+		<-l.release
+		return ctx.Err()
+	}
+	close(l.healthy)
+	return nil
+}
+func TestTerminateReviewerBlockedOwnerDoesNotDelayPanel(t *testing.T) {
+	eng, st, launcher, _ := panelFixture(t, 1)
+	reviews, err := st.ListReviewsBySession(t.Context(), "mer-1")
+	if err != nil || len(reviews) != 2 {
+		t.Fatalf("reviews: %v %v", reviews, err)
+	}
+	stops := &blockedPanelStopLauncher{panelLauncher: launcher, blocked: reviews[0].ReviewerHandleID, entered: make(chan struct{}), release: make(chan struct{}), healthy: make(chan struct{})}
+	eng.launcher = stops
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = eng.TerminateReviewer(t.Context(), "mer-1", "cost limit reached") }()
+	defer func() { close(stops.release); <-done }()
+	select {
+	case <-stops.entered:
+	case <-time.After(time.Second):
+		t.Fatal("first reviewer did not enter stop")
+	}
+	select {
+	case <-stops.healthy:
+	case <-time.After(time.Second):
+		t.Fatal("blocked first reviewer prevented healthy panel shutdown")
+	}
+	saved, _, err := st.GetReviewByID(t.Context(), reviews[0].ID)
+	if err != nil || saved.ReviewerHandleID == "" {
+		t.Fatalf("unconfirmed reviewer lost ownership: %+v %v", saved, err)
 	}
 }
