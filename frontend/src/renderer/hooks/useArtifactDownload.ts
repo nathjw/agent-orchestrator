@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
+import { appI18n } from "../i18n";
+import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 
 export type ArtifactDownloadTarget = {
@@ -61,7 +63,15 @@ export function useArtifactDownload(target?: ArtifactDownloadTarget) {
 			const result = await aoBridge.remotes.downloadArtifact(hostId, request);
 			if (generation === feedbackGeneration.current) setSaved(result.status === "saved");
 		} catch (cause) {
-			if (generation === feedbackGeneration.current) setError(cause instanceof Error ? cause.message : String(cause));
+			const message = cause instanceof Error ? cause.message : String(cause);
+			if (generation === feedbackGeneration.current) setError(message);
+			// Main owns the transfer after the Save dialog; navigation must not
+			// hide its outcome. Identify the initiating artifact, not today's view.
+			const name = target.version === undefined ? target.path : `${target.path} · v${target.version}`;
+			useUiStore.getState().showGlobalToast(appI18n.t("artifacts.downloadFailed", { name }), `${target.hostId} · ${target.sessionId}\n${message}`, {
+				tone: "error", placement: "top-center", dismissible: true, durationMs: 0,
+				dedupeKey: JSON.stringify(["artifact-download", target.hostId, target.sessionId, target.path, target.version]),
+			});
 		} finally {
 			busy.current = false;
 			setPending(false);

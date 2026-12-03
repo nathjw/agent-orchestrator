@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
+import { GlobalToast } from "./GlobalToast";
+import { useUiStore } from "../stores/ui-store";
 import { ArtifactDownloadButton } from "./ArtifactDownloadButton";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); useUiStore.getState().clearGlobalToast(); });
 const target = { hostId: "host-b", sessionId: "agent-2", path: "nested/data.bin", name: "data.bin", version: 4 };
 it("saves the selected artifact version from its owning host, with pending and success feedback", async () => {
 	let finish!: (result: { status: "saved" }) => void;
@@ -64,13 +66,42 @@ it.each([
 	expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("does not show an earlier version's late failure after switching versions", async () => {
+it.each(["unmount", "version"])("reports a late failure after %s without attaching it to the new target", async (change) => {
 	let fail!: (error: Error) => void;
 	vi.spyOn(aoBridge.remotes, "downloadArtifact").mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+	// The shell-level notice stays mounted independently of the artifact view.
+	render(<GlobalToast />);
 	const view = render(<ArtifactDownloadButton {...target} />);
-	fireEvent.click(screen.getByRole("button"));
-	view.rerender(<ArtifactDownloadButton {...target} version={5} />);
-	await act(async () => fail(new Error("Old version failed")));
+	fireEvent.click(screen.getByRole("button", { name: "Download: data.bin" }));
+	if (change === "unmount") view.unmount();
+	else view.rerender(<ArtifactDownloadButton {...target} version={5} />);
+	await act(async () => fail(new Error("Host disconnected")));
+	const notice = screen.getByRole("alert");
+	expect(notice).toHaveAttribute("data-global-toast");
+	expect(notice).toHaveTextContent("Download failed: nested/data.bin · v4");
+	expect(notice).toHaveTextContent("host-b · agent-2");
+	expect(notice).toHaveTextContent("Host disconnected");
+	if (change === "version") {
+		expect(view.container.querySelector('[role="alert"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "Download: data.bin" })).toBeEnabled();
+	}
+	vi.useFakeTimers();
+	try {
+		await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+		expect(screen.getByRole("alert")).toBe(notice);
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+	} finally { vi.useRealTimers(); }
+});
+
+it.each(["saved", "cancelled"] as const)("does not report a failure for a %s download after navigation", async (status) => {
+	let finish!: (result: { status: "saved" | "cancelled" }) => void;
+	vi.spyOn(aoBridge.remotes, "downloadArtifact").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+	render(<GlobalToast />);
+	const view = render(<ArtifactDownloadButton {...target} />);
+	fireEvent.click(screen.getByRole("button", { name: "Download: data.bin" }));
+	view.unmount();
+	await act(async () => finish({ status }));
 	expect(screen.queryByRole("alert")).toBeNull();
-	expect(screen.getByRole("button")).toBeEnabled();
+	expect(useUiStore.getState().globalToasts).toHaveLength(0);
 });

@@ -1,4 +1,5 @@
 {
+	"artifacts.downloadFailed": "下载失败：{{name}}",
 	"artifacts.download": "下载",
 	"artifacts.downloading": "正在下载…",
 	"artifacts.downloaded": "产物已下载",

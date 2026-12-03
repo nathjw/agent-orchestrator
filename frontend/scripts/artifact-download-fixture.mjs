@@ -39,6 +39,38 @@ export async function verifyArtifactDownloads({ page, app, expect, evidence, bas
 		await expect(page.getByRole("button", { name: "Download: tldr-synthesis.md", exact: true })).toBeEnabled();
 		await expect(page.getByRole("alert")).toHaveCount(0);
 	} else await page.keyboard.press("Escape");
+	if (!baseline && process.env.AO_THIN_SMOKE_DOWNLOAD_FAILURE_ONLY === "1") {
+		// Accept the native picker, then hold the main-process transfer request
+		// while the user navigates away. Renderer API requests are unaffected.
+		await app.evaluate(({ dialog }, destination) => {
+			dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination });
+			const originalFetch = globalThis.fetch;
+			globalThis.__downloadStarted = false;
+			globalThis.fetch = (url, options) => {
+				if (!String(url).includes("/preview/files/")) return originalFetch(url, options);
+				globalThis.__downloadStarted = true;
+				return new Promise((_resolve, reject) => { globalThis.__failDownload = () => { globalThis.fetch = originalFetch; reject(new Error("Fixture host disconnected")); }; });
+			};
+		}, join(evidence, "failed-download.md"));
+		await page.getByRole("button", { name: "Download: tldr-synthesis.md", exact: true }).click();
+		await expect.poll(() => app.evaluate(() => globalThis.__downloadStarted)).toBe(true);
+		await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/artifacts"; });
+		await expect(page.getByRole("heading", { name: "Artifacts", exact: true })).toBeVisible();
+		await app.evaluate(() => globalThis.__failDownload());
+		const failureBaseline = process.env.AO_THIN_SMOKE_DOWNLOAD_FAILURE_BASELINE === "1";
+		if (failureBaseline) {
+			await page.waitForTimeout(300);
+			await expect(page.getByRole("alert")).toHaveCount(0);
+		} else {
+			await expect(page.getByRole("alert")).toContainText("Download failed: tldr-synthesis.md");
+			await expect(page.getByRole("alert")).toContainText("Fixture host disconnected");
+		}
+		await page.screenshot({ path: join(evidence, `download-failure-navigation-${failureBaseline ? "before" : "after"}.png`) });
+		if (!failureBaseline) {
+			await page.getByRole("button", { name: "Dismiss notification", exact: true }).click();
+			await expect(page.getByRole("alert")).toHaveCount(0);
+		}
+	}
 	await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/artifacts"; });
 	await expect(page.getByRole("heading", { name: "Artifacts", exact: true })).toBeVisible();
 	await page.screenshot({ path: join(evidence, `download-library-${phase}.png`) });

@@ -138,7 +138,9 @@ client. It is available from artifact lists, file menus, the viewer toolbar, cha
 artifact links, HTML artifact previews and artifact image Save actions. Viewing
 a saved version downloads that version. Transfers preserve the original bytes,
 are limited to 1 GiB and ten minutes, and leave an existing destination intact
-if the transfer fails. Cancelling the Save dialog creates no file.
+if the transfer fails. Failed transfers show a dismissible notification identifying
+the original artifact, even after navigating away or switching versions.
+Cancelling the Save dialog creates no file.
 
 Self-contained rendered pages use restricted remote surfaces. Web links open in
 the system browser; workspace-file links open in the inspector Files tab.

@@ -1,4 +1,5 @@
 {
+	"artifacts.downloadFailed": "Download failed: {{name}}",
 	"artifacts.download": "Download",
 	"artifacts.downloading": "Downloading…",
 	"artifacts.downloaded": "Artifact downloaded",
