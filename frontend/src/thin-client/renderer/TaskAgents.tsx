@@ -24,6 +24,7 @@ import { useSessionInterfaceSwitch } from "../../renderer/hooks/useSessionInterf
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
+import { aoBridge } from "../../renderer/lib/bridge";
 import { apiErrorMessage } from "../../renderer/lib/api-client";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import {
@@ -51,6 +52,7 @@ import {
 	initialTerminalFontSize,
 	terminalFontSizeStorageKey,
 } from "../../renderer/lib/terminal-font-size";
+import { useSessionLinkNavigation } from "../../renderer/lib/use-session-link-navigation";
 import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
 import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
 import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
@@ -130,18 +132,31 @@ export function useTaskAgents(
 			);
 			if (response?.status === 404 || response?.status === 501) return null;
 			if (error) throw error;
-			return data?.agents ?? null;
+			if (!data?.agents) return null;
+			return Promise.all(data.agents.map(async (agent) => ({
+				...agent,
+				artifactFiles: await Promise.all((agent.artifactFiles ?? []).map(async (artifact) => ({
+					...artifact,
+					inlineUrl: undefined,
+					rawUrl: artifact.rawUrl && hostId
+						? await aoBridge.remotes.previewUrl(hostId, agent.id, artifact.rawUrl)
+						: undefined,
+				}))),
+			})));
 		},
 	});
 	const agents = query.data ?? undefined;
+	const hasAgent = useCallback((id: string) => agents?.some((agent) => agent.id === id) ?? false, [agents]);
+	const select = useCallback((id: string) => {
+		setSelected(id);
+		if (agents?.some((agent) => agent.id === id && agent.taskAgentArchived)) setShowArchived(true);
+	}, [agents]);
 	const selectedAgent = agents?.find((agent) => agent.id === selected);
-	const activeSession = useMemo(
-		() =>
-			selectedAgent && session
-				? workspaceAgent(selectedAgent, session, hostId)
-				: undefined,
-		[selectedAgent, session, hostId],
+	const sessions = useMemo(
+		() => session ? (agents ?? []).map((agent) => workspaceAgent(agent, session, hostId)) : [],
+		[agents, session, hostId],
 	);
+	const activeSession = sessions.find((agent) => agent.id === selected);
 	const readonly = Boolean(
 		selectedAgent && frozenAgent(selectedAgent, session),
 	);
@@ -499,6 +514,13 @@ export function useTaskAgents(
 		) : null;
 	return {
 		tabs,
+		activeSession,
+		sessions,
+		select,
+		hasAgent,
+		artifactsUnsettled: !query.isFetchedAfterMount,
+		refetch: query.refetch,
+		creating: selected === "new" && available,
 		activeKey: selected ? tabKey(selected) : undefined,
 		action,
 		surface: (
@@ -581,6 +603,9 @@ function TaskAgentSurface({
 		state.setInspectorOpen(true);
 		if (typeof path === "string" && path) onOpenFile(path);
 	}, [fileSessionId, hostId, onOpenFile]);
+	const onOpenArtifact = useCallback((target: { path: string }) => {
+		useUiStore.getState().requestWorkspaceFileOpen(agent.id, target.path, hostId, "artifact");
+	}, [agent.id, hostId]);
 	const client = clientForSessionHost(hostId);
 	const theme = useResolvedTheme();
 	const [fontSize, setFontSize] = useState(initialTerminalFontSize);
@@ -638,7 +663,7 @@ function TaskAgentSurface({
 		<div ref={pane} className="relative min-h-0 flex-1 bg-background">
 			{mode === "chat" ? (
 				readonly ? (
-					<TaskAgentHistory id={agent.id} hostId={hostId} onOpenFile={onOpenFile} onOpenFiles={onOpenFiles} />
+					<TaskAgentHistory id={agent.id} hostId={hostId} onOpenFile={onOpenFile} onOpenFiles={onOpenFiles} onOpenArtifact={onOpenArtifact} />
 				) : (
 					<SessionChatSurface
 						fileSessionId={fileSessionId}
@@ -653,6 +678,7 @@ function TaskAgentSurface({
 						onConversationWorkChange={onWorkChange}
 						onOpenFile={onOpenFile}
 						onOpenFiles={onOpenFiles}
+						onOpenArtifact={onOpenArtifact}
 					/>
 				)
 			) : readonly || (stopped && !interfaceUi.switchPending) ? (
@@ -684,7 +710,8 @@ function TaskAgentSurface({
 		</div>
 	);
 }
-function TaskAgentHistory({ id, hostId, onOpenFile, onOpenFiles }: { id: string; hostId?: string; onOpenFile: (path: string, line?: number) => void; onOpenFiles: (path?: string) => void }) {
+function TaskAgentHistory({ id, hostId, onOpenFile, onOpenFiles, onOpenArtifact }: { id: string; hostId?: string; onOpenFile: (path: string, line?: number) => void; onOpenFiles: (path?: string) => void; onOpenArtifact: (target: { path: string }) => void }) {
+	const onSessionLinkOpen = useSessionLinkNavigation(hostId);
 	const { snapshot, error, hasOlder, isLoadingOlder, loadOlder } =
 		useConversation(id, hostId);
 	if (!snapshot)
@@ -698,11 +725,13 @@ function TaskAgentHistory({ id, hostId, onOpenFile, onOpenFiles }: { id: string;
 			newWorkDisabled
 			uiSessionId={`${hostId}:${id}`}
 			remoteHostId={hostId}
+			onSessionLinkOpen={onSessionLinkOpen}
 			hasOlder={hasOlder}
 			loadingOlder={isLoadingOlder}
 			onLoadOlder={loadOlder}
 			onOpenFile={onOpenFile}
 			onOpenFiles={onOpenFiles}
+			onOpenArtifact={onOpenArtifact}
 		/>
 	);
 }

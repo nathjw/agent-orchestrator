@@ -261,6 +261,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const session = hostId ? (!hostRefused && remoteSessionQuery.data?.workspaceId === (projectId ?? remoteSessionQuery.data?.workspaceId) ? remoteSessionQuery.data : undefined)
 		: ambiguousRoute ? undefined : listedSession ?? fallbackSession;
 	const taskAgents = useTaskAgents(session, hostId, initialTaskAgentId);
+	const { hasAgent: hasTaskAgent, select: selectTaskAgent, clear: clearTaskAgent, refetch: refetchTaskAgents, creating: creatingTaskAgent } = taskAgents;
+	const artifactSession = taskAgents.activeSession ?? session;
+	const artifactSessionKey = sessionUiKey(artifactSession?.id ?? sessionId, hostId);
 	const [linkedWorktree, setLinkedWorktree] = useState<{ sessionId: string; hostId?: string; path: string }>();
 	const linkedWorktreePath = linkedWorktree?.sessionId === sessionId && linkedWorktree.hostId === hostId ? linkedWorktree.path : undefined;
 	const setLinkedWorktreePath = useCallback((path?: string) => setLinkedWorktree(path ? { sessionId, hostId, path } : undefined), [sessionId, hostId]);
@@ -1868,17 +1871,26 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		);
 	}, [hostId, queryClient, sessionId, t]);
 
-	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+	const openArtifactForOwner = useCallback(
+		(target: { feedback?: boolean; path: string }, ownerId: string) => {
+			if (ownerId === sessionId) {
+				if (!creatingTaskAgent) clearTaskAgent();
+			} else selectTaskAgent(ownerId);
+			const ownerKey = sessionUiKey(ownerId, hostId);
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpen(true);
 			setArtifactRequestsBySession((current) => ({
 				...current,
-				[uiSessionId]: { feedback: target.feedback, path: target.path, key: (current[uiSessionId]?.key ?? 0) + 1 },
+				[ownerKey]: { feedback: target.feedback, path: target.path, key: (current[ownerKey]?.key ?? 0) + 1 },
 			}));
 		},
-		[sessionId, setInspectorOpen, transitionInspectorView, uiSessionId],
+		[clearTaskAgent, creatingTaskAgent, hostId, selectTaskAgent, sessionId, setInspectorOpen, transitionInspectorView],
+	);
+	const artifactOwnerId = artifactSession?.id ?? sessionId;
+	const handleOpenArtifact = useCallback(
+		(target: { feedback?: boolean; path: string }) => openArtifactForOwner(target, artifactOwnerId),
+		[artifactOwnerId, openArtifactForOwner],
 	);
 
 	// Newly registered artifacts open unless Files is in use; then badge Artifacts.
@@ -1888,49 +1900,67 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// read lands the baseline keeps absorbing what it sees.
 	// A local session whose listing failed reads as having none; the next good
 	// read can then open an existing artifact, which is harmless.
-	const registeredArtifactsBaselineRef = useRef<{ sessionId: string; keys: Set<string>; settled: boolean } | null>(null);
+	const registeredArtifactsBaselineRef = useRef<{
+		taskKey: string;
+		owners: Map<string, { keys: Set<string>; settled: boolean }>;
+	}>({ taskKey: uiSessionId, owners: new Map() });
 	const artifactFiles = session?.artifactFiles;
-	const artifactListUnsettled = (Boolean(hostId) && remoteSessionQuery.isStale);
+	const artifactListUnsettled = Boolean(hostId) && remoteSessionQuery.isStale;
+	const agentSessions = taskAgents.sessions;
+	const agentArtifactsUnsettled = taskAgents.artifactsUnsettled;
 	useEffect(() => {
 		if (!hasInspector) return;
-		const registered = (artifactFiles ?? []).filter((file) => file.registered);
+		if (registeredArtifactsBaselineRef.current.taskKey !== uiSessionId) {
+			registeredArtifactsBaselineRef.current = { taskKey: uiSessionId, owners: new Map() };
+		}
+		const baselines = registeredArtifactsBaselineRef.current.owners;
+		const owners = [
+			{ id: sessionId, files: artifactFiles, unsettled: artifactListUnsettled },
+			...agentSessions.map(agent => ({ id: agent.id, files: agent.artifactFiles, unsettled: agentArtifactsUnsettled })),
+		];
+		const added: Array<{ ownerId: string; file: SessionArtifact }> = [];
 		const keyOf = (file: SessionArtifact) => file.id ?? file.path;
-		const baseline = registeredArtifactsBaselineRef.current;
-		if (!baseline || baseline.sessionId !== uiSessionId) {
-			registeredArtifactsBaselineRef.current = { sessionId: uiSessionId, keys: new Set(registered.map(keyOf)), settled: !artifactListUnsettled };
-			return;
+		for (const owner of owners) {
+			const registered = (owner.files ?? []).filter(file => file.registered);
+			const baseline = baselines.get(owner.id);
+			if (!baseline) {
+				baselines.set(owner.id, { keys: new Set(registered.map(keyOf)), settled: !owner.unsettled });
+				continue;
+			}
+			if (!baseline.settled) {
+				for (const file of registered) baseline.keys.add(keyOf(file));
+				baseline.settled = !owner.unsettled;
+				continue;
+			}
+			// A rename keeps its id; old paths also identify files without ids.
+			for (const file of registered) {
+				if (!baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some(previous => baseline.keys.has(previous))) {
+					added.push({ ownerId: owner.id, file });
+				}
+				baseline.keys.add(keyOf(file));
+			}
 		}
-		if (!baseline.settled) {
-			for (const file of registered) baseline.keys.add(keyOf(file));
-			baseline.settled = !artifactListUnsettled;
-			return;
-		}
-		// A rename keeps its id; a file without one counts as known under an old path.
-		const added = registered.filter(
-			(file) => !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
-		);
-		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
 		const inspector = inspectorSessions[uiSessionId];
-		const busy = filesPoppedOut
-			|| Boolean(isInspectorOpen && inspector?.view === "files");
-		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
+		// Keep an in-progress agent form or another owner's transcript. The
+		// notification explicitly selects its owner when the reader opens it.
+		const busy = creatingTaskAgent || filesPoppedOut
+			|| Boolean(isInspectorOpen && inspector?.view === "files")
+			|| added.some(entry => entry.ownerId !== artifactOwnerId);
+		const newest = added.reduce((latest, entry) => ((Date.parse(entry.file.updatedAt) || 0) > (Date.parse(latest.file.updatedAt) || 0) ? entry : latest));
+		const open = () => openArtifactForOwner({ path: newest.file.path }, newest.ownerId);
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
-			// The badge sits on the rail, which maximized Files cover and a
-			// screen reader does not announce; the toast stays above overlays and
-			// is a polite status. One per session, so a burst of screenshots
-			// replaces it rather than stacking.
-			showGlobalToast(t("artifacts.newArtifact", { name: newest.name }), undefined, {
+			showGlobalToast(t("artifacts.newArtifact", { name: newest.file.name }), undefined, {
 				tone: "info",
 				dedupeKey: `artifact-registered:${uiSessionId}`,
-				action: { label: t("artifacts.openNew"), run: () => handleOpenArtifact({ path: newest.path }) },
+				action: { label: t("artifacts.openNew"), run: open },
 			});
 			return;
 		}
-		handleOpenArtifact({ path: newest.path });
-	}, [artifactFiles, filesPoppedOut, handleOpenArtifact, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+		open();
+	}, [agentArtifactsUnsettled, agentSessions, artifactOwnerId, artifactFiles, artifactListUnsettled, creatingTaskAgent, filesPoppedOut, hasInspector, openArtifactForOwner, sessionId, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -1944,20 +1974,26 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// the cached session, and the Files inspector can only show listed
 	// artifacts. Refresh once before deciding it cannot be opened.
 	const revealResolvedArtifact = useCallback(
-		async (path: string, generation: number) => {
+		async (path: string, ownerId: string, generation: number) => {
 			const listed = (artifacts: SessionArtifact[] | undefined) => artifactAtPath(artifacts, path) !== undefined;
-			if (!listed(session?.artifactFiles)) {
-				await refreshWorkspaces();
-				if (fileRevealGeneration.current !== generation) return false;
-				const refreshed = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
-					?.flatMap((workspace) => workspace.sessions)
-					.find((candidate) => candidate.id === sessionId);
-				if (!listed(refreshed?.artifactFiles)) return false;
+			const owner = ownerId === sessionId ? session : agentSessions.find(agent => agent.id === ownerId);
+			if (!listed(owner?.artifactFiles)) {
+				let artifacts: SessionArtifact[] | undefined;
+				if (ownerId === sessionId) {
+					await refreshWorkspaces();
+					artifacts = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKeyForHost(hostId))
+						?.flatMap(workspace => workspace.sessions)
+						.find(candidate => candidate.id === ownerId)?.artifactFiles;
+				} else {
+					const refreshed = await refetchTaskAgents();
+					artifacts = refreshed.data?.find(agent => agent.id === ownerId)?.artifactFiles;
+				}
+				if (fileRevealGeneration.current !== generation || !listed(artifacts)) return false;
 			}
-			handleOpenArtifact({ path });
+			openArtifactForOwner({ path }, ownerId);
 			return true;
 		},
-		[handleOpenArtifact, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
+		[agentSessions, openArtifactForOwner, hostId, queryClient, refetchTaskAgents, refreshWorkspaces, session, sessionId],
 	);
 
 	const revealResolvedWorkspaceFile = useCallback(
@@ -1990,7 +2026,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				prepareFilesInspector();
 				return;
 			}
-			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path, generation)) return;
+			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path, resolved.sessionId, generation)) return;
 			if (fileRevealGeneration.current !== generation) return;
 			// Outside the session, or the daemon could not say. Nothing shows the
 			// path belongs here, so open it as written and let the file pane say
@@ -2033,18 +2069,25 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const handleArtifactRequestConsumed = useCallback((key: number) => {
 		setArtifactRequestsBySession((current) => {
-			const request = current[uiSessionId];
+			const request = current[artifactSessionKey];
 			if (!request || request.key !== key || !request.feedback) return current;
 			return {
 				...current,
-				[uiSessionId]: { ...request, feedback: undefined },
+				[artifactSessionKey]: { ...request, feedback: undefined },
 			};
 		});
-	}, [uiSessionId]);
+	}, [artifactSessionKey]);
 	useEffect(() => {
 		if (!workspaceFileOpenRequest || !session) return;
-		if (sessionUiKey(workspaceFileOpenRequest.sessionId, workspaceFileOpenRequest.hostId) !== uiSessionId) return;
+		const requestKey = sessionUiKey(workspaceFileOpenRequest.sessionId, workspaceFileOpenRequest.hostId);
 		const { line, nonce, path, source, sourceSessionId } = workspaceFileOpenRequest;
+		if (source === "artifact") {
+			if (requestKey !== artifactSessionKey) {
+				if (requestKey === uiSessionId) clearTaskAgent();
+				else if (workspaceFileOpenRequest.hostId === hostId && hasTaskAgent(workspaceFileOpenRequest.sessionId)) selectTaskAgent(workspaceFileOpenRequest.sessionId);
+				return;
+			}
+		} else if (requestKey !== uiSessionId) return;
 		if (source === "artifact") {
 			handleOpenArtifact({ path });
 		} else {
@@ -2052,6 +2095,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		}
 		clearWorkspaceFileOpenRequest(nonce);
 	}, [
+		artifactSessionKey,
+		hostId,
+		clearTaskAgent,
+		hasTaskAgent,
+		selectTaskAgent,
 		clearWorkspaceFileOpenRequest,
 		handleOpenArtifact,
 		openCenterFile,
@@ -2541,7 +2589,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 								) : null
 							}
 							isInspectorVisible={inspectorPanelVisible}
-							artifactRequest={artifactRequestsBySession[uiSessionId] ?? null}
+							artifactSession={artifactSession}
+							artifactRequest={artifactRequestsBySession[artifactSessionKey] ?? null}
 							onArtifactRequestConsumed={handleArtifactRequestConsumed}
 							onOpenArtifact={handleOpenArtifact}
 							onOpenFiles={handleOpenFiles}

@@ -20,7 +20,12 @@ const mocks = vi.hoisted(() => ({
 	launchOptions: vi.fn(),
 	work: vi.fn(),
 	fileActions: vi.fn(),
+	historyActions: vi.fn(),
+	openSessionLink: vi.fn(),
+	previewUrl: vi.fn(async (host: string, id: string, url: string) => `http://proxy/${host}/${id}/${url.split("/").pop()}`),
 }));
+vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { previewUrl: mocks.previewUrl } } }));
+vi.mock("../../renderer/lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => mocks.openSessionLink }));
 vi.mock("../../renderer/lib/host-clients", () => ({
 	clientForSessionHost: () => ({
 		GET: mocks.get,
@@ -59,13 +64,13 @@ vi.mock("../../renderer/components/chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: {
 		newWorkDisabled?: boolean;
 		hideComposer?: boolean;
-	}) => (
+	}) => { mocks.historyActions(props); return (
 		<div>
 			{props.newWorkDisabled && props.hideComposer
 				? "Read-only history without a composer"
 				: "Writable history"}
 		</div>
-	),
+	); },
 }));
 vi.mock("../../renderer/components/TerminalPane", () => ({
 	TerminalPane: () => <div>Live terminal</div>,
@@ -363,4 +368,26 @@ it("never queries a local daemon in the thin client", async () => {
 	expect(
 		screen.queryByRole("button", { name: "Add task agent" }),
 	).not.toBeInTheDocument();
+});
+
+it.each([false, true])("opens artifacts beside the task agent transcript (locked: %s)", async (locked) => {
+	agents[0].taskAgentLocked = locked;
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: locked ? "Cross-check (locked)" : "Cross-check" }));
+	await screen.findByText(locked ? "Read-only history without a composer" : "Editable chat");
+	const props = (locked ? mocks.historyActions : mocks.fileActions).mock.lastCall![0];
+	props.onOpenArtifact({ path: "report.md" });
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "extra-2", hostId: "asb", source: "artifact", path: "report.md" });
+	if (locked) {
+		props.onSessionLinkOpen("ao://sessions/project/extra-2/artifacts/report.md");
+		expect(mocks.openSessionLink).toHaveBeenCalledWith("ao://sessions/project/extra-2/artifacts/report.md");
+	}
+});
+
+it("proxies artifact URLs through the selected agent's remote host", async () => {
+	agents[0].artifactFiles = [{ path: "report.md", name: "report.md", kind: "markdown", size: 20, updatedAt: "now", rawUrl: "http://daemon/report.md", inlineUrl: "http://daemon/inline" }];
+	setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	expect(mocks.previewUrl).toHaveBeenCalledWith("asb", "extra-2", "http://daemon/report.md");
+	expect(mocks.fileActions.mock.lastCall![0].session.artifactFiles[0]).toMatchObject({ rawUrl: "http://proxy/asb/extra-2/report.md", inlineUrl: undefined });
 });
