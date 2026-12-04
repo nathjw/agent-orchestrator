@@ -1,7 +1,8 @@
+import { useArtifactInspectorState, type ArtifactEditDraft } from "../lib/artifact-inspector-state";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { HtmlSourcePreview } from "../../thin-client/renderer/HtmlSourcePreview";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -172,13 +173,20 @@ export function FileContentPane({
 	// unmounts it, and coming back should not drop Rich preview.
 	const restoredMode = () =>
 		(rememberDisplayMode ? rememberedFileDisplayMode(useUiStore.getState(), uiSessionId, displayModePath, initialRequestKey) : undefined) ?? initialMode;
-	const [mode, setMode] = useState<FileViewMode>(restoredMode);
+	const ownerState = useArtifactInspectorState(sessionId, hostId);
+	const inspectorState = source.kind === "artifact" && !source.readOnly && source.savedVersion === undefined ? ownerState : undefined;
+	// Restore once per file identity; subsequent typing updates the retained copy
+	// without resetting the live editor or its original write fingerprint.
+	const retainedDraft = useMemo(() => source.kind === "artifact" && path ? inspectorState?.drafts.get(path) : undefined,
+		[inspectorState, path, source]);
+	const editBase = useRef<ArtifactEditDraft | undefined>(retainedDraft);
+	const [mode, setMode] = useState<FileViewMode>(() => retainedDraft ? "file" : restoredMode());
 	// An artifact has one view: its initial mode, which editing replaces until
 	// the edit is saved or cancelled. No display mode switch.
 	const singleView = source.kind === "artifact";
-	const [editing, setEditing] = useState(false);
+	const [editing, setEditing] = useState(Boolean(retainedDraft));
 	useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
-	const [draft, setDraft] = useState("");
+	const [draft, setDraft] = useState(retainedDraft?.content ?? "");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
 	const recordedChange = source.kind === "workspace" && Boolean(source.recordedChange);
@@ -248,18 +256,27 @@ export function FileContentPane({
 		if (query.data && sourceHighlightReady) onContentReady?.();
 	}, [onContentReady, query.data, sourceHighlightReady]);
 	useEffect(() => {
-		setMode(restoredMode());
-		setEditing(initialEditing && source.kind !== "snapshot");
-		setDraft("");
+		setMode(retainedDraft ? "file" : restoredMode());
+		setEditing(Boolean(retainedDraft) || (initialEditing && source.kind !== "snapshot"));
+		setDraft(retainedDraft?.content ?? "");
+		editBase.current = retainedDraft;
 		setSaveError("");
-	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
+	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath, retainedDraft]);
 	const selectMode = (next: FileViewMode) => {
 		setMode(next);
 		if (rememberDisplayMode && path) setFileDisplayMode(uiSessionId, displayModePath!, next, initialRequestKey);
 	};
 	useEffect(() => {
-		if (initialEditing && query.data) setDraft(query.data.content);
-	}, [initialEditing, initialRequestKey, path, query.data]);
+		if (initialEditing && query.data && !retainedDraft) {
+			editBase.current = { content: query.data.content, fileFingerprint: query.data.fileFingerprint };
+			setDraft(query.data.content);
+		}
+	}, [initialEditing, initialRequestKey, path, query.data, retainedDraft]);
+	useLayoutEffect(() => {
+		if (!inspectorState || source.kind !== "artifact" || !path) return;
+		if (editing && editBase.current) inspectorState.drafts.set(path, { content: draft, fileFingerprint: editBase.current.fileFingerprint });
+		else if (!editing) inspectorState.drafts.delete(path);
+	}, [draft, editing, inspectorState, path, source.kind]);
 	useEffect(() => {
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
@@ -273,7 +290,7 @@ export function FileContentPane({
 			if (source.kind === "artifact") {
 				const saved = await updateSessionArtifactFile({
 						content: draft,
-						expectedFileFingerprint: detail.fileFingerprint,
+						expectedFileFingerprint: editBase.current?.fileFingerprint ?? detail.fileFingerprint,
 						path,
 						sessionId,
 						hostId,
@@ -286,6 +303,7 @@ export function FileContentPane({
 				});
 				// The session's artifact list carries each file's modified time.
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+				if (inspectorState?.drafts.get(path)?.content === draft) inspectorState.drafts.delete(path);
 				setEditing(false);
 				setDraft("");
 				setMode(initialMode);
@@ -318,7 +336,7 @@ export function FileContentPane({
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, initialMode, inspectorState, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -409,7 +427,7 @@ export function FileContentPane({
 			) : null}
 			<CompleteFileView annotationRange={annotationRange} annotationReady={annotationReady}
 				annotation={newerLiveText ? { ...annotation, begin: () => {} } : annotation}
-				detail={displayDetail}
+				detail={singleView && editing && editBase.current ? { ...displayDetail, content: editBase.current.content } : displayDetail}
 				editing={editing && effectiveMode === "file"}
 				revealLine={initialLine ? { line: initialLine, requestKey: initialRequestKey } : undefined}
 				onEditChange={setDraft}
@@ -433,6 +451,7 @@ export function FileContentPane({
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} path={path} />;
 	const beginEditing = () => {
+		editBase.current = { content: detail.content, fileFingerprint: detail.fileFingerprint };
 		setMode("file");
 		cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		setDraft(detail.content);

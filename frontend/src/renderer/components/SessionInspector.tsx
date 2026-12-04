@@ -1,3 +1,4 @@
+import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
 import { TaskCostLimitEditor } from "./TaskCostLimit";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
@@ -276,6 +277,7 @@ export const SessionInspector = memo(function SessionInspector({
 	return (
 		<AppBrowserLinkContext.Provider value={openSessionLink}>
 		<div className="session-inspector contents">
+			<ArtifactInspectorStateProvider key={sessionUiKey(session?.id ?? "", hostId)}>
 			<SessionInspectorShellView
 				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
 				subagentsView={subagentsView}
@@ -330,6 +332,7 @@ export const SessionInspector = memo(function SessionInspector({
 				}
 				tabs={tabs}
 			/>
+			</ArtifactInspectorStateProvider>
 		</div>
 		</AppBrowserLinkContext.Provider>
 	);

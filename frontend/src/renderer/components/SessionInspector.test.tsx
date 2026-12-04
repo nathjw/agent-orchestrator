@@ -66,6 +66,12 @@ vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => navigateMock,
 }));
 
+vi.mock("./MarkdownEditor", () => ({
+  MarkdownEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) =>
+    <textarea aria-label="Markdown source" value={value} onChange={event => onChange(event.target.value)} />,
+}));
+vi.mock("../hooks/usePierreFileHighlight", () => ({ usePierreFileHighlightReady: () => true }));
+
 vi.mock("../lib/preview-mode", () => ({
   usesPreviewWorkspaceData: false,
 }));
@@ -1946,6 +1952,47 @@ describe("SessionInspector Artifacts section", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Artifacts" }));
     expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("child.md")).toBeVisible();
+  });
+
+  it.each(["cancel", "save"])("retains separate artifact edits across owner switches until %s", async (finish) => {
+    const original = "# Original lead";
+    let leadContent = original;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => new Response(String(input).includes("child") ? "# Original child" : leadContent));
+    putMock.mockResolvedValue({ data: { fileFingerprint: "saved", path: "report.md", size: 20 } });
+    const file = artifact({ path: "report.md", kind: "markdown", registered: true, rawUrl: "http://ao-preview-artifact.lead.localhost:3001/report.md?raw=true" });
+    const lead = session([], { artifactFiles: [file] });
+    const child = session([], { id: "child", taskParentId: lead.id, artifactFiles: [{ ...file, rawUrl: "http://ao-preview-artifact.child.localhost:3001/report.md?raw=true" }] });
+    const request = { key: 1, path: "report.md" };
+    function Task() {
+      const [owner, setOwner] = useState(lead);
+      return <><button onClick={() => setOwner(lead)}>Lead tab</button><button onClick={() => setOwner(child)}>Child tab</button>
+        <SessionInspector session={lead} artifactSession={owner} artifactRequest={request} view="artifacts" />
+      </>;
+    }
+    try {
+      renderWithQuery(<Task />);
+      await screen.findByRole("heading", { name: "Original lead" });
+      await userEvent.click(screen.getByRole("button", { name: "report.md" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Edit file" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), { target: { value: "# Unsaved lead" } });
+      await userEvent.click(screen.getByRole("button", { name: "Child tab" }));
+      await screen.findByRole("heading", { name: "Original child" });
+      await userEvent.click(screen.getByRole("button", { name: "report.md" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Edit file" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), { target: { value: "# Unsaved child" } });
+      leadContent = "# Updated by agent";
+      await userEvent.click(screen.getByRole("button", { name: "Lead tab" }));
+      expect(await screen.findByRole("textbox", { name: "Markdown source" })).toHaveValue("# Unsaved lead");
+      await userEvent.click(screen.getByRole("button", { name: finish === "save" ? "Save" : "Cancel" }));
+      if (finish === "save") await waitFor(() => expect(putMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/artifact-files", expect.objectContaining({
+        params: { path: { sessionId: lead.id } }, body: expect.objectContaining({ content: "# Unsaved lead", path: "report.md", expectedFileFingerprint: "8e7b7f04a0736ba73432fa37b5e403a37f6b4e6cc0a89076d52c16a309db97e5" }),
+      })));
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Markdown source" })).toBeNull());
+      await userEvent.click(screen.getByRole("button", { name: "Child tab" }));
+      expect(await screen.findByRole("textbox", { name: "Markdown source" })).toHaveValue("# Unsaved child");
+      await userEvent.click(screen.getByRole("button", { name: "Lead tab" }));
+      await waitFor(() => expect(screen.queryByRole("textbox", { name: "Markdown source" })).toBeNull());
+    } finally { fetch.mockRestore(); }
   });
 
   it("previews the most recent artifacts and lists the rest by name behind Show more", () => {

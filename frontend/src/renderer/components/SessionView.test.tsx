@@ -4338,6 +4338,16 @@ describe("SessionView", () => {
 			expect(inspectorOpen()).toBe(open);
 			expect(useUiStore.getState().inspectorSessions[uiKey]).toMatchObject({ view: "summary", artifactsUnseen: true });
 			expect(useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`)?.title).toContain("new.md");
+			act(() => useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`)!.action!.run());
+			expect(await screen.findByText("selected new.md")).toBeVisible();
+			expect(screen.getByRole("textbox", { name: "Agent name" })).toBe(name);
+			expect(name).toHaveValue("Keep my investigation");
+			act(() => useUiStore.getState().setInspectorView(uiKey, "summary"));
+			fireEvent.click(screen.getByRole("button", { name: "open artifact feedback" }));
+			expect(await screen.findByText("selected report.html")).toBeVisible();
+			expect(screen.getByRole("textbox", { name: "Agent name" })).toBe(name);
+			expect(name).toHaveValue("Keep my investigation");
+
 		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 

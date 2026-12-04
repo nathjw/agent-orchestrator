@@ -1873,8 +1873,9 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 
 	const openArtifactForOwner = useCallback(
 		(target: { feedback?: boolean; path: string }, ownerId: string) => {
-			if (ownerId === sessionId) clearTaskAgent();
-			else selectTaskAgent(ownerId);
+			if (ownerId === sessionId) {
+				if (!creatingTaskAgent) clearTaskAgent();
+			} else selectTaskAgent(ownerId);
 			const ownerKey = sessionUiKey(ownerId, hostId);
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
@@ -1884,7 +1885,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				[ownerKey]: { feedback: target.feedback, path: target.path, key: (current[ownerKey]?.key ?? 0) + 1 },
 			}));
 		},
-		[clearTaskAgent, hostId, selectTaskAgent, sessionId, setInspectorOpen, transitionInspectorView],
+		[clearTaskAgent, creatingTaskAgent, hostId, selectTaskAgent, sessionId, setInspectorOpen, transitionInspectorView],
 	);
 	const artifactOwnerId = artifactSession?.id ?? sessionId;
 	const handleOpenArtifact = useCallback(

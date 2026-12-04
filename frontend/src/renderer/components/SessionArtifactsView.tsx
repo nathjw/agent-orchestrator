@@ -1,3 +1,4 @@
+import { useArtifactInspectorState } from "../lib/artifact-inspector-state";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useBackNavigation } from "../lib/back-navigation";
@@ -552,7 +553,8 @@ export function SessionArtifactsView({
 	const [image, setImage] = useState<{ url: string; artifact: SessionArtifact; uiKey: string } | null>(null);
 	const [imageContent, setImageContent] = useState<HTMLDivElement | null>(null);
 	const imageOpener = useRef<HTMLElement | null>(null);
-	const [selectedPath, setSelectedPath] = useState<string | null>(null);
+	const retainedState = useArtifactInspectorState(session.id, hostId);
+	const [selectedPath, setSelectedPath] = useState<string | null>(retainedState?.selectedPath ?? null);
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
 	// later (deleted here or by the agent) is gone, not on its way.
@@ -571,7 +573,8 @@ export function SessionArtifactsView({
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
 
-	useEffect(() => { setImage(null); setSelectedPath(null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey]);
+	useEffect(() => { setImage(null); setSelectedPath(retainedState?.selectedPath ?? null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey, retainedState]);
+	useEffect(() => { if (retainedState) retainedState.selectedPath = selectedPath; }, [retainedState, selectedPath]);
 	// History is per file: opening another one starts on its live content.
 	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
 	// Every file, and each look at its page or source, opens at fit.
@@ -615,14 +618,15 @@ export function SessionArtifactsView({
 	}, [imageContent, onViewerEngagedChange]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
 	useEffect(() => {
-		if (request) {
+		if (request && (!retainedState || request.key !== retainedState.requestKey)) {
+			if (retainedState) retainedState.requestKey = request.key;
 			setImage(null);
 			setEditingPath(null);
 			setHtmlSourcePath(null);
 			setSelectedPath(request.path);
 			setAwaitedPath(request.path);
 		}
-	}, [request]);
+	}, [request, retainedState]);
 
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.
