@@ -965,3 +965,37 @@ func TestPinnedImportLaunchPathKeepsTheRelocatedFolder(t *testing.T) {
 		t.Fatalf("outside folder error is not a user notice: %v", err)
 	}
 }
+
+func TestImportedGeneratedBranchPrefix(t *testing.T) {
+	for _, prefix := range []string{"", "work"} {
+		for _, kind := range []domain.ProjectKind{domain.ProjectKindSingleRepo, domain.ProjectKindWorkspace} {
+			t.Run(prefix+"/"+string(kind), func(t *testing.T) {
+				m, st, _, _ := newGitTaskPreparationManager(t)
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				m.dataDir = filepath.Join(home, ".ao", "dev", "data")
+				project := st.projects["mer"]
+				project.Kind, project.Config.SessionPrefix = kind, prefix
+				st.projects["mer"] = project
+				rec := domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeChat}
+				rec.Metadata.ImportSource = &domain.SessionImportSource{NativeID: "thread-1", CWD: filepath.Join(t.TempDir(), "gone")}
+				st.sessions[rec.ID] = rec
+				ready, err := m.prepareImportedWorkspace(context.Background(), rec, project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := prefix
+				if want == "" {
+					want = "ao"
+				}
+				want += "/dev/mer-1/import"
+				if ready.Metadata.Branch != want {
+					t.Fatalf("branch = %q, want %q", ready.Metadata.Branch, want)
+				}
+				if got := strings.TrimSpace(runManagerGit(t, ready.Metadata.WorkspacePath, "branch", "--show-current")); got != want {
+					t.Fatalf("Git branch = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}

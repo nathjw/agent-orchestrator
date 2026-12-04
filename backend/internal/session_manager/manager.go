@@ -1448,7 +1448,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if prep != nil {
 		branch = prep.record.Metadata.Branch
 	} else if branch == "" {
-		branch = DefaultSpawnBranch(id, cfg.Kind, sessionPrefix(project), projectKind, m.dataDir)
+		branch = DefaultSpawnBranch(id, cfg.Kind, project, projectKind, m.dataDir)
 	}
 
 	// An asynchronous Chat spawn stops here and answers the caller. Everything
@@ -2242,6 +2242,10 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		return ws, nil, nil
 	}
 
+	fallback := ""
+	if cfg.Branch == "" {
+		fallback = generatedBranchFallback(branch)
+	}
 	projectKind := project.Kind.WithDefault()
 	if cfg.ProjectID == "" {
 		projectKind = domain.ProjectKindScratch
@@ -2257,6 +2261,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			Kind:             cfg.Kind,
 			SessionPrefix:    sessionPrefix(project),
 			Branch:           branch,
+			BranchFallback:   fallback,
 			FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
@@ -2313,6 +2318,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		Kind:             cfg.Kind,
 		SessionPrefix:    sessionPrefix(project),
 		Branch:           branch,
+		BranchFallback:   fallback,
 		FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 		RequireNewBranch: cfg.RequireNewBranch,
 		RootRepoPath:     project.Path,
@@ -6324,43 +6330,48 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 	return rec
 }
 
-func defaultSessionBranch(id domain.SessionID, kind domain.SessionKind, prefix, branchNamespace string) string {
+func defaultSessionBranch(id domain.SessionID, kind domain.SessionKind, project domain.ProjectRecord, branchNamespace string) string {
 	if kind == domain.KindOrchestrator {
-		return aoBranch(branchNamespace, prefix+"-orchestrator")
+		return aoBranch(project.Config.SessionPrefix, branchNamespace, sessionPrefix(project)+"-orchestrator")
 	}
 	// A fresh, unique branch per worker session: gitworktree can't add a worktree
 	// on a branch already checked out elsewhere (e.g. main). Put the root work
 	// branch under a session namespace so sibling PR branches such as
-	// ao/<session>/<topic> remain valid Git refs.
-	return aoBranch(branchNamespace, string(id), "root")
+	// <prefix>/<session>/<topic> remain valid Git refs.
+	return aoBranch(project.Config.SessionPrefix, branchNamespace, string(id), "root")
 }
 
 // DefaultSpawnBranch returns AO's generated work branch for a spawn. Explicit
 // user-provided branches bypass this helper.
-func DefaultSpawnBranch(id domain.SessionID, kind domain.SessionKind, prefix string, projectKind domain.ProjectKind, dataDir string) string {
+func DefaultSpawnBranch(id domain.SessionID, kind domain.SessionKind, project domain.ProjectRecord, projectKind domain.ProjectKind, dataDir string) string {
 	if projectKind == domain.ProjectKindScratch {
 		return ""
 	}
 	branchNamespace := generatedBranchNamespace(dataDir)
 	if projectKind == domain.ProjectKindWorkspace {
-		return aoBranch(branchNamespace, string(id))
+		return aoBranch(project.Config.SessionPrefix, branchNamespace, string(id))
 	}
-	return defaultSessionBranch(id, kind, prefix, branchNamespace)
+	return defaultSessionBranch(id, kind, project, branchNamespace)
 }
 
-// DefaultOrchestratorBranch returns the generated canonical orchestrator branch
-// for a project in the current data-dir namespace.
-func DefaultOrchestratorBranch(prefix, dataDir string) string {
-	return defaultSessionBranch("", domain.KindOrchestrator, prefix, generatedBranchNamespace(dataDir))
-}
-
-func aoBranch(namespace string, parts ...string) string {
-	all := []string{"ao"}
+func aoBranch(prefix, namespace string, parts ...string) string {
+	prefix = domain.ResolveSessionBranchPrefix(prefix)
+	all := []string{prefix}
 	if namespace != "" {
 		all = append(all, namespace)
 	}
 	all = append(all, parts...)
 	return strings.Join(all, "/")
+}
+
+// generatedBranchFallback retains the former namespace if a repository has a
+// local or known remote ref at the configured prefix (main blocks main/task/root).
+func generatedBranchFallback(branch string) string {
+	_, suffix, ok := strings.Cut(branch, "/")
+	if !ok {
+		return ""
+	}
+	return "ao/" + suffix
 }
 
 func generatedBranchNamespace(dataDir string) string {

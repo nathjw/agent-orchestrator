@@ -14,8 +14,9 @@ import (
 //
 // Only fields with a live consumer are modeled: DefaultBranch, Env, Symlinks,
 // PostCreate, AgentConfig, prompt rules, and the role overrides are consumed at
-// spawn; SessionPrefix feeds the display prefix. Settings whose consumers do not
-// yet exist (tracker/SCM per-project config) are intentionally absent and land in
+// spawn; SessionPrefix feeds session naming and generated branch prefixes.
+// Settings whose consumers do not yet exist (tracker/SCM per-project config)
+// are intentionally absent and land in
 // focused follow-up PRs alongside the code that reads them.
 type ProjectConfig struct {
 	// CanonicalRepoURL explicitly trusts one upstream repository for PR claims.
@@ -24,7 +25,8 @@ type ProjectConfig struct {
 	// DefaultBranch is the base branch new session worktrees are created from.
 	// Empty and DefaultBranchAuto both mean infer each repository's Git default.
 	DefaultBranch string `json:"defaultBranch,omitempty"`
-	// SessionPrefix overrides the displayed session-id prefix.
+	// SessionPrefix overrides session naming and the generated Git branch prefix.
+	// Empty preserves derived session naming and the ao/ branch prefix.
 	SessionPrefix string `json:"sessionPrefix,omitempty"`
 
 	// Env are extra environment variables forwarded into worker session
@@ -238,7 +240,7 @@ func (c ProjectConfig) Validate() error {
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
 	}
-	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
+	if err := validateSessionPrefix(c.SessionPrefix); err != nil {
 		return err
 	}
 	seenEnv := make(map[string]bool, len(c.Env))
@@ -316,6 +318,35 @@ func validateNoWhitespaceField(name, value string) error {
 	}
 	if strings.TrimSpace(value) != value {
 		return fmt.Errorf("%s: must not have leading or trailing whitespace", name)
+	}
+	return nil
+}
+
+// ResolveSessionBranchPrefix returns the prefix for newly generated Git branches.
+// Older saved settings may be invalid as a ref component (for example team.lock).
+// Keep their former ao/ namespace without changing stored session naming; config
+// writes still reject those values through validateSessionPrefix.
+func ResolveSessionBranchPrefix(value string) string {
+	prefix := strings.TrimSpace(value)
+	if prefix == "" || validateSessionPrefix(prefix) != nil {
+		return "ao"
+	}
+	return prefix
+}
+
+func validateSessionPrefix(value string) error {
+	if err := validateNameComponent("sessionPrefix", value); err != nil {
+		return err
+	}
+	if prefix := strings.TrimSpace(value); prefix != "" {
+		// A prefix is one ref component and also starts generated branch names.
+		if strings.HasPrefix(prefix, ".") || strings.HasPrefix(prefix, "-") ||
+			strings.HasSuffix(prefix, ".") || strings.HasSuffix(prefix, ".lock") ||
+			strings.Contains(prefix, "..") || strings.Contains(prefix, "@{") ||
+			strings.ContainsAny(prefix, " ~^:?*[\\") ||
+			strings.ContainsFunc(prefix, func(r rune) bool { return r < 32 || r == 127 }) {
+			return fmt.Errorf("sessionPrefix: must be a valid Git branch prefix")
+		}
 	}
 	return nil
 }

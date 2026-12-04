@@ -643,9 +643,18 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	if expected := project.Config.Orchestrator.Harness; expected != "" && sess.Harness != expected {
 		return orchestratorReplacementUnverified("new session %s uses harness %q, want %q", sess.ID, sess.Harness, expected)
 	}
-	expectedBranch := sessionmanager.DefaultOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
+	expectedBranch := sessionmanager.DefaultSpawnBranch(sess.ID, sess.Kind, project, project.Kind.WithDefault(), s.dataDir)
 	if branch := sess.Metadata.Branch; branch != "" && !isOrchestratorBranch(branch, expectedBranch) {
-		return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
+		// A terminated orchestrator can leave a dirty worktree at its managed
+		// path. The workspace adapter reuses that checkout without renaming it,
+		// including the ao/ branch created before prefixes controlled branches.
+		// Both project kinds also fall back to ao/ when a local or remote parent ref
+		// blocks the configured prefix in any repository.
+		_, suffix, _ := strings.Cut(expectedBranch, "/")
+		legacy := "ao/" + suffix
+		if sess.Metadata.WorkspacePath == "" || !isOrchestratorBranch(branch, legacy) {
+			return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
+		}
 	}
 	return nil
 }
@@ -669,17 +678,6 @@ func isOrchestratorBranch(branch, expected string) bool {
 	}
 	_, err := strconv.Atoi(n)
 	return err == nil
-}
-
-func serviceSessionPrefix(project domain.ProjectRecord) string {
-	if p := strings.TrimSpace(project.Config.SessionPrefix); p != "" {
-		return p
-	}
-	id := project.ID
-	if len(id) <= 12 {
-		return id
-	}
-	return id[:12]
 }
 
 func newestSession(sessions []domain.Session) domain.Session {

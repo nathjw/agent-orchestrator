@@ -975,6 +975,10 @@ func TestMatchSession_RenamedTaskKeepsTemporaryNamespace(t *testing.T) {
 		{"single-repo sibling", "ao/fix-login/root", "ao/p-1/root", "ao/p-1/fix", false},
 		{"pushed temporary root", "ao/fix-login/root", "ao/p-1/root", "ao/p-1/root", false},
 		{"dev namespace sibling", "ao/dev/fix-login/root", "ao/dev/p-1/root", "ao/dev/p-1/fix", false},
+		{"custom root sibling", "work/login/root", "work/p-1/root", "work/p-1/fix", false},
+		{"custom workspace sibling", "work/login/root", "work/p-1", "work/p-1-fix", true},
+		{"custom workspace collision", "work/login/root", "work/p-1-2", "work/p-1-2-fix", true},
+		{"custom dev workspace collision", "work/dev/login/root", "work/dev/p-1-2", "work/dev/p-1-2-fix", true},
 		{"workspace hyphen sibling", "ao/fix-login/root", "ao/p-1", "ao/p-1-fix", true},
 	} {
 		sr := sessionRepo{session: domain.SessionRecord{ID: "p-1", TemporaryBranch: tc.temporary}, branch: tc.branch, workspace: tc.workspace}

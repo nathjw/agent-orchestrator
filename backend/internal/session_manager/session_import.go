@@ -437,7 +437,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		created := ws.Path == ""
 		copyFrom := source.CWD
 		overrides := map[string]string{}
-		branch := "ao/" + string(rec.ID) + "/import"
+		branch := aoBranch(project.Config.SessionPrefix, generatedBranchNamespace(m.dataDir), string(rec.ID), "import")
 		var err error
 		var workspaceProject *ports.WorkspaceProjectInfo
 		var diffSHA, diffRef string
@@ -473,7 +473,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 				return rec, err
 			}
 			if created {
-				ws, err = m.workspace.Create(ctx, ports.WorkspaceConfig{ProjectID: rec.ProjectID, SessionID: rec.ID, Kind: rec.Kind, SessionPrefix: sessionPrefix(project), Branch: branch, FreshBranch: true, BaseRef: sha, StartRef: sha})
+				ws, err = m.workspace.Create(ctx, ports.WorkspaceConfig{ProjectID: rec.ProjectID, SessionID: rec.ID, Kind: rec.Kind, SessionPrefix: sessionPrefix(project), Branch: branch, BranchFallback: generatedBranchFallback(branch), FreshBranch: true, BaseRef: sha, StartRef: sha})
 				if err != nil {
 					return rec, err
 				}

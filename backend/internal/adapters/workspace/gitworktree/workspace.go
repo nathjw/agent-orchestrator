@@ -292,6 +292,12 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 	if err := w.validateBranch(ctx, repo, cfg.Branch); err != nil {
 		return ports.WorkspaceInfo{}, err
 	}
+	if cfg.BranchFallback != "" {
+		cfg.Branch, err = w.resolveGeneratedBranch(ctx, []string{repo}, cfg.Branch, cfg.BranchFallback)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
+	}
 	if cfg.RequireNewBranch {
 		exists, err := w.branchNameTaken(ctx, repo, cfg.Branch, true)
 		if err != nil {
@@ -474,6 +480,16 @@ func (w *Workspace) CreateWorkspaceProject(ctx context.Context, cfg ports.Worksp
 		})
 	}
 	requestedBranch := firstNonEmpty(cfg.Branch, defaultSessionBranchName(cfg.SessionID))
+	if cfg.BranchFallback != "" {
+		repoPaths := make([]string, len(repos))
+		for i, repo := range repos {
+			repoPaths[i] = repo.repoPath
+		}
+		requestedBranch, err = w.resolveGeneratedBranch(ctx, repoPaths, requestedBranch, cfg.BranchFallback)
+		if err != nil {
+			return ports.WorkspaceProjectInfo{}, err
+		}
+	}
 	existing := make(map[int]struct{}, len(repos))
 	recovering := false
 	for i, repo := range repos {

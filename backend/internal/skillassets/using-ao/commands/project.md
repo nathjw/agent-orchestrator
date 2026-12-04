@@ -153,7 +153,7 @@ ao project set-config <id> [flags]
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
 | `--pre-remove stringArray` | Command to run before workspace removal (repeatable) | - |
-| `--session-prefix string` | Displayed session-id prefix | - |
+| `--session-prefix string` | Session naming and generated Git branch prefix; empty keeps derived session names and `ao/` branches | - |
 | `--symlink stringArray` | Repo-relative path to symlink into workspaces (repeatable) | - |
 | `--tracker-assignee string` | Issue assignee required for tracker intake eligibility | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
@@ -205,3 +205,26 @@ ao project set-config agent-orchestrator --agent-rules-file docs/ao-worker-rules
 ao project set-config agent-orchestrator --tracker-intake \
   --tracker-repo owner/repo --tracker-assignee alice
 ```
+
+A Session prefix of `work` generates task branches such as `work/login-fix/root`.
+The prefix must be a valid single Git branch component (no slashes, spaces,
+control characters or Git ref metacharacters). Development branches retain the
+`<prefix>/dev/` namespace. Changes apply to newly generated branches only; existing
+session branches and explicit per-task branch overrides are unchanged.
+
+Previously saved prefixes that are invalid Git branch components (such as
+`team.lock`) retain `ao/` for generated branches until the setting is corrected.
+Their stored value and session naming are preserved. A preserved orchestrator
+checkout keeps its existing branch and uncommitted work when reused.
+
+If an existing local or known remote-tracking branch blocks the configured namespace (for example `main`
+blocks `main/task/root`), generated branches use `ao/` instead. Workspace projects
+check the root and all child repositories first and select the same branch
+namespace everywhere. If `ao/` is blocked too, choose a different Session prefix.
+Explicit per-task branches are never switched to a fallback namespace.
+
+Namespace checks conservatively consider all known remote-tracking branches,
+matching generated-branch collision handling. A failed-start retry keeps its
+recorded branch, including explicit choices; if that branch becomes blocked after
+the workspace is removed, clear the conflict before retrying. Recovery does not
+silently switch to a fallback branch.
