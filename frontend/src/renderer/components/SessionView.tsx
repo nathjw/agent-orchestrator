@@ -1871,17 +1871,25 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		);
 	}, [hostId, queryClient, sessionId, t]);
 
-	const handleOpenArtifact = useCallback(
-		(target: { feedback?: boolean; path: string }) => {
+	const openArtifactForOwner = useCallback(
+		(target: { feedback?: boolean; path: string }, ownerId: string) => {
+			if (ownerId === sessionId) clearTaskAgent();
+			else selectTaskAgent(ownerId);
+			const ownerKey = sessionUiKey(ownerId, hostId);
 			setFilesPoppedOut(false);
 			transitionInspectorView("artifacts");
 			setInspectorOpen(true);
 			setArtifactRequestsBySession((current) => ({
 				...current,
-				[artifactSessionKey]: { feedback: target.feedback, path: target.path, key: (current[artifactSessionKey]?.key ?? 0) + 1 },
+				[ownerKey]: { feedback: target.feedback, path: target.path, key: (current[ownerKey]?.key ?? 0) + 1 },
 			}));
 		},
-		[sessionId, setInspectorOpen, transitionInspectorView, artifactSessionKey],
+		[clearTaskAgent, hostId, selectTaskAgent, sessionId, setInspectorOpen, transitionInspectorView],
+	);
+	const artifactOwnerId = artifactSession?.id ?? sessionId;
+	const handleOpenArtifact = useCallback(
+		(target: { feedback?: boolean; path: string }) => openArtifactForOwner(target, artifactOwnerId),
+		[artifactOwnerId, openArtifactForOwner],
 	);
 
 	// Newly registered artifacts open unless Files is in use; then badge Artifacts.
@@ -1891,49 +1899,67 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// read lands the baseline keeps absorbing what it sees.
 	// A local session whose listing failed reads as having none; the next good
 	// read can then open an existing artifact, which is harmless.
-	const registeredArtifactsBaselineRef = useRef<{ sessionId: string; keys: Set<string>; settled: boolean } | null>(null);
-	const artifactFiles = artifactSession?.artifactFiles;
-	const artifactListUnsettled = taskAgents.activeSession ? taskAgents.artifactsUnsettled : (Boolean(hostId) && remoteSessionQuery.isStale);
+	const registeredArtifactsBaselineRef = useRef<{
+		taskKey: string;
+		owners: Map<string, { keys: Set<string>; settled: boolean }>;
+	}>({ taskKey: uiSessionId, owners: new Map() });
+	const artifactFiles = session?.artifactFiles;
+	const artifactListUnsettled = Boolean(hostId) && remoteSessionQuery.isStale;
+	const agentSessions = taskAgents.sessions;
+	const agentArtifactsUnsettled = taskAgents.artifactsUnsettled;
 	useEffect(() => {
 		if (!hasInspector) return;
-		const registered = (artifactFiles ?? []).filter((file) => file.registered);
+		if (registeredArtifactsBaselineRef.current.taskKey !== uiSessionId) {
+			registeredArtifactsBaselineRef.current = { taskKey: uiSessionId, owners: new Map() };
+		}
+		const baselines = registeredArtifactsBaselineRef.current.owners;
+		const owners = [
+			{ id: sessionId, files: artifactFiles, unsettled: artifactListUnsettled },
+			...agentSessions.map(agent => ({ id: agent.id, files: agent.artifactFiles, unsettled: agentArtifactsUnsettled })),
+		];
+		const added: Array<{ ownerId: string; file: SessionArtifact }> = [];
 		const keyOf = (file: SessionArtifact) => file.id ?? file.path;
-		const baseline = registeredArtifactsBaselineRef.current;
-		if (!baseline || baseline.sessionId !== artifactSessionKey) {
-			registeredArtifactsBaselineRef.current = { sessionId: artifactSessionKey, keys: new Set(registered.map(keyOf)), settled: !artifactListUnsettled };
-			return;
+		for (const owner of owners) {
+			const registered = (owner.files ?? []).filter(file => file.registered);
+			const baseline = baselines.get(owner.id);
+			if (!baseline) {
+				baselines.set(owner.id, { keys: new Set(registered.map(keyOf)), settled: !owner.unsettled });
+				continue;
+			}
+			if (!baseline.settled) {
+				for (const file of registered) baseline.keys.add(keyOf(file));
+				baseline.settled = !owner.unsettled;
+				continue;
+			}
+			// A rename keeps its id; old paths also identify files without ids.
+			for (const file of registered) {
+				if (!baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some(previous => baseline.keys.has(previous))) {
+					added.push({ ownerId: owner.id, file });
+				}
+				baseline.keys.add(keyOf(file));
+			}
 		}
-		if (!baseline.settled) {
-			for (const file of registered) baseline.keys.add(keyOf(file));
-			baseline.settled = !artifactListUnsettled;
-			return;
-		}
-		// A rename keeps its id; a file without one counts as known under an old path.
-		const added = registered.filter(
-			(file) => !baseline.keys.has(keyOf(file)) && !(file.previousPaths ?? []).some((previous) => baseline.keys.has(previous)),
-		);
-		for (const file of registered) baseline.keys.add(keyOf(file));
 		if (added.length === 0 || terminated) return;
 		const { isInspectorOpen, inspectorSessions } = useUiStore.getState();
 		const inspector = inspectorSessions[uiSessionId];
+		// Keep the current transcript when another owner registers output. The
+		// notification explicitly selects its owner when the reader opens it.
 		const busy = filesPoppedOut
-			|| Boolean(isInspectorOpen && inspector?.view === "files");
-		const newest = added.reduce((latest, file) => ((Date.parse(file.updatedAt) || 0) > (Date.parse(latest.updatedAt) || 0) ? file : latest));
+			|| Boolean(isInspectorOpen && inspector?.view === "files")
+			|| added.some(entry => entry.ownerId !== artifactOwnerId);
+		const newest = added.reduce((latest, entry) => ((Date.parse(entry.file.updatedAt) || 0) > (Date.parse(latest.file.updatedAt) || 0) ? entry : latest));
+		const open = () => openArtifactForOwner({ path: newest.file.path }, newest.ownerId);
 		if (busy) {
 			setArtifactsUnseen(uiSessionId, true);
-			// The badge sits on the rail, which maximized Files cover and a
-			// screen reader does not announce; the toast stays above overlays and
-			// is a polite status. One per session, so a burst of screenshots
-			// replaces it rather than stacking.
-			showGlobalToast(t("artifacts.newArtifact", { name: newest.name }), undefined, {
+			showGlobalToast(t("artifacts.newArtifact", { name: newest.file.name }), undefined, {
 				tone: "info",
 				dedupeKey: `artifact-registered:${uiSessionId}`,
-				action: { label: t("artifacts.openNew"), run: () => handleOpenArtifact({ path: newest.path }) },
+				action: { label: t("artifacts.openNew"), run: open },
 			});
 			return;
 		}
-		handleOpenArtifact({ path: newest.path });
-	}, [artifactSessionKey, artifactFiles, filesPoppedOut, handleOpenArtifact, artifactListUnsettled, hasInspector, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
+		open();
+	}, [agentArtifactsUnsettled, agentSessions, artifactOwnerId, artifactFiles, artifactListUnsettled, filesPoppedOut, hasInspector, openArtifactForOwner, sessionId, setArtifactsUnseen, showGlobalToast, t, terminated, uiSessionId]);
 
 	// The toast's Open writes this session's inspector state through its own
 	// closure, so it must not outlive the session it was raised for.
@@ -1941,7 +1967,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		const dedupeKey = `artifact-registered:${uiSessionId}`;
 		const { dismissGlobalToast, globalToasts } = useUiStore.getState();
 		for (const toast of globalToasts) if (toast.dedupeKey === dedupeKey) dismissGlobalToast(toast.nonce);
-	}, [artifactSessionKey, uiSessionId]);
+	}, [uiSessionId]);
 
 	// A file written moments ago, or one past the artifact list cap, is not in
 	// the cached session, and the Files inspector can only show listed
@@ -1957,10 +1983,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 					.find((candidate) => candidate.id === sessionId);
 				if (!listed(refreshed?.artifactFiles)) return false;
 			}
-			handleOpenArtifact({ path });
+			openArtifactForOwner({ path }, sessionId);
 			return true;
 		},
-		[handleOpenArtifact, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
+		[openArtifactForOwner, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
 	);
 
 	const revealResolvedWorkspaceFile = useCallback(

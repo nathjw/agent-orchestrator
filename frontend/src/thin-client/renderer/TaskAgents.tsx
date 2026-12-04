@@ -152,13 +152,11 @@ export function useTaskAgents(
 		if (agents?.some((agent) => agent.id === id && agent.taskAgentArchived)) setShowArchived(true);
 	}, [agents]);
 	const selectedAgent = agents?.find((agent) => agent.id === selected);
-	const activeSession = useMemo(
-		() =>
-			selectedAgent && session
-				? workspaceAgent(selectedAgent, session, hostId)
-				: undefined,
-		[selectedAgent, session, hostId],
+	const sessions = useMemo(
+		() => session ? (agents ?? []).map((agent) => workspaceAgent(agent, session, hostId)) : [],
+		[agents, session, hostId],
 	);
+	const activeSession = sessions.find((agent) => agent.id === selected);
 	const readonly = Boolean(
 		selectedAgent && frozenAgent(selectedAgent, session),
 	);
@@ -517,6 +515,7 @@ export function useTaskAgents(
 	return {
 		tabs,
 		activeSession,
+		sessions,
 		select,
 		hasAgent,
 		artifactsUnsettled: !query.isFetchedAfterMount,

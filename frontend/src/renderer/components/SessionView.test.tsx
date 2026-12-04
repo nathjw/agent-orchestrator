@@ -252,6 +252,7 @@ vi.mock("./chat/SessionChatSurface", async () => {
 		session,
 		onOpenShell,
 		onOpenFile,
+		onOpenArtifact,
 		onOpenFileAnnotation,
 		headerActions,
 		sessionTabAction,
@@ -278,6 +279,7 @@ vi.mock("./chat/SessionChatSurface", async () => {
 		session: WorkspaceSession;
 		onOpenShell?: () => void;
 		onOpenFile?: (path: string, line?: number) => void;
+		onOpenArtifact?: (target: { path: string }) => void;
 		onOpenFileAnnotation?: import("../../shared/chat-file-reference").OpenFileAnnotation;
 		headerActions?: ReactNode;
 		sessionTabAction?: ReactNode;
@@ -347,11 +349,13 @@ vi.mock("./chat/SessionChatSurface", async () => {
 				{workspaceTabActions}
 				{tabStripAction}
 			</div>
+			{onOpenArtifact ? <button type="button" onClick={() => onOpenArtifact({ path: "report.md" })}>open chat artifact</button> : null}
 			{onOpenFile ? (
 				<>
 					<button type="button" onClick={() => onOpenFile("notes.txt", 120)}>
 						open chat basename
 					</button>
+					<button type="button" onClick={() => onOpenFile("/host/artifacts/sess-1/report.md")}>open lead absolute artifact</button>
 					<button type="button" onClick={() => onOpenFile("/Users/me/worktrees/s/src/App.tsx", 7)}>
 						open chat absolute path
 					</button>
@@ -632,6 +636,7 @@ vi.mock("./SessionInspector", () => ({
 		return (
 			<div>
 				<span data-testid="artifact-owner">{artifactSession?.id}</span>
+				<span data-testid="artifact-file-id">{artifactSession?.artifactFiles?.find(file => file.path === artifactRequest?.path)?.id}</span>
 				<button role="tab" type="button" data-view={view} onClick={() => onViewChange?.("summary")}>
 					Summary
 				</button>
@@ -4238,6 +4243,70 @@ describe("SessionView", () => {
 			act(() => useUiStore.getState().requestWorkspaceFileOpen("child", "other-host.md", "box-b", "artifact"));
 			expect(screen.queryByText("selected other-host.md")).toBeNull();
 		} finally { remoteClient.mockRestore(); vi.unstubAllEnvs(); }
+	});
+
+	it("opens a resolved lead artifact from an active child's absolute file link", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+		const lead = workerSession("sess-1");
+		lead.artifactFiles = [{ id: "lead-report", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
+		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Cross-check", harness: "codex", mode: "chat", artifactFiles: [{ ...lead.artifactFiles[0], id: "child-report" }] };
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [child] } }
+			: path.endsWith("/workspace/resolve") ? { data: { sessionId: lead.id, kind: "artifact", path: "report.md" } } : defaultGet(path, ...args));
+		try {
+			render(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId="child" />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child"));
+			fireEvent.click(within(screen.getByTestId("task-agent-surface")).getByRole("button", { name: "open chat artifact" }));
+			expect(await screen.findByText("selected report.md")).toBeVisible();
+			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("child-report");
+			fireEvent.click(within(screen.getByTestId("task-agent-surface")).getByRole("button", { name: "open lead absolute artifact" }));
+			await waitFor(() => expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("lead-report"));
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent("sess-1");
+			expect(screen.queryByTestId("task-agent-surface")).toBeNull();
+			expect(reviewGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", expect.objectContaining({ params: expect.objectContaining({ path: { sessionId: "sess-1" } }) }));
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("child", "report.md", "box-a", "artifact"));
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child");
+			expect(screen.getByText("selected report.md")).toBeVisible();
+			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("child-report");
+		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
+	});
+
+	it.each(["lead", "child"])("notifies about an inactive %s registration and retains its baseline on return", async (owner) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+		const lead = workerSession("sess-1");
+		lead.artifactFiles = [];
+		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Cross-check", harness: "codex", mode: "chat" };
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [child] } } : defaultGet(path, ...args));
+		const ownerId = owner === "lead" ? lead.id : child.id;
+		const otherId = owner === "lead" ? child.id : lead.id;
+		const uiKey = sessionUiKey(lead.id, "box-a");
+		const toast = () => useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`);
+		try {
+			const view = render(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "child" ? child.id : undefined} />);
+			await waitFor(() => expect(view.client.getQueryData(["task-agents", "box-a", lead.id])).toBeDefined());
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId));
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "lead" ? child.id : undefined} />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(otherId));
+			const files: NonNullable<WorkspaceSession["artifactFiles"]> = [{ id: `${owner}-new`, kind: "markdown", name: "new.md", path: "new.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
+			if (owner === "lead") lead.artifactFiles = files;
+			else act(() => view.client.setQueryData(["task-agents", "box-a", lead.id], [{ ...child, artifactFiles: files }]));
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "lead" ? child.id : undefined} />);
+			await waitFor(() => expect(toast()?.title).toContain("new.md"));
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.artifactsUnseen).toBe(true);
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent(otherId);
+			expect(screen.queryByText("selected new.md")).toBeNull();
+			const notice = toast()!;
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId={owner === "child" ? child.id : undefined} />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId));
+			expect(toast()?.nonce).toBe(notice.nonce);
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.artifactsUnseen).toBe(true);
+			act(() => notice.action!.run());
+			expect(await screen.findByText("selected new.md")).toBeVisible();
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent(ownerId);
+		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 
 	it("does not reveal a remote host's artifact that only its refetch after entry lists", () => {
