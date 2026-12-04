@@ -1430,7 +1430,13 @@ func workspaceHyphenBranch(sr sessionRepo, branch string) bool {
 	if !sr.workspace || sr.session.ID == "" {
 		return false
 	}
-	base := "ao/" + string(sr.session.ID)
+	// Match the recorded namespace, not today's project setting. Existing
+	// sessions keep their branch ownership after a prefix change.
+	parts := strings.Split(branch, "/")
+	if len(parts) != 2 && (len(parts) != 3 || parts[1] != "dev") {
+		return false
+	}
+	base := strings.Join(parts[:len(parts)-1], "/") + "/" + string(sr.session.ID)
 	if branch == base {
 		return true
 	}

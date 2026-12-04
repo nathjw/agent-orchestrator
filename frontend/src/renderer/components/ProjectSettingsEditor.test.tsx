@@ -37,7 +37,8 @@ describe("daemon project settings", () => {
 		const { save } = setup();
 		expect(screen.getByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Edit Default branch" })).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "Edit Session prefix" }))).toBe(true);
+		expect(Boolean(screen.queryByRole("button", { name: "Edit Session and branch prefix" }))).toBe(true);
+		expect(screen.getByText(/Empty keeps derived session names and ao\/ branches/)).toBeTruthy();
 		await edit("Project name", "Renamed project");
 		await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
 		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ displayName: "Renamed project", defaultBranch: "main" }));

@@ -209,7 +209,9 @@ func (m *Manager) renameTaskBranch(namer ports.WorkspaceTaskNamer, rec domain.Se
 	if project != nil {
 		info = *project
 	}
-	held, err := namer.RenameTaskBranch(ctx, info, aoBranch(generatedBranchNamespace(m.dataDir), slug, "root"))
+	// Keep the launch prefix even if project settings change while naming runs.
+	prefix, _, _ := strings.Cut(ws.Branch, "/")
+	held, err := namer.RenameTaskBranch(ctx, info, aoBranch(prefix, generatedBranchNamespace(m.dataDir), slug, "root"))
 	if err == nil && held.Root.Branch != ws.Branch {
 		recordErr := m.recordTaskBranch(ctx, rec.ID, ws.Branch, held)
 		if recordErr == nil {

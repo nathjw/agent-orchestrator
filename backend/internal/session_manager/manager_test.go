@@ -11969,7 +11969,8 @@ func TestOrchestratorWorkspaceBranchCollision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st, _, repo := newGitTaskPreparationManager(t)
 			project := st.projects["mer"]
-			branch := "ao/mer-orchestrator"
+			project.Config.SessionPrefix = "work"
+			branch := "work/work-orchestrator"
 			occupied := filepath.Join(t.TempDir(), "occupied")
 			runManagerGit(t, repo, "worktree", "add", "-b", branch, occupied, "main")
 			runManagerGit(t, repo, "branch", branch+"-2", "main")
@@ -12112,4 +12113,54 @@ func (f *fakeStore) SetSessionImportWorkspace(_ context.Context, id domain.Sessi
 	rec.UpdatedAt = now
 	f.sessions[id] = rec
 	return true, nil
+}
+
+func TestSpawnSessionPrefixBranches(t *testing.T) {
+	for _, prefix := range []string{"", "work"} {
+		for _, dev := range []bool{false, true} {
+			for _, projectKind := range []domain.ProjectKind{domain.ProjectKindSingleRepo, domain.ProjectKindWorkspace} {
+				for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
+					for _, explicit := range []string{"", "custom/branch"} {
+						t.Run(fmt.Sprintf("%s/%t/%s/%s/%s", prefix, dev, projectKind, kind, explicit), func(t *testing.T) {
+							m, st, _, _ := newManager()
+							home := t.TempDir()
+							t.Setenv("HOME", home)
+							m.dataDir = home
+							if dev {
+								m.dataDir = filepath.Join(home, ".ao", "dev", "data")
+							}
+							project := st.projects["mer"]
+							project.Kind, project.Config.SessionPrefix = projectKind, prefix
+							st.projects["mer"] = project
+							rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: kind, Branch: explicit})
+							if err != nil {
+								t.Fatal(err)
+							}
+							want := prefix
+							if want == "" {
+								want = "ao"
+							}
+							if dev {
+								want += "/dev"
+							}
+							want += "/" + string(rec.ID)
+							if projectKind == domain.ProjectKindSingleRepo {
+								if kind == domain.KindOrchestrator {
+									want = strings.TrimSuffix(want, string(rec.ID)) + sessionPrefix(project) + "-orchestrator"
+								} else {
+									want += "/root"
+								}
+							}
+							if explicit != "" {
+								want = explicit
+							}
+							if got := st.sessions[rec.ID].Metadata.Branch; got != want {
+								t.Fatalf("branch = %q, want %q", got, want)
+							}
+						})
+					}
+				}
+			}
+		}
+	}
 }

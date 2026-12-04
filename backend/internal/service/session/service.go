@@ -643,7 +643,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	if expected := project.Config.Orchestrator.Harness; expected != "" && sess.Harness != expected {
 		return orchestratorReplacementUnverified("new session %s uses harness %q, want %q", sess.ID, sess.Harness, expected)
 	}
-	expectedBranch := sessionmanager.DefaultOrchestratorBranch(serviceSessionPrefix(project), s.dataDir)
+	expectedBranch := sessionmanager.DefaultSpawnBranch(sess.ID, sess.Kind, project, project.Kind.WithDefault(), s.dataDir)
 	if branch := sess.Metadata.Branch; branch != "" && !isOrchestratorBranch(branch, expectedBranch) {
 		return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
 	}
@@ -669,17 +669,6 @@ func isOrchestratorBranch(branch, expected string) bool {
 	}
 	_, err := strconv.Atoi(n)
 	return err == nil
-}
-
-func serviceSessionPrefix(project domain.ProjectRecord) string {
-	if p := strings.TrimSpace(project.Config.SessionPrefix); p != "" {
-		return p
-	}
-	id := project.ID
-	if len(id) <= 12 {
-		return id
-	}
-	return id[:12]
 }
 
 func newestSession(sessions []domain.Session) domain.Session {

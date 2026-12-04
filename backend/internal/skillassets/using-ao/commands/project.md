@@ -153,7 +153,7 @@ ao project set-config <id> [flags]
 | `--permission string` | Permission mode: `default`, `accept-edits`, `auto`, `bypass-permissions` | - |
 | `--post-create stringArray` | Command to run after workspace creation (repeatable) | - |
 | `--pre-remove stringArray` | Command to run before workspace removal (repeatable) | - |
-| `--session-prefix string` | Displayed session-id prefix | - |
+| `--session-prefix string` | Session naming and generated Git branch prefix; empty keeps derived session names and `ao/` branches | - |
 | `--symlink stringArray` | Repo-relative path to symlink into workspaces (repeatable) | - |
 | `--tracker-assignee string` | Issue assignee required for tracker intake eligibility | - |
 | `--tracker-intake` | Opt this project into GitHub or GitLab issue intake; inert unless the daemon also has `AO_TRACKER_INTAKE=on` | Disabled |
@@ -205,3 +205,9 @@ ao project set-config agent-orchestrator --agent-rules-file docs/ao-worker-rules
 ao project set-config agent-orchestrator --tracker-intake \
   --tracker-repo owner/repo --tracker-assignee alice
 ```
+
+A Session prefix of `work` generates task branches such as `work/login-fix/root`.
+The prefix must be a valid single Git branch component (no slashes, spaces,
+control characters or Git ref metacharacters). Development branches retain the
+`<prefix>/dev/` namespace. Changes apply to newly generated branches only; existing
+session branches and explicit per-task branch overrides are unchanged.

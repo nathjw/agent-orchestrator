@@ -26,7 +26,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 |---|---|---|
 | `--notify on-completion\|none` | Daemon completion wakeup or explicit opt-out | Required for private agent-originated work |
 | `--request-id string` | Stable tracked-work ID; reuse only for an exact retry | Generated with on-completion |
-| `--branch string` | Branch for the session worktree | `ao/<session-id>/root` |
+| `--branch string` | Branch for the session worktree | `<session-prefix>/<session-id>/root` (`ao` if unset) |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |

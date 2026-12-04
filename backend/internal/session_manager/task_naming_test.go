@@ -93,67 +93,79 @@ func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness doma
 // The agent starts in the checkout it was created in, before naming answers.
 // Naming then renames only the branch; the folder never moves.
 func TestTaskNamingAfterAgentLaunch(t *testing.T) {
-	for _, prepared := range []bool{false, true} {
-		for _, spawn := range []struct {
-			mode  domain.SessionMode
-			async bool
-		}{{domain.SessionModeChat, true}, {domain.SessionModeChat, false}, {domain.SessionModeTUI, false}} {
-			mode := spawn.mode
-			t.Run(string(mode)+"/async="+map[bool]string{false: "false", true: "true"}[spawn.async]+"/prepared="+map[bool]string{false: "false", true: "true"}[prepared], func(t *testing.T) {
-				m, st, _, _ := newGitTaskPreparationManager(t)
-				m.dataDir = t.TempDir()
-				launcher := &taskNamingLauncher{result: `{"title":"Fix login redirect","slug":"fix-login-redirect"}`, gate: make(chan struct{})}
-				m.chat = launcher
-				var token domain.TaskPreparationToken
-				var err error
-				if prepared {
-					token, err = m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+	for _, prefix := range []string{"", "work"} {
+		for _, prepared := range []bool{false, true} {
+			for _, spawn := range []struct {
+				mode  domain.SessionMode
+				async bool
+			}{{domain.SessionModeChat, true}, {domain.SessionModeChat, false}, {domain.SessionModeTUI, false}} {
+				mode := spawn.mode
+				t.Run(prefix+"/"+string(mode)+"/async="+map[bool]string{false: "false", true: "true"}[spawn.async]+"/prepared="+map[bool]string{false: "false", true: "true"}[prepared], func(t *testing.T) {
+					m, st, _, _ := newGitTaskPreparationManager(t)
+					m.dataDir = t.TempDir()
+					project := st.projects["mer"]
+					project.Config.SessionPrefix = prefix
+					st.projects["mer"] = project
+					wantPrefix := prefix
+					if wantPrefix == "" {
+						wantPrefix = "ao"
+					}
+					launcher := &taskNamingLauncher{result: `{"title":"Fix login redirect","slug":"fix-login-redirect"}`, gate: make(chan struct{})}
+					m.chat = launcher
+					var token domain.TaskPreparationToken
+					var err error
+					if prepared {
+						token, err = m.PrepareTaskWorkspace(context.Background(), st.projects["mer"])
+						if err != nil {
+							t.Fatal(err)
+						}
+					}
+					cfg := asyncChatSpawnConfig("Fix login redirect after expiry")
+					cfg.RequestedMode, cfg.NameFromPrompt, cfg.TaskPreparation, cfg.Async = mode, true, token, spawn.async
+					cfg.DisplayName = "Fix login redirect after expiry"
+					cfg.AgentConfig.Model, cfg.AgentConfig.Effort = "gpt-5.4", "low"
+					var work []func()
+					m.runBackground = func(fn func()) { work = append(work, fn) }
+					if !spawn.async {
+						m.runBackground = func(fn func()) { go fn() }
+					}
+					rec, _, _, err := m.Spawn(context.Background(), cfg)
 					if err != nil {
 						t.Fatal(err)
 					}
-				}
-				cfg := asyncChatSpawnConfig("Fix login redirect after expiry")
-				cfg.RequestedMode, cfg.NameFromPrompt, cfg.TaskPreparation, cfg.Async = mode, true, token, spawn.async
-				cfg.DisplayName = "Fix login redirect after expiry"
-				cfg.AgentConfig.Model, cfg.AgentConfig.Effort = "gpt-5.4", "low"
-				var work []func()
-				m.runBackground = func(fn func()) { work = append(work, fn) }
-				if !spawn.async {
-					m.runBackground = func(fn func()) { go fn() }
-				}
-				rec, _, _, err := m.Spawn(context.Background(), cfg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if spawn.async {
-					if len(launcher.started) != 0 || len(work) != 1 {
-						t.Fatal("API waited for naming or agent startup")
+					if spawn.async {
+						if len(launcher.started) != 0 || len(work) != 1 {
+							t.Fatal("API waited for naming or agent startup")
+						}
+						m.runBackground = func(fn func()) { go fn() }
+						work[0]()
 					}
-					m.runBackground = func(fn func()) { go fn() }
-					work[0]()
-				}
-				launched := st.sessions[rec.ID]
-				if launched.Metadata.Branch != "ao/"+string(rec.ID)+"/root" || filepath.Base(launched.Metadata.WorkspacePath) != string(rec.ID) {
-					t.Fatalf("agent did not launch on the temporary names: %+v", launched)
-				}
-				if mode == domain.SessionModeChat && (len(launcher.started) != 1 || launcher.started[0].WorkspacePath != launched.Metadata.WorkspacePath) {
-					t.Fatalf("agent launch = %+v", launcher.started)
-				}
-				close(launcher.gate)
-				if err := m.WaitBackgroundWorkers(context.Background()); err != nil {
-					t.Fatal(err)
-				}
-				actual := st.sessions[rec.ID]
-				if actual.Metadata.Branch != "ao/fix-login-redirect/root" || actual.Metadata.WorkspacePath != launched.Metadata.WorkspacePath || actual.DisplayName != "Fix login redirect" {
-					t.Fatalf("named session = %+v", actual)
-				}
-				if got := strings.TrimSpace(runManagerGit(t, actual.Metadata.WorkspacePath, "branch", "--show-current")); got != actual.Metadata.Branch {
-					t.Fatalf("checkout branch = %q", got)
-				}
-				if len(launcher.background) != 1 || launcher.background[0].Model != "gpt-5.4" || launcher.background[0].Effort != "low" {
-					t.Fatalf("naming calls = %+v", launcher.background)
-				}
-			})
+					launched := st.sessions[rec.ID]
+					if launched.Metadata.Branch != wantPrefix+"/"+string(rec.ID)+"/root" || filepath.Base(launched.Metadata.WorkspacePath) != string(rec.ID) {
+						t.Fatalf("agent did not launch on the temporary names: %+v", launched)
+					}
+					if mode == domain.SessionModeChat && (len(launcher.started) != 1 || launcher.started[0].WorkspacePath != launched.Metadata.WorkspacePath) {
+						t.Fatalf("agent launch = %+v", launcher.started)
+					}
+					// Changing settings during the model call must not change its namespace.
+					project.Config.SessionPrefix = "later"
+					st.projects["mer"] = project
+					close(launcher.gate)
+					if err := m.WaitBackgroundWorkers(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+					actual := st.sessions[rec.ID]
+					if actual.Metadata.Branch != wantPrefix+"/fix-login-redirect/root" || actual.Metadata.WorkspacePath != launched.Metadata.WorkspacePath || actual.DisplayName != "Fix login redirect" {
+						t.Fatalf("named session = %+v", actual)
+					}
+					if got := strings.TrimSpace(runManagerGit(t, actual.Metadata.WorkspacePath, "branch", "--show-current")); got != actual.Metadata.Branch {
+						t.Fatalf("checkout branch = %q", got)
+					}
+					if len(launcher.background) != 1 || launcher.background[0].Model != "gpt-5.4" || launcher.background[0].Effort != "low" {
+						t.Fatalf("naming calls = %+v", launcher.background)
+					}
+				})
+			}
 		}
 	}
 }
@@ -560,6 +572,7 @@ func TestTaskNamingRenamesEveryRepository(t *testing.T) {
 	runManagerGit(t, repo, "clone", child, "child")
 	project := st.projects["mer"]
 	project.Kind = domain.ProjectKindWorkspace
+	project.Config.SessionPrefix = "work"
 	st.projects["mer"] = project
 	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "child", RelativePath: "child", DefaultBranch: "main"}}
 	m.chat = &taskNamingLauncher{result: `{"title":"Fix login redirect","slug":"fix-login-redirect"}`}
@@ -574,7 +587,7 @@ func TestTaskNamingRenamesEveryRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	actual := st.sessions[rec.ID]
-	if actual.Metadata.Branch != "ao/fix-login-redirect/root" || filepath.Base(actual.Metadata.WorkspacePath) != string(rec.ID) {
+	if actual.Metadata.Branch != "work/fix-login-redirect/root" || filepath.Base(actual.Metadata.WorkspacePath) != string(rec.ID) {
 		t.Fatalf("named session = %+v", actual)
 	}
 	if rows := st.worktrees[rec.ID]; len(rows) != 2 {
@@ -638,5 +651,43 @@ func TestRetryRecreatesMissingWorktree(t *testing.T) {
 		return step.ID == domain.SessionProvisionStepWorktree && step.Status == domain.SessionProvisionStepDone
 	}) {
 		t.Fatalf("retry checklist = %+v", actual.ProvisionSteps)
+	}
+}
+
+func TestTaskNamingCustomPrefixCollisionAndExplicitBranch(t *testing.T) {
+	for _, explicit := range []bool{false, true} {
+		t.Run(map[bool]string{false: "collision", true: "explicit"}[explicit], func(t *testing.T) {
+			m, st, _, repo := newGitTaskPreparationManager(t)
+			m.dataDir = t.TempDir()
+			project := st.projects["mer"]
+			project.Config.SessionPrefix = "work"
+			st.projects["mer"] = project
+			launcher := &taskNamingLauncher{result: `{"title":"Login fix","slug":"login-fix"}`}
+			m.chat = launcher
+			runManagerGit(t, repo, "branch", "work/login-fix/root")
+			cfg := asyncChatSpawnConfig("Fix login")
+			cfg.Async, cfg.NameFromPrompt = false, true
+			if explicit {
+				cfg.Branch = "chosen/login"
+			}
+			rec, _, _, err := m.Spawn(context.Background(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "work/login-fix-2/root"
+			if explicit {
+				want = cfg.Branch
+			}
+			actual := st.sessions[rec.ID]
+			if actual.Metadata.Branch != want {
+				t.Fatalf("branch = %q, want %q", actual.Metadata.Branch, want)
+			}
+			if explicit && len(launcher.background) != 0 {
+				t.Fatal("explicit branch invoked task naming")
+			}
+			if got := strings.TrimSpace(runManagerGit(t, actual.Metadata.WorkspacePath, "branch", "--show-current")); got != want {
+				t.Fatalf("Git branch = %q, want %q", got, want)
+			}
+		})
 	}
 }

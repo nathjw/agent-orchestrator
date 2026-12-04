@@ -61,7 +61,7 @@ func (m *Manager) PrepareTaskWorkspace(ctx context.Context, project domain.Proje
 		m.taskPreparationsMu.Unlock()
 		return "", fmt.Errorf("prepare task workspace: reserve session: %w", err)
 	}
-	branch := DefaultSpawnBranch(rec.ID, domain.KindWorker, sessionPrefix(project), project.Kind.WithDefault(), m.dataDir)
+	branch := DefaultSpawnBranch(rec.ID, domain.KindWorker, project, project.Kind.WithDefault(), m.dataDir)
 	published, err := m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) { current.Metadata.Branch = branch; return true, nil })
 	if err != nil {
 		m.rollbackSpawnSeedRowAfterFailure(ctx, rec.ID)

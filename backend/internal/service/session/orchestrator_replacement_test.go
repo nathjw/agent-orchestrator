@@ -36,3 +36,20 @@ func TestVerifyOrchestratorReplacementBranch(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyOrchestratorReplacementCustomPrefix(t *testing.T) {
+	s := &Service{dataDir: t.TempDir()}
+	for _, kind := range []domain.ProjectKind{domain.ProjectKindSingleRepo, domain.ProjectKindWorkspace} {
+		project := domain.ProjectRecord{ID: "repro", Kind: kind, Config: domain.ProjectConfig{SessionPrefix: "work"}}
+		base := "work/work-orchestrator"
+		if kind == domain.ProjectKindWorkspace {
+			base = "work/repro-4"
+		}
+		for _, branch := range []string{base, base + "-2"} {
+			sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "repro-4", Kind: domain.KindOrchestrator, Metadata: domain.SessionMetadata{Branch: branch}}}
+			if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
+				t.Errorf("%s: %v", branch, err)
+			}
+		}
+	}
+}

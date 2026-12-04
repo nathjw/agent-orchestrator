@@ -217,3 +217,16 @@ func TestProjectWorkItemDefaultsValidation(t *testing.T) {
 		t.Fatalf("legacy project rejected: %v", err)
 	}
 }
+
+func TestSessionPrefixGitValidation(t *testing.T) {
+	for _, prefix := range []string{"", " ", "work", "Work_2", "work.team", " work "} {
+		if err := (ProjectConfig{SessionPrefix: prefix}).Validate(); err != nil {
+			t.Errorf("%q: %v", prefix, err)
+		}
+	}
+	for _, prefix := range []string{".work", "-work", "work.", "work.lock", "a..b", "a@{b", "a b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\tb", "a\nb", "a\x00b", "a\x7fb"} {
+		if err := (ProjectConfig{SessionPrefix: prefix}).Validate(); err == nil {
+			t.Errorf("accepted invalid prefix %q", prefix)
+		}
+	}
+}
