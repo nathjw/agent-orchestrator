@@ -20,7 +20,7 @@ import type { SessionInterfaceTransitionStatus } from "../hooks/useSessionInterf
 import { conversationQueryKey } from "../hooks/useConversation";
 import { rememberedFileDisplayMode, useUiStore, type InspectorView } from "../stores/ui-store";
 import { useTerminalResetStore } from "../stores/terminal-reset-store";
-import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
+import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { setChatDraftBoundary } from "../lib/chat-draft-boundary";
 import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
@@ -81,10 +81,26 @@ const routeBlockerState = vi.hoisted(() => ({
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
+	useRouter: () => ({ history: { canGoBack: () => false } }),
 	useBlocker: (options: NonNullable<typeof routeBlockerState.options>) => {
 		routeBlockerState.options = options;
 	},
 }));
+
+// Keep the actual new-agent form and its local name state; launching is outside
+// these artifact-navigation regressions.
+vi.mock("./TaskComposer", () => ({
+	useTaskLaunch: () => ({
+		agent: { value: "codex" }, model: {}, effort: {}, chatModels: [],
+		turnSettings: {}, canSubmit: true, effectiveInterface: "chat",
+		launchSnapshot: () => ({ agent: "codex" }),
+	}),
+}));
+vi.mock("./chat/ChatWorkspace", async (original) => {
+	const actual = await original<typeof import("./chat/ChatWorkspace")>();
+	return { ...actual, ChatWorkspace: (props: import("./chat/ChatWorkspace").ChatWorkspaceProps) =>
+		props.welcomeFields ? <>{props.welcomeFields}{props.composerTray}</> : <actual.ChatWorkspace {...props} /> };
+});
 
 vi.mock("../lib/platform", () => ({
 	// Exercise the macOS shell layout without changing the existing Ctrl-based
@@ -356,6 +372,7 @@ vi.mock("./chat/SessionChatSurface", async () => {
 						open chat basename
 					</button>
 					<button type="button" onClick={() => onOpenFile("/host/artifacts/sess-1/report.md")}>open lead absolute artifact</button>
+					<button type="button" onClick={() => onOpenFile("/host/artifacts/child/report.md")}>open child absolute artifact</button>
 					<button type="button" onClick={() => onOpenFile("/Users/me/worktrees/s/src/App.tsx", 7)}>
 						open chat absolute path
 					</button>
@@ -4269,6 +4286,58 @@ describe("SessionView", () => {
 			expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child");
 			expect(screen.getByText("selected report.md")).toBeVisible();
 			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("child-report");
+		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
+	});
+
+	it.each([false, true])("keeps a standalone child's resolved artifact and transcript selected (refresh: %s)", async (refresh) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+		const lead = workerSession("sess-1");
+		const workspaceId = lead.workspaceId;
+		lead.workspaceId = STANDALONE_WORKSPACE_ID;
+		lead.artifactFiles = [{ id: "lead-report", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" }];
+		const childArtifact = { ...lead.artifactFiles[0], id: "child-report" };
+		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Cross-check", harness: "codex", mode: "chat", artifactFiles: refresh ? [] : [childArtifact] };
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [child] } }
+			: path.endsWith("/workspace/resolve") ? { data: { sessionId: child.id, kind: "artifact", path: "report.md" } } : defaultGet(path, ...args));
+		try {
+			render(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId="child" />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child"));
+			// Only the refresh response contains this just-written child artifact.
+			child.artifactFiles = [childArtifact];
+			fireEvent.click(within(screen.getByTestId("task-agent-surface")).getByRole("button", { name: "open child absolute artifact" }));
+			expect(await screen.findByText("selected report.md")).toBeVisible();
+			expect(screen.getByTestId("artifact-file-id")).toHaveTextContent("child-report");
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child");
+			expect(screen.getByTestId("task-agent-surface")).toBeVisible();
+			expect(reviewGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/resolve", expect.objectContaining({ params: { path: { sessionId: "child" }, query: { path: "/host/artifacts/child/report.md" } } }));
+			if (refresh) expect(reviewGetMock.mock.calls.filter(([path]) => path.endsWith("/task-agents"))).toHaveLength(2);
+		} finally { lead.workspaceId = workspaceId; delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
+	});
+
+	it.each([false, true])("preserves the new-agent name when the lead registers output (inspector open: %s)", async (open) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+		const lead = workerSession("sess-1");
+		lead.artifactFiles = [];
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [] } } : defaultGet(path, ...args));
+		const uiKey = sessionUiKey(lead.id, "box-a");
+		try {
+			const view = render(<SessionView hostId="box-a" sessionId="sess-1" />);
+			fireEvent.click(await screen.findByRole("button", { name: "Add task agent" }));
+			const name = screen.getByRole("textbox", { name: "Agent name" });
+			fireEvent.change(name, { target: { value: "Keep my investigation" } });
+			act(() => { useUiStore.getState().setInspectorView(uiKey, "summary"); useUiStore.getState().setInspectorOpen(open); });
+			lead.artifactFiles = [{ id: "lead-new", kind: "markdown", name: "new.md", path: "new.md", size: 10, updatedAt: "2026-06-11T00:00:00Z", registered: true }];
+			view.rerender(<SessionView hostId="box-a" sessionId="sess-1" />);
+			expect(screen.getByRole("textbox", { name: "Agent name" })).toBe(name);
+			expect(name).toHaveValue("Keep my investigation");
+			expect(screen.getByTestId("task-agent-surface")).toBeVisible();
+			expect(inspectorOpen()).toBe(open);
+			expect(useUiStore.getState().inspectorSessions[uiKey]).toMatchObject({ view: "summary", artifactsUnseen: true });
+			expect(useUiStore.getState().globalToasts.find(entry => entry.dedupeKey === `artifact-registered:${uiKey}`)?.title).toContain("new.md");
 		} finally { delete lead.artifactFiles; remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 

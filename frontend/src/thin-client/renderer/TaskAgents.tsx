@@ -519,6 +519,8 @@ export function useTaskAgents(
 		select,
 		hasAgent,
 		artifactsUnsettled: !query.isFetchedAfterMount,
+		refetch: query.refetch,
+		creating: selected === "new" && available,
 		activeKey: selected ? tabKey(selected) : undefined,
 		action,
 		surface: (
