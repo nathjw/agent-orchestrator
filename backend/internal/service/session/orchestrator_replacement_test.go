@@ -52,8 +52,9 @@ func TestVerifyOrchestratorReplacementCustomPrefix(t *testing.T) {
 		if kind == domain.ProjectKindWorkspace {
 			base = "work/repro-4"
 		}
-		for _, branch := range []string{base, base + "-2"} {
-			sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "repro-4", Kind: domain.KindOrchestrator, Metadata: domain.SessionMetadata{Branch: branch}}}
+		fallback := "ao/" + strings.TrimPrefix(base, "work/")
+		for _, branch := range []string{base, base + "-2", fallback, fallback + "-2"} {
+			sess := domain.Session{SessionRecord: domain.SessionRecord{ID: "repro-4", Kind: domain.KindOrchestrator, Metadata: domain.SessionMetadata{Branch: branch, WorkspacePath: t.TempDir()}}}
 			if err := s.verifyOrchestratorReplacement(project, sess); err != nil {
 				t.Errorf("%s: %v", branch, err)
 			}

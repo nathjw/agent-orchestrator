@@ -216,3 +216,9 @@ Previously saved prefixes that are invalid Git branch components (such as
 `team.lock`) retain `ao/` for generated branches until the setting is corrected.
 Their stored value and session naming are preserved. A preserved orchestrator
 checkout keeps its existing branch and uncommitted work when reused.
+
+If an existing local branch blocks the configured namespace (for example `main`
+blocks `main/task/root`), generated branches use `ao/` instead. Workspace projects
+check the root and all child repositories first and select the same branch
+namespace everywhere. If `ao/` is blocked too, choose a different Session prefix.
+Explicit per-task branches are never switched to a fallback namespace.

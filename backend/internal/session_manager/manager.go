@@ -2242,6 +2242,10 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		return ws, nil, nil
 	}
 
+	fallback := ""
+	if cfg.Branch == "" {
+		fallback = generatedBranchFallback(branch)
+	}
 	projectKind := project.Kind.WithDefault()
 	if cfg.ProjectID == "" {
 		projectKind = domain.ProjectKindScratch
@@ -2257,6 +2261,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 			Kind:             cfg.Kind,
 			SessionPrefix:    sessionPrefix(project),
 			Branch:           branch,
+			BranchFallback:   fallback,
 			FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 			RequireNewBranch: cfg.RequireNewBranch,
 			BaseBranch:       baseBranch,
@@ -2313,6 +2318,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		Kind:             cfg.Kind,
 		SessionPrefix:    sessionPrefix(project),
 		Branch:           branch,
+		BranchFallback:   fallback,
 		FreshBranch:      cfg.TaskPreparation != "" || cfg.RequireNewBranch,
 		RequireNewBranch: cfg.RequireNewBranch,
 		RootRepoPath:     project.Path,
@@ -6356,6 +6362,16 @@ func aoBranch(prefix, namespace string, parts ...string) string {
 	}
 	all = append(all, parts...)
 	return strings.Join(all, "/")
+}
+
+// generatedBranchFallback retains the former namespace if a repository has a
+// local ref at the configured prefix (for example main blocks main/task/root).
+func generatedBranchFallback(branch string) string {
+	_, suffix, ok := strings.Cut(branch, "/")
+	if !ok {
+		return ""
+	}
+	return "ao/" + suffix
 }
 
 func generatedBranchNamespace(dataDir string) string {

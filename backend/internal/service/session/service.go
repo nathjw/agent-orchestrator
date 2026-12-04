@@ -648,11 +648,11 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 		// A terminated orchestrator can leave a dirty worktree at its managed
 		// path. The workspace adapter reuses that checkout without renaming it,
 		// including the ao/ branch created before prefixes controlled branches.
-		// Workspace projects use session-specific paths and cannot reuse this
-		// canonical orchestrator checkout.
+		// Both project kinds also fall back to ao/ when a local parent ref
+		// blocks the configured prefix in any repository.
 		_, suffix, _ := strings.Cut(expectedBranch, "/")
 		legacy := "ao/" + suffix
-		if project.Kind.WithDefault() != domain.ProjectKindSingleRepo || sess.Metadata.WorkspacePath == "" || !isOrchestratorBranch(branch, legacy) {
+		if sess.Metadata.WorkspacePath == "" || !isOrchestratorBranch(branch, legacy) {
 			return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
 		}
 	}
