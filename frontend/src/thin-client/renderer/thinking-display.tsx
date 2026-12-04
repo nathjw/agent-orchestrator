@@ -5,9 +5,9 @@ export const THINKING_DISPLAY_KEY = "ao.thin.keep-thinking-collapsed";
 const changed = "ao:thin-thinking-display";
 function read() {
 	try {
-		return localStorage.getItem(THINKING_DISPLAY_KEY) === "true";
+		return localStorage.getItem(THINKING_DISPLAY_KEY) !== "false";
 	} catch {
-		return false;
+		return true;
 	}
 }
 function subscribe(listener: () => void) {
@@ -23,7 +23,7 @@ function setKeepCollapsed(value: boolean) {
 	window.dispatchEvent(new Event(changed));
 }
 export function useKeepThinkingCollapsed() {
-	return [useSyncExternalStore(subscribe, read, () => false), setKeepCollapsed] as const;
+	return [useSyncExternalStore(subscribe, read, () => true), setKeepCollapsed] as const;
 }
 export function ThinkingDisplayToggle() {
 	const [keepCollapsed, setKeepCollapsed] = useKeepThinkingCollapsed();
