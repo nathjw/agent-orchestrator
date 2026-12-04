@@ -217,8 +217,14 @@ Previously saved prefixes that are invalid Git branch components (such as
 Their stored value and session naming are preserved. A preserved orchestrator
 checkout keeps its existing branch and uncommitted work when reused.
 
-If an existing local branch blocks the configured namespace (for example `main`
+If an existing local or known remote-tracking branch blocks the configured namespace (for example `main`
 blocks `main/task/root`), generated branches use `ao/` instead. Workspace projects
 check the root and all child repositories first and select the same branch
 namespace everywhere. If `ao/` is blocked too, choose a different Session prefix.
 Explicit per-task branches are never switched to a fallback namespace.
+
+Namespace checks conservatively consider all known remote-tracking branches,
+matching generated-branch collision handling. A failed-start retry keeps its
+recorded branch, including explicit choices; if that branch becomes blocked after
+the workspace is removed, clear the conflict before retrying. Recovery does not
+silently switch to a fallback branch.

@@ -572,8 +572,9 @@ type WorkspaceConfig struct {
 	// orchestrator worktree. Defaults to a truncation of ProjectID when empty.
 	SessionPrefix string
 	Branch        string
-	// BranchFallback is an alternative generated branch used only when a local
-	// parent ref blocks Branch. Explicit user branches leave it empty.
+	// BranchFallback is an alternative generated branch used only when a
+	// local or known remote parent ref blocks Branch. Explicit user branches
+	// leave it empty.
 	BranchFallback string
 	LastBranch     string
 	// FreshBranch never checks out a leftover local branch for a new
@@ -627,8 +628,8 @@ type WorkspaceProjectConfig struct {
 	Kind          domain.SessionKind
 	SessionPrefix string
 	Branch        string
-	// BranchFallback is selected for every repository if any local parent ref
-	// blocks Branch. Explicit user branches leave it empty.
+	// BranchFallback is selected for every repository if any local or known
+	// remote parent ref blocks Branch. Explicit user branches leave it empty.
 	BranchFallback   string
 	FreshBranch      bool
 	RequireNewBranch bool

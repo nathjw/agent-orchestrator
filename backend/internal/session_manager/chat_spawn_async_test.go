@@ -1463,3 +1463,62 @@ func TestSpawnAsyncRequiresSuccessfulSessionSeed(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryFailedChatSpawnKeepsExplicitBranchWhenWorkspaceMissing(t *testing.T) {
+	m, st, _, repo := newGitTaskPreparationManager(t)
+	m.dataDir = t.TempDir()
+	launcher := &recordingLauncher{startErr: errors.New("provider unavailable")}
+	launcher.beforeStart = func(start ChatStart) {
+		// Dirty work survives the failed provider start and stays recorded.
+		if err := os.WriteFile(filepath.Join(start.WorkspacePath, "unfinished.txt"), []byte("work"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.chat = launcher
+	deferred := deferredBackground(m)
+	cfg := asyncChatSpawnConfig("Fix login")
+	cfg.Branch = "feature/login"
+	rec, _, _, err := m.Spawn(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[0]()
+	failed := st.sessions[rec.ID]
+	if failed.ProvisionState != domain.SessionProvisionFailed || failed.Metadata.ProviderConversationID != "" || failed.Metadata.Branch != cfg.Branch || failed.Metadata.WorkspacePath == "" {
+		t.Fatalf("initial failure = %+v", failed)
+	}
+	if err := os.Remove(filepath.Join(failed.Metadata.WorkspacePath, "unfinished.txt")); err != nil {
+		t.Fatal(err)
+	}
+	runManagerGit(t, repo, "worktree", "remove", failed.Metadata.WorkspacePath)
+	runManagerGit(t, repo, "branch", "-D", cfg.Branch)
+	runManagerGit(t, repo, "branch", "feature")
+	runManagerGit(t, repo, "branch", "ao/login")
+	unrelated := runManagerGit(t, repo, "rev-parse", "ao/login")
+	launcher.startErr, launcher.beforeStart = nil, nil
+	started := len(launcher.started)
+	if _, err := m.ResumeAgentWithMode(context.Background(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[1]()
+	retried := st.sessions[rec.ID]
+	if retried.ProvisionState != domain.SessionProvisionFailed || retried.Metadata.Branch != cfg.Branch || len(launcher.started) != started {
+		t.Fatalf("retry switched the saved branch or started a provider: state=%s branch=%s starts=%d", retried.ProvisionState, retried.Metadata.Branch, len(launcher.started))
+	}
+	if !strings.Contains(retried.ProvisionError, cfg.Branch) {
+		t.Fatalf("retry lost branch conflict reason: %q", retried.ProvisionError)
+	}
+	if got := runManagerGit(t, repo, "rev-parse", "ao/login"); got != unrelated {
+		t.Fatal("unrelated fallback branch changed")
+	}
+	// Once the user clears the conflict, retry still uses the original choice.
+	runManagerGit(t, repo, "branch", "-D", "feature")
+	if _, err := m.ResumeAgentWithMode(context.Background(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
+	(*deferred)[2]()
+	ready := st.sessions[rec.ID]
+	if ready.ProvisionState != domain.SessionProvisionReady || ready.Metadata.Branch != cfg.Branch {
+		t.Fatalf("recovered state=%s branch=%s", ready.ProvisionState, ready.Metadata.Branch)
+	}
+}

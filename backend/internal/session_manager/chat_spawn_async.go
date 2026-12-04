@@ -491,6 +491,10 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		ProjectID: rec.ProjectID, IssueID: rec.IssueID, Kind: rec.Kind,
 		Harness: rec.Harness, RequestedMode: domain.SessionModeChat,
 		AgentConfig: config, AgentConfigResolved: true, Async: true,
+		// A retry must keep its recorded choice, including explicit branches.
+		// An empty Branch would incorrectly opt into namespace fallback if the
+		// published workspace was removed and has to be created again.
+		Branch: rec.Metadata.Branch,
 	}
 	if m.forkRetry != nil && m.isSessionFork(ctx, rec.ID) {
 		// A fork that failed to start is copied again from its original;

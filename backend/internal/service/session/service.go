@@ -648,7 +648,7 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 		// A terminated orchestrator can leave a dirty worktree at its managed
 		// path. The workspace adapter reuses that checkout without renaming it,
 		// including the ao/ branch created before prefixes controlled branches.
-		// Both project kinds also fall back to ao/ when a local parent ref
+		// Both project kinds also fall back to ao/ when a local or remote parent ref
 		// blocks the configured prefix in any repository.
 		_, suffix, _ := strings.Cut(expectedBranch, "/")
 		legacy := "ao/" + suffix

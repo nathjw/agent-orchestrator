@@ -6365,7 +6365,7 @@ func aoBranch(prefix, namespace string, parts ...string) string {
 }
 
 // generatedBranchFallback retains the former namespace if a repository has a
-// local ref at the configured prefix (for example main blocks main/task/root).
+// local or known remote ref at the configured prefix (main blocks main/task/root).
 func generatedBranchFallback(branch string) string {
 	_, suffix, ok := strings.Cut(branch, "/")
 	if !ok {
