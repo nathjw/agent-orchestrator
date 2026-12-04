@@ -22,7 +22,7 @@ describe("useSessionLinkNavigation", () => {
 		mocks.get.mockReset();
 		mocks.navigate.mockReset();
 		mocks.workspace.mockClear();
-		useUiStore.setState({ globalToast: null, globalToasts: [], globalToastSequence: 0 });
+		useUiStore.setState({ globalToast: null, globalToasts: [], globalToastSequence: 0, workspaceFileOpenRequest: null });
 		mocks.workspace.mockReturnValue({
 			isSuccess: true,
 			data: [
@@ -47,9 +47,9 @@ describe("useSessionLinkNavigation", () => {
 		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/my%20report.md")).toBe(true));
 		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "agent" } } });
 		mocks.history.flush();
-		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=my+report.md");
-		expect(mocks.history.location.state.__TSR_index).toBe(1);
+		expect(window.location.hash).toBe("#/host/box-a/project/project/session/lead?agent=agent");
 		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "agent", hostId: "box-a", source: "artifact", path: "my report.md" });
 		expect(useUiStore.getState().globalToasts).toEqual([]);
 	});
 
@@ -67,9 +67,33 @@ describe("useSessionLinkNavigation", () => {
 		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
 		act(() => expect(result.current("ao://sessions/project/agent/artifacts/report.md")).toBe(true));
 		mocks.history.flush();
-		expect(window.location.hash).toBe("#/host/box-a/project/project/artifacts?owner=agent&path=report.md");
-		expect(mocks.history.location.state.__TSR_index).toBe(1);
+		expect(window.location.hash).toBe("#/host/box-a/project/project/session/lead?agent=agent");
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "agent", hostId: "box-a", source: "artifact", path: "report.md" });
 		expect(mocks.get).not.toHaveBeenCalled();
+	});
+
+	it("keeps repeated artifact clicks on the selected agent route", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mocks.history.push("/host/box-a/project/project/session/lead?agent=agent");
+		mocks.history.flush();
+		const index = mocks.history.location.state.__TSR_index;
+		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead" } } });
+		const { result } = remoteLink();
+		await act(async () => result.current("ao://sessions/project/agent/artifacts/report.md"));
+		mocks.history.flush();
+		expect(mocks.history.location.state.__TSR_index).toBe(index);
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "agent", hostId: "box-a", source: "artifact", path: "report.md" });
+	});
+
+	it("opens a standalone task agent's artifact beside its transcript", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		mocks.get.mockResolvedValue({ data: { session: { id: "agent", taskParentId: "scratch" } } });
+		const { result } = remoteLink();
+		await act(async () => result.current("ao://sessions/__standalone__/agent/artifacts/report.md"));
+		mocks.history.flush();
+		expect(window.location.hash).toBe("#/host/box-a/session/scratch?agent=agent");
+		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "agent", hostId: "box-a", source: "artifact", path: "report.md" });
 	});
 
 	it.each([

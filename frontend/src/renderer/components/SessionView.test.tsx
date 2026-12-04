@@ -1,3 +1,4 @@
+import * as hostClients from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import { StrictMode, useEffect, type ReactNode } from "react";
 import { noPRDetails } from "../lib/pr-display";
@@ -427,6 +428,7 @@ vi.mock("./chat/ReviewerChatSurface", () => ({
 	),
 }));
 vi.mock("./CenterPane", () => ({
+	SessionPaneTab: ({ label, onSelect }: { label: string; onSelect: () => void }) => <button role="tab" onClick={onSelect}>{label}</button>,
 	CenterPane: ({
 		agentInputDisabled,
 		session,
@@ -600,6 +602,7 @@ function ArtifactsViewMock({
 }
 vi.mock("./SessionInspector", () => ({
 	SessionInspector: ({
+		artifactSession,
 		artifactRequest,
 		filesView,
 		isInspectorVisible = true,
@@ -612,6 +615,7 @@ vi.mock("./SessionInspector", () => ({
 		onWorkerMessageSent,
 		view,
 	}: {
+		artifactSession?: WorkspaceSession;
 		artifactRequest?: { feedback?: boolean; path: string; key: number } | null;
 		filesView?: ReactNode;
 		isInspectorVisible?: boolean;
@@ -627,6 +631,7 @@ vi.mock("./SessionInspector", () => ({
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
+				<span data-testid="artifact-owner">{artifactSession?.id}</span>
 				<button role="tab" type="button" data-view={view} onClick={() => onViewChange?.("summary")}>
 					Summary
 				</button>
@@ -664,6 +669,7 @@ vi.mock("../lib/shell-context", async (importOriginal) => ({
 	useShell: () => ({ daemonStatus: { state: "ready" } }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
+	toWorkspaceSession: (agent: Record<string, unknown>, project: { id: string; name: string }) => ({ ...agent, provider: agent.harness, workspaceId: project.id, workspaceName: project.name, status: "idle" }),
 	workspaceQueryKeyForHost: (hostId?: string) => hostId ? ["remote-workspaces", hostId] : ["workspaces"],
 	useRemoteSessionProjectKind: () => undefined,
 	workspaceQueryKey: ["workspaces"],
@@ -4205,6 +4211,33 @@ describe("SessionView", () => {
 		} finally {
 			delete worker.artifactFiles;
 		}
+	});
+
+	it("keeps task-agent artifacts beside the transcript and separates owners on tab changes", async () => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+		const lead = workerSession("sess-1");
+		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Cross-check", harness: "codex", mode: "chat", artifactFiles: [{ kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" }] };
+		const defaultGet = reviewGetMock.getMockImplementation()!;
+		reviewGetMock.mockImplementation(async (path: string, ...args: unknown[]) => path.endsWith("/task-agents") ? { data: { agents: [child] } } : defaultGet(path, ...args));
+		try {
+			render(<SessionView hostId="box-a" sessionId="sess-1" initialTaskAgentId="child" />);
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child"));
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("child", "report.md", "box-a", "artifact"));
+			expect(await screen.findByText("selected report.md")).toBeVisible();
+			expect(screen.getByTestId("task-agent-surface")).toBeVisible();
+			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+			// A link to the lead's same-named file selects the lead, then returning
+			// to the agent restores its own artifact request without changing owner.
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "report.md", "box-a", "artifact"));
+			await waitFor(() => expect(screen.getByTestId("artifact-owner")).toHaveTextContent("sess-1"));
+			expect(screen.queryByTestId("task-agent-surface")).toBeNull();
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("child", "report.md", "box-a", "artifact"));
+			expect(screen.getByTestId("artifact-owner")).toHaveTextContent("child");
+			expect(screen.getByText("selected report.md")).toBeVisible();
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("child", "other-host.md", "box-b", "artifact"));
+			expect(screen.queryByText("selected other-host.md")).toBeNull();
+		} finally { remoteClient.mockRestore(); vi.unstubAllEnvs(); }
 	});
 
 	it("does not reveal a remote host's artifact that only its refetch after entry lists", () => {

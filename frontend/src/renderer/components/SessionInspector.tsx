@@ -155,6 +155,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 export const SessionInspector = memo(function SessionInspector({
 	orchestrator = false,
 	session,
+	artifactSession = session,
 	hostId: hostIdProp,
 	onOpenReviewerTerminal,
 	isInspectorVisible = true,
@@ -174,6 +175,8 @@ export const SessionInspector = memo(function SessionInspector({
 	/** An orchestrator's rail has Summary, Files, and contextual Artifacts. */
 	orchestrator?: boolean;
 	session?: WorkspaceSession;
+	/** Selected task agent owns artifacts; other inspector views remain task scoped. */
+	artifactSession?: WorkspaceSession;
 	/** The session is a standalone agent, alone in its own project. */
 	hostId?: string;
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
@@ -217,19 +220,20 @@ export const SessionInspector = memo(function SessionInspector({
 	// An artifact link can open the Artifacts tab before a session refresh lists
 	// the file. The request keeps the tab available until the file is listed or
 	// another tab is picked.
-	const [settledArtifactRequestKey, setSettledArtifactRequestKey] = useState<number>();
-	const artifactRequestPending = artifactRequest != null && artifactRequest.key !== settledArtifactRequestKey;
+	const [settledArtifactRequestKey, setSettledArtifactRequestKey] = useState<string>();
+	const artifactRequestIdentity = artifactRequest ? `${artifactSession?.id}:${artifactRequest.key}` : undefined;
+	const artifactRequestPending = artifactRequest != null && artifactRequestIdentity !== settledArtifactRequestKey;
 	useEffect(() => {
-		if (artifactRequest && session?.artifactFiles?.some((file) => file.path === artifactRequest.path)) {
-			setSettledArtifactRequestKey(artifactRequest.key);
+		if (artifactRequest && artifactSession?.artifactFiles?.some((file) => file.path === artifactRequest.path)) {
+			setSettledArtifactRequestKey(artifactRequestIdentity);
 		}
-	}, [artifactRequest, session?.artifactFiles]);
+	}, [artifactRequest, artifactRequestIdentity, artifactSession?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
 		setInternalView(next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
-		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange]);
+		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequestIdentity);
+	}, [artifactRequest, artifactRequestIdentity, onOpenFiles, onViewChange]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	// Reviewer settings remain available before the first PR and after it closes.
@@ -238,12 +242,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "files"
 		|| (entry.id === "subagents" && subagentsView !== undefined)
-		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		|| (entry.id === "artifacts" && ((artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
 		: VIEW_DEFS.filter((entry) =>  (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
-			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending));
+			&& (entry.id !== "artifacts" || (artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending));
 	const view: InspectorView = availableViewDefs.some((entry) => entry.id === requestedView) ? requestedView : "summary";
 	const sessionLoaded = session !== undefined;
 	// The chat reports its subagents just after it mounts, so on the way back to a
@@ -278,8 +282,8 @@ export const SessionInspector = memo(function SessionInspector({
 				activeView={view}
 				ariaLabel={t("inspector.aria")}
 				artifactsView={
-					session ? (
-						<SessionArtifactsView active={isInspectorVisible} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+					artifactSession ? (
+						<SessionArtifactsView active={isInspectorVisible} hostId={hostId} key={sessionUiKey(artifactSession.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={artifactSession} />
 					) : undefined
 				}
 				filesView={
@@ -310,6 +314,7 @@ export const SessionInspector = memo(function SessionInspector({
 				summaryView={
 					session ? (
 						<SummaryView
+							artifactSession={artifactSession ?? session}
 							canOpenReviews={reviewsAvailable}
 							hostId={hostId}
 							inspectorVisible={isInspectorVisible}
@@ -350,6 +355,7 @@ const SummaryView = memo(function SummaryView({
 	onOpenReviews,
 	orchestrator,
 	session,
+	artifactSession,
 }: {
 	canOpenReviews: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
@@ -362,6 +368,7 @@ const SummaryView = memo(function SummaryView({
 	onOpenReviews: () => void;
 	orchestrator: boolean;
 	session: WorkspaceSession;
+	artifactSession: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
 	const query = useSessionScmSummary(session.id, true, hostId);
@@ -382,7 +389,7 @@ const SummaryView = memo(function SummaryView({
 	const prGroups = useTaskPRStacks([...prSummaries, ...linkedPRs], hostId, inspectorVisible);
 	const prCount = prSummaries.length + linkedPRs.length;
 	const hasPRs = prCount > 0;
-	const artifacts = sessionDeliverables(session);
+	const artifacts = sessionDeliverables(artifactSession);
 	const hasArtifacts = artifacts.length > 0;
 	const opensPR = hasPRs || session.outputType === "pr" || session.outputType === "pr_artifact";
 	const prSectionTitle = prCount > 1 ? t("inspector.pullRequests", { count: prCount }) : opensPR ? t("inspector.pullRequest") : t("inspector.branch");
@@ -429,7 +436,7 @@ const SummaryView = memo(function SummaryView({
 			}
 			activityTitle={t("inspector.activity")}
 			artifactCards={
-				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} previewLive={inspectorVisible} session={session} /> : undefined
+				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} previewLive={inspectorVisible} session={artifactSession} /> : undefined
 			}
 			artifactTitle={hasArtifacts ? artifactSectionTitle : undefined}
 			branch={orchestrator ? undefined : prView ? (

@@ -1938,6 +1938,16 @@ describe("SessionInspector Artifacts section", () => {
     });
   });
 
+  it("shows the selected task agent's artifacts in Summary and Artifacts", async () => {
+    const lead = session([], { artifactFiles: [] });
+    const child = session([], { id: "child", taskParentId: lead.id, outputType: "artifact", artifactFiles: [artifact({ path: "child.md", name: "child.md", kind: "markdown", registered: true })] });
+    renderWithQuery(<SessionInspector session={lead} artifactSession={child} />);
+    expect(await screen.findByTitle("child.md")).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Artifacts" }));
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("child.md")).toBeVisible();
+  });
+
   it("previews the most recent artifacts and lists the rest by name behind Show more", () => {
     const onOpenArtifact = vi.fn();
     // file-0 is the newest; listed oldest first to check the sort.

@@ -1984,7 +1984,8 @@ try {
 			await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
 			await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
 			await page.getByRole("link", { name: "Read archived agent report", exact: true }).click();
-			await expect(page).toHaveURL(/artifacts\?owner=smoke-library-child&path=archived-report\.md$/);
+			await expect(page).toHaveURL(/session\/smoke-session\?agent=smoke-library-child$/);
+			await expect(page.getByTestId("task-agent-surface")).toBeVisible();
 			await expect(page.getByRole("heading", { name: "Archived research output", exact: true })).toBeVisible();
 			await expect.poll(() => page.evaluate(() => history.state.__TSR_index)).toBe(libraryIndex + 2);
 			await page.screenshot({ path: join(evidence, "navigation-indexed-agent-artifact.png") });
