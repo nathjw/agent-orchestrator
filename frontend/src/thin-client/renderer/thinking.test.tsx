@@ -47,13 +47,24 @@ it("lets the reader expand and collapse completed model thinking in the conversa
 	expect(screen.getByText("Local model thinking text")).not.toBeVisible();
 });
 
+it("defaults new chats to collapsed thinking while allowing manual expansion", async () => {
+	renderChat(<ChatWorkspace snapshot={snapshot("running")} />);
+	expect(screen.getByRole("checkbox", { name: "Keep thinking collapsed" })).toBeChecked();
+	expect(await screen.findByText("Local model thinking text")).not.toBeVisible();
+	await userEvent.click(screen.getByLabelText("still thinking").closest("summary")!);
+	expect(screen.getByText("Local model thinking text")).toBeVisible();
+	expect(localStorage.getItem(THINKING_DISPLAY_KEY)).toBeNull();
+});
+
 it("opens streaming thought text and keeps it separate from the assistant's answer", async () => {
+	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
 	renderChat(<ChatWorkspace snapshot={snapshot("running")} />);
 	expect(await screen.findByLabelText("still thinking")).toBeVisible();
 	expect(screen.getByText("Local model thinking text")).toBeVisible();
 });
 
 it("shares the composer's collapse choice with this remote chat's streamed thoughts", async () => {
+	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
 	renderChat(<ChatWorkspace snapshot={snapshot("running")} assetBaseUrl="http://fixture.localhost:1234/capability" />);
 	expect(await screen.findByText("Local model thinking text")).toBeVisible();
 	const toggle = screen.getByRole("checkbox", { name: "Keep thinking collapsed" });
@@ -121,6 +132,7 @@ it("does not add blank thought rows when the provider supplies no text", () => {
 });
 
 it("updates live thinking text before the turn completes and groups finished thoughts without hiding the running thought", async () => {
+	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
 	const value = snapshot("running", "Streaming first fragment");
 	const turn = { id: "thinking-turn", state: "running" as const, requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z" };
 	value.turns = [turn];
@@ -143,6 +155,7 @@ it("updates live thinking text before the turn completes and groups finished tho
 
 
 it("persists one choice across mounted chats and future chat mounts", async () => {
+	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
  const first=snapshot("running","First host thinking");const second={...snapshot("running","Second host thinking"),sessionId:"another-session"};
  const view=renderChat(<><ChatWorkspace snapshot={first} assetBaseUrl="http://host-one.localhost"/><ChatWorkspace snapshot={second} assetBaseUrl="http://host-two.localhost"/></>);
  await userEvent.click(screen.getAllByRole("checkbox",{name:"Keep thinking collapsed"})[0]);
@@ -157,6 +170,7 @@ it("persists one choice across mounted chats and future chat mounts", async () =
 
 
 it("applies preference changes from another desktop window", async () => {
+	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
  renderChat(<ChatWorkspace snapshot={snapshot("running")} />);
  expect(await screen.findByText("Local model thinking text")).toBeVisible();
  act(()=>{localStorage.setItem(THINKING_DISPLAY_KEY,"true");window.dispatchEvent(new StorageEvent("storage",{key:THINKING_DISPLAY_KEY,newValue:"true"}));});

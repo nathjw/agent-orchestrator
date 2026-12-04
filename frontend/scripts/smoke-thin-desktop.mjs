@@ -3785,9 +3785,11 @@ try {
  await expect(page.getByRole("tab", { name: /^Smoke agent ·/ }).getByRole("img", { name: "Working", exact: true })).toBeVisible();
  showLeadWorkingFixture=false;showLiveThinkingFixture=true;await page.reload();
  const liveThinking=page.locator("details").filter({has:page.getByText("Streaming private thinking",{exact:true})}).last();
- await expect(liveThinking).toHaveAttribute("open","");
+ await expect(liveThinking).not.toHaveAttribute("open","");
  const collapseThinking=page.getByRole("checkbox",{name:"Keep thinking collapsed",exact:true});
- await expect(collapseThinking).not.toBeChecked();await collapseThinking.check();
+ await expect(collapseThinking).toBeChecked();
+ await collapseThinking.uncheck();await expect(liveThinking).toHaveAttribute("open","");
+ await collapseThinking.check();
  await expect(liveThinking).not.toHaveAttribute("open","");
  await expect(page.getByText("Streaming private thinking",{exact:true})).not.toBeVisible();
  await page.reload();await expect(collapseThinking).toBeChecked();await expect(liveThinking).not.toHaveAttribute("open","");
