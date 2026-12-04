@@ -230,3 +230,13 @@ func TestSessionPrefixGitValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveSessionBranchPrefix(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"", "ao"}, {" work ", "work"}, {"team.lock", "ao"}, {"team.", "ao"}, {"-team", "ao"}, {"a..b", "ao"}, {"a/b", "ao"}, {"a b", "ao"},
+	} {
+		if got := ResolveSessionBranchPrefix(tc.value); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.value, got, tc.want)
+		}
+	}
+}

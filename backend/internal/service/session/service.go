@@ -645,7 +645,16 @@ func (s *Service) verifyOrchestratorReplacement(project domain.ProjectRecord, se
 	}
 	expectedBranch := sessionmanager.DefaultSpawnBranch(sess.ID, sess.Kind, project, project.Kind.WithDefault(), s.dataDir)
 	if branch := sess.Metadata.Branch; branch != "" && !isOrchestratorBranch(branch, expectedBranch) {
-		return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
+		// A terminated orchestrator can leave a dirty worktree at its managed
+		// path. The workspace adapter reuses that checkout without renaming it,
+		// including the ao/ branch created before prefixes controlled branches.
+		// Workspace projects use session-specific paths and cannot reuse this
+		// canonical orchestrator checkout.
+		_, suffix, _ := strings.Cut(expectedBranch, "/")
+		legacy := "ao/" + suffix
+		if project.Kind.WithDefault() != domain.ProjectKindSingleRepo || sess.Metadata.WorkspacePath == "" || !isOrchestratorBranch(branch, legacy) {
+			return orchestratorReplacementUnverified("new session %s uses branch %q, want %q", sess.ID, branch, expectedBranch)
+		}
 	}
 	return nil
 }

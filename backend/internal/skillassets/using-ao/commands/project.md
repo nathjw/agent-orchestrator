@@ -211,3 +211,8 @@ The prefix must be a valid single Git branch component (no slashes, spaces,
 control characters or Git ref metacharacters). Development branches retain the
 `<prefix>/dev/` namespace. Changes apply to newly generated branches only; existing
 session branches and explicit per-task branch overrides are unchanged.
+
+Previously saved prefixes that are invalid Git branch components (such as
+`team.lock`) retain `ao/` for generated branches until the setting is corrected.
+Their stored value and session naming are preserved. A preserved orchestrator
+checkout keeps its existing branch and uncommitted work when reused.

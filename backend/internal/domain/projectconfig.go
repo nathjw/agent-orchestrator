@@ -240,18 +240,8 @@ func (c ProjectConfig) Validate() error {
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
 	}
-	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
+	if err := validateSessionPrefix(c.SessionPrefix); err != nil {
 		return err
-	}
-	if prefix := strings.TrimSpace(c.SessionPrefix); prefix != "" {
-		// A prefix is one ref component and also starts generated branch names.
-		if strings.HasPrefix(prefix, ".") || strings.HasPrefix(prefix, "-") ||
-			strings.HasSuffix(prefix, ".") || strings.HasSuffix(prefix, ".lock") ||
-			strings.Contains(prefix, "..") || strings.Contains(prefix, "@{") ||
-			strings.ContainsAny(prefix, " ~^:?*[\\") ||
-			strings.ContainsFunc(prefix, func(r rune) bool { return r < 32 || r == 127 }) {
-			return fmt.Errorf("sessionPrefix: must be a valid Git branch prefix")
-		}
 	}
 	seenEnv := make(map[string]bool, len(c.Env))
 	for key, value := range c.Env {
@@ -328,6 +318,35 @@ func validateNoWhitespaceField(name, value string) error {
 	}
 	if strings.TrimSpace(value) != value {
 		return fmt.Errorf("%s: must not have leading or trailing whitespace", name)
+	}
+	return nil
+}
+
+// ResolveSessionBranchPrefix returns the prefix for newly generated Git branches.
+// Older saved settings may be invalid as a ref component (for example team.lock).
+// Keep their former ao/ namespace without changing stored session naming; config
+// writes still reject those values through validateSessionPrefix.
+func ResolveSessionBranchPrefix(value string) string {
+	prefix := strings.TrimSpace(value)
+	if prefix == "" || validateSessionPrefix(prefix) != nil {
+		return "ao"
+	}
+	return prefix
+}
+
+func validateSessionPrefix(value string) error {
+	if err := validateNameComponent("sessionPrefix", value); err != nil {
+		return err
+	}
+	if prefix := strings.TrimSpace(value); prefix != "" {
+		// A prefix is one ref component and also starts generated branch names.
+		if strings.HasPrefix(prefix, ".") || strings.HasPrefix(prefix, "-") ||
+			strings.HasSuffix(prefix, ".") || strings.HasSuffix(prefix, ".lock") ||
+			strings.Contains(prefix, "..") || strings.Contains(prefix, "@{") ||
+			strings.ContainsAny(prefix, " ~^:?*[\\") ||
+			strings.ContainsFunc(prefix, func(r rune) bool { return r < 32 || r == 127 }) {
+			return fmt.Errorf("sessionPrefix: must be a valid Git branch prefix")
+		}
 	}
 	return nil
 }

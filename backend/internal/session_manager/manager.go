@@ -6349,10 +6349,7 @@ func DefaultSpawnBranch(id domain.SessionID, kind domain.SessionKind, project do
 }
 
 func aoBranch(prefix, namespace string, parts ...string) string {
-	prefix = strings.TrimSpace(prefix)
-	if prefix == "" {
-		prefix = "ao"
-	}
+	prefix = domain.ResolveSessionBranchPrefix(prefix)
 	all := []string{prefix}
 	if namespace != "" {
 		all = append(all, namespace)
