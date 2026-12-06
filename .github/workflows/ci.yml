@@ -75,6 +75,9 @@ jobs:
       - name: Test daemon packaging boundaries
         run: python3 -m unittest discover -s scripts -p 'test_*daemon.py'
 
+      - name: Test tagged release builds and installation
+        run: python3 -m unittest discover -s scripts -p 'test_release*.py'
+
   ci-ok:
     if: always()
     needs: [changes, go, cli-e2e, frontend, config]

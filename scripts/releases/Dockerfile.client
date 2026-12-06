@@ -1,0 +1,11 @@
+# syntax=docker/dockerfile:1
+# Same pinned Node/Bookworm base as the daemon runtime builder.
+FROM node:24.22.3-bookworm-slim@sha256:32e57b5784e8875d2cc0112dcaf13f9100f2d0d9446187808738e99aee29a5a2 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates git \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /work
+COPY . .
+# Bookworm Python is 3.11; this internal packaging path does not extract tar archives.
+RUN python3 scripts/release.py _client --directory /artifacts
+FROM scratch
+COPY --from=build /artifacts/ /
