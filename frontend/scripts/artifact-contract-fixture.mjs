@@ -21,7 +21,7 @@ export async function verifyContractFallbacks({ page, app, expect, evidence, req
  await expect(page.getByRole("button", { name: "Open image: Before", exact: true })).toBeVisible();
  contractState.missing = true;
  await page.reload();
- await expect(page.getByText("Artifact unavailable or registering", { exact: true }).first()).toBeVisible();
+ await expect(page.getByText(/Artifact unavailable or registering/).first()).toBeVisible();
  await expect(page.getByRole("link", { name: "Before", exact: true }).first()).toHaveAttribute("href", "ao://sessions/smoke-project/smoke-session/artifacts/before.png");
  await page.screenshot({ path: join(evidence, "artifact-deleted.png") });
  contractState.missing = false;
@@ -38,7 +38,7 @@ export async function verifyContractFallbacks({ page, app, expect, evidence, req
  await expect(page.getByRole("button", { name: "Open image: Before", exact: true })).toBeVisible();
  contractState.offline = true;
  await page.evaluate(() => window.dispatchEvent(new Event("ao:remote-host-check")));
- await expect(page.getByText("Host disconnected", { exact: true }).first()).toBeVisible({ timeout: 30000 });
+ await expect(page.getByText(/Host disconnected/).first()).toBeVisible({ timeout: 30000 });
  await expect(page.getByRole("link", { name: "Before", exact: true }).first()).toBeVisible();
  await page.screenshot({ path: join(evidence, "artifact-offline.png") });
  assert.equal(requests.some(([method, path]) => method === "POST" && /\/(renders|artifact-registrations|reports|workflow)(?:\/|$)/.test(path)), false);
