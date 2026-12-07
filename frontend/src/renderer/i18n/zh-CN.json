@@ -10,7 +10,7 @@
 	"taskReview.changes": "已请求修改",
 	"taskReview.reviewedHead": "已审查提交：{{sha}}",
 	"taskReview.targetHead": "目标提交：{{sha}}",
-	"taskReview.changed": "目标提交已更改 · 未请求审查新提交",
+	"taskReview.changed": "审查后有新提交 · 未请求审查新提交",
 	"taskReview.verified": "已验证平台发布",
 	"taskReview.publicationPending": "等待平台发布",
 	"taskReview.internal": "仅内部审查",

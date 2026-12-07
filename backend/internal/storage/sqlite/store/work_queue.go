@@ -436,6 +436,17 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		return queueChanged(n, err)
 	}
 	return s.inTx(ctx, "update queue workflow", func(q *gen.Queries) error {
+		if item.Outcome == "completed" && item.LeadSessionID != "" {
+			rec, err := q.GetSession(ctx, item.LeadSessionID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err == nil && rec.TaskType == string(domain.TaskPRReview) {
+				if err := validateReviewAssignment(ctx, q, item.LeadSessionID); err != nil {
+					return err
+				}
+			}
+		}
 		n, err := q.UpdateWorkQueueItemWorkflow(ctx, params)
 		if err := queueChanged(n, err); err != nil {
 			return err

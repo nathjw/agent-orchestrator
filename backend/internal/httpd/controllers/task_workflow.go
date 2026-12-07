@@ -100,3 +100,24 @@ func (c *SessionsController) deliverPlanningResult(w http.ResponseWriter, r *htt
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
 }
+
+func (c *SessionsController) reviewSettings(w http.ResponseWriter, r *http.Request) {
+	var in ReviewSettingsRequest
+	if err := decodeJSONStrict(r, &in); err != nil || in.ExpectedRevision < 1 || in.AutoArchiveOnMerge == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_REVIEW_SETTINGS", "An archive preference and positive expected revision are required", nil)
+		return
+	}
+	svc, ok := c.Svc.(interface {
+		SetReviewAutoArchive(context.Context, domain.SessionID, bool, int64) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_WORKFLOW_UNAVAILABLE", "Review settings are unavailable", nil)
+		return
+	}
+	task, err := svc.SetReviewAutoArchive(r.Context(), sessionID(r), *in.AutoArchiveOnMerge, in.ExpectedRevision)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}

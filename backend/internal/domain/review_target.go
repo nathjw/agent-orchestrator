@@ -56,3 +56,14 @@ func NewReviewTarget(task SessionID, project ProjectID, pr PullRequest, at time.
 	}
 	return ReviewTarget{State: state, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, ChangedFiles: pr.ChangedFiles, Additions: pr.Additions, Deletions: pr.Deletions, TaskID: task, ProjectID: project, PR: pr, PRURL: pr.URL, Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, HeadSHA: pr.HeadSHA, UpdatedAt: at}
 }
+
+// ReviewDelivered reports completion of the latest explicit request, independent
+// of its verdict or the target's current head. A newer attempt must finish first.
+func (w TaskWorkflow) ReviewDelivered() bool {
+	if len(w.ReviewRequests) == 0 {
+		return false
+	}
+	r := w.ReviewRequests[0]
+	return r.Status == "completed" && r.Result != nil &&
+		(r.Result.Status == ReviewRunComplete || r.Result.Status == ReviewRunDelivered)
+}

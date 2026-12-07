@@ -483,6 +483,11 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			o.logger.Warn("scm observer: branch state reconcile failed", "err", err)
 		}
 	}
+	if tracker, ok := o.branchStates.(interface{ ReconcileReviewTargets(context.Context) error }); ok {
+		if err := tracker.ReconcileReviewTargets(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			o.logger.Warn("scm observer: review target refresh failed", "err", err)
+		}
+	}
 	subjects, sessionRepos, err := o.discoverSubjects(ctx)
 	if err != nil {
 		return err

@@ -10,7 +10,7 @@
 	"taskReview.changes": "Changes requested",
 	"taskReview.reviewedHead": "Reviewed head: {{sha}}",
 	"taskReview.targetHead": "Target head: {{sha}}",
-	"taskReview.changed": "Target head changed · No review of the new head requested",
+	"taskReview.changed": "New commits since review · No review of the new head requested",
 	"taskReview.verified": "Provider publication verified",
 	"taskReview.publicationPending": "Provider publication pending",
 	"taskReview.internal": "Internal review only",

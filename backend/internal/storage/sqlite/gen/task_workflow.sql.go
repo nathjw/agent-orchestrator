@@ -174,7 +174,7 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 }
 
 const getTaskWorkflow = `-- name: GetTaskWorkflow :one
-SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after FROM task_workflows WHERE task_id = (
+SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge FROM task_workflows WHERE task_id = (
  SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id = ?1
 )
 `
@@ -192,6 +192,7 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 		&i.CompletedAt,
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
+		&i.ReviewAutoArchiveOnMerge,
 	)
 	return i, err
 }
@@ -285,7 +286,7 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 
 const listTaskCompletionCandidates = `-- name: ListTaskCompletionCandidates :many
 SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
-WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type<>'planning'
+WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
 AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
 AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
  AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))
@@ -566,7 +567,7 @@ UPDATE task_workflows SET lifecycle=?1,previous_lifecycle=?2,
  epoch=?3,revision=revision+1,completion_reason=?4,
  completed_at=?5,delivery_after=?6,updated_at=?7
 WHERE task_id=?8 AND revision=?9
-RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after
+RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge
 `
 
 type UpdateTaskWorkflowParams struct {
@@ -604,6 +605,7 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		&i.CompletedAt,
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
+		&i.ReviewAutoArchiveOnMerge,
 	)
 	return i, err
 }

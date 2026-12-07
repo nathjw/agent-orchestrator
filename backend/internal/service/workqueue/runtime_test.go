@@ -31,10 +31,14 @@ type readyStore struct {
 	settled          bool
 	paused           bool
 	planningAccepted bool
+	reviewDelivered  bool
 }
 
 func (s readyStore) GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error) {
 	now := time.Now()
+	if s.reviewDelivered {
+		return domain.TaskWorkflow{Lifecycle: domain.TaskOpen, ReviewRequests: []domain.ReviewRequest{{Status: "completed", Result: &domain.ReviewRun{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}}}, true, nil
+	}
 	return domain.TaskWorkflow{Lifecycle: domain.TaskCompleted, OutputReady: s.planningAccepted, CompletedAt: &now}, true, nil
 }
 func (s readyStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error) {
@@ -83,10 +87,10 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 			s.task.PRs = nil
 		}, true},
 		{"planning stays open until accepted", func(s *readySessions, st *readyStore) { s.task.TaskType = domain.TaskPlanning; s.task.PRs = nil }, false},
-		{"review-only settles after merge and archive", func(s *readySessions, st *readyStore) {
+		{"review-only releases lane after result", func(s *readySessions, st *readyStore) {
 			s.task.TaskType = domain.TaskPRReview
-			s.task.TaskLifecycle = domain.TaskArchived
-			s.task.PRs[0].Merged = true
+			s.task.TaskLifecycle = domain.TaskOpen
+			st.reviewDelivered = true
 		}, true},
 		{"review-only stays open after approval", func(s *readySessions, st *readyStore) { s.task.TaskType = domain.TaskPRReview }, false},
 		{"auto review disabled", func(s *readySessions, st *readyStore) { s.task.AutoReviewEnabled = false; st.reviews = nil }, true},

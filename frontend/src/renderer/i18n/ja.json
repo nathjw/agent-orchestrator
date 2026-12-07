@@ -10,7 +10,7 @@
 	"taskReview.changes": "変更を要求",
 	"taskReview.reviewedHead": "レビュー済みコミット: {{sha}}",
 	"taskReview.targetHead": "対象コミット: {{sha}}",
-	"taskReview.changed": "対象コミットが変更されました · 新しいコミットのレビューは未要求です",
+	"taskReview.changed": "レビュー後に新しいコミットがあります · 新しいコミットのレビューは未要求です",
 	"taskReview.verified": "プロバイダーへの公開を確認済み",
 	"taskReview.publicationPending": "プロバイダーへの公開待ち",
 	"taskReview.internal": "内部レビューのみ",

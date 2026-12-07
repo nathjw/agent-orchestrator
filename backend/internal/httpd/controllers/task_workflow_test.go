@@ -128,3 +128,33 @@ func TestPlanningDeliveryHTTPRequiresExplicitReferences(t *testing.T) {
 		}
 	}
 }
+
+func (s *workflowHTTPService) SetReviewAutoArchive(_ context.Context, id domain.SessionID, enabled bool, revision int64) (domain.TaskWorkflow, error) {
+	if revision != 12 {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_CHANGED", "Task changed", nil)
+	}
+	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, Revision: 13, ReviewAutoArchiveOnMerge: enabled}, nil
+}
+func TestReviewSettingsHTTPRevocationUnderHoldAndRevision(t *testing.T) {
+	svc := &workflowHTTPService{fakeSessionService: newFakeSessionService(), queueHeld: true}
+	server := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{}))
+	defer server.Close()
+	for _, tc := range []struct {
+		payload string
+		status  int
+	}{
+		{`{"expectedRevision":12,"autoArchiveOnMerge":false}`, 200},
+		{`{"expectedRevision":12,"autoArchiveOnMerge":true}`, 200},
+		{`{"expectedRevision":11,"autoArchiveOnMerge":false}`, 409},
+		{`{"expectedRevision":12}`, 400},
+		{`{"expectedRevision":0,"autoArchiveOnMerge":false}`, 400},
+	} {
+		body, status, _ := doRequest(t, server, http.MethodPatch, "/api/v1/sessions/ao-1/workflow/review-settings", tc.payload)
+		if status != tc.status {
+			t.Fatalf("%s: %d %s", tc.payload, status, body)
+		}
+		if status == 200 && strings.Contains(tc.payload, "false") && !strings.Contains(string(body), `"reviewAutoArchiveOnMerge":false`) {
+			t.Fatalf("revocation lost: %s", body)
+		}
+	}
+}

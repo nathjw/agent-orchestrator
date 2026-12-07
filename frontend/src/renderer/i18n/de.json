@@ -10,7 +10,7 @@
 	"taskReview.changes": "Änderungen angefordert",
 	"taskReview.reviewedHead": "Geprüfter Stand: {{sha}}",
 	"taskReview.targetHead": "Zielstand: {{sha}}",
-	"taskReview.changed": "Zielstand geändert · Kein Review des neuen Stands angefordert",
+	"taskReview.changed": "Neue Commits seit dem Review · Kein Review des neuen Stands angefordert",
 	"taskReview.verified": "Veröffentlichung beim Anbieter bestätigt",
 	"taskReview.publicationPending": "Veröffentlichung beim Anbieter ausstehend",
 	"taskReview.internal": "Nur internes Review",

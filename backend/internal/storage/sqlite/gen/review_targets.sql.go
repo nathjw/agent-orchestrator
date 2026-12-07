@@ -158,6 +158,45 @@ func (q *Queries) InsertReviewTarget(ctx context.Context, arg InsertReviewTarget
 	return err
 }
 
+const listOpenReviewTargets = `-- name: ListOpenReviewTargets :many
+SELECT r.task_id, r.project_id, r.pr_url, r.provider, r.host, r.repo, r.number, r.snapshot_json, r.updated_at FROM review_targets r JOIN task_workflows t ON t.task_id=r.task_id
+JOIN sessions s ON s.id=r.task_id
+WHERE s.task_type='pr_review' AND s.is_terminated=0 AND (t.lifecycle='open' OR (t.lifecycle='completed' AND t.completion_reason='review_merged'))
+`
+
+func (q *Queries) ListOpenReviewTargets(ctx context.Context) ([]ReviewTarget, error) {
+	rows, err := q.db.QueryContext(ctx, listOpenReviewTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewTarget{}
+	for rows.Next() {
+		var i ReviewTarget
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.ProjectID,
+			&i.PRURL,
+			&i.Provider,
+			&i.Host,
+			&i.Repo,
+			&i.Number,
+			&i.SnapshotJson,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingReviewRequests = `-- name: ListPendingReviewRequests :many
 SELECT review_requests.id, review_requests.task_id, review_requests.request_id, review_requests.target_sha, review_requests.snapshot_json, review_requests.publish, review_requests.error, review_requests.publication_id, review_requests.publication_error, review_requests.state, review_requests.created_at FROM review_requests
 WHERE state='pending' AND NOT EXISTS(SELECT 1 FROM review_run WHERE review_run.id=review_requests.id)
@@ -188,6 +227,34 @@ func (q *Queries) ListPendingReviewRequests(ctx context.Context) ([]ReviewReques
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReviewLiveMembers = `-- name: ListReviewLiveMembers :many
+SELECT sessions.id FROM sessions WHERE (sessions.id=?1 OR sessions.task_parent_id=?1)
+ AND sessions.is_terminated=0 AND sessions.task_agent_archived=0
+`
+
+func (q *Queries) ListReviewLiveMembers(ctx context.Context, taskID domain.SessionID) ([]domain.SessionID, error) {
+	rows, err := q.db.QueryContext(ctx, listReviewLiveMembers, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.SessionID{}
+	for rows.Next() {
+		var id domain.SessionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -253,6 +320,18 @@ func (q *Queries) RecordReviewPublication(ctx context.Context, arg RecordReviewP
 	return err
 }
 
+const reviewArchiveStopped = `-- name: ReviewArchiveStopped :one
+SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=?1 OR s.task_parent_id=?1)
+ AND s.is_terminated=0 AND s.task_agent_archived=0 AND s.activity_state='exited') AS stopped
+`
+
+func (q *Queries) ReviewArchiveStopped(ctx context.Context, taskID domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, reviewArchiveStopped, taskID)
+	var stopped bool
+	err := row.Scan(&stopped)
+	return stopped, err
+}
+
 const reviewRequestHeld = `-- name: ReviewRequestHeld :one
 SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=?1 OR s.task_parent_id=?1)
  AND (task_agent_locked=1 OR task_agent_stop_pending=1))
@@ -272,6 +351,20 @@ func (q *Queries) ReviewRequestHeld(ctx context.Context, taskID domain.SessionID
 	return held, err
 }
 
+const reviewSettlementHeld = `-- name: ReviewSettlementHeld :one
+SELECT EXISTS(SELECT 1 FROM sessions WHERE (id=?1 OR task_parent_id=?1)
+ AND (task_agent_stop_pending=1 OR task_agent_locked=1 OR
+ (is_terminated=0 AND task_agent_archived=0 AND activity_state IN ('active','blocked','waiting_input'))))
+ OR EXISTS(SELECT 1 FROM task_cost_limits WHERE task_id=?1 AND reached=1) AS held
+`
+
+func (q *Queries) ReviewSettlementHeld(ctx context.Context, taskID domain.SessionID) (sql.NullBool, error) {
+	row := q.db.QueryRowContext(ctx, reviewSettlementHeld, taskID)
+	var held sql.NullBool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const updateReviewTargetSnapshot = `-- name: UpdateReviewTargetSnapshot :exec
 UPDATE review_targets SET snapshot_json=?,updated_at=? WHERE task_id=?
 `
@@ -284,5 +377,20 @@ type UpdateReviewTargetSnapshotParams struct {
 
 func (q *Queries) UpdateReviewTargetSnapshot(ctx context.Context, arg UpdateReviewTargetSnapshotParams) error {
 	_, err := q.db.ExecContext(ctx, updateReviewTargetSnapshot, arg.SnapshotJson, arg.UpdatedAt, arg.TaskID)
+	return err
+}
+
+const updateTaskReviewArchivePreference = `-- name: UpdateTaskReviewArchivePreference :exec
+UPDATE task_workflows SET review_auto_archive_on_merge=?,revision=revision+1,updated_at=? WHERE task_id=?
+`
+
+type UpdateTaskReviewArchivePreferenceParams struct {
+	ReviewAutoArchiveOnMerge bool
+	UpdatedAt                time.Time
+	TaskID                   string
+}
+
+func (q *Queries) UpdateTaskReviewArchivePreference(ctx context.Context, arg UpdateTaskReviewArchivePreferenceParams) error {
+	_, err := q.db.ExecContext(ctx, updateTaskReviewArchivePreference, arg.ReviewAutoArchiveOnMerge, arg.UpdatedAt, arg.TaskID)
 	return err
 }

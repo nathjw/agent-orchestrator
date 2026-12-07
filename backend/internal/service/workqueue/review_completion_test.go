@@ -6,9 +6,6 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 type reviewCompletionRuntime struct {
@@ -23,15 +20,8 @@ func (r reviewCompletionRuntime) Progress(ctx context.Context, item domain.WorkQ
 	return r.real.Progress(ctx, item)
 }
 
-func TestReviewAutomaticArchiveReleasesQueueWithMergedAndClosedPRs(t *testing.T) {
+func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
 	s, st, base := fixture(t)
-	life := lifecycle.New(st, nil)
-	manager := sessionmanager.New(sessionmanager.Deps{Store: st, Runtime: &mergeStopRuntime{}, Lifecycle: life, DataDir: t.TempDir()})
-	// Finish startup with an empty runtime roster before creating this inert task.
-	if err := manager.ReconcileBackground(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	life.SetCompletionTerminator(manager)
 	settings := settingsFixture()
 	settings.TaskType, settings.Mode = domain.TaskPRReview, domain.SessionModeTUI
 	lane := view(t, s).Lanes[0].ID
@@ -61,60 +51,62 @@ func TestReviewAutomaticArchiveReleasesQueueWithMergedAndClosedPRs(t *testing.T)
 	base.leads[item.ID] = lead
 	workID := domain.WorkQueueLeadRequestID(item.ID)
 	base.work[workID] = domain.CoordinationWork{ID: workID, TargetSessionID: lead.ID, Phase: "finished", Outcome: "completed"}
-	merged := followupPR(t, st, item, 1)
-	if err := st.MarkPRMerged(t.Context(), merged.URL, "merged-head", time.Now()); err != nil {
+
+	target := domain.NewReviewTarget(lead.ID, "p", domain.PullRequest{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "reviewed"}, time.Now())
+	req, err := st.SaveReviewRequest(t.Context(), target, "first", false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	closed := followupPR(t, st, item, 2)
-	closed.Closed = true
-	if err := st.WritePR(t.Context(), closed, nil, nil); err != nil {
+	if err := st.UpsertReview(t.Context(), domain.Review{ID: "native-review", SessionID: lead.ID, ProjectID: lead.ProjectID, Harness: domain.ReviewerCodex, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := life.ApplyPRObservation(t.Context(), lead.ID, ports.PRObservation{Fetched: true, Merged: true, URL: merged.URL}); err != nil {
+	if err := st.InsertReviewRun(t.Context(), domain.ReviewRun{ID: req.ID, ReviewID: "native-review", SessionID: lead.ID, PRURL: target.PR.URL, TargetSHA: "reviewed", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	workflow, found, err := st.GetTaskWorkflow(t.Context(), lead.ID)
-	if err != nil || !found || workflow.Lifecycle != domain.TaskArchived || workflow.CompletionReason != "prs_settled" {
-		t.Fatalf("automatic archive: %+v found=%v err=%v", workflow, found, err)
+	target.PR.HeadSHA = "new-head"
+	target.UpdatedAt = time.Now()
+	if err := st.ObserveReviewTarget(t.Context(), target); err != nil {
+		t.Fatal(err)
 	}
 	runtime := SessionRuntime{Store: st, Sessions: &completionPauseSessions{followupSessions: &followupSessions{store: st}}}
 	s.d.Runtime = reviewCompletionRuntime{fakeRuntime: base, real: runtime}
 	sweep(t, s, 2)
 	if got := read(t, s, item.ID); got.State != "completed" || got.Outcome != "completed" {
-		t.Fatalf("archived review kept its queue lane: %+v", got)
+		t.Fatalf("completed review kept its queue lane: %+v", got)
 	}
 	if got := read(t, s, next.ID); got.State != "in_progress" {
 		t.Fatalf("next assignment did not acquire the released lane: %+v", got)
 	}
+	workflow, _, err := st.GetTaskWorkflow(t.Context(), lead.ID)
+	if err != nil || workflow.Lifecycle != domain.TaskOpen || workflow.ReviewRequests[0].TargetSHA != "reviewed" || workflow.ReviewTarget.HeadSHA != "new-head" {
+		t.Fatalf("retained task: %+v %v", workflow, err)
+	}
+	// Completed queue history cannot create a follow-up cycle for this review target.
+	sweep(t, s, 3)
+	if got := read(t, s, item.ID); got.PRCycle != 0 || got.State != "completed" {
+		t.Fatalf("review follow-up: %+v", got)
+	}
 }
 
-func TestReviewReadyRequiresMergedDeliveryAndSettledWork(t *testing.T) {
+func TestReviewReadyRequiresResultAndSettledWork(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		prs       []domain.PRFacts
-		unsettled bool
-		want      bool
+		name                       string
+		delivered, unsettled, want bool
 	}{
-		{"merged and closed", []domain.PRFacts{{Merged: true}, {Closed: true}}, false, true},
-		{"merged and open", []domain.PRFacts{{Merged: true}, {}}, false, false},
-		{"closed only", []domain.PRFacts{{Closed: true}}, false, false},
-		{"no PRs", nil, false, false},
-		{"owned work unsettled", []domain.PRFacts{{Merged: true}, {Closed: true}}, true, false},
+		{"completed", true, false, true}, {"not delivered", false, false, false}, {"active work", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := readyStore{}
+			st := readyStore{reviewDelivered: tc.delivered}
 			if tc.unsettled {
 				st.requests = []domain.CoordinationWork{{ID: "child", Phase: "running"}}
 			}
-			runtime := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{
-				SessionRecord: domain.SessionRecord{ID: "lead", TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskArchived}, PRs: tc.prs,
-			}}}
-			item := domain.WorkQueueItem{ID: "review", LeadSessionID: "lead"}
+			runtime := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen}}}}
+			item := domain.WorkQueueItem{ID: "review", LeadSessionID: "lead", Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true}}
 			if ready, err := runtime.Ready(t.Context(), item); err != nil || ready != tc.want {
-				t.Fatalf("Ready=%v want=%v err=%v", ready, tc.want, err)
+				t.Fatalf("ready=%v err=%v", ready, err)
 			}
 			if ready, err := runtime.MergeReady(t.Context(), item); err != nil || ready {
-				t.Fatalf("review became merge eligible: ready=%v err=%v", ready, err)
+				t.Fatalf("merge eligible: %v %v", ready, err)
 			}
 		})
 	}

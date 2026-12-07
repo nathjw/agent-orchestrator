@@ -33,7 +33,7 @@ request worker reviews. Explicit task text remains intact.
 Planning completion does not require a PR. PR Review uses a separate requested
 review capability: implementation auto-review never launches its reviews. Review
 completion leaves the task open. Passive tracking and default archive on confirmed
-merge are the next workflow layer; they do not schedule reviews.
+merge do not schedule reviews.
 New heads do not reopen tasks or start implementation automation. Eligibility does
 not replace lifecycle, stop, lock, pause, cost or queue ownership checks.
 
@@ -371,5 +371,18 @@ references. Pending, running, completed, failed and cancelled outcomes are
 separate from task lifecycle and provider approval. Changes requested is a
 completed review, not a fixing instruction. Completion leaves the task OPEN.
 The board and inspector label these PRs as review targets rather than owned PRs.
-Passive target observation and archive-on-confirmed-merge build on this separate
-association; this request dispatcher never derives new work from observations.
+Open review tasks passively refresh their target. New commits retain the reviewed
+SHA and result and show “New commits since review”; comments and failing checks
+never launch fixing work. Closed without merge remains distinct and can be archived
+manually. A completed review, including changes requested, releases its queue lane
+once task and agent work settles, while the task remains open on the board.
+
+Review tasks default to automatic archive after a provider-confirmed merge. This
+preference is independent of Auto Merge: read `reviewAutoArchiveOnMerge` from the
+task workflow and update it with `PATCH /api/v1/sessions/{sessionId}/workflow/review-settings`
+using `autoArchiveOnMerge` and `expectedRevision`. Disabling it retains the task.
+Unavailable observations and closure alone never establish a merge. Active work,
+operations, stops, locks, pauses and cost holds defer automatic archive. The daemon
+reconciles saved merge evidence after restart through the guarded lifecycle,
+retaining the review result, transcript, target history and workspace. Archived or
+completed tasks are never reopened by observations.

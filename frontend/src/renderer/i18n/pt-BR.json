@@ -10,7 +10,7 @@
 	"taskReview.changes": "Alterações solicitadas",
 	"taskReview.reviewedHead": "Commit revisado: {{sha}}",
 	"taskReview.targetHead": "Commit alvo: {{sha}}",
-	"taskReview.changed": "Commit alvo alterado · Nenhuma revisão do novo commit solicitada",
+	"taskReview.changed": "Novos commits desde a revisão · Nenhuma revisão do novo commit solicitada",
 	"taskReview.verified": "Publicação no provedor verificada",
 	"taskReview.publicationPending": "Publicação no provedor pendente",
 	"taskReview.internal": "Somente revisão interna",

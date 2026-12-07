@@ -4364,6 +4364,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/workflow/review-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** setReviewSettings */
+        patch: operations["setReviewSettings"];
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -6439,6 +6456,11 @@ export interface components {
         ControllersResolveReviewCommentResponse: {
             ok: boolean;
         };
+        ControllersReviewSettingsRequest: {
+            autoArchiveOnMerge: null | boolean;
+            /** Format: int64 */
+            expectedRevision: number;
+        };
         ControllersReviewerMemoryResponse: {
             harness: string;
             memory: components["schemas"]["SessionMemoryResponse"];
@@ -7308,6 +7330,7 @@ export interface components {
             operation?: components["schemas"]["DomainTaskOperation"];
             outputReady: boolean;
             planningResults?: components["schemas"]["DomainPlanningResult"][];
+            reviewAutoArchiveOnMerge: boolean;
             reviewRequests?: components["schemas"]["ReviewRequest"][];
             reviewTarget?: components["schemas"]["ReviewTarget"];
             /** Format: int64 */
@@ -26678,6 +26701,60 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ControllersRecoverTaskOperationRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskWorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setReviewSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ControllersReviewSettingsRequest"];
             };
         };
         responses: {
