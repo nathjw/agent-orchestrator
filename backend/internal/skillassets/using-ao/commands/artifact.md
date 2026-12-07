@@ -117,3 +117,63 @@ Replace the example directory with your supplied path. Additional task agents
 return the artifact path in their final response instead of submitting a worker
 report. Link it for the desktop with
 `[Report](ao://sessions/PROJECT_ID/SESSION_ID/artifacts/report.md)`, using actual IDs.
+
+## Primary results and supporting evidence
+
+Registration alone stays neutral. To select a main result and ordered evidence in
+one existing operation:
+
+```sh
+ao artifact add report.md before.png after.png diagnostics.log --show \
+  --primary report.md --support before.png --support after.png --support diagnostics.log \
+  --request-id results-1
+```
+
+`--primary` and `--support` reference registered paths (including paths registered
+by this call). For captions, comparison groups, several primary results, child
+artifacts, conversation answers or proposals, use `--results-file metadata.json`.
+This is a JSON array using the same result references as planning delivery:
+
+```json
+[
+  {
+    "kind": "artifact", "reference": "report.md", "caption": "Verification report",
+    "supporting": [
+      {"kind": "artifact", "sessionId": "child-id", "reference": "before.png", "caption": "Before", "group": "Settings"},
+      {"kind": "artifact", "sessionId": "child-id", "reference": "after.png", "caption": "After", "group": "Settings"}
+    ]
+  }
+]
+```
+
+Top-level references explicitly designate primary results; `supporting` assigns
+evidence to that primary. Array order is authored order. Captions are limited to
+200 characters, group labels to 100, the complete request to 100 references and
+the hierarchy to one evidence level. Evidence must already be registered; child
+and archived-child ownership is retained. Other projects/tasks are rejected.
+Do not register page assets solely to make them dependencies.
+
+The native `artifact_present` tool accepts the same array as `results`. Paths can
+be empty when presenting existing references. Use `kind: "response"` with a saved
+completed assistant message ID, or `kind: "proposal"` with an attributed draft
+item ID. These open the conversation or actual proposal; no fabricated file is
+needed. Proposals remain drafts until human approval.
+
+Artifact evidence is pinned to saved versions. An optional `version` selects an
+existing version; zero/omitted captures the current bytes. Later declarations for
+the same primary identity replace its current presentation, retaining previous
+ones in result history. Distinct primary results remain visible. Reuse the exact
+request ID and arguments after a lost reply.
+
+Chat and the inspector show primary results first, then four supporting previews.
+**Show all evidence** expands the remainder; **Show all files** opens the full
+inspector gallery. Tab focuses the disclosure; Enter or Space toggles it without
+moving focus. Unannotated sessions keep four neutral previews with expansion.
+Saved versions offer downloads and View latest; unavailable versions never fall
+back to live bytes. Existing version retention limits still apply.
+
+Presentation-only entries can be shown during active, blocked or interrupted work.
+They do not declare output-ready or completion. Planning still requires explicit
+workflow delivery and acceptance; pending agents/messages and execution guards
+are unchanged. The result area shows current workflow state separately from
+historical response text.

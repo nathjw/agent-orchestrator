@@ -4056,13 +4056,14 @@ export function TurnArtifacts({
 	/** Opens the file relative to the session artifact directory. */
 	onOpenArtifact?: (target: { path: string }) => void;
 }) {
+	const [expanded, setExpanded] = useState(false);
 	return (
 		<section aria-label={artifacts.length === 1 ? "Artifact" : `${artifacts.length} Artifacts`} className="flex min-w-0 flex-col gap-2">
 			<span className="text-xs text-muted-foreground">
 				{artifacts.length === 1 ? "1 Artifact" : `${artifacts.length} Artifacts`}
 			</span>
 			<ul className="grid grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-2.5">
-				{artifacts.map(({ artifact, status }) => {
+				{(expanded ? artifacts : artifacts.slice(0, 4)).map(({ artifact, status }) => {
 					const row: ArtifactRow = { ...artifact, sessionId, sessionTitle: "" };
 					const verb = fileChangeVerb(status);
 					const imageUrl = isRasterImagePath(artifact.path) || isSvgPath(artifact.path) ? artifactContentUrl(sessionId, artifact.path, artifact.rawUrl) : undefined;
@@ -4102,6 +4103,7 @@ export function TurnArtifacts({
 					);
 				})}
 			</ul>
+ {artifacts.length > 4 && <button type="button" aria-expanded={expanded} className="text-left text-sm underline" onClick={() => setExpanded(value => !value)}>{expanded ? "Show fewer artifacts" : `Show all artifacts (${artifacts.length})`}</button>}
 		</section>
 	);
 }

@@ -209,6 +209,19 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 // next call, and the files are listed from rows as they were.
 func (c *Capturer) Track(ctx context.Context, sess domain.SessionRecord, rows []domain.SessionArtifactRecord) ([]domain.SessionArtifactFile, error) {
 	files, err := c.track(ctx, sess, rows)
+	if err == nil {
+		if versions, readErr := c.store.ListLatestSessionArtifactVersions(ctx, sess.ID); readErr == nil {
+			latest := make(map[string]domain.SessionArtifactVersion, len(versions))
+			for _, version := range versions {
+				latest[version.Path] = version
+			}
+			for i := range files {
+				if version, ok := latest[files[i].Path]; ok && version.Size == files[i].Size && version.ModTime.Equal(files[i].UpdatedAt) {
+					files[i].SHA256 = version.SHA256
+				}
+			}
+		}
+	}
 	// A read does not wait for a capture: what it freed is removed now if no
 	// capture is running, else by the session's next capture.
 	if c.mu.TryLock() {

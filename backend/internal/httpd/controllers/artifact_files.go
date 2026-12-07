@@ -256,17 +256,17 @@ func (c *SessionsController) registerArtifacts(w http.ResponseWriter, r *http.Re
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if len(in.Paths) == 0 || len(in.Paths) > domain.MaxArtifactRegistrationPaths {
+	if (len(in.Paths) == 0 && len(in.Results) == 0) || len(in.Paths) > domain.MaxArtifactRegistrationPaths {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_ARTIFACT_PATHS", fmt.Sprintf("paths must list 1 to %d paths", domain.MaxArtifactRegistrationPaths), nil))
 		return
 	}
-	result, err := c.Svc.PresentArtifacts(r.Context(), sessionID(r), domain.ArtifactPresentInput{Paths: in.Paths, Show: in.Show, Title: in.Title, RequestID: in.RequestID})
+	result, err := c.Svc.PresentArtifacts(r.Context(), sessionID(r), domain.ArtifactPresentInput{Results: in.Results, Paths: in.Paths, Show: in.Show, Title: in.Title, RequestID: in.RequestID})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, RegisterArtifactsResponse{
-		RequestID: result.RequestID, Artifacts: result.Artifacts, Partial: result.Partial,
+		Results: result.Results, RequestID: result.RequestID, Artifacts: result.Artifacts, Partial: result.Partial,
 		Registered:     result.Registered,
 		OtherFiles:     result.OtherFiles,
 		OtherRootFiles: result.OtherRootFiles,

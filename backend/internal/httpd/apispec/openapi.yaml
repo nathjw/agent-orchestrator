@@ -7950,7 +7950,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Register files in the session's artifact directory as its deliverables
+      summary: Register artifacts and optionally author primary results with supporting
+        evidence
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/artifact-versions:
@@ -21560,7 +21561,15 @@ components:
       properties:
         artifactId:
           type: string
+        caption:
+          maxLength: 200
+          type: string
         conversationId:
+          type: string
+        fingerprint:
+          type: string
+        group:
+          maxLength: 100
           type: string
         kind:
           enum:
@@ -21574,8 +21583,15 @@ components:
           type: string
         sessionId:
           type: string
+        supporting:
+          items:
+            $ref: '#/components/schemas/DomainPlanningReference'
+          type: array
         turnId:
           type: string
+        version:
+          format: int64
+          type: integer
       required:
       - kind
       - reference
@@ -21592,6 +21608,8 @@ components:
           type: integer
         id:
           type: string
+        presentationOnly:
+          type: boolean
         references:
           items:
             $ref: '#/components/schemas/DomainPlanningReference'
@@ -21599,6 +21617,8 @@ components:
         summary:
           type: string
         taskId:
+          type: string
+        turnId:
           type: string
       required:
       - id
@@ -24077,13 +24097,15 @@ components:
         requestId:
           maxLength: 128
           type: string
+        results:
+          items:
+            $ref: '#/components/schemas/DomainPlanningReference'
+          type: array
         show:
           type: boolean
         title:
           maxLength: 200
           type: string
-      required:
-      - paths
       type: object
     RegisterArtifactsResponse:
       properties:
@@ -24108,6 +24130,10 @@ components:
           type: array
         requestId:
           type: string
+        results:
+          items:
+            $ref: '#/components/schemas/DomainPlanningReference'
+          type: array
       required:
       - requestId
       - artifacts
@@ -24890,6 +24916,10 @@ components:
           type: string
         registered:
           type: boolean
+        sha256:
+          description: Captured content fingerprint when size and modification time
+            still match the saved version.
+          type: string
         size:
           format: int64
           type: integer

@@ -468,3 +468,22 @@ and the existing explicit restore/reopen actions.
 
 See the [task-type regression matrix](task-type-regression-matrix.md) for coverage
 across creation, restart, result delivery and passive tracking.
+
+## Result hierarchy
+
+Register-and-show can explicitly select primary results with ordered supporting
+references, captions and comparison groups. It reuses planning result references
+for artifacts, completed conversation responses and attributed draft proposals.
+Presentation-only entries never satisfy planning delivery or completion guards.
+See the [artifact guide](../backend/internal/skillassets/using-ao/commands/artifact.md#primary-results-and-supporting-evidence)
+for CLI/native-tool metadata and limits.
+
+Chat and the inspector share the same host-qualified hierarchy. All distinct
+primary results stay visible; a later declaration for the same stable primary
+identity moves the earlier presentation into history. Four support references
+appear initially, with remaining evidence under a keyboard-operable disclosure.
+Absent metadata, four neutral previews and Show all retain discoverability without
+inferring importance. Saved artifact evidence keeps its version; View latest,
+download and the existing version history remain available. Unregistered assets
+remain dependencies and are not promoted to results. Workflow status is current;
+historical answers retain their original wording.

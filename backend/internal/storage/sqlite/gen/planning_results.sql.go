@@ -14,7 +14,7 @@ import (
 )
 
 const getPlanningResultByRequest = `-- name: GetPlanningResultByRequest :one
-SELECT id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at FROM planning_results WHERE task_id=? AND request_id=?
+SELECT id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at, presentation_only, turn_id FROM planning_results WHERE task_id=? AND request_id=?
 `
 
 type GetPlanningResultByRequestParams struct {
@@ -34,13 +34,15 @@ func (q *Queries) GetPlanningResultByRequest(ctx context.Context, arg GetPlannin
 		&i.Summary,
 		&i.ReferencesJson,
 		&i.DeliveredAt,
+		&i.PresentationOnly,
+		&i.TurnID,
 	)
 	return i, err
 }
 
 const insertPlanningResult = `-- name: InsertPlanningResult :one
 INSERT INTO planning_results(id,task_id,request_id,request_hash,epoch,summary,references_json,delivered_at)
-VALUES(?,?,?,?,?,?,?,?) RETURNING id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at
+VALUES(?,?,?,?,?,?,?,?) RETURNING id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at, presentation_only, turn_id
 `
 
 type InsertPlanningResultParams struct {
@@ -75,12 +77,46 @@ func (q *Queries) InsertPlanningResult(ctx context.Context, arg InsertPlanningRe
 		&i.Summary,
 		&i.ReferencesJson,
 		&i.DeliveredAt,
+		&i.PresentationOnly,
+		&i.TurnID,
 	)
 	return i, err
 }
 
+const insertResultPresentation = `-- name: InsertResultPresentation :exec
+INSERT INTO planning_results(id,task_id,request_id,request_hash,epoch,summary,references_json,delivered_at,presentation_only,turn_id)
+VALUES(?,?,?,?,?,?,?,?,1,?)
+`
+
+type InsertResultPresentationParams struct {
+	ID             string
+	TaskID         string
+	RequestID      string
+	RequestHash    string
+	Epoch          int64
+	Summary        string
+	ReferencesJson string
+	DeliveredAt    time.Time
+	TurnID         string
+}
+
+func (q *Queries) InsertResultPresentation(ctx context.Context, arg InsertResultPresentationParams) error {
+	_, err := q.db.ExecContext(ctx, insertResultPresentation,
+		arg.ID,
+		arg.TaskID,
+		arg.RequestID,
+		arg.RequestHash,
+		arg.Epoch,
+		arg.Summary,
+		arg.ReferencesJson,
+		arg.DeliveredAt,
+		arg.TurnID,
+	)
+	return err
+}
+
 const listPlanningResults = `-- name: ListPlanningResults :many
-SELECT id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at FROM planning_results WHERE task_id=? ORDER BY delivered_at,id
+SELECT id, task_id, request_id, request_hash, epoch, summary, references_json, delivered_at, presentation_only, turn_id FROM planning_results WHERE task_id=? ORDER BY delivered_at,id
 `
 
 func (q *Queries) ListPlanningResults(ctx context.Context, taskID string) ([]PlanningResult, error) {
@@ -101,6 +137,8 @@ func (q *Queries) ListPlanningResults(ctx context.Context, taskID string) ([]Pla
 			&i.Summary,
 			&i.ReferencesJson,
 			&i.DeliveredAt,
+			&i.PresentationOnly,
+			&i.TurnID,
 		); err != nil {
 			return nil, err
 		}
@@ -118,13 +156,15 @@ func (q *Queries) ListPlanningResults(ctx context.Context, taskID string) ([]Pla
 const planningArtifactReference = `-- name: PlanningArtifactReference :one
 SELECT a.id,a.path,s.id AS session_id,s.project_id FROM session_artifacts a JOIN sessions s ON s.id=a.session_id
 WHERE (s.id=?1 OR s.task_parent_id=?1)
- AND a.session_id=?2 AND a.path=?3 AND a.registered_at IS NOT NULL
+ AND s.project_id IS (SELECT project_id FROM sessions WHERE id=?1)
+ AND a.session_id=?2 AND ((?3='' AND a.path=?4) OR a.id=?3) AND a.registered_at IS NOT NULL
 `
 
 type PlanningArtifactReferenceParams struct {
-	TaskID    domain.SessionID
-	SessionID domain.SessionID
-	Path      string
+	TaskID     domain.SessionID
+	SessionID  domain.SessionID
+	ArtifactID interface{}
+	Path       string
 }
 
 type PlanningArtifactReferenceRow struct {
@@ -135,7 +175,12 @@ type PlanningArtifactReferenceRow struct {
 }
 
 func (q *Queries) PlanningArtifactReference(ctx context.Context, arg PlanningArtifactReferenceParams) (PlanningArtifactReferenceRow, error) {
-	row := q.db.QueryRowContext(ctx, planningArtifactReference, arg.TaskID, arg.SessionID, arg.Path)
+	row := q.db.QueryRowContext(ctx, planningArtifactReference,
+		arg.TaskID,
+		arg.SessionID,
+		arg.ArtifactID,
+		arg.Path,
+	)
 	var i PlanningArtifactReferenceRow
 	err := row.Scan(
 		&i.ID,
@@ -168,6 +213,7 @@ func (q *Queries) PlanningDeliveryHeld(ctx context.Context, taskID domain.Sessio
 const planningProposalReference = `-- name: PlanningProposalReference :one
 SELECT w.id,w.project_id,w.raised_by_session_id FROM work_queue_items w JOIN sessions s ON s.id=w.raised_by_session_id
 WHERE (s.id=?1 OR s.task_parent_id=?1) AND w.id=?2
+ AND s.project_id IS (SELECT project_id FROM sessions WHERE id=?1)
  AND w.project_id=s.project_id AND w.draft=1 AND w.state='pending' AND w.lead_session_id='' AND w.attempt=''
 `
 
@@ -193,6 +239,7 @@ const planningResponseReference = `-- name: PlanningResponseReference :one
 SELECT m.id,m.conversation_id,t.id AS turn_id,t.handled_by_session_id AS session_id,s.project_id
 FROM conversation_messages m JOIN conversation_turns t ON t.id=m.turn_id JOIN sessions s ON s.id=t.handled_by_session_id
 WHERE (s.id=?1 OR s.task_parent_id=?1)
+ AND s.project_id IS (SELECT project_id FROM sessions WHERE id=?1)
  AND m.id=?2 AND m.role='assistant' AND m.streaming=0 AND length(trim(m.text))>0
  AND t.state='completed' AND t.rolled_back_at IS NULL AND t.handled_by_review_id IS NULL
 `

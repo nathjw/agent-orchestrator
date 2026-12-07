@@ -2211,6 +2211,7 @@ func sessionArtifactFiles(r *http.Request, s domain.Session) []SessionArtifactVi
 	out := make([]SessionArtifactView, 0, len(s.ArtifactFiles))
 	for _, artifact := range s.ArtifactFiles {
 		view := SessionArtifactView{
+			SHA256:        artifact.SHA256,
 			ID:            artifact.ID,
 			Path:          artifact.Path,
 			Name:          artifact.Name,

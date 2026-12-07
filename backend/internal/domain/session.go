@@ -137,6 +137,8 @@ const MaxArtifactRegistrationPaths = 100
 
 // SessionArtifactFile is one session-owned file discovered inside artifact_dir.
 type SessionArtifactFile struct {
+	// SHA256 identifies a captured version only while its observed size and mtime still match.
+	SHA256 string `json:"sha256,omitempty"`
 	// ID is the artifact's identity, kept across renames. It is empty for a
 	// file AO does not track yet.
 	ID        string              `json:"id,omitempty"`

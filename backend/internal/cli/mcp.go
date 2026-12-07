@@ -238,7 +238,7 @@ var mcpHTMLSchema = map[string]any{
 }
 
 var mcpTools = []map[string]any{
-	{"name": "artifact_present", "title": "Present artifact", "description": "Register owner-scoped artifact files and show them in the active Chat turn. Returns canonical references and persisted outcomes. Reuse requestId with identical arguments after a lost response. panel_only/unsupported are partial successes, not registration failures. A title requires exactly one path.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"paths": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "string"}}, "title": map[string]any{"type": "string", "maxLength": 200}, "requestId": map[string]any{"type": "string", "maxLength": 128}}, "required": []string{"paths", "requestId"}}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
+	{"name": "artifact_present", "title": "Present artifact", "description": "Register owner-scoped artifact files and show them in the active Chat turn. Returns canonical references and persisted outcomes. Reuse requestId with identical arguments after a lost response. panel_only/unsupported are partial successes, not registration failures. A title requires exactly one path. Optional results explicitly select primary references with ordered supporting evidence; presentation never delivers or completes a task.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"results": resultReferencesSchema(), "paths": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": map[string]any{"type": "string"}}, "title": map[string]any{"type": "string", "maxLength": 200}, "requestId": map[string]any{"type": "string", "maxLength": 128}}, "required": []string{"requestId"}}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
 	{
 		"name":  "html_render",
 		"title": "Render HTML",
@@ -289,4 +289,20 @@ func (c *commandContext) callArtifactPresent(ctx context.Context, raw json.RawMe
 	}
 	data, _ := json.Marshal(result)
 	return map[string]any{"content": []any{mcpText(string(data))}, "structuredContent": result, "isError": false}
+}
+
+func resultReferencesSchema() map[string]any {
+	properties := func() map[string]any {
+		return map[string]any{
+			"kind":      map[string]any{"type": "string", "enum": []string{"artifact", "response", "proposal"}},
+			"reference": map[string]any{"type": "string"}, "sessionId": map[string]any{"type": "string"},
+			"artifactId": map[string]any{"type": "string"}, "fingerprint": map[string]any{"type": "string"},
+			"projectId": map[string]any{"type": "string"}, "caption": map[string]any{"type": "string", "maxLength": 200},
+			"group": map[string]any{"type": "string", "maxLength": 100}, "version": map[string]any{"type": "integer", "minimum": 1},
+		}
+	}
+	support := map[string]any{"type": "array", "maxItems": 99, "items": map[string]any{"type": "object", "properties": properties(), "required": []string{"kind", "reference"}}}
+	primary := properties()
+	primary["supporting"] = support
+	return map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "object", "properties": primary, "required": []string{"kind", "reference"}}}
 }

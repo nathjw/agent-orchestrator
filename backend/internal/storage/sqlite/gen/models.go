@@ -647,14 +647,16 @@ type PendingSessionInterfaceTransitionMessage struct {
 }
 
 type PlanningResult struct {
-	ID             string
-	TaskID         string
-	RequestID      string
-	RequestHash    string
-	Epoch          int64
-	Summary        string
-	ReferencesJson string
-	DeliveredAt    time.Time
+	ID               string
+	TaskID           string
+	RequestID        string
+	RequestHash      string
+	Epoch            int64
+	Summary          string
+	ReferencesJson   string
+	DeliveredAt      time.Time
+	PresentationOnly bool
+	TurnID           string
 }
 
 type Project struct {

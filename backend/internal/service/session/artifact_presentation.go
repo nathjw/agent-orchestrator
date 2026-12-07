@@ -35,7 +35,7 @@ type artifactSnapshots interface {
 // PresentArtifacts is the common shell/native-tool operation. Registration is
 // all-or-nothing; presentation limitations are explicit successful partial results.
 func (s *Service) PresentArtifacts(ctx context.Context, id domain.SessionID, in domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error) {
-	return s.presentArtifacts(ctx, id, in, in.Show)
+	return s.presentArtifacts(ctx, id, in, in.Show || len(in.Results) > 0)
 }
 
 // RegisterRetainedArtifact pins the render's saved bytes without publishing a
@@ -46,8 +46,11 @@ func (s *Service) RegisterRetainedArtifact(ctx context.Context, id domain.Sessio
 
 func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in domain.ArtifactPresentInput, pin bool) (domain.ArtifactPresentResult, error) {
 	var result domain.ArtifactPresentResult
-	if len(in.Paths) == 0 || len(in.Paths) > domain.MaxArtifactRegistrationPaths || utf8.RuneCountInString(in.Title) > 200 || len(in.RequestID) > 128 || (in.Title != "" && (!in.Show || len(in.Paths) != 1)) {
-		return result, apierr.Invalid("INVALID_ARTIFACT_PRESENTATION", "Use 1-100 paths; a title (up to 200 characters) requires --show and exactly one path; request ID is at most 128 bytes", nil)
+	if (len(in.Paths) == 0 && len(in.Results) == 0) || len(in.Paths) > domain.MaxArtifactRegistrationPaths || utf8.RuneCountInString(in.Title) > 200 || len(in.RequestID) > 128 || (in.Title != "" && (!in.Show || len(in.Paths) != 1)) {
+		return result, apierr.Invalid("INVALID_ARTIFACT_PRESENTATION", "Use 1-100 paths or explicit results; a title (up to 200 characters) requires --show and exactly one path; request ID is at most 128 bytes", nil)
+	}
+	if err := domain.ValidateResultReferences(in.Results); err != nil {
+		return result, apierr.Invalid("INVALID_RESULT_REFERENCES", err.Error(), nil)
 	}
 	for _, p := range in.Paths {
 		if (runtime.GOOS != "windows" && strings.Contains(p, "\\")) || strings.ContainsFunc(p, unicode.IsControl) {
@@ -61,6 +64,7 @@ func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in 
 	if !ok {
 		return result, errors.New("artifact operation storage is not configured")
 	}
+	in.Results = defaultResultOwners(in.Results, id)
 	raw, _ := json.Marshal(in)
 	if pin && !in.Show {
 		raw, _ = json.Marshal(struct {
@@ -122,6 +126,75 @@ func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in 
 			ref.Presentation, ref.Reason = "panel_only", "not_requested"
 		}
 		result.Artifacts[i] = ref
+	}
+	if len(in.Results) > 0 {
+		validator, ok := s.store.(interface {
+			ValidatePresentationReferences(context.Context, domain.SessionID, []domain.PlanningReference) ([]domain.PlanningReference, error)
+		})
+		if !ok {
+			return result, errors.New("result reference validation unavailable")
+		}
+		refs, validationErr := validator.ValidatePresentationReferences(ctx, id, in.Results)
+		if validationErr != nil {
+			return result, apierr.Invalid("INVALID_RESULT_REFERENCES", validationErr.Error(), nil)
+		}
+		owners := map[domain.SessionID]bool{}
+		for _, primary := range refs {
+			for _, ref := range append([]domain.PlanningReference{primary}, primary.Supporting...) {
+				if ref.Kind == "artifact" && !owners[ref.SessionID] {
+					if _, err := s.Get(ctx, ref.SessionID); err != nil {
+						return result, err
+					}
+					owners[ref.SessionID] = true
+				}
+			}
+		}
+		refs, validationErr = validator.ValidatePresentationReferences(ctx, id, refs)
+		if validationErr != nil {
+			return result, apierr.Invalid("INVALID_RESULT_REFERENCES", validationErr.Error(), nil)
+		}
+		var pinReferences func([]domain.PlanningReference) error
+		pinReferences = func(refs []domain.PlanningReference) error {
+			for i := range refs {
+				ref := &refs[i]
+				if ref.Kind == "artifact" {
+					owner, e := s.GetRecord(ctx, ref.SessionID)
+					if e != nil {
+						return e
+					}
+					if ref.Version == 0 {
+						if versions == nil {
+							return errors.New("artifact snapshots unavailable")
+						}
+						sum, e := versions.Snapshot(ctx, owner, ref.Reference)
+						if e != nil {
+							return e
+						}
+						history, e := versions.List(ctx, ref.SessionID, ref.Reference)
+						if e != nil {
+							return e
+						}
+						for _, v := range history {
+							if v.SHA256 == sum {
+								ref.Version, ref.Fingerprint = v.Version, sum
+								break
+							}
+						}
+						if ref.Version == 0 {
+							return errors.New("artifact snapshot unavailable")
+						}
+					}
+				}
+				if e := pinReferences(ref.Supporting); e != nil {
+					return e
+				}
+			}
+			return nil
+		}
+		if err := pinReferences(refs); err != nil {
+			return result, apierr.Invalid("RESULT_SNAPSHOT_UNAVAILABLE", err.Error(), nil)
+		}
+		result.Results = refs
 	}
 	completed, err := st.CompleteArtifactOperation(ctx, id, result, s.clock())
 	if err == nil {
@@ -207,4 +280,19 @@ func presentableArtifact(p string) bool {
 		return true
 	}
 	return false
+}
+
+func defaultResultOwners(refs []domain.PlanningReference, id domain.SessionID) []domain.PlanningReference {
+	if refs == nil {
+		return nil
+	}
+	result := make([]domain.PlanningReference, len(refs))
+	for i, ref := range refs {
+		if ref.Kind == "artifact" && ref.SessionID == "" {
+			ref.SessionID = id
+		}
+		ref.Supporting = defaultResultOwners(ref.Supporting, id)
+		result[i] = ref
+	}
+	return result
 }

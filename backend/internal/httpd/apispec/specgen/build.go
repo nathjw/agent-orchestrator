@@ -3167,7 +3167,7 @@ func sessionOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/artifact-registrations", id: "registerSessionArtifacts", tag: "sessions",
-			summary:    "Register files in the session's artifact directory as its deliverables",
+			summary:    "Register artifacts and optionally author primary results with supporting evidence",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.RegisterArtifactsRequest{},
 			resps: []respUnit{
