@@ -290,9 +290,9 @@ func TestPRCompletionSweepOnlyIncludesImplementation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if typ == domain.TaskPlanning {
+			if typ != domain.TaskImplementation {
 				if after.Lifecycle != domain.TaskOpen || after.Revision != before.Revision || after.Operation != nil {
-					t.Fatalf("planning completion attempted: before=%+v after=%+v", before, after)
+					t.Fatalf("specialized task completion attempted: before=%+v after=%+v", before, after)
 				}
 			} else if after.Lifecycle != domain.TaskCompleted {
 				t.Fatalf("PR completion regressed: %+v", after)
