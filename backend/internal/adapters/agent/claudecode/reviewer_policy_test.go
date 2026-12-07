@@ -1,6 +1,9 @@
 package claudecode
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestReviewerSubmitCommandAllowed(t *testing.T) {
 	post := func(body string) string {
@@ -35,5 +38,43 @@ func TestReviewerSubmitCommandAllowed(t *testing.T) {
 				t.Fatalf("ReviewerSubmitCommandAllowed(%q) = %v, want %v", tt.command, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReviewerReportEncodingPreservesPunctuation(t *testing.T) {
+	payload := `{"reviews":[{"body":"The image\u0027s history isn\u0027t lost; \"quoted\" and \\paths stay intact. $(id); ` + "`id`" + `"}]}`
+	command := "printf '%s' '" + payload + "' | ao review submit --session worker --reviews -"
+	if !ReviewerCommandAllowed(command, "worker") {
+		t.Fatal("safe JSON-encoded report was denied")
+	}
+	var decoded struct{ Reviews []struct{ Body string } }
+	if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got := decoded.Reviews[0].Body; got != "The image's history isn't lost; \"quoted\" and \\paths stay intact. $(id); `id`" {
+		t.Fatalf("decoded body = %q", got)
+	}
+	if ReviewerCommandAllowed("printf '%s' '{\"body\":\"image's history\"}' | ao review submit --session worker --reviews -", "worker") {
+		t.Fatal("malformed shell payload allowed")
+	}
+}
+
+func TestReviewerStatusCommandIsPinnedAndReadOnly(t *testing.T) {
+	for _, command := range []string{"ao review ls worker --json", "ao review ls acme.dev-2 --json"} {
+		worker := "worker"
+		if command == "ao review ls acme.dev-2 --json" {
+			worker = "acme.dev-2"
+		}
+		if !ReviewerCommandAllowed(command, worker) {
+			t.Fatalf("status denied: %s", command)
+		}
+	}
+	for _, command := range []string{"ao review ls other --json", "ao review ls worker --json > report", "ao review ls worker --json; id", "ao review trigger worker", "ao review ls worker --json && id"} {
+		if ReviewerCommandAllowed(command, "worker") {
+			t.Fatalf("unsafe status allowed: %s", command)
+		}
+	}
+	if ReviewerCommandAllowed("ao review ls worker --json", "") {
+		t.Fatal("missing worker admitted")
 	}
 }

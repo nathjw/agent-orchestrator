@@ -525,6 +525,7 @@ func TestReviewListJSONPreservesResponse(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusOK, `{
 		"reviewerHandleId":"handle-1",
+		"runs":[{"id":"support-1","parentRunId":"run-1","status":"failed","body":"submission denied"}],
 		"reviews":[{
 			"prUrl":"https://github.com/example/repo/pull/42",
 			"prNumber":42,
@@ -544,6 +545,9 @@ func TestReviewListJSONPreservesResponse(t *testing.T) {
 	var res listReviewsResponse
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("decode output: %v", err)
+	}
+	if len(res.Runs) != 1 || res.Runs[0].ParentRunID != "run-1" || res.Runs[0].Body != "submission denied" {
+		t.Fatalf("supporting report dropped: %+v", res.Runs)
 	}
 	if res.ReviewerHandleID != "handle-1" || len(res.Reviews) != 1 {
 		t.Fatalf("response = %+v", res)

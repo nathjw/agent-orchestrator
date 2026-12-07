@@ -210,6 +210,11 @@ func TestReviewPanelFailuresAndCancellationNeverStartMain(t *testing.T) {
 			if main.Status != domain.ReviewRunFailed || len(launcher.specs) != 2 {
 				t.Fatalf("main = %+v; launches=%d", main, len(launcher.specs))
 			}
+			for _, want := range []string{"cannot synthesize", "unavailable", "normal review control", "internal drafts"} {
+				if !strings.Contains(main.Body, want) {
+					t.Errorf("failure missing %q: %s", want, main.Body)
+				}
+			}
 		})
 	}
 	t.Run("cancel every same-harness reviewer and pending main", func(t *testing.T) {
@@ -989,5 +994,76 @@ func TestTerminateReviewerBlockedOwnerDoesNotDelayPanel(t *testing.T) {
 	saved, _, err := st.GetReviewByID(t.Context(), reviews[0].ID)
 	if err != nil || saved.ReviewerHandleID == "" {
 		t.Fatalf("unconfirmed reviewer lost ownership: %+v %v", saved, err)
+	}
+}
+
+func TestFailedPanelRerunSuppliesFreshSynthesisQueue(t *testing.T) {
+	e, st, launcher, first := panelFixture(t, 1)
+	ctx := t.Context()
+	runs, err := st.ListReviewRunsBySession(ctx, "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range runs {
+		if run.ParentRunID == "" {
+			continue
+		}
+		status, verdict, body := domain.ReviewRunComplete, domain.VerdictApproved, "ready"
+		if run.ReviewID != first.Run.ReviewID {
+			status, verdict, body = domain.ReviewRunFailed, domain.VerdictNone, "report submission denied"
+		}
+		if _, err := st.UpdateReviewRunResult(ctx, run.ID, status, verdict, body, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := e.ReconcileReviewPanels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	failed, _, err := st.GetReviewRun(ctx, first.Run.ID)
+	if err != nil || failed.Status != domain.ReviewRunFailed || failed.PanelDispatched {
+		t.Fatalf("failed panel = %+v, %v", failed, err)
+	}
+	retry, err := e.TriggerWithOptions(ctx, "mer-1", TriggerOptions{Rerun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !retry.Created || retry.Run.ID == first.Run.ID {
+		t.Fatalf("rerun reused failed panel: %+v", retry)
+	}
+	runs, err = st.ListReviewRunsBySession(ctx, "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reports []domain.ReviewRun
+	for _, run := range runs {
+		if run.ParentRunID == retry.Run.ID {
+			reports = append(reports, run)
+		}
+	}
+	if len(reports) != 2 {
+		t.Fatalf("reports = %+v", reports)
+	}
+	for index, run := range reports {
+		if _, err := st.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "checked", "", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.ReconcileReviewPanels(ctx); err != nil {
+			t.Fatal(err)
+		}
+		panel, _, err := st.GetReviewRun(ctx, retry.Run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if panel.PanelDispatched != (index == len(reports)-1) {
+			t.Fatalf("barrier opened at report %d: %+v", index, panel)
+		}
+	}
+	final := launcher.specs[len(launcher.specs)-1]
+	if final.ReportOnly || final.RunID != retry.Run.ID || len(final.SupportingReports) != 2 {
+		t.Fatalf("wrong synthesis identity: %+v", final)
+	}
+	old, _, err := st.GetReviewRun(ctx, first.Run.ID)
+	if err != nil || old.Status != domain.ReviewRunFailed {
+		t.Fatalf("rerun reopened old panel: %+v, %v", old, err)
 	}
 }

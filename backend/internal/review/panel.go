@@ -375,7 +375,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 			continue
 		}
 		if run.Status != domain.ReviewRunComplete && !snapshot.SkippedReviewers[run.ReviewID] {
-			failure = "a primary draft or additional reviewer failed or was cancelled; rerun the review panel"
+			failure = fmt.Sprintf("review panel cannot synthesize: report %s (%s, reviewer %s) is %s: %s. Inspect the reviewer transcript for submission errors, then have the task owner rerun the panel through the normal review control; internal drafts cannot record the final provider review", run.ID, run.Harness, run.ReviewID, run.Status, run.Body)
 		}
 	}
 	if len(reports) != snapshot.ExpectedReports {

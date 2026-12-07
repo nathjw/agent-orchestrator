@@ -1012,3 +1012,28 @@ func TestSubmitKeepsUnverifiedResultRunning(t *testing.T) {
 		}
 	}
 }
+
+func TestDraftProviderIDErrorExplainsSynthesisRecovery(t *testing.T) {
+	st := &fakeStore{ok: true, run: domain.ReviewRun{ID: "draft", SessionID: "worker", ParentRunID: "panel", Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}
+	svc := New(nil, st)
+	_, err := svc.Submit(t.Context(), "worker", "draft", domain.VerdictApproved, "ready", "123")
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("error = %v", err)
+	}
+	for _, want := range []string{"primary draft", "ao review ls worker --json", "final queue", "rerun a failed panel", "do not publish a duplicate"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error missing %q: %v", want, err)
+		}
+	}
+	if st.updateCalls != 0 {
+		t.Fatal("draft was changed")
+	}
+}
+
+func TestFailedPanelSubmissionDoesNotClaimItIsWaiting(t *testing.T) {
+	st := &fakeStore{ok: true, run: domain.ReviewRun{ID: "panel", SessionID: "worker", PanelSnapshot: "saved", Status: domain.ReviewRunFailed}}
+	_, err := New(nil, st).Submit(t.Context(), "worker", "panel", domain.VerdictApproved, "ready", "123")
+	if err == nil || strings.Contains(err.Error(), "waiting") || st.updateCalls != 0 {
+		t.Fatalf("failed panel: %v; writes=%d", err, st.updateCalls)
+	}
+}

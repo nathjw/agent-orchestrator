@@ -128,6 +128,21 @@ PR stacks retain branch/base relationships and head identity. Merge readiness is
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
 
+Review reports submitted through shell JSON encode apostrophes as `\u0027`,
+which JSON decoding restores to the original prose. The strict reviewer command
+policy remains enforced. Automatic permission denials are recorded separately
+from human decisions; a provider's generic “User refused permission” message
+is not proof that a person rejected a request.
+
+`ao review ls <worker-session-id> --json` includes supporting runs and their
+submission failures. A failed panel cannot synthesize or accept a final verdict.
+Use the normal review rerun control after correcting the reported cause; this
+creates fresh runs under the existing head, feedback and execution checks.
+Primary drafts and additional reports are internal and cannot carry provider
+review IDs. Only the final synthesis queue supplies final run IDs. Preserve an
+already-posted provider review ID for reconciliation and avoid duplicate posts.
+
+
 The daemon delivers review feedback as one complete selected snapshot, after the
 native review panel finishes and its published result is observed. Feedback steers
 an active Chat turn or starts an idle turn through the same idempotent receipt

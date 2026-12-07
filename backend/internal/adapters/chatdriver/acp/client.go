@@ -66,10 +66,14 @@ func (c *conversation) RequestPermission(
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {
 			if selected == CancelPermission {
+				c.recordAutomaticPermissionDenial(params)
 				return acpsdk.RequestPermissionResponse{Outcome: acpsdk.NewRequestPermissionOutcomeCancelled()}, nil
 			}
 			for _, option := range params.Options {
 				if option.OptionId == selected {
+					if option.Kind == acpsdk.PermissionOptionKindRejectOnce || option.Kind == acpsdk.PermissionOptionKindRejectAlways {
+						c.recordAutomaticPermissionDenial(params)
+					}
 					return acpsdk.RequestPermissionResponse{
 						Outcome: acpsdk.NewRequestPermissionOutcomeSelected(selected),
 					}, nil
@@ -102,6 +106,29 @@ func (c *conversation) RequestPermission(
 	return acpsdk.RequestPermissionResponse{
 		Outcome: acpsdk.NewRequestPermissionOutcomeSelected(acpsdk.PermissionOptionId(selected)),
 	}, nil
+}
+
+// Keep policy decisions distinct from human approvals, even when an adapter's
+// tool result describes every rejection as "User refused permission".
+func (c *conversation) recordAutomaticPermissionDenial(params acpsdk.RequestPermissionRequest) {
+	c.mu.Lock()
+	turnID := c.activeTurn
+	c.mu.Unlock()
+	itemID := string(params.ToolCall.ToolCallId)
+	if itemID == "" {
+		itemID = uuid.NewString()
+	}
+	detail, _ := json.Marshal(map[string]any{
+		"event": "permission.policy_denied", "decisionSource": "automatic_policy",
+		"toolCallId": params.ToolCall.ToolCallId,
+		"text":       "The automatic permission policy did not allow this tool call. No human refusal was recorded.",
+	})
+	c.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		ProviderItemID: "permission-policy:" + itemID,
+		ActivityKind:   domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusFailed,
+		Summary: "Tool denied by automatic permission policy", Detail: detail,
+	})
 }
 
 // RequestApproval parks a provider extension on AO's durable approval flow.

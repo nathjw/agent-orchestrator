@@ -39,6 +39,9 @@ The review loop can be inspected, submitted, cancelled, or triggered again.
 ### ao review ls
 
 List review runs for a worker session (default: the calling session). Alias: `list`.
+JSON output includes `runs`: the primary, private draft and supporting runs,
+with `parentRunId`, status and failure body. Inspect these when synthesis has
+not arrived; a report printed in Chat is not a recorded submission.
 
 **Syntax:**
 ```
@@ -78,6 +81,13 @@ ao review submit [worker-session-id] [flags]
 | `--run string` | Review run id | Required |
 | `--session string` | Worker session id (or pass it as the positional argument) | - |
 | `--verdict string` | Review verdict: `approved` or `changes_requested` | Required |
+
+Internal reports (both primary drafts and additional reviews) use an empty
+provider review ID. Only the final synthesis queue supplies final run IDs.
+A failed panel needs the normal guarded rerun; do not attach a published review
+ID to a private draft or guess a replacement run. Preserve already-posted IDs
+to avoid duplicate provider reviews. In the prescribed single-quoted shell JSON,
+encode apostrophes inside JSON strings as `\u0027`.
 
 A supplied review ID must be the positive numeric REST ID of a published review
 on this run's PR. It is canonicalized and verified before the result becomes

@@ -690,11 +690,12 @@ func (c *commandContext) emitArtifactNudge(agent, event, sessionID string, paylo
 }
 
 const reviewerPermissionDenyMessage = "Orchestrator headless reviewer: no human can answer permission prompts. " +
-	"Use only the allowlisted read commands (git diff/log/show/status, gh pr view/diff/checks, Read, Grep, Glob) " +
-	"and the exact single-line `printf '%s' '<json>' | ...` submit commands from the review task."
+	"Use only the allowlisted read commands (git diff/log/show/status, gh pr view/diff/checks, Read, Grep, Glob). " +
+	"For status, use `ao review ls <worker-session-id> --json`. Encode apostrophes in JSON strings as \\u0027. Use " +
+	"the exact single-line `printf '%s' '<json>' | ...` submit commands from the review task."
 
 // reviewerPermissionDecision answers a Claude Code reviewer's PermissionRequest:
-// allow the exact submit shapes (claudecode.ReviewerSubmitCommandAllowed, which
+// allow the exact submit shapes (claudecode.ReviewerCommandAllowed, which
 // checks the captured session against AO_REVIEW_WORKER_SESSION_ID), deny
 // everything else so the session degrades into a denial the model can route
 // around instead of an unanswered prompt.
@@ -710,7 +711,7 @@ func reviewerPermissionDecision(payload []byte, workerSessionID string) claudePe
 	out.HookSpecificOutput.HookEventName = "PermissionRequest"
 	out.HookSpecificOutput.Decision.Behavior = "deny"
 	out.HookSpecificOutput.Decision.Message = reviewerPermissionDenyMessage
-	if p.ToolName != "Bash" || !claudecode.ReviewerSubmitCommandAllowed(p.ToolInput.Command, workerSessionID) {
+	if p.ToolName != "Bash" || !claudecode.ReviewerCommandAllowed(p.ToolInput.Command, workerSessionID) {
 		return out
 	}
 	out.HookSpecificOutput.Decision.Behavior = "allow"
