@@ -212,6 +212,12 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
  await expect(page.getByRole("dialog",{name:"After",exact:true})).toBeVisible();
  await page.keyboard.press("Escape");
  await expect(before).toBeFocused();
+ await results.getByRole("button", { name: "Before", exact: true }).click();
+ const savedDialog = page.getByRole("dialog", { name: "Before · Saved version 1", exact: true });
+ await expect(savedDialog).toBeVisible();
+ await expect.poll(() => savedDialog.getByRole("img", { name: "before.png", exact: true }).evaluate(image => image.naturalWidth)).toBeGreaterThan(0);
+ await page.screenshot({ path: join(evidence, "hierarchy-saved-media-dialog.png") });
+ await page.keyboard.press("Escape");
  const destination = join(evidence, "downloaded-evidence.md");
 				await app.evaluate(({ dialog }, filePath) => {
 					dialog.showSaveDialog = async () => ({ canceled: false, filePath });
@@ -223,6 +229,9 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 			if (mode === "126") {
 				await expect(results.getByRole("link", { name: "Conversation findings" })).toBeVisible();
 				await expect(results.getByText("Task: completed")).toBeVisible();
+				await results.getByRole("link", { name: "Conversation findings" }).click();
+				await expect(page.locator('[data-chat-message-id="answer"] .chat-annotation-target')).toBeVisible();
+				await page.screenshot({ path: join(evidence, "hierarchy-response-focus.png") });
 				await expect(page.getByText("Findings are recorded here. Review and merge are still pending.", { exact: true })).toBeVisible();
 			}
 			if (mode === "128") {
@@ -244,7 +253,7 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 		await all.focus();
 		await page.keyboard.press("Enter");
 		await expect(page.getByRole("button", {name:"Show fewer files",exact:true})).toHaveAttribute("aria-expanded", "true");
-		await page.getByRole("list").last().evaluate(el => { el.scrollTop = el.scrollHeight; });
+		await page.getByRole("list").last().evaluate(el => { el.scrollTop = 0; });
 		await expect(page.getByRole("button", { name: /^input\.json/ }).first()).toBeVisible();
 	}
 	await page.screenshot({ path: join(evidence, `hierarchy-inspector-${baseline ? "before" : "after"}.png`) });

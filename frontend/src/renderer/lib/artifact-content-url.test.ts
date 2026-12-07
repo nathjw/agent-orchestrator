@@ -15,6 +15,10 @@ describe("artifactContentUrl", () => {
 		expect(artifactContentUrl("s1", "chart.png", directUrl, 3)).toBe(`${directUrl}&artifactVersion=3`);
 	});
 
+	it("retains exactly the selected version when a resolved URL is already versioned", () => {
+		expect(artifactContentUrl("s1", "chart.png", `${directUrl}&artifactVersion=1`, 3)).toBe(`${directUrl}&artifactVersion=3`);
+	});
+
 	it("leaves the live file's URL without a version", () => {
 		expect(artifactContentUrl("s1", "chart.png", previewUrl)).toBe("http://127.0.0.1:3002/api/v1/sessions/s1/preview/files/chart.png?source=artifact&raw=true");
 		expect(artifactContentUrl("s1", "chart.png", directUrl)).toBe(directUrl);

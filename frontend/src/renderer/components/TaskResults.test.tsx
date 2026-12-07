@@ -1,12 +1,23 @@
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TaskResults } from "./TaskResults";
 import { resultEntries, evidenceGroups } from "../../../../packages/shared/artifacts/results";
 import type { components } from "../../api/schema";
-vi.mock("../lib/use-artifact-reference", () => ({
-	useArtifactReference: () => ({ resolution: { status: "unavailable" }, retry: vi.fn() }),
+import { resolveResourceReference, type ResourceReference } from "../lib/artifact-reference";
+import type { SessionArtifact } from "../types/workspace";
+const { referenceMock, versionMock } = vi.hoisted(() => ({ referenceMock: vi.fn(), versionMock: vi.fn() }));
+vi.mock("../lib/use-artifact-reference", () => ({ useArtifactReference: referenceMock }));
+vi.mock("../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "https://preview.test" }) }));
+vi.mock("../hooks/useArtifactVersions", () => ({
+	useArtifactVersion: versionMock,
+	useArtifactVersions: () => ({ data: [{ version: 1, createdAt: "2026-12-07T00:00:00Z" }] }),
 }));
+vi.mock("./chat/ArtifactLinkMedia", () => ({ ArtifactLinkMedia: ({ children }: { children: import("react").ReactNode }) => <>{children}</> }));
+beforeEach(() => {
+	referenceMock.mockReset().mockReturnValue({ resolution: { status: "unavailable" }, retry: vi.fn() });
+	versionMock.mockReset().mockReturnValue({ isPending: false, data: { content: "Saved report", createdAt: "2026-12-07T00:00:00Z" } });
+});
 vi.mock("./ArtifactDownloadButton", () => ({ ArtifactDownloadButton: ({ name }: { name: string }) => <button>Download {name}</button> }));
 vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: () => ({
@@ -109,5 +120,46 @@ describe("Result hierarchy", () => {
 		value.planningResults = [];
 		mount(value);
 		expect(screen.queryByRole("region", { name: "Task results" })).toBeNull();
+	});
+});
+
+function resolvedFiles(files: Pick<SessionArtifact, "id" | "path" | "name" | "kind">[]) {
+	referenceMock.mockImplementation((reference: ResourceReference) => {
+		const resolution = resolveResourceReference(reference, files.map(file => ({ ...file, size: 100, updatedAt: "2026-12-07T00:00:00Z" })));
+		return { resolution, retry: vi.fn(), contentUrl: resolution.status === "resolved" ? `https://preview.test/${resolution.resource.path}?artifactVersion=1` : undefined };
+	});
+}
+describe("Saved result access", () => {
+	it("opens saved media captions using the resolved version content URL", () => {
+		resolvedFiles([{ id: "image-id", path: "renamed.png", name: "renamed.png", kind: "file" }]);
+		const value = task(0);
+		value.planningResults![0].references = [{ ...ref("old.png"), artifactId: "image-id", caption: "Saved capture" }];
+		mount(value);
+		fireEvent.click(screen.getByRole("button", { name: "Saved capture" }));
+		const image = within(screen.getByRole("dialog")).getByRole("img", { name: "renamed.png" });
+		expect(image).toHaveAttribute("src", "https://preview.test/renamed.png?artifactVersion=1&v=1");
+	});
+	it("cannot read a deleted artifact through a replacement at the same path", () => {
+		const value = task(0);
+		value.planningResults![0].references = [{ ...ref("report.md"), artifactId: "deleted-id", caption: "Old report" }];
+		resolvedFiles([{ id: "replacement-id", path: "report.md", name: "report.md", kind: "markdown" }]);
+		mount(value);
+		expect(screen.getByRole("button", { name: "Old report" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Old report" }));
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Download Old report" })).not.toBeInTheDocument();
+		expect(versionMock).not.toHaveBeenCalled();
+	});
+	it("closes saved reads when the resolved identity disappears while the dialog is open", () => {
+		const value = task(0);
+		value.planningResults![0].references = [{ ...ref("report.md"), artifactId: "deleted-id", caption: "Old report" }];
+		resolvedFiles([{ id: "deleted-id", path: "report.md", name: "report.md", kind: "markdown" }]);
+		const view = mount(value);
+		fireEvent.click(screen.getByRole("button", { name: "Old report" }));
+		expect(screen.getByRole("dialog")).toBeVisible();
+		resolvedFiles([{ id: "replacement-id", path: "report.md", name: "report.md", kind: "markdown" }]);
+		view.rerender(<QueryClientProvider client={new QueryClient()}><TaskResults task={value} hostId="host-a" /></QueryClientProvider>);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Download Old report" })).not.toBeInTheDocument();
 	});
 });

@@ -8,6 +8,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { useArtifactReference } from "../lib/use-artifact-reference";
 import { useUiStore } from "../stores/ui-store";
+import { sessionUiKey } from "../lib/hosts";
 import { ChatImageViewerScope } from "./chat/ChatImage";
 import { ArtifactLinkMedia } from "./chat/ArtifactLinkMedia";
 import { ArtifactDownloadButton } from "./ArtifactDownloadButton";
@@ -155,7 +156,7 @@ function ResultCard({
 	const href = `#/host/${encodeURIComponent(hostId)}${ref.projectId ? `/project/${encodeURIComponent(ref.projectId)}` : ""}/session/${encodeURIComponent(taskId)}${sessionId !== taskId ? `?agent=${encodeURIComponent(sessionId)}` : ""}`;
 	return (
 		<div className="rounded border p-2 text-sm">
-			<a className="underline" href={href} onClick={() => useUiStore.getState().requestChatMessageFocus(sessionId, ref.reference, "")}>
+			<a className="underline" href={href} onClick={() => useUiStore.getState().requestChatMessageFocus(sessionUiKey(sessionId, hostId), ref.reference, "")}>
 				{ref.caption || t("results.response")}
 			</a>
 			<div className="text-xs text-muted-foreground">
@@ -211,33 +212,29 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 		savedVersion: ref.version || undefined,
 		savedFingerprint: ref.fingerprint,
 	});
-	const open = () =>
-		useUiStore
-			.getState()
-			.requestWorkspaceFileOpen(
-				ref.sessionId!,
-				resolution.status === "resolved" ? resolution.resource.path : ref.reference,
-				hostId,
-				"artifact",
-			);
+	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
+	const open = () => {
+		if (resource) useUiStore.getState().requestWorkspaceFileOpen(ref.sessionId!, resource.path, hostId, "artifact");
+	};
 	const [versionOpen, setVersionOpen] = useState(false);
 	const label = ref.caption || artifact?.name || ref.reference;
 	const link = (
-		<button type="button" className="text-left text-sm font-medium underline" onClick={() => (ref.version ? setVersionOpen(true) : open())}>
+		<button type="button" disabled={!resource} className="text-left text-sm font-medium underline disabled:no-underline" onClick={() => (ref.version ? setVersionOpen(true) : open())}>
 			{label}
 		</button>
 	);
 	return (
 		<div className="min-w-0 space-y-1">
-			{ref.version && (
+			{ref.version && resource && (
 				<Dialog open={versionOpen} onOpenChange={setVersionOpen}>
 					<DialogContent className="flex h-[80vh] max-w-4xl flex-col" aria-describedby={undefined}>
 						<DialogTitle>
 							{label} · {t("results.savedVersion", { version: ref.version })}
 						</DialogTitle>
 						<ArtifactVersionPreview
+							rawUrl={contentUrl}
 							hostId={hostId}
-							path={resolution.status === "resolved" ? resolution.resource.path : ref.reference}
+							path={resource.path}
 							sessionId={ref.sessionId!}
 							version={ref.version}
 							restoring={false}
@@ -251,7 +248,8 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 			)}
 			{resolution.status === "resolved" && contentUrl ? (
 				<ArtifactLinkMedia
- compact={!primary} previewHeight={220}
+					compact={!primary}
+					previewHeight={220}
 					resource={resolution.resource}
 					artifact={artifact}
 					contentUrl={contentUrl}
@@ -273,16 +271,16 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 				<span>
 					{ref.sessionId} · {ref.version ? t("results.savedVersion", { version: ref.version }) : t("results.live")}
 				</span>
-				<button type="button" className="underline" onClick={open}>
+				<button type="button" disabled={!resource} className="underline disabled:no-underline" onClick={open}>
 					{t("results.latest")}
 				</button>
-				<ArtifactDownloadButton
+				{resource && <ArtifactDownloadButton
 					hostId={hostId}
 					sessionId={ref.sessionId!}
-					path={resolution.status === "resolved" ? resolution.resource.path : ref.reference}
+					path={resource.path}
 					version={ref.version || undefined}
 					name={label}
-				/>
+				/>}
 			</div>
 		</div>
 	);
