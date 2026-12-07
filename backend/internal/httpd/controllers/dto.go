@@ -4649,7 +4649,9 @@ type TaskCommandRequest struct {
 	ExpectedRevision int64              `json:"expectedRevision" minimum:"0"`
 }
 
-// TaskWorkflowResponse exposes the authoritative task state.
+// TaskWorkflowResponse exposes authoritative task state and independent review
+// target observation health, CI and provider-review evidence. Evidence is not
+// implementation ownership, task completion or merge authorization.
 type TaskWorkflowResponse struct {
 	Task domain.TaskWorkflow `json:"task"`
 }

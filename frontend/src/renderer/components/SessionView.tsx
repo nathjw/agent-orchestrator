@@ -1,3 +1,4 @@
+import { TaskTypeBadge } from "./TaskTypeBadge";
 import { useTaskAgents } from "../../thin-client/renderer/TaskAgents";
 import { LinkedWorktreeReview } from "../../thin-client/renderer/LinkedWorktreeReview";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -1841,6 +1842,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			className="session-topbar-session-chrome workspace-topbar-actions flex shrink-0 items-center"
 			data-compact-session-chrome="false"
 		>
+			{session && !isOrchestrator ? <TaskTypeBadge type={session.taskType} /> : null}
 			{hostLabel ? <span className="max-w-40 truncate px-3 text-xs text-muted-foreground" title={hostId}>{hostLabel}</span> : null}
 			<SessionTopbarActions route={sessionTopbarRoute} />
 		</div>

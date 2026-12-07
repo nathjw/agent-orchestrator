@@ -83,6 +83,7 @@ export function toWorkspaceSession(
 		taskAgentLocked: session.taskAgentLocked,
 		taskAgentArchived: session.taskAgentArchived,
 		taskAgentStopPending: session.taskAgentStopPending,
+		taskCostLimitReached: session.taskCostLimitReached,
 		terminalHandleId: session.terminalHandleId,
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,

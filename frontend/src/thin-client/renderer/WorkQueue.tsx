@@ -1,7 +1,7 @@
-import { taskTypeLabels } from "../../renderer/hooks/useTaskTypes";
+import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { normalizeWorkItemSettings } from "./work-item-defaults";
 import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { components } from "../../api/schema";
@@ -45,7 +45,7 @@ export function orderedQueueItems(items: Summary[], lane: string) {
 }
 
 /** All scheduling and process control belongs to the connected daemon. */
-export function WorkQueue({hostId, projectId}: {hostId: string; projectId: string}) {
+export function WorkQueue({hostId, projectId, initialItemId}: {hostId: string; projectId: string; initialItemId?: string}) {
  const connection = useHostConnection(hostId);
  const client = () => clientForSessionHost(hostId);
  const cache = useQueryClient();
@@ -72,6 +72,18 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
   if (error) throw new Error(response.status===404||response.status===501?"Update this host’s daemon to use work queues.":error.message ?? "Unable to load the work queue.");
   return data!;
  }});
+ const requestedItem = useRef<string | undefined>(undefined);
+ useEffect(()=>{
+  if(!initialItemId || !connection.baseUrl || requestedItem.current === initialItemId) return;
+  requestedItem.current = initialItemId;
+  let active = true;
+  void clientForSessionHost(hostId).GET("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId,itemId:initialItemId}}}).then(({data,error})=>{
+   if(!active)return;
+   if(error)setError(error.message ?? "Unable to open proposal");
+   else if(data)setEditor({item:data.item,laneId:data.item.laneId});
+  }).catch(error=>{if(active)setError(String(error));});
+  return ()=>{active=false;requestedItem.current=undefined;};
+ },[initialItemId,hostId,projectId,connection.baseUrl]);
  const data = query.data;
  const run = async (action: () => Promise<unknown>, after?: () => void, draftRequestId?: string) => {
   setBusy(true);setError("");
@@ -118,7 +130,7 @@ export function WorkQueue({hostId, projectId}: {hostId: string; projectId: strin
   </header>
   {!editor&&!laneEditor&&!confirmation&&!completedVisible&&(error||data.queue.error)&&<div role="alert" className="mx-6 mt-4 flex items-start justify-between gap-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive"><div><p>{error||data.queue.error}</p>{data.queue.error&&<Button variant="quiet" size="sm" disabled={busy} onClick={()=>void run(()=>setRunning(data.queue.running))}><RefreshCw/>Retry queue</Button>}</div>{error&&<button aria-label="Dismiss error" onClick={()=>setError("")}><X className="size-4"/></button>}</div>}
   <div className="flex-1 overflow-auto p-6">
-   <div className="mb-4 flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Lanes advance when ready to merge. Auto merge waits until merged.</span></div>
+   <div className="mb-4 flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{data.items.filter(item=>item.state==="pending"&&!item.draft).length} pending</span><span>{data.items.filter(item=>item.draft).length} draft</span><span>{active.length} in progress</span><span className="flex items-center gap-1"><CircleCheck className="size-3.5"/>Planning waits for accepted results; PR Review waits for review completion. Implementation follows PR readiness and merge settings.</span></div>
    <div className="grid min-w-fit grid-flow-col auto-cols-[minmax(300px,1fr)] items-start gap-4" style={{gridTemplateColumns:`repeat(${data.lanes.length}, minmax(300px, 1fr))`}}>
     {data.lanes.map(lane=>{
      const live=orderedQueueItems(data.items,lane.id).filter(item=>item.state!=="completed");
@@ -167,7 +179,7 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
    {onRemove&&<DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={`Work item options: ${(item.title||item.promptPreview).slice(0,50)}`}><MoreVertical/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={onOpen}>{item.state==="pending"?"Edit work item":"View saved prompt"}</DropdownMenuItem>{item.state==="pending"&&<>{onToggleDraft&&<DropdownMenuItem onSelect={onToggleDraft}>{item.draft?"Mark as pending":"Mark as draft"}</DropdownMenuItem>}<DropdownMenuItem disabled={!onUp} onSelect={onUp}><ArrowUp/>Move up</DropdownMenuItem><DropdownMenuItem disabled={!onDown} onSelect={onDown}><ArrowDown/>Move down</DropdownMenuItem>{lanes.filter(lane=>lane.id!==item.laneId).map(lane=><DropdownMenuItem key={lane.id} onSelect={()=>onMove?.(lane.id)}>Move to {lane.name}</DropdownMenuItem>)}</>}{item.error&&onRetry&&(item.state==="pending"||Boolean(item.leadSessionId)||item.phase==="stopping")&&<DropdownMenuItem onSelect={onRetry}><RefreshCw/>Retry</DropdownMenuItem>}<DropdownMenuItem onSelect={onRemove}><Trash2/>{item.state==="pending"?"Delete":"Cancel work"}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
   </div>
   <button type="button" className="w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.title?<><span className="mb-1 block font-medium">{item.title}</span>{" "}<span className="line-clamp-4 text-muted-foreground">{item.promptPreview}</span></>:<span className="line-clamp-4">{item.promptPreview}</span>}</button>
-  <p className="mt-1 text-xs font-medium text-muted-foreground">{taskTypeLabels[item.taskType ?? "implementation"]}</p>
+  <div className="mt-1"><TaskTypeBadge type={item.taskType}/></div>
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
   <div className="mt-2 space-y-1 text-xs text-muted-foreground">
    <div className="flex min-w-0 items-center gap-1.5" title={`Lead: ${leadSummary}`}><AgentAvatar provider={item.lead.agent??""} className="size-3.5 shrink-0"/><span className="truncate">{queueAgentSummary(item.lead.agent??"",{...item.lead.agentConfig,effort:undefined})}</span>{item.lead.agentConfig?.effort&&<span className="shrink-0"> · {item.lead.agentConfig.effort}</span>}</div>

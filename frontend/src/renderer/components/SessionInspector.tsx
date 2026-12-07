@@ -1,3 +1,4 @@
+import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskAutoMergeEditor } from "./TaskAutoMerge";
 import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
@@ -458,6 +459,7 @@ const SummaryView = memo(function SummaryView({
 							{focusedPR ? (
 								// One card, one PR; with several, pills over it pick which.
 								<div className="flex min-w-0 flex-col rounded-lg border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 py-1" data-testid="pr-card">
+									<p className="py-1 text-xs text-muted-foreground">{t("taskPresentation.owned")}</p>
 									{stackNavigation ? <div className="py-2">{stackNavigation}</div> : prSummaries.length > 1 ? (
 										<div className="pt-2 pb-1">
 											<PRPills
@@ -500,6 +502,7 @@ const SummaryView = memo(function SummaryView({
 					openPRNumber={prSummaries.find((pr) => pr.state === "open" || pr.state === "draft")?.number}
 					pullRequests={hasPRs ? (
 						<>
+							<p className="text-xs text-muted-foreground">{t("taskPresentation.owned")}</p>
 							{stackNavigation}
 							{prGroups.unavailable ? <p className="text-[11px] text-passive">{t("pr.stack.unavailable")}</p> : null}
 							{orderedSummaries.map((pr) => (
@@ -521,7 +524,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<>{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
+			workers={<>{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });

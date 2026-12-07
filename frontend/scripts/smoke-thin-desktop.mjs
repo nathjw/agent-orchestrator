@@ -1,3 +1,4 @@
+import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
 import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
 import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
@@ -389,6 +390,7 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,autoMerge:true,mode:settings.mode,maxCostUsd:50});
 }
 let queueSubmissionGate;
+const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
 	requests.push([req.method, path]);
@@ -396,6 +398,7 @@ const server = createServer(async (req, res) => {
 		res.writeHead(status, { "content-type": "application/json" });
 		res.end(JSON.stringify(body));
 	};
+	if (taskPresentation?.handle(req,path,send)) return;
 	if (path === "/api/v1/task-types") return send({types:taskWorkflowTypes});
  if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
 	if (
@@ -1169,6 +1172,10 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if(taskPresentation){
+      await verifyTaskPresentation({page,expect,evidence,fixture:taskPresentation,requests,baseline:process.env.AO_THIN_SMOKE_TASK_PRESENTATION_BASELINE==="1"});
+      assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task presentation",evidence,sandbox:sandbox.enabled,errors}));return;
+    }
     if (artifactPresentationsFocus) {
         await verifyArtifactPresentations({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_BASELINE === "1", requests });
         assert.deepEqual(errors, []);

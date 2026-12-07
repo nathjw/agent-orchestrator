@@ -1,3 +1,7 @@
+import { TaskTypeBadge } from "./TaskTypeBadge";
+import { PlanningResults } from "./PlanningResults";
+import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
+import { taskProgress } from "../lib/task-presentation";
 import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskCostLimitBadge } from "./TaskCostLimit";
 import { TaskUsageBadge } from "../../thin-client/renderer/TaskUsageBadge";
@@ -259,6 +263,10 @@ function DesktopSessionCard({
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.hostId);
+	const workflow = useTaskWorkflow(session.taskParentId ?? session.id, session.hostId, Boolean(session.taskType && session.taskType !== "implementation"));
+	const progress = taskProgress(session, workflow.data, t);
+	const presentation = toBoardSessionPresentation(session);
+	if (progress) presentation.displayStatus = progress;
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
 	const prGroups = useTaskPRStacks([...summaries, ...(scm.data?.linkedPrs ?? [])], session.hostId, live && interactive && !compact, BOARD_STACK_REFRESH_MS);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
@@ -322,6 +330,7 @@ function DesktopSessionCard({
 
 	const card = (
 		<SessionCardView
+            tag={<TaskTypeBadge type={session.taskType} />}
 			pullRequests={prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} compact /> : undefined}
 			action={action}
 			artifacts={
@@ -338,7 +347,9 @@ function DesktopSessionCard({
 			footer={
 				<>
 					{footer}
- {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live={live} /> : null}
+                    {session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={session} compact /> : null}
+                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">{t("taskPresentation.owned")}</p> : null}
+ {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live /> : null}
 {session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
 				</>
 			}
@@ -370,8 +381,8 @@ function DesktopSessionCard({
 			renderAvatar={(provider) => <AgentAvatar provider={provider} />}
 			session={
 				hideTerminatedStatus
-					? hideTerminatedCardStatus(toBoardSessionPresentation(session))
-					: toBoardSessionPresentation(session)
+					? hideTerminatedCardStatus(presentation)
+					: presentation
 			}
 			selected={selected}
 			still={still}

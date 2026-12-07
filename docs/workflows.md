@@ -433,3 +433,38 @@ operations, stops, locks, pauses and cost holds defer automatic archive. The dae
 reconciles saved merge evidence after restart through the guarded lifecycle,
 retaining the review result, transcript, target history and workspace. Archived or
 completed tasks are never reopened by observations.
+
+## Task purpose and result presentation
+
+Task headers, sidebar rows, board cards and queue items share the Implementation,
+Planning and PR Review badges. The board type filter stays within the current
+host/project; it filters the existing columns without changing task placement.
+Agent activity remains a separate signal. Planning progress comes from explicit
+result delivery and acceptance: Planning, Needs input, Output ready, Completed.
+Reopening starts a new delivery cycle and retains previous results as history.
+The result area opens registered artifacts, saved conversation responses and draft
+proposals on their owning host, including task-agent artifacts.
+
+Implementation PRs are labelled **Implementation owned**. Independent targets are
+labelled **Review only** in both board and inspector, even when another task owns
+the same PR. The review attempt's pending/running/completed/failed/cancelled state
+is independent of task lifecycle and current provider head. Task attention and
+lifecycle transitions take precedence in task progress; the result remains visible.
+Changes requested is a completed review, not an instruction to fix the PR.
+
+Review targets show the last confirmed PR state, reviewed and current heads,
+publication link when verified, verdict/report, aggregate CI and provider review
+observations. Failed refreshes retain confirmed facts and show an unavailable
+notice. Observation timestamps are evidence freshness, never merge permission.
+Review completion does not mean approval or merge readiness. New commits show a
+coverage notice without automatically requesting another review or fixing CI.
+
+Completed reviews keep their task open and visible. The inspector retains the
+saved auto-archive-on-merge preference; the board also shows whether it is off,
+waiting for a confirmed merge, or pending/deferred after merge. These labels do
+not promise a merge action or bypass stop, lock, pause, cost or settlement guards.
+Closed-without-merge targets stay distinct. Archived tasks preserve review history
+and the existing explicit restore/reopen actions.
+
+See the [task-type regression matrix](task-type-regression-matrix.md) for coverage
+across creation, restart, result delivery and passive tracking.

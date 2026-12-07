@@ -13226,7 +13226,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: getTaskWorkflow
+      summary: Get task lifecycle, results and independent review target evidence
       tags:
       - sessions
     post:
@@ -24534,14 +24534,28 @@ components:
           type: string
         changedFiles:
           type: integer
+        ci:
+          type: string
+        ciObservedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         deletions:
           type: integer
         headSha:
           type: string
         host:
           type: string
+        lastAttemptAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         number:
           type: integer
+        observationUnavailable:
+          type: boolean
         prUrl:
           type: string
         projectId:
@@ -24550,6 +24564,15 @@ components:
           type: string
         repo:
           type: string
+        review:
+          type: string
+        reviewObservedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
+        reviewPartial:
+          type: boolean
         sourceBranch:
           type: string
         state:
@@ -24569,6 +24592,8 @@ components:
           format: date-time
           type: string
       required:
+      - reviewPartial
+      - observationUnavailable
       - taskId
       - projectId
       - prUrl

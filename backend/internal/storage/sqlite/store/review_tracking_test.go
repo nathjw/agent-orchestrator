@@ -191,3 +191,55 @@ func TestReviewSettlementDefersExplicitlyStoppedOpenTask(t *testing.T) {
 		t.Fatalf("stopped task settled: %v %v", ready, err)
 	}
 }
+
+func TestReviewObservationHealthSurvivesRestartWithoutChangingAssignment(t *testing.T) {
+	dir := t.TempDir()
+	s, err := sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	pr := domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "reviewed", CI: domain.CIFailing, CIObservedAt: now, Review: domain.ReviewChangesRequest, ReviewObservedAt: now}
+	if err := s.UpsertProject(t.Context(), domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview, Mode: domain.SessionModeTUI, InitialReviewPR: &pr, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := taskWorkflow(t, s, rec.ID)
+	failedAt := now.Add(time.Minute)
+	if err := s.RecordReviewObservationUnavailable(t.Context(), rec.ID, failedAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlite.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	after := taskWorkflow(t, s, rec.ID)
+	target := after.ReviewTarget
+	if !target.ObservationUnavailable || target.LastAttemptAt == nil || !target.LastAttemptAt.Equal(failedAt) || target.CI != domain.CIFailing || target.Review != domain.ReviewChangesRequest || target.HeadSHA != "reviewed" || after.Lifecycle != domain.TaskOpen || len(after.ReviewRequests) != 1 || after.ReviewRequests[0].ID != before.ReviewRequests[0].ID {
+		t.Fatalf("lost evidence or changed assignment: %+v target=%+v", after, target)
+	}
+	// A response older than the failure cannot clear the notice.
+	stale := domain.NewReviewTarget(rec.ID, "p", pr, now.Add(time.Second))
+	if err := s.ObserveReviewTarget(t.Context(), stale); err != nil {
+		t.Fatal(err)
+	}
+	if !taskWorkflow(t, s, rec.ID).ReviewTarget.ObservationUnavailable {
+		t.Fatal("stale success cleared failure")
+	}
+	pr.HeadSHA = "new-head"
+	fresh := domain.NewReviewTarget(rec.ID, "p", pr, failedAt.Add(time.Minute))
+	if err := s.ObserveReviewTarget(t.Context(), fresh); err != nil {
+		t.Fatal(err)
+	}
+	final := taskWorkflow(t, s, rec.ID)
+	if final.ReviewTarget.ObservationUnavailable || final.ReviewTarget.HeadSHA != "new-head" || final.ReviewRequests[0].TargetSHA != "reviewed" || len(final.ReviewRequests) != 1 {
+		t.Fatalf("refresh silently requested review: %+v", final)
+	}
+}

@@ -210,7 +210,7 @@ const artifactSearch = (search: Record<string, unknown>) => ({
 });
 const artifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/artifacts",validateSearch:artifactSearch,component:function StandaloneArtifacts(){const {hostId}=artifacts.useParams();const selection=artifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={hostId} hostId={hostId} {...selection}/>;}});
 const projectArtifacts = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/artifacts",validateSearch:artifactSearch,component:function ProjectArtifacts(){const {hostId,projectId}=projectArtifacts.useParams();const selection=projectArtifacts.useSearch() as ReturnType<typeof artifactSearch>;return <ArtifactLibrary key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId} {...selection}/>;}});
-const queue = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/queue",component:function ProjectQueue(){const {hostId,projectId}=queue.useParams();return <WorkQueue key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
+const queue = createRoute({getParentRoute:()=>shell,path:"/host/$hostId/project/$projectId/queue",validateSearch:(search:Record<string,unknown>)=>({item:typeof search.item === "string" ? search.item : undefined}),component:function ProjectQueue(){const {hostId,projectId}=queue.useParams();const {item}=queue.useSearch();return <WorkQueue initialItemId={item} key={`${hostId}:${projectId}`} hostId={hostId} projectId={projectId}/>;}});
 const routeTree = root.addChildren([
 	shell.addChildren([home, newChat, project, session, projectSession, artifacts, projectArtifacts, queue]),
 ]);
