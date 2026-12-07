@@ -12,6 +12,8 @@ import {
 	type SessionStatus,
 } from "@aoagents/product-ui";
 
+import type { components } from "../../api/schema";
+
 import type { ReviewerHarnessId } from "../lib/reviewer-harnesses";
 
 export { toKanbanColumn, toSessionActivity, toSessionStatus };
@@ -250,7 +252,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: components["schemas"]["SessionResponse"]["session"]["requestedOutput"];
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.

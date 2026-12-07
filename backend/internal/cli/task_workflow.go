@@ -12,9 +12,10 @@ import (
 )
 
 func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
-	var requestID, reason string
+	var requestID, reason, summary string
+	var artifacts, responses, proposals []string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover|deliver]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 			return usageError{err}
 		}
@@ -29,7 +30,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		if len(args) > 1 {
 			action = args[1]
 		}
-		if action != "" && action != "recover" {
+		if action != "" && action != "recover" && action != "deliver" {
 			switch domain.TaskCommand(action) {
 			case domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
 			default:
@@ -58,14 +59,38 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		if len(args) == 1 {
 			return writeJSON(cmd.OutOrStdout(), result)
 		}
-		if action == "recover" {
+		switch action {
+		case "deliver":
+			if requestID == "" {
+				requestID = uuid.NewString()
+			}
+			if !cmd.Flags().Changed("revision") {
+				revision = result.Task.Revision
+			}
+			delivery := domain.PlanningDelivery{RequestID: requestID, ExpectedRevision: revision, Summary: summary}
+			for _, ref := range artifacts {
+				delivery.References = append(delivery.References, domain.PlanningReference{Kind: "artifact", Reference: ref})
+			}
+			for _, ref := range responses {
+				delivery.References = append(delivery.References, domain.PlanningReference{Kind: "response", Reference: ref})
+			}
+			for _, ref := range proposals {
+				delivery.References = append(delivery.References, domain.PlanningReference{Kind: "proposal", Reference: ref})
+			}
+			if err := delivery.Validate(); err != nil {
+				return usageError{err}
+			}
+			if err := c.postJSON(cmd.Context(), path+"/deliver", delivery, &result); err != nil {
+				return err
+			}
+		case "recover":
 			if result.Task.Operation == nil {
 				return fmt.Errorf("task has no unfinished operation")
 			}
 			if err := c.postJSON(cmd.Context(), path+"/recover", map[string]any{"operationId": result.Task.Operation.ID}, &result); err != nil {
 				return err
 			}
-		} else {
+		default:
 			if requestID == "" {
 				requestID = uuid.NewString()
 			}
@@ -82,6 +107,10 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		}
 		return writeJSON(cmd.OutOrStdout(), result)
 	}
+	cmd.Flags().StringVar(&summary, "summary", "", "Summary of explicitly delivered planning results")
+	cmd.Flags().StringArrayVar(&artifacts, "artifact", nil, "Registered relative artifact path (repeatable)")
+	cmd.Flags().StringArrayVar(&responses, "response", nil, "Saved assistant message ID from a completed turn (repeatable)")
+	cmd.Flags().StringArrayVar(&proposals, "proposal", nil, "Attributed draft work item ID (repeatable)")
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Stable ID for an exact command retry")
 	cmd.Flags().Int64Var(&revision, "revision", 0, "Expected task revision; use the original value for an exact retry")
 	cmd.Flags().StringVar(&reason, "reason", "", "Completion acceptance: accepted or prs_settled")

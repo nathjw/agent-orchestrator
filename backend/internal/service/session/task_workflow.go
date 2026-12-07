@@ -66,3 +66,15 @@ func (s *Service) RecoverTaskOperation(ctx context.Context, id domain.SessionID,
 	task, err = manager.ResumeTaskOperation(ctx, operation)
 	return task, toAPIError(err)
 }
+
+// DeliverPlanningResult validates references on this host without accepting completion.
+func (s *Service) DeliverPlanningResult(ctx context.Context, id domain.SessionID, input domain.PlanningDelivery) (domain.TaskWorkflow, error) {
+	writer, ok := s.store.(interface {
+		DeliverPlanningResult(context.Context, domain.SessionID, domain.PlanningDelivery) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Planning delivery is unavailable", nil)
+	}
+	result, err := writer.DeliverPlanningResult(ctx, id, input)
+	return result, toAPIError(err)
+}

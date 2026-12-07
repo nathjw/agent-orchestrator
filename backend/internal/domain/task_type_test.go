@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +46,23 @@ func TestTaskTypeRejectsForbiddenQueueAndProjectDefaults(t *testing.T) {
 			if err := (ProjectConfig{WorkQueueDefaults: &settings}).Validate(); !errors.Is(err, ErrTaskTypeIneligible) {
 				t.Fatalf("project default bypass: %v", err)
 			}
+		}
+	}
+}
+
+func TestPlanningQueueInstructionsDoNotAuthorizeImplementation(t *testing.T) {
+	text := WorkQueueWorkflowInstructions(WorkQueueItem{Settings: WorkQueueSettings{TaskType: TaskPlanning}})
+	if len(text) > 2048 {
+		t.Fatalf("queue correction budget exceeded: %d", len(text))
+	}
+	for _, unwanted := range []string{"push it", "open/update its PR", "Keep addressing feedback until"} {
+		if strings.Contains(text, unwanted) {
+			t.Fatal(unwanted)
+		}
+	}
+	for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "without a PR"} {
+		if !strings.Contains(text, want) {
+			t.Fatal(want)
 		}
 	}
 }

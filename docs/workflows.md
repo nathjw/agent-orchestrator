@@ -273,3 +273,35 @@ offsets (end exclusive), original Markdown and surrounding context. Hidden
 frontmatter still counts toward source offsets. Transformed content captures
 its surrounding source block. These are captured revision coordinates; the
 harness is instructed to verify the current document before making changes.
+
+## Planning results
+
+Planning tasks accept an optional `requestedOutput` preference (`plan`,
+`exploration`, `work_proposals`, or `artifact`) on direct creation and saved queue
+settings. This changes instructions only, never harness modes or permissions.
+Launch, restore and queued continuation use the same delivery instructions.
+
+Explicitly deliver final results with `ao session workflow TASK deliver
+--request-id ID --summary TEXT`, adding repeatable `--artifact RELATIVE_PATH`,
+`--response MESSAGE_ID`, and/or `--proposal DRAFT_ITEM_ID`. Artifact references
+must already be registered under the task or its agents. Responses must be saved
+assistant messages from completed, non-rolled-back turns; the current streaming
+turn cannot be referenced. Proposals must still be unadmitted drafts attributed
+to the task or its agents. A delivery can combine these kinds. Registration,
+reports, arbitrary files, idle turns, questions and failed attempts alone never
+establish delivery.
+
+The host-qualified session workflow API returns `planningResults` with stable
+artifact/message/proposal identities, source project/session IDs, delivery time
+and cycle, plus derived `outputReady`. Consumers must carry the responding host
+when navigating these references. Draft items retain their existing
+`raisedByAgent` backlink. Delivery does not approve or execute proposals.
+
+Output-ready remains open until accepted through the existing revision-checked
+`complete --reason accepted` workflow. Acceptance requires current delivery
+and all ordinary settlement, stop, pause, lock and cost guards. Queue completion
+then releases its lane without a PR or waiting for proposed work. Archive and
+history-only restore preserve accepted evidence; reopening (or restoring an
+unfinished archive) marks old results historical and requires explicit delivery
+for the new cycle. Exact delivery retries retain their original request ID and
+revision; conflicting reuse is rejected.

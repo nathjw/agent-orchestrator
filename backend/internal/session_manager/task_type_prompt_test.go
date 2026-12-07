@@ -33,7 +33,7 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 				project.Config.AutoReview = true
 				project.Config.WorkersRequestReview = true
 				st.projects["mer"] = project
-				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskType: tc.typ, IssueID: "42"}
+				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskType: tc.typ, IssueID: "42", RequestedOutput: "exploration"}
 				if prepared {
 					token, err := m.PrepareTaskWorkspace(t.Context(), project)
 					if err != nil {
@@ -59,6 +59,13 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 				}
 				assertSpecializedPrompt := func(stage, prompt string) {
 					t.Helper()
+					if tc.typ == domain.TaskPlanning {
+						for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "Requested output preference: exploration"} {
+							if !strings.Contains(prompt, want) {
+								t.Errorf("%s lost %s", stage, want)
+							}
+						}
+					}
 					if !strings.Contains(prompt, tc.heading) {
 						t.Errorf("%s lost saved workflow instructions", stage)
 					}

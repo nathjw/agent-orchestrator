@@ -145,8 +145,8 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if opts.kind == "orchestrator" && domain.TaskType(opts.taskType).WithDefault() != domain.TaskImplementation {
 				return usageError{fmt.Errorf("--task-type is supported for worker tasks only")}
 			}
-			if opts.output != "" && opts.output != "artifact" {
-				return usageError{fmt.Errorf(`--output must be "artifact"`)}
+			if !domain.RequestedOutput(opts.output).Valid() {
+				return usageError{fmt.Errorf(`--output must be artifact, plan, exploration or work_proposals`)}
 			}
 			if opts.output != "" && opts.kind == "orchestrator" {
 				return usageError{fmt.Errorf("--output is supported for worker sessions only")}
@@ -332,7 +332,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
 	f.StringVar(&opts.taskType, "task-type", "", "Saved task workflow: implementation (default), planning or pr_review")
-	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
+	f.StringVar(&opts.output, "output", "", "Output preference: artifact, plan, exploration or work_proposals")
 	f.StringVar(&opts.account, "account", "", "Claude Code or Codex account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")
 	f.StringVar(&opts.issue, "issue", "", "Issue id to associate with the session")

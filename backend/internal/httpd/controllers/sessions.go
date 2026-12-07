@@ -256,6 +256,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)
+	r.Post("/sessions/{sessionId}/workflow/deliver", c.deliverPlanningResult)
 	r.Post("/sessions/{sessionId}/workflow/recover", c.recoverTaskOperation)
 	r.Post("/sessions/{sessionId}/kill", c.kill)
 	r.Post("/sessions/{sessionId}/rollback", c.rollback)
@@ -359,7 +360,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !in.RequestedOutput.Valid() {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be \"artifact\" or omitted", nil)
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "INVALID_REQUESTED_OUTPUT", "requestedOutput must be artifact, plan, exploration, work_proposals or omitted", nil)
 		return
 	}
 	if len(in.Prompt) > maxPromptLen {

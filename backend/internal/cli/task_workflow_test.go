@@ -53,3 +53,30 @@ func TestSessionWorkflowPreservesExactRetryIdentity(t *testing.T) {
 		t.Fatalf("retry changed identity: body=%v out=%s", posted, out)
 	}
 }
+
+func TestPlanningDeliveryCLIUsesExplicitReferences(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var posted map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if r.URL.Path != "/api/v1/sessions/demo-1/workflow/deliver" {
+				t.Error(r.URL.Path)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Error(err)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"task":{"taskId":"demo-1","lifecycle":"open","revision":42,"outputReady":true}}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "workflow", "demo-1", "deliver", "--request-id", "result-1", "--summary", "Plan and findings", "--artifact", "plan.md", "--response", "message-1", "--proposal", "draft-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, ok := posted["references"].([]any)
+	if !ok || len(refs) != 3 || posted["requestId"] != "result-1" || posted["expectedRevision"] != float64(42) || !strings.Contains(out, `"outputReady": true`) {
+		t.Fatal(posted, out)
+	}
+}

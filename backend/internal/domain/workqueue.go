@@ -17,6 +17,7 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
+	RequestedOutput     RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 	TaskType            TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	MaxCostUSD          *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	Lead                RoleOverride     `json:"lead"`
@@ -37,7 +38,7 @@ type WorkQueueSettings struct {
 func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	switch item.Settings.TaskType.WithDefault() {
 	case TaskPlanning:
-		return "## Project work queue workflow\n\nThis is a Planning task. Produce the requested plan; a pull request is not required. Implementation PR review, merge and fixing automation do not apply. Keep progress in the task conversation and register requested deliverables. Existing task stop, pause, cost and queue ownership rules still apply."
+		return "## Project work queue workflow\n\nThis is a Planning task. " + PlanningWorkflowInstructions + "\n\nKeep routine progress in the task conversation. Report genuine blockers and final completion only. The lane can settle after delivered results are accepted and pending agents/messages settle, without a PR or execution of proposals. Existing stop, pause, cost and queue ownership guards apply."
 	case TaskPRReview:
 		return "## Project work queue workflow\n\nThis is a PR Review task. Perform the requested review. Implementation Auto Merge and automatic CI, conflict and review-comment fixing do not apply. Review completion leaves the task open for passive PR tracking; new commits do not start another review. Existing task stop, pause, cost and queue ownership rules still apply."
 	}
@@ -50,6 +51,9 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 
 // Validate bounds settings before any queue item can reserve a lane.
 func (s WorkQueueSettings) Validate() error {
+	if !s.RequestedOutput.Valid() {
+		return fmt.Errorf("invalid output preference")
+	}
 	if err := s.TaskType.ValidateAutomation(s.AutoReview, s.AutoMerge, false, false); err != nil {
 		return err
 	}

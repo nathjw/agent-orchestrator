@@ -39,6 +39,10 @@ func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domai
 		return domain.TaskWorkflow{}, false, err
 	}
 	result := taskWorkflowFromRow(row)
+	result.PlanningResults, result.OutputReady, err = planningResults(ctx, q, row)
+	if err != nil {
+		return domain.TaskWorkflow{}, false, err
+	}
 	op, err := q.GetActiveTaskOperation(ctx, row.TaskID)
 	if err == nil {
 		value := taskOperationFromRow(op)
@@ -325,6 +329,10 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		}
 		row, err = q.GetTaskWorkflow(ctx, domain.SessionID(op.TaskID))
 		result = taskWorkflowFromRow(row)
+		if err != nil {
+			return err
+		}
+		result.PlanningResults, result.OutputReady, err = planningResults(ctx, q, row)
 		return err
 	})
 	return result, err
@@ -337,6 +345,13 @@ func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.Sessi
 	}
 	if unsettled {
 		return domain.ErrTaskUnsettled
+	}
+	rec, err := q.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.TaskType == string(domain.TaskPlanning) {
+		return validatePlanningCompletion(ctx, q, id, reason)
 	}
 	switch reason {
 	case "accepted":
