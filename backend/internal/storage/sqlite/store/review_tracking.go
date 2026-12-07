@@ -152,11 +152,18 @@ func validateReviewAssignment(ctx context.Context, q *gen.Queries, id domain.Ses
 		return err
 	}
 	if task.Lifecycle == string(domain.TaskOpen) {
-		stopped, err := q.TaskGenerationStopConfirmed(ctx, id)
+		stopped, err := q.ReviewArchiveStopped(ctx, id)
 		if err != nil {
 			return err
 		}
 		if stopped {
+			return domain.ErrTaskUnsettled
+		}
+		confirmed, err := q.TaskGenerationStopConfirmed(ctx, id)
+		if err != nil {
+			return err
+		}
+		if confirmed {
 			return domain.ErrTaskUnsettled
 		}
 	}

@@ -178,3 +178,16 @@ func TestReviewQueueCommitRejectsRequestArrivingAfterReady(t *testing.T) {
 		t.Fatal("late request lost execution lane")
 	}
 }
+
+func TestReviewSettlementDefersExplicitlyStoppedOpenTask(t *testing.T) {
+	s, id, _ := deliveredReview(t)
+	if _, err := s.MutateSessionRecord(t.Context(), id, func(r *domain.SessionRecord) (bool, error) {
+		r.Activity.State = domain.ActivityExited
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := s.ReviewAssignmentReady(t.Context(), id); err != nil || ready {
+		t.Fatalf("stopped task settled: %v %v", ready, err)
+	}
+}

@@ -38,7 +38,7 @@ func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{
 		ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview, Mode: domain.SessionModeTUI,
-		TerminateOnPRMerge: true, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityExited},
+		TerminateOnPRMerge: true, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityIdle},
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	})
 	if err != nil {
