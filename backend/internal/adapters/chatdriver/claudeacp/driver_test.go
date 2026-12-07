@@ -420,7 +420,7 @@ func TestClaudeReadOnlySessionPinsDefaultMode(t *testing.T) {
 	}
 }
 
-func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
+func TestReviewerPermissionPolicyAllowsOnlyReportAndStatusCommands(t *testing.T) {
 	const worker = "proj-7"
 	// The options claude-agent-acp offers on an ordinary tool permission.
 	options := []acpsdk.PermissionOption{
@@ -442,6 +442,10 @@ func TestReviewerPermissionPolicyAllowsOnlyTheSubmitCommands(t *testing.T) {
 		want   acpsdk.PermissionOptionId
 	}{
 		{"review POST", worker, request(acpsdk.ToolKindExecute, post), "allow"},
+		{"own panel status", worker, request(acpsdk.ToolKindExecute, "ao review ls proj-7 --json"), "allow"},
+		{"other panel status", worker, request(acpsdk.ToolKindExecute, "ao review ls proj-8 --json"), "reject"},
+		{"encoded punctuation", worker, request(acpsdk.ToolKindExecute, `printf '%s' '{"reviews":[{"body":"image\u0027s history"}]}' | ao review submit --session proj-7 --reviews -`), "allow"},
+		{"unescaped punctuation", worker, request(acpsdk.ToolKindExecute, `printf '%s' '{"reviews":[{"body":"image's history"}]}' | ao review submit --session proj-7 --reviews -`), "reject"},
 		{"ao review submit for the worker", worker, request(acpsdk.ToolKindExecute, submit), "allow"},
 		{"ao review submit for another worker", "proj-8", request(acpsdk.ToolKindExecute, submit), "reject"},
 		{"launch without a worker", "", request(acpsdk.ToolKindExecute, post), "reject"},

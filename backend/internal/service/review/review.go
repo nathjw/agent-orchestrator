@@ -845,9 +845,9 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	}
 
 	if run.ParentRunID != "" && githubReviewID != "" {
-		return domain.ReviewRun{}, fmt.Errorf("%w: additional reviewers submit internal reports without provider review IDs", ErrInvalid)
+		return domain.ReviewRun{}, fmt.Errorf("%w: run %q is an internal report (primary draft or supporting review), not a final synthesis run; provider review IDs are not accepted here. Inspect `ao review ls %s --json`; use the final queue supplied by a synthesis task, or have the task owner rerun a failed panel. Preserve any already-posted review ID; do not publish a duplicate", ErrInvalid, run.ID, workerID)
 	}
-	if run.PanelSnapshot != "" && !run.PanelDispatched {
+	if run.PanelSnapshot != "" && !run.PanelDispatched && run.Status == domain.ReviewRunRunning {
 		return domain.ReviewRun{}, fmt.Errorf("%w: main reviewer is waiting for additional reports", ErrConflict)
 	}
 	if githubReviewID != "" && (run.Status == domain.ReviewRunRunning || run.Status == domain.ReviewRunComplete) {

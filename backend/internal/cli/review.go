@@ -51,6 +51,7 @@ type reviewState struct {
 }
 
 type listReviewsResponse struct {
+	Runs             []reviewRun   `json:"runs"`
 	ReviewerHandleID string        `json:"reviewerHandleId"`
 	Reviews          []reviewState `json:"reviews"`
 }

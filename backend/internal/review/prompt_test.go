@@ -81,3 +81,22 @@ func TestReviewPromptRequiresInlineCommentsForRequiredChanges(t *testing.T) {
 		t.Fatalf("review prompt still makes inline comments optional:\n%s", prompt)
 	}
 }
+
+func TestAllReviewPhasesExplainSafeSubmission(t *testing.T) {
+	for _, phase := range []LaunchSpec{{}, {ReportOnly: true}, {ReportOnly: true, PrimaryDraft: true}} {
+		phase.WorkerID = "worker"
+		prompt, system := reviewTexts(phase)
+		for _, want := range []string{`\u0027`, `"The image\u0027s history"`, "automatic command-policy rejection", "whether submission succeeded"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("phase %+v missing %q", phase, want)
+			}
+		}
+		if phase.PrimaryDraft {
+			for _, want := range []string{"ao review ls worker --json", "Never attach a provider review ID to your private draft", "normal review rerun control"} {
+				if !strings.Contains(system, want) {
+					t.Errorf("draft missing recovery guidance %q", want)
+				}
+			}
+		}
+	}
+}

@@ -2607,7 +2607,7 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
+	_ = nextControllerReady(t, opened.Events())
 	if !launched.ReadOnly {
 		t.Fatal("binding launch config lost ReadOnly")
 	}
@@ -2635,6 +2635,11 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 	if response.Outcome.Selected == nil || response.Outcome.Selected.OptionId != "reject-once" {
 		t.Fatalf("permission response = %#v, want the read-only policy's rejection", response)
 	}
+	event := nextEvent(t, opened.Events())
+	if event.Kind != ports.ChatEventActivityCompleted || event.ActivityStatus != domain.ActivityStatusFailed || event.ProviderItemID != "permission-policy:edit-1" ||
+		!strings.Contains(string(event.Detail), `"decisionSource":"automatic_policy"`) || !strings.Contains(event.Summary, "automatic permission policy") {
+		t.Fatalf("policy denial was not attributed: %+v", event)
+	}
 }
 
 func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
@@ -2654,7 +2659,7 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer opened.Close()
-	_ = nextEvent(t, opened.Events())
+	_ = nextControllerReady(t, opened.Events())
 	response, err := opened.(*conversation).RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
 		ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "edit-1", Kind: acpsdk.Ptr(acpsdk.ToolKindEdit)},
 		Options:  []acpsdk.PermissionOption{{OptionId: "allow-always", Name: "Always", Kind: acpsdk.PermissionOptionKindAllowAlways}},
@@ -2664,6 +2669,10 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 	}
 	if response.Outcome.Cancelled == nil {
 		t.Fatalf("permission response = %#v, want a cancelled outcome", response)
+	}
+	event := nextEvent(t, opened.Events())
+	if event.Kind != ports.ChatEventActivityCompleted || !strings.Contains(string(event.Detail), "No human refusal") {
+		t.Fatalf("automatic cancellation missing attribution: %+v", event)
 	}
 }
 
