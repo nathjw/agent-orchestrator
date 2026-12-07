@@ -449,7 +449,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	// Review completion alone cannot release the task. Confirmed merge and
 	// the ordinary lifecycle transition can settle its queue ownership.
 	if task.TaskType.WithDefault() == domain.TaskPRReview {
-		if !completing || (task.TaskLifecycle != domain.TaskCompleted && task.TaskLifecycle != domain.TaskArchived) || !allPRsMerged(task.PRs) {
+		if !completing || (task.TaskLifecycle != domain.TaskCompleted && task.TaskLifecycle != domain.TaskArchived) || !reviewPRsSettled(task.PRs) {
 			return false, nil
 		}
 		return r.settledOwnedWork(ctx, i)
@@ -608,6 +608,19 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 		}
 	}
 	return true, nil
+}
+
+// reviewPRsSettled matches automatic task archival: at least one PR must have
+// merged and none may remain open. Closed, unmerged PRs do not hold the lane.
+func reviewPRsSettled(prs []domain.PRFacts) bool {
+	merged := false
+	for _, pr := range prs {
+		if !pr.Merged && !pr.Closed {
+			return false
+		}
+		merged = merged || pr.Merged
+	}
+	return merged
 }
 
 func allPRsMerged(prs []domain.PRFacts) bool {
