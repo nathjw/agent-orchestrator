@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -503,6 +504,10 @@ func TestSessionGetDoesNotPromiseARetryAutoReviewWillNotRun(t *testing.T) {
 
 type kanbanRecordingMessenger struct{ messages []string }
 
+func (m *kanbanRecordingMessenger) SteerFeedback(ctx context.Context, id domain.SessionID, message, _ string) error {
+	return m.Send(ctx, id, message)
+}
+
 func (m *kanbanRecordingMessenger) Send(_ context.Context, _ domain.SessionID, message string) error {
 	m.messages = append(m.messages, message)
 	return nil
@@ -528,7 +533,7 @@ func TestSessionKanbanIdleWorkerAfterAOReviewDeliveryRequestsChanges(t *testing.
 	if err := st.WriteSCMObservation(ctx, domain.PullRequest{
 		URL: "pr/1", SessionID: rec.ID, Number: 1, HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
 	}, nil, []domain.PullRequestReview{{
-		ID: "PRR_kwDOnode", Author: "ao", State: domain.ReviewNone, TargetSHA: "head1", SubmittedAt: now,
+		ID: providerReviewID, Author: "ao", State: domain.ReviewNone, TargetSHA: "head1", SubmittedAt: now,
 	}}, nil, []domain.PullRequestComment{{
 		ID: "PRRC_kwDOnode", ThreadID: "PRRT_kwDOnode", ReviewID: providerReviewID, Author: "ao",
 		File: "a.go", Line: 1, Body: "fix this", CreatedAt: now, AutoInjectReview: true,
@@ -565,6 +570,19 @@ func TestSessionKanbanIdleWorkerAfterAOReviewDeliveryRequestsChanges(t *testing.
 
 	messenger := &kanbanRecordingMessenger{}
 	manager := lifecycle.New(st, messenger)
+	// Publication must be observed before a later complete provider snapshot
+	// can release the feedback; cached threads alone do not prove readiness.
+	if err := manager.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr/1"}); !errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+		t.Fatalf("publication gate: %v", err)
+	}
+	pr, _, err := st.GetPR(ctx, "pr/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr.ReviewObservedAt = time.Now().Add(time.Second)
+	if err := st.WriteSCMObservation(ctx, pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+		t.Fatal(err)
+	}
 	if err := manager.ApplyPRObservation(ctx, rec.ID, ports.PRObservation{Fetched: true, URL: "pr/1", Review: domain.ReviewNone}); err != nil {
 		t.Fatal(err)
 	}

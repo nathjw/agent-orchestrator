@@ -13,6 +13,30 @@ usage. Switching projects, hosts or parent tasks resets draft overrides.
 
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
+## Saved task types
+
+Root tasks have a creation-only `taskType`: `implementation`, `planning`, or
+`pr_review`. Omitted types, existing tasks and existing queue assignments use
+Implementation. The type is independent of role, harness, Chat/Terminal mode,
+approvals and requested or observed output. Additional task agents inherit the
+root type. Queue settings retain the type and carry it into the admitted lead.
+`ao spawn --task-type planning` selects it; task inspection returns `taskType`
+and `taskEligibility`.
+
+The daemon enforces workflow eligibility at settings and automation boundaries.
+Planning and PR Review do not inherit implementation auto-review, Auto Merge,
+CI/conflict fixing or review-comment fixing, even if restored switches are on.
+Generated task and standing instructions use the saved workflow on launch and
+restore. Planning issues request a plan for acceptance; specialized workflows
+omit implementation-review and Auto Merge guidance even when project defaults
+request worker reviews. Explicit task text remains intact.
+Planning completion does not require a PR. PR Review reserves a separate requested
+review capability: implementation auto-review never launches its reviews. The
+specialised review workflow is added separately; review completion must leave the
+task open for passive tracking, with archive on confirmed merge enabled by default.
+New heads do not reopen tasks or start implementation automation. Eligibility does
+not replace lifecycle, stop, lock, pause, cost or queue ownership checks.
+
 ## Daemon Auto Merge
 
 Direct tasks default to Auto Merge off. Explicitly enable **Auto Merge PRs**

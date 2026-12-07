@@ -21,7 +21,7 @@ vi.mock("../../renderer/components/settings/ProjectRolePermissions",()=>({Projec
 vi.mock("../../renderer/components/GeneralAgentPresetsEditor",()=>({GeneralAgentPresetsEditor:()=>null}));
 type Summary=components["schemas"]["WorkQueueItemSummary"];
 const settings={lead:{agent:"opencode-v2",agentConfig:{model:"local/deepseek",effort:"max",permissions:"bypass-permissions"}},reviewer:{harness:"claude-code",agentConfig:{model:"sonnet"}},autoReview:true,autoMerge:true,mode:"chat" as const,taskAgents:[]};
-const make=(id:string,extra:Partial<Summary>={}):Summary=>({id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
+const make=(id:string,extra:Partial<Summary>={}):Summary=>({taskType:"implementation",taskEligibility:{implementationReview:true,autoMerge:true,autoFixCI:true,autoFixConflicts:true,autoFixReviewComments:true,requestedPrReview:false,requiresPr:true},id,projectId:"p",laneId:"a",position:1024,promptPreview:`Implement ${id}`,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,mode:"chat",state:"pending",phase:"pending",cancelRequested:false,revision:1,createdAt:"2026-11-26T00:00:00Z",updatedAt:"2026-11-26T00:00:00Z",...extra});
 let data:components["schemas"]["WorkQueueResponse"];
 const originalClearDraft=useWorkQueueDraftStore.getState().clearDraft;
 beforeEach(()=>{

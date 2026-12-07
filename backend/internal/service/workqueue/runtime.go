@@ -45,6 +45,7 @@ type Runtime interface {
 }
 
 type runtimeStore interface {
+	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
 	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
 	ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error)
 	GetPRLastNudgeSignature(context.Context, string) (string, error)
@@ -138,6 +139,9 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if err := i.Settings.TaskType.ValidateAutomation(i.Settings.AutoReview, i.Settings.AutoMerge, false, false); err != nil {
+		return domain.CoordinationWork{}, err
+	}
 	if saved, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID)); err != nil {
 		return saved, err
 	} else if found {
@@ -160,7 +164,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{MaxCostUSD: settings.MaxCostUSD,
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{TaskType: settings.TaskType.WithDefault(), MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -419,6 +423,37 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
+	if !task.TaskType.Eligibility().AutoMerge && i.Settings.AutoMerge {
+		return false, nil
+	}
+	if task.TaskType.WithDefault() == domain.TaskPlanning {
+		if !completing {
+			return false, nil
+		}
+		accepted := task.TaskLifecycle == domain.TaskCompleted
+		if task.TaskLifecycle == domain.TaskArchived {
+			// Archive retains completion evidence; an unfinished archive (or
+			// a reopened work epoch) must not count as an accepted plan.
+			workflow, found, err := r.Store.GetTaskWorkflow(ctx, task.ID)
+			if err != nil {
+				return false, err
+			}
+			accepted = found && workflow.Operation == nil && workflow.Lifecycle == domain.TaskArchived &&
+				workflow.PreviousLifecycle == domain.TaskCompleted && workflow.CompletedAt != nil
+		}
+		if !accepted {
+			return false, nil
+		}
+		return r.settledOwnedWork(ctx, i)
+	}
+	// Review completion alone cannot release the task. Confirmed merge and
+	// the ordinary lifecycle transition can settle its queue ownership.
+	if task.TaskType.WithDefault() == domain.TaskPRReview {
+		if !completing || (task.TaskLifecycle != domain.TaskCompleted && task.TaskLifecycle != domain.TaskArchived) || !reviewPRsSettled(task.PRs) {
+			return false, nil
+		}
+		return r.settledOwnedWork(ctx, i)
+	}
 	merged := task.Status == domain.StatusMerged
 	if i.Settings.AutoMerge {
 		merged = allPRsMerged(task.PRs)
@@ -575,6 +610,19 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 	return true, nil
 }
 
+// reviewPRsSettled matches automatic task archival: at least one PR must have
+// merged and none may remain open. Closed, unmerged PRs do not hold the lane.
+func reviewPRsSettled(prs []domain.PRFacts) bool {
+	merged := false
+	for _, pr := range prs {
+		if !pr.Merged && !pr.Closed {
+			return false
+		}
+		merged = merged || pr.Merged
+	}
+	return merged
+}
+
 func allPRsMerged(prs []domain.PRFacts) bool {
 	if len(prs) == 0 {
 		return false
@@ -590,7 +638,7 @@ func allPRsMerged(prs []domain.PRFacts) bool {
 // Merge applies the item's explicit permission through the ordinary guarded PR
 // service. Completion remains a separate read of provider-confirmed facts.
 func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if !i.Settings.AutoMerge {
+	if !i.Settings.AutoMerge || !i.Settings.TaskType.Eligibility().AutoMerge {
 		return nil
 	}
 	ready, err := r.MergeReady(ctx, i)

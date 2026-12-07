@@ -41,6 +41,7 @@ type SubmitCoordinationRequest struct {
 
 // CoordinationSpawnRequest deliberately excludes internal queue launch flags.
 type CoordinationSpawnRequest struct {
+	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
 	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
 	IssueID             domain.IssueID         `json:"issueId,omitempty"`
@@ -64,7 +65,7 @@ type CoordinationSpawnRequest struct {
 func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
 	out := coordinationsvc.Input{Purpose: r.Purpose, RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
 	if p := r.Spawn; p != nil {
-		out.Spawn = &coordinationsvc.SpawnSpec{TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
+		out.Spawn = &coordinationsvc.SpawnSpec{TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
 	}
 	return out
 }
@@ -652,6 +653,7 @@ type WorkspaceTreeEntry struct {
 // prs is a list. The embedded domain.Session.Metadata and domain.Session.PRs
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
+	TaskEligibility domain.TaskEligibility `json:"taskEligibility"`
 	domain.Session
 	TaskLifecycle   domain.TaskLifecycle `json:"taskLifecycle,omitempty" enum:"open,completed,archived"`
 	TaskOperationID string               `json:"taskOperationId,omitempty"`
@@ -740,9 +742,10 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	AutoMerge          bool   `json:"autoMerge,omitempty"`
-	MaxCostUSD         *int64 `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
+	TaskType           domain.TaskType `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoMerge          bool            `json:"autoMerge,omitempty"`
+	MaxCostUSD         *int64          `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	NotificationPolicy string          `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
 	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
@@ -1460,6 +1463,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	TaskType        domain.TaskType  `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	AutoMerge       bool             `json:"autoMerge,omitempty"`
 	MaxCostUSD      *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`

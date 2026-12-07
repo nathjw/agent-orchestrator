@@ -162,6 +162,23 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		num++
 	}
+	if rec.TaskParentID != "" {
+		parent, err := q.GetSession(ctx, rec.TaskParentID)
+		if err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+		if rec.TaskType != "" && rec.TaskType.WithDefault() != domain.TaskType(parent.TaskType).WithDefault() {
+			return domain.SessionRecord{}, false, domain.ErrTaskChanged
+		}
+		rec.TaskType = domain.TaskType(parent.TaskType)
+	}
+	if err := rec.TaskType.ValidateKind(rec.Kind); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
+	rec.TaskType = rec.TaskType.WithDefault()
+	if err := rec.TaskType.ValidateAutomation(rec.AutoReviewEnabled, rec.AutoMergeEnabled, rec.AutoInjectCI, rec.AutoInjectReview); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
 	if err := q.InsertSession(ctx, recordToInsert(rec, num)); err != nil {
 		if rec.ClientRequestID != "" {
 			existing, found, reloadErr := s.getSessionByClientRequestID(ctx, q, rec.ClientRequestID)
@@ -367,8 +384,13 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		if err := domain.ValidateMaxCost(rec.MaxCostUSD); err != nil {
 			return false, err
 		}
+		if err := rec.TaskType.ValidateAutomation(rec.AutoReviewEnabled, rec.AutoMergeEnabled, rec.AutoInjectCI, rec.AutoInjectReview); err != nil {
+			return false, err
+		}
 		activity := normalActivity(rec.Activity, rec.UpdatedAt)
 		rows, err := q.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
+			TerminateOnPRMerge:  rec.TerminateOnPRMerge,
+			TaskType:            string(rec.TaskType.WithDefault()),
 			IssueID:             rec.IssueID,
 			Kind:                rec.Kind,
 			Harness:             rec.Harness,
@@ -482,6 +504,12 @@ func updateSessionRow(ctx context.Context, q *gen.Queries, rec domain.SessionRec
 	// For worker roots this flag is a compatibility projection of the durable
 	// lifecycle. Only CommitTaskOperation may change it; runtime death is an
 	// activity observation, not an archive command.
+	if rec.TaskType.WithDefault() != domain.TaskType(current.TaskType).WithDefault() {
+		return domain.ErrTaskChanged
+	}
+	if err := rec.TaskType.ValidateAutomation(rec.AutoReviewEnabled, false, rec.AutoInjectCI, rec.AutoInjectReview); err != nil {
+		return err
+	}
 	if current.TaskLifecycle != "" && !current.TaskParentID.Valid && rec.IsTerminated != current.IsTerminated {
 		return domain.ErrTaskChanged
 	}
@@ -846,6 +874,11 @@ func (s *Store) SetSessionTerminateOnPRMerge(ctx context.Context, id domain.Sess
 // SetSessionAutoInjectReview persists a session's automatic review-injection policy.
 func (s *Store) SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error) {
 	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		if autoInject {
+			if err := validateSessionAutomation(ctx, q, id, false, false, true); err != nil {
+				return false, err
+			}
+		}
 		rows, err := q.SetSessionAutoInjectReview(ctx, gen.SetSessionAutoInjectReviewParams{
 			ID:               id,
 			AutoInjectReview: autoInject,
@@ -874,6 +907,11 @@ func (s *Store) SetSessionAutoInjectCI(ctx context.Context, id domain.SessionID,
 	err := s.inTx(ctx, fmt.Sprintf("set auto-inject CI for session %s", id), func(q *gen.Queries) error {
 		if err := verifyTaskMutation(ctx, q, id); err != nil {
 			return err
+		}
+		if autoInject {
+			if err := validateSessionAutomation(ctx, q, id, false, true, false); err != nil {
+				return err
+			}
 		}
 		rows, err := q.SetSessionAutoInjectCI(ctx, gen.SetSessionAutoInjectCIParams{
 			ID:           id,
@@ -937,6 +975,11 @@ func (s *Store) SetSessionReviewerConfig(
 // SetSessionAutoReview persists the daemon-side review automation toggle.
 func (s *Store) SetSessionAutoReview(ctx context.Context, id domain.SessionID, enabled bool, updatedAt time.Time) (bool, error) {
 	return taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		if enabled {
+			if err := validateSessionAutomation(ctx, q, id, true, false, false); err != nil {
+				return false, err
+			}
+		}
 		rows, err := q.SetSessionAutoReview(ctx, gen.SetSessionAutoReviewParams{
 			AutoReviewEnabled: enabled,
 			UpdatedAt:         updatedAt,
@@ -1355,6 +1398,7 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
+		TaskType:                    domain.TaskType(row.TaskType),
 		TaskLifecycle:               domain.TaskLifecycle(row.TaskLifecycle),
 		TaskCostLimitReached:        row.TaskCostLimitReached != 0,
 		TaskOperationID:             row.TaskOperationID,
@@ -1379,7 +1423,7 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		Harness:             row.Harness,
 		ReviewerHarness:     row.ReviewerHarness,
 		ReviewerConfig:      unmarshalAgentConfig(row.ReviewerAgentConfig),
-		AutoReviewEnabled:   row.AutoReviewEnabled,
+		AutoReviewEnabled:   row.AutoReviewEnabled && domain.TaskType(row.TaskType).Eligibility().ImplementationReview,
 		DisplayName:         row.DisplayName,
 		DisplayNameExplicit: row.DisplayNameExplicit,
 		Mode:                domain.NormalizeSessionMode(row.SessionMode),
@@ -1393,8 +1437,8 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		IsPinned:           row.IsPinned,
 		PinnedAt:           nullTimeToTimePtr(row.PinnedAt),
 		TerminateOnPRMerge: row.TerminateOnPRMerge,
-		AutoInjectReview:   row.AutoInjectReview,
-		AutoInjectCI:       row.AutoInjectCI,
+		AutoInjectReview:   row.AutoInjectReview && domain.TaskType(row.TaskType).Eligibility().AutoFixReviewComments,
+		AutoInjectCI:       row.AutoInjectCI && domain.TaskType(row.TaskType).Eligibility().AutoFixCI,
 		OutputType:         normalizeSessionOutputType(domain.SessionOutputType(row.SessionOutputType)),
 		Metadata: domain.SessionMetadata{
 			ImportSource:                     unmarshalImportSource(row.ImportSource),
@@ -1488,6 +1532,7 @@ func listAllSessionsRowToRecord(row gen.ListAllSessionsRow) domain.SessionRecord
 func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams {
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
+		TaskType:                         string(rec.TaskType.WithDefault()),
 		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
 		ID:                               rec.ID,
 		ProjectID:                        optionalProjectID(rec.ProjectID),
@@ -1726,4 +1771,14 @@ func unmarshalImportSource(raw string) *domain.SessionImportSource {
 		return nil
 	}
 	return &source
+}
+
+// validateSessionAutomation reads the inherited root type inside the mutation
+// transaction. Clearing a switch remains possible for every workflow.
+func validateSessionAutomation(ctx context.Context, q *gen.Queries, id domain.SessionID, review, ci, comments bool) error {
+	rec, err := q.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	return domain.TaskType(rec.TaskType).ValidateAutomation(review, false, ci, comments)
 }

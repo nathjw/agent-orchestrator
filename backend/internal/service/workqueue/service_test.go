@@ -127,7 +127,7 @@ func (r *fakeRuntime) Merge(_ context.Context, i domain.WorkQueueItem, _ int64) 
 	return r.mergeError
 }
 func settingsFixture() domain.WorkQueueSettings {
-	return domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: domain.HarnessOpenCode, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
+	return domain.WorkQueueSettings{TaskType: domain.TaskImplementation, Lead: domain.RoleOverride{Harness: domain.HarnessOpenCode, AgentConfig: domain.AgentConfig{Model: "local/deepseek", Effort: "max", Permissions: domain.PermissionModeBypassPermissions}}, Mode: domain.SessionModeChat, TaskAgents: []domain.AgentPreset{}}
 }
 func fixture(t *testing.T) (*Service, *sqlite.Store, *fakeRuntime) {
 	t.Helper()

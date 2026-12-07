@@ -25,7 +25,9 @@ it("does not assume automatic review handling when an older thin host omits its 
 	const wire: Parameters<typeof toWorkspaceSession>[0] = {
 		id: "worker", kind: "worker", mode: "chat", status: "idle", statusReadiness: "ready",
 		activity: { state: "idle", lastActivityAt: "2026-11-27T00:00:00Z" }, prs: [],
-		autoInjectReview: true, autoInjectCI: true, autoReviewEnabled: false,
+		autoInjectReview: true, taskType: "implementation",
+		taskEligibility: { implementationReview: true, autoMerge: true, autoFixCI: true, autoFixConflicts: true, autoFixReviewComments: true, requestedPrReview: false, requiresPr: true },
+		autoInjectCI: true, autoReviewEnabled: false,
 		chatProviderPreserved: false, isPinned: false, isTerminated: false, needsResume: false,
 		kanbanColumn: "building", displayStatus: "Idle", outputType: "none",
 		terminateOnPrMerge: false, workspacePublished: true,

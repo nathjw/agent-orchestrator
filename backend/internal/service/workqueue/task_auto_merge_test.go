@@ -108,6 +108,12 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 		name   string
 		change func(*TaskMergeService, *directMergeStore, *readySessions, *directMerger)
 	}{
+		{"planning with stale enabled policy", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
+			s.rec.TaskType = domain.TaskPlanning
+		}},
+		{"review-only with stale enabled policy", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
+			s.rec.TaskType = domain.TaskPRReview
+		}},
 		{"opted out", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
 			s.policy.Enabled = false
 		}},

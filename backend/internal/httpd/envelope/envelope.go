@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -97,6 +98,9 @@ func errorEnvelope(r *http.Request, err error) (int, APIError) {
 	captureError(r, err)
 	body := func(status int, kind, code, message string, details map[string]any) (int, APIError) {
 		return status, newAPIError(r, kind, code, message, details)
+	}
+	if errors.Is(err, domain.ErrTaskTypeIneligible) {
+		return body(http.StatusBadRequest, "validation", "TASK_TYPE_INELIGIBLE", err.Error(), nil)
 	}
 	var e *apierr.Error
 	if errors.As(err, &e) {

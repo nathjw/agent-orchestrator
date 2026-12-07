@@ -18,6 +18,7 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
+	TaskType         domain.TaskType
 	AutoMergeEnabled bool
 	MaxCostUSD       *int64
 	// TaskParentID is an independent agent in an existing task checkout.

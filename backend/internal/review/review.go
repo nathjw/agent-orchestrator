@@ -335,6 +335,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if !ok {
 		return TriggerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+		return TriggerResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	if worker.ExecutionBlocked() {
 		return TriggerResult{}, fmt.Errorf("%w: session execution is paused", ErrInvalid)
 	}
@@ -1160,7 +1163,7 @@ func (e *Engine) restoreReviewer(ctx stdctx.Context, workerID domain.SessionID, 
 	if !ok {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
-	if worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
+	if !worker.TaskType.Eligibility().ImplementationReview || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
 		return RestoreReviewerResult{}, nil
 	}
 	harness, config, err := e.reviewerSelection(ctx, worker)
@@ -1217,7 +1220,7 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 	if !ok {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, review.SessionID)
 	}
-	if worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
+	if !worker.TaskType.Eligibility().ImplementationReview || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
 		return RestoreReviewerResult{}, nil
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, review.SessionID)
@@ -1397,6 +1400,9 @@ func (e *Engine) restoreReviewerLocked(
 	config domain.AgentConfig,
 	explicitResume bool,
 ) (RestoreReviewerResult, error) {
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+		return RestoreReviewerResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
 	if err != nil {
 		return RestoreReviewerResult{}, err

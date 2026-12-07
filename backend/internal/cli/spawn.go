@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // maxDisplayNameLen caps the sidebar label set by `--name`. Mirrored by the
@@ -21,6 +23,7 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	taskType        string
 	preset          string
 	permission      string
 	project         string
@@ -48,6 +51,7 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	TaskType            string `json:"taskType,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
 	EffortOverride      bool   `json:"effortOverride,omitempty"`
 	ProjectID           string `json:"projectId,omitempty"`
@@ -134,6 +138,12 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.kind != "" && opts.kind != "worker" && opts.kind != "orchestrator" {
 				return usageError{fmt.Errorf(`--kind must be "worker" or "orchestrator"`)}
+			}
+			if err := domain.TaskType(opts.taskType).Validate(); err != nil {
+				return usageError{err}
+			}
+			if opts.kind == "orchestrator" && domain.TaskType(opts.taskType).WithDefault() != domain.TaskImplementation {
+				return usageError{fmt.Errorf("--task-type is supported for worker tasks only")}
 			}
 			if opts.output != "" && opts.output != "artifact" {
 				return usageError{fmt.Errorf(`--output must be "artifact"`)}
@@ -230,6 +240,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				Model:               strings.TrimSpace(opts.model),
 				Effort:              strings.TrimSpace(opts.effort),
 				AccountID:           strings.TrimSpace(opts.account),
+				TaskType:            opts.taskType,
 				RequestedOutput:     opts.output,
 				DisplayName:         name,
 				DisplayNameExplicit: true,
@@ -320,6 +331,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.baseBranch, "base", "", "Start the session's branch from this branch, to stack on its pull request (default: the project's default branch); with --branch, that branch must be new")
 	f.StringVar(&opts.prompt, "prompt", "", "Initial prompt for the agent")
 	f.StringVar(&opts.model, "model", "", "Agent model override for this session only (e.g. sonnet, gpt-5.6-sol); overrides project/role config without changing it")
+	f.StringVar(&opts.taskType, "task-type", "", "Saved task workflow: implementation (default), planning or pr_review")
 	f.StringVar(&opts.output, "output", "", "Deliverable for the session: artifact asks the agent to write a file in its artifact directory instead of opening a PR (default: ordinary task)")
 	f.StringVar(&opts.account, "account", "", "Claude Code or Codex account id to start on, from ao account ls; empty uses the agent's default account")
 	f.StringVar(&opts.effort, "effort", "", "Reasoning effort override for this session only (e.g. low, medium, high); empty defers to the agent/model default")

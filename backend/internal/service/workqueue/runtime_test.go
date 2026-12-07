@@ -71,6 +71,18 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 			s.agents = append(s.agents, domain.SessionRecord{ID: "child", TaskParentID: "lead", Activity: domain.Activity{State: domain.ActivityActive}})
 		}, false},
 		{"queued chat input", func(_ *readySessions, s *readyStore) { s.agents[0].Mode = domain.SessionModeChat; s.settled = false }, false},
+		{"planning completes without PR", func(s *readySessions, st *readyStore) {
+			s.task.TaskType = domain.TaskPlanning
+			s.task.TaskLifecycle = domain.TaskCompleted
+			s.task.PRs = nil
+		}, true},
+		{"planning stays open until accepted", func(s *readySessions, st *readyStore) { s.task.TaskType = domain.TaskPlanning; s.task.PRs = nil }, false},
+		{"review-only settles after merge and archive", func(s *readySessions, st *readyStore) {
+			s.task.TaskType = domain.TaskPRReview
+			s.task.TaskLifecycle = domain.TaskArchived
+			s.task.PRs[0].Merged = true
+		}, true},
+		{"review-only stays open after approval", func(s *readySessions, st *readyStore) { s.task.TaskType = domain.TaskPRReview }, false},
 		{"auto review disabled", func(s *readySessions, st *readyStore) { s.task.AutoReviewEnabled = false; st.reviews = nil }, true},
 		{"already merged still waits for children", func(s *readySessions, st *readyStore) {
 			s.task.Status = domain.StatusMerged
@@ -233,6 +245,9 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			item := domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: caller.ID, Attachments: []domain.WorkQueueAttachment{{Path: "attachment-content.txt", Name: "spec.txt", Bytes: 4}}, Title: tc.title, Prompt: "Original prompt heading\nFull instructions", Settings: settingsFixture()}
 			limit := int64(50)
 			item.Settings.MaxCostUSD = &limit
+			item.Settings.TaskType = domain.TaskPlanning
+			item.Settings.AutoReview = false
+			item.Settings.AutoMerge = false
 			work, err := rt.Launch(t.Context(), item)
 			if err != nil {
 				t.Fatal(err)
@@ -241,7 +256,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
 				t.Fatal(err)
 			}
-			if input.Spawn == nil || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
+			if input.Spawn == nil || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
 			}
 			if input.Spawn.MaxCostUSD == nil || *input.Spawn.MaxCostUSD != limit {

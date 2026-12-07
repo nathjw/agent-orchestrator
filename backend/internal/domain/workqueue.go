@@ -17,6 +17,7 @@ var ErrWorkQueueItemRetired = errors.New("work item identity is retired; use a n
 // WorkQueueSettings snapshots the execution choices for one queued assignment.
 // It contains no project environment, credentials or mutable project reference.
 type WorkQueueSettings struct {
+	TaskType            TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	MaxCostUSD          *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	Lead                RoleOverride     `json:"lead"`
 	TaskAgents          []AgentPreset    `json:"taskAgents"`
@@ -34,6 +35,12 @@ type WorkQueueSettings struct {
 // operator text. Omit redundant item/project IDs: request metadata carries identity,
 // and project IDs have no length cap. Keep the rendered instructions within budget.
 func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
+	switch item.Settings.TaskType.WithDefault() {
+	case TaskPlanning:
+		return "## Project work queue workflow\n\nThis is a Planning task. Produce the requested plan; a pull request is not required. Implementation PR review, merge and fixing automation do not apply. Keep progress in the task conversation and register requested deliverables. Existing task stop, pause, cost and queue ownership rules still apply."
+	case TaskPRReview:
+		return "## Project work queue workflow\n\nThis is a PR Review task. Perform the requested review. Implementation Auto Merge and automatic CI, conflict and review-comment fixing do not apply. Review completion leaves the task open for passive PR tracking; new commits do not start another review. Existing task stop, pause, cost and queue ownership rules still apply."
+	}
 	finish := "Reach a PR ready to merge after any configured automatic review; leave merging to the user."
 	if item.Settings.AutoMerge {
 		finish = "Auto merge is enabled: the daemon merges after its review/check guards pass. Keep addressing feedback until the tracked PR is merged; do not merge it yourself. Follow-up requests to this same lead after a successful merge retain this saved workflow. For each follow-up, start a fresh branch from the current project default branch unless instructed otherwise, then open and claim a new PR in this session namespace; the daemon resumes the review/check/merge cycle when that open PR is tracked and the queue lane is available. Repeat for later follow-ups. Stop and cancellation remain authoritative."
@@ -43,6 +50,9 @@ func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 
 // Validate bounds settings before any queue item can reserve a lane.
 func (s WorkQueueSettings) Validate() error {
+	if err := s.TaskType.ValidateAutomation(s.AutoReview, s.AutoMerge, false, false); err != nil {
+		return err
+	}
 	if err := ValidateMaxCost(s.MaxCostUSD); err != nil {
 		return err
 	}
@@ -161,6 +171,8 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
+	TaskType        TaskType        `json:"taskType" enum:"implementation,planning,pr_review"`
+	TaskEligibility TaskEligibility `json:"taskEligibility"`
 	MaxCostUSD      *int64          `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	RaisedByAgent   *WorkQueueAgent `json:"raisedByAgent,omitempty"`
 	ID              string          `json:"id"`

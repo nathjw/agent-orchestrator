@@ -12,6 +12,9 @@ import (
 // Completed delivery and execution ownership are separate facts. This path may
 // stop/restore a follow-up even while a different item owns its original lane.
 func (s *Service) reconcileFollowup(ctx context.Context, item domain.WorkQueueItem) (bool, error) {
+	if !item.Settings.TaskType.Eligibility().AutoMerge {
+		return false, nil
+	}
 	current, found, err := s.d.Store.GetWorkQueueItem(ctx, item.ID)
 	if err != nil || !found || current.State != "completed" {
 		return false, err

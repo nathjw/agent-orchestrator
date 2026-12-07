@@ -412,9 +412,10 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
-	AutoMergeEnabled     bool   `json:"-"` // Initial creation only; later edits use the policy store.
-	MaxCostUSD           *int64 `json:"-"` // Initial creation only; later edits use the budget store.
-	TaskCostLimitReached bool   `json:"taskCostLimitReached,omitempty"`
+	TaskType             TaskType `json:"taskType" enum:"implementation,planning,pr_review"`
+	AutoMergeEnabled     bool     `json:"-"` // Initial creation only; later edits use the policy store.
+	MaxCostUSD           *int64   `json:"-"` // Initial creation only; later edits use the budget store.
+	TaskCostLimitReached bool     `json:"taskCostLimitReached,omitempty"`
 	// TaskLifecycle and TaskOperationID are read-only projections of root task
 	// workflow facts, including on additional agents. General session updates
 	// cannot change them.

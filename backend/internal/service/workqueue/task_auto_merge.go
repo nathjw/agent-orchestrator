@@ -70,7 +70,7 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 	if err != nil {
 		return domain.SessionRecord{}, err
 	}
-	if !found || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
+	if !found || !rec.TaskType.Eligibility().AutoMerge || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
 		return domain.SessionRecord{}, fmt.Errorf("%w: task is stopped, locked, archived or held", errTaskMergeHeld)
 	}
 	if err := s.memberReady(ctx, rec); err != nil {

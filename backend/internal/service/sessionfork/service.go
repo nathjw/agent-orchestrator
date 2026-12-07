@@ -347,6 +347,7 @@ func (s *Service) ForkTurn(ctx context.Context, sourceID domain.SessionID, clien
 	cfg := ports.SpawnConfig{
 		ProjectID:       plan.source.ProjectID,
 		TaskParentID:    plan.source.TaskParentID,
+		TaskType:        plan.source.TaskType.WithDefault(),
 		ClientRequestID: clientRequestID,
 		// Spawn replays a request id only with the same hash; a retry forks
 		// the same source.

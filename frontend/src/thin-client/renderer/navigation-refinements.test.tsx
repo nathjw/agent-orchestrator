@@ -42,7 +42,9 @@ it("shows provider token counts alongside the meter, including an unknown window
 });
 
 it("uses the orchestrator role label throughout thin session projection without changing stored IDs or worker names", () => {
-	const session: Parameters<typeof toWorkspaceSession>[0] = { autoInjectCI: false, autoInjectReview: false, autoReviewEnabled: false, chatProviderPreserved: false, createdAt: "2026-11-22T00:00:00Z", displayStatus: "Idle", isPinned: false, isTerminated: false, kanbanColumn: "building", lastEventAt: "2026-11-22T00:00:00Z", needsResume: false, outputType: "none", terminateOnPrMerge: false, workspacePublished: false, id: "default-1", projectId: "default", kind: "orchestrator", harness: "opencode-v2", mode: "chat", status: "idle", statusReadiness: "ready", terminalTitle: "default-1", displayName: "default-1", updatedAt: "2026-11-22T00:00:00Z", prs: [], activity: { state: "idle", lastActivityAt: "2026-11-22T00:00:00Z" } };
+	const session: Parameters<typeof toWorkspaceSession>[0] = { taskType: "implementation",
+		taskEligibility: { implementationReview: true, autoMerge: true, autoFixCI: true, autoFixConflicts: true, autoFixReviewComments: true, requestedPrReview: false, requiresPr: true },
+		autoInjectCI: false, autoInjectReview: false, autoReviewEnabled: false, chatProviderPreserved: false, createdAt: "2026-11-22T00:00:00Z", displayStatus: "Idle", isPinned: false, isTerminated: false, kanbanColumn: "building", lastEventAt: "2026-11-22T00:00:00Z", needsResume: false, outputType: "none", terminateOnPrMerge: false, workspacePublished: false, id: "default-1", projectId: "default", kind: "orchestrator", harness: "opencode-v2", mode: "chat", status: "idle", statusReadiness: "ready", terminalTitle: "default-1", displayName: "default-1", updatedAt: "2026-11-22T00:00:00Z", prs: [], activity: { state: "idle", lastActivityAt: "2026-11-22T00:00:00Z" } };
 	expect(toWorkspaceSession(session, { id: "default", name: "Default" })).toMatchObject({ id: "default-1", title: "Orchestrator" });
 	expect(toWorkspaceSession({ ...session, kind: "worker" }, { id: "default", name: "Default" }).title).toBe("default-1");
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");

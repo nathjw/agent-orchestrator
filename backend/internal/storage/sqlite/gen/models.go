@@ -851,6 +851,7 @@ type Session struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	TaskType                         string
 }
 
 type SessionAgentAccount struct {

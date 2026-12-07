@@ -46,8 +46,8 @@ func TestCoordinationHTTPSubmitMapsTypedRequestAndHidesInternalReplayData(t *tes
 	fake := &coordinationHTTPFake{work: domain.CoordinationWork{ID: "r1", CallerSessionID: "p-1", TargetSessionID: "p-2", Phase: "pending", WakeState: "pending",
 		PayloadJSON: `{"private":"prompt replay"}`, DispatchMessage: "private-dispatch-frame", RequestHash: "private-fingerprint", TargetNativeID: "private-provider-identity"}}
 	response := httptest.NewRecorder()
-	coordinationHTTPRouter(fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/work-requests", strings.NewReader(`{"requestId":"r1","callerSessionId":"p-1","notificationPolicy":"on-completion","operation":"spawn","spawn":{"projectId":"p","harness":"opencode-v2","mode":"chat","prompt":"Review concurrency","model":"local/model","effort":"max","approvalMode":"bypass-permissions","displayName":"Cross check"}}`)))
-	if response.Code != http.StatusAccepted || fake.calls != 1 || fake.input.Spawn == nil || fake.input.Spawn.Effort != "max" || fake.input.Spawn.ApprovalMode != domain.PermissionModeBypassPermissions {
+	coordinationHTTPRouter(fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/work-requests", strings.NewReader(`{"requestId":"r1","callerSessionId":"p-1","notificationPolicy":"on-completion","operation":"spawn","spawn":{"taskType":"planning","projectId":"p","harness":"opencode-v2","mode":"chat","prompt":"Review concurrency","model":"local/model","effort":"max","approvalMode":"bypass-permissions","displayName":"Cross check"}}`)))
+	if response.Code != http.StatusAccepted || fake.calls != 1 || fake.input.Spawn == nil || fake.input.Spawn.TaskType != domain.TaskPlanning || fake.input.Spawn.Effort != "max" || fake.input.Spawn.ApprovalMode != domain.PermissionModeBypassPermissions {
 		t.Fatalf("typed work request lost settings: code=%d body=%s input=%+v", response.Code, response.Body.String(), fake.input)
 	}
 	if strings.Contains(response.Body.String(), "private") || !strings.Contains(response.Body.String(), `"targetSessionId":"p-2"`) {

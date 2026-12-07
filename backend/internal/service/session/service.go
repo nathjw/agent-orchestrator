@@ -379,6 +379,10 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		if strings.TrimSpace(cfg.DisplayName) == "" {
 			return domain.Session{}, 0, 0, apierr.Invalid("TASK_AGENT_NAME_REQUIRED", "Give the additional agent a name", nil)
 		}
+		if cfg.TaskType != "" && cfg.TaskType.WithDefault() != parent.TaskType.WithDefault() {
+			return domain.Session{}, 0, 0, apierr.Invalid("INVALID_TASK_TYPE", "Task agents inherit their parent task type", nil)
+		}
+		cfg.TaskType = parent.TaskType.WithDefault()
 		cfg.ProjectID, cfg.Kind, cfg.Async = parent.ProjectID, domain.KindWorker, false
 		cfg.Branch, cfg.BaseBranch, cfg.IssueID, cfg.ParentSessionID = "", "", "", ""
 		cfg.RequestedOutput, cfg.AutomationRunID, cfg.TaskPreparation = "", nil, ""
@@ -475,6 +479,12 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 // spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
 func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+	if err := cfg.TaskType.ValidateKind(cfg.Kind); err != nil {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
+	}
+	if err := cfg.TaskType.ValidateAutomation(cfg.AutoReviewOverride != nil && *cfg.AutoReviewOverride, cfg.AutoMergeEnabled, false, false); err != nil {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
+	}
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {

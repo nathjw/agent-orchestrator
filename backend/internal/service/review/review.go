@@ -877,7 +877,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if !found {
 			return domain.ReviewRun{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 		}
-		autoInject := session.AutoInjectReview && run.ParentRunID == ""
+		autoInject := session.TaskType.Eligibility().AutoFixReviewComments && session.AutoInjectReview && run.ParentRunID == ""
 		updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, verdict, body, githubReviewID, autoInject)
 		if err != nil {
 			return domain.ReviewRun{}, err
