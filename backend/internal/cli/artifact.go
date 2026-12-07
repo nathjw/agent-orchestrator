@@ -37,14 +37,19 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 	add := &cobra.Command{
 		Use:   "add [path]...",
 		Short: "Register files in the artifact directory as deliverables",
-		Long: "Register files or bundle directories in this session's artifact directory as\n" +
-			"its deliverables. Only registered files are listed as artifacts. Other files\n" +
-			"stay in the directory, so links between them keep working.\n\n" +
-			"A path is absolute, or relative to the artifact directory. Run this once per\n" +
-			"path, not after every edit. A file renamed or moved inside the directory stays\n" +
-			"registered; a copy is a new file.",
+		Long: "Register existing files or bundles in this session's artifact directory.\n" +
+			"Paths are absolute or relative to that directory. Return the canonical links;\n" +
+			"Chat chooses contextual previews. Edits need no re-registration.\n\n" +
+			"--show deliberately records presentation independently of reports. No active\n" +
+			"turn returns panel_only; unsupported resources keep registration with a reason.\n" +
+			"Check --json for partial success. Reuse request IDs with identical arguments.\n" +
+			"Select --primary/--support or --results-file for a curated result. Registration\n" +
+			"and presentation never deliver, accept or complete a task. Self-contained HTML\n" +
+			"is required for inline previews; sibling assets and network access are blocked.\n" +
+			"See commands/artifact.md in the using-ao guide for examples and result schemas.",
 		Example: `  ao artifact add report.html
-  ao artifact add brand.html icons/app.icon`,
+  ao artifact add before.png after.png --show --request-id comparison-1
+  ao artifact add plan.md before.png --show --primary plan.md --support before.png`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 && resultsFile == "" {
 				return usageError{errors.New("provide paths or --results-file")}
@@ -239,7 +244,16 @@ func artifactAddSummary(r artifactRegisterResponse) string {
 		fmt.Fprintf(&b, "Registered %s.\n", strings.Join(r.Registered, ", "))
 	}
 	if len(r.Results) > 0 {
-		fmt.Fprintf(&b, "Presented %d primary result(s) with authored evidence; workflow state unchanged.\n", len(r.Results))
+		fmt.Fprintf(&b, "Recorded %d primary result(s) in the result area; workflow state unchanged.\n", len(r.Results))
+		for _, ref := range r.Results {
+			writeResultReference(&b, "Primary", ref)
+			for _, support := range ref.Supporting {
+				writeResultReference(&b, "Supporting", support)
+			}
+		}
+	}
+	if r.Partial {
+		b.WriteString("Presentation incomplete; registration preserved. See each reference for its state and reason.\n")
 	}
 	if r.OtherFiles > 0 {
 		noun := "files stay"
@@ -267,4 +281,23 @@ func artifactAddSummary(r artifactRegisterResponse) string {
 		fmt.Fprintf(&b, "Request ID: %s\n", r.RequestID)
 	}
 	return b.String()
+}
+
+// Use resolved owner identity returned by presentation, never the current session.
+// Canonical navigation opens the live artifact; the typed result retains its version.
+func writeResultReference(b *strings.Builder, role string, ref domain.PlanningReference) {
+	if ref.Kind != "artifact" {
+		fmt.Fprintf(b, "%s %s: %s (owner %s)\n", role, ref.Kind, ref.Reference, ref.SessionID)
+		return
+	}
+	project := string(ref.ProjectID)
+	if project == "" {
+		project = "__standalone__"
+	}
+	href := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(string(ref.SessionID)) + "/artifacts/" + (&url.URL{Path: ref.Reference}).EscapedPath()
+	fmt.Fprintf(b, "%s artifact: %s", role, href)
+	if ref.Version > 0 {
+		fmt.Fprintf(b, " (evidence version %d; link opens latest)", ref.Version)
+	}
+	b.WriteByte('\n')
 }

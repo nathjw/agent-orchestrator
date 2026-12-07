@@ -86,6 +86,39 @@ to check for drift. From the repository root, check storage output with
 (expect no untracked files); check API output with
 `git diff --exit-code -- backend/internal/httpd/apispec/openapi.yaml frontend/src/api/schema.ts`.
 
+## Artifact delivery verification
+
+Use the [agent-facing artifact contract](../backend/internal/skillassets/using-ao/commands/artifact.md#choose-the-result)
+and [render limits](../backend/internal/skillassets/using-ao/commands/render.md#limits-and-resources)
+as the examples' source of truth. Test with synthetic files and disposable
+sessions, never real task inventory. The retained desktop smoke runner supplies
+independent authenticated HTTP fixtures and scratch client state; it launches no
+agent or production daemon and asserts Electron sandboxing.
+
+In a separate checkout with its own `npm ci`, package once, then run scenarios
+**sequentially** so desktop focus tests do not compete:
+
+```sh
+npm --prefix frontend run thin:package
+AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_ONLY=1 npm --prefix frontend run thin:smoke
+AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_ONLY=1 AO_THIN_SMOKE_ARTIFACT_FALLBACKS=1 npm --prefix frontend run thin:smoke
+AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_ONLY=1 AO_THIN_SMOKE_EXPLICIT_ARTIFACTS=1 npm --prefix frontend run thin:smoke
+AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_ONLY=1 AO_THIN_SMOKE_RESULT_HIERARCHY=1 npm --prefix frontend run thin:smoke
+AO_THIN_SMOKE_RENDER_SOURCE_BYTES=1782579 npm --prefix frontend run thin:smoke
+AO_THIN_SMOKE_RENDER_SOURCE_BYTES=5242879 npm --prefix frontend run thin:smoke
+```
+
+These cover labelled links, compact prose/tables, deduplication, archived-owner
+pages, bounded/fullscreen state, retained registration, large evidence sets,
+conversation/proposal results and pruned versions. The large pages are exactly
+1,782,579 and 5,242,879 UTF-8 bytes. Fixture retention responses test the desktop
+contract; backend tests must separately prove persistence/no-turn behavior.
+Captures and recordings are written to the runner's printed evidence directory;
+retain selected evidence with a concise report rather than registering every
+supporting file. Record exact failures and platform gaps. A successful build,
+fixture or visible artifact alone does not establish complete validation or task
+completion.
+
 ## Generated contracts
 
 Run the npm commands in this section from the repository root.
