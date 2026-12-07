@@ -551,7 +551,8 @@ export function SessionArtifactsView({
 			|| (/\.pdf$/i.test(artifact.path) && artifact.rawUrl),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts]);
-	const [image, setImage] = useState<{ url: string; artifact: SessionArtifact; uiKey: string } | null>(null);
+	const [imageSelection, setImageSelection] = useState<{ images: { url: string; artifact: SessionArtifact }[]; index: number; uiKey: string } | null>(null);
+	const image = imageSelection?.uiKey === sessionUiKey(session.id, hostId) ? imageSelection.images[imageSelection.index] : undefined;
 	const [imageContent, setImageContent] = useState<HTMLDivElement | null>(null);
 	const imageOpener = useRef<HTMLElement | null>(null);
 	const retainedState = useArtifactInspectorState(session.id, hostId);
@@ -575,7 +576,7 @@ export function SessionArtifactsView({
 	const contentRef = useRef<HTMLDivElement>(null);
 	const uiKey = sessionUiKey(session.id, hostId);
 
-	useEffect(() => { setImage(null); setSelectedPath(retainedState?.selectedPath ?? null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey, retainedState]);
+	useEffect(() => { setImageSelection(null); setSelectedPath(retainedState?.selectedPath ?? null); setAwaitedPath(null); setEditingPath(null); setHtmlSourcePath(null); }, [uiKey, retainedState]);
 	useEffect(() => { if (retainedState) retainedState.selectedPath = selectedPath; }, [retainedState, selectedPath]);
 	// History is per file: opening another one starts on its live content.
 	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
@@ -622,7 +623,7 @@ export function SessionArtifactsView({
 	useEffect(() => {
 		if (request && (!retainedState || request.key !== retainedState.requestKey)) {
 			if (retainedState) retainedState.requestKey = request.key;
-			setImage(null);
+			setImageSelection(null);
 			setEditingPath(null);
 			setHtmlSourcePath(null);
 			setSelectedPath(request.path);
@@ -633,12 +634,6 @@ export function SessionArtifactsView({
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.
 	const listed = selectedPath === null ? undefined : artifactAtPath(artifacts, selectedPath);
-	// The awaited file is listed once the lookup finds it, under its own path
-	// or, renamed since the link was written, under a new one.
-	if (awaitedPath !== null && listed) setAwaitedPath(null);
-	useEffect(() => {
-		if (listed && listed.path !== selectedPath) setSelectedPath(listed.path);
-	}, [listed, selectedPath]);
 	const selected = listed;
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => ({
 		...artifact,
@@ -646,13 +641,34 @@ export function SessionArtifactsView({
 		sessionTitle: session.title ?? "",
 		hostId,
 	});
-	const openArtifact = (artifact: SessionArtifact) => {
+	const openImage = useCallback((artifact: SessionArtifact) => {
 		const url = isRasterImagePath(artifact.path) || isSvgPath(artifact.path) ? artifactContentUrl(session.id, artifact.path, artifact.rawUrl) : undefined;
-		if (url) {
-			imageOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-			setImage({ url, artifact, uiKey });
-			return;
+		if (!url) return false;
+		// Snapshot the whole inspector list, including cards outside the virtual
+		// grid, so streaming updates cannot reorder an open gallery.
+		const images = listedArtifacts.flatMap((item) => {
+			const itemUrl = isRasterImagePath(item.path) || isSvgPath(item.path) ? artifactContentUrl(session.id, item.path, item.rawUrl) : undefined;
+			return itemUrl ? [{ url: itemUrl, artifact: item }] : [];
+		});
+		const index = images.findIndex((item) => item.artifact.path === artifact.path);
+		imageOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		// A direct link may target a supporting image absent from the grid.
+		setImageSelection({ images: index < 0 ? [{ url, artifact }] : images, index: Math.max(0, index), uiKey });
+		setSelectedPath(null);
+		return true;
+	}, [listedArtifacts, session.id, uiKey]);
+	// Resolve requested files (including renamed and newly registered ones)
+	// before painting the inline view; ordinary image requests open expanded.
+	useLayoutEffect(() => {
+		if (!listed) return;
+		if (awaitedPath !== null) {
+			setAwaitedPath(null);
+			if (!request?.feedback && openImage(listed)) return;
 		}
+		if (listed.path !== selectedPath) setSelectedPath(listed.path);
+	}, [awaitedPath, listed, openImage, request?.feedback, selectedPath]);
+	const openArtifact = (artifact: SessionArtifact) => {
+		if (openImage(artifact)) return;
 		setEditingPath(null);
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
@@ -769,13 +785,17 @@ export function SessionArtifactsView({
 
 	return (
 		<div className="flex h-full min-h-0 min-w-0 flex-col" role="tabpanel">
-			<ChatImageDialog open={Boolean(image && image.uiKey === uiKey)} onOpenChange={(open) => { if (!open) setImage(null); }}
+			<ChatImageDialog open={Boolean(image)} onOpenChange={(open) => { if (!open) setImageSelection(null); }}
 				url={image?.url ?? ""} label={image?.artifact.name ?? ""}
+				gallery={imageSelection ? {
+					index: imageSelection.index, count: imageSelection.images.length,
+					onNavigate: (offset) => setImageSelection((value) => value ? { ...value, index: Math.max(0, Math.min(value.images.length - 1, value.index + offset)) } : null),
+				} : undefined}
 				onKeyDown={(event) => onViewerKeyDown(event.nativeEvent)}
 				onRestoreFocus={() => { if (imageOpener.current?.isConnected) imageOpener.current.focus({ preventScroll: true }); }}>
 				{image && <div className="relative flex size-full min-h-0 min-w-0" ref={setImageContent}>
 					<ArtifactZoomContext.Provider value={zoomController}>
-						<FileMediaPreview hostId={hostId} kind="image" path={image.artifact.path} sessionId={session.id}
+						<FileMediaPreview key={image.artifact.path} hostId={hostId} kind="image" path={image.artifact.path} sessionId={session.id}
 							source={{ kind: "artifact", rawUrl: image.url }} version={image.artifact.updatedAt} />
 					</ArtifactZoomContext.Provider>
 					<ArtifactZoomControls controller={zoomController} />

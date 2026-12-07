@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
 import { isMacPlatform } from "../lib/platform";
+import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
 
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
@@ -72,7 +73,7 @@ beforeEach(() => {
 		disconnect() {}
 	});
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("SessionArtifactsView", () => {
 	beforeEach(() => {
@@ -724,6 +725,85 @@ it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restore
 	vi.unstubAllEnvs();
 });
 
+
+function galleryImage(name: string, updatedAt = "2026-11-30T00:00:00Z"): SessionArtifact {
+	return { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt, registered: true };
+}
+
+it("navigates inspector images in grid order, skipping other files and retaining the open gallery during updates", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png", "2026-12-02T00:00:00Z");
+	const middle = galleryImage("middle.svg", "2026-12-01T00:00:00Z");
+	const last = galleryImage("last.jpg");
+	const hidden = { ...galleryImage("support.png"), registered: false };
+	const view = renderView(<SessionArtifactsView hostId="host-a" session={session([last, hidden, ...artifacts, middle, first])} />);
+	const opener = screen.getByRole("button", { name: /^middle.svg/ });
+	await user.click(opener);
+	const dialog = screen.getByRole("dialog", { name: middle.name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(within(dialog).getByText("2 / 3")).toBeInTheDocument();
+	await user.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+	expect(within(dialog).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(last.name);
+	expect(within(dialog).getByRole("img")).toHaveAttribute("src", `${last.rawUrl}?v=${encodeURIComponent(last.updatedAt)}`);
+	expect(within(dialog).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+	expect(within(dialog).getByRole("button", { name: "Next image" })).toBeDisabled();
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(last.name);
+	view.rerender(<SessionArtifactsView hostId="host-a" session={session([galleryImage("new.png", "2026-12-03T00:00:00Z"), last, first])} />);
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(middle.name);
+	await user.click(within(dialog).getByRole("button", { name: "Previous image" }));
+	expect(dialog).toHaveAccessibleName(first.name);
+	expect(dialog).toHaveFocus();
+	expect(within(dialog).getByRole("button", { name: "Previous image" })).toBeDisabled();
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(first.name);
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(middle.name);
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([false, true])("opens an inspector image request expanded (delayed registration: %s) without reopening on refresh", async (delayed) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png");
+	const second = { ...galleryImage("second.svg"), previousPaths: ["old.svg"] };
+	const request = { key: 1, path: "old.svg" };
+	const ui = (files: SessionArtifact[]) => <ArtifactInspectorStateProvider><SessionArtifactsView hostId="host-a" request={request} session={session(files)} /></ArtifactInspectorStateProvider>;
+	const view = renderView(ui(delayed ? [first] : [first, second]));
+	if (delayed) {
+		expect(screen.queryByRole("dialog")).toBeNull();
+		view.rerender(ui([first, second]));
+	}
+	const dialog = screen.getByRole("dialog", { name: second.name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(screen.queryByTestId("artifact-view")).toBeNull();
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(first.name);
+	await user.keyboard("{Escape}");
+	view.rerender(ui([first, second]));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByRole("list")).toBeInTheDocument();
+});
+
+it("opens a linked supporting image alone, while explicit feedback still opens its file view", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const hidden = { ...galleryImage("support.png"), registered: false };
+	const files = [galleryImage("listed.png"), hidden];
+	const view = renderView(<SessionArtifactsView request={{ key: 1, path: hidden.path }} session={session(files)} />);
+	const dialog = screen.getByRole("dialog", { name: hidden.name });
+	expect(within(dialog).queryByRole("button", { name: "Next image" })).toBeNull();
+	await user.keyboard("{ArrowRight}{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(hidden.name);
+	view.rerender(<SessionArtifactsView request={{ feedback: true, key: 2, path: hidden.path }} session={session(files)} />);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-feedback-key", "2");
+});
 
 it("retains image zoom, pan, pinch and native shortcuts when an Assets card opens expanded", async () => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
