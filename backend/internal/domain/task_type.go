@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // TaskType is the root task's saved application workflow, independent of its
@@ -87,4 +88,52 @@ func (t TaskType) ValidateAutomation(review, merge, ci, comments bool) error {
 // Additional agents inherit the type from their root; their role is unchanged.
 func (t TaskType) ValidateKind(kind SessionKind) error {
 	return t.Require(kind != KindOrchestrator || t.WithDefault() == TaskImplementation)
+}
+
+// TaskTypeOption describes a saved workflow available at creation.
+type TaskTypeOption struct {
+	Type        TaskType        `json:"type" enum:"implementation,planning,pr_review"`
+	Eligibility TaskEligibility `json:"eligibility"`
+}
+
+// TaskTypeOptions lists the workflows supported by this daemon.
+func TaskTypeOptions() []TaskTypeOption {
+	out := make([]TaskTypeOption, 0, 3)
+	for _, t := range []TaskType{TaskImplementation, TaskPlanning, TaskPRReview} {
+		out = append(out, TaskTypeOption{Type: t, Eligibility: t.Eligibility()})
+	}
+	return out
+}
+
+// ReviewLaunch is an explicit initial review request, independent of implementation automation.
+type ReviewLaunch struct {
+	// Brief is populated from the ordinary task prompt before execution.
+	Brief              string          `json:"-"`
+	PR                 string          `json:"pr" minLength:"1" maxLength:"2048"`
+	Publish            bool            `json:"publish"`
+	AutoArchiveOnMerge *bool           `json:"autoArchiveOnMerge,omitempty"`
+	Reviewer           *ReviewerConfig `json:"reviewer,omitempty"`
+}
+
+// Validate rejects review settings outside the PR Review workflow.
+func (r *ReviewLaunch) Validate(t TaskType) error {
+	if r == nil {
+		return nil
+	}
+	if t != TaskPRReview {
+		return fmt.Errorf("review settings require a PR Review task")
+	}
+	if strings.TrimSpace(r.PR) == "" {
+		return fmt.Errorf("enter a target pull request URL or number")
+	}
+	if len(r.PR) > 2048 {
+		return fmt.Errorf("target pull request is too long")
+	}
+	if r.Reviewer != nil {
+		if !r.Reviewer.Harness.IsKnown() {
+			return fmt.Errorf("choose a supported reviewer harness")
+		}
+		return r.Reviewer.AgentConfig.Validate()
+	}
+	return nil
 }

@@ -50,3 +50,20 @@ func TestTaskTypeSetterAPIError(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestWorkflowCreationCatalogueAndPayloads(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/task-types", "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"type":"pr_review"`) || !strings.Contains(string(body), `"requestedPrReview":true`) {
+		t.Fatal(status, string(body))
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Plan migration","taskType":"planning","requestedOutput":"work_proposals"}`)
+	if status != http.StatusAccepted || svc.delegationInput.RequestedOutput != "work_proposals" {
+		t.Fatal(status, string(body))
+	}
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/orchestrators/delegate", `{"projectId":"ao","brief":"Check races","taskType":"pr_review","review":{"pr":"https://github.com/o/r/pull/7","publish":true,"autoArchiveOnMerge":false}}`)
+	if status != http.StatusAccepted || svc.delegationInput.Review == nil || svc.delegationInput.Review.AutoArchiveOnMerge == nil || *svc.delegationInput.Review.AutoArchiveOnMerge {
+		t.Fatal(status, string(body))
+	}
+}

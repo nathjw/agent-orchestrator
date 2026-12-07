@@ -141,3 +141,21 @@ func TestReviewTargetRetryRecoversReceiptBeforeProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewCreationValidatesTargetBeforeSpawn(t *testing.T) {
+	for _, valid := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unavailable", true: "verified"}[valid], func(t *testing.T) {
+			st := newFakeStore()
+			st.projects["p"] = domain.ProjectRecord{ID: "p", RepoOriginURL: "https://github.com/o/r"}
+			cmd := &fakeCommander{}
+			svc := NewWithDeps(Deps{Store: st, Manager: cmd, SCM: fakeSCM{obs: ports.SCMObservation{Fetched: valid, PR: ports.SCMPRObservation{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "head"}}}})
+			_, err := svc.DelegateTask(t.Context(), DelegateTaskInput{TaskType: domain.TaskPRReview, ProjectID: "p", Brief: "Check races", Review: &domain.ReviewLaunch{PR: "7", Publish: true}})
+			if (err == nil) != valid || cmd.spawned != valid {
+				t.Fatalf("spawned=%v err=%v", cmd.spawned, err)
+			}
+			if valid && (cmd.spawnedCfg.InitialReviewPR == nil || cmd.spawnedCfg.InitialReviewPR.HeadSHA != "head" || cmd.spawnedCfg.Review.Brief != "Check races") {
+				t.Fatal("lost target or brief", cmd.spawnedCfg)
+			}
+		})
+	}
+}

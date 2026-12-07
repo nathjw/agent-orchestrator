@@ -278,7 +278,11 @@ export function TaskReviewTarget({
 			return data.task;
 		},
 	});
-	const request = useMutation({
+	const archive = useMutation({mutationFn:async(enabled:boolean)=>{
+  const {error}=await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/workflow/review-settings",{params:{path:{sessionId}},body:{autoArchiveOnMerge:enabled,expectedRevision:query.data!.revision}});
+  if(error)throw apiErrorException(error);
+ },onSuccess:()=>cache.invalidateQueries({queryKey:key})});
+ const request = useMutation({
 		mutationFn: async () => {
 			const { error } = await clientForSessionHost(hostId).POST(
 				"/api/v1/sessions/{sessionId}/reviews/trigger",
@@ -310,7 +314,9 @@ export function TaskReviewTarget({
 	return (
 		<InspectorSection title={t("taskReview.title")}>
 			{content}
-			{query.data?.lifecycle === "open" && !active ? (
+   {query.data ? <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={query.data.reviewAutoArchiveOnMerge} disabled={!connected||archive.isPending} onChange={event=>archive.mutate(event.target.checked)}/>{t("taskWorkflow.archive")}</label> : null}
+   {archive.error ? <p role="alert" className="text-xs text-error">{archive.error.message}</p> : null}
+   {query.data?.lifecycle === "open" && !active ? (
 				<form
 					className="mt-2 space-y-2 text-xs"
 					onSubmit={(event) => {

@@ -6306,23 +6306,25 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
-		TaskType:            cfg.TaskType.WithDefault(),
-		TerminateOnPRMerge:  cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
-		AutoMergeEnabled:    cfg.AutoMergeEnabled,
-		MaxCostUSD:          cfg.MaxCostUSD,
-		ProjectID:           cfg.ProjectID,
-		TaskParentID:        cfg.TaskParentID,
-		IssueID:             cfg.IssueID,
-		AutomationRunID:     cfg.AutomationRunID,
-		ClientRequestID:     cfg.ClientRequestID,
-		ClientRequestHash:   cfg.ClientRequestHash,
-		Kind:                cfg.Kind,
-		CreatedAt:           now,
-		UpdatedAt:           now,
-		Harness:             cfg.Harness,
-		DisplayName:         cfg.DisplayName,
-		DisplayNameExplicit: cfg.DisplayNameExplicit,
-		Activity:            domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
+		InitialReviewPR:      cfg.InitialReviewPR,
+		InitialReviewPublish: cfg.Review != nil && cfg.Review.Publish,
+		TaskType:             cfg.TaskType.WithDefault(),
+		TerminateOnPRMerge:   cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
+		AutoMergeEnabled:     cfg.AutoMergeEnabled,
+		MaxCostUSD:           cfg.MaxCostUSD,
+		ProjectID:            cfg.ProjectID,
+		TaskParentID:         cfg.TaskParentID,
+		IssueID:              cfg.IssueID,
+		AutomationRunID:      cfg.AutomationRunID,
+		ClientRequestID:      cfg.ClientRequestID,
+		ClientRequestHash:    cfg.ClientRequestHash,
+		Kind:                 cfg.Kind,
+		CreatedAt:            now,
+		UpdatedAt:            now,
+		Harness:              cfg.Harness,
+		DisplayName:          cfg.DisplayName,
+		DisplayNameExplicit:  cfg.DisplayNameExplicit,
+		Activity:             domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
 		// Resolved before this point and persisted here. There is no UPDATE
 		// statement that can change it afterwards.
 		Mode:              domain.NormalizeSessionMode(cfg.RequestedMode),
@@ -6332,6 +6334,12 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		AutoReviewEnabled: cfg.TaskParentID == "" && cfg.TaskType.Eligibility().ImplementationReview && projectConfig.AutoReview,
 		AutoInjectReview:  cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixReviewComments,
 		AutoInjectCI:      cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixCI,
+	}
+	if cfg.Review != nil {
+		rec.InitialReviewBrief = cfg.Review.Brief
+	}
+	if cfg.Review != nil && cfg.Review.AutoArchiveOnMerge != nil {
+		rec.InitialReviewArchive = cfg.Review.AutoArchiveOnMerge
 	}
 	if cfg.ReviewerOverride != nil {
 		rec.ReviewerHarness = cfg.ReviewerOverride.Harness

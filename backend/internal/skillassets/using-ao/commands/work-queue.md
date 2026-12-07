@@ -70,3 +70,17 @@ These commands cannot change execution settings, promote, start, cancel or
 change queue running state. Human UI controls are required for draft approval,
 execution settings and executable pending work. Never rewrite an admitted or
 running brief; guide its existing lead through the saved workflow instead.
+
+## Task types in the editor
+
+The human Work queue editor can create and edit unstarted drafts as Implementation,
+Planning or PR Review. Planning offers an optional expected output. PR Review
+requires a target PR and review brief, displays requested reviewer configuration,
+and defaults to auto-archive after confirmed merge. Planning and PR Review omit
+implementation Auto Merge and automatic fixing. Harness settings and permissions
+remain ordinary launch settings. Running tasks cannot change type.
+
+`raise` continues to use the project's saved defaults; it does not gain execution
+settings flags. A human can choose the workflow and target in the saved draft
+before approving it. Reading a draft returns its saved `settings.taskType`,
+`settings.requestedOutput` and `settings.review` when applicable.

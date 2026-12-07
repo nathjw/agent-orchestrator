@@ -4944,6 +4944,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/task-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Supported task creation workflows */
+        get: operations["getTaskTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/terminal-shells": {
         parameters: {
             query?: never;
@@ -6597,6 +6614,9 @@ export interface components {
             reason?: "accepted" | "prs_settled";
             requestId: string;
         };
+        ControllersTaskTypesResponse: {
+            types: components["schemas"]["DomainTaskTypeOption"][];
+        };
         ControllersTaskWorkflowResponse: {
             task: components["schemas"]["DomainTaskWorkflow"];
         };
@@ -7073,6 +7093,7 @@ export interface components {
             projectId?: string;
             prompt?: string;
             requestedOutput?: string;
+            review?: components["schemas"]["DomainReviewLaunch"];
             taskParentId?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -7201,6 +7222,9 @@ export interface components {
             mode?: "tui" | "chat";
             model?: string;
             projectId: string;
+            /** @enum {string} */
+            requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
+            review?: components["schemas"]["DomainReviewLaunch"];
             taskPreparation?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -7276,6 +7300,12 @@ export interface components {
             summary: string;
             taskId: string;
         };
+        DomainReviewLaunch: {
+            autoArchiveOnMerge?: null | boolean;
+            pr: string;
+            publish: boolean;
+            reviewer?: components["schemas"]["DomainReviewerConfig"];
+        };
         DomainReviewerConfig: {
             agentConfig?: components["schemas"]["AgentConfig"];
             harness: string;
@@ -7318,6 +7348,11 @@ export interface components {
             taskId: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        DomainTaskTypeOption: {
+            eligibility: components["schemas"]["TaskEligibility"];
+            /** @enum {string} */
+            type: "implementation" | "planning" | "pr_review";
         };
         DomainTaskWorkflow: {
             /** Format: date-time */
@@ -8343,6 +8378,7 @@ export interface components {
             turnId?: string;
         };
         ReviewRequest: {
+            brief?: string;
             /** Format: date-time */
             createdAt: string;
             error?: string;
@@ -9301,6 +9337,7 @@ export interface components {
             prompt?: string;
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
+            review?: components["schemas"]["DomainReviewLaunch"];
             taskParentId?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -10054,6 +10091,7 @@ export interface components {
             mode: "chat" | "tui";
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
+            review?: components["schemas"]["DomainReviewLaunch"];
             reviewer: components["schemas"]["DomainReviewerConfig"];
             taskAgents: components["schemas"]["AgentPreset"][];
             /** @enum {string} */
@@ -28917,6 +28955,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskTypesResponse"];
                 };
             };
         };

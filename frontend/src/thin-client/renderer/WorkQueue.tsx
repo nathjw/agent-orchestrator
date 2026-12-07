@@ -1,3 +1,5 @@
+import { taskTypeLabels } from "../../renderer/hooks/useTaskTypes";
+import { normalizeWorkItemSettings } from "./work-item-defaults";
 import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
 import { useCallback, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,7 +35,7 @@ export function workQueuePhase(item: Summary, running: boolean) {
  if (item.cancelRequested && item.state !== "completed") return "Cancelling";
  if (item.outcome === "cancelled") return "Cancelled";
  if (item.error) return "Needs attention";
- if (item.state === "completed") return item.autoMerge ? "Merged" : "Ready to merge";
+ if (item.state === "completed") return item.taskType === "planning" ? "Plan accepted" : item.taskType === "pr_review" ? "Review completed" : item.autoMerge ? "Merged" : "Ready to merge";
  if (item.state === "pending") return item.draft ? "Draft" : "Pending";
  if (!running && item.phase !== "paused") return "Stopping";
  return ({starting:"Starting",running:"Working",paused:"Paused",stopping:"Stopping",blocked:"Needs attention"} as Record<string,string>)[item.phase] ?? item.phase;
@@ -165,10 +167,11 @@ function QueueCard({item,running,busy,hostId,projectId,lanes,onOpen,onToggleDraf
    {onRemove&&<DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={`Work item options: ${(item.title||item.promptPreview).slice(0,50)}`}><MoreVertical/></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem onSelect={onOpen}>{item.state==="pending"?"Edit work item":"View saved prompt"}</DropdownMenuItem>{item.state==="pending"&&<>{onToggleDraft&&<DropdownMenuItem onSelect={onToggleDraft}>{item.draft?"Mark as pending":"Mark as draft"}</DropdownMenuItem>}<DropdownMenuItem disabled={!onUp} onSelect={onUp}><ArrowUp/>Move up</DropdownMenuItem><DropdownMenuItem disabled={!onDown} onSelect={onDown}><ArrowDown/>Move down</DropdownMenuItem>{lanes.filter(lane=>lane.id!==item.laneId).map(lane=><DropdownMenuItem key={lane.id} onSelect={()=>onMove?.(lane.id)}>Move to {lane.name}</DropdownMenuItem>)}</>}{item.error&&onRetry&&(item.state==="pending"||Boolean(item.leadSessionId)||item.phase==="stopping")&&<DropdownMenuItem onSelect={onRetry}><RefreshCw/>Retry</DropdownMenuItem>}<DropdownMenuItem onSelect={onRemove}><Trash2/>{item.state==="pending"?"Delete":"Cancel work"}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
   </div>
   <button type="button" className="w-full break-words text-left text-sm leading-relaxed hover:text-primary" onClick={onOpen}>{item.title?<><span className="mb-1 block font-medium">{item.title}</span>{" "}<span className="line-clamp-4 text-muted-foreground">{item.promptPreview}</span></>:<span className="line-clamp-4">{item.promptPreview}</span>}</button>
+  <p className="mt-1 text-xs font-medium text-muted-foreground">{taskTypeLabels[item.taskType ?? "implementation"]}</p>
   <RaisedByAgent agent={item.raisedByAgent} hostId={hostId} projectId={projectId}/>
   <div className="mt-2 space-y-1 text-xs text-muted-foreground">
    <div className="flex min-w-0 items-center gap-1.5" title={`Lead: ${leadSummary}`}><AgentAvatar provider={item.lead.agent??""} className="size-3.5 shrink-0"/><span className="truncate">{queueAgentSummary(item.lead.agent??"",{...item.lead.agentConfig,effort:undefined})}</span>{item.lead.agentConfig?.effort&&<span className="shrink-0"> · {item.lead.agentConfig.effort}</span>}</div>
-   {item.autoReview&&reviewers.length>0&&<div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={`Reviewers (primary first): ${reviewerSummary}`}>
+   {(item.autoReview||item.taskType==="pr_review")&&reviewers.length>0&&<div className="flex flex-wrap items-center gap-x-2 gap-y-1" title={`Reviewers (primary first): ${reviewerSummary}`}>
     <span className="font-medium">Review:</span>
     {reviewers.map((reviewer,index)=><span key={index} className="inline-flex min-w-0 max-w-full items-center gap-1" title={queueAgentSummary(reviewer.harness,reviewer.agentConfig)}>
      <AgentAvatar provider={reviewer.harness} className="size-3.5 shrink-0"/>
@@ -207,7 +210,7 @@ function WorkQueueEditor({draft,onDraftChange,initial,laneId:initialLane,lanes,d
  const attachmentDisabled=readOnly||busy||!attachmentsSupported;
  const unsupportedAttachments=!attachmentsSupported&&(files.attachments.length>0||Boolean(initial?.attachments?.length));
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
- const save=()=>onSave(title.trim(),prompt,laneId,settings,requestId,isDraft,category,attachmentsSupported?files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}):undefined);
+ const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings(settings),requestId,isDraft,category,attachmentsSupported?files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}):undefined);
  return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="absolute inset-0 z-20 flex flex-col bg-background">
   <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button></div>
   <div className="min-h-0 flex-1 overflow-auto px-6 py-8"><div className="mx-auto w-full max-w-(--ao-chat-max-width) space-y-6">

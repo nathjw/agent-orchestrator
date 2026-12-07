@@ -816,6 +816,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, launchAgentSessionID, launchID)
 		if opts.RequestedReview != nil {
 			launchSpec.InternalOnly = !opts.RequestedReview.Publish
+			launchSpec.ReviewBrief = opts.RequestedReview.Brief
 		}
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
@@ -840,6 +841,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		launchSpec.InterfaceMode = selectedMode
 		if opts.RequestedReview != nil {
 			launchSpec.InternalOnly = !opts.RequestedReview.Publish
+			launchSpec.ReviewBrief = opts.RequestedReview.Brief
 		}
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(0, fmt.Errorf("notify reviewer: %w", err))
@@ -898,6 +900,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			launchSpec.InterfaceMode = selectedMode
 			if opts.RequestedReview != nil {
 				launchSpec.InternalOnly = !opts.RequestedReview.Publish
+				launchSpec.ReviewBrief = opts.RequestedReview.Brief
 			}
 			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("notify replacement reviewer: %w", err))
@@ -1735,7 +1738,8 @@ func reviewLaunchSpec(
 	launchID string,
 ) LaunchSpec {
 	return LaunchSpec{
-		Independent:     worker.TaskType == domain.TaskPRReview,
+		Independent: worker.TaskType == domain.TaskPRReview,
+
 		RunID:           run.ID,
 		BatchID:         run.BatchID,
 		ReviewSessionID: run.ReviewID,

@@ -28,6 +28,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 | `--request-id string` | Stable tracked-work ID; reuse only for an exact retry | Generated with on-completion |
 | `--branch string` | Branch for the session worktree | `<session-prefix>/<session-id>/root` (`ao` if unset) |
 | `--claim-pr string` | Claim an existing PR. For review-only work, add `--no-takeover --review` | - |
+| `--task-type implementation\|planning\|pr_review` | Saved application workflow; independent of harness permissions or interface | Implementation |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
 | `--issue string` | Issue id to associate with the session | - |
@@ -36,7 +37,7 @@ Never run a sleep/poll loop or background waiter for another AO agent.
 | `--account string` | Claude Code or Codex account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
-| `--output artifact` | Ask the worker for a file in its artifact directory instead of a PR | Ordinary task |
+| `--output artifact\|plan\|exploration\|work_proposals` | Optional expected deliverable, especially for Planning | No preference |
 | `--review` | Create a PR Review task and attach an independent target with an initial native review request | Requires `--claim-pr` |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `--project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |
@@ -62,9 +63,8 @@ ao spawn --project agent-orchestrator --name "continue-pr-88" --claim-pr 88 --pr
 ```
 
 ```bash
-# Spawn a worker to review someone else's PR: it claims the PR with automatic
-# fixing and native auto-review off, so it gets none of the PR's CI failures or
-# review comments
+# Create an independent review target and request one native review.
+# This does not take implementation ownership or enable automatic fixing.
 ao spawn --task-type pr_review --project agent-orchestrator --name "review-pr-88" --claim-pr 88 --no-takeover --review --prompt "Review PR 88 and submit only the requested provider review. The PR is not the user's; do not change it." --notify on-completion
 ```
 
@@ -85,3 +85,22 @@ ao spawn --standalone --agent claude-code --output artifact --name "q3-report" -
 ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab --notify on-completion \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
 ```
+
+## Saved workflows
+
+Choose the task type only at creation. Planning uses the normal agent and Chat
+or Terminal interface; it does not enable a harness plan mode or restrict tools.
+For example:
+
+```sh
+ao spawn --project agent-orchestrator --task-type planning --output plan --name 'Plan retry handling' --prompt 'Deliver a plan for retry handling; do not implement it.' --notify on-completion
+```
+
+For PR Review, use `--task-type pr_review --claim-pr PR --no-takeover --review`.
+Its review completion leaves the task open on the board with passive PR tracking.
+Confirmed merge archives it by default; the inspector exposes that preference.
+A new head does not schedule another review, reopen an archived task, or start
+fixing CI/comments. Another review requires an explicit new request. Additional
+task agents inherit their parent's workflow and cannot choose a conflicting type.
+The desktop creation forms additionally expose target publication, reviewer and
+archive choices; use those forms for these initial review settings.

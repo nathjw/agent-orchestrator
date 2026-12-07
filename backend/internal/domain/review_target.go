@@ -29,6 +29,7 @@ type ReviewTarget struct {
 // ReviewRequest is an explicit, idempotent attempt at one verified head. ID is
 // also the primary native review run ID. New provider heads create no requests.
 type ReviewRequest struct {
+	Brief            string      `json:"brief,omitempty"`
 	ID               string      `json:"id"`
 	TaskID           SessionID   `json:"taskId"`
 	RequestID        string      `json:"requestId"`

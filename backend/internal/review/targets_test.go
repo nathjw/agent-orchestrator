@@ -114,8 +114,8 @@ func TestIndependentReviewOwnershipRestartAndExplicitNextHead(t *testing.T) {
 
 func TestIndependentReviewPromptPublicationPolicy(t *testing.T) {
 	for _, internal := range []bool{false, true} {
-		prompt, _ := reviewTexts(LaunchSpec{Independent: true, InternalOnly: internal, RunID: "run", WorkerID: "review-task", TargetSHA: "verified-head", PRURL: "https://github.com/o/r/pull/1"})
-		if !strings.Contains(prompt, "verified-head") || !strings.Contains(prompt, "Review completion leaves the task open") {
+		prompt, _ := reviewTexts(LaunchSpec{ReviewBrief: "Check cancellation races", Independent: true, InternalOnly: internal, RunID: "run", WorkerID: "review-task", TargetSHA: "verified-head", PRURL: "https://github.com/o/r/pull/1"})
+		if !strings.Contains(prompt, "Check cancellation races") || !strings.Contains(prompt, "verified-head") || !strings.Contains(prompt, "Review completion leaves the task open") {
 			t.Fatal(prompt)
 		}
 		if internal == strings.Contains(prompt, "gh api --method POST") {

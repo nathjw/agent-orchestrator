@@ -119,3 +119,73 @@ func TestTaskTypeSurvivesStoreRestart(t *testing.T) {
 		t.Fatalf("restart lost type: %+v %v", got, err)
 	}
 }
+
+func TestInitialReviewCreationIsAtomicAndRetryKeepsHead(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "p")
+	rec := sampleRecord("p")
+	rec.TaskType, rec.AutoInjectCI, rec.AutoInjectReview = domain.TaskPRReview, false, false
+	rec.ClientRequestID, rec.ClientRequestHash = "review-create", "hash"
+	archive := false
+	rec.InitialReviewArchive = &archive
+	rec.InitialReviewBrief = "Check cancellation races"
+	rec.InitialReviewPR = &domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "original", Provider: "github", Host: "github.com", Repo: "o/r", SessionID: "someone-else"}
+	created, fresh, err := s.CreateClientRequestSession(t.Context(), rec)
+	if err != nil || !fresh {
+		t.Fatal(created, fresh, err)
+	}
+	wf := taskWorkflow(t, s, created.ID)
+	if wf.ReviewAutoArchiveOnMerge || wf.Lifecycle != domain.TaskOpen || len(wf.ReviewRequests) != 1 || wf.ReviewRequests[0].Brief != rec.InitialReviewBrief || wf.ReviewRequests[0].TargetSHA != "original" || wf.ReviewRequests[0].PR.SessionID != "" {
+		t.Fatalf("lost initial workflow: %+v", wf)
+	}
+	rec.InitialReviewPR.HeadSHA = "new"
+	again, fresh, err := s.CreateClientRequestSession(t.Context(), rec)
+	if err != nil || fresh || again.ID != created.ID {
+		t.Fatal(again, fresh, err)
+	}
+	wf = taskWorkflow(t, s, created.ID)
+	if len(wf.ReviewRequests) != 1 || wf.ReviewRequests[0].TargetSHA != "original" {
+		t.Fatal("retry replaced initial head", wf)
+	}
+	rec.ClientRequestID = "invalid-review"
+	rec.InitialReviewPR.HeadSHA = ""
+	if _, _, err = s.CreateClientRequestSession(t.Context(), rec); err == nil {
+		t.Fatal("invalid target accepted")
+	}
+	if _, found, err := s.GetSessionByClientRequestID(t.Context(), rec.ClientRequestID); err != nil || found {
+		t.Fatal("partial session persisted", found, err)
+	}
+}
+
+func TestPreparedReviewKeepsWorkspaceAndInitialSettings(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "p")
+	prepared := sampleRecord("p")
+	prepared.IsTaskPreparation = true
+	prep, err := s.CreateSession(t.Context(), prepared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := sampleRecord("p")
+	rec.TaskType, rec.AutoInjectCI, rec.AutoInjectReview = domain.TaskPRReview, false, false
+	rec.ReviewerHarness = domain.ReviewerCodex
+	rec.ReviewerConfig = domain.AgentConfig{Model: "chosen", Effort: "high"}
+	archive := false
+	rec.InitialReviewArchive = &archive
+	rec.InitialReviewPR = &domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "head"}
+	rec.InitialReviewBrief = "Check prepared attachments"
+	for i := range 2 {
+		ok, err := s.PromoteTaskPreparation(t.Context(), prep.ID, rec)
+		if err != nil || ok != (i == 0) {
+			t.Fatal(ok, err)
+		}
+	}
+	saved, found, err := s.GetSession(t.Context(), prep.ID)
+	if err != nil || !found || saved.Metadata.WorkspacePath != prep.Metadata.WorkspacePath || saved.ReviewerHarness != domain.ReviewerCodex || saved.ReviewerConfig.Model != "chosen" {
+		t.Fatal("lost preparation", saved, err)
+	}
+	wf := taskWorkflow(t, s, prep.ID)
+	if wf.ReviewAutoArchiveOnMerge || len(wf.ReviewRequests) != 1 || wf.ReviewRequests[0].Brief != rec.InitialReviewBrief {
+		t.Fatal("lost initial review", wf)
+	}
+}

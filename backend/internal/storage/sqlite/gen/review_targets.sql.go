@@ -29,7 +29,7 @@ func (q *Queries) FailReviewRequest(ctx context.Context, arg FailReviewRequestPa
 }
 
 const getReviewRequest = `-- name: GetReviewRequest :one
-SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at FROM review_requests WHERE id=?
+SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at, brief FROM review_requests WHERE id=?
 `
 
 func (q *Queries) GetReviewRequest(ctx context.Context, id string) (ReviewRequest, error) {
@@ -47,12 +47,13 @@ func (q *Queries) GetReviewRequest(ctx context.Context, id string) (ReviewReques
 		&i.PublicationError,
 		&i.State,
 		&i.CreatedAt,
+		&i.Brief,
 	)
 	return i, err
 }
 
 const getReviewRequestByKey = `-- name: GetReviewRequestByKey :one
-SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at FROM review_requests WHERE task_id=? AND request_id=?
+SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at, brief FROM review_requests WHERE task_id=? AND request_id=?
 `
 
 type GetReviewRequestByKeyParams struct {
@@ -75,6 +76,7 @@ func (q *Queries) GetReviewRequestByKey(ctx context.Context, arg GetReviewReques
 		&i.PublicationError,
 		&i.State,
 		&i.CreatedAt,
+		&i.Brief,
 	)
 	return i, err
 }
@@ -101,7 +103,7 @@ func (q *Queries) GetReviewTarget(ctx context.Context, taskID string) (ReviewTar
 }
 
 const insertReviewRequest = `-- name: InsertReviewRequest :exec
-INSERT INTO review_requests(id,task_id,request_id,target_sha,snapshot_json,publish,created_at) VALUES(?,?,?,?,?,?,?)
+INSERT INTO review_requests(id,task_id,request_id,target_sha,snapshot_json,publish,created_at,brief) VALUES(?,?,?,?,?,?,?,?)
 `
 
 type InsertReviewRequestParams struct {
@@ -112,6 +114,7 @@ type InsertReviewRequestParams struct {
 	SnapshotJson string
 	Publish      bool
 	CreatedAt    time.Time
+	Brief        string
 }
 
 func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewRequestParams) error {
@@ -123,6 +126,7 @@ func (q *Queries) InsertReviewRequest(ctx context.Context, arg InsertReviewReque
 		arg.SnapshotJson,
 		arg.Publish,
 		arg.CreatedAt,
+		arg.Brief,
 	)
 	return err
 }
@@ -198,7 +202,7 @@ func (q *Queries) ListOpenReviewTargets(ctx context.Context) ([]ReviewTarget, er
 }
 
 const listPendingReviewRequests = `-- name: ListPendingReviewRequests :many
-SELECT review_requests.id, review_requests.task_id, review_requests.request_id, review_requests.target_sha, review_requests.snapshot_json, review_requests.publish, review_requests.error, review_requests.publication_id, review_requests.publication_error, review_requests.state, review_requests.created_at FROM review_requests
+SELECT review_requests.id, review_requests.task_id, review_requests.request_id, review_requests.target_sha, review_requests.snapshot_json, review_requests.publish, review_requests.error, review_requests.publication_id, review_requests.publication_error, review_requests.state, review_requests.created_at, review_requests.brief FROM review_requests
 WHERE state='pending' AND NOT EXISTS(SELECT 1 FROM review_run WHERE review_run.id=review_requests.id)
 `
 
@@ -223,6 +227,7 @@ func (q *Queries) ListPendingReviewRequests(ctx context.Context) ([]ReviewReques
 			&i.PublicationError,
 			&i.State,
 			&i.CreatedAt,
+			&i.Brief,
 		); err != nil {
 			return nil, err
 		}
@@ -266,7 +271,7 @@ func (q *Queries) ListReviewLiveMembers(ctx context.Context, taskID domain.Sessi
 }
 
 const listReviewRequests = `-- name: ListReviewRequests :many
-SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at FROM review_requests WHERE task_id=? ORDER BY created_at DESC, id DESC
+SELECT id, task_id, request_id, target_sha, snapshot_json, publish, error, publication_id, publication_error, state, created_at, brief FROM review_requests WHERE task_id=? ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListReviewRequests(ctx context.Context, taskID string) ([]ReviewRequest, error) {
@@ -290,6 +295,7 @@ func (q *Queries) ListReviewRequests(ctx context.Context, taskID string) ([]Revi
 			&i.PublicationError,
 			&i.State,
 			&i.CreatedAt,
+			&i.Brief,
 		); err != nil {
 			return nil, err
 		}

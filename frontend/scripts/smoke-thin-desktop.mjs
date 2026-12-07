@@ -1,3 +1,4 @@
+import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
 import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
@@ -395,7 +396,8 @@ const server = createServer(async (req, res) => {
 		res.writeHead(status, { "content-type": "application/json" });
 		res.end(JSON.stringify(body));
 	};
-	if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
+	if (path === "/api/v1/task-types") return send({types:taskWorkflowTypes});
+ if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
 	if (
 		path === "/api/v1/remote-host/devices" &&
 		req.method === "POST" &&
@@ -1185,6 +1187,10 @@ try {
         assert.deepEqual(errors, []);
         console.log(JSON.stringify({ scope: "artifact downloads", evidence, sandbox: sandbox.enabled, errors }));
         return;
+    }
+    if(process.env.AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY==="1"){
+      await verifyTaskWorkflows({page,expect,evidence,launches,baseline:process.env.AO_THIN_SMOKE_TASK_WORKFLOWS_BASELINE==="1"});
+      assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task workflows",evidence,sandbox:sandbox.enabled,errors}));return;
     }
     if(process.env.AO_THIN_SMOKE_TASK_AUTO_MERGE_ONLY==="1"){
       await verifyTaskAutoMerge({page,expect,evidence,baseline:process.env.AO_THIN_SMOKE_TASK_AUTO_MERGE_BASELINE==="1"});

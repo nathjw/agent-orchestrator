@@ -112,6 +112,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 			return TriggerResult{}, ErrInvalid
 		}
 		mainSpec.InternalOnly = !req.Publish
+		mainSpec.ReviewBrief = req.Brief
 	}
 
 	mainSpec.InterfaceMode = mode
@@ -151,6 +152,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 		spec := reviewLaunchSpec(worker, member.Harness, member.AgentConfig, tasks[0], reviewQueue(tasks), "", row.ReviewerLaunchID)
 		spec.ReviewerSlot, spec.ReportOnly, spec.InterfaceMode = row.Slot, true, row.InterfaceMode
 		spec.PrimaryDraft = index == 0
+		spec.ReviewBrief = mainSpec.ReviewBrief
 		rows, reports, specs = append(rows, row), append(reports, tasks...), append(specs, spec)
 	}
 	ids := make([]string, len(runs))

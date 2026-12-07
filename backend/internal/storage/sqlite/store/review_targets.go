@@ -35,7 +35,7 @@ func (s *Store) GetReviewTarget(ctx context.Context, id domain.SessionID) (domai
 	return reviewTarget(ctx, s.qr, id)
 }
 func reviewRequest(ctx context.Context, q *gen.Queries, row gen.ReviewRequest) (domain.ReviewRequest, error) {
-	req := domain.ReviewRequest{ID: row.ID, TaskID: domain.SessionID(row.TaskID), RequestID: row.RequestID, TargetSHA: row.TargetSha, Publish: row.Publish, Status: row.State, Error: row.Error, PublicationID: row.PublicationID, PublicationError: row.PublicationError, CreatedAt: row.CreatedAt}
+	req := domain.ReviewRequest{Brief: row.Brief, ID: row.ID, TaskID: domain.SessionID(row.TaskID), RequestID: row.RequestID, TargetSHA: row.TargetSha, Publish: row.Publish, Status: row.State, Error: row.Error, PublicationID: row.PublicationID, PublicationError: row.PublicationError, CreatedAt: row.CreatedAt}
 	if err := json.Unmarshal([]byte(row.SnapshotJson), &req.PR); err != nil {
 		return req, err
 	}
@@ -143,8 +143,8 @@ func (s *Store) SaveReviewRequest(ctx context.Context, target domain.ReviewTarge
 			return domain.ReviewRequest{}, err
 		}
 		id := uuid.NewString()
-		err = q.InsertReviewRequest(ctx, gen.InsertReviewRequestParams{ID: id, TaskID: string(target.TaskID), RequestID: key, TargetSha: target.PR.HeadSHA, SnapshotJson: string(snapshot), Publish: publish, CreatedAt: now})
-		return domain.ReviewRequest{ID: id, TaskID: target.TaskID, RequestID: key, TargetSHA: target.PR.HeadSHA, PR: target.PR, Publish: publish, Status: "pending", CreatedAt: now}, err
+		err = q.InsertReviewRequest(ctx, gen.InsertReviewRequestParams{Brief: rec.Prompt, ID: id, TaskID: string(target.TaskID), RequestID: key, TargetSha: target.PR.HeadSHA, SnapshotJson: string(snapshot), Publish: publish, CreatedAt: now})
+		return domain.ReviewRequest{Brief: rec.Prompt, ID: id, TaskID: target.TaskID, RequestID: key, TargetSHA: target.PR.HeadSHA, PR: target.PR, Publish: publish, Status: "pending", CreatedAt: now}, err
 	})
 }
 
@@ -211,4 +211,26 @@ func (s *Store) RecordReviewPublication(ctx context.Context, id, publicationID, 
 	}
 	defer s.writeMu.Unlock()
 	return s.qw.RecordReviewPublication(ctx, gen.RecordReviewPublicationParams{ID: id, PublicationID: publicationID, PublicationError: message})
+}
+
+func insertInitialReview(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
+	if rec.InitialReviewArchive != nil {
+		if err := q.UpdateTaskReviewArchivePreference(ctx, gen.UpdateTaskReviewArchivePreferenceParams{TaskID: string(rec.ID), ReviewAutoArchiveOnMerge: *rec.InitialReviewArchive, UpdatedAt: time.Now().UTC()}); err != nil {
+			return err
+		}
+	}
+	pr := *rec.InitialReviewPR
+	pr.SessionID = ""
+	if pr.URL == "" || pr.HeadSHA == "" || pr.Number < 1 {
+		return domain.ErrTaskRequestConflict
+	}
+	snapshot, err := json.Marshal(pr)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if err := q.InsertReviewTarget(ctx, gen.InsertReviewTargetParams{TaskID: string(rec.ID), ProjectID: string(rec.ProjectID), PRURL: pr.URL, Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Number: int64(pr.Number), SnapshotJson: string(snapshot), UpdatedAt: now}); err != nil {
+		return err
+	}
+	return q.InsertReviewRequest(ctx, gen.InsertReviewRequestParams{Brief: rec.InitialReviewBrief, ID: uuid.NewString(), TaskID: string(rec.ID), RequestID: "initial", TargetSha: pr.HeadSHA, SnapshotJson: string(snapshot), Publish: rec.InitialReviewPublish, CreatedAt: now})
 }

@@ -254,6 +254,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Delete("/sessions/{sessionId}/interface-transition", c.cancelInterfaceTransition)
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
+	r.Get("/task-types", c.taskTypes)
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
 	r.Patch("/sessions/{sessionId}/workflow/review-settings", c.reviewSettings)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)
@@ -330,6 +331,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := in.Review.Validate(in.TaskType); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil))
+		return
+	}
 	if err := in.TaskType.ValidateAutomation(false, in.AutoMerge, false, false); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
 		return
@@ -394,7 +399,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{Review: in.Review, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1717,6 +1722,10 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := in.Review.Validate(in.TaskType); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil))
+		return
+	}
 	if err := in.TaskType.ValidateAutomation(false, in.AutoMerge, false, false); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
 		return
@@ -1768,7 +1777,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{Review: in.Review, RequestedOutput: in.RequestedOutput, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

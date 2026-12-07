@@ -23,6 +23,31 @@ root type. Queue settings retain the type and carry it into the admitted lead.
 `ao spawn --task-type planning` selects it; task inspection returns `taskType`
 and `taskEligibility`.
 
+The existing New task composer and Work queue editor offer all three types.
+Choose the workflow before launch; running tasks cannot be converted. Planning
+keeps the ordinary brief and offers an optional expected output: plan, exploration,
+artifact or work proposals. PR Review requires a target URL or project PR number
+and a review brief, shows the requested reviewer settings, and defaults to
+publishing the review and auto-archiving after confirmed merge. A provider that
+cannot verify publication can be used with publication disabled. Invalid,
+closed, cross-repository or unavailable targets produce a validation error.
+Queue draft saves validate the target, and admission rechecks its current head.
+
+The initial review request and verified head are saved with the root task. Retrying
+creation retains that request; new commits never start another attempt. The review
+brief survives reviewer restoration. Completion stays visible on the board, and
+review targets remain separate from implementation-owned PRs. Change auto-archive
+in the inspector; use its explicit review action to request another pass.
+
+Planning hides implementation PR automation. PR Review offers its requested
+review and reviewer settings without Auto Merge or automatic fixing. Harness,
+model, effort, permissions, interface, cost limits and task-agent settings keep
+their ordinary behavior. Task agents inherit the parent workflow. Switching type
+clears incompatible draft settings, and switching host/project resets direct-task
+choices. Queue drafts remain scoped to their host and project. Hosts without the
+workflow catalogue support Implementation only; specialized drafts cannot silently
+launch as Implementation on older daemons.
+
 The daemon enforces workflow eligibility at settings and automation boundaries.
 Planning and PR Review do not inherit implementation auto-review, Auto Merge,
 CI/conflict fixing or review-comment fixing, even if restored switches are on.

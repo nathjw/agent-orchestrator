@@ -485,6 +485,34 @@ func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, pr
 	if err := cfg.TaskType.ValidateAutomation(cfg.AutoReviewOverride != nil && *cfg.AutoReviewOverride, cfg.AutoMergeEnabled, false, false); err != nil {
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
 	}
+	if err := cfg.Review.Validate(cfg.TaskType); err != nil {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil)
+	}
+	if !cfg.RequestedOutput.Valid() {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_OUTPUT", "Choose a supported expected output", nil)
+	}
+	if cfg.Review != nil {
+		review := *cfg.Review
+		if review.Brief == "" {
+			review.Brief = cfg.Prompt
+		}
+		cfg.Review = &review
+		if strings.TrimSpace(review.Brief) == "" {
+			return domain.SessionRecord{}, 0, 0, apierr.Invalid("REVIEW_BRIEF_REQUIRED", "Enter a review brief", nil)
+		}
+		if cfg.TaskParentID != "" || cfg.Kind != domain.KindWorker {
+			return domain.SessionRecord{}, 0, 0, domain.ErrTaskTypeIneligible
+		}
+
+		pr, err := s.resolveReviewPR(ctx, project, cfg.Review.PR, cfg.Review.Publish)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_REVIEW_TARGET", err.Error(), nil)
+		}
+		cfg.InitialReviewPR = &pr
+		if cfg.Review.Reviewer != nil {
+			cfg.ReviewerOverride = cfg.Review.Reviewer
+		}
+	}
 	// CLI and orchestrator workers use this same naming policy as desktop tasks.
 	if !cfg.NameFromPrompt && cfg.Kind == domain.KindWorker && project.ID != "" &&
 		project.Kind.WithDefault() != domain.ProjectKindScratch && strings.TrimSpace(cfg.Branch) == "" && strings.TrimSpace(cfg.Prompt) != "" {

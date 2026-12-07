@@ -5019,6 +5019,31 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toEqual([]);
   });
 
+  it("omits implementation review automation from Planning settings", async () => {
+    mockCommonGets();
+    renderWithQuery(<SessionInspector session={session([], {taskType:"planning"})} view="reviews" />);
+    expect(await screen.findByRole("tab", {name:"Reviews"})).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("switch", {name:"Auto review"})).toBeNull();
+    expect(screen.queryByRole("button", {name:/Main reviewer harness and model/})).toBeNull();
+    expect(screen.queryByRole("button", {name:"Review latest commit"})).toBeNull();
+  });
+
+  it("saves the independent review archive preference with the workflow revision", async () => {
+    const common = commonGetsResponder();
+    getMock.mockImplementation((path) => path.endsWith("/workflow") ? Promise.resolve({data:{task:{
+      taskId:"sess-1", lifecycle:"open", revision:7, reviewAutoArchiveOnMerge:true,
+      reviewRequests:[],
+    }}}) : common(path));
+    renderWithQuery(<SessionInspector session={session([], {taskType:"pr_review"})} view="reviews" />);
+    const archive=await screen.findByRole("checkbox", {name:"Auto-archive on merge"});
+    expect(archive).toBeChecked();
+    await userEvent.setup().click(archive);
+    await waitFor(()=>expect(patchMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workflow/review-settings", {
+      params:{path:{sessionId:"sess-1"}}, body:{autoArchiveOnMerge:false,expectedRevision:7},
+    }));
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toEqual([]);
+  });
+
   it("opens and cancels native reviewers on an independent task with no owned PRs", async () => {
     const common=commonGetsResponder();
     const primary={mode:"chat",reviewId:"primary",harness:"codex"};
