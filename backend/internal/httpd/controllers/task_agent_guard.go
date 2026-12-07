@@ -48,6 +48,13 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 			return
 		}
+		// Revoking Auto Merge must remain available while execution is held.
+		// Its handler checks this guard for enabling after decoding the policy;
+		// the store still fences queue ownership, revision and active operations.
+		if r.Method == http.MethodPut && len(parts) == 5 && parts[4] == "auto-merge" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Input fences must not prevent stopping or archiving an agent. The
 		// existing lifecycle handlers retain their ownership/worktree checks.
 		if r.Method == http.MethodPost && len(parts) == 5 && (parts[4] == "kill" || parts[4] == "exit-agent") {

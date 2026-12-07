@@ -32,6 +32,20 @@ func (c *SessionsController) taskAutoMerge(w http.ResponseWriter, r *http.Reques
 			envelope.WriteError(w, r, apierr.Invalid("INVALID_AUTO_MERGE", "Explicit enabled and current revision are required", nil))
 			return
 		}
+		if *in.Enabled {
+			if guard, ok := c.Svc.(interface {
+				TaskAgentMutationAllowed(context.Context, domain.SessionID) error
+			}); ok {
+				if err := guard.TaskAgentMutationAllowed(r.Context(), sessionID(r)); err != nil {
+					if errors.Is(err, domain.ErrTaskAgentReadOnly) {
+						envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_AGENT_READ_ONLY", err.Error(), nil)
+					} else {
+						envelope.WriteError(w, r, err)
+					}
+					return
+				}
+			}
+		}
 		out, err = c.AutoMerge.SetTaskAutoMerge(r.Context(), sessionID(r), *in.Enabled, *in.Revision)
 	} else {
 		out, err = c.AutoMerge.TaskAutoMerge(r.Context(), sessionID(r))

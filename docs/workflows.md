@@ -36,8 +36,12 @@ Stop, locks, archive/termination, pauses and cost holds prevent merging. A stopp
 terminal remains held until resume; idle Chat hibernation is still eligible.
 Every nonterminal task agent must have verified runtime readiness on the current
 daemon, including after restart. Settled coordination history does not consume
-the outstanding-work safety bound. Disabling
-the setting before the final mutation check cancels automatic merge permission.
+the outstanding-work safety bound. Retired children's interrupted Chat history
+does not block the live task, but their pending stops and locks still do. You can
+revoke direct-task Auto Merge while a cost hold is active or the task is completed
+or archived; revision, queue ownership and active-operation checks still apply.
+Disabling the setting before the final mutation check cancels automatic merge
+permission.
 Workers handle fixes and publishing within the authorized scope; the daemon owns
 merging only when this saved policy is enabled. An approval notification alone
 is not a promise that an idle worker will resume.

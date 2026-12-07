@@ -92,7 +92,6 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 	ids := []domain.SessionID{rec.ID}
 	for _, r := range rows {
 		if r.TaskParentID == rec.ID {
-			ids = append(ids, r.ID)
 			if r.TaskAgentLocked || r.TaskAgentStopPending {
 				return domain.SessionRecord{}, fmt.Errorf("%w: task agent is locked or stopping", errTaskMergeHeld)
 			}
@@ -101,6 +100,7 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 			if r.TaskAgentArchived || r.IsTerminated {
 				continue
 			}
+			ids = append(ids, r.ID)
 			if err := s.memberReady(ctx, r); err != nil {
 				return domain.SessionRecord{}, err
 			}

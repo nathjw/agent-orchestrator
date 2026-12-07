@@ -247,3 +247,91 @@ func TestDirectAutoMergeDoesNotProbeRetiredChildControllers(t *testing.T) {
 		})
 	}
 }
+
+// Keep real persisted interruption history while faking provider/review facts.
+type mergeHistoryStore struct {
+	*directMergeStore
+	history interface {
+		ListInterruptedSessions(context.Context, []domain.SessionID) (map[domain.SessionID]bool, error)
+	}
+}
+
+func (s *mergeHistoryStore) ListInterruptedSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]bool, error) {
+	return s.history.ListInterruptedSessions(ctx, ids)
+}
+
+func TestDirectAutoMergeIgnoresRetiredChildInterruptionHistory(t *testing.T) {
+	for _, state := range []string{"archived", "terminated", "live", "stop-pending", "locked"} {
+		t.Run(state, func(t *testing.T) {
+			svc, facts, sessions, merger := directFixture()
+			db := sqlitetest.MustOpen(t)
+			now := time.Now()
+			lead, err := db.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, CreatedAt: now, UpdatedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, err := db.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindTaskAgent, TaskParentID: lead.ID, Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now, Metadata: domain.SessionMetadata{ControllerGeneration: "generation"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conversation, err := db.CreateConversation(t.Context(), "interrupted-child", domain.ConversationScopeSession, "", child.ID, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if created, err := db.AppendUserMessage(t.Context(), conversation.ID, child.ID, "generation", domain.ConversationMessage{ID: "message", Origin: domain.MessageOriginHuman, Text: "work", ClientMessageID: "client"}, "turn", now); err != nil || !created {
+				t.Fatal(created, err)
+			}
+			if err := db.SettleTurnByID(t.Context(), "turn", domain.TurnStateInterrupted, "", now); err != nil {
+				t.Fatal(err)
+			}
+			if state == "terminated" {
+				child, _, err = db.GetSession(t.Context(), child.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				child.IsTerminated = true
+				if err := db.UpdateSession(t.Context(), child); err != nil {
+					t.Fatal(err)
+				}
+			} else if state != "live" {
+				if err := db.SetTaskAgentState(t.Context(), child.ID, state == "locked", true, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			child, _, err = db.GetSession(t.Context(), child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Archive may still be draining its stop; that fence must win over retirement.
+			if err := db.SetTaskAgentStopPending(t.Context(), child.ID, state == "stop-pending"); err != nil {
+				t.Fatal(err)
+			}
+			child, _, err = db.GetSession(t.Context(), child.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			child.Activity.State = domain.ActivityIdle
+			history, err := db.ListInterruptedSessions(t.Context(), []domain.SessionID{child.ID})
+			if err != nil || !history[child.ID] {
+				t.Fatalf("missing retained interruption: %v %v", history, err)
+			}
+			facts.rec.ID = lead.ID
+			facts.policy.TaskID = lead.ID
+			facts.pr.SessionID = lead.ID
+			facts.agents = []domain.SessionRecord{facts.rec, child}
+			sessions.task.SessionRecord = facts.rec
+			svc.Runtime.Store = &mergeHistoryStore{directMergeStore: facts, history: db}
+			svc.Runtime.Sessions = &mergeRecoverySessions{lead: sessions, children: map[domain.SessionID]domain.Session{child.ID: {SessionRecord: child, StatusReadiness: "ready"}}}
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := 0
+			if state == "archived" || state == "terminated" {
+				want = 1
+			}
+			if merger.calls != want {
+				t.Fatalf("merges=%d want=%d: %s", merger.calls, want, facts.reason)
+			}
+		})
+	}
+}
