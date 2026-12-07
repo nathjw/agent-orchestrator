@@ -9,11 +9,11 @@ export function taskPresentationFixture() {
  let phase = "completed";
  const sessions = () => [
   {...base,id:"smoke-session",displayName:"Review cancellation",taskType:"pr_review",taskLifecycle:phase==="archived"?"archived":"open",isTerminated:phase==="archived"},
-  {...base,id:"planning-task",displayName:"Plan cancellation fix",taskType:"planning"},
+  {...base,id:"planning-task",displayName:"Plan cancellation fix",taskType:"planning",artifactFiles:[{id:"saved-plan",path:"renamed-plan.md",previousPaths:["plan.md"],kind:"markdown",size:40,updatedAt:at},{id:"replacement",path:"plan.md",kind:"markdown",size:40,updatedAt:at},{id:"replacement-missing",path:"missing-plan.md",kind:"markdown",size:40,updatedAt:at}]},
   {...base,id:"implementation-task",displayName:"Implement cancellation fix",taskType:"implementation",prs:[ownedPR],displayStatus:"CI failing",kanbanColumn:"validating"},
  ];
  const workflow = id => ({taskId:id,lifecycle:phase==="archived"&&id==="smoke-session"?"archived":"open",epoch:1,revision:2,updatedAt:at,reviewAutoArchiveOnMerge:true,outputReady:id==="planning-task",...(id==="planning-task"?{
-  planningResults:[{id:"plan-result",taskId:id,epoch:1,current:true,deliveredAt:at,summary:"Plan ready for acceptance",references:[{kind:"response",sessionId:id,projectId:"smoke-project",reference:"result-message",conversationId:"plan-conversation",turnId:"plan-turn"}]}],
+  planningResults:[{id:"plan-result",taskId:id,epoch:1,current:true,deliveredAt:at,summary:"Plan ready for acceptance",references:[{kind:"artifact",artifactId:"saved-plan",reference:"plan.md",sessionId:id,projectId:"smoke-project"},{kind:"artifact",artifactId:"deleted-plan",reference:"missing-plan.md",sessionId:id,projectId:"smoke-project"},{kind:"response",sessionId:id,projectId:"smoke-project",reference:"result-message",conversationId:"plan-conversation",turnId:"plan-turn"}]}],
  }:{reviewTarget:{taskId:id,projectId:"smoke-project",prUrl,provider:"github",host:"github.com",repo:"fixture/repo",number:7,title:"Cancellation race",state:["merged","archived"].includes(phase)?"merged":phase==="closed"?"closed":"open",headSha:"new-head",updatedAt:at,ci:"failing",ciObservedAt:at,review:"changes_requested",reviewObservedAt:at,reviewPartial:false,observationUnavailable:phase==="unavailable"},
   reviewRequests:[{id:"explicit-review",taskId:id,requestId:"initial",targetSha:"reviewed-head",status:["pending","running","failed"].includes(phase)?phase:"completed",publish:true,createdAt:at,result:{id:"explicit-review",reviewId:"review",sessionId:id,prUrl,targetSha:"reviewed-head",status:"complete",verdict:"changes_requested",body:"Cancellation can race with task settlement. Add a guard before the final mutation.",githubReviewId:"42",harness:"codex",autoInjectReview:false,batchId:"batch",createdAt:at,triggerSource:"manual"}}],
  })});
@@ -83,7 +83,11 @@ export async function verifyTaskPresentation({page,expect,evidence,fixture,reque
   fixture.setPhase("completed");
  }
  await inspect("planning-task");
- if(!baseline)await expect(page.getByLabel("Planning results")).toContainText("Plan ready for acceptance");
+ if(!baseline){
+  await expect(page.getByLabel("Planning results")).toContainText("Plan ready for acceptance");
+  await expect(page.getByRole("link",{name:"plan.md",exact:true})).toBeVisible();
+  await expect(page.getByLabel("Planning results")).toContainText("missing-plan.md · Artifact unavailable");
+ }
  await capture("planning");
  await inspect("implementation-task");
  if(!baseline)await expect(page.getByText("Implementation owned").first()).toBeVisible();

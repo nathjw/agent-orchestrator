@@ -1,12 +1,40 @@
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { InspectorSection } from "@aoagents/product-ui";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
 import { taskProgress } from "../lib/task-presentation";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
-import { sessionUiKey } from "../lib/hosts";
+import { resolveResourceReference } from "../lib/artifact-reference";
+import { referenceOwnerQuery, useReferenceConnection } from "../lib/use-artifact-reference";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
+
+function PlanningArtifactLink({ sessionId, projectId, hostId, artifactId, path }: {
+	sessionId: string; projectId: string; hostId?: string; artifactId?: string; path: string;
+}) {
+	const { t } = useTranslation();
+	const owner = { sessionId, projectId, hostId: hostId ?? LOCAL_HOST };
+	const connection = useReferenceConnection(owner.hostId);
+	const metadata = useQuery({
+		...referenceOwnerQuery(owner, connection),
+		enabled: Boolean(artifactId && connection),
+		refetchInterval: artifactId && connection ? 5000 : false,
+	});
+	// A saved delivery names an identity. Never resolve a missing ID by its old
+	// path: that path may now belong to a different registered artifact.
+	const result = artifactId && connection && !metadata.isError
+		? resolveResourceReference({ ...owner, kind: "artifact", path, artifactId }, metadata.data?.artifactFiles)
+		: undefined;
+	if (result?.status !== "resolved") return <span role="status" className="text-muted-foreground">
+		{path} · {t(artifactId && connection && metadata.isPending ? "session.statusChecking" : "artifactLink.unavailable")}
+	</span>;
+	return <Link {...sessionNavigateTarget(projectId, sessionId, hostId)} className="break-all text-primary underline" onClick={event => {
+		event.stopPropagation();
+		useUiStore.getState().requestWorkspaceFileOpen(sessionId, result.resource.path, hostId, "artifact");
+	}}>{path}</Link>;
+}
 
 export function PlanningResults({ session, compact = false }: { session: WorkspaceSession; compact?: boolean }) {
 	const { t } = useTranslation();
@@ -23,11 +51,12 @@ export function PlanningResults({ session, compact = false }: { session: Workspa
 				const sessionId = reference.sessionId ?? session.id;
 				const projectId = reference.projectId ?? session.workspaceId;
 				const label = reference.kind === "artifact" ? reference.reference : reference.kind === "proposal" ? t("taskPresentation.proposal", {id:reference.reference}) : t("taskPresentation.conversation");
-				return <li key={index}>{reference.kind === "proposal" && session.hostId ? (
+				return <li key={index}>{reference.kind === "artifact" ? (
+					<PlanningArtifactLink sessionId={sessionId} projectId={projectId} hostId={session.hostId} artifactId={reference.artifactId} path={reference.reference}/>
+				) : reference.kind === "proposal" && session.hostId ? (
 					<Link to="/host/$hostId/project/$projectId/queue" params={{ hostId: session.hostId, projectId }} search={{item:reference.reference}} className="text-primary underline" onClick={event => event.stopPropagation()}>{label}</Link>
 				) : <Link {...sessionNavigateTarget(projectId, sessionId, session.hostId)} className="break-all text-primary underline" onClick={event => {
 					event.stopPropagation();
-					if (reference.kind === "artifact") useUiStore.getState().requestWorkspaceFileOpen(sessionId, reference.reference, session.hostId, "artifact");
 					if (reference.kind === "response") useUiStore.getState().requestChatMessageFocus(sessionUiKey(sessionId, session.hostId), reference.reference, "");
 				}}>{label}</Link>}</li>;
 			})}</ul>

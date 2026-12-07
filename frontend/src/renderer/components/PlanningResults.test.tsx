@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { PlanningResults } from "./PlanningResults";
@@ -9,16 +9,17 @@ import type { TaskWorkflow } from "../lib/task-presentation";
 import { sessionUiKey } from "../lib/hosts";
 const api=vi.hoisted(()=>({get:vi.fn(),host:vi.fn()}));
 vi.mock("../hooks/useHostConnection",()=>({useConnectedHosts:()=>["host-a","host-b"]}));
-vi.mock("../lib/host-clients",()=>({clientForSessionHost:(host:string)=>{api.host(host);return {GET:api.get};}}));
+vi.mock("../lib/host-clients",()=>({connectionRevisionForHost:()=>1,clientForSessionHost:(host:string)=>{api.host(host);return {GET:api.get};}}));
 vi.mock("@tanstack/react-router",()=>({Link:({to,params,search,...props}:ComponentProps<"a"> & {to:string;params:Record<string,string>;search?:{item:string}})=><a {...props} href={to.replace(/\$(\w+)/g,(_,key)=>encodeURIComponent(params[key]))+(search?`?item=${search.item}`:"")}/>}));
+vi.mock("../lib/use-artifact-reference",async importOriginal=>({...await importOriginal<typeof import("../lib/use-artifact-reference")>(),useReferenceConnection:()=>"https://host.test"}));
 const session={id:"planner",hostId:"host-a",workspaceId:"project",taskType:"planning",status:"idle"} as WorkspaceSession;
-const task:TaskWorkflow={taskId:session.id,lifecycle:"open",epoch:1,revision:2,outputReady:true,reviewAutoArchiveOnMerge:false,updatedAt:"2026-12-07",planningResults:[{id:"delivery",taskId:session.id,epoch:1,current:true,summary:"The plan",deliveredAt:"2026-12-07",references:[{kind:"artifact",reference:"plan.md",sessionId:"child",projectId:"project"},{kind:"response",reference:"message",sessionId:"planner",conversationId:"conversation",turnId:"turn"},{kind:"proposal",reference:"proposal",projectId:"project"}]}]};
-beforeEach(()=>{vi.clearAllMocks();api.get.mockResolvedValue({data:{task}});});
+const task:TaskWorkflow={taskId:session.id,lifecycle:"open",epoch:1,revision:2,outputReady:true,reviewAutoArchiveOnMerge:false,updatedAt:"2026-12-07",planningResults:[{id:"delivery",taskId:session.id,epoch:1,current:true,summary:"The plan",deliveredAt:"2026-12-07",references:[{kind:"artifact",artifactId:"saved-plan",reference:"plan.md",sessionId:"child",projectId:"project"},{kind:"response",reference:"message",sessionId:"planner",conversationId:"conversation",turnId:"turn"},{kind:"proposal",reference:"proposal",projectId:"project"}]}]};
+beforeEach(()=>{vi.clearAllMocks();api.get.mockImplementation((path:string)=>Promise.resolve(path.endsWith("/workflow")?{data:{task}}:{data:{session:{id:"child",projectId:"project",artifactFiles:[{id:"saved-plan",path:"plan.md"}]}}}));});
 it("opens artifact, conversation and proposal results on their owning host",async()=>{
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={cache}><PlanningResults session={session}/></QueryClientProvider>);
  await screen.findByText("Output ready");
- expect(screen.getByRole("link",{name:"plan.md"})).toHaveAttribute("href","/host/host-a/project/project/session/child");
+ expect(await screen.findByRole("link",{name:"plan.md"})).toHaveAttribute("href","/host/host-a/project/project/session/child");
  const fileOpen=vi.spyOn(useUiStore.getState(),"requestWorkspaceFileOpen");
  fireEvent.click(screen.getByRole("link",{name:"plan.md"}));
  expect(fileOpen).toHaveBeenCalledWith("child","plan.md","host-a","artifact");
@@ -36,5 +37,26 @@ it("preserves earlier results after authorised reopening without calling them ou
  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
  const view=render(<QueryClientProvider client={cache}><PlanningResults session={session}/></QueryClientProvider>);
  await screen.findByText("Previous result");expect(screen.getByText("Planning")).toBeVisible();expect(screen.queryByText("Output ready")).toBeNull();
+ view.unmount();cache.clear();
+});
+
+it("opens the saved artifact after rename and path reuse",async()=>{
+ api.get.mockImplementation((path:string)=>Promise.resolve(path.endsWith("/workflow")?{data:{task}}:{data:{session:{id:"child",projectId:"project",artifactFiles:[{id:"replacement",path:"plan.md"},{id:"saved-plan",path:"renamed.md",previousPaths:["plan.md"]}]}}}));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={cache}><PlanningResults session={session}/></QueryClientProvider>);
+ const fileOpen=vi.spyOn(useUiStore.getState(),"requestWorkspaceFileOpen");
+ fireEvent.click(await screen.findByRole("link",{name:"plan.md"}));
+ await waitFor(()=>expect(fileOpen).toHaveBeenCalledWith("child","renamed.md","host-a","artifact"));
+ expect(api.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}",expect.objectContaining({params:{path:{sessionId:"child"}}}));
+ expect(api.host).toHaveBeenLastCalledWith("host-a");
+ view.unmount();cache.clear();
+});
+it.each(["deleted", "missing identity"])("does not open a replacement artifact when the saved artifact is %s",async scenario=>{
+ const saved={...task,planningResults:task.planningResults!.map(result=>({...result,references:result.references.map(ref=>ref.kind==="artifact"&&scenario==="missing identity"?{...ref,artifactId:undefined}:ref)}))};
+ api.get.mockImplementation((path:string)=>Promise.resolve(path.endsWith("/workflow")?{data:{task:saved}}:{data:{session:{id:"child",projectId:"project",artifactFiles:[{id:"replacement",path:"plan.md"}]}}}));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={cache}><PlanningResults session={session}/></QueryClientProvider>);
+ await screen.findByText(/Artifact unavailable/);
+ expect(screen.queryByRole("link",{name:"plan.md"})).toBeNull();
  view.unmount();cache.clear();
 });
