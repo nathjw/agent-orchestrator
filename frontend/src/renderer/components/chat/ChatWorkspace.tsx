@@ -5640,7 +5640,8 @@ export function Timeline({
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
 								<ForkableTurnContext.Provider value={forkableGroup(group) ? (group.turnId as string) : null}>
-								<TurnArtifactPresentations items={group.items} turnKey={group.key} retain={retainArtifactTurn}><TurnGroup
+								<TurnGroup
+									retainArtifactTurn={retainArtifactTurn}
 									group={group}
 									harness={snapshot.harness}
 									login={group.turnId && group.outcome?.state === "failed" && group.outcome.failureCode === "auth_required"
@@ -5689,7 +5690,7 @@ export function Timeline({
 									rollbackDisabled={rollbackDisabled}
 									busy={turnShowsApproval(group) ? busy : undefined}
 									queued={Boolean(group.turnId && queued.has(group.turnId))}
-								/></TurnArtifactPresentations>
+								/>
 								</ForkableTurnContext.Provider>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>
@@ -5947,6 +5948,7 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActi
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	retainArtifactTurn,
 	harness,
 	activityDisclosureOverrides,
 	onActivityDisclosureChange,
@@ -5986,6 +5988,7 @@ const TurnGroup = memo(function TurnGroup({
 	workerUpdates = false,
 }: {
 	group: TimelineGroup;
+	retainArtifactTurn: (turnKey: string, lease: symbol, retained: boolean) => void;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
 	onActivityDisclosureChange: (key: string, open: boolean) => void;
@@ -6294,6 +6297,15 @@ const TurnGroup = memo(function TurnGroup({
 	// into the room its steps left (restoreSettle), so the work reads as collapsing
 	// into its summary. A settled turn loaded from history mounts it without the fade.
 	const disclosureKey = `${group.key}:worked`;
+	// Visible settled content owns media before expanded work does. Closed work
+	// cannot suppress a final answer or result tile; opening it must not steal an
+	// already visible iframe. Active turns retain their original transcript order.
+	const presentationItems = useMemo(() => {
+		if (!outcome) return group.items;
+		const visible = new Set([...humanRuns, ...noticeRuns, ...(finalRun ? [finalRun] : [])].flatMap(run => run.items.map(item => item.id)));
+		const unfolded = new Set((activityDisclosureOverrides[disclosureKey] ? foldedRuns : []).flatMap(run => run.items.map(item => item.id)));
+		return [...group.items.filter(item => visible.has(item.id)), ...group.items.filter(item => unfolded.has(item.id))];
+	}, [outcome, group.items, humanRuns, noticeRuns, finalRun, foldedRuns, activityDisclosureOverrides, disclosureKey]);
 	const workedDurationMs = outcome?.durationMs !== undefined && outcome.durationMs > 0 ? outcome.durationMs : undefined;
 	// Keep spawned agents and their current status visible after the turn.
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
@@ -6350,8 +6362,9 @@ const TurnGroup = memo(function TurnGroup({
 	if (spawnedLine) body.push(spawnedLine);
 	if (finalRun) body.push(renderRun(finalRun));
 	return (
-		// Positioned, so the live row that popLayout lifts out of the flow as the turn
-		// settles fades where it was rather than against some outer ancestor.
+		<TurnArtifactPresentations items={presentationItems} turnKey={group.key} retain={retainArtifactTurn}>
+		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
+		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5">
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
@@ -6422,6 +6435,7 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
+		</TurnArtifactPresentations>
 	);
 });
 

@@ -7,8 +7,12 @@ import { ChatMarkdown, ChatLinkProvider } from "./ChatMarkdown";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ArtifactMessage, TurnArtifactPresentations } from "./ArtifactPresentation";
 import { TurnResults, ActivityRow } from "./ChatTimelineItems";
-import type { ConversationItem, ConversationMessage } from "../../types/conversation";
+import type { ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
 import { renderedFindBlocks } from "../../lib/chat-find";
+import { Timeline } from "./ChatWorkspace";
+import { ChatHostId } from "./ChatTimelineItems";
+import { TooltipProvider } from "../ui/tooltip";
+import { chatFixtureEmpty } from "../../lib/chat-fixture";
 
 const bridge = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(), previewUrl: vi.fn(), renderUrl: vi.fn() }));
 vi.mock("../../lib/bridge", () => ({ aoBridge: { remotes: bridge } }));
@@ -145,4 +149,39 @@ it("offers an honest retry when the file disappears before metadata refresh", as
 	vi.mocked(fetch).mockImplementation(async () => new Response(""));
 	fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 	await screen.findByTitle("Comparison");
+});
+
+it.each(["completed", "interrupted"] as const)("keeps repeated final image and page previews visible when %s Timeline work folds, including history reopen", async (state) => {
+	const text = `[Before](${href("before.png")})\n\n[Comparison](${href("page.html")})`;
+	const snapshot: ConversationSnapshot = { ...chatFixtureEmpty, sessionId: "owner", controller: { state: "ready" as const },
+		turns: [{ id: "turn", state, requestedAt: "2026-12-07T00:00:00Z", completedAt: "2026-12-07T00:00:10Z", artifacts: [{ path: "before.png", status: "added" as const }, { path: "page.html", status: "added" as const }] }],
+		items: [{ ...message(text.replace("Before", "Earlier image").replace("Comparison", "Earlier page"), "progress"), turnId: "turn" }, { ...message(text, "final"), turnId: "turn", sequence: 2 }],
+	};
+	const timeline = (current = snapshot) => <QueryClientProvider client={client}><TooltipProvider><ChatHostId.Provider value="host">
+		<ChatLinkProvider sessionLinkHostId="host" onSessionLinkOpen={vi.fn()}><ChatImageSourceProvider hostId="host" projectId="project" sessionId="owner" remoteHost artifacts={files}>
+			<Timeline snapshot={current} draftScope={{ sessionId: "owner", incarnation: "fold-test" }} annotationNavigationRef={{ current: null }} onOpenArtifact={vi.fn()} />
+		</ChatImageSourceProvider></ChatLinkProvider>
+	</ChatHostId.Provider></TooltipProvider></QueryClientProvider>;
+	const first = render(timeline({ ...snapshot, turns: snapshot.turns.map(turn => ({ ...turn, state: "running", completedAt: undefined })) }));
+	expect(await screen.findByRole("button", { name: "Open image: Earlier image" })).toBeVisible();
+	expect(await screen.findByTitle("Earlier page")).toBeVisible();
+	first.rerender(timeline());
+	const image = await screen.findByRole("button", { name: "Open image: Before" });
+	const frame = await screen.findByTitle("Comparison");
+	expect(image).toBeVisible(); expect(frame).toBeVisible();
+	expect(screen.getAllByTestId("thumbnail")).toHaveLength(1);
+	const fold = screen.getByRole("button", { name: /Worked/ });
+	expect(fold).toHaveAttribute("aria-expanded", "false");
+	fireEvent.click(fold);
+	expect(await screen.findByRole("link", { name: "Earlier image" })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Open image: Earlier image" })).toBeNull();
+	expect(screen.getAllByRole("button", { name: "Open image: Before" })).toHaveLength(1);
+	expect(screen.getByTitle("Comparison")).toBe(frame);
+	fireEvent.click(fold);
+	expect(screen.getByTitle("Comparison")).toBe(frame);
+	first.unmount();
+	render(timeline());
+	expect(await screen.findByRole("button", { name: "Open image: Before" })).toBeVisible();
+	expect(await screen.findByTitle("Comparison")).toBeVisible();
+	expect(document.querySelectorAll("iframe")).toHaveLength(1);
 });

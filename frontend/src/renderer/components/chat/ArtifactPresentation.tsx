@@ -26,7 +26,7 @@ function OwnerMetadata({ owner, receive }: { owner: ReferenceOwner; receive: (ke
 	return null;
 }
 
-/** Built from durable transcript order, independent of child mount/effect order and virtualization. */
+/** Built from the timeline's visible-item priority, independent of child mount/effect order and virtualization. */
 export function TurnArtifactPresentations({ items, children, turnKey = "", retain }: { items: ConversationItem[]; children: ReactNode; turnKey?: string; retain?: (turnKey: string, lease: symbol, retained: boolean) => void }) {
 	const owner = useChatReferenceOwner();
 	const renderMath = useUiStore(state => state.renderMath);

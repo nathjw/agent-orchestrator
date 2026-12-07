@@ -6,6 +6,7 @@ export const presentationFiles = (owner, url) => (owner === "smoke-session" ? ["
 let turnState = "completed";
 let compact = false;
 let history = false;
+let folded = process.env.AO_THIN_SMOKE_FOLDED_BASELINE === "1";
 const body = `<!doctype html><html><body style="font:18px sans-serif;background:#eef4fa;color:#123;padding:20px"><h1>Self-contained comparison</h1><div style="display:flex;gap:20px"><section style="background:#ddd;padding:20px">Before</section><section style="background:#bde;padding:20px">After</section></div><label>Preview notes <input aria-label="Preview notes"></label><script>document.body.dataset.scriptRan='yes';fetch('https://artifact-preview.invalid/probe').then(()=>document.body.dataset.network='allowed',()=>document.body.dataset.network='blocked')</script></body></html>`;
 const html = body + '<!--' + 'x'.repeat(1_702_477 - Buffer.byteLength(body) - 7) + '-->';
 export function servePresentationFixture(path, res) {
@@ -23,8 +24,9 @@ export function presentationConversation() {
 		messages: [
 			...old.flatMap((turn, index) => [{ id: `old-prompt-${index}`, turnId: turn.id, role: "user", origin: "human", text: `Earlier question ${index}`, sequence: index * 2 + 1, createdAt: at }, { id: `old-answer-${index}`, turnId: turn.id, role: "assistant", origin: "provider", text: `Earlier answer ${index}. Synthetic history for virtualization.`, sequence: index * 2 + 2, createdAt: at }]),
 			{ id: "presentation-prompt", turnId: "presentation-turn", role: "user", origin: "human", text: "Compare the evidence and show the archived agent’s page.", sequence: 101, createdAt: at },
-			{ id: "presentation-answer", turnId: "presentation-turn", role: "assistant", origin: "provider", text: compact ? `A page inside prose: [Inline](${href("comparison.html", "smoke-library-child")}).\n\n| Evidence |\n| --- |\n| [Before](${href("before.png")}) |\n| [After](${href("after.png")}) |` : `[Before](${href("before.png")}) · [After](${href("after.png")})\n\n[Comparison page](${href("comparison.html", "smoke-library-child")})\n\nAgain: [Before](${href("before.png")}) and [Comparison](${href("comparison.html", "smoke-library-child")}).`, sequence: 102, createdAt: at },
-		], activities: [{ id: "legacy-page", turnId: "presentation-turn", sequence: 103, activityKind: "system", status: "completed", summary: "Comparison", detail: { event: "artifact", artifact: { name: "Legacy comparison", path: "comparison.html", url: "/api/v1/sessions/smoke-library-child/artifact-files/comparison.html" } }, createdAt: at }],
+			...(folded ? [{ id: "presentation-progress", turnId: "presentation-turn", role: "assistant", origin: "provider", text: `[Earlier image](${href("before.png")})\n\n[Earlier page](${href("comparison.html", "smoke-library-child")})`, sequence: 102, createdAt: at }] : []),
+			{ id: "presentation-answer", turnId: "presentation-turn", role: "assistant", origin: "provider", text: compact ? `A page inside prose: [Inline](${href("comparison.html", "smoke-library-child")}).\n\n| Evidence |\n| --- |\n| [Before](${href("before.png")}) |\n| [After](${href("after.png")}) |` : `[Before](${href("before.png")}) · [After](${href("after.png")})\n\n[Comparison page](${href("comparison.html", "smoke-library-child")})\n\nAgain: [Before](${href("before.png")}) and [Comparison](${href("comparison.html", "smoke-library-child")}).`, sequence: 103, createdAt: at },
+		], activities: [{ id: "legacy-page", turnId: "presentation-turn", sequence: 104, activityKind: "system", status: "completed", summary: "Comparison", detail: { event: "artifact", artifact: { name: "Legacy comparison", path: "comparison.html", url: "/api/v1/sessions/smoke-library-child/artifact-files/comparison.html" } }, createdAt: at }],
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
@@ -32,6 +34,12 @@ export async function verifyArtifactPresentations({ page, app, expect, evidence,
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1100));
 	await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
 	await expect(page.getByRole("link", { name: "Comparison page", exact: true })).toBeVisible();
+	if (folded) {
+		await expect(page.getByRole("button", { name: /Worked/ })).toHaveAttribute("aria-expanded", "false");
+		await page.getByRole("log").evaluate(element => { element.scrollTop = 0; });
+		await page.screenshot({ path: join(evidence, "artifact-presentation-fold-before.png") });
+		return;
+	}
 	if (baseline) {
 		await page.getByRole("log").evaluate(element => { element.scrollTop = 0; });
 		await page.screenshot({ path: join(evidence, "artifact-presentation-before.png") });
@@ -87,6 +95,27 @@ export async function verifyArtifactPresentations({ page, app, expect, evidence,
 	}
 
 	turnState = "completed";
+	folded = true;
+	await page.reload();
+	await expect(before).toBeVisible();
+	await notes.fill("Final answer survives fold toggles");
+	const finalFrame = await frame.elementHandle();
+	const fold = page.getByRole("button", { name: /Worked/ });
+	await expect(fold).toHaveAttribute("aria-expanded", "false");
+	await page.getByRole("log").evaluate(element => { element.scrollTop = 0; });
+	await page.screenshot({ path: join(evidence, "artifact-presentation-fold-after.png") });
+	await fold.click();
+	await expect(page.getByRole("link", { name: "Earlier image", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Open image: Earlier image", exact: true })).toHaveCount(0);
+	await expect(page.locator("iframe")).toHaveCount(1);
+	await fold.click();
+	assert.equal(await finalFrame.evaluate(element => element.isConnected), true);
+	await expect(notes).toHaveValue("Final answer survives fold toggles");
+	await page.reload();
+	await expect(before).toBeVisible();
+	await expect(notes).toBeVisible();
+	await expect(page.locator("iframe")).toHaveCount(1);
+	folded = false;
 	compact = true;
 	await page.reload();
 	const trigger = page.getByRole("button", { name: "Preview: Inline", exact: true });
