@@ -2,9 +2,13 @@ package session
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type workflowStore struct {
@@ -44,5 +48,36 @@ func TestTaskRecoveryRetriesFinishedOperationAndRejectsAnotherTask(t *testing.T)
 	store.operation.TaskID = "another-task"
 	if _, err := service.RecoverTaskOperation(t.Context(), task.TaskID, "operation"); err == nil || manager.resumed {
 		t.Fatalf("cross-task recovery admitted: %v", err)
+	}
+}
+
+func TestPlanningDeliveryMissingTaskReturnsNotFound(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	svc := NewWithDeps(Deps{Store: st})
+	input := domain.PlanningDelivery{RequestID: "delivery", ExpectedRevision: 1, Summary: "Plan ready", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}}
+	for _, scenario := range []string{"unknown", "deleted after read"} {
+		t.Run(scenario, func(t *testing.T) {
+			id := domain.SessionID("missing")
+			if scenario == "deleted after read" {
+				rec, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, TaskType: domain.TaskPlanning, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				id = rec.ID
+				workflow, err := svc.TaskWorkflow(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				input.ExpectedRevision = workflow.Revision
+				if deleted, err := st.DeleteSession(t.Context(), id); err != nil || !deleted {
+					t.Fatalf("delete: %v %v", deleted, err)
+				}
+			}
+			_, err := svc.DeliverPlanningResult(t.Context(), id, input)
+			var apiError *apierr.Error
+			if !errors.As(err, &apiError) || apiError.Kind != apierr.KindNotFound || apiError.Code != "TASK_NOT_FOUND" {
+				t.Fatalf("want classified 404, got %v", err)
+			}
+		})
 	}
 }

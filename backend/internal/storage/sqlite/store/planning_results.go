@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -45,6 +46,9 @@ func (s *Store) DeliverPlanningResult(ctx context.Context, id domain.SessionID, 
 	_, err := taskWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
 		fail := func(err error) (struct{}, error) { return struct{}{}, err }
 		task, err := q.GetTaskWorkflow(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(ports.ErrSessionNotFound)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -123,7 +127,10 @@ func (s *Store) DeliverPlanningResult(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return domain.TaskWorkflow{}, err
 	}
-	result, _, err := s.GetTaskWorkflow(ctx, id)
+	result, found, err := s.GetTaskWorkflow(ctx, id)
+	if err == nil && !found {
+		return result, ports.ErrSessionNotFound
+	}
 	return result, err
 }
 

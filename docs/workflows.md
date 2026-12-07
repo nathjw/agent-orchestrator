@@ -284,7 +284,9 @@ Launch, restore and queued continuation use the same delivery instructions.
 Explicitly deliver final results with `ao session workflow TASK deliver
 --request-id ID --summary TEXT`, adding repeatable `--artifact RELATIVE_PATH`,
 `--response MESSAGE_ID`, and/or `--proposal DRAFT_ITEM_ID`. Artifact references
-must already be registered under the task or its agents. Responses must be saved
+must already be registered. `--artifact` uses the root task; use
+`--artifact-from CHILD_SESSION=RELATIVE_PATH` for an artifact owned by a task
+agent, including when both sessions have the same relative path. Responses must be saved
 assistant messages from completed, non-rolled-back turns; the current streaming
 turn cannot be referenced. Proposals must still be unadmitted drafts attributed
 to the task or its agents. A delivery can combine these kinds. Registration,
@@ -305,3 +307,10 @@ history-only restore preserve accepted evidence; reopening (or restoring an
 unfinished archive) marks old results historical and requires explicit delivery
 for the new cycle. Exact delivery retries retain their original request ID and
 revision; conflicting reuse is rejected.
+
+Delivery receipts record references validated at declaration time. Later source
+edits, deletion or conversation rollback do not revoke that explicit receipt;
+the saved identity remains in history even if its content is no longer available.
+To replace accepted results, explicitly reopen, deliver the revised result and
+accept again. The same recovery applies to Planning tasks accepted before
+explicit delivery existed: old acceptance alone does not satisfy queue readiness.

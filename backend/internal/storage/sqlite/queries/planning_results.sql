@@ -30,4 +30,8 @@ SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_p
  AND (task_agent_locked=1 OR task_agent_stop_pending=1))
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id=sqlc.arg(task_id) AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM work_queue_items w JOIN project_work_queues p ON p.project_id=w.project_id
- WHERE w.lead_session_id=sqlc.arg(task_id) AND (w.cancel_requested=1 OR w.phase IN ('stopping','paused') OR p.running=0)) AS held;
+ WHERE w.lead_session_id=sqlc.arg(task_id) AND (w.cancel_requested=1
+  OR ((w.state='in_progress' OR (w.outcome='completed' AND json_extract(w.settings_json,'$.autoMerge')=1))
+   AND (w.phase IN ('stopping','paused') OR p.running=0
+    OR COALESCE((SELECT json_extract(pause.snapshot_json,'$.stopped') FROM work_queue_pauses pause
+      WHERE pause.item_id=w.id ORDER BY pause.generation DESC LIMIT 1),0)=1)))) AS held;

@@ -13,7 +13,7 @@ import (
 
 func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 	var requestID, reason, summary string
-	var artifacts, responses, proposals []string
+	var artifacts, artifactSources, responses, proposals []string
 	var revision int64
 	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover|deliver]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
@@ -49,6 +49,14 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		if revision < 0 {
 			return taskWorkflowUsageError("revision must be nonnegative")
 		}
+		ownedArtifacts := make([]domain.PlanningReference, 0, len(artifactSources))
+		for _, source := range artifactSources {
+			owner, path, ok := strings.Cut(source, "=")
+			if !ok || strings.TrimSpace(owner) == "" || strings.TrimSpace(path) == "" {
+				return taskWorkflowUsageError("--artifact-from requires SESSION=RELATIVE_PATH")
+			}
+			ownedArtifacts = append(ownedArtifacts, domain.PlanningReference{Kind: "artifact", SessionID: domain.SessionID(strings.TrimSpace(owner)), Reference: path})
+		}
 		path := "sessions/" + url.PathEscape(id) + "/workflow"
 		var result struct {
 			Task domain.TaskWorkflow `json:"task"`
@@ -71,6 +79,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 			for _, ref := range artifacts {
 				delivery.References = append(delivery.References, domain.PlanningReference{Kind: "artifact", Reference: ref})
 			}
+			delivery.References = append(delivery.References, ownedArtifacts...)
 			for _, ref := range responses {
 				delivery.References = append(delivery.References, domain.PlanningReference{Kind: "response", Reference: ref})
 			}
@@ -109,6 +118,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&summary, "summary", "", "Summary of explicitly delivered planning results")
 	cmd.Flags().StringArrayVar(&artifacts, "artifact", nil, "Registered relative artifact path (repeatable)")
+	cmd.Flags().StringArrayVar(&artifactSources, "artifact-from", nil, "Registered artifact owned by a task agent: SESSION=RELATIVE_PATH (repeatable)")
 	cmd.Flags().StringArrayVar(&responses, "response", nil, "Saved assistant message ID from a completed turn (repeatable)")
 	cmd.Flags().StringArrayVar(&proposals, "proposal", nil, "Attributed draft work item ID (repeatable)")
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Stable ID for an exact command retry")

@@ -16,6 +16,9 @@ func TestSessionWorkflowRejectsInvalidCommandsBeforeConnecting(t *testing.T) {
 		{"demo-1", "archive", "--revision", "-1"},
 		{"demo-1", "archive", "--request-id", " "},
 		{"demo-1", "complete", "--reason", "guess"},
+		{"demo-1", "deliver", "--artifact-from", "child"},
+		{"demo-1", "deliver", "--artifact-from", "=plan.md"},
+		{"demo-1", "deliver", "--artifact-from", "child="},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "workflow"}, args...)...)

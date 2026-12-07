@@ -2,6 +2,7 @@ package workqueue
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -91,7 +92,7 @@ func TestPlanningAcceptedDeliveryReleasesQueueWithoutPR(t *testing.T) {
 	start(t, s)
 	sweep(t, s, 6)
 	item = read(t, s, item.ID)
-	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(item.ID), Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeTUI, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,6 +115,15 @@ func TestPlanningAcceptedDeliveryReleasesQueueWithoutPR(t *testing.T) {
 	}
 	wf, _, err := st.GetTaskWorkflow(t.Context(), lead.ID)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.SetWorkQueueRunning(t.Context(), "p", view(t, s).Queue.Revision, false, "ready", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "while-stopped", ExpectedRevision: wf.Revision, Summary: "Plan delivered", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}}); !errors.Is(err, domain.ErrTaskUnsettled) {
+		t.Fatalf("active stopped queue allowed delivery: %v", err)
+	}
+	if _, err = st.SetWorkQueueRunning(t.Context(), "p", view(t, s).Queue.Revision, true, "ready", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	_, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "delivery", ExpectedRevision: wf.Revision, Summary: "Plan delivered", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
@@ -139,4 +149,32 @@ func TestPlanningAcceptedDeliveryReleasesQueueWithoutPR(t *testing.T) {
 	if got := read(t, s, next.ID); got.State != "in_progress" {
 		t.Fatal("next assignment not admitted", got)
 	}
+	// Completed planning items no longer control execution of a reopened task.
+	if _, err = s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+		t.Fatal(err)
+	}
+	record, found, err := st.GetSession(t.Context(), lead.ID)
+	if err != nil || !found || !record.WorkQueueOwned || record.WorkQueueHeld {
+		t.Fatalf("historical queue ownership: %+v %v", record, err)
+	}
+	wf, _, err = st.GetTaskWorkflow(t.Context(), lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, err = taskworkflow.New(st, planningCompletionEffects{}).Run(t.Context(), taskworkflow.Request{TaskID: lead.ID, RequestID: "reopen", Command: domain.TaskReopen, ExpectedRevision: wf.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "second-cycle", ExpectedRevision: wf.Revision, Summary: "Revised plan", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
+	if err != nil {
+		t.Fatalf("stopped historical queue blocked delivery: %v", err)
+	}
+	_, err = taskworkflow.New(st, planningCompletionEffects{}).Run(t.Context(), taskworkflow.Request{TaskID: lead.ID, RequestID: "accept-second", Command: domain.TaskComplete, Reason: "accepted", ExpectedRevision: wf.Revision})
+	if err != nil {
+		t.Fatalf("stopped historical queue blocked acceptance: %v", err)
+	}
+	if view(t, s).Queue.Running {
+		t.Fatal("planning restarted the queue")
+	}
+
 }

@@ -414,6 +414,11 @@ ao session workflow SESSION deliver --request-id findings-1 --summary 'Explorati
 ao session workflow SESSION deliver --request-id proposals-1 --summary 'Scoped proposals delivered' --proposal DRAFT_ID --proposal ANOTHER_DRAFT_ID
 ```
 
+Use `--artifact-from CHILD_SESSION=plan.md` to deliver an artifact registered by
+a task agent. This preserves its owner even when the root has the same path;
+`--artifact plan.md` always refers to the root task. `--artifact-from` splits on
+the first `=` only, so paths can contain `=`.
+
 Reference flags are repeatable and can be combined. Artifact paths are relative
 to the session artifact directory and must already be registered. Responses are
 saved assistant message IDs from completed turns, available in conversation
