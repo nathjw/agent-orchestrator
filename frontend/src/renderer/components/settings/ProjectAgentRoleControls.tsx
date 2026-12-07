@@ -11,12 +11,13 @@ import { AgentModelCombobox } from "./AgentModelCombobox";
 import { EffortPicker } from "./EffortPicker";
 import { SettingsOptionMenu } from "./SettingsOptionMenu";
 import { SettingsRow } from "./SettingsRow";
-import { MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
+import { MENU_GHOST_TRIGGER_CHROME, MENU_TRIGGER_CHROME, OptionMenuItem } from "../ui/option-menu";
 import { cn } from "../../lib/utils";
 
 export function AgentModelField({
 	role,
 	variant = "settings",
+	triggerVariant,
 	agentId,
 	hostId,
 	model,
@@ -32,6 +33,7 @@ export function AgentModelField({
 }: {
 	role: "worker" | "orchestrator" | "reviewer";
 	variant?: "settings" | "task";
+	triggerVariant?: "secondary" | "ghost";
 	agentId: string;
 	hostId?: string;
 	model: string;
@@ -118,7 +120,7 @@ export function AgentModelField({
 				<>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						<span className="text-settings-muted">{t("settings.models.autoRouteLabel")}</span>
-						<EffortPicker label={label} value={shownMode} choices={options} triggerClassName="w-fit" onChange={selectMode}
+						<EffortPicker label={label} value={shownMode} choices={options} triggerClassName="w-fit" triggerVariant={triggerVariant} onChange={selectMode}
 							followLabel={defaultListed ? undefined : t("settings.models.agentDefaultMode")}
 							footer={!defaultListed && selectedMode ? <OptionMenuItem onSelect={() => { onModeChange(""); onModelChange(""); }}>{t("settings.models.useAgentMode")}</OptionMenuItem> : undefined} />
 					</div>
@@ -136,7 +138,7 @@ export function AgentModelField({
 							options={options}
 							placeholder={t("settings.models.modeNotReported")}
 							action={selectedMode && !defaultMode ? { label: t("settings.models.useAgentMode"), onSelect: () => onModeChange("") } : undefined}
-							triggerClassName="w-fit"
+							triggerClassName="w-fit" triggerVariant={triggerVariant}
 							disabled={options.length === 0 && !(selectedMode && !defaultMode)}
 							onChange={(value) => {
 								onModeChange(!keepDefaultSelection && value === defaultMode ? "" : value);
@@ -187,7 +189,8 @@ export function AgentModelField({
 				disabled={catalogFetching || agentId === ""}
 				onChange={selectCatalogModel}
 				onCustom={selectCustomModel}
-				triggerClassName={cn(MENU_TRIGGER_CHROME, "w-fit")}
+				triggerClassName={cn(triggerVariant === "ghost" ? MENU_GHOST_TRIGGER_CHROME : MENU_TRIGGER_CHROME, "w-fit")}
+				effortTriggerVariant={triggerVariant}
 				compact
 				recentScope={agentId}
 				menuAlign="start"

@@ -438,6 +438,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	hostId,
 	manageAgents = true,
 	triggerClassName,
+	triggerVariant,
 	managementLabel: managementLabelOverride,
 	labelClassName,
 	contentClassName,
@@ -458,6 +459,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 	/** Whether to offer harness management for this picker. */
 	manageAgents?: boolean;
 	triggerClassName?: string;
+	triggerVariant?: "secondary" | "ghost";
 	/** Optional shorter action copy for compact selectors. */
 	managementLabel?: string;
 	labelClassName?: string;
@@ -501,6 +503,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 					onCloseAutoFocus={management.onCloseAutoFocus}
 					disabled={disabled}
 					onChange={onChange}
+					triggerVariant={triggerVariant}
 					triggerClassName={cn(variant === "settings-control" && "w-fit", invalid && "text-error")}
 					menuClassName={cn("settings-agent-menu-surface", AGENT_MENU_WIDTH)}
 					menuItemClassName="settings-agent-menu-item"

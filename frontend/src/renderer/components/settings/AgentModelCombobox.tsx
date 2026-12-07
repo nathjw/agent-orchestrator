@@ -75,6 +75,7 @@ export function AgentModelCombobox({
 	footer,
 	triggerLabel,
 	triggerClassName,
+	effortTriggerVariant,
 	menuAlign = "end",
 	menuClassName,
 	renderTrigger,
@@ -110,6 +111,7 @@ export function AgentModelCombobox({
 	agentId?: string;
 	triggerLabel?: string;
 	triggerClassName?: string;
+	effortTriggerVariant?: "secondary" | "ghost";
 	menuAlign?: "start" | "center" | "end";
 	menuClassName?: string;
 	renderTrigger?: (label: string) => ReactNode;
@@ -584,6 +586,7 @@ export function AgentModelCombobox({
 						availability={effortAvailability}
 						disabled={disabled}
 						triggerClassName="w-fit"
+						triggerVariant={effortTriggerVariant}
 						onChange={tuning.onEffortChange}
 					/>}
 				</div>
