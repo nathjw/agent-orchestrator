@@ -69,46 +69,67 @@ func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref,
 		}
 		ref = target.PR.URL
 	}
-	prURL, number, err := normalizePRRef(ref, firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL))
+	pr, err := s.resolveReviewPR(ctx, project, ref, publish)
 	if err != nil {
 		return domain.ReviewRequest{}, err
 	}
+	return store.SaveReviewRequest(ctx, domain.ReviewTarget{TaskID: id, ProjectID: rec.ProjectID, PR: pr}, key, publish)
+}
+
+func (s *Service) resolveReviewPR(ctx context.Context, project domain.ProjectRecord, ref string, publish bool) (domain.PullRequest, error) {
+	if s.scm == nil {
+		return domain.PullRequest{}, ErrSCMUnavailable
+	}
+	prURL, number, err := normalizePRRef(ref, firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL))
+	if err != nil {
+		return domain.PullRequest{}, err
+	}
 	if err := s.requireProjectPRRepository(ctx, project, prURL); err != nil {
-		return domain.ReviewRequest{}, err
+		return domain.PullRequest{}, err
 	}
 	repo, err := scmRepoForClaim(prURL)
 	if err != nil {
-		return domain.ReviewRequest{}, err
+		return domain.PullRequest{}, err
 	}
 	obs, err := s.fetchClaimObservation(ctx, ports.SCMPRRef{Repo: repo, Number: number, URL: prURL})
 	if err != nil {
-		return domain.ReviewRequest{}, err
+		return domain.PullRequest{}, err
 	}
 	if obs.Error != nil {
-		return domain.ReviewRequest{}, fmt.Errorf("%w: %w", ErrSCMUnavailable, obs.Error)
+		return domain.PullRequest{}, fmt.Errorf("%w: %w", ErrSCMUnavailable, obs.Error)
 	}
 	canonical, canonicalNumber, err := normalizePRRef(firstNonEmpty(obs.PR.HTMLURL, obs.PR.URL, prURL), "")
 	if err != nil || canonicalNumber != number {
-		return domain.ReviewRequest{}, ErrInvalidPRRef
+		return domain.PullRequest{}, ErrInvalidPRRef
 	}
 	if err := s.requireProjectPRRepository(ctx, project, canonical); err != nil {
-		return domain.ReviewRequest{}, err
+		return domain.PullRequest{}, err
 	}
 	if obs.PR.Merged || obs.PR.Closed {
-		return domain.ReviewRequest{}, ErrPRNotOpen
+		return domain.PullRequest{}, ErrPRNotOpen
 	}
 	if strings.TrimSpace(obs.PR.HeadSHA) == "" {
-		return domain.ReviewRequest{}, fmt.Errorf("%w: provider did not return a head SHA", ErrSCMUnavailable)
+		return domain.PullRequest{}, fmt.Errorf("%w: provider did not return a head SHA", ErrSCMUnavailable)
 	}
 	canonicalRepo, err := scmRepoForClaim(canonical)
 	if err != nil {
-		return domain.ReviewRequest{}, err
+		return domain.PullRequest{}, err
 	}
 	if publish && canonicalRepo.Provider != "github" {
-		return domain.ReviewRequest{}, fmt.Errorf("%w: publication verification is supported for GitHub reviews only; use publish=false for an internal review", ErrSCMUnavailable)
+		return domain.PullRequest{}, fmt.Errorf("%w: publication verification is supported for GitHub reviews only; use publish=false for an internal review", ErrSCMUnavailable)
 	}
 	obs.PR.URL, obs.PR.Number = canonical, number
 	obs.Provider, obs.Host, obs.Repo = canonicalRepo.Provider, canonicalRepo.Host, canonicalRepo.Repo
 	pr, _, _, _, _ := claimRowsFromSCM("", obs, ports.ReviewWritePreserve, s.clock(), domain.SessionRecord{})
-	return store.SaveReviewRequest(ctx, domain.ReviewTarget{TaskID: id, ProjectID: rec.ProjectID, PR: pr}, key, publish)
+	return pr, nil
+}
+
+// ValidateReviewTarget checks a draft target without creating a request or claiming ownership.
+func (s *Service) ValidateReviewTarget(ctx context.Context, projectID domain.ProjectID, settings domain.ReviewLaunch) error {
+	project, err := s.requireProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	_, err = s.resolveReviewPR(ctx, project, settings.PR, settings.Publish)
+	return err
 }

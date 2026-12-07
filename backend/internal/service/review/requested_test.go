@@ -13,13 +13,17 @@ import (
 type requestedStore struct {
 	*fakeStore
 	ports.ReviewTargetStore
+	record           *domain.SessionRecord
 	request          domain.ReviewRequest
 	publicationID    string
 	publicationError string
 }
 
 func (s *requestedStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
-	return domain.SessionRecord{ID: id, TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen, AutoInjectReview: true}, true, nil
+	if s.record != nil {
+		return *s.record, true, nil
+	}
+	return domain.SessionRecord{ID: id, TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen, AutoInjectReview: true, Metadata: domain.SessionMetadata{WorkspacePath: "/repo"}}, true, nil
 }
 func (s *requestedStore) GetReviewRequest(_ context.Context, id string) (domain.ReviewRequest, bool, error) {
 	return s.request, s.request.ID == id, nil
@@ -100,5 +104,37 @@ func TestRequestedReviewDispatchRetainsHoldsAndBoundsFailures(t *testing.T) {
 		if calls != 1 || st.request.Status != want {
 			t.Fatalf("dispatch %v: %+v", err, st.request)
 		}
+	}
+}
+
+func TestInitialReviewWaitsForCommittedWorkspace(t *testing.T) {
+	for _, state := range []string{"provisioning", "uncommitted", "failed", "ready"} {
+		t.Run(state, func(t *testing.T) {
+			rec := domain.SessionRecord{ID: "task", TaskType: domain.TaskPRReview, Metadata: domain.SessionMetadata{WorkspacePath: "/repo"}, ClientRequestID: "create", ClientRequestCommitted: true}
+			switch state {
+			case "provisioning":
+				rec.ProvisionState = domain.SessionProvisionProvisioning
+			case "uncommitted":
+				rec.ClientRequestCommitted = false
+			case "failed":
+				rec.ProvisionState = domain.SessionProvisionFailed
+			}
+			st := &requestedStore{fakeStore: &fakeStore{}, record: &rec, request: domain.ReviewRequest{ID: "request", TaskID: "task", Status: "pending"}}
+			svc := New(nil, st)
+			calls := 0
+			svc.engineTrigger = func(context.Context, domain.SessionID, reviewcore.TriggerOptions) (reviewcore.TriggerResult, error) {
+				calls++
+				return reviewcore.TriggerResult{}, nil
+			}
+			if err := svc.reconcileRequestedReviews(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if (calls == 1) != (state == "ready") {
+				t.Fatal("review raced creation", calls, state)
+			}
+			if state == "failed" && st.request.Status != "failed" {
+				t.Fatal("provision failure left review pending")
+			}
+		})
 	}
 }

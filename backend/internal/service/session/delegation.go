@@ -28,6 +28,8 @@ const (
 // may be empty to open an idle worker that the user can instruct later. Empty
 // RequestedAgent means the spawn uses the project's worker-agent default.
 type DelegateTaskInput struct {
+	Review            *domain.ReviewLaunch
+	RequestedOutput   domain.RequestedOutput
 	TaskType          domain.TaskType
 	AutoMergeEnabled  bool
 	MaxCostUSD        *int64
@@ -99,8 +101,13 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		prompt = ""
 	}
 
+	if in.Review != nil {
+		review := *in.Review
+		review.Brief = in.Brief
+		in.Review = &review
+	}
 	effort, effortOverride := optionalTuningValue(in.Effort)
-	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{TaskType: in.TaskType, AutoMergeEnabled: in.AutoMergeEnabled, MaxCostUSD: in.MaxCostUSD,
+	worker, _, _, err := s.spawnWithPolicy(ctx, ports.SpawnConfig{Review: in.Review, RequestedOutput: in.RequestedOutput, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMergeEnabled, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
 		ProjectID:         in.ProjectID,

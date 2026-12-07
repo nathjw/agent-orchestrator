@@ -143,3 +143,32 @@ it("blocks an incomplete additional reviewer and permits removing it", async () 
  const settings = JSON.parse(JSON.stringify(api.post.mock.calls[0][1].body.settings));
  expect(settings).not.toHaveProperty("additionalReviewers");
 });
+
+it.each(["implementation","planning","pr_review"] as const)("creates a %s queue draft with eligible settings",async type=>{
+ const previous=api.get.getMockImplementation();
+ api.get.mockImplementation(async(path:string,...args:unknown[])=>{
+  if(path==="/api/v1/task-types")return {data:{types:["implementation","planning","pr_review"].map(type=>({type,eligibility:{requestedPrReview:type==="pr_review",autoMerge:type==="implementation"}}))}};
+  const result=await previous?.(path,...args);return {data:{...result.data,draftSupported:true}};
+ });
+ const {user,dialog}=await editor();
+ await waitFor(()=>expect(dialog.getByRole("option",{name:"Planning"})).toBeEnabled());
+ await user.selectOptions(dialog.getByRole("combobox",{name:"Task type"}),type);
+ if(type==="planning") {
+  await user.selectOptions(dialog.getByRole("combobox",{name:"Expected output"}),"work_proposals");
+  expect(dialog.queryByRole("checkbox",{name:"Automatic review"})).not.toBeInTheDocument();
+ }
+ if(type==="pr_review") {
+  expect(dialog.getByRole("button",{name:"Add to queue"})).toBeDisabled();
+  await user.type(dialog.getByRole("textbox",{name:"Target PR"}),"https://github.com/o/r/pull/7");
+  expect(dialog.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
+ }
+ if(type!=="implementation")expect(dialog.queryByRole("checkbox",{name:"Auto merge"})).not.toBeInTheDocument();
+ await user.click(dialog.getByRole("checkbox",{name:"Draft"}));
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"Save draft"})).toBeEnabled());
+ await user.click(dialog.getByRole("button",{name:"Save draft"}));
+ const saved=api.post.mock.calls[0][1].body;
+ expect(saved.draft).toBe(true);
+ expect(saved.settings.taskType??"implementation").toBe(type);
+ if(type!=="implementation")expect(saved.settings).toMatchObject({autoMerge:false,autoReview:false});
+ if(type==="pr_review")expect(saved.settings.review).toMatchObject({pr:"https://github.com/o/r/pull/7",autoArchiveOnMerge:true,publish:true});
+});

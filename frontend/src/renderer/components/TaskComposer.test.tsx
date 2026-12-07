@@ -2790,3 +2790,86 @@ describe("Chat launch permission discovery recovery", () => {
 		expect(delegate.mock.calls[1][0].body.mode).toBe("tui");
 	});
 });
+
+describe("saved workflow creation", () => {
+ const types = ["implementation","planning","pr_review"].map(type=>({type,eligibility:{autoMerge:type==="implementation",requestedPrReview:type==="pr_review"}}));
+ function setupTypes() {
+  const previous=h.get.getMockImplementation();
+  h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types}}:previous?.(path,...args));
+  h.post.mockResolvedValue({data:{workerId:"created"}});
+ }
+ it("switches workflows without leaking automation, output or review targets and replays the saved choice",async()=>{
+  setupTypes();
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  act(()=>task.autoMerge!.onChange(true));
+  act(()=>task.workflowControl!.onChange({taskType:"planning",requestedOutput:"plan"}));
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  const saved=task.launchSnapshot();
+  await act(async()=>{await task.launch("Write a plan");});
+  expect(delegated().at(-1)).toMatchObject({taskType:"planning",requestedOutput:"plan",autoMerge:false});
+  act(()=>task.workflowControl!.onChange({taskType:"pr_review",review:{pr:"7",publish:false,autoArchiveOnMerge:true}}));
+  await act(async()=>{await task.launch("Review races");});
+  expect(delegated().at(-1)).toMatchObject({taskType:"pr_review",review:{pr:"7",publish:false,autoArchiveOnMerge:true,reviewer:expect.objectContaining({harness:expect.any(String)})},autoMerge:false});
+  expect(delegated().at(-1)).not.toHaveProperty("requestedOutput");
+  act(()=>task.workflowControl!.onChange({taskType:"implementation"}));
+  await act(async()=>{await task.launch("Retry the plan",{replay:saved});});
+  expect(delegated().at(-1)).toMatchObject({taskType:"planning",requestedOutput:"plan",autoMerge:false});
+  await act(async()=>{await task.launch("Implement");});
+  expect(delegated().at(-1)).not.toHaveProperty("review");
+  expect(delegated().at(-1)).not.toHaveProperty("requestedOutput");
+ });
+ it("offers accessible type and output controls and disables targetless review",async()=>{
+  setupTypes();
+  render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()}/></Wrap>);
+  const user=userEvent.setup();
+  await waitFor(()=>expect(screen.getByRole("option",{name:"Planning"})).toBeEnabled());
+  await user.selectOptions(screen.getByRole("combobox",{name:"Task type"}),"planning");
+  expect(screen.getByRole("combobox",{name:"Expected output"})).toBeVisible();
+  expect(screen.queryByRole("checkbox",{name:"Auto Merge PRs"})).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox",{name:"Task type"}),"pr_review");
+  expect(screen.getByRole("textbox",{name:"Target PR"})).toBeRequired();
+  expect(screen.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
+  expect(startTask()).toBeDisabled();
+ });
+ it("blocks specialized replay against an older daemon and leaves task agents without a picker",async()=>{
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher({parent}:{parent?:string}){task=useTaskLaunch({projectId:"proj-1",taskParentId:parent});return null;}
+  const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view=render(<Wrap queryClient={cache}><Launcher/></Wrap>);
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  await act(async()=>{await expect(task.launch("Plan",{replay:{taskType:"planning"}})).rejects.toThrow("supported task type");});
+  expect(delegated()).toHaveLength(0);
+  view.rerender(<Wrap queryClient={cache}><Launcher parent="parent"/></Wrap>);
+  expect(task.workflowControl).toBeUndefined();
+ });
+});
+
+it("clears workflow drafts when switching hosts and projects",async()=>{
+ h.connectedHostIds=["box-a","box-b"];
+ h.remoteGet.mockImplementation(async(path:string)=>{
+  if(path==="/api/v1/task-types")return {data:{types:[{type:"planning",eligibility:{}},{type:"pr_review",eligibility:{requestedPrReview:true}}]}};
+  if(path==="/api/v1/settings")return {data:{defaultSessionMode:"chat",chatHarnesses:["codex"]}};
+  if(path.includes("/models"))return {data:{models:[],allowCustom:true,selectionMode:"text"}};
+  return {data:{status:"ok",project:{id:"proj-1",config:{worker:{agent:"codex"}}}}};
+ });
+ h.remotePost.mockResolvedValue({data:{workerId:"created"}});
+ let current!:ReturnType<typeof useTaskLaunch>;
+ function Launcher({host,project}:{host:string;project:string}){current=useTaskLaunch({projectId:project,hostId:host});return null;}
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<Wrap queryClient={cache}><Launcher host="box-a" project="proj-1"/></Wrap>);
+ await waitFor(()=>expect(current.canSubmit).toBe(true));
+ act(()=>current.workflowControl!.onChange({taskType:"planning",requestedOutput:"plan"}));
+ view.rerender(<Wrap queryClient={cache}><Launcher host="box-b" project="proj-1"/></Wrap>);
+ await waitFor(()=>expect(current.canSubmit).toBe(true));
+ expect(current.launchSnapshot().taskType).toBeUndefined();
+ act(()=>current.workflowControl!.onChange({taskType:"pr_review",review:{pr:"7",publish:false}}));
+ view.rerender(<Wrap queryClient={cache}><Launcher host="box-b" project="proj-2"/></Wrap>);
+ await waitFor(()=>expect(current.canSubmit).toBe(true));
+ expect(current.launchSnapshot().review).toBeUndefined();
+ await act(async()=>{await current.launch("Implement");});
+ const body=h.remotePost.mock.calls.find(([path])=>path==="/api/v1/orchestrators/delegate")![1].body;
+ expect(body).not.toHaveProperty("taskType");expect(body).not.toHaveProperty("review");expect(body).not.toHaveProperty("requestedOutput");
+});

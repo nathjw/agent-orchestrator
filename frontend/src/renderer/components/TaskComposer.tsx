@@ -1,3 +1,7 @@
+import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
+import { TaskWorkflowFields } from "./TaskWorkflowFields";
+import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from "../hooks/useTaskTypes";
+import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -63,7 +67,7 @@ type AgentDraft = { model: string; mode: string; effort?: string };
 type Project = components["schemas"]["Project"];
 type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
-type CreateTaskInput = {
+type CreateTaskInput = WorkflowDraft & {
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	clientRequestId?: string;
@@ -149,7 +153,7 @@ export type TaskLaunchOptions = {
 };
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
-export type LaunchReplay = {
+export type LaunchReplay = WorkflowDraft & {
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	agent?: string;
@@ -175,12 +179,18 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
-	const [autoMerge, setAutoMerge] = useState(false);
+	const [workflow, setWorkflow] = useState<WorkflowDraft>({});
+ const types = useTaskTypes(hostId, hostConnected && !taskParentId);
+ const type = workflow.taskType ?? "implementation";
+ const eligibility = types.data?.find(option=>option.type===type)?.eligibility;
+ const [reviewerValid,setReviewerValid] = useState(true);
+ const [autoMerge, setAutoMerge] = useState(false);
 	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
 	const [costValid, setCostValid] = useState(true);
 	useEffect(() => {
 		setMaxCostUsd(null);
 		setAutoMerge(false);
+ setWorkflow({});
 		setCostValid(true);
 	}, [projectId, hostId, taskParentId]);
 	const [model, setModel] = useState("");
@@ -246,6 +256,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
 						clientRequestId: input.clientRequestId,
+ ...workflowFields(input),
 						autoMerge: input.autoMerge ?? false,
 						...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 						projectId: input.projectId,
@@ -297,6 +308,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 				body: {
 					clientRequestId: input.clientRequestId,
+ ...workflowFields(input),
 					autoMerge: input.autoMerge ?? false,
 					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 					...(taskParentId ? { taskParentId, displayNameExplicit: true } : {}),
@@ -396,6 +408,15 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		: configuredProjectAgent || readyFallbackAgent;
 	const availableAgents = agentCatalog?.agents;
 	const selectedAgent = agent || defaultWorkerAgent;
+ const defaultReviewer = projectQuery.data?.config?.reviewers?.[0] ?? {
+  harness: WORKER_DEFAULT_REVIEWERS[selectedAgent as keyof typeof WORKER_DEFAULT_REVIEWERS] ?? "claude-code",
+ };
+ const requestedReviewer = workflow.review?.reviewer ?? defaultReviewer;
+ const requestedWorkflow: WorkflowDraft = type === "pr_review" ? {
+  ...workflow,
+  review: {pr:"", publish:true, autoArchiveOnMerge:true, ...workflow.review, reviewer:requestedReviewer},
+ } : workflow;
+
 	const accountProvider = agentAccountProviderFor(selectedAgent);
 	const accountId = accountProvider ? accountPicks[accountProvider] : undefined;
 	const defaultWorkerModel =
@@ -682,8 +703,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			// One that resolved while the checks above ran is claimed too.
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
-			const request: CreateTaskInput = {
-				...(taskParentId ? {} : { autoMerge: replay ? replay.autoMerge ?? false : autoMerge, maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
+			const launchWorkflow = workflowFields(replay ?? requestedWorkflow);
+   if (!taskParentId && launchWorkflow.taskType && (!types.data?.some(option=>option.type===launchWorkflow.taskType) || !workflowValid(launchWorkflow))) throw new Error("Choose a supported task type and enter a target PR for review.");
+   if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
+   const request: CreateTaskInput = {
+    ...(taskParentId ? {} : launchWorkflow),
+				...(taskParentId ? {} : { autoMerge: launchWorkflow.taskType ? false : replay ? replay.autoMerge ?? false : autoMerge, maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
 				projectId,
 				brief,
 				...(branchOverride && !isStandalone ? { branch: branchOverride } : {}),
@@ -895,13 +920,23 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	};
 
 	return {
-		autoMerge: taskParentId ? undefined : { value: autoMerge, onChange: setAutoMerge },
+		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);setAutoMerge(false);setError(undefined);}},
+  reviewerControl: type === "pr_review" ? <QueueRole
+   role="reviewer" label="Requested reviewer" hostId={hostId ?? ""}
+   value={requestedReviewer} onValidityChange={setReviewerValid}
+   onChange={update=>setWorkflow(current=>({...current, review:{
+    pr:"", publish:true, autoArchiveOnMerge:true, ...current.review,
+    reviewer:update(current.review?.reviewer ?? defaultReviewer),
+   }}))}
+  /> : undefined,
+  autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
 		launchFallback,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
-			autoMerge,
+ ...workflowFields(requestedWorkflow),
+ autoMerge: type === "implementation" && autoMerge,
 			maxCostUsd: maxCostUsd ?? undefined,
 			agent: selectedAgent || undefined,
 			model: requestedModel,
@@ -927,9 +962,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,
-		canSubmit: canSubmit && costValid,
+		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
-		isDirty: autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1079,6 +1114,7 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
+		{task.workflowControl ? <div className="px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
 		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
 		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView

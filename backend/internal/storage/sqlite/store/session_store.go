@@ -194,6 +194,14 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
 	}
+	if rec.InitialReviewPR != nil {
+		if rec.TaskType != domain.TaskPRReview || rec.TaskParentID != "" {
+			return domain.SessionRecord{}, false, domain.ErrTaskTypeIneligible
+		}
+		if err := insertInitialReview(ctx, q, rec); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+	}
 	if rec.AutoMergeEnabled {
 		if rec.TaskParentID != "" || rec.Kind != domain.KindWorker {
 			return domain.SessionRecord{}, false, errors.New("auto merge requires a root task")
@@ -415,6 +423,20 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		})
 		if err != nil {
 			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		}
+		if rows > 0 && rec.InitialReviewPR != nil {
+			if rec.TaskType != domain.TaskPRReview || rec.TaskParentID != "" {
+				return false, domain.ErrTaskTypeIneligible
+			}
+			rec.ID = id
+			if rec.ReviewerHarness != "" {
+				if _, err := q.SetSessionReviewerConfig(ctx, gen.SetSessionReviewerConfigParams{ID: id, ReviewerHarness: rec.ReviewerHarness, ReviewerAgentConfig: mustMarshalAgentConfig(rec.ReviewerConfig), UpdatedAt: rec.UpdatedAt}); err != nil {
+					return false, err
+				}
+			}
+			if err := insertInitialReview(ctx, q, rec); err != nil {
+				return false, err
+			}
 		}
 		if rows > 0 && rec.AutoMergeEnabled {
 			if err := q.SetTaskAutoMerge(ctx, gen.SetTaskAutoMergeParams{TaskID: string(id), Enabled: true, State: "pending", Reason: "Waiting for tracked PRs and merge guards"}); err != nil {

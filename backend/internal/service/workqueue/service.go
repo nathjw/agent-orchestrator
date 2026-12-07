@@ -304,6 +304,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 		}
 		settings = &v
 	}
+	if err := s.validateReviewTarget(ctx, project, *settings); err != nil {
+		return out, invalid(err)
+	}
 	if err := settings.Validate(); err != nil {
 		return out, invalid(err)
 	}
@@ -357,6 +360,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	r.UpdatedAt = s.d.Now().UTC()
 	if in.Settings != nil {
 		r.Settings = *in.Settings
+	}
+	if err := s.validateReviewTarget(ctx, project, r.Settings); err != nil {
+		return r, invalid(err)
 	}
 	if err := r.Settings.Validate(); err != nil {
 		return r, invalid(err)
@@ -468,4 +474,20 @@ func (s *Service) Presets(ctx context.Context, id domain.SessionID) ([]domain.Ag
 		out = []domain.AgentPreset{}
 	}
 	return out, true, nil
+}
+
+func (s *Service) validateReviewTarget(ctx context.Context, project domain.ProjectID, settings domain.WorkQueueSettings) error {
+	if settings.Review == nil {
+		return nil
+	}
+	if err := settings.Review.Validate(settings.TaskType); err != nil {
+		return err
+	}
+	validator, ok := s.d.Runtime.(interface {
+		ValidateReviewTarget(context.Context, domain.ProjectID, domain.ReviewLaunch) error
+	})
+	if !ok {
+		return fmt.Errorf("PR target validation is unavailable on this host")
+	}
+	return validator.ValidateReviewTarget(ctx, project, *settings.Review)
 }

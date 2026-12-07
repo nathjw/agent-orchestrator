@@ -863,11 +863,10 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 
 	return (
 		<Section title={t("inspector.sessionControls")}>
-			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
-			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
+			{(!session.taskType || session.taskType === "implementation") ? <><AutoInjectCIPolicyControl hostId={hostId} session={session} /><AutoInjectReviewPolicyControl hostId={hostId} session={session} /></> : null}
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
 				terminateAction
-			) : (
+			) : session.taskType && session.taskType !== "implementation" ? null : (
 				<>
 					<InspectorPolicyRow
 						ariaLabel={t("inspector.terminateOnMerge")}
@@ -1681,7 +1680,7 @@ function ReviewsSection({
 		<>
 			{/* Running a review is an action; reading them is a list. The action stays
 			    on top, then one list carrying both sources keyed by PR. */}
-			<TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} />
+			{session.taskType !== "planning" ? <TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} /> : null}
 			{independent ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}
 			<ReviewPanel
 				autoReviewEnabled={autoReviewEnabled}
@@ -2338,7 +2337,7 @@ function ReviewPanel({
 							))}
 						</>
 						: null}
-					{!independent ? <InspectorPolicyRow
+					{(!session.taskType || session.taskType === "implementation") ? <InspectorPolicyRow
 						checked={autoReviewEnabled}
 						description={t("inspector.autoReviewDescription")}
 						disabled={isAutoReviewSaving}
@@ -2350,7 +2349,7 @@ function ReviewPanel({
 					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
 						<span className="text-sm text-settings-label">{t(independent ? "taskReview.title" : "inspector.review.session")}</span>
 						<div className="flex min-w-0 items-center justify-end gap-1.5">
-							{!independent || reviewRunning ? <Button
+							{(session.taskType !== "planning" && !independent) || reviewRunning ? <Button
 								aria-label={primaryReviewActionLabel}
 								className="shrink-0 gap-1 px-1.5 [&_svg]:size-icon-sm"
 								disabled={reviewRunning ? isLoading || isCancelling || isKilling : runDisabled || autoReviewEnabled}

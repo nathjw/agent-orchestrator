@@ -5,7 +5,7 @@ INSERT INTO review_targets(task_id,project_id,pr_url,provider,host,repo,number,s
 -- name: UpdateReviewTargetSnapshot :exec
 UPDATE review_targets SET snapshot_json=?,updated_at=? WHERE task_id=?;
 -- name: InsertReviewRequest :exec
-INSERT INTO review_requests(id,task_id,request_id,target_sha,snapshot_json,publish,created_at) VALUES(?,?,?,?,?,?,?);
+INSERT INTO review_requests(id,task_id,request_id,target_sha,snapshot_json,publish,created_at,brief) VALUES(?,?,?,?,?,?,?,?);
 -- name: GetReviewRequestByKey :one
 SELECT * FROM review_requests WHERE task_id=? AND request_id=?;
 -- name: GetReviewRequest :one

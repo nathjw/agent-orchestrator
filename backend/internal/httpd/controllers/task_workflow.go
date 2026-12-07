@@ -121,3 +121,7 @@ func (c *SessionsController) reviewSettings(w http.ResponseWriter, r *http.Reque
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
 }
+
+func (c *SessionsController) taskTypes(w http.ResponseWriter, r *http.Request) {
+	envelope.WriteJSON(w, http.StatusOK, TaskTypesResponse{Types: domain.TaskTypeOptions()})
+}

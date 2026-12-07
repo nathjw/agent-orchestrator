@@ -71,6 +71,7 @@ type Launcher interface {
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
+	ReviewBrief       string
 	Independent       bool
 	InternalOnly      bool
 	RunID             string

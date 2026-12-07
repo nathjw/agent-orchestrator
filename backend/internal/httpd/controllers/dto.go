@@ -41,6 +41,7 @@ type SubmitCoordinationRequest struct {
 
 // CoordinationSpawnRequest deliberately excludes internal queue launch flags.
 type CoordinationSpawnRequest struct {
+	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
 	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
@@ -65,7 +66,7 @@ type CoordinationSpawnRequest struct {
 func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
 	out := coordinationsvc.Input{Purpose: r.Purpose, RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
 	if p := r.Spawn; p != nil {
-		out.Spawn = &coordinationsvc.SpawnSpec{TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
+		out.Spawn = &coordinationsvc.SpawnSpec{Review: p.Review, TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
 	}
 	return out
 }
@@ -748,10 +749,11 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	TaskType           domain.TaskType `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoMerge          bool            `json:"autoMerge,omitempty"`
-	MaxCostUSD         *int64          `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	NotificationPolicy string          `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
+	Review             *domain.ReviewLaunch `json:"review,omitempty"`
+	TaskType           domain.TaskType      `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoMerge          bool                 `json:"autoMerge,omitempty"`
+	MaxCostUSD         *int64               `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	NotificationPolicy string               `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
 	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
@@ -1469,13 +1471,15 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
-	TaskType        domain.TaskType  `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoMerge       bool             `json:"autoMerge,omitempty"`
-	MaxCostUSD      *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
-	ProjectID       domain.ProjectID `json:"projectId"`
-	Brief           string           `json:"brief" maxLength:"102400"`
-	Branch          string           `json:"branch,omitempty" maxLength:"255"`
+	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
+	Review          *domain.ReviewLaunch   `json:"review,omitempty"`
+	TaskType        domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoMerge       bool                   `json:"autoMerge,omitempty"`
+	MaxCostUSD      *int64                 `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	ClientRequestID string                 `json:"clientRequestId,omitempty" maxLength:"128"`
+	ProjectID       domain.ProjectID       `json:"projectId"`
+	Brief           string                 `json:"brief" maxLength:"102400"`
+	Branch          string                 `json:"branch,omitempty" maxLength:"255"`
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
@@ -4695,4 +4699,9 @@ type DeliverPlanningResultRequest = domain.PlanningDelivery
 type ReviewSettingsRequest struct {
 	ExpectedRevision   int64 `json:"expectedRevision"`
 	AutoArchiveOnMerge *bool `json:"autoArchiveOnMerge"`
+}
+
+// TaskTypesResponse advertises supported creation workflows.
+type TaskTypesResponse struct {
+	Types []domain.TaskTypeOption `json:"types"`
 }

@@ -768,6 +768,7 @@ type ReviewRequest struct {
 	PublicationError string
 	State            string
 	CreatedAt        time.Time
+	Brief            string
 }
 
 type ReviewRun struct {

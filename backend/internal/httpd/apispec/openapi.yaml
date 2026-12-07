@@ -15321,6 +15321,19 @@ paths:
       summary: Cancel an unclaimed speculative task worktree
       tags:
       - projects
+  /api/v1/task-types:
+    get:
+      operationId: getTaskTypes
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskTypesResponse'
+          description: OK
+      summary: Supported task creation workflows
+      tags:
+      - sessions
   /api/v1/terminal-shells:
     get:
       operationId: listTerminalShells
@@ -19810,6 +19823,15 @@ components:
       - command
       - expectedRevision
       type: object
+    ControllersTaskTypesResponse:
+      properties:
+        types:
+          items:
+            $ref: '#/components/schemas/DomainTaskTypeOption'
+          type: array
+      required:
+      - types
+      type: object
     ControllersTaskWorkflowResponse:
       properties:
         task:
@@ -21039,6 +21061,8 @@ components:
           type: string
         requestedOutput:
           type: string
+        review:
+          $ref: '#/components/schemas/DomainReviewLaunch'
         taskParentId:
           type: string
         taskType:
@@ -21391,6 +21415,15 @@ components:
           type: string
         projectId:
           type: string
+        requestedOutput:
+          enum:
+          - artifact
+          - plan
+          - exploration
+          - work_proposals
+          type: string
+        review:
+          $ref: '#/components/schemas/DomainReviewLaunch'
         taskPreparation:
           type: string
         taskType:
@@ -21576,6 +21609,24 @@ components:
       - deliveredAt
       - current
       type: object
+    DomainReviewLaunch:
+      properties:
+        autoArchiveOnMerge:
+          type:
+          - "null"
+          - boolean
+        pr:
+          maxLength: 2048
+          minLength: 1
+          type: string
+        publish:
+          type: boolean
+        reviewer:
+          $ref: '#/components/schemas/DomainReviewerConfig'
+      required:
+      - pr
+      - publish
+      type: object
     DomainReviewerConfig:
       properties:
         agentConfig:
@@ -21684,6 +21735,20 @@ components:
       - revision
       - createdAt
       - updatedAt
+      type: object
+    DomainTaskTypeOption:
+      properties:
+        eligibility:
+          $ref: '#/components/schemas/TaskEligibility'
+        type:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
+      required:
+      - type
+      - eligibility
       type: object
     DomainTaskWorkflow:
       properties:
@@ -24344,6 +24409,8 @@ components:
       type: object
     ReviewRequest:
       properties:
+        brief:
+          type: string
         createdAt:
           format: date-time
           type: string
@@ -26806,6 +26873,8 @@ components:
           - exploration
           - work_proposals
           type: string
+        review:
+          $ref: '#/components/schemas/DomainReviewLaunch'
         taskParentId:
           type: string
         taskType:
@@ -28805,6 +28874,8 @@ components:
           - exploration
           - work_proposals
           type: string
+        review:
+          $ref: '#/components/schemas/DomainReviewLaunch'
         reviewer:
           $ref: '#/components/schemas/DomainReviewerConfig'
         taskAgents:

@@ -49,6 +49,7 @@ func (e *Engine) restoredReviewPolicy(ctx context.Context, worker domain.Session
 		}
 		if found {
 			spec.InternalOnly = !req.Publish
+			spec.ReviewBrief = req.Brief
 			return spec, nil
 		}
 	}

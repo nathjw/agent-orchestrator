@@ -2,11 +2,13 @@ package sessionmanager
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -146,4 +148,62 @@ func TestAppendAttachmentReferences(t *testing.T) {
 			t.Errorf("got %q, want %q", got, "brief")
 		}
 	})
+}
+
+func TestInitialReviewBriefKeepsDirectAttachments(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		for _, async := range []bool{false, true} {
+			t.Run(fmt.Sprintf("prepared=%t/async=%t", prepared, async), func(t *testing.T) {
+				m, st, _ := newChatManager(&recordingLauncher{})
+				m.dataDir = t.TempDir()
+				m.attachments = attachmentstore.New(m.dataDir)
+				m.workspace.(*fakeWorkspace).path = t.TempDir()
+				cfg := asyncChatSpawnConfig("Review against the attached specification and screenshot")
+				cfg.Async = async
+				cfg.TaskType = domain.TaskPRReview
+				cfg.Review = &domain.ReviewLaunch{Brief: cfg.Prompt, PR: "7"}
+				cfg.InitialReviewPR = &domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "head"}
+				cfg.Attachments = []ports.SpawnAttachment{{Ext: ".md", Data: []byte("specification")}, {Ext: ".png", Data: []byte("screenshot")}}
+				if prepared {
+					m.runBackground = func(work func()) { work() }
+					token, err := m.PrepareTaskWorkspace(t.Context(), st.projects[string(chatTestProject)])
+					if err != nil {
+						t.Fatal(err)
+					}
+					cfg.TaskPreparation = token
+				}
+				deferred := deferredBackground(m)
+				rec, _, _, err := m.Spawn(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				saved := st.sessions[rec.ID].InitialReviewBrief
+				for _, want := range []string{cfg.Prompt, ".ao/attachments/attachment-1.md", ".ao/attachments/attachment-2.png"} {
+					if strings.Count(saved, want) != 1 {
+						t.Fatalf("saved review brief lacks exact context %q: %q", want, saved)
+					}
+				}
+				if cfg.Review.Brief != cfg.Prompt {
+					t.Fatal("spawn mutated the caller's review configuration")
+				}
+				for _, work := range *deferred {
+					work()
+				}
+				stored := st.sessions[rec.ID]
+				// Review recovery can restore these same durable references without the upload request.
+				if err := os.RemoveAll(filepath.Join(stored.Metadata.WorkspacePath, attachmentsDir)); err != nil {
+					t.Fatal(err)
+				}
+				if err := m.restoreAttachments(t.Context(), rec.ID, ports.WorkspaceInfo{Path: stored.Metadata.WorkspacePath}); err != nil {
+					t.Fatal(err)
+				}
+				for name, want := range map[string]string{"attachment-1.md": "specification", "attachment-2.png": "screenshot"} {
+					got, err := os.ReadFile(filepath.Join(stored.Metadata.WorkspacePath, attachmentsDir, name))
+					if err != nil || string(got) != want {
+						t.Fatalf("restored %s: %q, %v", name, got, err)
+					}
+				}
+			})
+		}
+	}
 }

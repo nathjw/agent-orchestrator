@@ -35,7 +35,11 @@ func (s *Service) reconcileRequestedReviews(ctx context.Context) error {
 			failures = append(failures, store.FailReviewRequest(ctx, req.ID, "cancelled", "Task no longer permits review execution"))
 			continue
 		}
-		if rec.ExecutionBlocked() {
+		if rec.ProvisionState == domain.SessionProvisionFailed {
+			failures = append(failures, store.FailReviewRequest(ctx, req.ID, "failed", "Task workspace preparation failed"))
+			continue
+		}
+		if (rec.ClientRequestID != "" && !rec.ClientRequestCommitted) || rec.ExecutionBlocked() || rec.ProvisionState.IsProvisioning() || rec.IsTaskPreparation || rec.Metadata.WorkspacePath == "" {
 			continue
 		}
 		_, err = s.engineTrigger(ctx, req.TaskID, reviewcore.TriggerOptions{RequestedReview: &req, Source: domain.ReviewTriggerManual, Rerun: true})

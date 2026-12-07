@@ -8,7 +8,7 @@ import { useSettings } from "../../renderer/hooks/useSettings";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import { defaultsConfig, emptyProjectDefaults, readProjectDefaults, resolveRemoteModels } from "./project-defaults";
-import { readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
+import { normalizeWorkItemSettings, readWorkItemDefaults, saveWorkItemDefaults } from "./work-item-defaults";
 import { WorkItemSettingsFields, type WorkItemSettings } from "./WorkItemSettingsFields";
 
 /** Host templates live on this desktop. Project copies live on the owning daemon. */
@@ -40,6 +40,7 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
  });
  useEffect(()=>{if(!connected||!query.data)onSaveState({phase:"idle"});},[connected,query.data,onSaveState]);
  const save=async(value:WorkItemSettings)=>{
+ value=normalizeWorkItemSettings(value);
   if(!projectId){saveWorkItemDefaults(hostId,value);cache.setQueryData(queryKey,value);return value;}
   const client=clientForHost(hostId);
   const current=await client.GET("/api/v1/projects/{id}",{params:{path:{id:projectId}}});
