@@ -756,3 +756,23 @@ func TestProjectRemove_YesSkipsConfirmationAndSupportsBackendRemoveEnvelope(t *t
 		t.Fatalf("--yes output should skip prompt and print removal:\n%s", out)
 	}
 }
+
+func TestProjectQueueReviewDefaultsRoundTrip(t *testing.T) {
+	raw := `{"workQueueDefaults":{"review":{"pr":"https://github.com/example/repo/pull/1","publish":false,"autoArchiveOnMerge":false,"reviewer":{"harness":"codex","agentConfig":{"model":"fixture","effort":"high"}}}}}`
+	var config projectConfig
+	if err := json.Unmarshal([]byte(raw), &config); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got domain.ProjectConfig
+	if err := json.Unmarshal(encoded, &got); err != nil {
+		t.Fatal(err)
+	}
+	review := got.WorkQueueDefaults.Review
+	if review == nil || review.PR != "https://github.com/example/repo/pull/1" || review.Publish || review.AutoArchiveOnMerge == nil || *review.AutoArchiveOnMerge || review.Reviewer == nil || review.Reviewer.AgentConfig.Effort != "high" {
+		t.Fatalf("lost queue review defaults: %s", encoded)
+	}
+}
