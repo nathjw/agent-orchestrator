@@ -86,15 +86,13 @@ type conversation struct {
 	// token-usage reports; zero means it has not reported one yet.
 	contextTokens int64
 	contextWindow int64
-	// contextAtTurnStart is contextTokens as it stood when the current provider turn
-	// began. It is the "before" half of a compaction reclaim: a compaction runs as
-	// its own provider turn, so the figure captured at that turn's start is the
-	// context position the compaction is about to shrink.
+	// contextAtTurnStart is the fallback reclaim baseline when the provider did
+	// not report a compaction item starting. Automatic compactions within a turn
+	// instead capture their own starting context position.
 	contextAtTurnStart int64
-	// compactedTurn is the last turn a compaction was reported for, so a provider
-	// build that emits both the notification and the item reports one compaction
-	// once.
-	compactedTurn string
+	// Only compaction-bearing thread/turn pairs are tracked. Item identity settles
+	// every start, while the latest item correlates the item-less legacy notice.
+	compactions map[string]*compactionProgress
 
 	pumpDone     chan struct{}
 	eventsMu     sync.RWMutex
@@ -248,8 +246,7 @@ func (c *conversation) pump() {
 			if ev.Kind == ports.ChatEventTurnStarted && ev.ProviderTurnID != "" && rootConversation {
 				c.mu.Lock()
 				c.activeTurn = ev.ProviderTurnID
-				// Snapshot the context position this turn starts from. Cheap on every
-				// turn, and the only way to know what a compaction reclaimed.
+				// Keep a fallback baseline for providers that omit compaction item starts.
 				c.contextAtTurnStart = c.contextTokens
 				c.mu.Unlock()
 			}
@@ -260,8 +257,15 @@ func (c *conversation) pump() {
 				}
 				c.mu.Unlock()
 			}
+			if ev.Kind == ports.ChatEventActivityStarted && ev.ActivityKind == domain.ActivityKindSystem {
+				var detail struct{ Event string }
+				_ = json.Unmarshal(ev.Detail, &detail)
+				if detail.Event == "compaction.started" && !c.startCompaction(key, ev.ProviderItemID) {
+					continue
+				}
+			}
 			if ev.Kind == ports.ChatEventCompacted {
-				settled, ok := c.settleCompaction(ev)
+				settled, ok := c.settleCompaction(key, ev)
 				if !ok {
 					continue
 				}
@@ -649,6 +653,41 @@ func (c *conversation) trackContext(n notification) {
 	}
 }
 
+type compactionItemProgress struct {
+	before    int64
+	completed bool
+}
+
+type compactionProgress struct {
+	items           map[string]*compactionItemProgress
+	latestItemID    string
+	legacyCompleted bool
+}
+
+// compactionProgressLocked requires c.mu. The key includes thread and turn so
+// child-thread notifications cannot consume the root's completion identity.
+func (c *conversation) compactionProgressLocked(key string) *compactionProgress {
+	if c.compactions == nil {
+		c.compactions = make(map[string]*compactionProgress)
+	}
+	if c.compactions[key] == nil {
+		c.compactions[key] = &compactionProgress{items: make(map[string]*compactionItemProgress)}
+	}
+	return c.compactions[key]
+}
+
+func (c *conversation) startCompaction(key, itemID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	progress := c.compactionProgressLocked(key)
+	if progress.items[itemID] != nil {
+		return false // A replay must not reopen an already completed activity.
+	}
+	progress.items[itemID] = &compactionItemProgress{before: c.contextTokens}
+	progress.latestItemID = itemID
+	return true
+}
+
 // settleCompaction fills in what a compaction reclaimed, or reports false for one
 // already accounted for.
 //
@@ -657,16 +696,44 @@ func (c *conversation) trackContext(n notification) {
 // item carries only its own id. The reduced token figure arrives as an ordinary
 // token-usage report between the item starting and completing, so by the time this
 // runs the "after" side is already known.
-func (c *conversation) settleCompaction(ev ports.ChatEvent) (ports.ChatEvent, bool) {
+func (c *conversation) settleCompaction(key string, ev ports.ChatEvent) (ports.ChatEvent, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if ev.ProviderTurnID != "" && ev.ProviderTurnID == c.compactedTurn {
-		return ports.ChatEvent{}, false
-	}
-	c.compactedTurn = ev.ProviderTurnID
-
+	progress := c.compactionProgressLocked(key)
 	before, after, window := c.contextAtTurnStart, c.contextTokens, c.contextWindow
+	if ev.ProviderItemID == "" {
+		if progress.latestItemID != "" {
+			// Either spelling can finish the running item; its later duplicate
+			// must not create a second boundary or leave the start running.
+			ev.ProviderItemID = progress.latestItemID
+		} else {
+			if progress.legacyCompleted {
+				return ports.ChatEvent{}, false
+			}
+			progress.legacyCompleted = true
+		}
+	}
+	if ev.ProviderItemID != "" {
+		item := progress.items[ev.ProviderItemID]
+		if item == nil {
+			item = &compactionItemProgress{before: before}
+			progress.items[ev.ProviderItemID] = item
+			// A legacy-only completion already published a boundary, without a
+			// start to settle. Consume its later item identity exactly once.
+			if progress.latestItemID == "" && progress.legacyCompleted {
+				item.completed = true
+				progress.latestItemID = ev.ProviderItemID
+				return ports.ChatEvent{}, false
+			}
+			progress.latestItemID = ev.ProviderItemID
+		}
+		if item.completed {
+			return ports.ChatEvent{}, false
+		}
+		item.completed = true
+		before = item.before
+	}
 	ev.Summary = compactionSummary(before, after)
 
 	detail := map[string]any{}
