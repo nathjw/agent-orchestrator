@@ -29,6 +29,7 @@ func TestFindSharedFixtures(t *testing.T) {
 	var fixtures []struct {
 		Name, Source, Query string
 		Markdown            bool
+		UserMarkdown        bool
 		Blocks              []string
 		Ranges              []struct{ Block, Start, End int }
 	}
@@ -38,13 +39,16 @@ func TestFindSharedFixtures(t *testing.T) {
 	for _, fixture := range fixtures {
 		t.Run(fixture.Name, func(t *testing.T) {
 			blocks := FindBlocks(fixture.Source, fixture.Markdown)
+			if fixture.UserMarkdown {
+				blocks = FindUserBlocks(fixture.Source)
+			}
 			if !reflect.DeepEqual(blocks, fixture.Blocks) {
 				t.Fatalf("blocks = %#v; want %#v", blocks, fixture.Blocks)
 			}
 			role := domain.MessageRoleUser
-			if fixture.Markdown {
+			if fixture.Markdown && !fixture.UserMarkdown {
 				role = domain.MessageRoleAssistant
-			} else if !reflect.DeepEqual(FindUserBlocks(fixture.Source), fixture.Blocks) {
+			} else if !fixture.UserMarkdown && !reflect.DeepEqual(FindUserBlocks(fixture.Source), fixture.Blocks) {
 				// A person's message is searched as the light Markdown its bubble
 				// renders; a plain fixture that subset reshapes has no message form.
 				return

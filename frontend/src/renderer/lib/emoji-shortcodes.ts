@@ -15,10 +15,21 @@ export function replaceEmojiShortcodes(text: string): string {
 /** Display-only conversion: code, math, HTML and link destinations stay literal. */
 export function remarkEmojiShortcodes() {
 	return (tree: Root) => {
+		const definitions = new Map<string, string>();
+		function collectDefinitions(node: Root | RootContent) {
+			if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+			if ("children" in node) node.children.forEach(collectDefinitions);
+		}
+		collectDefinitions(tree);
+
 		function walk(node: Root | RootContent) {
-			// Autolinks display the destination itself, which must remain readable verbatim.
-			if (node.type === "link" && node.children.length === 1 &&
-				node.children[0].type === "text" && node.children[0].value === node.url) return;
+			// Literal destination labels stay readable, including GFM's implicit
+			// http:// prefix and links resolved through a reference definition.
+			if ((node.type === "link" || node.type === "linkReference") && node.children.every(child => child.type === "text")) {
+				const label = node.children.map(child => child.type === "text" ? child.value : "").join("");
+				const destination = node.type === "link" ? node.url : definitions.get(node.identifier);
+				if (destination === label || /^www\./i.test(label) && destination === `http://${label}`) return;
+			}
 			if (node.type === "text") node.value = replaceEmojiShortcodes(node.value);
 			else if ("children" in node) node.children.forEach(walk);
 		}

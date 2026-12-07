@@ -86,7 +86,23 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 	var body strings.Builder
 	// Where the current block shows its text as written: code spans and link labels.
 	var literal [][2]int
+	// Goldmark splits unmatched delimiters (such as shortcode underscores) into
+	// adjacent text nodes. Convert their complete run, never across AST boundaries.
+	var prose strings.Builder
+	var proseLiteral bool
+	flushProse := func() {
+		if prose.Len() == 0 {
+			return
+		}
+		value := replaceEmojiShortcodes(unescapeFindText(prose.String()))
+		if proseLiteral {
+			literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
+		}
+		body.WriteString(value)
+		prose.Reset()
+	}
 	flush := func() {
+		flushProse()
 		if body.Len() > 0 {
 			block := body.String()
 			if user {
@@ -100,6 +116,9 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 		literal = literal[:0]
 	}
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if _, text := node.(*ast.Text); !text {
+			flushProse()
+		}
 		if !entering {
 			if node.Type() == ast.TypeBlock {
 				flush()
@@ -115,6 +134,14 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			body.Write(n.Label(input))
+		case *ast.Link:
+			if label, ok := findLiteralLinkLabel(n, input); ok {
+				if user {
+					literal = append(literal, [2]int{body.Len(), body.Len() + len(label)})
+				}
+				body.WriteString(label)
+				return ast.WalkSkipChildren, nil
+			}
 		case *ast.FencedCodeBlock:
 			flush()
 			language := strings.ToLower(string(n.Language(input)))
@@ -151,21 +178,17 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
 			value := string(n.Segment.Value(input))
-			// Goldmark retains backslash escapes and entities in ordinary text.
-			_, code := node.Parent().(*ast.CodeSpan)
-			if !code {
-				value = unescapeFindText(value)
-				// The renderer leaves a link's literal destination label unchanged.
-				link, linked := node.Parent().(*ast.Link)
-				if !linked || link.FirstChild() != node || link.LastChild() != node || string(link.Destination) != value {
-					value = replaceEmojiShortcodes(value)
+			if _, code := node.Parent().(*ast.CodeSpan); code {
+				if user {
+					literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
 				}
+				body.WriteString(value)
+			} else {
+				proseLiteral = user && findInsideLink(node)
+				prose.WriteString(value)
 			}
-			if user && (code || findInsideLink(node)) {
-				literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
-			}
-			body.WriteString(value)
 			if n.SoftLineBreak() || n.HardLineBreak() {
+				flushProse()
 				body.WriteByte('\n')
 			}
 		case *ast.String:
@@ -196,6 +219,22 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 	})
 	flush()
 	return blocks
+}
+
+// Compare the complete, decoded plain label, regardless of Goldmark text splits.
+// Formatted labels remain prose; autolinks are handled separately by the walker.
+func findLiteralLinkLabel(link *ast.Link, input []byte) (string, bool) {
+	var label strings.Builder
+	for child := link.FirstChild(); child != nil; child = child.NextSibling() {
+		text, ok := child.(*ast.Text)
+		if !ok || text.SoftLineBreak() || text.HardLineBreak() {
+			return "", false
+		}
+		label.Write(text.Segment.Value(input))
+	}
+	value := unescapeFindText(label.String())
+	destination := unescapeFindText(string(link.Destination))
+	return value, destination == value || strings.HasPrefix(strings.ToLower(value), "www.") && destination == "http://"+value
 }
 
 func findInsideLink(node ast.Node) bool {

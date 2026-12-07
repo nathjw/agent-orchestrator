@@ -1,3 +1,4 @@
+import findFixtures from "../../../../../test/chat-find.json";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -82,6 +83,13 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
+	it.each(findFixtures.filter(fixture => fixture.name.startsWith("emoji ")))("matches search projection: $name", fixture => {
+		const Renderer = "userMarkdown" in fixture && fixture.userMarkdown ? UserMarkdown : ChatMarkdown;
+		const { container } = render(<Renderer text={fixture.source} />);
+		// CodeBlock drops the fence's final newline; prose and offsets stay exact.
+		expect(renderedFindBlocks(container).map(block => block.text)).toEqual(fixture.blocks.map(block => block.replace(/\n$/, "")));
+	});
+
 	it.each([ChatMarkdown, UserMarkdown, OriginPreviewMarkdown, ActivityTitle])("renders emoji shortcodes in every prose renderer (%s)", Renderer => {
 		const { container } = render(<Renderer text=":robot: **Hello :tada:** :+1: :not_an_emoji: 🤖" />);
 		expect(container).toHaveTextContent("🤖 Hello 🎉 👍 :not_an_emoji: 🤖");
