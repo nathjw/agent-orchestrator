@@ -556,6 +556,9 @@ export function SessionArtifactsView({
 	const [imageContent, setImageContent] = useState<HTMLDivElement | null>(null);
 	const imageOpener = useRef<HTMLElement | null>(null);
 	const retainedState = useArtifactInspectorState(session.id, hostId);
+	// Embedded libraries have no inspector provider, but query refreshes must
+	// still leave a consumed request (and its gallery position) alone.
+	const consumedRequestKeys = useRef(new Map<string, number>());
 	const [selectedPath, setSelectedPath] = useState<string | null>(retainedState?.selectedPath ?? null);
 	// A file a request opened before the session listed it, until the list has
 	// it. Only that file gets the not-listed-yet note: one that leaves the list
@@ -621,15 +624,17 @@ export function SessionArtifactsView({
 	}, [imageContent, onViewerEngagedChange]);
 	const exitFullscreen = useMemo(() => () => setFullscreen(false), []);
 	useEffect(() => {
-		if (request && (!retainedState || request.key !== retainedState.requestKey)) {
+		const consumedKey = retainedState ? retainedState.requestKey : consumedRequestKeys.current.get(uiKey);
+		if (request && request.key !== consumedKey) {
 			if (retainedState) retainedState.requestKey = request.key;
+			else consumedRequestKeys.current.set(uiKey, request.key);
 			setImageSelection(null);
 			setEditingPath(null);
 			setHtmlSourcePath(null);
 			setSelectedPath(request.path);
 			setAwaitedPath(request.path);
 		}
-	}, [request, retainedState]);
+	}, [request, retainedState, uiKey]);
 
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.

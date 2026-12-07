@@ -790,6 +790,38 @@ it.each([false, true])("opens an inspector image request expanded (delayed regis
 	expect(screen.getByRole("list")).toBeInTheDocument();
 });
 
+it.each(["dismissed", "navigated"])("does not replay a %s image request on library refresh without a state provider", async (state) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png");
+	const second = galleryImage("second.svg");
+	// ArtifactLibrary allocates a new request object on every query refresh.
+	const ui = (key = 1, hostId = "host-a", sessionId = "sess-1") => <SessionArtifactsView
+		hostId={hostId} request={{ key, path: first.path }}
+		session={{ ...session([{ ...first }, { ...second }]), id: sessionId }} />;
+	const view = renderView(ui());
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	if (state === "dismissed") await user.keyboard("{Escape}");
+	else await user.keyboard("{ArrowRight}");
+	view.rerender(ui());
+	if (state === "dismissed") expect(screen.queryByRole("dialog")).toBeNull();
+	else {
+		const dialog = screen.getByRole("dialog", { name: second.name });
+		expect(dialog).toHaveClass("h-svh", "w-screen");
+		expect(within(dialog).getByText("2 / 2")).toBeInTheDocument();
+	}
+	// A genuinely new request must still open, even for the same path.
+	view.rerender(ui(2));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	await user.keyboard("{Escape}");
+	// Identical request keys on another host or session are independent.
+	view.rerender(ui(2, "host-b"));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	await user.keyboard("{Escape}");
+	view.rerender(ui(2, "host-b", "sess-2"));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+});
+
 it("opens a linked supporting image alone, while explicit feedback still opens its file view", async () => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
