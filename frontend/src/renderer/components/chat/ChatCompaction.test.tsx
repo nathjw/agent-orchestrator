@@ -139,6 +139,17 @@ describe("compaction progress", () => {
 		expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
 	});
 
+	it("clears automatic compaction progress while the enclosing turn keeps running", () => {
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot([assistantSaid, started], [turn])} />);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Compacting conversation history$/);
+		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot([
+			assistantSaid, compaction({ turnId: turn.id, revision: 1 }),
+		], [turn])} /></TooltipProvider>);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
+		expect(screen.queryByText("Compacting conversation history")).not.toBeInTheDocument();
+		expect(screen.getByText("The conversation history was compacted")).toBeInTheDocument();
+	});
+
 	it.each(["completed", "interrupted", "failed"] as const)("clears progress when compaction is %s", async (state) => {
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot([assistantSaid, started], [turn])} />);
 		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot([
