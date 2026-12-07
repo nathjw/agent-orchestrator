@@ -626,6 +626,7 @@ func Run() (retErr error) {
 	// Reconcile dispatches per-task jobs. Joining this scanner never joins a
 	// provider's cancellation-independent close; pending stops recover on boot.
 	defer func() { cancelBudget(); <-budgetDone }()
+	chatSvc.SetArtifactRegistrar(sessionSvc.RegisterRetainedArtifact)
 	sessionForkSvc := wireSessionFork(store, sessionSvc, wiredSessMgr, chatSvc, chatDrivers, agentAccountSvc, lcStack.ArtifactVersions, lifecycleMessenger, log)
 	chatSvc.SetUsageLimitAccounts(agentAccountSvc)
 	if mover, ok := wiredSessMgr.(chatsvc.AccountHandoffMover); ok {
@@ -721,7 +722,7 @@ func Run() (retErr error) {
 		return errors.New("wire report delivery: session manager lacks semantic send support")
 	}
 	var reportCoordinator *reportsvc.Coordinator
-	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, Artifacts: chatSvc, OnCreated: func(domain.ReportRecord) {
+	reportSvc := reportsvc.New(reportsvc.Deps{Store: store, OnCreated: func(domain.ReportRecord) {
 		if reportCoordinator != nil {
 			reportCoordinator.Wake()
 		}

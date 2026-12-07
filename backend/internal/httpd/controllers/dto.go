@@ -710,15 +710,21 @@ type SessionArtifactView struct {
 // RegisterArtifactsRequest is the body of POST
 // /api/v1/sessions/{sessionId}/artifact-registrations.
 type RegisterArtifactsRequest struct {
-	Paths []string `json:"paths" description:"Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it."`
+	Show      bool     `json:"show,omitempty"`
+	Title     string   `json:"title,omitempty" maxLength:"200"`
+	RequestID string   `json:"requestId,omitempty" maxLength:"128"`
+	Paths     []string `json:"paths" description:"Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it."`
 }
 
 // RegisterArtifactsResponse reports what a registration did, so the agent can
 // see what stays unlisted.
 type RegisterArtifactsResponse struct {
-	Registered     []string `json:"registered" description:"The requested paths, relative to the artifact directory."`
-	OtherFiles     int      `json:"otherFiles" description:"How many of the session's files are not registered."`
-	OtherRootFiles []string `json:"otherRootFiles" description:"The unregistered files at the root of the artifact directory."`
+	RequestID      string                     `json:"requestId"`
+	Artifacts      []domain.ArtifactReference `json:"artifacts"`
+	Partial        bool                       `json:"partial"`
+	Registered     []string                   `json:"registered" description:"The requested paths, relative to the artifact directory."`
+	OtherFiles     int                        `json:"otherFiles" description:"How many of the session's files are not registered."`
+	OtherRootFiles []string                   `json:"otherRootFiles" description:"The unregistered files at the root of the artifact directory."`
 }
 
 // ListSessionsResponse is the body of GET /api/v1/sessions.
@@ -3915,20 +3921,23 @@ type ConversationTurnIDParam struct {
 // PublishRenderRequest is a self-contained HTML page an agent shows inline in
 // its chat thread.
 type PublishRenderRequest struct {
-	HTML   string `json:"html" description:"A complete, self-contained HTML document after local image embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880 UTF-8 bytes)."`
-	Title  string `json:"title" description:"Short name for the page."`
-	Height int    `json:"height,omitempty" description:"First-paint frame height in CSS pixels, clamped to 80-2000; the frame then fits the page."`
+	RequestID string `json:"requestId,omitempty" maxLength:"128"`
+	HTML      string `json:"html" description:"A complete, self-contained HTML document after local image embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880 UTF-8 bytes)."`
+	Title     string `json:"title" description:"Short name for the page."`
+	Height    int    `json:"height,omitempty" description:"First-paint frame height in CSS pixels, clamped to 80-2000; the frame then fits the page."`
 	// Artifact keeps the page as a session artifact too. A failed save does not fail the publish.
 	Artifact bool `json:"artifact,omitempty" description:"Also keep the page as a session artifact, a deliverable the user keeps."`
 }
 
 // PublishRenderResponse names the stored page and the timeline row showing it.
 type PublishRenderResponse struct {
-	RenderID      string `json:"renderId"`
-	ActivityID    string `json:"activityId"`
-	Path          string `json:"path"`
-	ArtifactPath  string `json:"artifactPath,omitempty" description:"With artifact: the absolute path of the kept page."`
-	ArtifactError string `json:"artifactError,omitempty" description:"With artifact: why the page was not kept. The page is still published."`
+	RequestID     string                   `json:"requestId"`
+	Artifact      domain.ArtifactReference `json:"artifact"`
+	RenderID      string                   `json:"renderId"`
+	ActivityID    string                   `json:"activityId"`
+	Path          string                   `json:"path"`
+	ArtifactPath  string                   `json:"artifactPath,omitempty" description:"With artifact: the absolute path of the kept page."`
+	ArtifactError string                   `json:"artifactError,omitempty" description:"With artifact: why the page was not kept. The page is still published."`
 }
 
 // SaveRenderArtifactRequest keeps a published render as a session artifact.
@@ -3938,8 +3947,12 @@ type SaveRenderArtifactRequest struct {
 
 // SaveRenderArtifactResponse names the file the render was kept as.
 type SaveRenderArtifactResponse struct {
-	Path string `json:"path" description:"The file, relative to the session's artifact directory."`
-	Name string `json:"name"`
+	Saved             bool                     `json:"saved"`
+	Registered        bool                     `json:"registered"`
+	RegistrationError string                   `json:"registrationError,omitempty"`
+	Artifact          domain.ArtifactReference `json:"artifact"`
+	Path              string                   `json:"path" description:"The file, relative to the session's artifact directory."`
+	Name              string                   `json:"name"`
 }
 
 // RenderIDParam names a published render.

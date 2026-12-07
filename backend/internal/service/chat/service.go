@@ -55,6 +55,8 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	renderSaveMu           sync.Mutex
+	registerArtifact       func(context.Context, domain.SessionID, domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error)
 	findMu                 sync.Mutex
 	findCache              map[string]cachedFind
 	store                  Store

@@ -122,3 +122,17 @@ it("caps active pages at three and admits a waiting page after an explicit close
 	expect(document.querySelectorAll("iframe")).toHaveLength(3);
 	expect(screen.queryByTitle("Page 1")).toBeNull();
 });
+
+it("registers Save as artifact and preserves the frame on registration failure", async () => {
+ const hosts = await import("../../renderer/lib/host-clients");
+ const post = vi.fn().mockResolvedValueOnce({ data: { saved: true, registered: false, registrationError: "registration_failed" } }).mockResolvedValueOnce({ data: { saved: true, registered: true } });
+ vi.spyOn(hosts, "clientForSessionHost").mockReturnValue({ POST: post } as never);
+ const { frame, user } = await preview();
+ await user.click(screen.getByRole("button", { name: "Save as artifact" }));
+ await screen.findByRole("status");
+ expect(screen.getByTitle("HTML page")).toBe(frame);
+ await user.click(screen.getByRole("button", { name: "Save as artifact" }));
+ expect(await screen.findByRole("button", { name: "Saved in Artifacts" })).toBeDisabled();
+ expect(screen.getByTitle("HTML page")).toBe(frame);
+ expect(post).toHaveBeenLastCalledWith("/api/v1/sessions/{sessionId}/renders/{renderId}/artifact", { params: { path: { sessionId: "session", renderId: "page" } }, body: { title: "HTML page" } });
+});

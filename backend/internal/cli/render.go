@@ -12,7 +12,10 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -21,18 +24,21 @@ const (
 )
 
 type renderAPIRequest struct {
-	HTML     string `json:"html"`
-	Title    string `json:"title"`
-	Height   int    `json:"height"`
-	Artifact bool   `json:"artifact,omitempty"`
+	RequestID string `json:"requestId"`
+	HTML      string `json:"html"`
+	Title     string `json:"title"`
+	Height    int    `json:"height"`
+	Artifact  bool   `json:"artifact,omitempty"`
 }
 
 type renderAPIResponse struct {
-	RenderID      string `json:"renderId"`
-	ActivityID    string `json:"activityId"`
-	Path          string `json:"path"`
-	ArtifactPath  string `json:"artifactPath"`
-	ArtifactError string `json:"artifactError"`
+	RequestID     string                   `json:"requestId"`
+	Artifact      domain.ArtifactReference `json:"artifact"`
+	RenderID      string                   `json:"renderId"`
+	ActivityID    string                   `json:"activityId"`
+	Path          string                   `json:"path"`
+	ArtifactPath  string                   `json:"artifactPath"`
+	ArtifactError string                   `json:"artifactError"`
 }
 
 func newRenderCommand(ctx *commandContext) *cobra.Command {
@@ -47,8 +53,8 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			"or restate the page in it.\n\n" +
 			"The file must be one self-contained HTML document (inline <style> and <script>,\n" +
 			"at most 5 MiB / 5,242,880 UTF-8 bytes before image embedding).\n" +
-			"Remote https:// resources such as a CDN chart library load\n" +
-			"as-is; relative URLs do not resolve. A local image given by absolute path\n" +
+			"Sibling and network resources are blocked; embed all dependencies.\n" +
+			" A local image given by absolute path\n" +
 			"(src=\"/abs/shot.png\", CSS url(/abs/bg.webp), or a JS string) is put into\n" +
 			"the page, up to 10 MiB each and 25 MiB for the expanded page.\n" +
 			"Orchestrator stores its own copy, so write the\n" +
@@ -70,6 +76,8 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			return ctx.publishRender(cmd, args[0], title, height, artifact)
 		},
 	}
+	cmd.Flags().String("request-id", "", "Exact retry ID; reuse with identical arguments")
+	cmd.Flags().Bool("json", false, "Return render and retention state as JSON")
 	cmd.Flags().StringVar(&title, "title", "", "short name for the page (required)")
 	cmd.Flags().IntVar(&height, "height", defaultRenderHeight, "first-paint frame height in CSS pixels, 80-2000; the frame then fits the page")
 	cmd.Flags().BoolVar(&artifact, "artifact", false, "also keep the page as a session artifact; only when the user asks to keep it")
@@ -127,9 +135,13 @@ func (c *commandContext) publishRender(cmd *cobra.Command, file, title string, h
 	if err != nil {
 		return err
 	}
-	resp, err := c.postRender(cmd.Context(), sessionID, html, title, height, artifact)
+	requestID, _ := cmd.Flags().GetString("request-id")
+	resp, err := c.postRender(cmd.Context(), sessionID, html, title, height, artifact, requestID)
 	if err != nil {
 		return err
+	}
+	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+		return writeJSON(cmd.OutOrStdout(), resp)
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), renderShownText(resp.RenderID)); err != nil {
 		return err
@@ -148,7 +160,7 @@ func (c *commandContext) publishRender(cmd *cobra.Command, file, title string, h
 
 // postRender inlines a page's local images and shows it in the session's
 // thread. ao render and the html_render MCP tool both publish through it.
-func (c *commandContext) postRender(ctx context.Context, sessionID, html, title string, height int, artifact bool) (renderAPIResponse, error) {
+func (c *commandContext) postRender(ctx context.Context, sessionID, html, title string, height int, artifact bool, requestIDs ...string) (renderAPIResponse, error) {
 	var resp renderAPIResponse
 	html, missing, err := inlineLocalImages(html)
 	if err != nil {
@@ -157,8 +169,15 @@ func (c *commandContext) postRender(ctx context.Context, sessionID, html, title 
 	if len(missing) > 0 {
 		return resp, usageError{missingImagesError(missing)}
 	}
+	requestID := ""
+	if len(requestIDs) > 0 {
+		requestID = requestIDs[0]
+	}
+	if requestID == "" {
+		requestID = uuid.NewString()
+	}
 	path := "sessions/" + url.PathEscape(sessionID) + "/renders"
-	err = c.postJSON(ctx, path, renderAPIRequest{HTML: html, Title: title, Height: height, Artifact: artifact}, &resp)
+	err = c.postJSON(ctx, path, renderAPIRequest{RequestID: requestID, HTML: html, Title: title, Height: height, Artifact: artifact}, &resp)
 	return resp, err
 }
 
@@ -166,23 +185,13 @@ func renderShownText(renderID string) string {
 	return fmt.Sprintf("Shown above your reply (render %s). Do not describe the page; add only what it does not say.", renderID)
 }
 
-// renderArtifactLine reports where a publish kept the page as an artifact, or
-// why it did not; it is empty when no artifact was asked for. A kept page is not
-// registered, and in a session that registered anything else it is not listed,
-// so the line gives the agent the command while it is still acting on the render.
+// renderArtifactLine reports retention independently from the successful inline render.
 func renderArtifactLine(resp renderAPIResponse) string {
-	switch {
-	case resp.ArtifactPath != "":
-		return "saved as artifact: " + resp.ArtifactPath + "\nto list it as an artifact, run: ao artifact add " + quoteShellArg(resp.ArtifactPath)
-	case resp.ArtifactError != "":
-		return "warning: not saved as artifact: " + resp.ArtifactError
+	if resp.ArtifactError != "" {
+		return "Inline render succeeded; artifact retention incomplete: " + resp.ArtifactError + " (saved path: " + resp.ArtifactPath + ")"
+	}
+	if resp.Artifact.Registered {
+		return "Saved and registered: " + resp.Artifact.Href
 	}
 	return ""
-}
-
-// quoteShellArg single-quotes value for a POSIX shell. The path it quotes holds
-// the page title, which can repeat text from a document, and the agent runs what
-// it is given, so double quotes would leave "$(...)" and backticks live.
-func quoteShellArg(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

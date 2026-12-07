@@ -210,6 +210,14 @@ the project's worker-request or ask-before-review policy applies.
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads.
 
+`ao artifact add FILE --show --request-id ID` and native `artifact_present`
+register and deliberately present through one durable operation. Exact retries
+return saved outcomes; partial presentation success never hides successful
+registration. Titles require one path. Retained renders register automatically.
+Reports carry status and references only, without creating previews. See the
+[artifact contract](../backend/internal/skillassets/using-ao/commands/artifact.md)
+for result fields, retry rules, size limits and partial-success exits.
+
 Chat resolves canonical artifact links and Markdown image sources through the
 source host and the artifact's owner, including archived task agents. For example,
 `![Caption](ao://sessions/project/owner/artifacts/diagram.png)` embeds the image;

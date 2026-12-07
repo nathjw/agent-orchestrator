@@ -21,7 +21,7 @@ vi.mock("../../lib/use-session-link-navigation", () => ({ useSessionLinkSource: 
 vi.mock("../ArtifactThumbnail", () => ({ ArtifactThumbnail: () => <img alt="" data-testid="thumbnail" /> }));
 const href = (path: string, owner = "owner") => `ao://sessions/project/${owner}/artifacts/${path}`;
 const file = (path: string) => ({ id: path, path, name: path, size: 10, kind: path.endsWith("html") ? "html" as const : "file" as const, updatedAt: "now", registered: true, rawUrl: `http://daemon/api/v1/sessions/owner/preview/files/${path}?source=artifact&raw=true` });
-let files = [file("before.png"), file("after.png"), file("page.html")];
+let files: import("../../types/workspace").SessionArtifact[] = [file("before.png"), file("after.png"), file("page.html")];
 const get = vi.fn();
 const message = (text: string, id = "answer"): ConversationMessage => ({ kind: "message", id, role: "assistant", origin: "provider", text, sequence: 1, revision: 0, streaming: false, createdAt: "now" });
 let client: QueryClient;
@@ -184,4 +184,23 @@ it.each(["completed", "interrupted"] as const)("keeps repeated final image and p
 	expect(await screen.findByRole("button", { name: "Open image: Before" })).toBeVisible();
 	expect(await screen.findByTitle("Comparison")).toBeVisible();
 	expect(document.querySelectorAll("iframe")).toHaveLength(1);
+});
+
+it("shows pinned image evidence once beside its repeated live link and offers View latest", async () => {
+ files = [{ ...file("before.png"), sha256: "sha" }];
+ get.mockImplementation(async (path, options) => path.endsWith("/artifact-versions") ? { data: { mediaVersions: true, versions: [{ version: 1 }] } } : { data: { session: { id: options.params.path.sessionId, projectId: "project", artifactFiles: files } } });
+ const event = { kind: "activity", id: "explicit", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Proof", detail: { event: "artifact", artifact: { artifactId: "before.png", savedVersion: 1, fingerprint: "sha", name: "Proof", path: "before.png", url: "/api/v1/sessions/owner/artifact-files/before.png" } } } as ConversationItem;
+ render(view([event, message(`[Again](${href("before.png")})`)]));
+ await screen.findByRole("button", { name: "Open image: Proof" });
+ expect(screen.getAllByTestId("thumbnail")).toHaveLength(1);
+ expect(screen.getByText("Saved version 1", { exact: false })).toBeVisible();
+ expect(screen.getByRole("button", { name: "View latest" })).toBeVisible();
+ expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
+});
+it("a retained render owns the visual when its canonical link is repeated", async () => {
+ const event = { kind: "activity", id: "kept", sequence: 1, revision: 0, activityKind: "system", status: "completed", summary: "Kept", detail: { event: "render", render: { id: "r1", title: "Kept page", height: 400, path: "/api/v1/sessions/owner/renders/r1", artifact: { artifactId: "page.html", sessionId: "owner", projectId: "project", path: "page.html", version: 0 } } } } as ConversationItem;
+ render(view([event, message(`[Again](${href("page.html")})`)]));
+ await screen.findByTitle("Kept page");
+ expect(document.querySelectorAll("iframe")).toHaveLength(1);
+ expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
 });

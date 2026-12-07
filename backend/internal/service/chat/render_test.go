@@ -183,7 +183,7 @@ func TestSaveRenderAsArtifactWritesTheServedPage(t *testing.T) {
 		t.Fatalf("SaveRenderAsArtifact: %v", err)
 	}
 	dir := sessionartifacts.Dir(h.rendersDir, testSession)
-	if got != (chatsvc.RenderArtifact{Path: "Turns by day.html", Name: "Turns by day.html", Dir: dir}) {
+	if got.Path != "Turns by day.html" || got.Dir != dir || !got.Saved || !got.Registered || !got.Reference.Registered {
 		t.Fatalf("artifact = %+v", got)
 	}
 	file := filepath.Join(dir, got.Path)
@@ -220,9 +220,9 @@ func TestSaveRenderAsArtifactWritesTheServedPage(t *testing.T) {
 	if again, err := h.svc.SaveRenderAsArtifact(ctx, testSession, "r2", "Turns: by day"); err != nil || again != other || len(h.reconciled) != 2 {
 		t.Fatalf("re-saving the second page = %+v, %v; reconciled %v", again, err, h.reconciled)
 	}
-	entries, _ := os.ReadDir(filepath.Dir(file))
-	if len(entries) != 2 {
-		t.Fatalf("artifact dir = %v, want two files", entries)
+	rows, err := h.st.ListSessionArtifacts(t.Context(), testSession)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("registered artifacts=%+v err=%v", rows, err)
 	}
 }
 

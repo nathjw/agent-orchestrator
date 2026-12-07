@@ -10,22 +10,18 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 // maxListedRootFiles bounds how many unregistered root files one
 // ao artifact add names; the rest are counted.
 const maxListedRootFiles = 5
 
-type artifactRegisterRequest struct {
-	Paths []string `json:"paths"`
-}
-
-type artifactRegisterResponse struct {
-	Registered     []string `json:"registered"`
-	OtherFiles     int      `json:"otherFiles"`
-	OtherRootFiles []string `json:"otherRootFiles"`
-}
+type artifactRegisterRequest = domain.ArtifactPresentInput
+type artifactRegisterResponse = domain.ArtifactPresentResult
 
 func newArtifactCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
@@ -34,7 +30,9 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
-	cmd.AddCommand(&cobra.Command{
+	var show, asJSON bool
+	var title, requestID string
+	add := &cobra.Command{
 		Use:   "add <path>...",
 		Short: "Register files in the artifact directory as deliverables",
 		Long: "Register files or bundle directories in this session's artifact directory as\n" +
@@ -45,11 +43,24 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			"registered; a copy is a new file.",
 		Example: `  ao artifact add report.html
   ao artifact add brand.html icons/app.icon`,
-		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return ctx.artifactAdd(cmd.Context(), cmd.OutOrStdout(), args)
+		Args: func(cmd *cobra.Command, args []string) error {
+			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
+				return usageError{err}
+			}
+			return nil
 		},
-	})
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if title != "" && (!show || len(args) != 1) {
+				return usageError{errors.New("--title requires --show and exactly one path")}
+			}
+			return ctx.artifactAddOptions(cmd.Context(), cmd.OutOrStdout(), artifactRegisterRequest{Paths: args, Show: show, Title: title, RequestID: requestID}, asJSON)
+		},
+	}
+	add.Flags().BoolVar(&show, "show", false, "Present registered files in the active Chat turn")
+	add.Flags().StringVar(&title, "title", "", "Presentation title (one path, with --show)")
+	add.Flags().StringVar(&requestID, "request-id", "", "Exact retry identity; reuse with identical arguments")
+	add.Flags().BoolVar(&asJSON, "json", false, "Return registration and presentation results as JSON")
+	cmd.AddCommand(add)
 	cmd.AddCommand(newArtifactListCommand(ctx), newArtifactReadCommand(ctx))
 	return cmd
 }
@@ -148,22 +159,45 @@ func (c *commandContext) readTextArtifact(ctx context.Context, id, file string) 
 	return textArtifactResponse{SessionID: id, Path: file, Content: string(response.Data)}, nil
 }
 
-func (c *commandContext) artifactAdd(ctx context.Context, out io.Writer, paths []string) error {
+func (c *commandContext) registerArtifactRequest(ctx context.Context, input artifactRegisterRequest) (artifactRegisterResponse, error) {
+	var response artifactRegisterResponse
+	if len(input.Paths) == 0 || len(input.Paths) > domain.MaxArtifactRegistrationPaths || len(input.RequestID) > 128 || utf8.RuneCountInString(input.Title) > 200 || (input.Title != "" && (!input.Show || len(input.Paths) != 1)) {
+		return response, usageError{errors.New("invalid artifact arguments: title requires --show and one path; title limit 200 characters, request ID limit 128 bytes")}
+	}
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
-		return usageError{errors.New("usage: AO_SESSION_ID is required")}
+		return response, usageError{errors.New("usage: AO_SESSION_ID is required")}
 	}
-	for _, path := range paths {
+	for _, path := range input.Paths {
 		if strings.TrimSpace(path) == "" {
-			return usageError{errors.New("usage: paths must be non-empty")}
+			return response, usageError{errors.New("usage: paths must be non-empty")}
 		}
 	}
-	var response artifactRegisterResponse
+	if input.RequestID == "" {
+		input.RequestID = uuid.NewString()
+	}
 	path := "sessions/" + url.PathEscape(sessionID) + "/artifact-registrations"
-	if err := c.postJSON(ctx, path, artifactRegisterRequest{Paths: paths}, &response); err != nil {
+	if err := c.postJSON(ctx, path, input, &response); err != nil {
+		return response, err
+	}
+	return response, nil
+}
+
+func (c *commandContext) artifactAddOptions(ctx context.Context, out io.Writer, input artifactRegisterRequest, asJSON bool) error {
+	response, err := c.registerArtifactRequest(ctx, input)
+	if err != nil {
+		var api *apiResponseError
+		if asJSON && errors.As(err, &api) {
+			if writeErr := writeJSON(out, api.ErrorBody); writeErr != nil {
+				return writeErr
+			}
+		}
 		return err
 	}
-	_, err := io.WriteString(out, artifactAddSummary(response))
+	if asJSON {
+		return writeJSON(out, response)
+	}
+	_, err = io.WriteString(out, artifactAddSummary(response))
 	return err
 }
 
@@ -186,6 +220,16 @@ func artifactAddSummary(r artifactRegisterResponse) string {
 			names = fmt.Sprintf("%s and %d more", names, extra)
 		}
 		fmt.Fprintf(&b, "Not listed at the folder root: %s. Run ao artifact add on any that are deliverables.\n", names)
+	}
+	for _, artifact := range r.Artifacts {
+		fmt.Fprintf(&b, "%s: %s", artifact.Href, artifact.Presentation)
+		if artifact.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", artifact.Reason)
+		}
+		b.WriteByte('\n')
+	}
+	if r.RequestID != "" {
+		fmt.Fprintf(&b, "Request ID: %s\n", r.RequestID)
 	}
 	return b.String()
 }

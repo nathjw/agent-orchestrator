@@ -8,7 +8,7 @@ import { isStagedAttachmentPath } from "../components/chat/messageAttachments";
 
 export type ReferenceOwner = { hostId: string; sessionId: string; projectId?: string };
 export type ResourceReference = ReferenceOwner & (
-	| { kind: "artifact"; path: string; artifactId?: string; savedVersion?: number }
+	| { kind: "artifact"; path: string; artifactId?: string; savedVersion?: number; savedFingerprint?: string }
 	| { kind: "attachment"; path: string }
 );
 export type ResolvedResource = ReferenceOwner & {
@@ -18,7 +18,7 @@ export type ResolvedResource = ReferenceOwner & {
 	displayName: string;
 	mediaType: "image" | "video" | "audio" | "pdf" | "html" | "markdown" | "file";
 	/** Live references are deliberately not immutable evidence. */
-	version: { kind: "live"; currentFingerprint?: string } | { kind: "saved"; number: number; currentFingerprint?: string };
+	version: { kind: "live"; currentFingerprint?: string } | { kind: "saved"; number: number; fingerprint?: string; currentFingerprint?: string };
 	identity: string;
 	/** Navigation to the live document; saved versions are selected by typed input, not a new URL grammar. */
 	canonicalHref?: string;
@@ -56,7 +56,7 @@ export function resolveResourceReference(reference: ResourceReference, files: re
 	if (!validArtifactPath(path)) return { status: "unavailable", reason: "invalid" };
 	const version: ResolvedResource["version"] = savedVersion === undefined
 		? { kind: "live", currentFingerprint: artifact?.sha256 ?? artifact?.updatedAt }
-		: { kind: "saved", number: savedVersion, currentFingerprint: artifact?.sha256 ?? artifact?.updatedAt };
+		: { kind: "saved", number: savedVersion, fingerprint: reference.kind === "artifact" ? reference.savedFingerprint : undefined, currentFingerprint: artifact?.sha256 ?? artifact?.updatedAt };
 	return { status: "resolved", resource: {
 		hostId: reference.hostId, sessionId: reference.sessionId, projectId: reference.projectId,
 		kind: reference.kind, artifactId: artifact?.id, path, displayName: artifact?.name ?? path.split("/").at(-1)!,

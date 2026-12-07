@@ -32,7 +32,8 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 		return undefined;
 	}
 	const ref: RenderRef = { id: render.id, title: render.title, height: clampRenderHeight(render.height), path: render.path };
-	return ref;
+	if (render.artifact && typeof render.artifact.artifactId === "string" && typeof render.artifact.sessionId === "string" && typeof render.artifact.path === "string" && isRelativePath(render.artifact.path)) ref.artifact = render.artifact;
+ return ref;
 }
 
 /** The HTML artifact an `artifact` activity points at, or undefined for anything malformed. */
@@ -48,7 +49,10 @@ export function readArtifactRef(detail: ConversationActivity["detail"]): Artifac
 	) {
 		return undefined;
 	}
-	return { path: artifact.path, name: artifact.name, url: artifact.url };
+	return { path: artifact.path, name: artifact.name, url: artifact.url,
+ ...(typeof artifact.artifactId === "string" ? { artifactId: artifact.artifactId } : {}),
+ ...(Number.isSafeInteger(artifact.savedVersion) && artifact.savedVersion! > 0 ? { savedVersion: artifact.savedVersion } : {}),
+ ...(typeof artifact.fingerprint === "string" ? { fingerprint: artifact.fingerprint } : {}) };
 }
 
 /** Whether url, once the browser resolves its dot segments (escaped ones too), is still under prefix. */

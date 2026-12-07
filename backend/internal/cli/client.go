@@ -39,9 +39,10 @@ type rawAPIResponse struct {
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
 type apiError struct {
-	Message   string `json:"message"`
-	Code      string `json:"code"`
-	RequestID string `json:"requestId"`
+	Details   map[string]any `json:"details,omitempty"`
+	Message   string         `json:"message"`
+	Code      string         `json:"code"`
+	RequestID string         `json:"requestId"`
 }
 
 type apiResponseError struct {

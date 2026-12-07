@@ -8,10 +8,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func renderServer(t *testing.T, status int, respBody string) (*httptest.Server, *renderCapture) {
@@ -84,10 +85,8 @@ func TestRenderArtifactKeepsThePageOrWarns(t *testing.T) {
 	for _, tc := range []struct {
 		name, resp, stdout, stderr string
 	}{
-		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns by day.html"}`, "saved as artifact: /ao/artifacts/aa-47/Turns by day.html\nto list it as an artifact, run: ao artifact add '/ao/artifacts/aa-47/Turns by day.html'\n", ""},
-		{"kept with shell characters", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Ada's $1M.html"}`, "saved as artifact: /ao/artifacts/aa-47/Ada's $1M.html\nto list it as an artifact, run: ao artifact add '/ao/artifacts/aa-47/Ada'\\''s $1M.html'\n", ""},
-		// The page is in the thread either way, so the command still succeeds.
-		{"not kept", `{"renderId":"r1","artifactError":"save render artifact: disk full"}`, "", "warning: not saved as artifact: save render artifact: disk full\n"},
+		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns.html","artifact":{"registered":true,"href":"ao://sessions/p/aa-47/artifacts/Turns.html"}}`, "Saved and registered: ao://sessions/p/aa-47/artifacts/Turns.html\n", ""},
+		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, "", "Inline render succeeded; artifact retention incomplete: disk full (saved path: )\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "aa-47")
@@ -164,38 +163,10 @@ func TestRenderWithAMissingLocalImagePublishesNothing(t *testing.T) {
 	}
 }
 
-// The agent runs the command this line gives it, and the path holds the page
-// title, so a real shell must read the path back unchanged and run nothing.
-func TestRenderArtifactLineCommandIsSafeInAShell(t *testing.T) {
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no POSIX shell")
-	}
-	canary := filepath.Join(t.TempDir(), "ran")
-	for _, name := range []string{
-		"Revenue over $1M.html",
-		"Ada's report.html",
-		"$(touch " + canary + ").html",
-		"`touch " + canary + "`.html",
-		"a; touch " + canary + ".html",
-		"$HOME and 'quotes' \\ here.html",
-	} {
-		artifactPath := "/ao/artifacts/aa-47/" + name
-		line := renderArtifactLine(renderAPIResponse{ArtifactPath: artifactPath})
-		_, command, ok := strings.Cut(line, "run: ao artifact add ")
-		if !ok {
-			t.Fatalf("no command in %q", line)
-		}
-		out, err := exec.Command(sh, "-c", "printf %s "+command).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%q: %v: %s", name, err, out)
-		}
-		if string(out) != artifactPath {
-			t.Errorf("shell read %q, want %q", out, artifactPath)
-		}
-	}
-	if _, err := os.Stat(canary); err == nil {
-		t.Fatal("a page title ran as a command")
+func TestRenderArtifactLineUsesCanonicalReference(t *testing.T) {
+	line := renderArtifactLine(renderAPIResponse{Artifact: domain.ArtifactReference{Registered: true, Href: "ao://sessions/p/s/artifacts/Ada%27s%20%241M.html"}})
+	if line != "Saved and registered: ao://sessions/p/s/artifacts/Ada%27s%20%241M.html" || strings.Contains(line, "ao artifact add") {
+		t.Fatal(line)
 	}
 }
 

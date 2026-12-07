@@ -75,12 +75,12 @@ func TestEmbeddedReviewGuidanceUsesReviewClaims(t *testing.T) {
 		path string
 		want string
 	}{
-		{"using-ao/commands/review.md", "ao spawn --claim-pr <pr-ref> --no-takeover --review"},
-		{"using-ao/commands/review.md", "ao session claim-pr <pr-ref> --review=false"},
+		{"using-ao/commands/review.md", "ao spawn --task-type pr_review --claim-pr <pr-ref> --review --notify on-completion"},
+		{"using-ao/commands/review.md", "It never fixes CI/comments or merges."},
 		{"using-ao/commands/spawn.md", `--name "review-pr-88" --claim-pr 88 --no-takeover --review`},
 		{"using-ao/commands/session.md", "ao session claim-pr 88 --no-takeover --review"},
-		{"using-ao/commands/session.md", "ao session claim-pr 88 --review=false"},
-		{"using-ao/commands/session.md", "do not commit, push, rebase, or otherwise change it unless the user explicitly asks"},
+		{"using-ao/commands/session.md", "ao session claim-pr mer-4 88 --review=false"},
+		{"using-ao/commands/session.md", "its ownership, automation and workspace remain unchanged"},
 	} {
 		body, err := files.ReadFile(tc.path)
 		if err != nil {
@@ -164,7 +164,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 		"Do not attach them unless requested or needed to explain an actionable failure",
 		"Summarize validation in the report note",
 		"not external publishing authorization",
-		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
+		"Reporting does not present artifacts.",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("report guidance missing %q", want)
@@ -182,7 +182,7 @@ func TestEmbeddedRenderGuidanceSeparatesRendersFromArtifacts(t *testing.T) {
 		"## ao render or a session artifact",
 		"when the page answers a question in the thread",
 		"attach it with `ao report --artifact <path>`",
-		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
+		"Reporting does not present artifacts.",
 		"add `--artifact` to `ao render` (or set `artifact: true` in `html_render`). Do this only when the user asks to keep the page.",
 	} {
 		if !strings.Contains(guidance, want) {

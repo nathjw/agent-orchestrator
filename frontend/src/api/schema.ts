@@ -5652,6 +5652,21 @@ export interface components {
             /** Format: int64 */
             size: number;
         };
+        ArtifactReference: {
+            artifactId: string;
+            fingerprint?: string;
+            href: string;
+            mediaType: string;
+            path: string;
+            presentation: string;
+            projectId: string;
+            reason?: string;
+            registered: boolean;
+            sessionId: string;
+            title?: string;
+            /** Format: int64 */
+            version: number;
+        };
         ArtifactVersionResponse: {
             /** @description The version's UTF-8 text content, cut short when truncated is set. */
             content: string;
@@ -8179,17 +8194,20 @@ export interface components {
             height?: number;
             /** @description A complete, self-contained HTML document after local image embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880 UTF-8 bytes). */
             html: string;
+            requestId?: string;
             /** @description Short name for the page. */
             title: string;
         };
         PublishRenderResponse: {
             activityId: string;
+            artifact: components["schemas"]["ArtifactReference"];
             /** @description With artifact: why the page was not kept. The page is still published. */
             artifactError?: string;
             /** @description With artifact: the absolute path of the kept page. */
             artifactPath?: string;
             path: string;
             renderId: string;
+            requestId: string;
         };
         RecordAgentSignInResponse: {
             releasedKey?: string;
@@ -8197,14 +8215,20 @@ export interface components {
         RegisterArtifactsRequest: {
             /** @description Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it. */
             paths: string[];
+            requestId?: string;
+            show?: boolean;
+            title?: string;
         };
         RegisterArtifactsResponse: {
+            artifacts: components["schemas"]["ArtifactReference"][];
             /** @description How many of the session's files are not registered. */
             otherFiles: number;
             /** @description The unregistered files at the root of the artifact directory. */
             otherRootFiles: string[];
+            partial: boolean;
             /** @description The requested paths, relative to the artifact directory. */
             registered: string[];
+            requestId: string;
         };
         ReloadConversationMCPServersResponse: {
             servers: components["schemas"]["ConversationMCPServerPayload"][];
@@ -8422,9 +8446,13 @@ export interface components {
             title: string;
         };
         SaveRenderArtifactResponse: {
+            artifact: components["schemas"]["ArtifactReference"];
             name: string;
             /** @description The file, relative to the session's artifact directory. */
             path: string;
+            registered: boolean;
+            registrationError?: string;
+            saved: boolean;
         };
         SendConversationMessageRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];

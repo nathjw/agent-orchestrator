@@ -38,9 +38,6 @@ const (
 	MaxBytesPerSession = 64 << 20
 )
 
-// ErrUnsettled reports a file that changed while it was being captured.
-var ErrUnsettled = errors.New("artifact file changed during capture")
-
 type versionStore interface {
 	ListLatestSessionArtifactVersions(ctx context.Context, id domain.SessionID) ([]domain.SessionArtifactVersion, error)
 	AppendSessionArtifactVersion(ctx context.Context, v domain.SessionArtifactVersion, keep int) (domain.SessionArtifactVersion, []string, error)
@@ -188,7 +185,7 @@ func (c *Capturer) CaptureSession(ctx context.Context, sess domain.SessionRecord
 		_, captured, err := c.capture(ctx, sess.ID, dir, blobs, f.Path, obs, last, hasLast, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness})
 		switch {
 		case err != nil:
-			if !errors.Is(err, ErrUnsettled) {
+			if !errors.Is(err, domain.ErrArtifactUnsettled) {
 				c.logger.Debug("artifact versions: capture failed", "session", sess.ID, "path", f.Path, "err", err)
 			}
 			next[f.Path] = obs
@@ -284,7 +281,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}
 	defer func() { _ = file.Close() }()
 	if info.Size() != obs.size || info.ModTime().UnixNano() != obs.mtime {
-		return "", false, ErrUnsettled
+		return "", false, domain.ErrArtifactUnsettled
 	}
 	staged, err := blobs.stage(file, MaxFileBytes)
 	if err != nil {
@@ -292,7 +289,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	}
 	if after, err := file.Stat(); err != nil || after.Size() != obs.size || after.ModTime().UnixNano() != obs.mtime {
 		blobs.discard(staged)
-		return "", false, ErrUnsettled
+		return "", false, domain.ErrArtifactUnsettled
 	}
 	if hasLast && last.SHA256 == staged.sum {
 		blobs.discard(staged)
@@ -307,7 +304,7 @@ func (c *Capturer) capture(ctx context.Context, id domain.SessionID, dir string,
 	defer c.trackMu.Unlock()
 	if now, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(relPath))); err != nil || !os.SameFile(now, info) {
 		c.removeUnreferenced(ctx, id, blobs, staged.sum)
-		return "", false, ErrUnsettled
+		return "", false, domain.ErrArtifactUnsettled
 	}
 	_, pruned, err := c.store.AppendSessionArtifactVersion(ctx, domain.SessionArtifactVersion{
 		SessionID:    id,
@@ -382,7 +379,7 @@ func (c *Capturer) Sync(ctx context.Context, sess domain.SessionRecord, relPath 
 // with no settle window, and returns its sha256. A restore calls it just before
 // overwriting the file and writes only while the file still hashes to that
 // sum, so the content it replaces is always kept. A file that changes during
-// the copy fails with ErrUnsettled, and one over MaxFileBytes with ErrTooLarge.
+// the copy fails with domain.ErrArtifactUnsettled, and one over MaxFileBytes with domain.ErrArtifactTooLarge.
 func (c *Capturer) Snapshot(ctx context.Context, sess domain.SessionRecord, relPath string) (string, error) {
 	return c.recordNow(ctx, sess, relPath, writer{source: domain.ArtifactVersionSourceAgent, harness: sess.Harness}, 0)
 }
@@ -399,7 +396,7 @@ func (c *Capturer) SnapshotSession(ctx context.Context, sess domain.SessionRecor
 	}
 	var errs []error
 	for _, f := range files {
-		if _, err := c.Snapshot(ctx, sess, f.Path); err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled) {
+		if _, err := c.Snapshot(ctx, sess, f.Path); err != nil && !errors.Is(err, domain.ErrArtifactTooLarge) && !errors.Is(err, domain.ErrArtifactUnsettled) {
 			errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
 		}
 	}

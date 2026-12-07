@@ -465,6 +465,7 @@ export interface AutoReviewDetail {
 
 /** An agent HTML page published with `ao render`, shown inline in its turn. */
 export interface RenderRef {
+ artifact?: { artifactId: string; sessionId: string; projectId: string; path: string; version: number; fingerprint?: string };
 	id: string;
 	title: string;
 	height: number;
@@ -472,8 +473,11 @@ export interface RenderRef {
 	path: string;
 }
 
-/** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
+/** Explicit artifact presentation; historical report events remain readable. */
 export interface ArtifactRef {
+ artifactId?: string;
+ savedVersion?: number;
+ fingerprint?: string;
 	/** Relative to the session's artifact directory, slash-separated. */
 	path: string;
 	name: string;

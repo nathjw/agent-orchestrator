@@ -14,7 +14,7 @@ const clients: QueryClient[] = [];
 const estimate = (over: Partial<Cost> = {}): Cost => ({ supported: true, amount: 12.34, currency: "USD", source: "status-line", incomplete: false, subscriptionMetered: false, ...over });
 
 function show(over: Partial<Parameters<typeof SessionCostMeter>[0]> = {}) {
-	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	clients.push(client);
 	return render(<QueryClientProvider client={client}><SessionCostMeter sessionId="task-1" hostId="asb-host" harness="claude-code" {...over} /></QueryClientProvider>);
 }

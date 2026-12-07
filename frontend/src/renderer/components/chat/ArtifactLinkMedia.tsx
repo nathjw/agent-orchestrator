@@ -31,6 +31,7 @@ export function ArtifactLinkMedia({ resource, artifact, contentUrl, label, child
 			</Dialog>
 		</>}
 	</>;
+	if (standalone && (resource.mediaType === "video" || resource.mediaType === "audio")) return <span className="inline-flex max-w-full flex-col gap-1 rounded border p-2">{children}{resource.mediaType === "video" ? <video src={contentUrl} controls preload="metadata" className="max-h-60 max-w-full" /> : <audio src={contentUrl} controls preload="none" />}</span>;
 	if (resource.mediaType !== "image") return ["markdown", "pdf"].includes(resource.mediaType) ? <span className="inline-flex items-center gap-1 rounded border px-1 align-middle"><FileText aria-hidden="true" data-excerpt-exclude="" className="size-3" />{children}</span> : <>{children}</>;
 	return <span className={standalone ? "inline-flex max-w-full flex-col gap-1 align-top" : "inline-flex items-center gap-1 align-middle"}>
 		{failed === contentUrl ? <span className="text-xs text-muted-foreground" data-excerpt-exclude="">{t("files.imagePreviewFailed")} <button type="button" onClick={() => setFailed(undefined)}>{t("chat.controller.retry")}</button></span> :

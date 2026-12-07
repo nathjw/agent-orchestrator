@@ -14,7 +14,7 @@ the filesystem or AO source to discover a root already supplied in context.
 ## Syntax
 
 ```text
-ao artifact add <path>...
+ao artifact add <path>... [--show] [--title TITLE] [--request-id ID] [--json]
 ao artifact list [session-id] [--session <session-id>] [--json]
 ao artifact read <relative-path> [--session <session-id>] [--json]
 ```
@@ -45,9 +45,54 @@ ao artifact add report.html
 The command prints how many files stay unlisted and names the ones at the root
 of the directory. If one of those is a deliverable, register it too.
 
-`ao report --artifact` does not register a file. Neither does keeping a render
-with `ao render --artifact` or `artifact: true` in `html_render`: run
-`ao artifact add` on the path it returns.
+`ao report --artifact` carries a registered reference; it does not register or
+present it. Keeping a render with `ao render --artifact`, `artifact: true` in
+`html_render`, or Save as artifact registers it in the retention operation.
+Check the returned save/registration state; an inline render can succeed while
+retention fails.
+
+## Deliberate presentation
+
+Use prose for answers that need no file. Return a registered canonical link for
+an ordinary durable result. To place an existing image, self-contained page or
+document/media card in the active turn, use the same registration operation:
+
+```bash
+ao artifact add comparison.html --show --title "Before and after" --request-id comparison-1 --json
+ao artifact add before.png after.png --show --request-id screenshots-1 --json
+```
+
+Multiple paths are presented individually in input order. `--title` requires
+`--show` and exactly one path. The native `artifact_present` tool takes `paths`,
+optional `title`, and a required `requestId` and calls this same operation.
+
+The response includes `requestId`, registered paths, and `artifacts` with stable
+artifact/owner identity, canonical `href`, media type, version (0 means live),
+registered state, presentation (`inline`, `panel_only`, `unsupported`) and a
+bounded reason. Canonical links never contain credentials or preview tokens.
+Explicit evidence is saved as a version when supported; the UI offers View
+latest. Saved versions remain subject to the existing 50-version retention limit.
+
+A successful registration returns exit 0/HTTP 200, including `partial: true`
+when a requested presentation is unavailable. Terminal, idle and interrupted
+turns return `panel_only`; no turn is created. Unknown media or declarative HTML
+dependencies return `unsupported`. Missing/invalid files and registration
+failures are errors (CLI exit 1; usage errors exit 2). A persistence failure
+after registration returns an API error containing `details.result` and exit 1;
+registration already completed. Retry with the identical request ID and arguments.
+
+Use a caller-chosen request ID before sending when lost-response recovery matters.
+Without one, the command generates and returns an ID. Exact retries return the
+persisted outcome, even after restart; conflicting reuse is an error. A new
+request is needed to deliberately present updated evidence. Presentation never
+means task completion, and reporting has no presentation side effect.
+
+Existing artifacts use the version/file route (up to 50 MiB), not the 5 MiB
+inline HTML input. Pages must embed their resources. Missing/sibling/external
+resources are not fetched; declarative dependencies are reported as unsupported.
+Runtime script requests remain blocked by CSP. No filesystem or network proxy
+is provided. Snapshot failures, including oversized files, retain registration
+and report a panel-only result.
 
 ## Reading deliverables
 

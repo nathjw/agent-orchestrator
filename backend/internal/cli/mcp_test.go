@@ -84,10 +84,10 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 
 func TestMCPListsChatTools(t *testing.T) {
 	tools := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
-	if len(tools) != 1 || tools[0].Name != "html_render" {
+	if len(tools) != 2 || tools[0].Name != "artifact_present" || tools[1].Name != "html_render" {
 		t.Fatalf("tools = %+v", tools)
 	}
-	for _, tool := range tools {
+	for _, tool := range tools[1:] {
 		want := map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": true,
 			"idempotentHint": false}
 		for key, value := range want {
@@ -99,9 +99,9 @@ func TestMCPListsChatTools(t *testing.T) {
 			t.Errorf("%s html schema = %v", tool.Name, html)
 		}
 	}
-	if got := tools[0].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[0].InputSchema.Properties["height"] == nil ||
-		tools[0].InputSchema.Properties["artifact"]["type"] != "boolean" {
-		t.Errorf("html_render schema: required %q, properties %v", got, tools[0].InputSchema.Properties)
+	if got := tools[1].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[1].InputSchema.Properties["height"] == nil ||
+		tools[1].InputSchema.Properties["artifact"]["type"] != "boolean" {
+		t.Errorf("html_render schema: required %q, properties %v", got, tools[1].InputSchema.Properties)
 	}
 }
 
@@ -130,6 +130,10 @@ func TestMCPHTMLRenderPublishesThePageWithItsImages(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
+	if req.RequestID == "" {
+		t.Fatal("missing render retry identity")
+	}
+	req.RequestID = ""
 	if want := (renderAPIRequest{HTML: `<img src="data:image/png;base64,iVBORw0KGgo=">`, Title: "Turns", Height: 400}); req != want {
 		t.Fatalf("request = %+v, want %+v", req, want)
 	}
@@ -157,11 +161,8 @@ func TestMCPToolCallNeedsNoHome(t *testing.T) {
 
 func TestMCPHTMLRenderWithArtifactNamesTheFileOrTheError(t *testing.T) {
 	for _, tc := range []struct{ name, resp, want string }{
-		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns.html"}`, renderShownText("r1") + "\nsaved as artifact: /ao/artifacts/aa-47/Turns.html\nto list it as an artifact, run: ao artifact add '/ao/artifacts/aa-47/Turns.html'"},
-		{"kept with shell characters", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Ada's $1M.html"}`,
-			renderShownText("r1") + "\nsaved as artifact: /ao/artifacts/aa-47/Ada's $1M.html\nto list it as an artifact, run: ao artifact add '/ao/artifacts/aa-47/Ada'\\''s $1M.html'"},
-		{"not kept", `{"renderId":"r1","artifactError":"save render artifact: disk full"}`,
-			renderShownText("r1") + "\nwarning: not saved as artifact: save render artifact: disk full"},
+		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns.html","artifact":{"registered":true,"href":"ao://sessions/p/aa-47/artifacts/Turns.html"}}`, renderShownText("r1") + "\nSaved and registered: ao://sessions/p/aa-47/artifacts/Turns.html"},
+		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, renderShownText("r1") + "\nInline render succeeded; artifact retention incomplete: disk full (saved path: )"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "aa-47")

@@ -280,11 +280,7 @@ type Controller struct {
 	// turn-started notification arriving. Interrupt needs the distinction: a
 	// provider refuses to cancel a turn it has not acknowledged yet.
 	ackedTurnID string
-	// artifactsShown holds the artifact paths the thread already shows in
-	// provider turn artifactsShownTurn: pages reported there, and renders
-	// kept as artifacts. A new turn replaces the set.
-	artifactsShownTurn string
-	artifactsShown     map[string]bool
+
 	// artifactDir is the session's artifact directory, empty for a review or a
 	// session without one. Set once, before the controller is published.
 	artifactDir string

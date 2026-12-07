@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,9 +16,13 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -52,21 +57,25 @@ type RenderFiles interface {
 // RenderInput is a self-contained HTML page an agent shows in its thread.
 // Artifact also keeps the page as a session artifact.
 type RenderInput struct {
-	HTML     string
-	Title    string
-	Height   int
-	Artifact bool
+	RequestID string
+	HTML      string
+	Title     string
+	Height    int
+	Artifact  bool
 }
 
 // RenderResult names the stored page and the timeline row that shows it. With
 // RenderInput.Artifact, ArtifactPath is the kept page's absolute path, or
 // ArtifactError says why it was not kept.
 type RenderResult struct {
-	RenderID      string
-	ActivityID    string
-	Path          string
-	ArtifactPath  string
-	ArtifactError string
+	RequestID          string
+	RetentionAttempted bool
+	RenderID           string
+	ActivityID         string
+	Path               string
+	ArtifactPath       string
+	ArtifactError      string
+	Artifact           domain.ArtifactReference
 }
 
 // PublishRender stores an agent's HTML page and shows it in the turn the agent
@@ -86,49 +95,90 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 	case s.renders == nil:
 		return RenderResult{}, errors.New("render storage is not configured")
 	}
-	if _, err := s.requireChatSession(ctx, id); err != nil {
-		return RenderResult{}, err
+
+	if len(in.RequestID) > 128 {
+		return RenderResult{}, fmt.Errorf("%w: request ID exceeds 128 bytes", ErrRenderInvalid)
 	}
-	controller, err := s.Controller(id)
+	if in.RequestID == "" {
+		in.RequestID = uuid.NewString()
+	}
+	st, ok := s.store.(renderOperationStore)
+	if !ok {
+		return RenderResult{}, errors.New("render operation storage unavailable")
+	}
+	key := "publish:" + in.RequestID
+	payload, _ := json.Marshal(in)
+	hash := fmt.Sprintf(`"%x"`, sha256.Sum256(payload))
+	saved, err := st.ReserveArtifactOperation(ctx, id, key, hash)
 	if err != nil {
 		return RenderResult{}, err
 	}
-	renderID := renderIDFor(controller.renderNetwork(), s.newID())
-	if err := s.renders.PutRender(ctx, id, renderID, []byte(in.HTML)); err != nil {
-		return RenderResult{}, fmt.Errorf("store render: %w", err)
-	}
-	path := "/api/v1/sessions/" + url.PathEscape(string(id)) + "/renders/" + url.PathEscape(renderID)
-	height := cmp.Or(in.Height, defaultRenderHeight)
-	height = min(max(height, minRenderHeight), maxRenderHeight)
-	activityID, turn, err := controller.recordRender(ctx, renderID, title, height, path)
-	if err != nil {
-		// Only the timeline row lets anything find the page, so an unrecorded page goes.
-		if removeErr := s.renders.RemoveRender(context.WithoutCancel(ctx), id, renderID); removeErr != nil {
-			s.log.Warn("render cleanup failed", "session", id, "render", renderID, "error", removeErr)
+	var result RenderResult
+	if saved != "" {
+		if err := json.Unmarshal([]byte(saved), &result); err != nil {
+			return result, err
 		}
-		return RenderResult{}, err
+		if !in.Artifact || result.RetentionAttempted {
+			return result, nil
+		}
+	} else {
+		if _, err := s.requireChatSession(ctx, id); err != nil {
+			return result, err
+		}
+		controller, err := s.Controller(id)
+		if err != nil {
+			return result, err
+		}
+		renderID := renderIDFor(controller.renderNetwork(), fmt.Sprintf("%x", sha256.Sum256([]byte(string(id)+"\x00"+key))))
+		if err := s.renders.PutRender(ctx, id, renderID, []byte(in.HTML)); err != nil {
+			return result, fmt.Errorf("store render: %w", err)
+		}
+		route := "/api/v1/sessions/" + url.PathEscape(string(id)) + "/renders/" + url.PathEscape(renderID)
+		result = RenderResult{RequestID: in.RequestID, RenderID: renderID, ActivityID: "render-" + renderID, Path: route}
+		height := min(max(cmp.Or(in.Height, defaultRenderHeight), minRenderHeight), maxRenderHeight)
+		detail, _ := json.Marshal(map[string]any{"event": "render", "render": map[string]any{"id": renderID, "title": title, "height": height, "path": route}})
+		raw, _ := json.Marshal(result)
+		err = st.CommitRenderOperation(ctx, id, key, string(raw), domain.ConversationActivity{ID: result.ActivityID, Summary: title, Detail: detail, ProviderItemID: "render:" + renderID}, s.now())
+		if err != nil {
+			// Keep deterministic bytes on an uncertain commit: an exact retry uses
+			// this same render, never a second file or presentation.
+			var api *apierr.Error
+			if errors.As(err, &api) && api.Code == "RENDER_NO_ACTIVE_TURN" {
+				_ = s.renders.RemoveRender(context.WithoutCancel(ctx), id, renderID)
+				return RenderResult{}, ErrNoActiveTurn
+			}
+			return RenderResult{}, err
+		}
 	}
-	result := RenderResult{RenderID: renderID, ActivityID: activityID, Path: path}
-	// The page is already in the thread, so a failed save does not fail the publish.
 	if in.Artifact {
-		if artifact, err := s.SaveRenderAsArtifact(ctx, id, renderID, title); err != nil {
-			result.ArtifactError = err.Error()
+		artifact, saveErr := s.SaveRenderAsArtifact(ctx, id, result.RenderID, title)
+		result.RetentionAttempted = true
+		if saveErr != nil {
+			result.ArtifactError = saveErr.Error()
 		} else {
-			// Absolute, so the agent can pass it to ao report --artifact.
 			result.ArtifactPath = filepath.Join(artifact.Dir, artifact.Path)
-			// A report of the file in this turn would show the page twice.
-			controller.markArtifactShown(turn, artifact.Path)
+			result.Artifact = artifact.Reference
+			result.ArtifactError = artifact.RegistrationError
+		}
+		raw, _ := json.Marshal(result)
+		if err := st.CommitRenderOperation(ctx, id, key, string(raw), domain.ConversationActivity{}, s.now()); err != nil {
+			return result, apierr.New(apierr.KindInternal, "RENDER_PARTIAL_FAILURE", "Inline render succeeded; retention outcome could not be persisted. Retry the same request ID.", map[string]any{"result": result})
 		}
 	}
+
 	return result, nil
 }
 
 // RenderArtifact is a render kept as a session artifact. Path is relative to
 // Dir, the session's artifact directory.
 type RenderArtifact struct {
-	Path string
-	Name string
-	Dir  string
+	Path              string
+	Name              string
+	Dir               string
+	Saved             bool
+	Registered        bool
+	RegistrationError string
+	Reference         domain.ArtifactReference
 }
 
 const (
@@ -166,6 +216,8 @@ func renderArtifactStem(title string) string {
 // the same bytes is returned as it is; otherwise the next free "Name (n).html"
 // is written, and the session's output type is updated at once.
 func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID, renderID, title string) (RenderArtifact, error) {
+	s.renderSaveMu.Lock()
+	defer s.renderSaveMu.Unlock()
 	title = strings.TrimSpace(title)
 	if n := len([]rune(title)); n == 0 || n > maxRenderTitleRunes {
 		return RenderArtifact{}, fmt.Errorf("%w: the title must be 1-%d characters", ErrRenderInvalid, maxRenderTitleRunes)
@@ -176,6 +228,23 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 	record, err := s.requireChatSession(ctx, id)
 	if err != nil {
 		return RenderArtifact{}, err
+	}
+	key := fmt.Sprintf("retain-%x", sha256.Sum256([]byte(renderID+"\x00"+title)))
+	if st, ok := s.store.(renderOperationStore); ok {
+		saved, err := st.ArtifactOperationResult(ctx, id, key)
+		if err != nil {
+			return RenderArtifact{}, err
+		}
+		if saved != "" {
+			var result domain.ArtifactPresentResult
+			if err := json.Unmarshal([]byte(saved), &result); err != nil {
+				return RenderArtifact{}, err
+			}
+			if len(result.Artifacts) == 1 {
+				ref := result.Artifacts[0]
+				return s.linkRetainedRender(ctx, id, renderID, RenderArtifact{Path: ref.Path, Name: filepath.Base(ref.Path), Dir: cmp.Or(record.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, id)), Saved: true, Registered: ref.Registered, Reference: ref})
+			}
+		}
 	}
 	file, _, err := s.renders.OpenRender(ctx, id, renderID)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -213,7 +282,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 		}
 		artifact := RenderArtifact{Path: name, Name: name, Dir: dir}
 		if sameRenderArtifact(root, name, doc) {
-			return artifact, nil
+			return s.registerRenderArtifact(ctx, id, renderID, title, artifact)
 		}
 		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, fs.ErrExist) {
@@ -235,7 +304,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 				s.log.Warn("render artifact saved; output type not updated", "session", id, "file", name, "error", err)
 			}
 		}
-		return artifact, nil
+		return s.registerRenderArtifact(ctx, id, renderID, title, artifact)
 	}
 	return RenderArtifact{}, fmt.Errorf("save render artifact: %s and the next %d names are taken", stem+".html", maxRenderArtifactNames-1)
 }
@@ -255,40 +324,6 @@ func sameRenderArtifact(root *os.Root, name string, doc []byte) bool {
 	}
 	existing, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
 	return err == nil && bytes.Equal(existing, doc)
-}
-
-// recordRender attaches a published page to the turn in flight, as a system
-// activity identified by its "render" discriminator, the way a steer is. It
-// returns the row's id and the provider turn it landed on.
-func (c *Controller) recordRender(ctx context.Context, renderID, title string, height int, path string) (string, string, error) {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-	providerTurnID, ok := c.awaitAcknowledgedTurn(ctx)
-	if !ok {
-		return "", "", ErrNoActiveTurn
-	}
-	activityID := c.newID()
-	if err := c.upsertRender(ctx, providerTurnID, activityID, renderID, title, height, path); err != nil {
-		return "", "", fmt.Errorf("record render on turn %s: %w", providerTurnID, err)
-	}
-	return activityID, providerTurnID, nil
-}
-
-// upsertRender writes a published page into the conversation timeline.
-func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityID, renderID, title string, height int, path string) error {
-	render := map[string]any{"id": renderID, "title": title, "height": height, "path": path}
-	detail, err := json.Marshal(map[string]any{"event": "render", "render": render})
-	if err != nil {
-		return fmt.Errorf("encode render detail: %w", err)
-	}
-	return c.store.UpsertActivity(ctx, c.conversation.ID, providerTurnID, domain.ConversationActivity{
-		ID:             activityID,
-		Kind:           domain.ActivityKindSystem,
-		Status:         domain.ActivityStatusCompleted,
-		Summary:        title,
-		Detail:         detail,
-		ProviderItemID: "render:" + renderID,
-	}, c.now())
 }
 
 // The network a published page may use. It is never
@@ -335,4 +370,46 @@ func (c *Controller) renderNetwork() string {
 		return RenderNetworkNone
 	}
 	return RenderNetworkPublic
+}
+
+//nolint:nilerr // Retention failures are structured partial results; the inline render already succeeded.
+func (s *Service) registerRenderArtifact(ctx context.Context, id domain.SessionID, renderID, title string, a RenderArtifact) (RenderArtifact, error) {
+	a.Saved = true
+	if s.registerArtifact == nil {
+		a.RegistrationError = "registration_unavailable"
+		return a, nil
+	}
+	key := fmt.Sprintf("retain-%x", sha256.Sum256([]byte(renderID+"\x00"+title)))
+	result, err := s.registerArtifact(ctx, id, domain.ArtifactPresentInput{Paths: []string{a.Path}, RequestID: key})
+	if err != nil {
+		if len(result.Artifacts) == 1 {
+			a.Reference = result.Artifacts[0]
+			a.Registered = a.Reference.Registered
+		}
+		a.RegistrationError = "registration_failed"
+		return a, nil
+	}
+	if len(result.Artifacts) != 1 {
+		a.RegistrationError = "registration_failed"
+		return a, nil
+	}
+	a.Reference = result.Artifacts[0]
+	a.Registered = a.Reference.Registered
+	return s.linkRetainedRender(ctx, id, renderID, a)
+}
+
+type renderOperationStore interface {
+	ReserveArtifactOperation(context.Context, domain.SessionID, string, string) (string, error)
+	ArtifactOperationResult(context.Context, domain.SessionID, string) (string, error)
+	CommitRenderOperation(context.Context, domain.SessionID, string, string, domain.ConversationActivity, time.Time) error
+	LinkRenderArtifact(context.Context, domain.SessionID, string, domain.ArtifactReference) error
+}
+
+func (s *Service) linkRetainedRender(ctx context.Context, id domain.SessionID, renderID string, a RenderArtifact) (RenderArtifact, error) {
+	if st, ok := s.store.(renderOperationStore); ok && a.Registered {
+		if err := st.LinkRenderArtifact(ctx, id, renderID, a.Reference); err != nil {
+			a.RegistrationError = "presentation_reference_failed"
+		}
+	}
+	return a, nil
 }

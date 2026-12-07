@@ -42,10 +42,10 @@ func (c *Capturer) SnapshotTurn(ctx context.Context, sess domain.SessionRecord, 
 		switch {
 		case err == nil && sum != "":
 			manifest[f.Path] = sum
-		case errors.Is(err, ErrUnsettled) && latest[f.Path] != "":
+		case errors.Is(err, domain.ErrArtifactUnsettled) && latest[f.Path] != "":
 			// Being written right now: the turn starts with its last version.
 			manifest[f.Path] = latest[f.Path]
-		case err != nil && !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrUnsettled):
+		case err != nil && !errors.Is(err, domain.ErrArtifactTooLarge) && !errors.Is(err, domain.ErrArtifactUnsettled):
 			errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
 		}
 	}

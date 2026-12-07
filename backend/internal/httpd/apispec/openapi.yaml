@@ -17245,6 +17245,44 @@ components:
       - size
       - fileFingerprint
       type: object
+    ArtifactReference:
+      properties:
+        artifactId:
+          type: string
+        fingerprint:
+          type: string
+        href:
+          type: string
+        mediaType:
+          type: string
+        path:
+          type: string
+        presentation:
+          type: string
+        projectId:
+          type: string
+        reason:
+          type: string
+        registered:
+          type: boolean
+        sessionId:
+          type: string
+        title:
+          type: string
+        version:
+          format: int64
+          type: integer
+      required:
+      - artifactId
+      - sessionId
+      - projectId
+      - path
+      - href
+      - mediaType
+      - version
+      - registered
+      - presentation
+      type: object
     ArtifactVersionResponse:
       properties:
         content:
@@ -23861,6 +23899,9 @@ components:
             embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880
             UTF-8 bytes).
           type: string
+        requestId:
+          maxLength: 128
+          type: string
         title:
           description: Short name for the page.
           type: string
@@ -23872,6 +23913,8 @@ components:
       properties:
         activityId:
           type: string
+        artifact:
+          $ref: '#/components/schemas/ArtifactReference'
         artifactError:
           description: 'With artifact: why the page was not kept. The page is still
             published.'
@@ -23883,7 +23926,11 @@ components:
           type: string
         renderId:
           type: string
+        requestId:
+          type: string
       required:
+      - requestId
+      - artifact
       - renderId
       - activityId
       - path
@@ -23901,11 +23948,23 @@ components:
           items:
             type: string
           type: array
+        requestId:
+          maxLength: 128
+          type: string
+        show:
+          type: boolean
+        title:
+          maxLength: 200
+          type: string
       required:
       - paths
       type: object
     RegisterArtifactsResponse:
       properties:
+        artifacts:
+          items:
+            $ref: '#/components/schemas/ArtifactReference'
+          type: array
         otherFiles:
           description: How many of the session's files are not registered.
           type: integer
@@ -23914,12 +23973,19 @@ components:
           items:
             type: string
           type: array
+        partial:
+          type: boolean
         registered:
           description: The requested paths, relative to the artifact directory.
           items:
             type: string
           type: array
+        requestId:
+          type: string
       required:
+      - requestId
+      - artifacts
+      - partial
       - registered
       - otherFiles
       - otherRootFiles
@@ -24478,12 +24544,23 @@ components:
       type: object
     SaveRenderArtifactResponse:
       properties:
+        artifact:
+          $ref: '#/components/schemas/ArtifactReference'
         name:
           type: string
         path:
           description: The file, relative to the session's artifact directory.
           type: string
+        registered:
+          type: boolean
+        registrationError:
+          type: string
+        saved:
+          type: boolean
       required:
+      - saved
+      - registered
+      - artifact
       - path
       - name
       type: object

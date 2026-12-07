@@ -19,18 +19,17 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
 - One self-contained HTML file: inline `<style>` and `<script>`, at most 5 MiB (5,242,880 UTF-8 bytes) before local images are embedded.
   Both `ao render` and `html_render` enforce this byte limit, including for non-ASCII text.
   The expanded page may be at most 25 MiB; JSON transport overhead is separate.
-  Remote `https://` resources (a CDN chart library, for example) load as they are.
-  Relative URLs do not resolve. Web workers do not run, and a page can reach no
-  address on this computer or its local network.
+  Sibling and external resources are blocked; embed all dependencies. Web
+  workers do not run, and the page cannot make network requests.
 - To show a local image, write its absolute path: `src="/abs/shot.png"`, CSS
   `url(/abs/bg.webp)`, or a JS string. `ao render` puts the image into the page. PNG, JPEG, GIF,
-  WebP, AVIF, SVG, BMP, and ICO files work, each up to 10 MiB. Remote http(s) URLs load as they are.
+  WebP, AVIF, SVG, BMP, and ICO files work, each up to 10 MiB. Remote http(s) image URLs remain blocked.
 - Write the file outside the repository (for example under `$TMPDIR`) so it does
   not appear in the diff. Orchestrator stores its own copy.
-- `--height` (80-2000) sets the initial frame height. The frame then fits the page's real height.
+- `--height` (80-2000) sets the initial frame height. The frame is bounded and scrolls.
 - Chat sessions only. In a terminal session, register the file with `ao artifact add`.
 - Do not use a built-in visualize skill, for example the Codex visualize skill, or a
-  `visualize{...}` line. Orchestrator does not show them. Only `ao render` or the `html_render` tool shows a page in the thread.
+  `visualize{...}` line. Orchestrator does not show them. Use `ao render`/`html_render` for new pages or `ao artifact add --show`/`artifact_present` for existing files.
 
 ## ao render or a session artifact
 
@@ -44,7 +43,18 @@ with `--artifact` also shows in the thread.
 
 To keep a rendered page as an artifact as well, add `--artifact` to `ao render`
 (or set `artifact: true` in `html_render`). Do this only when the user asks to keep
-the page. Then run `ao artifact add` on the path it prints so the page is listed.
+the page. Retention registers it automatically and returns a canonical reference
+and truthful registration state. No follow-up add command is needed. Failed
+retention preserves the successful inline render. The user’s Save as artifact
+button uses the same retention path.
+
+Use `--request-id ID` (`requestId` in the native tool) with identical arguments
+to retry safely after a lost response, including after restart. `--json` returns
+machine-readable render and retention outcomes. A successful inline render with
+failed retention exits 0 and includes `artifactError`; an API/storage failure
+exits 1. Conflicting request ID reuse is an error.
+
+Reporting does not present artifacts. Use `ao artifact add FILE --show` to deliberately present an existing registered file.
 
 ## Layout
 
@@ -52,12 +62,9 @@ the page. Then run `ao artifact add` on the path it prints so the page is listed
   and its left edge lines up with your text.
 - Use a fluid width with no outer padding, card, border, or banner title. The
   page is part of your reply.
-- When the reader expands the page, it opens in a dialog up to 1024 px wide that fits
-  its height. Use a fluid width so the page can use that width. Orchestrator centers a top-level
-  block that has a maximum width.
+- Expansion opens fullscreen and preserves the same iframe and its state.
 - Give charts fixed pixel heights. Do not size `html` or `body` with `100vh` or
-  `height: 100%`: the frame grows to fit the page, and viewport heights make it
-  grow again.
+  `height: 100%`: use a fluid layout inside the bounded scrolling frame.
 - Scripts run in a sandbox with no access to Orchestrator, cookies, or storage. Links open
   in the user's browser.
 

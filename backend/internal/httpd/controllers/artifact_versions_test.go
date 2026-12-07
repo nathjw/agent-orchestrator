@@ -239,8 +239,8 @@ func TestArtifactVersionRestoreWritesNothingWhenTheCurrentContentCannotBeKept(t 
 		wantStatus int
 		wantCode   string
 	}{
-		"agent still writing": {artifactversions.ErrUnsettled, http.StatusConflict, "ARTIFACT_FILE_STALE"},
-		"file too large":      {artifactversions.ErrTooLarge, http.StatusBadRequest, "ARTIFACT_FILE_TOO_LARGE"},
+		"agent still writing": {domain.ErrArtifactUnsettled, http.StatusConflict, "ARTIFACT_FILE_STALE"},
+		"file too large":      {domain.ErrArtifactTooLarge, http.StatusBadRequest, "ARTIFACT_FILE_TOO_LARGE"},
 		"blob store failure":  {errors.New("disk full"), http.StatusInternalServerError, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
