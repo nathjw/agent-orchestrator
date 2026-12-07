@@ -1,4 +1,9 @@
 {
+	"taskAutoMerge.label": "데몬 자동 병합",
+	"taskAutoMerge.scope": "비활성화할 때까지 이 작업의 현재 및 향후 PR을 모든 검사 통과 후 병합합니다. 에이전트가 유휴 상태여도 데몬이 처리합니다. GitHub 자동 병합과는 별개입니다.",
+	"taskAutoMerge.unavailable": "자동 병합을 사용할 수 없음",
+	"taskAutoMerge.loading": "자동 병합 로드 중…",
+	"taskAutoMerge.queueOwner": "작업 대기열에 저장된 자동 병합 정책으로 관리됩니다.",
 	"taskCost.compactPlaceholder": "USD",
 	"taskCost.compactLabel": "최대 비용",
 	"taskCost.label": "작업 최대 비용 (USD)",

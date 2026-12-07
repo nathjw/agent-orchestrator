@@ -671,6 +671,39 @@ describe("TaskComposer", () => {
 		expect(h.get.mock.calls.some(([path]) => path === "/api/v1/projects/{id}")).toBe(false);
 	});
 
+	it.each([false,true])("persists explicit Auto Merge choice %s when creating a task", async (autoMerge) => {
+		const onCreated = vi.fn();
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.post.mockResolvedValueOnce({ data: { session: { id: "standalone-1" } } });
+
+		render(
+			<Wrap>
+				<TaskComposer projectId="__standalone__" onCreated={onCreated} />
+			</Wrap>,
+		);
+
+		expect(screen.getByRole("checkbox",{name:"Daemon Auto Merge"})).not.toBeChecked();
+  if(autoMerge) await userEvent.setup().click(screen.getByRole("checkbox",{name:"Daemon Auto Merge"}));
+		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
+		fireEvent.change(task(), { target: { value: "Research release options" } });
+		fireEvent.click(screen.getByText("Start task"));
+
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("standalone-1"));
+		expect(h.post).toHaveBeenCalledWith(
+			"/api/v1/sessions",
+			expect.objectContaining({
+				body: expect.objectContaining({
+					autoMerge,
+					kind: "worker",
+					harness: "codex",
+					prompt: "Research release options",
+				}),
+			}),
+		);
+		expect(h.post.mock.calls[0][1].body).not.toHaveProperty("projectId");
+		expect(h.get.mock.calls.some(([path]) => path === "/api/v1/projects/{id}")).toBe(false);
+	});
+
 	it("sends the visible default model when starting a standalone worker", async () => {
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.get.mockImplementation(async (path: string) => {

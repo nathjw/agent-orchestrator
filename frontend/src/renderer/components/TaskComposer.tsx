@@ -1,3 +1,4 @@
+import { TaskAutoMergeField } from "./TaskAutoMerge";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -64,6 +65,7 @@ type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
 type CreateTaskInput = {
 	maxCostUsd?: number;
+ autoMerge?: boolean;
 	clientRequestId?: string;
 	projectId: string;
 	brief: string;
@@ -149,6 +151,7 @@ export type TaskLaunchOptions = {
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = {
 	maxCostUsd?: number;
+ autoMerge?: boolean;
 	agent?: string;
 	model?: string;
 	effort?: string;
@@ -172,10 +175,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const queryClient = useQueryClient();
 	const remoteConnections = useConnectedHosts();
 	const hostConnected = !hostId || remoteConnections.includes(hostId);
+	const [autoMerge, setAutoMerge] = useState(false);
 	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
 	const [costValid, setCostValid] = useState(true);
 	useEffect(() => {
 		setMaxCostUsd(null);
+		setAutoMerge(false);
 		setCostValid(true);
 	}, [projectId, hostId, taskParentId]);
 	const [model, setModel] = useState("");
@@ -241,7 +246,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
 						clientRequestId: input.clientRequestId,
-					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
+						autoMerge: input.autoMerge ?? false,
+						...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
@@ -291,6 +297,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 				body: {
 					clientRequestId: input.clientRequestId,
+					autoMerge: input.autoMerge ?? false,
 					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 					...(taskParentId ? { taskParentId, displayNameExplicit: true } : {}),
 					kind: "worker",
@@ -676,7 +683,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			submittedPreparation = heldPreparation || taskPreparationRef.current;
 			launchingPreparationRef.current = submittedPreparation;
 			const request: CreateTaskInput = {
-				...(taskParentId ? {} : { maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
+				...(taskParentId ? {} : { autoMerge: replay ? replay.autoMerge ?? false : autoMerge, maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
 				projectId,
 				brief,
 				...(branchOverride && !isStandalone ? { branch: branchOverride } : {}),
@@ -888,11 +895,13 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	};
 
 	return {
+		autoMerge: taskParentId ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
 		launchFallback,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
+			autoMerge,
 			maxCostUsd: maxCostUsd ?? undefined,
 			agent: selectedAgent || undefined,
 			model: requestedModel,
@@ -920,7 +929,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		submitMode,
 		canSubmit: canSubmit && costValid,
 		isSubmitting,
-		isDirty: maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1070,6 +1079,7 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
+		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} /></div> : null}
 		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}

@@ -177,6 +177,14 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
 	}
+	if rec.AutoMergeEnabled {
+		if rec.TaskParentID != "" || rec.Kind != domain.KindWorker {
+			return domain.SessionRecord{}, false, errors.New("auto merge requires a root task")
+		}
+		if err := q.SetTaskAutoMerge(ctx, gen.SetTaskAutoMergeParams{TaskID: string(rec.ID), Enabled: true, State: "pending", Reason: "Waiting for tracked PRs and merge guards"}); err != nil {
+			return domain.SessionRecord{}, false, err
+		}
+	}
 	if rec.MaxCostUSD != nil {
 		if err := domain.ValidateMaxCost(rec.MaxCostUSD); err != nil {
 			return domain.SessionRecord{}, false, err
@@ -385,6 +393,11 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		})
 		if err != nil {
 			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		}
+		if rows > 0 && rec.AutoMergeEnabled {
+			if err := q.SetTaskAutoMerge(ctx, gen.SetTaskAutoMergeParams{TaskID: string(id), Enabled: true, State: "pending", Reason: "Waiting for tracked PRs and merge guards"}); err != nil {
+				return false, err
+			}
 		}
 		if rows > 0 && rec.MaxCostUSD != nil {
 			if err := q.InsertTaskCostLimit(ctx, gen.InsertTaskCostLimitParams{TaskID: string(id), MaxCostUsd: sql.NullInt64{Int64: *rec.MaxCostUSD, Valid: true}}); err != nil {

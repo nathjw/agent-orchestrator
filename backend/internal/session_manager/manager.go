@@ -6296,6 +6296,7 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
+		AutoMergeEnabled:    cfg.AutoMergeEnabled,
 		MaxCostUSD:          cfg.MaxCostUSD,
 		ProjectID:           cfg.ProjectID,
 		TaskParentID:        cfg.TaskParentID,
@@ -6567,6 +6568,9 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	if err != nil {
 		return "", "", err
 	}
+	if cfg.Kind == domain.KindWorker && cfg.AutoMergeEnabled {
+		systemPrompt += "\n\nDaemon Auto Merge is enabled for this task's current and future attached PRs. The daemon owns merging; finish publishing and fixes within the authorized scope, and leave merging to the daemon."
+	}
 	if cfg.TaskParentID != "" && !strings.Contains(systemPrompt, taskAgentLeadPrompt(cfg.TaskParentID)) {
 		systemPrompt += "\n\n" + taskAgentLeadPrompt(cfg.TaskParentID)
 	}
@@ -6687,6 +6691,23 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 	}
 	if queuePrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, queuePrompt)
+	}
+	if kind == domain.KindWorker && autoReview == nil {
+		if st, ok := m.store.(interface {
+			TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
+		}); ok {
+			policy, err := st.TaskAutoMerge(ctx, sessionID)
+			if err != nil {
+				return "", err
+			}
+			if policy.Owner == "task" {
+				if policy.Enabled {
+					cfg.AdditionalSections = append(cfg.AdditionalSections, "Daemon Auto Merge is enabled for this task's current and future attached PRs. The daemon owns merging.")
+				} else {
+					cfg.AdditionalSections = append(cfg.AdditionalSections, "Daemon Auto Merge is off for this task. The daemon will not merge on review approval.")
+				}
+			}
+		}
 	}
 
 	if pointer := strings.TrimSpace(m.aoSkillPointer()); pointer != "" {

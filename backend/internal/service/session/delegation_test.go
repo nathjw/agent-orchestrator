@@ -47,8 +47,9 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 
 			limit := int64(25)
 			out, err := svc.DelegateTask(context.Background(), DelegateTaskInput{
-				MaxCostUSD: &limit,
-				ProjectID:  "ao", Brief: brief, RequestedAgent: tt.agent, Model: tt.model,
+				AutoMergeEnabled: true,
+				MaxCostUSD:       &limit,
+				ProjectID:        "ao", Brief: brief, RequestedAgent: tt.agent, Model: tt.model,
 				Effort: effort, RequestedMode: tt.mode, TaskPreparation: "prep-token",
 			})
 			if err != nil {
@@ -68,6 +69,9 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			}
 			if len(cmd.backgroundCalls) != 1 {
 				t.Fatalf("background calls = %#v, want one", cmd.backgroundCalls)
+			}
+			if !cmd.spawnedCfg.AutoMergeEnabled {
+				t.Fatal("lost explicit Auto Merge opt-in")
 			}
 			if cmd.spawnedCfg.MaxCostUSD == nil || *cmd.spawnedCfg.MaxCostUSD != limit {
 				t.Fatalf("task cost limit = %v", cmd.spawnedCfg.MaxCostUSD)

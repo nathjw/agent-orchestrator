@@ -2822,6 +2822,24 @@ export interface paths {
         patch: operations["setSessionAutoInjectReview"];
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/auto-merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read effective daemon Auto Merge policy and status */
+        get: operations["getTaskAutoMerge"];
+        /** Explicitly opt a direct task into daemon Auto Merge for current and future PRs */
+        put: operations["setTaskAutoMerge"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/auto-review": {
         parameters: {
             query?: never;
@@ -7109,6 +7127,7 @@ export interface components {
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
+            autoMerge?: boolean;
             baseBranch?: string;
             branch?: string;
             brief: string;
@@ -8891,6 +8910,11 @@ export interface components {
             /** @enum {string} */
             harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
         };
+        SetTaskAutoMergeRequest: {
+            enabled: boolean;
+            /** Format: int64 */
+            revision: number;
+        };
         SetTaskCostLimitRequest: {
             maxCostUsd: null | number;
         };
@@ -9115,6 +9139,7 @@ export interface components {
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             async?: boolean;
             attachments?: components["schemas"]["AttachmentInput"][];
+            autoMerge?: boolean;
             baseBranch?: string;
             branch?: string;
             clientRequestId?: string;
@@ -9357,6 +9382,17 @@ export interface components {
         };
         TaskAgentsResponse: {
             agents: components["schemas"]["ControllersSessionView"][];
+        };
+        TaskAutoMergeResponse: {
+            enabled: boolean;
+            /** @enum {string} */
+            owner: "task" | "queue";
+            reason: string;
+            /** Format: int64 */
+            revision: number;
+            /** @enum {string} */
+            state: "off" | "pending" | "blocked" | "merged";
+            taskId: string;
         };
         TaskCostLimitResponse: {
             maxCostUsd: null | number;
@@ -20631,6 +20667,92 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskAutoMerge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAutoMergeResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setTaskAutoMerge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskAutoMergeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskAutoMergeResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

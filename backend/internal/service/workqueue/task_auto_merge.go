@@ -1,0 +1,233 @@
+package workqueue
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+)
+
+type TaskMergeStore interface {
+	TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
+	SetTaskAutoMerge(context.Context, domain.SessionID, bool, int64) (domain.TaskAutoMerge, error)
+	ListTaskAutoMerge(context.Context) ([]domain.TaskAutoMerge, error)
+	ObserveTaskAutoMerge(context.Context, domain.TaskAutoMerge, string, string) error
+	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
+}
+
+var errTaskMergeHeld = errors.New("Auto Merge blocked")
+
+// TaskMergeService owns only direct-task policies. Queue ownership is resolved
+// again at the mutation boundary, including completed queue follow-up cycles.
+type TaskMergeService struct {
+	Store   TaskMergeStore
+	Runtime SessionRuntime
+}
+
+func (s *TaskMergeService) Start(ctx context.Context) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := s.Reconcile(ctx); err != nil && ctx.Err() == nil {
+				slog.WarnContext(ctx, "task auto merge", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return done
+}
+func (s *TaskMergeService) Reconcile(ctx context.Context) error {
+	policies, err := s.Store.ListTaskAutoMerge(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range policies {
+		state, reason, err := s.reconcileTask(ctx, p)
+		if err != nil {
+			state, reason = "blocked", err.Error()
+		}
+		if e := s.Store.ObserveTaskAutoMerge(ctx, p, state, reason); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAutoMerge) (domain.SessionRecord, error) {
+	rec, found, err := s.Store.GetSession(ctx, p.TaskID)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if !found || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
+		return domain.SessionRecord{}, fmt.Errorf("%w: task is stopped, locked, archived or held", errTaskMergeHeld)
+	}
+	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
+		return domain.SessionRecord{}, errors.New("Waiting for the task's active work to settle")
+	}
+	project, found, err := s.Runtime.Store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	if !found || !project.ArchivedAt.IsZero() {
+		return domain.SessionRecord{}, fmt.Errorf("%w: project is unavailable or archived", errTaskMergeHeld)
+	}
+	rows, err := s.Runtime.Store.ListSessions(ctx, rec.ProjectID)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	ids := []domain.SessionID{rec.ID}
+	for _, r := range rows {
+		if r.TaskParentID == rec.ID {
+			ids = append(ids, r.ID)
+			if r.TaskAgentLocked {
+				return domain.SessionRecord{}, fmt.Errorf("%w: task agent is locked", errTaskMergeHeld)
+			}
+			if r.TaskAgentStopPending || r.Metadata.ConversationCheckpointUnsettled || r.Activity.State == domain.ActivityActive || r.Activity.State == domain.ActivityBlocked || r.Activity.State == domain.ActivityWaitingInput {
+				return domain.SessionRecord{}, errors.New("Waiting for task agents to settle")
+			}
+		}
+	}
+	pauseStore, ok := s.Runtime.Store.(interface {
+		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
+	})
+	if !ok {
+		return domain.SessionRecord{}, errors.New("Checkpoint pause guard is unavailable")
+	}
+	for _, id := range ids {
+		held, err := pauseStore.CooperativePauseActive(ctx, id)
+		if err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if held {
+			return domain.SessionRecord{}, fmt.Errorf("%w: checkpoint pause is active", errTaskMergeHeld)
+		}
+	}
+	interrupted, err := s.Runtime.Store.ListInterruptedSessions(ctx, ids)
+	if err != nil {
+		return domain.SessionRecord{}, err
+	}
+	for _, held := range interrupted {
+		if held {
+			return domain.SessionRecord{}, fmt.Errorf("%w: task or agent was stopped; explicitly resume before merging", errTaskMergeHeld)
+		}
+	}
+	return rec, nil
+}
+
+func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge) (domain.Session, error) {
+	if s.Runtime.FeedbackReady == nil {
+		return domain.Session{}, errors.New("Complete review feedback guard is unavailable")
+	}
+	rec, err := s.executionReady(ctx, p)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	i := domain.WorkQueueItem{ProjectID: rec.ProjectID, LeadSessionID: rec.ID, Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	ready, err := s.Runtime.MergeReady(ctx, i)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if !ready {
+		task, e := s.Runtime.Sessions.Get(ctx, rec.ID)
+		if e != nil {
+			return task, e
+		}
+		if len(task.PRs) == 0 {
+			return task, errors.New("Waiting for a tracked PR")
+		}
+		if task.DisplayStatus != "" {
+			return task, fmt.Errorf("Waiting for merge guards: %s", task.DisplayStatus)
+		}
+		return task, errors.New("Waiting for settled task work, current-head review and passing checks")
+	}
+	task, err := s.Runtime.Sessions.Get(ctx, rec.ID)
+	if err != nil {
+		return task, err
+	}
+	if task.StatusReadiness != "" && task.StatusReadiness != "ready" {
+		return task, errors.New("Waiting for runtime ownership verification")
+	}
+	if _, err := s.executionReady(ctx, p); err != nil {
+		return task, err
+	}
+	// Read permission last: slow review/provider reads cannot retain an old opt-in.
+	current, err := s.Store.TaskAutoMerge(ctx, p.TaskID)
+	if err != nil {
+		return task, err
+	}
+	if !current.Enabled || current.Owner != "task" || current.Revision != p.Revision {
+		return task, errors.New("Auto Merge was disabled or its policy owner changed")
+	}
+	return task, nil
+}
+func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoMerge) (string, string, error) {
+	current, err := s.Store.TaskAutoMerge(ctx, p.TaskID)
+	if err != nil {
+		return "", "", err
+	}
+	if current.Owner != "task" || !current.Enabled || current.Revision != p.Revision {
+		return "blocked", "Managed by the work queue or setting changed", nil
+	}
+	task, err := s.permitted(ctx, p)
+	if err != nil {
+		if errors.Is(err, errTaskMergeHeld) {
+			return "blocked", err.Error(), nil
+		}
+		return "pending", err.Error(), nil
+	}
+	if allPRsMerged(task.PRs) {
+		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
+	}
+	if s.Runtime.Merger == nil {
+		return "", "", errors.New("Auto Merge is unavailable on this host")
+	}
+	reason := "Waiting for provider requirements and stack ordering"
+	for _, pr := range task.PRs {
+		if pr.Merged {
+			continue
+		}
+		guard := func(ctx context.Context) error {
+			if _, err := s.permitted(ctx, p); err != nil {
+				return err
+			}
+			tracked, found, err := s.Runtime.Store.GetPR(ctx, pr.URL)
+			if err != nil {
+				return err
+			}
+			if !found || tracked.SessionID != p.TaskID || tracked.HeadSHA != pr.HeadSHA {
+				return prsvc.ErrPRHeadChanged
+			}
+			return ctx.Err()
+		}
+		if err := guard(ctx); err != nil {
+			return "pending", err.Error(), nil
+		}
+		_, err := s.Runtime.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, AllowNoChecks: true, BeforeMerge: guard})
+		if err != nil {
+			reason = fmt.Sprintf("PR #%d: %s", pr.Number, err)
+			continue
+		}
+		reason = "Merge confirmed; checking remaining PRs"
+	}
+	// Provider-confirmed durable facts, rather than successful intent, define done.
+	task, err = s.Runtime.Sessions.Get(ctx, p.TaskID)
+	if err != nil {
+		return "", "", err
+	}
+	if allPRsMerged(task.PRs) {
+		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
+	}
+	return "pending", reason, nil
+}

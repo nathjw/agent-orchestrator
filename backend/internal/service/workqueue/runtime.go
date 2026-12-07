@@ -81,7 +81,8 @@ var errRecoveryPending = errors.New("session recovery is still checking controll
 
 // SessionRuntime reuses the ordinary task, review and deterministic-work APIs.
 type SessionRuntime struct {
-	Merger interface {
+	FeedbackReady func(context.Context, domain.SessionID, string) (bool, error)
+	Merger        interface {
 		Merge(context.Context, prsvc.MergeRequest) (prsvc.MergeResult, error)
 	}
 	CLIPath      string
@@ -428,6 +429,39 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if !merged && (task.KanbanColumn != domain.KanbanReady || len(task.PRs) == 0) {
 		return false, nil
 	}
+	if i.Settings.AutoMerge && r.FeedbackReady != nil {
+		for _, pr := range task.PRs {
+			if pr.Merged {
+				continue
+			}
+			ready, err := r.FeedbackReady(ctx, task.ID, pr.URL)
+			if errors.Is(err, domain.ErrReviewFeedbackPanelPending) || errors.Is(err, domain.ErrReviewFeedbackSnapshotPending) {
+				return false, nil
+			}
+			if err != nil || !ready {
+				return false, err
+			}
+			tracked, found, err := r.Store.GetPR(ctx, pr.URL)
+			if err != nil {
+				return false, err
+			}
+			if !found {
+				return false, nil
+			}
+			comments, err := r.Store.ListPRComments(ctx, pr.URL)
+			if err != nil {
+				return false, err
+			}
+			reviews, err := r.Store.ListPRReviews(ctx, pr.URL)
+			if err != nil {
+				return false, err
+			}
+			items, excluded := domain.StoredReviewFeedback(tracked.Author, tracked.Review, comments, reviews)
+			if excluded || len(items) > 0 {
+				return false, nil
+			}
+		}
+	}
 	settled, err := r.settledOwnedWork(ctx, i)
 	if err != nil || !settled {
 		return false, err
@@ -472,7 +506,19 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 
 // settledOwnedWork is shared by milestone completion and incomplete-turn detection.
 func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
-	requests, err := r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+	var requests []domain.CoordinationWork
+	var err error
+	if i.ID == "" {
+		st, ok := r.Store.(interface {
+			ListTaskAutoMergeWork(context.Context, domain.SessionID) ([]domain.CoordinationWork, error)
+		})
+		if !ok {
+			return false, errors.New("task work guard unavailable")
+		}
+		requests, err = st.ListTaskAutoMergeWork(ctx, i.LeadSessionID)
+	} else {
+		requests, err = r.Store.ListWorkQueueOwnedRequests(ctx, i.ID)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -490,7 +536,7 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 		// orchestrator is informational, and may remain held after that caller
 		// stops. Keep the receipt and delivery fences intact, but do not make
 		// acceptance of this notice a prerequisite for merging finished work.
-		if w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" &&
+		if i.ID != "" && w.ID == domain.WorkQueueLeadRequestID(i.ID) && w.Operation == "spawn" &&
 			w.CallerSessionID == i.OrchestratorID && w.TargetSessionID == i.LeadSessionID {
 			continue
 		}

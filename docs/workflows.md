@@ -13,6 +13,31 @@ usage. Switching projects, hosts or parent tasks resets draft overrides.
 
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
+## Daemon Auto Merge
+
+Direct tasks default to Auto Merge off. Explicitly enable **Daemon Auto Merge**
+when creating a task, or edit it in the task inspector. The permission covers all
+current and future PRs attached to that task until disabled, matching queue
+follow-up semantics. It does not grant a worker permission to publish unrelated
+work. Conversation text and review approval never change the setting.
+
+The daemon reconciles opted-in tasks without a worker continuation, including
+after restart. The inspector shows off, pending, blocked or merged with a reason.
+“Merged” means all currently tracked PRs are merged; the opt-in remains active
+for later PRs. This feature calls the guarded provider merge operation; it does
+not enable GitHub's native auto-merge feature or bypass provider protection.
+
+A queue-owned task always uses its saved queue policy, including completed-task
+follow-ups, lane admission, Stop and cancellation. Its inspector displays queue
+ownership instead of offering a competing task override. Direct tasks recheck
+permission, ownership, reviewed head, review panels, complete actionable feedback,
+checks (including confirmed no checks), stack order and settled task/agent work.
+Stop, locks, archive/termination, pauses and cost holds prevent merging. Disabling
+the setting before the final mutation check cancels automatic merge permission.
+Workers handle fixes and publishing within the authorized scope; the daemon owns
+merging only when this saved policy is enabled. An approval notification alone
+is not a promise that an idle worker will resume.
+
 ## Messaging and completion
 
 Choose completion notification behavior explicitly. A queued message, transport receipt, or report is not proof the requested work finished. Use stable request IDs for exact retries; conflicting reuse is an error. Saved joins wait for declared work outcomes and deliver synthesis without polling loops. Register artifacts before returning their links.

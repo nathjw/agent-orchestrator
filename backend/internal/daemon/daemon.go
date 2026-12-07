@@ -807,16 +807,19 @@ func Run() (retErr error) {
 	if err != nil {
 		return fmt.Errorf("resolve queue CLI executable: %w", err)
 	}
-	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
+	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: workqueuesvc.SessionRuntime{FeedbackReady: lcStack.LCM.ReviewFeedbackReady, CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}})
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {
 		return fmt.Errorf("recover project work queues: %w", err)
 	}
+	taskMergeSvc := &workqueuesvc.TaskMergeService{Store: store, Runtime: workqueuesvc.SessionRuntime{FeedbackReady: lcStack.LCM.ReviewFeedbackReady, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}}
+	taskMergeDone := taskMergeSvc.Start(ctx)
 	workQueueDone := workQueueSvc.Start(ctx)
 	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
 		stop()
+		<-taskMergeDone
 		<-workQueueDone
 		<-coordinationDone
 		<-reportDeliveryDone
@@ -1078,6 +1081,7 @@ func Run() (retErr error) {
 		SystemChecks:        systemChecks,
 		Installer:           systemInstall,
 		Sessions:            sessionSvc,
+		TaskAutoMerge:       taskMergeSvc.Store,
 		TaskBudgets:         budgetSvc,
 		SessionInsights:     wireSessionInsights(store, sessMgr, chatSvc),
 		Automations:         automationSvc,
