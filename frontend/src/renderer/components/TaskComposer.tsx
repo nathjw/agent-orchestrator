@@ -922,7 +922,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	return {
 		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);setAutoMerge(false);setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
-   role="reviewer" label="Requested reviewer" hostId={hostId ?? ""}
+   compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""}
    value={requestedReviewer} onValidityChange={setReviewerValid}
    onChange={update=>setWorkflow(current=>({...current, review:{
     pr:"", publish:true, autoArchiveOnMerge:true, ...current.review,

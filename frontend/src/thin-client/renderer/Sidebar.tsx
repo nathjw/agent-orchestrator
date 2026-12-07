@@ -535,7 +535,7 @@ function RemoteSessionRow({
 				>
 					{session.title}
 				</span>
-				{!orchestrator ? <TaskTypeBadge type={session.taskType} /> : null}
+				{!orchestrator ? <TaskTypeBadge type={session.taskType} compact /> : null}
 				{orchestrator && indicator && <SessionStatusDot session={session} indicator={indicator} />}
 			</button>
 		</SidebarMenuSubItem>

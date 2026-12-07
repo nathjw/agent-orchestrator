@@ -435,7 +435,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}
 				composerTray={
-					<div className="flex w-full min-w-0 flex-col gap-3">
+					<div className="flex w-full min-w-0 flex-col gap-1">
  <div className="flex flex-wrap items-center gap-2">
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
@@ -443,7 +443,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 						{task.costLimit ? <TaskCostLimitField {...task.costLimit} compact disabled={frozen} /> : null}
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
 </div>
-						{task.workflowControl ? <div className="w-full space-y-2"><TaskWorkflowFields {...task.workflowControl} disabled={frozen}/>{task.reviewerControl}</div> : null}
+						{task.workflowControl ? <fieldset disabled={frozen} className="min-w-0 w-full space-y-3 px-2 pb-2"><TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />{task.reviewerControl}</fieldset> : null}
 					</div>
 				}
 				onSend={send}

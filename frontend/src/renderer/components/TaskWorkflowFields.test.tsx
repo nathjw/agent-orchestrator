@@ -27,3 +27,30 @@ it("drops irrelevant workflow fields from every request",()=>{
  expect(workflowFields({...stale,taskType:"implementation"})).toEqual({});
  expect(workflowFields({...stale,taskType:"pr_review"})).toEqual({taskType:"pr_review",review:stale.review});
 });
+
+it("keeps compact workflow menus accessible and retains review options", async () => {
+ const user = userEvent.setup();
+ api.get.mockResolvedValue({data:{types:[{type:"implementation"},{type:"planning"},{type:"pr_review"}]}});
+ const cache = new QueryClient({defaultOptions:{queries:{retry:false}}});
+ function Form({disabled = false}:{disabled?:boolean}) {
+  const [value,onChange] = useState<WorkflowDraft>({});
+  return <QueryClientProvider client={cache}><TaskWorkflowFields compact disabled={disabled} value={value} onChange={onChange} hostId="new"/></QueryClientProvider>;
+ }
+ const view = render(<Form/>);
+ await user.click(screen.getByRole("button",{name:"Task type"}));
+ await user.click(await screen.findByRole("menuitem",{name:"Planning"}));
+ await user.click(screen.getByRole("button",{name:"Expected output"}));
+ await user.click(screen.getByRole("menuitem",{name:/^Plan$/}));
+ expect(screen.getByRole("button",{name:"Expected output"})).toHaveTextContent("Plan");
+ await user.click(screen.getByRole("button",{name:"Task type"}));
+ await user.click(screen.getByRole("menuitem",{name:"PR Review"}));
+ expect(screen.queryByRole("button",{name:"Expected output"})).not.toBeInTheDocument();
+ await user.type(screen.getByRole("textbox",{name:"Target PR"}),"42");
+ await user.click(screen.getByRole("checkbox",{name:"Publish review to provider"}));
+ expect(screen.getByRole("textbox",{name:"Target PR"})).toHaveValue("42");
+ expect(screen.getByRole("checkbox",{name:"Publish review to provider"})).not.toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
+ view.rerender(<Form disabled/>);
+ expect(screen.getByRole("button",{name:"Task type"})).toBeDisabled();
+ expect(screen.getByRole("textbox",{name:"Target PR"})).toBeDisabled();
+});

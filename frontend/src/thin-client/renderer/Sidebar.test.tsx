@@ -206,13 +206,13 @@ it("puts board, work queue, artifacts and the orchestrator before status-ordered
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
 	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).map(row => row.textContent)).toEqual([
-		"Board", "Work queue", "Artifacts", "Orchestrator", "Active taskImplementation", "Pinned taskImplementation", "Ready to mergeImplementation", "Completed (1)", "",
+		"Board", "Work queue", "Artifacts", "Orchestrator", "Active taskI", "Pinned taskI", "Ready to mergeI", "Completed (1)", "",
 	]);
 	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
 	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();
 	expect(orchestrator.querySelector("[data-session-spinner]")).toBeInTheDocument();
-	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned taskImplementation"));
-	expect(rows.indexOf("Active taskImplementation")).toBeLessThan(rows.indexOf("Pinned taskImplementation"));
+	expect(rows.indexOf("Orchestrator")).toBeLessThan(rows.indexOf("Pinned taskI"));
+	expect(rows.indexOf("Active taskI")).toBeLessThan(rows.indexOf("Pinned taskI"));
 	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
 	expect(screen.getByRole("button", { name: "Completed task" })).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
