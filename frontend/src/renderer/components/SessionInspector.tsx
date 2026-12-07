@@ -459,7 +459,7 @@ const SummaryView = memo(function SummaryView({
 							{focusedPR ? (
 								// One card, one PR; with several, pills over it pick which.
 								<div className="flex min-w-0 flex-col rounded-lg border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-3 py-1" data-testid="pr-card">
-									<p className="py-1 text-xs text-muted-foreground">Implementation owned</p>
+									<p className="py-1 text-xs text-muted-foreground">{t("taskPresentation.owned")}</p>
 									{stackNavigation ? <div className="py-2">{stackNavigation}</div> : prSummaries.length > 1 ? (
 										<div className="pt-2 pb-1">
 											<PRPills
@@ -502,7 +502,7 @@ const SummaryView = memo(function SummaryView({
 					openPRNumber={prSummaries.find((pr) => pr.state === "open" || pr.state === "draft")?.number}
 					pullRequests={hasPRs ? (
 						<>
-							<p className="text-xs text-muted-foreground">Implementation owned</p>
+							<p className="text-xs text-muted-foreground">{t("taskPresentation.owned")}</p>
 							{stackNavigation}
 							{prGroups.unavailable ? <p className="text-[11px] text-passive">{t("pr.stack.unavailable")}</p> : null}
 							{orderedSummaries.map((pr) => (

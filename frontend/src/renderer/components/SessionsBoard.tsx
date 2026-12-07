@@ -228,7 +228,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
-				actions={<><select aria-label="Filter by task type" className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}><option value="all">All task types</option>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{actions}</>}
+				actions={<><select aria-label={t("taskPresentation.filter")} className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}><option value="all">{t("taskPresentation.allTypes")}</option>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{actions}</>}
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}

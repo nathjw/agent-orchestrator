@@ -89,7 +89,7 @@ export async function verifyTaskPresentation({page,expect,evidence,fixture,reque
  if(!baseline)await expect(page.getByText("Implementation owned").first()).toBeVisible();
  await capture("implementation");
  await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/queue";});
- await expect(page.getByRole("heading",{name:"Work queue",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:/^Work queue/})).toBeVisible();
  if(!baseline)await expect(page.getByRole("region",{name:"Project work queue"}).getByLabel("Task type: PR Review")).toBeVisible();
  await capture("queue");
  assert.equal(requests.filter(([method,path])=>method==="POST"&&/reviews\/trigger|workflow/.test(path)).length,0,"Passive views must never request review or mutate lifecycle");

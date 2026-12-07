@@ -264,7 +264,7 @@ function DesktopSessionCard({
 	const [renameOpen, setRenameOpen] = useState(false);
 	const scm = useSessionScmSummary(session.id, live, session.hostId);
 	const workflow = useTaskWorkflow(session.taskParentId ?? session.id, session.hostId, Boolean(session.taskType && session.taskType !== "implementation"));
-	const progress = taskProgress(session, workflow.data);
+	const progress = taskProgress(session, workflow.data, t);
 	const presentation = toBoardSessionPresentation(session);
 	if (progress) presentation.displayStatus = progress;
 	const summaries = sessionPRDisplaySummaries(session, scm.data?.prs);
@@ -348,7 +348,7 @@ function DesktopSessionCard({
 				<>
 					{footer}
                     {session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={session} compact /> : null}
-                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">Implementation owned</p> : null}
+                    {summaries.length > 0 ? <p className="px-3 py-1 text-[11px] text-muted-foreground">{t("taskPresentation.owned")}</p> : null}
  {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live /> : null}
 {session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
 				</>

@@ -103,9 +103,9 @@ export function ReviewTargetDetails({
 		</p>
 	) : null;
     const evidence = <div className="space-y-1 text-[11px] text-muted-foreground">
-        {target.observationUnavailable ? <p role="status" className="text-warning">Provider observation unavailable · showing last confirmed facts</p> : null}
-        <p>CI: {target.ciObservedAt ? target.ci || "unknown" : "unavailable"} · Provider review: {target.reviewObservedAt ? target.review?.replaceAll("_", " ") || "none" : "unavailable"}{target.reviewPartial ? " (partial)" : ""}</p>
-        {!compact ? <><p>Last confirmed observation: {new Date(target.updatedAt).toLocaleString()}</p>{target.observationUnavailable && target.lastAttemptAt ? <p>Last attempt: {new Date(target.lastAttemptAt).toLocaleString()}</p> : null}</> : null}
+        {target.observationUnavailable ? <p role="status" className="text-warning">{t("taskPresentation.providerUnavailable")}</p> : null}
+        <p>{t("taskPresentation.evidence",{ci:target.ciObservedAt ? target.ci || t("taskPresentation.unknown") : t("taskPresentation.unavailable"),review:target.reviewObservedAt ? target.review?.replaceAll("_", " ") || t("taskPresentation.none") : t("taskPresentation.unavailable"),partial:target.reviewPartial ? t("taskPresentation.partial") : ""})}</p>
+        {!compact ? <><p>{t("taskPresentation.observedAt",{time:new Date(target.updatedAt).toLocaleString()})}</p>{target.observationUnavailable && target.lastAttemptAt ? <p>{t("taskPresentation.attemptedAt",{time:new Date(target.lastAttemptAt).toLocaleString()})}</p> : null}</> : null}
     </div>;
 	const statusIcon = (
 		<StatusIcon
@@ -122,7 +122,7 @@ export function ReviewTargetDetails({
 			<div className="min-w-0 space-y-2 text-xs" data-testid="review-target">
 				<div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
 					<Eye aria-hidden="true" className="size-3 shrink-0" />
-					{t("taskReview.target")} · Review only
+					{t("taskPresentation.reviewOnly")}
 				</div>
 				<ProductExternalLink
 					className="flex min-w-0 items-start gap-1.5 rounded-sm font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
@@ -157,7 +157,7 @@ export function ReviewTargetDetails({
                 <p className="text-muted-foreground">{t(`pr.state.${target.state ?? "open"}`)}</p>
 				{changedNotice}
                 {evidence}
-				<p className="text-muted-foreground">Task {task.lifecycle} · {reviewArchiveStatus(task)}</p>
+				<p className="text-muted-foreground">{t("taskPresentation.lifecycleArchive",{lifecycle:task.lifecycle,archive:reviewArchiveStatus(task,t)})}</p>
 			</div>
 		);
 	const state = target.state ?? "open";
@@ -189,7 +189,7 @@ export function ReviewTargetDetails({
 		<div className="min-w-0 space-y-2" data-testid="review-target">
 			<p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
 				<Eye aria-hidden="true" className="size-3.5" />
-				{t("taskReview.target")} · Review only
+				{t("taskPresentation.reviewOnly")}
 			</p>
 			{state === "merged" ? <p className={cn("text-xs font-medium", color)}>{label}</p> : null}
 			<InspectorPullRequestCardView
@@ -204,8 +204,8 @@ export function ReviewTargetDetails({
 					<div className="mt-2 space-y-2 border-t border-border pt-2 text-xs leading-relaxed">
 						{changedNotice}
                         {evidence}
-                        <p className="font-mono break-all">Current head: {target.headSha || "Unavailable"}</p>
-                        <p className="text-muted-foreground">Task {task.lifecycle} · {reviewArchiveStatus(task)}</p>
+                        <p className="font-mono break-all">{t("taskPresentation.currentHead",{sha:target.headSha || t("taskPresentation.unavailable")})}</p>
+                        <p className="text-muted-foreground">{t("taskPresentation.lifecycleArchive",{lifecycle:task.lifecycle,archive:reviewArchiveStatus(task,t)})}</p>
                         {attempt ? (
 							<>
 								<p
@@ -242,9 +242,9 @@ export function ReviewTargetDetails({
 									</details>
 								) : null}
 								{attempt.result?.githubReviewId && target.provider === "github" ? (
-                                    <ProductExternalLink href={`${target.prUrl}#pullrequestreview-${encodeURIComponent(attempt.result.githubReviewId)}`} stopPropagation>Published review</ProductExternalLink>
+                                    <ProductExternalLink href={`${target.prUrl}#pullrequestreview-${encodeURIComponent(attempt.result.githubReviewId)}`} stopPropagation>{t("taskPresentation.publication")}</ProductExternalLink>
                                 ) : null}
-                                <p className="text-muted-foreground">Attempt: {attempt.id} · {attempt.result?.verdict?.replaceAll("_", " ") || status}</p>
+                                <p className="text-muted-foreground">{t("taskPresentation.attempt",{id:attempt.id,result:attempt.result?.verdict?.replaceAll("_", " ") || status})}</p>
                                 {attempt.publicationId ? (
 									<p className="font-mono text-muted-foreground">
 										{t("taskReview.publicationId", {
@@ -258,7 +258,7 @@ export function ReviewTargetDetails({
 				}
 			/>
 			<p className="text-[11px] leading-relaxed text-muted-foreground">
-				{t("taskReview.explanation")} CI and provider reviews are evidence only. Review completion does not mean approval or merge readiness.
+				{t("taskReview.explanation")} {t("taskPresentation.evidenceHelp")}
 			</p>
 		</div>
 	);
@@ -312,14 +312,14 @@ export function TaskReviewTarget({
 		</span>
 	);
 	if (compact)
-		return <div className="border-t border-border px-3 py-2.5">{content}{query.isError && query.data ? <p role="status" className="text-xs text-warning">Refresh unavailable · showing saved review evidence</p> : null}</div>;
+		return <div className="border-t border-border px-3 py-2.5">{content}{query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}</div>;
 	const active = query.data?.reviewRequests?.some(
 		(attempt) => attempt.status === "pending" || attempt.status === "running",
 	);
 	return (
 		<InspectorSection title={t("taskReview.title")}>
 			{content}
-            {query.isError && query.data ? <p role="status" className="text-xs text-warning">Refresh unavailable · showing saved review evidence</p> : null}
+            {query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}
    {query.data ? <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={query.data.reviewAutoArchiveOnMerge} disabled={!connected||archive.isPending} onChange={event=>archive.mutate(event.target.checked)}/>{t("taskWorkflow.archive")}</label> : null}
    {archive.error ? <p role="alert" className="text-xs text-error">{archive.error.message}</p> : null}
    {query.data?.lifecycle === "open" && !active && !["merged", "closed"].includes(query.data.reviewTarget?.state ?? "") ? (

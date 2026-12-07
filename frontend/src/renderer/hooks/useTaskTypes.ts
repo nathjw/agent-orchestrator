@@ -1,10 +1,11 @@
+import { appI18n } from "../i18n";
 import { useQuery } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
 import type { components } from "../../api/schema";
 
 export type TaskType = NonNullable<components["schemas"]["SpawnSessionRequest"]["taskType"]>;
 export type WorkflowDraft = Pick<components["schemas"]["SpawnSessionRequest"], "taskType" | "requestedOutput" | "review">;
-export const taskTypeLabels: Record<TaskType, string> = { implementation: "Implementation", planning: "Planning", pr_review: "PR Review" };
+export const taskTypeLabels: Record<TaskType, string> = { get implementation() {return appI18n.t("taskWorkflow.implementation");}, get planning() {return appI18n.t("taskWorkflow.planning");}, get pr_review() {return appI18n.t("taskWorkflow.prReview");} };
 export function useTaskTypes(hostId?: string, enabled = true) {
  return useQuery({queryKey:["task-types", hostId], enabled, retry:false, queryFn:async()=>{
   const {data,error} = await clientForSessionHost(hostId).GET("/api/v1/task-types");
