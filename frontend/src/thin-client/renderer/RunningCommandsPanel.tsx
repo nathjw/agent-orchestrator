@@ -161,14 +161,16 @@ export function RunningCommandsPanel({
 	paused?: boolean;
 }) {
 	const [now, setNow] = useState(() => Date.now());
-	const commands = useMemo(() => (paused ? [] : runningCommands(snapshot)), [paused, snapshot]);
-	const active = commands.length > 0;
+	const running = useMemo(() => (paused ? [] : runningCommands(snapshot)), [paused, snapshot]);
+	const active = running.length > 0;
 	useEffect(() => {
 		if (!active) return;
 		const timer = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, [active]);
-	if (!active) return null;
+	// Keep ticking while hidden so quiet commands appear after five seconds.
+	const commands = running.filter((command) => now - Date.parse(command.createdAt) >= 5000);
+	if (commands.length === 0) return null;
 	const firstStarted = Math.min(...commands.map((command) => Date.parse(command.createdAt)).filter(Number.isFinite));
 	const label = `${commands.length} command${commands.length === 1 ? "" : "s"} in progress`;
 	const backgroundOnly = commands.every((command) => command.backgroundJobId);
