@@ -78,3 +78,14 @@ describe("useAskInChat", () => {
 		act(() => unsubscribe());
 	});
 });
+
+it("can queue document annotations without revealing or focusing Chat", () => {
+	const receive = vi.fn(), reveal = vi.fn();
+	const stop = subscribeChatComposerReferences("reading", receive);
+	const stopReveal = subscribeChatReveal("reading", reveal);
+	const view = renderHook(() => useAskInChat("reading", undefined, false));
+	act(() => expect(view.result.current?.(range)).toBe(true));
+	expect(receive).toHaveBeenCalledWith(expect.objectContaining({ path: range.path }), false);
+	expect(reveal).not.toHaveBeenCalled();
+	view.unmount(); stop(); stopReveal();
+});

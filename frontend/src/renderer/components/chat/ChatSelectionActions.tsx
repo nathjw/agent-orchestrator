@@ -25,7 +25,7 @@ const EDITABLE_TARGET = 'input, textarea, select, [contenteditable], [role="text
 type HighlightApi = { Highlight?: new (...ranges: Range[]) => unknown; CSS?: { highlights?: Map<string, unknown> } };
 
 /** Geometry state stays here: scrolling must not render the conversation. */
-export function ChatSelectionActions({
+export function ChatSelectionActions<T extends { text: string; comment?: string } = ChatDraftExcerptReference>({
 	selection,
 	viewportRef,
 	onInvalid,
@@ -34,15 +34,17 @@ export function ChatSelectionActions({
 	checkingSide,
 	onRemove,
 	commentRef,
+	positioning = "absolute",
 }: {
-	selection: { excerpt: ChatDraftExcerptReference; range: Range };
+	selection: { excerpt: T; range: Range };
 	viewportRef: RefObject<HTMLDivElement | null>;
 	onInvalid: () => void;
 	onAdd: (comment: string) => void | Promise<void>;
-	onSide?: (excerpt: ChatDraftExcerptReference) => void | Promise<void>;
+	onSide?: (excerpt: T) => void | Promise<void>;
 	checkingSide?: boolean;
 	onRemove?: () => void | Promise<void>;
 	commentRef?: MutableRefObject<string>;
+	positioning?: "absolute" | "fixed";
 }) {
 	const { t } = useTranslation();
 	const overrides = useKeybindingsStore((state) => state.overrides);
@@ -60,6 +62,7 @@ export function ChatSelectionActions({
 		buttonRef,
 		onInvalid,
 		pinned,
+		positioning,
 	);
 	const locked = useRef(false);
 	const alive = useRef(true);
@@ -171,8 +174,8 @@ export function ChatSelectionActions({
 			<div
 				ref={buttonRef}
 				data-chat-selection-actions=""
-				className={cn(selectionToolbarClass, "absolute w-80 max-w-[calc(100%-1rem)] items-end gap-1 rounded-xl p-1", !position?.visible && "invisible")}
-				style={{ left: position?.left ?? 0, top: position?.top ?? 0 }}
+				className={cn(selectionToolbarClass, positioning, "w-80 max-w-[calc(100%-1rem)] items-end gap-1 rounded-xl p-1", !position?.visible && "invisible")}
+				style={{ left: position?.left ?? 0, top: position?.top ?? 0, ...(positioning === "fixed" ? { zIndex: "calc(var(--z-overlay) + 1)" } : {}) }}
 				onMouseDown={(event) => {
 					if (event.target !== textareaRef.current) event.preventDefault();
 				}}

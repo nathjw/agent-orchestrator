@@ -29,7 +29,7 @@ import remarkGfm from "remark-gfm";
 import { rehypeGithubAlerts } from "rehype-github-alerts";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMarkdownFontsReady } from "../../hooks/useMarkdownFontsReady";
 import { canonicalLanguage } from "../../lib/code-highlight";
@@ -50,6 +50,11 @@ import { MarkdownFileContext } from "./markdown-file-context";
 import { MarkdownImage } from "./MarkdownImage";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";
 
+import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excerpt-source";
+import { useHasChatComposer } from "../../lib/chat-context-bus";
+import { sessionUiKey } from "../../lib/hosts";
+import { MarkdownSelectionActions, type MarkdownReferenceIdentity } from "./MarkdownSelectionActions";
+
 const REMARK_PLUGINS = [remarkGfm];
 const MATH_REMARK_PLUGINS = [remarkGfm, remarkMath];
 
@@ -69,18 +74,8 @@ const REHYPE_PLUGINS: PluggableList = [
 	],
 ];
 
-
-export function MarkdownFileView({
-	sessionId,
-	hostId,
-	filePath,
-	content,
-	truncated,
-	version,
-	artifactOrigin,
-	snapshotSource,
-	presentation = "document",
-}: {
+type MarkdownFileViewProps = {
+	annotationIdentity?: MarkdownReferenceIdentity;
 	sessionId: string;
 	hostId?: string;
 	filePath: string;
@@ -94,11 +89,43 @@ export function MarkdownFileView({
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
 	/** Thumbnails share document styling without nested links or controls. */
 	presentation?: "document" | "thumbnail";
-}) {
+};
+
+export function MarkdownFileView(props: MarkdownFileViewProps) {
+	// A navigation changes the document; background content/fingerprint updates do not.
+	const identity = JSON.stringify([props.sessionId, props.hostId, props.filePath, props.artifactOrigin,
+		props.snapshotSource, props.annotationIdentity?.source?.kind, props.annotationIdentity?.source?.number,
+		props.annotationIdentity?.commitSha]);
+	return <MarkdownFileDocument key={identity} {...props} />;
+}
+
+function MarkdownFileDocument({
+	sessionId,
+	hostId,
+	filePath,
+	content: incomingContent,
+	truncated,
+	version: incomingVersion,
+	artifactOrigin,
+	snapshotSource,
+	presentation = "document",
+	annotationIdentity: incomingIdentity,
+}: MarkdownFileViewProps) {
+	const [annotationActive, setAnnotationActive] = useState(false);
+	const displayed = useRef({ content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity });
+	// Keep the DOM range and its captured revision together while a comment is open,
+	// even when an already-running workspace query returns newer file contents.
+	if (!annotationActive) displayed.current = { content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity };
+	const { content, version, annotationIdentity } = displayed.current;
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
+	const hasComposer = useHasChatComposer(sessionUiKey(sessionId, hostId));
+	const canAnnotate = Boolean(annotationIdentity && hasComposer && !thumbnail);
+	useEffect(() => { if (!canAnnotate) setAnnotationActive(false); }, [canAnnotate]);
 	const body = stripMarkdownFrontmatter(content);
+	const sourceOffset = content.length - body.length;
+	const plugins = useMemo<PluggableList>(() => [...REHYPE_PLUGINS, [rehypeExcerptSource, { offset: sourceOffset }]], [sourceOffset]);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const contextValue = useMemo(() => ({ sessionId, hostId, filePath, version, artifactOrigin, snapshotSource }), [sessionId, hostId, filePath, version, artifactOrigin,snapshotSource]);
@@ -120,18 +147,18 @@ export function MarkdownFileView({
 
 	const components = useMemo<Components>(
 		() => ({
-			pre: ({ children }) => {
+			pre: ({ children, node }) => {
 				const fence = fenceOf(children);
 				if (!fence) return <>{children}</>;
 				// Diagrams render through the same sandboxed SVG path as chat;
 				// a markdown preview that showed source where chat showed a
 				// picture would disagree with the conversation about the file.
 				if (fence.language?.toLowerCase() === "mermaid") {
-					return <MermaidBlock code={fence.code} interactive={!thumbnail} />;
+					return <div {...excerptElementProps(node)} data-excerpt-block=""><MermaidBlock code={fence.code} interactive={!thumbnail} /></div>;
 				}
-				if (fence.language?.toLowerCase() === "math") return <MathFormula tex={fence.code} display />;
+				if (fence.language?.toLowerCase() === "math") return <div {...excerptElementProps(node)} data-excerpt-block=""><MathFormula tex={fence.code} display /></div>;
 				return (
-					<div className="group/md-code relative">
+					<div className="group/md-code relative" {...excerptElementProps(node)} data-excerpt-block="">
 						<pre className="markdown-code">
 							<code>
 								<HighlightedCode code={fence.code} language={canonicalLanguage(fence.language)} />
@@ -150,7 +177,7 @@ export function MarkdownFileView({
 
 			code: ({ node: _node, className, children, ...rest }) =>
 				isInlineMath(className) ? (
-					<MathFormula tex={String(children ?? "")} />
+					<span {...excerptElementProps(_node)} data-excerpt-block=""><MathFormula tex={String(children ?? "")} /></span>
 				) : (
 					<code className={className} {...rest}>
 						{children}
@@ -188,16 +215,16 @@ export function MarkdownFileView({
 					);
 				}
 				if (isWebLink(href) || href.startsWith("mailto:")) {
-					return <MarkdownExternalLink href={href}>{children}</MarkdownExternalLink>;
+					return <span {...excerptElementProps(node)}><MarkdownExternalLink href={href}>{children}</MarkdownExternalLink></span>;
 				}
-				return <span>{children}</span>;
+				return <span {...excerptElementProps(node)}>{children}</span>;
 			},
 		}),
 		[onFragmentClick, t, thumbnail],
 	);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
-			<div className={cn("ao-document-surface min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
+			<div className={cn("ao-document-surface relative min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
 				{truncated && !thumbnail ? (
 					<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
 						{t("files.contentTruncated")}
@@ -206,11 +233,12 @@ export function MarkdownFileView({
 				{/* github-markdown-css hangs each heading's `.anchor` link icon 20px
 				    into the left gutter (`margin-left: -20px`), so the inline padding
 				    must be wider than that or the scroll container clips the icon. */}
-				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} style={{ visibility: fontsReady ? "visible" : "hidden" }}>
-					<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS} components={components}>
+				<div className={cn("markdown-body ao-markdown", thumbnail && "min-h-full")} ref={bodyRef} data-markdown-annotations={canAnnotate ? "" : undefined} style={{ visibility: fontsReady ? "visible" : "hidden" }}>
+					<Markdown remarkPlugins={renderMath ? MATH_REMARK_PLUGINS : REMARK_PLUGINS} rehypePlugins={plugins} components={components}>
 						{thumbnail ? body.slice(0, 4000) : body}
 					</Markdown>
 				</div>
+				{annotationIdentity && canAnnotate ? <MarkdownSelectionActions onActiveChange={setAnnotationActive} bodyRef={bodyRef} content={content} filePath={filePath} sessionId={sessionId} hostId={hostId} identity={annotationIdentity} /> : null}
 			</div>
 		</MarkdownFileContext.Provider>
 	);

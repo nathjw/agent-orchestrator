@@ -239,6 +239,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersResolveFileReferenceResponse":              "ResolveFileReferenceResponse",
 	"ControllersConversationFileReferenceRequest":          "ConversationFileReferenceRequest",
 	"PortsChatFileReferenceSource":                         "ChatFileReferenceSource",
+	"PortsChatMarkdownSelection":                           "ChatMarkdownSelection",
 	"PortsChatFileReferenceLine":                           "ChatFileReferenceLine",
 	"DomainHarnessDefault":                                 "HarnessDefault",
 	"DomainAgentPreset":                                    "AgentPreset",

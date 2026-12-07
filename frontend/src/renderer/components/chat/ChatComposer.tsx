@@ -336,6 +336,7 @@ export const ChatComposer = memo(function ChatComposer({
 	sentMessages,
 	sentMessagesScope,
 	fileReferencesEnabled = false,
+	markdownAnnotationsEnabled = false,
 	parkUnsentSends = true,
 }: {
 	onSelectAnnotation?: (annotation: { text: string; messageId?: string; revision?: number }) => void;
@@ -344,6 +345,7 @@ export const ChatComposer = memo(function ChatComposer({
 	/** The conversation branch `sentMessages` belongs to; changing it ends an open walk. */
 	sentMessagesScope?: string;
 	fileReferencesEnabled?: boolean;
+	markdownAnnotationsEnabled?: boolean;
 	/** Complete prepared annotation payload budget for the destination transport. */
 	focusRef?: Ref<ChatComposerHandle>;
 	onSend: (
@@ -604,19 +606,21 @@ export const ChatComposer = memo(function ChatComposer({
 	// edit has no draftSessionId and stays out of the way.
  useEffect(() => {
   if (!draftSessionId || !draftScope) return;
-  return subscribeChatComposerReferences(draftSessionId, (reference) => {
+		return subscribeChatComposerReferences(draftSessionId, (reference, reveal = true) => {
    const draft = readChatSessionDraft(draftScope);
    if (getChatComposerMutation(draftScope).pending || draft.composer.delivery) return false;
    const files = draft.composer.fileReferences ?? [];
-   if(files.some(file => file.path===reference.path && file.side===reference.side && file.line===reference.line && file.endLine===reference.endLine && file.scope===reference.scope && file.commitSha===reference.commitSha && JSON.stringify(file.source)===JSON.stringify(reference.source) && JSON.stringify(file.lines)===JSON.stringify(reference.lines)))return true;
+			if(files.some(file => file.path===reference.path && file.side===reference.side && file.line===reference.line && file.endLine===reference.endLine && file.scope===reference.scope && file.commitSha===reference.commitSha && JSON.stringify(file.source)===JSON.stringify(reference.source) && JSON.stringify(file.lines)===JSON.stringify(reference.lines) && JSON.stringify(file.markdown)===JSON.stringify(reference.markdown) && file.comment===reference.comment))return true;
    if (files.length + (draft.composer.excerpts?.length ?? 0) >= MAX_CHAT_ANNOTATIONS) { setSendError("chat.draft.annotationLimit"); return false; }
+			const sizeError = excerptSizeError(draft.composer.excerpts ?? [], [...files, reference]);
+			if (sizeError) { setSendError(sizeError); return false; }
    const order = Math.max(Date.now(), ...files.map(item => item.order + 1), ...(draft.composer.excerpts ?? []).map(item => (item.order ?? 0) + 1));
    const result = writeChatFileReferences(draftScope, [...files, { ...reference, order }]);
    composerRevision.current = result.draft.composer.revision;
    setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
 			if (!result.ok) return false;
 			// The Chat surface may only now be coming forward from behind a file tab.
-			window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
+			if (reveal) window.requestAnimationFrame(() => window.requestAnimationFrame(() => editor.current?.focus()));
 			return true;
 		});
 	}, [draftSessionId, draftScope]);
@@ -1838,7 +1842,8 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 
-  if ((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) {
+		if (((recoveringDelivery?.fileReferences?.length || fileReferences.length) && !fileReferencesEnabled) ||
+			(!markdownAnnotationsEnabled && (recoveringDelivery?.fileReferences ?? fileReferences).some(ref => ref.markdown || ref.comment))) {
    setSendError("chat.draft.fileReferencesUnsupported");
    return;
   }
@@ -2433,6 +2438,15 @@ export const ChatComposer = memo(function ChatComposer({
 						{contextReferences.length > 0 ? (
 							<ChatAnnotationSummary
 								annotations={contextReferences}
+								onEditFileComment={(reference, comment) => {
+									if (!draftScope || submitInFlight.current || draftMutationPending) return false;
+									const current = readChatSessionDraft(draftScope).composer.fileReferences ?? [];
+									const result = writeChatFileReferences(draftScope, current.map(ref => ref.id === reference.id ? { ...ref, comment } : ref));
+									composerRevision.current = result.draft.composer.revision;
+									setTextDraftPersistenceError(result.ok ? null : "chat.draft.saveFailed");
+									return result.ok;
+								}
+								}
 								onSelect={onSelectAnnotation}
 								disabled={controlsDisabled || draftMutationPending}
 								onRemoveAll={() => {

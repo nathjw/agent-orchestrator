@@ -8,7 +8,7 @@ import { sessionUiKey } from "./hosts";
 // the inspector and centre-pane trees. A composer registers while it can
 // accept a new draft; the session view registers to bring the Chat surface
 // forward when something arrives.
-type ReferenceListener = (reference: ChatFileReference) => boolean | void;
+type ReferenceListener = (reference: ChatFileReference, reveal?: boolean) => boolean | void;
 type TextListener = (text: string) => boolean | void;
 type RevealListener = () => void;
 
@@ -93,8 +93,11 @@ export function hasChatComposer(sessionId: string): boolean {
 }
 
 /** A reference is accepted only when a listening composer acknowledges it. */
-export function sendReferenceToChat(sessionId: string, reference: ChatFileReference): boolean {
-	return deliver(composers, sessionId, reference);
+export function sendReferenceToChat(sessionId: string, reference: ChatFileReference, reveal = true): boolean {
+	let accepted = false;
+	for (const listener of composers.get(sessionId) ?? []) accepted = (reveal ? listener(reference) : listener(reference, false)) !== false || accepted;
+	if (accepted && reveal) for (const listener of revealers.get(sessionId) ?? []) listener();
+	return accepted;
 }
 
 function subscribeAvailability(listener: () => void): () => void {
@@ -113,14 +116,14 @@ export function useHasChatComposer(sessionId: string): boolean {
  * or is undefined while the session has no Chat composer (a TUI session). The
  * composer registers under the host-scoped UI key, not the raw session ID.
  */
-export function useAskInChat(sessionId: string, hostId?: string): ((reference: FileCodeReference) => boolean) | undefined {
+export function useAskInChat(sessionId: string, hostId?: string, reveal = true): ((reference: FileCodeReference) => boolean) | undefined {
 	const key = sessionUiKey(sessionId, hostId);
 	const available = useHasChatComposer(key);
 	return useMemo(
 		() => (available ? (reference: FileCodeReference) => {
 			const captured = captureFileReference(reference, sessionId, hostId);
-			return isSupportedFileReference(captured) && sendReferenceToChat(key, captured);
+			return isSupportedFileReference(captured) && sendReferenceToChat(key, captured, reveal);
 		} : undefined),
-		[available, key, sessionId, hostId],
+		[available, key, sessionId, hostId, reveal],
 	);
 }

@@ -125,3 +125,33 @@ describe("selection action positioning", () => {
 		expect(h.invalid).toHaveBeenCalled();
 	});
 });
+
+it("positions an unscaled fixed editor in screen coordinates after document zoom and scroll", async () => {
+	const clip = document.createElement("div"); clip.style.overflow = "auto";
+	const scaled = document.createElement("div"); scaled.style.transform = "scale(2)";
+	const body = document.createElement("div"); body.className = "markdown-body"; body.textContent = "Selected document text";
+	clip.append(scaled); scaled.append(body);
+	const button = document.createElement("div"); button.style.position = "fixed";
+	document.body.append(clip, button);
+	let top = 300;
+	vi.spyOn(clip, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 80, 500, 500));
+	vi.spyOn(body, "getBoundingClientRect").mockReturnValue(new DOMRect(100, -400, 1000, 2400));
+	vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 40));
+	const range = document.createRange(); range.selectNodeContents(body);
+	Object.defineProperty(range, "getClientRects", { value: () => [] });
+	Object.defineProperty(range, "getBoundingClientRect", { value: () => new DOMRect(250, top, 200, 30) });
+	window.getSelection()?.addRange(range);
+	let scheduled: FrameRequestCallback | undefined;
+	vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { scheduled = callback; return 1; });
+	const h = renderHook(() => useChatSelectionPosition(range, { current: body }, { current: button }, vi.fn(), true, "fixed"));
+	expect(h.result.current).toEqual({ left: 190, top: 254, visible: true });
+	top = 160;
+	fireEvent.scroll(clip);
+	act(() => { scheduled?.(0); scheduled = undefined; });
+	expect(h.result.current).toEqual({ left: 190, top: 114, visible: true });
+	// Changing zoom alone must update geometry, even if layout dimensions stay unchanged.
+	top = 220;
+	await act(async () => { scaled.style.transform = "scale(1.5)"; });
+	act(() => { scheduled?.(0); });
+	expect(h.result.current).toEqual({ left: 190, top: 174, visible: true });
+});

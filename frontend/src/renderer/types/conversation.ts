@@ -946,6 +946,7 @@ export interface ConversationSnapshot {
 	/** Current provider goal, independent of the loaded history page. */
 	goal?: ConversationGoal;
 	supportsFileReferences?: boolean;
+	supportsMarkdownAnnotations?: boolean;
 	/** Backend-selected dispatched turn; an empty value means Continue is unavailable. */
 	continueTurnId?: string;
 	conversationId: string;

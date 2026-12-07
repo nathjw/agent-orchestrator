@@ -18059,6 +18059,36 @@ components:
       required:
       - kind
       type: object
+    ChatMarkdownSelection:
+      properties:
+        captureMode:
+          enum:
+          - exact
+          - block
+          type: string
+        end:
+          format: int64
+          type: integer
+        prefix:
+          type: string
+        rawText:
+          type: string
+        start:
+          format: int64
+          type: integer
+        suffix:
+          type: string
+        text:
+          type: string
+      required:
+      - text
+      - rawText
+      - start
+      - end
+      - captureMode
+      - prefix
+      - suffix
+      type: object
     ChatPermissionModesResponse:
       properties:
         agents:
@@ -19898,6 +19928,9 @@ components:
       type: object
     ConversationFileReferenceRequest:
       properties:
+        comment:
+          maxLength: 4096
+          type: string
         commitSha:
           type: string
         endLine:
@@ -19920,6 +19953,8 @@ components:
           items:
             $ref: '#/components/schemas/ChatFileReferenceLine'
           type: array
+        markdown:
+          $ref: '#/components/schemas/ChatMarkdownSelection'
         order:
           format: int64
           type: integer
@@ -20398,6 +20433,8 @@ components:
         supportsExcerpts:
           type: boolean
         supportsFileReferences:
+          type: boolean
+        supportsMarkdownAnnotations:
           type: boolean
         threadState:
           $ref: '#/components/schemas/ConversationThreadStatePayload'

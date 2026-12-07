@@ -8,6 +8,7 @@ export function useChatSelectionPosition(
 	buttonRef: RefObject<HTMLDivElement | null>,
 	onInvalid: () => void,
 	pinned = false,
+	positioning: "absolute" | "fixed" = "absolute",
 ) {
 	const [position, setPosition] = useState<{ left: number; top: number; visible: boolean }>();
 	useLayoutEffect(() => {
@@ -15,7 +16,7 @@ export function useChatSelectionPosition(
 		const button = buttonRef.current;
 		if (!range || !viewport || !button) return;
 		const anchor = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-		const source = anchor?.closest("[data-chat-message-id]");
+		const source = anchor?.closest("[data-chat-message-id], .markdown-body");
 		if (!source) {
 			onInvalid();
 			return;
@@ -52,7 +53,7 @@ export function useChatSelectionPosition(
 					bounds.top = Math.max(bounds.top, box.top); bounds.bottom = Math.min(bounds.bottom, box.bottom);
 				}
 			}
-			const parent = button.offsetParent?.getBoundingClientRect() ?? bounds;
+			const parent = positioning === "fixed" ? { left: 0, top: 0 } : button.offsetParent?.getBoundingClientRect() ?? bounds;
 			const size = button.getBoundingClientRect();
 			const placed = selectionToolbarPosition(rect, bounds, size, extent);
 			const left = placed.left - parent.left;
@@ -71,6 +72,12 @@ export function useChatSelectionPosition(
 		resize.observe(button);
 		const mutation = new MutationObserver(schedule);
 		mutation.observe(viewport, { subtree: true, childList: true, characterData: true, attributes: true });
+		if (positioning === "fixed") {
+			// Artifact zoom transforms ancestors without changing layout dimensions.
+			for (let node = viewport.parentElement; node; node = node.parentElement) {
+				mutation.observe(node, { attributes: true, attributeFilter: ["style", "class"] });
+			}
+		}
 		document.addEventListener("scroll", onScroll, true);
 		window.visualViewport?.addEventListener("resize", schedule);
 		window.visualViewport?.addEventListener("scroll", schedule);
@@ -87,6 +94,6 @@ export function useChatSelectionPosition(
 			window.removeEventListener("resize", schedule);
 			document.removeEventListener("selectionchange", schedule);
 		};
-	}, [range, viewportRef, buttonRef, onInvalid, pinned]);
+	}, [range, viewportRef, buttonRef, onInvalid, pinned, positioning]);
 	return position;
 }

@@ -4229,5 +4229,7 @@
 	"chat.intent.childIssue": "Demande participante : {{outcome}}",
 	"chat.intent.exactResult": "Résultat exact :",
 	"chat.intent.viewTask": "Voir la tâche enregistrée",
-	"chat.intent.reportUnavailable": "Les détails structurés du rapport sont indisponibles. La notification d’origine est affichée pour donner du contexte."
+	"chat.intent.reportUnavailable": "Les détails structurés du rapport sont indisponibles. La notification d’origine est affichée pour donner du contexte.",
+	"chat.annotation.editComment": "Modifier le commentaire",
+	"chat.draft.fileAnnotationAddFailed": "Impossible d’ajouter cette annotation. Vérifiez la limite d’annotations ou l’erreur d’enregistrement du brouillon du chat, puis réessayez."
 }

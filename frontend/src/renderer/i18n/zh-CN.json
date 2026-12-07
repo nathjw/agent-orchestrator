@@ -4102,5 +4102,7 @@
 	"chat.intent.childIssue": "参与请求：{{outcome}}",
 	"chat.intent.exactResult": "完整结果：",
 	"chat.intent.viewTask": "查看已保存的任务",
-	"chat.intent.reportUnavailable": "结构化报告详情不可用。现显示原始通知以提供上下文。"
+	"chat.intent.reportUnavailable": "结构化报告详情不可用。现显示原始通知以提供上下文。",
+	"chat.annotation.editComment": "编辑评论",
+	"chat.draft.fileAnnotationAddFailed": "无法添加此批注。请检查聊天草稿的批注数量限制或保存错误，然后重试。"
 }

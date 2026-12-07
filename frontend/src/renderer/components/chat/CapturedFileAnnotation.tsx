@@ -14,7 +14,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 	const previewId = useId();
 	const pointerStart = useRef<{ x: number; y: number } | null>(null);
 	const dragged = useRef(false);
-	const full = fileReferencePreview(reference);
+	const full = reference.markdown?.text ?? fileReferencePreview(reference);
 	const shortened = [...full.split("\n").slice(0, 6).join("\n")].slice(0, 600).join("");
 	const clipped = shortened !== full;
 	useLayoutEffect(() => {
@@ -63,6 +63,7 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 		<pre ref={previewRef} id={previewId} className={`whitespace-pre-wrap break-words text-xs leading-5 select-text ${expanded ? "" : "line-clamp-6"}`}>{expanded ? full : shortened + (clipped ? "…" : "")}</pre>
 		{clipped || wrappedOverflow ? <Button type="button" variant="link" className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
 		{reference.truncated ? <span className="block text-muted-foreground">{t("chat.capturedSelectionTruncated")}</span> : null}
+		{reference.comment ? <p className="mt-2 whitespace-pre-wrap text-xs">{reference.comment}</p> : null}
 		{children}
 	</div>;
 }

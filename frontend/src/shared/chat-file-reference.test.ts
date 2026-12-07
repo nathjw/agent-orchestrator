@@ -75,3 +75,18 @@ it("rejects unknown annotation prompt formats while keeping legacy captures read
 	expect(isSupportedFileReference(ref)).toBe(true);
 	expect(isSupportedFileReference({ ...ref, referenceFormat: "unknown" } as unknown as typeof ref)).toBe(false);
 });
+
+it("keeps Markdown location and comments in the formatted prompt", () => {
+	const ref = captureFileReference({ path: "plan.md", side: "file", line: 20, endLine: 20,
+		lines: [{kind: "context", oldNo: 20, newNo: 20, text: "same same"}],
+		markdown: { text: "same", rawText: "same", start: 505, end: 509, captureMode: "exact", prefix: "## Second\nsame ", suffix: " next" },
+		comment: "Fix this occurrence.", source: {kind: "artifact"},
+	}, "s");
+	expect(isSupportedFileReference(ref)).toBe(true);
+	const prompt = formatCapturedFileReferences("Review", [ref]);
+	expect(prompt).toContain('"start":505');
+	expect(prompt).toContain('"kind":"artifact"');
+	expect(prompt).toContain("UTF-16");
+	expect(prompt).toContain("Fix this occurrence.");
+	expect(isSupportedFileReference({...ref, markdown: {...ref.markdown!, end: 508}})).toBe(false);
+});

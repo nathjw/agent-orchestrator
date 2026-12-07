@@ -20,7 +20,7 @@ function renderedSelection(container: HTMLElement): { quote: string; range: Rang
 	const node = range.commonAncestorContainer;
 	const element = node instanceof Element ? node : node.parentElement;
 	const body = element?.closest(".markdown-body, [data-selection-feedback]");
-	if (!body || !container.contains(body)) return null;
+	if (!body || body.matches("[data-markdown-annotations]") || !container.contains(body)) return null;
 	const quote = selection.toString().trim();
 	return quote ? { quote, range: range.cloneRange() } : null;
 }

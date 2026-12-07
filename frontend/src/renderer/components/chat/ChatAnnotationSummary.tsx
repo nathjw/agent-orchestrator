@@ -26,6 +26,7 @@ interface ChatAnnotationSummaryProps {
 	onSelect?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemove?: (annotation: ChatAnnotationSummaryItem) => void;
 	onRemoveAll?: () => void;
+	onEditFileComment?: (reference: ChatFileReference, comment: string) => boolean;
 	disabled?: boolean;
 	className?: string;
 }
@@ -36,6 +37,7 @@ export function ChatAnnotationSummary({
 	onSelect,
 	onRemove,
 	onRemoveAll,
+	onEditFileComment,
 	disabled = false,
 	className,
 }: ChatAnnotationSummaryProps) {
@@ -70,7 +72,7 @@ export function ChatAnnotationSummary({
 				{annotations.map((annotation, index) => (
 					<div key={annotation.id ?? `${annotation.messageId ?? "annotation"}-${index}`} className="relative w-80 max-w-full min-w-0 shrink-0 rounded bg-interactive-hover">
 						<div className={cn("px-2.5 py-1.5 text-xs", onRemove && "pr-7")}>
-							{annotation.fileReference ? <FileAnnotationPreview reference={annotation.fileReference} index={index + 1} /> :
+							{annotation.fileReference ? <><FileAnnotationPreview reference={annotation.fileReference} index={index + 1} />{annotation.fileReference.markdown && onEditFileComment ? <FileCommentEditor reference={annotation.fileReference} disabled={disabled} onSave={onEditFileComment} /> : null}</> :
 								<ChatExcerptPreview annotation={annotation} index={index + 1} disabled={disabled} onNavigate={() => onSelect?.(annotation)} />}
 						</div>
 						{onRemove ? (
@@ -165,5 +167,21 @@ function ChatExcerptPreview({ annotation, index, disabled, onNavigate }: { annot
 			<MessageSquareQuote aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 			<span className="min-w-0">{annotation.comment}</span>
 		</p> : null}
+	</div>;
+}
+
+function FileCommentEditor({ reference, disabled, onSave }: { reference: ChatFileReference; disabled: boolean; onSave: (reference: ChatFileReference, comment: string) => boolean }) {
+	const { t } = useTranslation();
+	const [editing, setEditing] = useState(false);
+	const [comment, setComment] = useState(reference.comment ?? "");
+	if (!editing) return <Button type="button" variant="link" disabled={disabled} className="mt-1 text-xs" onClick={() => { setComment(reference.comment ?? ""); setEditing(true); }}>{t("chat.annotation.editComment")}</Button>;
+	const save = () => { if (onSave(reference, comment.trim())) setEditing(false); };
+	return <div className="mt-2">
+		<textarea autoFocus value={comment} maxLength={1000} disabled={disabled} aria-label={t("chat.annotation.commentLabel")} className="w-full resize-y rounded border border-border bg-background p-1 text-xs" onChange={event => setComment(event.target.value)} onKeyDown={event => {
+			event.stopPropagation();
+			if (event.key === "Escape") { event.preventDefault(); setEditing(false); }
+			if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); save(); }
+		}} />
+		<Button type="button" variant="link" disabled={disabled} onClick={save}>{t("chat.annotation.save")}</Button>
 	</div>;
 }
