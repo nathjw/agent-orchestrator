@@ -12,14 +12,16 @@ import (
 type targetStore struct {
 	*fakeStore
 	ports.ReviewTargetStore
-	saved domain.ReviewTarget
-	calls int
+	saved   domain.ReviewTarget
+	calls   int
+	request domain.ReviewRequest
 }
 
 func (s *targetStore) SaveReviewRequest(_ context.Context, target domain.ReviewTarget, key string, publish bool) (domain.ReviewRequest, error) {
 	s.saved = target
 	s.calls++
-	return domain.ReviewRequest{ID: "request", TaskID: target.TaskID, RequestID: key, PR: target.PR, TargetSHA: target.PR.HeadSHA, Publish: publish, Status: "pending"}, nil
+	s.request = domain.ReviewRequest{ID: "request", TaskID: target.TaskID, RequestID: key, PR: target.PR, TargetSHA: target.PR.HeadSHA, Publish: publish, Status: "pending"}
+	return s.request, nil
 }
 func TestReviewTargetResolvesProviderWithoutClaim(t *testing.T) {
 	for _, tc := range []struct {
@@ -71,5 +73,71 @@ func TestReviewTargetRejectsUnsupportedPublicationBeforeSaving(t *testing.T) {
 	}
 	if _, err := svc.RequestPRReview(t.Context(), "review", "7", "internal", false); err != nil || st.calls != 1 {
 		t.Fatalf("internal target rejected: %v calls=%d", err, st.calls)
+	}
+}
+
+func (s *targetStore) GetReviewRequestByKey(_ context.Context, task domain.SessionID, key string) (domain.ReviewRequest, bool, error) {
+	return s.request, s.request.TaskID == task && s.request.RequestID == key, nil
+}
+
+type targetCountingSCM struct {
+	fakeSCM
+	calls int
+}
+
+func (s *targetCountingSCM) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
+	s.calls++
+	return s.fakeSCM.FetchPullRequests(ctx, refs)
+}
+
+func TestReviewTargetRetryRecoversReceiptBeforeProvider(t *testing.T) {
+	for _, state := range []string{"unavailable", "closed", "merged"} {
+		t.Run(state, func(t *testing.T) {
+			st := &targetStore{fakeStore: newFakeStore()}
+			st.sessions["review"] = domain.SessionRecord{ID: "review", ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview}
+			st.projects["p"] = domain.ProjectRecord{ID: "p", RepoOriginURL: "https://github.com/o/r"}
+			provider := &targetCountingSCM{fakeSCM: fakeSCM{obs: ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "sha1"}}}}
+			svc := NewWithDeps(Deps{Store: st, SCM: provider})
+			first, err := svc.ClaimPR(t.Context(), "review", "7", ClaimPROptions{Review: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider.obs.PR.HeadSHA = "sha2"
+			switch state {
+			case "unavailable":
+				provider.fetchErr = errors.New("provider unavailable")
+			case "closed":
+				provider.obs.PR.Closed = true
+			case "merged":
+				provider.obs.PR.Merged = true
+			}
+			// Recreate the service as after restart. A lost response must not require a
+			// new provider observation or change the original attempt's SHA.
+			svc = NewWithDeps(Deps{Store: st, SCM: provider})
+			retry, err := svc.ClaimPR(t.Context(), "review", "7", ClaimPROptions{Review: true})
+			if err != nil || retry.ReviewRequest == nil || retry.ReviewRequest.ID != first.ReviewRequest.ID || retry.ReviewRequest.TargetSHA != "sha1" {
+				t.Fatalf("retry=%+v err=%v", retry, err)
+			}
+			for _, ref := range []string{"", "#7", "https://github.com/o/r/pull/7"} {
+				receipt, err := svc.RequestPRReview(t.Context(), "review", ref, "initial", true)
+				if err != nil || receipt.ID != first.ReviewRequest.ID {
+					t.Fatalf("retry %q: %+v %v", ref, receipt, err)
+				}
+			}
+			for _, conflict := range []struct {
+				ref     string
+				publish bool
+			}{{"8", true}, {"https://github.com/other/r/pull/7", true}, {"7", false}} {
+				if _, err := svc.RequestPRReview(t.Context(), "review", conflict.ref, "initial", conflict.publish); !errors.Is(err, domain.ErrTaskRequestConflict) {
+					t.Fatalf("conflict: %v", err)
+				}
+			}
+			if provider.calls != 1 || st.calls != 1 {
+				t.Fatalf("retry used provider/persisted again: %d/%d", provider.calls, st.calls)
+			}
+			if _, err := svc.RequestPRReview(t.Context(), "review", "7", "later", true); err == nil {
+				t.Fatal("new request bypassed fresh provider check")
+			}
+		})
 	}
 }

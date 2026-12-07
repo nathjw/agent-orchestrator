@@ -45,6 +45,13 @@ func TestReviewRequestRespectsTaskHoldsAndPendingBlocksCompletion(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
+			receipt, found, err := s.GetReviewRequestByKey(t.Context(), rec.ID, "initial")
+			if err != nil || !found || receipt.ID != request.ID || receipt.TargetSHA != "sha1" {
+				t.Fatalf("receipt: %+v %v", receipt, err)
+			}
+			if _, found, err := s.GetReviewRequestByKey(t.Context(), rec.ID, "missing"); err != nil || found {
+				t.Fatalf("missing receipt: %v %v", found, err)
+			}
 			wf := taskWorkflow(t, s, rec.ID)
 			if _, _, err := s.BeginTaskOperation(t.Context(), rec.ID, "finish", domain.TaskComplete, "accepted", wf.Revision, time.Now()); !errors.Is(err, domain.ErrTaskUnsettled) {
 				t.Fatalf("pending request completed task: %v", err)

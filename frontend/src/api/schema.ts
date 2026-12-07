@@ -8362,6 +8362,11 @@ export interface components {
             reviews: components["schemas"]["ReviewRun"][];
         };
         ReviewTarget: {
+            additions?: number;
+            author?: string;
+            authorAvatarUrl?: string;
+            changedFiles?: number;
+            deletions?: number;
             headSha: string;
             host: string;
             number: number;
@@ -8369,6 +8374,10 @@ export interface components {
             projectId: string;
             provider: string;
             repo: string;
+            sourceBranch?: string;
+            /** @enum {string} */
+            state?: "open" | "draft" | "merged" | "closed";
+            targetBranch?: string;
             taskId: string;
             title: string;
             /** Format: date-time */

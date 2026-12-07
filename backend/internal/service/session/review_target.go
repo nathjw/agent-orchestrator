@@ -23,11 +23,33 @@ func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref,
 	if err := rec.TaskType.Require(rec.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return domain.ReviewRequest{}, err
 	}
-	if rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
-		return domain.ReviewRequest{}, domain.ErrTaskExecutionClosed
+	if rec.TaskParentID != "" {
+		return domain.ReviewRequest{}, domain.ErrTaskTypeIneligible
 	}
 	store, ok := s.store.(ports.ReviewTargetStore)
-	if !ok || s.scm == nil {
+	if !ok {
+		return domain.ReviewRequest{}, ErrSCMUnavailable
+	}
+	saved, found, err := store.GetReviewRequestByKey(ctx, id, key)
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if found {
+		if saved.Publish != publish {
+			return domain.ReviewRequest{}, domain.ErrTaskRequestConflict
+		}
+		if strings.TrimSpace(ref) != "" {
+			normalized, _, err := normalizePRRef(ref, fmt.Sprintf("https://%s/%s", saved.PR.Host, saved.PR.Repo))
+			if err != nil || normalized != saved.PR.URL {
+				return domain.ReviewRequest{}, domain.ErrTaskRequestConflict
+			}
+		}
+		return saved, nil // Recovery is read-only, including after task/PR closure.
+	}
+	if rec.IsTerminated || rec.ExecutionBlocked() {
+		return domain.ReviewRequest{}, domain.ErrTaskExecutionClosed
+	}
+	if s.scm == nil {
 		return domain.ReviewRequest{}, ErrSCMUnavailable
 	}
 	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))

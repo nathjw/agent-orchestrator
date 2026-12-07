@@ -5006,16 +5006,36 @@ describe("SessionInspector summary reviews", () => {
 
   it("shows independent review results without implementation controls", async () => {
     const common = commonGetsResponder();
-    getMock.mockImplementation((path, options) => path.endsWith("/workflow") ? Promise.resolve({data:{task:{
+    getMock.mockImplementation((path) => path.endsWith("/workflow") ? Promise.resolve({data:{task:{
       taskId:"sess-1", lifecycle:"open", reviewTarget:{prUrl:"https://github.com/o/r/pull/3",number:3,title:"External change",headSha:"sha1"},
       reviewRequests:[{status:"completed",targetSha:"sha1",publish:false,result:{body:"Independent findings",verdict:"changes_requested"}}],
-    }}}) : common(path, options));
+    }}}) : common(path));
     renderWithQuery(<SessionInspector session={session([], {taskType:"pr_review"})} view="reviews" />);
     expect(await screen.findByText("Review completed · Changes requested")).toBeVisible();
     await userEvent.setup().click(screen.getByText("Report",{selector:"summary"}));
     expect(screen.getByText("Independent findings")).toBeVisible();
     expect(screen.queryByText("No pull request opened yet.")).toBeNull();
     expect(screen.queryByText("Automatically fix review comments")).toBeNull();
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toEqual([]);
+  });
+
+  it("opens and cancels native reviewers on an independent task with no owned PRs", async () => {
+    const common=commonGetsResponder();
+    const primary={mode:"chat",reviewId:"primary",harness:"codex"};
+    const supporting={mode:"chat",reviewId:"supporting",harness:"codex"};
+    getMock.mockImplementation((path) => {
+      if(path.endsWith("/workflow")) return Promise.resolve({data:{task:{taskId:"sess-1",lifecycle:"open",reviewTarget:{prUrl:"https://github.com/o/r/pull/3",number:3,headSha:"sha1"},reviewRequests:[{status:"running",targetSha:"sha1",publish:false}]}}});
+      if(path.endsWith("/reviews")) return Promise.resolve({data:{reviewerHandleId:"",reviewerSurface:primary,activeReviewers:[primary,supporting],reviews:[{prUrl:"https://github.com/o/r/pull/3",targetSha:"sha1",status:"running"}],runs:[]}});
+      return common(path);
+    });
+    const open=vi.fn();
+    renderWithQuery(<SessionInspector session={session([], {taskType:"pr_review"})} view="reviews" onOpenReviewerChat={open} />);
+    const buttons=await screen.findAllByRole("button",{name:"Open"});
+    await userEvent.setup().click(buttons[0]);await userEvent.setup().click(buttons[1]);
+    expect(open.mock.calls).toEqual([["primary"],["supporting"]]);
+    await userEvent.setup().click(screen.getByRole("button",{name:"Stop review"}));
+    await waitFor(()=>expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/cancel")).toHaveLength(1));
+    expect(screen.queryByRole("switch",{name:"Auto review"})).toBeNull();
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toEqual([]);
   });
 

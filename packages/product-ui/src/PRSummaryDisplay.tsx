@@ -65,7 +65,7 @@ export function PRSummaryMeta({
 				>
 					<UserAvatar
 						className="size-3"
-						imageUrl={pr.authorAvatarUrl || scmUserAvatarUrl("github", "https://github.com", authorHandle)}
+						imageUrl={pr.authorAvatarUrl === null ? undefined : pr.authorAvatarUrl || scmUserAvatarUrl("github", "https://github.com", authorHandle)}
 						name={authorHandle}
 					/>
 					{authorHandle}
@@ -128,7 +128,7 @@ function PRCompactMeta({
 	const head = pr.sourceBranch?.trim() ?? "";
 	const base = pr.targetBranch?.trim() ?? "";
 	const login = pr.author?.replace(/^@/, "").trim() ?? "";
-	const avatarUrl = pr.authorAvatarUrl || (login ? scmUserAvatarUrl("github", "https://github.com", login) : undefined);
+	const avatarUrl = pr.authorAvatarUrl === null ? undefined : pr.authorAvatarUrl || (login ? scmUserAvatarUrl("github", "https://github.com", login) : undefined);
 	const hasDiff = hasDiffMetadata(pr);
 	if (!head && !base && !hasDiff && !login && !leading) return null;
 	const avatar = login ? <UserAvatar className="size-4" imageUrl={avatarUrl} name={login} /> : null;

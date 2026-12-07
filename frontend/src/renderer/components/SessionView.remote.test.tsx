@@ -1004,7 +1004,7 @@ it("hides Chat switching for a remote harness outside that host's Chat list", as
 	expect(screen.queryByRole("button", { name: "Switch to chat UI" })).not.toBeInTheDocument();
 });
 
-it("shows same-harness panel reviewers as separate tabs and preserves the selected conversation on refresh", async () => {
+it.each(["implementation", "pr_review"])("shows %s panel reviewers as separate tabs and preserves the selected conversation on refresh", async (taskType) => {
  HTMLElement.prototype.scrollTo = vi.fn();
  localGet.mockReset();
  localPost.mockReset();
@@ -1012,13 +1012,13 @@ it("shows same-harness panel reviewers as separate tabs and preserves the select
  const primary = {mode: "chat", reviewId: "review-primary", harness: "codex"};
  const first = {mode: "chat", reviewId: "review-support-a", harness: "codex"};
  const second = {mode: "chat", reviewId: "review-support-b", harness: "codex"};
- const reviews = {reviewerHandleId: "", reviewerSurface: primary, activeReviewers: [primary, second, first], reviews: [], runs: []};
+ const reviews = {reviewerHandleId: "", reviewerSurface: primary, activeReviewers: [primary, second, first], reviews: [{prUrl:"https://github.com/acme/todo/pull/7",targetSha:"sha1",status:"running"}], runs: []};
  const sends: string[] = [];
  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
   const request = input instanceof Request ? input : new Request(input);
   const path = new URL(request.url).pathname;
   if (path.endsWith("/projects")) return Response.json({ projects: [{id: "project-1", name: "Remote", path: "/remote"}] });
-  if (path.endsWith("/sessions")) return Response.json({ sessions: [{id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [{url: "https://github.com/acme/todo/pull/7", number: 7, state: "open"}]}] });
+  if (path.endsWith("/sessions")) return Response.json({ sessions: [{id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", taskType, prs: taskType === "pr_review" ? [] : [{url: "https://github.com/acme/todo/pull/7", number: 7, state: "open"}]}] });
   if (path.endsWith("/sessions/session-1/reviews")) return Response.json(reviews);
   if (path.endsWith("/conversation/messages")) { sends.push(path); return Response.json({state: "accepted", turnId: "followup"}, {status: 202}); }
   const reviewer = path.match(/\/reviews\/([^/]+)\/conversation$/)?.[1];

@@ -5,17 +5,25 @@ import "time"
 // ReviewTarget is independent of implementation PR ownership. Its snapshot is
 // provider evidence, never an implementation claim or workspace assignment.
 type ReviewTarget struct {
-	TaskID    SessionID   `json:"taskId"`
-	ProjectID ProjectID   `json:"projectId"`
-	PR        PullRequest `json:"-"`
-	PRURL     string      `json:"prUrl"`
-	Provider  string      `json:"provider"`
-	Host      string      `json:"host"`
-	Repo      string      `json:"repo"`
-	Number    int         `json:"number"`
-	Title     string      `json:"title"`
-	HeadSHA   string      `json:"headSha"`
-	UpdatedAt time.Time   `json:"updatedAt"`
+	TaskID          SessionID   `json:"taskId"`
+	ProjectID       ProjectID   `json:"projectId"`
+	PR              PullRequest `json:"-"`
+	PRURL           string      `json:"prUrl"`
+	Provider        string      `json:"provider"`
+	Host            string      `json:"host"`
+	Repo            string      `json:"repo"`
+	Number          int         `json:"number"`
+	Title           string      `json:"title"`
+	HeadSHA         string      `json:"headSha"`
+	State           string      `json:"state,omitempty" enum:"open,draft,merged,closed"`
+	SourceBranch    string      `json:"sourceBranch,omitempty"`
+	TargetBranch    string      `json:"targetBranch,omitempty"`
+	Author          string      `json:"author,omitempty"`
+	AuthorAvatarURL string      `json:"authorAvatarUrl,omitempty"`
+	ChangedFiles    int         `json:"changedFiles,omitempty"`
+	Additions       int         `json:"additions,omitempty"`
+	Deletions       int         `json:"deletions,omitempty"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
 }
 
 // ReviewRequest is an explicit, idempotent attempt at one verified head. ID is
@@ -37,5 +45,14 @@ type ReviewRequest struct {
 
 // NewReviewTarget builds the public identity without exposing implementation ownership.
 func NewReviewTarget(task SessionID, project ProjectID, pr PullRequest, at time.Time) ReviewTarget {
-	return ReviewTarget{TaskID: task, ProjectID: project, PR: pr, PRURL: pr.URL, Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, HeadSHA: pr.HeadSHA, UpdatedAt: at}
+	state := "open"
+	switch {
+	case pr.Merged:
+		state = "merged"
+	case pr.Closed:
+		state = "closed"
+	case pr.Draft:
+		state = "draft"
+	}
+	return ReviewTarget{State: state, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, Author: pr.Author, AuthorAvatarURL: pr.AuthorAvatarURL, ChangedFiles: pr.ChangedFiles, Additions: pr.Additions, Deletions: pr.Deletions, TaskID: task, ProjectID: project, PR: pr, PRURL: pr.URL, Provider: pr.Provider, Host: pr.Host, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, HeadSHA: pr.HeadSHA, UpdatedAt: at}
 }

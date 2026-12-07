@@ -68,6 +68,19 @@ func (s *Store) GetReviewRequest(ctx context.Context, id string) (domain.ReviewR
 	return req, err == nil, err
 }
 
+// GetReviewRequestByKey recovers the saved receipt without observing the provider.
+func (s *Store) GetReviewRequestByKey(ctx context.Context, task domain.SessionID, key string) (domain.ReviewRequest, bool, error) {
+	row, err := s.qr.GetReviewRequestByKey(ctx, gen.GetReviewRequestByKeyParams{TaskID: string(task), RequestID: key})
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReviewRequest{}, false, nil
+	}
+	if err != nil {
+		return domain.ReviewRequest{}, false, err
+	}
+	req, err := reviewRequest(ctx, s.qr, row)
+	return req, err == nil, err
+}
+
 // SaveReviewRequest atomically records an explicit request without claiming PR ownership.
 func (s *Store) SaveReviewRequest(ctx context.Context, target domain.ReviewTarget, key string, publish bool) (domain.ReviewRequest, error) {
 	if strings.TrimSpace(key) == "" || len(key) > 200 || target.PR.HeadSHA == "" || target.PR.URL == "" || target.PR.Number < 1 {

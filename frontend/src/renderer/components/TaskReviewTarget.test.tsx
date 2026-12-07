@@ -42,3 +42,15 @@ it("offers no new attempt on archived tasks", async () => {
  expect(screen.queryByRole("button", { name: "Request another review" })).toBeNull();
  expect(api.post).not.toHaveBeenCalled();
 });
+
+it("uses the rich PR card with verified metadata and review-specific status", () => {
+ render(<ReviewTargetDetails task={{...task,reviewTarget:{...task.reviewTarget!,state:"draft",author:"review-author",sourceBranch:"feature/independent",targetBranch:"main",changedFiles:4,additions:42,deletions:7}}} />);
+ expect(screen.getByText("A change")).toBeVisible();
+ expect(screen.getByText("draft")).toBeVisible();
+ expect(screen.getByText(/feature\/independent/)).toBeVisible();
+ expect(screen.getByText("review-author")).toBeVisible();
+ expect(screen.getByText("4 files")).toBeVisible();
+ expect(screen.getByText("+42")).toBeVisible();
+ expect(screen.getByText("-7")).toBeVisible();
+ expect(screen.queryByText(/merge readiness/i)).toBeNull();
+});

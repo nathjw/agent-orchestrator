@@ -24332,6 +24332,16 @@ components:
       type: object
     ReviewTarget:
       properties:
+        additions:
+          type: integer
+        author:
+          type: string
+        authorAvatarUrl:
+          type: string
+        changedFiles:
+          type: integer
+        deletions:
+          type: integer
         headSha:
           type: string
         host:
@@ -24345,6 +24355,17 @@ components:
         provider:
           type: string
         repo:
+          type: string
+        sourceBranch:
+          type: string
+        state:
+          enum:
+          - open
+          - draft
+          - merged
+          - closed
+          type: string
+        targetBranch:
           type: string
         taskId:
           type: string

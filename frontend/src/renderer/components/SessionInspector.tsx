@@ -1553,7 +1553,8 @@ function ReviewsSection({
 	onWorkerMessageSent?: () => void;
 }) {
 	const { t } = useTranslation();
-	const hasPr = sortedPRs(session).length > 0;
+	const independent = session.taskType === "pr_review";
+	const hasPr = independent || sortedPRs(session).length > 0;
     const taskSettings = useTaskReviewerSettings(session.id, hostId);
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
@@ -1564,7 +1565,7 @@ function ReviewsSection({
 		refetchInterval: (query) => {
 			const reviews = query.state.data?.reviews ?? [];
 			if (reviews.some((review) => review.status === "running")) return 2500;
-			return session.autoReviewEnabled === true ? 10_000 : false;
+			return independent ? 5000 : session.autoReviewEnabled === true ? 10_000 : false;
 		},
 	});
 	useEnsureAgentReadiness({ hostId });
@@ -1640,6 +1641,7 @@ function ReviewsSection({
 		},
 		onSuccess: () => {
 			void queryClient.invalidateQueries({ queryKey: reviewsKey });
+			void queryClient.invalidateQueries({ queryKey: ["task-review-target", hostId, session.id] });
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
 	});
@@ -1674,12 +1676,13 @@ function ReviewsSection({
 		(pr) =>
 			(pr.state === "open" || pr.state === "draft") && prHasReviewActivity(pr),
 	);
- if (session.taskType === "pr_review") return <><TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} /><TaskReviewTarget sessionId={session.id} hostId={hostId} /></>;
+
 	return (
 		<>
 			{/* Running a review is an action; reading them is a list. The action stays
 			    on top, then one list carrying both sources keyed by PR. */}
 			<TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} />
+			{independent ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}
 			<ReviewPanel
 				autoReviewEnabled={autoReviewEnabled}
 				config={projectConfigQuery.data}
@@ -1695,7 +1698,7 @@ function ReviewsSection({
 				isAutoReviewSaving={saveAutoReview.isPending}
 				isKilling={killReview.isPending}
 				isTriggering={triggerReview.isPending}
-				reviewerInterfaceControl={(reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
+				reviewerInterfaceControl={!independent && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
@@ -1728,7 +1731,7 @@ function ReviewsSection({
 				}}
 			/>
 
-			<MergedReviewsSection
+			{!independent ? <MergedReviewsSection
 				hostId={hostId}
 				githubPRs={githubReviews}
 				isLoading={scmSummary.isLoading}
@@ -1737,7 +1740,7 @@ function ReviewsSection({
 				reviewStates={reviewStates}
 				runs={reviewsQuery.data?.runs ?? []}
 				session={session}
-			/>
+			/> : null}
 		</>
 	);
 }
@@ -2249,7 +2252,8 @@ function ReviewPanel({
 		const timer = window.setTimeout(() => setDismissedFailureId(latestFailure.id), 10_000);
 		return () => window.clearTimeout(timer);
 	}, [dismissedFailureId, latestFailure]);
-	const hasPr = sortedPRs(session).length > 0;
+	const independent = session.taskType === "pr_review";
+	const hasPr = independent || sortedPRs(session).length > 0;
 
 	const openReviewStates = openReviewStatesFor(session, reviewStates);
 	// Whichever PR happens to come first is not the reviewer to name. With one PR
@@ -2281,6 +2285,7 @@ function ReviewPanel({
 		: runAction;
 	const archiveActionLabel = isKilling ? t("inspector.review.killingSession") : t("inspector.review.killSession");
 	const killDisabled = isLoading || isKilling || isCancelling || isTriggering || !hasReviewerSession;
+	const shownReviewers = independent && reviewerSurface && !activeReviewers.some(surface => surface.reviewId === reviewerSurface.reviewId) ? [reviewerSurface, ...activeReviewers] : activeReviewers;
 
 	return (
 		<Section surface={false} title={t("inspector.review.controls")}>
@@ -2309,11 +2314,11 @@ function ReviewPanel({
 					    ask a reviewer other than the selected one). The reviewer tab
 					    shows one at a time, so each live reviewer gets a row to open it
 					    whenever any of them is not the selected reviewer. */}
-					{activeReviewers.some((surface) => surface.reviewId !== reviewerSurface?.reviewId)
+					{(independent ? shownReviewers.length > 0 : activeReviewers.some((surface) => surface.reviewId !== reviewerSurface?.reviewId))
 						? <>
 							{/* Labelled, so these rows do not read as stray lines under the reviewer box. */}
 							<p className="mt-2 mb-0.5 text-xs text-settings-muted">{t("inspector.review.activeReviewers")}</p>
-							{activeReviewers.map((surface) => (
+							{shownReviewers.map((surface) => (
 								<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1" key={surface.reviewId}>
 									<span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
 										<AgentAvatar className="size-4" decorative provider={surface.harness} />
@@ -2333,7 +2338,7 @@ function ReviewPanel({
 							))}
 						</>
 						: null}
-					<InspectorPolicyRow
+					{!independent ? <InspectorPolicyRow
 						checked={autoReviewEnabled}
 						description={t("inspector.autoReviewDescription")}
 						disabled={isAutoReviewSaving}
@@ -2341,11 +2346,11 @@ function ReviewPanel({
 						label={t("inspector.autoReview")}
 						onCheckedChange={onAutoReviewChange}
 						tooltipClassName="max-w-64"
-					/>
+					/> : null}
 					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-						<span className="text-sm text-settings-label">{t("inspector.review.session")}</span>
+						<span className="text-sm text-settings-label">{t(independent ? "taskReview.title" : "inspector.review.session")}</span>
 						<div className="flex min-w-0 items-center justify-end gap-1.5">
-							<Button
+							{!independent || reviewRunning ? <Button
 								aria-label={primaryReviewActionLabel}
 								className="shrink-0 gap-1 px-1.5 [&_svg]:size-icon-sm"
 								disabled={reviewRunning ? isLoading || isCancelling || isKilling : runDisabled || autoReviewEnabled}
@@ -2356,7 +2361,7 @@ function ReviewPanel({
 							>
 								{reviewRunning ? <X aria-hidden="true" /> : <Play aria-hidden="true" />}
 								<span className="review-run-action-label">{primaryReviewActionLabel}</span>
-							</Button>
+							</Button> : null}
 							{ (
 							<Tooltip>
 								<TooltipTrigger asChild>
