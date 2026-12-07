@@ -26,6 +26,10 @@ and `taskEligibility`.
 The daemon enforces workflow eligibility at settings and automation boundaries.
 Planning and PR Review do not inherit implementation auto-review, Auto Merge,
 CI/conflict fixing or review-comment fixing, even if restored switches are on.
+Generated task and standing instructions use the saved workflow on launch and
+restore. Planning issues request a plan for acceptance; specialized workflows
+omit implementation-review and Auto Merge guidance even when project defaults
+request worker reviews. Explicit task text remains intact.
 Planning completion does not require a PR. PR Review reserves a separate requested
 review capability: implementation auto-review never launches its reviews. The
 specialised review workflow is added separately; review completion must leave the

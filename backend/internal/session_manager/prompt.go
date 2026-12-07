@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 type sessionPromptRole string
@@ -28,6 +30,7 @@ type promptProject struct {
 
 type taskPromptConfig struct {
 	Role         sessionPromptRole
+	TaskType     domain.TaskType
 	Prompt       string
 	IssueID      string
 	IssueContext string
@@ -37,6 +40,7 @@ type taskPromptConfig struct {
 
 type systemPromptConfig struct {
 	Role                  sessionPromptRole
+	TaskType              domain.TaskType
 	Standalone            bool
 	AutoReviewEnabled     bool
 	Project               promptProject
@@ -46,6 +50,12 @@ type systemPromptConfig struct {
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
+}
+
+// Spawn resolves this before prepared-row promotion; restore reads saved policy.
+type promptTaskPolicy struct {
+	TaskType          domain.TaskType
+	AutoReviewEnabled bool
 }
 
 // projectRulesConfig loads standing rules text plus an optional repo-relative
@@ -64,7 +74,7 @@ type projectRulesConfig struct {
 func buildTaskPrompt(cfg taskPromptConfig) string {
 	prompt := issueTaskPrompt(cfg)
 	base := strings.TrimSpace(cfg.BaseBranch)
-	if base == "" || prompt == "" {
+	if base == "" || prompt == "" || cfg.TaskType.WithDefault() != domain.TaskImplementation {
 		return prompt
 	}
 	return strings.TrimRight(prompt, "\n") + "\n\n" + fmt.Sprintf(
@@ -83,6 +93,12 @@ func issueTaskPrompt(cfg taskPromptConfig) string {
 	if cfg.IssueID == "" {
 		return ""
 	}
+	switch cfg.TaskType.WithDefault() {
+	case domain.TaskPlanning:
+		return specializedIssuePrompt(cfg, fmt.Sprintf("Plan work for issue %s.\n\nInspect the relevant code and tests, identify decisions and dependencies, and produce a durable plan with scoped implementation steps, verification and risks. Report the plan for acceptance. A pull request is not required; implementation and publication require an explicit request.", cfg.IssueID))
+	case domain.TaskPRReview:
+		return specializedIssuePrompt(cfg, fmt.Sprintf("Review the PR referenced by issue %s.\n\nUse the issue as review context and perform only the requested review. If the target PR or review scope is missing, ask for that input. Report the review results; review completion does not start implementation or a CI/comment fixing cycle.", cfg.IssueID))
+	}
 	if cfg.Role == sessionPromptRoleWorker && issueContext != "" {
 		return fmt.Sprintf(`Work on issue %s.
 
@@ -95,11 +111,32 @@ The issue context above is current. Fetch comments or linked issues only if you 
 	return fmt.Sprintf("Work on issue %s.\n\nIssue details were not pre-fetched. Start by reading the issue from the tracker, then inspect the relevant code and tests. Implement the smallest appropriate fix and run focused verification. When complete, push the branch. If this issue comes from GitHub, GitLab, or another provider, create or update a PR/MR when a remote/provider is configured and the change is ready, and link the issue.", cfg.IssueID)
 }
 
+func specializedIssuePrompt(cfg taskPromptConfig, assignment string) string {
+	if issueContext := strings.TrimSpace(cfg.IssueContext); cfg.Role == sessionPromptRoleWorker && issueContext != "" {
+		return assignment + "\n\nUse the current issue context below. Fetch comments or linked issues only if you need additional context.\n\n" + issueContextSection(issueContext)
+	}
+	return assignment + "\n\nIssue details were not pre-fetched. Start by reading the issue from the tracker."
+}
+
+func taskWorkflowPrompt(typ domain.TaskType) string {
+	switch typ.WithDefault() {
+	case domain.TaskPlanning:
+		return "## Task Workflow: Planning\n\nProduce the requested plan and report it for acceptance. Explain scope, decisions, dependencies, verification and risks. A pull request is not required. Implementation review, Auto Merge and automatic CI/conflict/comment fixing do not apply. This is an application workflow using the current chat, harness and permissions."
+	case domain.TaskPRReview:
+		return "## Task Workflow: PR Review\n\nPerform the requested PR review and report its results. Review completion leaves the task open for passive PR status tracking; confirmed merge uses the saved archive policy. New commits do not authorize another review or a fixing cycle. Implementation review, Auto Merge and automatic CI/conflict/comment fixing do not apply. This is an application workflow using the current chat, harness and permissions."
+	default:
+		return ""
+	}
+}
+
 func buildSystemPromptText(cfg systemPromptConfig) string {
 	sections := make([]string, 0, 6)
 	switch cfg.Role {
 	case sessionPromptRoleTaskAgent:
 		sections = append(sections, "You are an independent additional agent in an Agent Orchestrator task. Follow the user’s instructions in this conversation. You share the task checkout with other agents; coordinate changes carefully. The main task agent owns the task workflow and PR. Do not assume a review, implementation, PR or merge assignment until the user asks. You have no inherited task transcript or review brief.")
+		if cfg.TaskType.WithDefault() != domain.TaskImplementation {
+			sections = append(sections, fmt.Sprintf("The parent task's saved workflow is %s. Work within your assigned scope; the main task agent owns workflow completion and policy.", cfg.TaskType.WithDefault()))
+		}
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
 			sections = append(sections, "## Project Rules\n"+rules)
 		}
@@ -109,6 +146,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
 		}
 	case sessionPromptRoleWorker:
+		if workflow := taskWorkflowPrompt(cfg.TaskType); workflow != "" {
+			sections = append(sections, workflow)
+		}
 		if cfg.Standalone {
 			sections = append(sections, standaloneWorkerSystemPrompt(), workerContainerLabelPrompt())
 			break
@@ -118,7 +158,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
-		if strings.TrimSpace(cfg.Project.Repo) != "" {
+		if strings.TrimSpace(cfg.Project.Repo) != "" && cfg.TaskType.Eligibility().ImplementationReview {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != "", cfg.AutoReviewEnabled))
 			sections = append(sections, `## Daemon Auto Merge
 

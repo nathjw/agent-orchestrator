@@ -6416,6 +6416,7 @@ func isDefaultDevDataDir(dataDir string) bool {
 func buildPrompt(cfg ports.SpawnConfig) string {
 	return buildTaskPrompt(taskPromptConfig{
 		Role:         promptRoleForKind(cfg.Kind),
+		TaskType:     cfg.TaskType,
 		Prompt:       cfg.Prompt,
 		IssueID:      string(cfg.IssueID),
 		IssueContext: cfg.IssueContext,
@@ -6575,12 +6576,13 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	}
 	// A prepared task's row is promoted after prompt construction. Use the
 	// launch settings, including queue overrides, rather than that older row.
-	autoReview := seedRecord(cfg, project.Config, m.clock()).AutoReviewEnabled
-	systemPrompt, err = m.buildSystemPromptWithReviewPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &autoReview)
+	record := seedRecord(cfg, project.Config, m.clock())
+	policy := promptTaskPolicy{TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
+	systemPrompt, err = m.buildSystemPromptWithTaskPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &policy)
 	if err != nil {
 		return "", "", err
 	}
-	if cfg.Kind == domain.KindWorker && cfg.AutoMergeEnabled {
+	if cfg.Kind == domain.KindWorker && cfg.TaskType.Eligibility().AutoMerge && cfg.AutoMergeEnabled {
 		systemPrompt += "\n\nDaemon Auto Merge is enabled for this task's current and future attached PRs. The daemon owns merging; finish publishing and fixes within the authorized scope, and leave merging to the daemon."
 	}
 	if cfg.TaskParentID != "" && !strings.Contains(systemPrompt, taskAgentLeadPrompt(cfg.TaskParentID)) {
@@ -6597,12 +6599,12 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput) (string, error) {
-	return m.buildSystemPromptWithReviewPolicy(ctx, kind, projectID, sessionID, requestedOutput, nil)
+	return m.buildSystemPromptWithTaskPolicy(ctx, kind, projectID, sessionID, requestedOutput, nil)
 }
 
 // A nil override reads the durable session policy for restores and context
 // refreshes; spawn supplies its resolved policy before prepared-row promotion.
-func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, autoReview *bool) (string, error) {
+func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, policy *promptTaskPolicy) (string, error) {
 	project, err := m.loadProject(ctx, projectID)
 	if err != nil {
 		return "", err
@@ -6611,6 +6613,10 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
 		Project:    promptProjectContext(projectID, project),
+	}
+	if policy != nil {
+		cfg.TaskType = policy.TaskType
+		cfg.AutoReviewEnabled = policy.AutoReviewEnabled
 	}
 
 	switch kind {
@@ -6632,6 +6638,9 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 				return "", err
 			}
 			if ok && rec.TaskParentID != "" {
+				if policy == nil {
+					cfg.TaskType = rec.TaskType
+				}
 				cfg.AdditionalSections = append(cfg.AdditionalSections, taskAgentLeadPrompt(rec.TaskParentID))
 			}
 		}
@@ -6641,14 +6650,13 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 		}
 		cfg.ProjectRules = rules
 	case domain.KindWorker:
-		if autoReview != nil {
-			cfg.AutoReviewEnabled = *autoReview
-		} else if m.store != nil {
+		if policy == nil && m.store != nil {
 			rec, ok, err := m.store.GetSession(ctx, sessionID)
 			if err != nil {
 				return "", err
 			}
 			if ok {
+				cfg.TaskType = rec.TaskType
 				cfg.AutoReviewEnabled = rec.TaskType.Eligibility().ImplementationReview && rec.AutoReviewEnabled
 			}
 		}
@@ -6704,7 +6712,7 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 	if queuePrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, queuePrompt)
 	}
-	if kind == domain.KindWorker && autoReview == nil {
+	if kind == domain.KindWorker && policy == nil && cfg.TaskType.Eligibility().AutoMerge {
 		if st, ok := m.store.(interface {
 			TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
 		}); ok {
