@@ -38,7 +38,7 @@ func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
 	}
 	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{
 		ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview, Mode: domain.SessionModeTUI,
-		TerminateOnPRMerge: true, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityIdle},
+		Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}, TerminateOnPRMerge: true, ClientRequestCommitted: true, Activity: domain.Activity{State: domain.ActivityIdle},
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	})
 	if err != nil {
@@ -68,8 +68,27 @@ func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
 	if err := st.ObserveReviewTarget(t.Context(), target); err != nil {
 		t.Fatal(err)
 	}
-	runtime := SessionRuntime{Store: st, Sessions: &completionPauseSessions{followupSessions: &followupSessions{store: st}}}
+	child, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", TaskParentID: lead.ID, Kind: domain.KindTaskAgent, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: time.Now(), UpdatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := reviewReadinessSessions{members: map[domain.SessionID]domain.Session{
+		lead.ID:  {SessionRecord: lead, StatusReadiness: "checking"},
+		child.ID: {SessionRecord: child, StatusReadiness: "unavailable"},
+	}}
+	runtime := SessionRuntime{Store: st, Sessions: sessions}
 	s.d.Runtime = reviewCompletionRuntime{fakeRuntime: base, real: runtime}
+	// Ready is evaluated before Progress. Neither an unverified lead nor an
+	// unverified child may hand the lane to the next queued task during recovery.
+	for _, member := range []domain.SessionID{lead.ID, child.ID} {
+		sweep(t, s, 1)
+		if got := read(t, s, item.ID); got.State != "in_progress" || read(t, s, next.ID).State != "pending" {
+			t.Fatalf("unverified member %s released lane: %+v", member, got)
+		}
+		live := sessions.members[member]
+		live.StatusReadiness = "ready"
+		sessions.members[member] = live
+	}
 	sweep(t, s, 2)
 	if got := read(t, s, item.ID); got.State != "completed" || got.Outcome != "completed" {
 		t.Fatalf("completed review kept its queue lane: %+v", got)
@@ -100,7 +119,7 @@ func TestReviewReadyRequiresResultAndSettledWork(t *testing.T) {
 			if tc.unsettled {
 				st.requests = []domain.CoordinationWork{{ID: "child", Phase: "running"}}
 			}
-			runtime := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen}}}}
+			runtime := SessionRuntime{Store: st, Sessions: readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen}, StatusReadiness: "ready"}}}
 			item := domain.WorkQueueItem{ID: "review", LeadSessionID: "lead", Settings: domain.WorkQueueSettings{AutoMerge: true, AutoReview: true}}
 			if ready, err := runtime.Ready(t.Context(), item); err != nil || ready != tc.want {
 				t.Fatalf("ready=%v err=%v", ready, err)
@@ -110,4 +129,37 @@ func TestReviewReadyRequiresResultAndSettledWork(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Saved idle facts cannot establish runtime quiescence after restart.
+func TestReviewReadyRequiresVerifiedLiveMembers(t *testing.T) {
+	for _, member := range []domain.SessionID{"lead", "child"} {
+		for _, readiness := range []string{"checking", "unavailable", "ready"} {
+			t.Run(string(member)+"/"+readiness, func(t *testing.T) {
+				lead := domain.SessionRecord{ID: "lead", TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
+				child := domain.SessionRecord{ID: "child", TaskParentID: "lead", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
+				sessions := reviewReadinessSessions{members: map[domain.SessionID]domain.Session{
+					"lead":  {SessionRecord: lead, StatusReadiness: "ready"},
+					"child": {SessionRecord: child, StatusReadiness: "ready"},
+				}}
+				unverified := sessions.members[member]
+				unverified.StatusReadiness = readiness
+				sessions.members[member] = unverified
+				runtime := SessionRuntime{Store: readyStore{reviewDelivered: true, agents: []domain.SessionRecord{lead, child}}, Sessions: sessions}
+				ready, err := runtime.Ready(t.Context(), domain.WorkQueueItem{ID: "review", LeadSessionID: "lead"})
+				if err != nil || ready != (readiness == "ready") {
+					t.Fatalf("ready=%v err=%v", ready, err)
+				}
+			})
+		}
+	}
+}
+
+type reviewReadinessSessions struct {
+	queueSessions
+	members map[domain.SessionID]domain.Session
+}
+
+func (s reviewReadinessSessions) Get(_ context.Context, id domain.SessionID) (domain.Session, error) {
+	return s.members[id], nil
 }

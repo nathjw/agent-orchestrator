@@ -453,6 +453,9 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		if task.TaskAgentLocked || task.TaskAgentStopPending || task.WorkQueueHeld {
 			return false, nil
 		}
+		if ready, err := r.reviewMembersReady(ctx, task); err != nil || !ready {
+			return false, err
+		}
 		if guard, ok := r.Store.(interface {
 			ReviewAssignmentReady(context.Context, domain.SessionID) (bool, error)
 		}); ok {
@@ -556,6 +559,31 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 			}
 		}
 		if !approved {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// reviewMembersReady verifies live runtimes before an open review task releases
+// its lane. Persisted idle activity alone is not evidence of recovery readiness.
+func (r SessionRuntime) reviewMembersReady(ctx context.Context, task domain.Session) (bool, error) {
+	if !task.IsTerminated && !task.TaskAgentArchived && task.StatusReadiness != "ready" {
+		return false, nil
+	}
+	rows, err := r.Store.ListSessions(ctx, task.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range rows {
+		if rec.TaskParentID != task.ID || rec.IsTerminated || rec.TaskAgentArchived {
+			continue
+		}
+		member, err := r.Sessions.Get(ctx, rec.ID)
+		if err != nil {
+			return false, err
+		}
+		if member.ID != rec.ID || member.TaskParentID != task.ID || member.StatusReadiness != "ready" {
 			return false, nil
 		}
 	}

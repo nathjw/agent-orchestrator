@@ -45,15 +45,15 @@ func TestReviewTrackingOnlyPersistsConfirmedProviderFacts(t *testing.T) {
 		{"new commits and failing CI", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "new"}, CI: ports.SCMCIObservation{Summary: "failing"}}, false, 1},
 		{"closed is not merged", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "https://github.com/o/r/pull/7", Number: 7, Closed: true}}, false, 1},
 		{"merged", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "https://github.com/o/r/pull/7", Number: 7, Merged: true}}, false, 1},
-		{"unavailable", ports.SCMObservation{}, true, 0},
+		{"unavailable", ports.SCMObservation{}, false, 0},
 		{"error with merge flag", ports.SCMObservation{Fetched: true, Error: errors.New("unavailable"), PR: ports.SCMPRObservation{Merged: true}}, true, 0},
 		{"wrong identity", ports.SCMObservation{Fetched: true, PR: ports.SCMPRObservation{URL: "https://github.com/other/r/pull/7", Number: 7, Merged: true}}, true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &trackingStore{fakeStore: newFakeStore(), target: domain.NewReviewTarget("review", "p", domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "reviewed"}, time.Now())}
 			manager := &trackingManager{}
-			svc := NewWithDeps(Deps{Store: st, Manager: manager, SCM: fakeSCM{obs: tc.obs}})
-			err := svc.ReconcileReviewTargets(t.Context())
+			svc := NewWithDeps(Deps{Store: st, Manager: manager})
+			err := svc.ReconcileReviewTargets(t.Context(), func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error) { return tc.obs, nil })
 			if (err != nil) != tc.wantErr || st.writes != tc.writes {
 				t.Fatalf("writes=%d err=%v", st.writes, err)
 			}
@@ -66,11 +66,23 @@ func TestReviewTrackingOnlyPersistsConfirmedProviderFacts(t *testing.T) {
 func TestReviewTrackingRetriesSavedMergeAfterRestart(t *testing.T) {
 	st := &trackingStore{fakeStore: newFakeStore(), target: domain.NewReviewTarget("review", "p", domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, Merged: true}, time.Now())}
 	manager := &trackingManager{}
-	svc := NewWithDeps(Deps{Store: st, Manager: manager, SCM: fakeSCM{}})
-	if err := svc.ReconcileReviewTargets(t.Context()); err != nil {
+	svc := NewWithDeps(Deps{Store: st, Manager: manager})
+	if err := svc.ReconcileReviewTargets(t.Context(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(manager.archived) != 1 || st.writes != 0 {
 		t.Fatalf("saved merge not reconciled: %+v writes=%d", manager.archived, st.writes)
+	}
+}
+
+func TestReviewTrackingDefersUnmergedTargetsWithoutFetcher(t *testing.T) {
+	st := &trackingStore{fakeStore: newFakeStore(), target: domain.NewReviewTarget("review", "p", domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7}, time.Now())}
+	manager := &trackingManager{}
+	svc := NewWithDeps(Deps{Store: st, Manager: manager})
+	if err := svc.ReconcileReviewTargets(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(manager.archived) != 0 || st.writes != 0 {
+		t.Fatal("unobserved target changed")
 	}
 }

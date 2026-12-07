@@ -16,9 +16,11 @@ type reviewTrackingStore interface {
 
 // ReconcileReviewTargets observes independent targets without calling lifecycle
 // PR reactions, review dispatch, ownership attribution or implementation fixes.
-func (s *Service) ReconcileReviewTargets(ctx context.Context) error {
+// The observer supplies a fetcher under its credential and provider cooldown
+// policy. A nil fetcher still reconciles locally saved merge evidence.
+func (s *Service) ReconcileReviewTargets(ctx context.Context, fetch func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error)) error {
 	st, ok := s.store.(reviewTrackingStore)
-	if !ok || s.scm == nil {
+	if !ok {
 		return nil
 	}
 	targets, err := st.ListOpenReviewTargets(ctx)
@@ -30,25 +32,28 @@ func (s *Service) ReconcileReviewTargets(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := s.refreshReviewTarget(ctx, st, target)
+		err := s.refreshReviewTarget(ctx, st, target, fetch)
 		if err != nil && !errors.Is(err, domain.ErrTaskOperationActive) && !errors.Is(err, domain.ErrTaskExecutionClosed) {
 			failures = append(failures, err)
 		}
 	}
 	return errors.Join(failures...)
 }
-func (s *Service) refreshReviewTarget(ctx context.Context, st reviewTrackingStore, target domain.ReviewTarget) error {
+func (s *Service) refreshReviewTarget(ctx context.Context, st reviewTrackingStore, target domain.ReviewTarget, fetch func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if target.PR.Merged {
 		return s.archiveReviewTarget(ctx, target.TaskID)
+	}
+	if fetch == nil {
+		return nil
 	}
 	repo, err := scmRepoForClaim(target.PR.URL)
 	if err != nil {
 		return err
 	}
 	observedAt := s.clock().UTC()
-	obs, err := s.fetchClaimObservation(ctx, ports.SCMPRRef{Repo: repo, Number: target.PR.Number, URL: target.PR.URL})
+	obs, err := fetch(ctx, ports.SCMPRRef{Repo: repo, Number: target.PR.Number, URL: target.PR.URL})
 	if err != nil {
 		return err
 	}

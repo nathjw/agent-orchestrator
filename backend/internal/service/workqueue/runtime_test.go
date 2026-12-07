@@ -100,7 +100,7 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sessions := readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "https://github.com/example/repo/pull/1"}}}}
+			sessions := readySessions{task: domain.Session{SessionRecord: domain.SessionRecord{ID: "lead", AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerClaudeCode}, StatusReadiness: "ready", KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "https://github.com/example/repo/pull/1"}}}}
 			st := readyStore{requests: []domain.CoordinationWork{{ID: "request", Phase: "finished", Outcome: "completed", WakeState: "accepted"}}, agents: []domain.SessionRecord{{ID: "lead", Mode: domain.SessionModeTUI}}, reviews: []domain.CurrentHeadReviewRun{{PRURL: sessions.task.PRs[0].URL, Harness: domain.ReviewerClaudeCode, Status: domain.ReviewRunDelivered, Verdict: domain.VerdictApproved}}, settled: true}
 			tc.change(&sessions, &st)
 			runtime := SessionRuntime{Sessions: sessions, Store: st}

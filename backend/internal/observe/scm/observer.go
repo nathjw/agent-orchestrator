@@ -483,8 +483,22 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 			o.logger.Warn("scm observer: branch state reconcile failed", "err", err)
 		}
 	}
-	if tracker, ok := o.branchStates.(interface{ ReconcileReviewTargets(context.Context) error }); ok {
-		if err := tracker.ReconcileReviewTargets(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	// Resolve credentials lazily, at most once this poll. Local saved merge
+	// reconciliation does not need a provider, even when credentials are absent.
+	credentials := sync.OnceValues(func() (bool, error) {
+		proceed, err := o.checkCredentials(ctx)
+		return proceed && !o.disabled, err
+	})
+	if tracker, ok := o.branchStates.(interface {
+		ReconcileReviewTargets(context.Context, func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error)) error
+	}); ok {
+		fetch := func(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
+			if proceed, err := credentials(); err != nil || !proceed {
+				return ports.SCMObservation{}, err
+			}
+			return o.fetchReviewTarget(ctx, ref)
+		}
+		if err := tracker.ReconcileReviewTargets(ctx, fetch); err != nil && !errors.Is(err, context.Canceled) {
 			o.logger.Warn("scm observer: review target refresh failed", "err", err)
 		}
 	}
@@ -495,11 +509,11 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	if len(sessionRepos) == 0 {
 		return nil
 	}
-	proceed, err := o.checkCredentials(ctx)
+	proceed, err := credentials()
 	if err != nil {
 		return err
 	}
-	if !proceed || o.disabled {
+	if !proceed {
 		return nil
 	}
 
