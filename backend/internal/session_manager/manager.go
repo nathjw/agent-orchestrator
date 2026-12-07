@@ -1030,6 +1030,12 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if err := cfg.TaskType.ValidateKind(cfg.Kind); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
+	if err := cfg.TaskType.ValidateAutomation(cfg.AutoReviewOverride != nil && *cfg.AutoReviewOverride, cfg.AutoMergeEnabled, false, false); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	if err := domain.ValidateMaxCost(cfg.MaxCostUSD); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -1046,6 +1052,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 			return domain.SessionRecord{}, 0, 0, ErrOperationInProgress
 		}
 		defer release()
+		if cfg.TaskType != "" && cfg.TaskType.WithDefault() != parent.TaskType.WithDefault() {
+			return domain.SessionRecord{}, 0, 0, domain.ErrTaskChanged
+		}
+		cfg.TaskType = parent.TaskType.WithDefault()
 		cfg.Kind, cfg.ProjectID = domain.KindTaskAgent, parent.ProjectID
 		cfg.Async, cfg.NameFromPrompt, cfg.TaskPreparation = false, false, ""
 		cfg.Branch, cfg.BaseBranch, cfg.IssueID = "", "", ""
@@ -6296,6 +6306,8 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
+		TaskType:            cfg.TaskType.WithDefault(),
+		TerminateOnPRMerge:  cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
 		AutoMergeEnabled:    cfg.AutoMergeEnabled,
 		MaxCostUSD:          cfg.MaxCostUSD,
 		ProjectID:           cfg.ProjectID,
@@ -6317,9 +6329,9 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		Metadata:          domain.SessionMetadata{Permissions: EffectiveSpawnAgentConfig(cfg, projectConfig).Permissions},
 		RequestedOutput:   cfg.RequestedOutput,
 		OutputType:        domain.SessionOutputNone,
-		AutoReviewEnabled: cfg.TaskParentID == "" && projectConfig.AutoReview,
-		AutoInjectReview:  cfg.TaskParentID == "",
-		AutoInjectCI:      cfg.TaskParentID == "",
+		AutoReviewEnabled: cfg.TaskParentID == "" && cfg.TaskType.Eligibility().ImplementationReview && projectConfig.AutoReview,
+		AutoInjectReview:  cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixReviewComments,
+		AutoInjectCI:      cfg.TaskParentID == "" && cfg.TaskType.Eligibility().AutoFixCI,
 	}
 	if cfg.ReviewerOverride != nil {
 		rec.ReviewerHarness = cfg.ReviewerOverride.Harness
@@ -6637,7 +6649,7 @@ func (m *Manager) buildSystemPromptWithReviewPolicy(ctx context.Context, kind do
 				return "", err
 			}
 			if ok {
-				cfg.AutoReviewEnabled = rec.AutoReviewEnabled
+				cfg.AutoReviewEnabled = rec.TaskType.Eligibility().ImplementationReview && rec.AutoReviewEnabled
 			}
 		}
 		if projectID != "" {

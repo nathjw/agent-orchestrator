@@ -55,6 +55,8 @@ func TestEvaluateSessionEligibility(t *testing.T) {
 		want   bool
 	}{
 		{name: "eligible", want: true},
+		{name: "planning with stale enabled switch", mutate: func(f *fakeStore) { f.session.TaskType = domain.TaskPlanning }},
+		{name: "review-only with new head", mutate: func(f *fakeStore) { f.session.TaskType = domain.TaskPRReview; f.prs[0].HeadSHA = "new-head" }},
 		{name: "disabled", mutate: func(f *fakeStore) { f.session.AutoReviewEnabled = false }},
 		{name: "non-worker", mutate: func(f *fakeStore) { f.session.Kind = domain.KindOrchestrator }},
 		{name: "active", mutate: func(f *fakeStore) { f.session.Activity.State = domain.ActivityActive }},

@@ -180,6 +180,7 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 	if item.RaisedByAgent != nil {
 		raisedBySession, raisedByName = string(item.RaisedByAgent.SessionID), item.RaisedByAgent.Name
 	}
+	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return item, err
@@ -319,6 +320,7 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 	if item.Attachments == nil {
 		attachments = []byte("[]")
 	}
+	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return err
@@ -448,6 +450,9 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 // The write checks current queue intent and lane ownership atomically; ordinary
 // workflow updates still cannot reopen completed or cancelled assignments.
 func (s *Store) ReopenWorkQueueItemForPR(ctx context.Context, item domain.WorkQueueItem, generation int64, now time.Time) (bool, error) {
+	if !item.Settings.TaskType.Eligibility().AutoMerge {
+		return false, nil
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var reopened bool
@@ -543,6 +548,7 @@ func validateQueueItem(item domain.WorkQueueItem) error {
 	if err := item.Settings.Validate(); err != nil {
 		return err
 	}
+	item.Settings.TaskType = item.Settings.TaskType.WithDefault()
 	data, err := json.Marshal(item.Settings)
 	if err != nil {
 		return err
@@ -583,6 +589,7 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 	if r.RaisedBySessionID != "" {
 		raisedBy = &domain.WorkQueueAgent{SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
 	}
+	settings.TaskType = settings.TaskType.WithDefault()
 	return domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
 }
 func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {

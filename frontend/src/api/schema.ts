@@ -6516,10 +6516,13 @@ export interface components {
             taskAgentLocked?: boolean;
             taskAgentStopPending?: boolean;
             taskCostLimitReached?: boolean;
+            taskEligibility: components["schemas"]["TaskEligibility"];
             /** @enum {string} */
             taskLifecycle?: "open" | "completed" | "archived";
             taskOperationId?: string;
             taskParentId?: string;
+            /** @enum {string} */
+            taskType: "implementation" | "planning" | "pr_review";
             terminalGeneration?: string;
             terminalHandleId?: string;
             terminalTitle?: string;
@@ -7028,6 +7031,8 @@ export interface components {
             prompt?: string;
             requestedOutput?: string;
             taskParentId?: string;
+            /** @enum {string} */
+            taskType?: "implementation" | "planning" | "pr_review";
             trackerProvider?: string;
         };
         CoordinationWork: {
@@ -7154,6 +7159,8 @@ export interface components {
             model?: string;
             projectId: string;
             taskPreparation?: string;
+            /** @enum {string} */
+            taskType?: "implementation" | "planning" | "pr_review";
         };
         DelegateTaskResponse: {
             ok: boolean;
@@ -9183,6 +9190,8 @@ export interface components {
             requestedOutput?: "artifact";
             taskParentId?: string;
             /** @enum {string} */
+            taskType?: "implementation" | "planning" | "pr_review";
+            /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
         };
         SpawnSessionResponse: {
@@ -9421,6 +9430,15 @@ export interface components {
             revision: number;
             stopPending: boolean;
             taskId: string;
+        };
+        TaskEligibility: {
+            autoFixCI: boolean;
+            autoFixConflicts: boolean;
+            autoFixReviewComments: boolean;
+            autoMerge: boolean;
+            implementationReview: boolean;
+            requestedPrReview: boolean;
+            requiresPr: boolean;
         };
         TaskReviewer: {
             agentConfig: components["schemas"]["AgentConfig"];
@@ -9835,6 +9853,9 @@ export interface components {
             /** @enum {string} */
             state: "pending" | "in_progress" | "completed";
             taskAgentCount: number;
+            taskEligibility: components["schemas"]["TaskEligibility"];
+            /** @enum {string} */
+            taskType: "implementation" | "planning" | "pr_review";
             title?: string;
             /** Format: date-time */
             updatedAt: string;
@@ -9917,6 +9938,8 @@ export interface components {
             mode: "chat" | "tui";
             reviewer: components["schemas"]["DomainReviewerConfig"];
             taskAgents: components["schemas"]["AgentPreset"][];
+            /** @enum {string} */
+            taskType?: "implementation" | "planning" | "pr_review";
         };
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];

@@ -238,6 +238,9 @@ func ineligibleReason(prs []domain.PullRequest, url string) string {
 }
 
 func sessionGate(session domain.SessionRecord, now time.Time, threshold time.Duration) string {
+	if !session.TaskType.Eligibility().ImplementationReview {
+		return "task type does not allow implementation review"
+	}
 	if !session.AutoReviewEnabled {
 		return "disabled"
 	}

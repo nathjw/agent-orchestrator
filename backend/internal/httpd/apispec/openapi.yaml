@@ -19534,6 +19534,8 @@ components:
           type: boolean
         taskCostLimitReached:
           type: boolean
+        taskEligibility:
+          $ref: '#/components/schemas/TaskEligibility'
         taskLifecycle:
           enum:
           - open
@@ -19543,6 +19545,12 @@ components:
         taskOperationId:
           type: string
         taskParentId:
+          type: string
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
           type: string
         terminalGeneration:
           type: string
@@ -19570,7 +19578,9 @@ components:
             reads can use.
           type: boolean
       required:
+      - taskEligibility
       - needsResume
+      - taskType
       - id
       - kind
       - autoReviewEnabled
@@ -20877,6 +20887,12 @@ components:
           type: string
         taskParentId:
           type: string
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
         trackerProvider:
           type: string
       required:
@@ -21222,6 +21238,12 @@ components:
         projectId:
           type: string
         taskPreparation:
+          type: string
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
           type: string
       required:
       - projectId
@@ -26402,6 +26424,12 @@ components:
           type: string
         taskParentId:
           type: string
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
         trackerProvider:
           enum:
           - github
@@ -27007,6 +27035,31 @@ components:
       - reached
       - stopPending
       - revision
+      type: object
+    TaskEligibility:
+      properties:
+        autoFixCI:
+          type: boolean
+        autoFixConflicts:
+          type: boolean
+        autoFixReviewComments:
+          type: boolean
+        autoMerge:
+          type: boolean
+        implementationReview:
+          type: boolean
+        requestedPrReview:
+          type: boolean
+        requiresPr:
+          type: boolean
+      required:
+      - implementationReview
+      - autoMerge
+      - autoFixCI
+      - autoFixConflicts
+      - autoFixReviewComments
+      - requestedPrReview
+      - requiresPr
       type: object
     TaskReviewer:
       properties:
@@ -28115,6 +28168,14 @@ components:
           type: string
         taskAgentCount:
           type: integer
+        taskEligibility:
+          $ref: '#/components/schemas/TaskEligibility'
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
         title:
           maxLength: 120
           type: string
@@ -28122,6 +28183,8 @@ components:
           format: date-time
           type: string
       required:
+      - taskType
+      - taskEligibility
       - id
       - projectId
       - laneId
@@ -28348,6 +28411,12 @@ components:
           items:
             $ref: '#/components/schemas/AgentPreset'
           type: array
+        taskType:
+          enum:
+          - implementation
+          - planning
+          - pr_review
+          type: string
       required:
       - lead
       - taskAgents

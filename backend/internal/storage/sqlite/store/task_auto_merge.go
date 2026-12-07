@@ -56,6 +56,12 @@ func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabl
 		if err != nil {
 			return domain.TaskAutoMerge{}, err
 		}
+		if enabled {
+			typ := domain.TaskType(rec.TaskType)
+			if err := typ.Require(typ.Eligibility().AutoMerge); err != nil {
+				return domain.TaskAutoMerge{}, err
+			}
+		}
 		if rec.TaskParentID.Valid || rec.Kind != domain.KindWorker {
 			return domain.TaskAutoMerge{}, errors.New("edit the root task's Auto Merge setting")
 		}

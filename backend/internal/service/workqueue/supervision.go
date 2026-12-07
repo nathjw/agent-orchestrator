@@ -213,6 +213,9 @@ func (r SessionRuntime) Progress(ctx context.Context, item domain.WorkQueueItem)
 	if task.Activity.State != domain.ActivityIdle {
 		return unknown, nil
 	}
+	if !task.TaskType.Eligibility().ImplementationReview {
+		return unknown, nil
+	}
 	reason := missingPRAttention
 	var reviewBoundaries []string
 	if len(task.PRs) > 0 {

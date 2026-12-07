@@ -203,6 +203,9 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 }
 
 func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionRecord, row *domain.Review, spec LaunchSpec) error {
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+		return err
+	}
 	release, err := e.beginHarnessUse(row.Harness)
 	if err != nil {
 		return err
@@ -280,7 +283,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		return err
 	}
 	worker, found, err := e.sessions.GetSession(ctx, root.SessionID)
-	if err != nil || !found {
+	if err != nil || !found || !worker.TaskType.Eligibility().ImplementationReview {
 		return err
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, root.SessionID)

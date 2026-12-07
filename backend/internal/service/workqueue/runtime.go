@@ -138,6 +138,9 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if err := i.Settings.TaskType.ValidateAutomation(i.Settings.AutoReview, i.Settings.AutoMerge, false, false); err != nil {
+		return domain.CoordinationWork{}, err
+	}
 	if saved, found, err := r.Work(ctx, domain.WorkQueueLeadRequestID(i.ID)); err != nil {
 		return saved, err
 	} else if found {
@@ -160,7 +163,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{MaxCostUSD: settings.MaxCostUSD,
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{TaskType: settings.TaskType.WithDefault(), MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -419,6 +422,23 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
+	if !task.TaskType.Eligibility().AutoMerge && i.Settings.AutoMerge {
+		return false, nil
+	}
+	if task.TaskType.WithDefault() == domain.TaskPlanning {
+		if !completing || task.TaskLifecycle != domain.TaskCompleted {
+			return false, nil
+		}
+		return r.settledOwnedWork(ctx, i)
+	}
+	// Review completion alone cannot release the task. Confirmed merge and
+	// the ordinary lifecycle transition can settle its queue ownership.
+	if task.TaskType.WithDefault() == domain.TaskPRReview {
+		if !completing || (task.TaskLifecycle != domain.TaskCompleted && task.TaskLifecycle != domain.TaskArchived) || !allPRsMerged(task.PRs) {
+			return false, nil
+		}
+		return r.settledOwnedWork(ctx, i)
+	}
 	merged := task.Status == domain.StatusMerged
 	if i.Settings.AutoMerge {
 		merged = allPRsMerged(task.PRs)
@@ -590,7 +610,7 @@ func allPRsMerged(prs []domain.PRFacts) bool {
 // Merge applies the item's explicit permission through the ordinary guarded PR
 // service. Completion remains a separate read of provider-confirmed facts.
 func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if !i.Settings.AutoMerge {
+	if !i.Settings.AutoMerge || !i.Settings.TaskType.Eligibility().AutoMerge {
 		return nil
 	}
 	ready, err := r.MergeReady(ctx, i)

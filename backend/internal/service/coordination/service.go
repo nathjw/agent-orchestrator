@@ -47,6 +47,7 @@ type Input struct {
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
 // callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
 type SpawnSpec struct {
+	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	MaxCostUSD          *int64                 `json:"maxCostUsd,omitempty"`
 	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
 	ProjectID           domain.ProjectID       `json:"projectId,omitempty"`
@@ -78,7 +79,7 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 	if kind == "" {
 		kind = domain.KindWorker
 	}
-	cfg := ports.SpawnConfig{MaxCostUSD: spec.MaxCostUSD, TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
+	cfg := ports.SpawnConfig{TaskType: spec.TaskType, MaxCostUSD: spec.MaxCostUSD, TaskParentID: spec.TaskParentID, ProjectID: spec.ProjectID, IssueID: spec.IssueID,
 		CoordinationRequestID: requestID, CoordinationPrompt: spec.Prompt,
 		ParentSessionID: caller, TrackerProvider: spec.TrackerProvider, Kind: kind, Harness: spec.Harness,
 		Branch: spec.Branch, BaseBranch: spec.BaseBranch, RequireNewBranch: spec.Branch != "" && spec.BaseBranch != "",
@@ -196,6 +197,12 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		}
 		if input.Spawn.Kind != "" && input.Spawn.Kind != domain.KindWorker && input.Spawn.Kind != domain.KindOrchestrator {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Spawn a worker or orchestrator; additional task agents use taskParentId", nil)
+		}
+		if err := input.Spawn.TaskType.ValidateKind(input.Spawn.Kind); err != nil {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
+		}
+		if err := input.Spawn.TaskType.ValidateAutomation(input.Spawn.AutoReviewOverride != nil && *input.Spawn.AutoReviewOverride, false, false, false); err != nil {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
 		}
 		if _, err := domain.ParseSessionMode(string(input.Spawn.Mode)); err != nil || !input.Spawn.ApprovalMode.Valid() || !input.Spawn.RequestedOutput.Valid() {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Invalid interface, approval policy or requested output", nil)

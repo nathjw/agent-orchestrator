@@ -144,6 +144,9 @@ func (m *Manager) ApplyPRObservation(ctx context.Context, id domain.SessionID, o
 	// A genuinely dead session — terminated, or its pane already exited to a
 	// shell — has nowhere to deliver any nudge, merge-conflict included, so
 	// return once the non-delivery re-arm above has run.
+	if !rec.TaskType.Eligibility().AutoFixCI && !rec.TaskType.Eligibility().AutoFixReviewComments && !rec.TaskType.Eligibility().AutoFixConflicts {
+		return rearmErr
+	}
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
 		return rearmErr
 	}

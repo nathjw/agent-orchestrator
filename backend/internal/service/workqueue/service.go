@@ -144,6 +144,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 	} else {
 		out, err = s.d.Defaults(ctx, p)
 	}
+	out.TaskType = out.TaskType.WithDefault()
 	out.Mode = domain.NormalizeSessionMode(out.Mode)
 	if out.TaskAgents == nil {
 		out.TaskAgents = []domain.AgentPreset{}
@@ -196,7 +197,7 @@ func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 		MaxCostUSD: r.Settings.MaxCostUSD,
 		Reviewer:   r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
 		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
-		TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
+		TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
 }
 

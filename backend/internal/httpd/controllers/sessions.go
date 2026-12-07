@@ -328,6 +328,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := in.TaskType.ValidateAutomation(false, in.AutoMerge, false, false); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
+		return
+	}
 	if err := domain.ValidateMaxCost(in.MaxCostUSD); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_COST_LIMIT", err.Error(), nil))
 		return
@@ -348,6 +352,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	in.Mode = mode
 	if !in.ApprovalMode.Valid() {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_APPROVAL_MODE", "approvalMode is invalid", nil)
+		return
+	}
+	if err := in.TaskType.ValidateKind(in.Kind); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
 		return
 	}
 	if !in.RequestedOutput.Valid() {
@@ -384,7 +392,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1707,6 +1715,10 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := in.TaskType.ValidateAutomation(false, in.AutoMerge, false, false); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
+		return
+	}
 	if err := domain.ValidateMaxCost(in.MaxCostUSD); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_COST_LIMIT", err.Error(), nil))
 		return
@@ -1754,7 +1766,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,
@@ -2128,8 +2140,10 @@ func writeSessionPRError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func sessionView(r *http.Request, s domain.Session) SessionView {
+	s.TaskType = s.TaskType.WithDefault()
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
+		TaskEligibility:    s.TaskType.Eligibility(),
 		Session:            s,
 		TaskLifecycle:      s.TaskLifecycle,
 		TaskOperationID:    s.TaskOperationID,

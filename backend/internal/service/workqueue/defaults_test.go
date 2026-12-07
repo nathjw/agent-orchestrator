@@ -12,6 +12,7 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 	initial := view(t, s)
 	legacy := add(t, s, "legacy", initial.Lanes[0].ID)
 	defaults := settingsFixture()
+	defaults.TaskType = domain.TaskImplementation
 	defaults.AutoReview = true
 	defaults.AutoMerge = true
 	defaults.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "review-model"}}
@@ -28,6 +29,7 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 		t.Fatalf("defaults not copied: %#v", first.Settings)
 	}
 	// Explicit false choices and an empty preset list override every inherited value.
+	defaults.TaskType = domain.TaskPlanning
 	defaults.AutoReview = false
 	defaults.AutoMerge = false
 	defaults.TaskAgents = []domain.AgentPreset{}
@@ -50,6 +52,7 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 		t.Fatal("retry used changed defaults", err)
 	}
 	explicit := settingsFixture()
+	explicit.TaskType = domain.TaskImplementation
 	custom, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "custom", LaneID: first.LaneID, Prompt: "Custom item", Settings: &explicit})
 	if err != nil || !reflect.DeepEqual(custom.Settings, explicit) {
 		t.Fatal("explicit item settings overridden", err)

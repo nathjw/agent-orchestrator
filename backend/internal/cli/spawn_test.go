@@ -626,8 +626,11 @@ func TestRequestedOutputArtifactSetsRequestedOutput(t *testing.T) {
 	t.Cleanup(srv.Close)
 	writeRunFileFor(t, cfg, srv)
 
-	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--standalone", "--agent", "codex", "--name", "Report", "--output", "artifact"); err != nil {
+	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--standalone", "--agent", "codex", "--name", "Report", "--task-type", "planning", "--output", "artifact"); err != nil {
 		t.Fatalf("spawn failed: %v stderr=%s", err, errOut)
+	}
+	if req["taskType"] != "planning" {
+		t.Fatalf("taskType = %#v", req["taskType"])
 	}
 	if req["requestedOutput"] != "artifact" {
 		t.Fatalf("requestedOutput = %#v, want artifact; request=%#v", req["requestedOutput"], req)
@@ -640,6 +643,7 @@ func TestSpawnOutputRejectsInvalidUse(t *testing.T) {
 		args []string
 		want string
 	}{
+		{name: "unknown task type", args: []string{"--task-type", "plan"}, want: "invalid task type"},
 		{name: "unknown value", args: []string{"--output", "slides"}, want: `--output must be "artifact"`},
 		{name: "orchestrator", args: []string{"--output", "artifact", "--kind", "orchestrator"}, want: "--output is supported for worker sessions only"},
 	} {
