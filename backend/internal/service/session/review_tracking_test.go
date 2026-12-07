@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type trackingStore struct {
@@ -94,4 +96,41 @@ func TestReviewTrackingDefersUnmergedTargetsWithoutFetcher(t *testing.T) {
 	if len(manager.archived) != 0 || st.writes != 0 {
 		t.Fatal("unobserved target changed")
 	}
+}
+
+func TestReviewTrackingPersistsExpiredFetchWithSQLite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		st := sqlitetest.MustOpen(t)
+		now := time.Now().UTC()
+		rec, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, TaskType: domain.TaskPRReview, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := domain.NewReviewTarget(rec.ID, "", domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "reviewed"}, now.Add(-time.Minute))
+		req, err := st.SaveReviewRequest(t.Context(), target, "first", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := NewWithDeps(Deps{Store: st})
+		err = svc.ReconcileReviewTargets(t.Context(), func(ctx context.Context, _ ports.SCMPRRef) (ports.SCMObservation, error) {
+			<-ctx.Done()
+			return ports.SCMObservation{}, ctx.Err()
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("want fetch deadline, got %v", err)
+		}
+		if t.Context().Err() != nil {
+			t.Fatal("parent context cancelled")
+		}
+		task, found, err := st.GetTaskWorkflow(t.Context(), rec.ID)
+		if err != nil || !found {
+			t.Fatalf("read workflow: %v %v", found, err)
+		}
+		if !task.ReviewTarget.ObservationUnavailable || task.ReviewTarget.LastAttemptAt == nil || !task.ReviewTarget.LastAttemptAt.Equal(now) {
+			t.Fatalf("timeout was not persisted: %+v", task.ReviewTarget)
+		}
+		if task.ReviewTarget.HeadSHA != "reviewed" || task.ReviewTarget.PR.Merged || task.Lifecycle != domain.TaskOpen || len(task.ReviewRequests) != 1 || task.ReviewRequests[0].ID != req.ID {
+			t.Fatalf("timeout changed saved assignment: %+v", task)
+		}
+	})
 }

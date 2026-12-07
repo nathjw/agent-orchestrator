@@ -41,10 +41,10 @@ func (s *Service) ReconcileReviewTargets(ctx context.Context, fetch func(context
 	return errors.Join(failures...)
 }
 func (s *Service) refreshReviewTarget(ctx context.Context, st reviewTrackingStore, target domain.ReviewTarget, fetch func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error)) error {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if target.PR.Merged {
-		return s.archiveReviewTarget(ctx, target.TaskID)
+		return s.archiveReviewTarget(fetchCtx, target.TaskID)
 	}
 	if fetch == nil {
 		return nil
@@ -54,7 +54,12 @@ func (s *Service) refreshReviewTarget(ctx context.Context, st reviewTrackingStor
 		return err
 	}
 	observedAt := s.clock().UTC()
-	obs, err := fetch(ctx, ports.SCMPRRef{Repo: repo, Number: target.PR.Number, URL: target.PR.URL})
+	obs, err := fetch(fetchCtx, ports.SCMPRRef{Repo: repo, Number: target.PR.Number, URL: target.PR.URL})
+	cancel()
+	// A provider timeout must not cancel its own failure record. Bound persistence
+	// separately while still respecting cancellation of the reconciliation itself.
+	ctx, persistCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer persistCancel()
 	if err != nil {
 		return errors.Join(err, st.RecordReviewObservationUnavailable(ctx, target.TaskID, observedAt))
 	}
