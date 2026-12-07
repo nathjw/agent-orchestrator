@@ -41,7 +41,7 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 	const result = source === "work_result" ? metadata?.result : undefined;
 	const completion = (legacy && !legacyState || source === "work_result" && !result) ? readCompletionPost(clean) : undefined;
 	const state = source === "worker_report" ? metadata?.reportState : legacyState;
-	if (state) return { text: ["stuck", "needs_input"].includes(state) ? clean : metadata?.summary?.trim() || clean, label: lookup(reports, state, "chat.messageRow.report"), attention: ["stuck", "needs_input"].includes(state), explanation: state === "done" ? "chat.intent.reportClaim" : undefined };
+	if (state) return { text: ["stuck", "needs_input"].includes(state) ? text : metadata?.summary?.trim() || text, label: lookup(reports, state, "chat.messageRow.report"), attention: ["stuck", "needs_input"].includes(state), explanation: state === "done" ? "chat.intent.reportClaim" : undefined };
 	if (result || completion || source === "work_result") {
 		const outcome = metadata?.requestedTurnOutcome ?? completion?.outcome ?? "unknown";
 		// Do not borrow content from an envelope that contradicts the typed outcome.
@@ -79,7 +79,7 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 		const reason = summary && !questions.some(question => summary.includes(question) || question.includes(summary)) ? summary : lines.find(line => !/[?？]/.test(line));
 		return { text: questions.length ? [...questions, ...(reason ? [reason] : [])].join("\n") : clean };
 	}
-	return { text: metadata?.summary?.trim() || clean };
+	return { text: metadata?.summary?.trim() || text };
 }
 
 /** Preserve original detail and add only producer content absent from it. */

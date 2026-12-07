@@ -1,6 +1,7 @@
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
+import { remarkEmojiShortcodes } from "./emoji-shortcodes";
 import type { Root, RootContent } from "mdast";
 import foldExceptions from "./chat-find-fold.json";
 
@@ -14,7 +15,7 @@ const inlineKinds = new Set(["text", "inlineCode", "html", "emphasis", "strong",
 /** The daemon uses Goldmark; shared fixtures lock the displayed-text boundary. */
 export function findBlocks(source: string, isMarkdown: boolean): string[] {
 	if (!isMarkdown) return [source];
-	const markdown = unified().use(remarkParse).use(remarkGfm);
+	const markdown = unified().use(remarkParse).use(remarkGfm).use(remarkEmojiShortcodes);
 	const blocks: string[] = [];
 	const inline = (node: RootContent): string => {
 		if (node.type === "image" || node.type === "imageReference") return "";
@@ -32,7 +33,7 @@ export function findBlocks(source: string, isMarkdown: boolean): string[] {
 			} else node.children.forEach((child) => visit(child as RootContent));
 		} else if (node.type === "html") blocks.push(node.value);
 	};
-	visit(markdown.parse(source) as Root);
+	visit(markdown.runSync(markdown.parse(source)) as Root);
 	return blocks;
 }
 

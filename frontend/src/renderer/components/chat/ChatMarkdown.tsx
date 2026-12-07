@@ -42,6 +42,7 @@ import {
 import { QueryClientContext } from "@tanstack/react-query";
 import Markdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { remarkEmojiShortcodes } from "../../lib/emoji-shortcodes";
 import type { Root, RootContent } from "mdast";
 import type { Processor } from "unified";
 import remend from "remend";
@@ -90,6 +91,7 @@ import "./code-theme.css";
 
 // Activity titles live inside disclosure buttons: keep inline formatting, but
 // unwrap block elements and links so provider text cannot nest interactive UI.
+const TITLE_PLUGINS = [remarkEmojiShortcodes];
 const TITLE_ELEMENTS = ["code", "em", "strong", "del"];
 const TITLE_COMPONENTS: Components = {
 	code: ({ children }) => <code className="font-mono text-[0.95em]">{children}</code>,
@@ -97,14 +99,14 @@ const TITLE_COMPONENTS: Components = {
 
 export const ActivityTitle = memo(function ActivityTitle({ text }: { text: string }) {
 	return (
-		<Markdown allowedElements={TITLE_ELEMENTS} unwrapDisallowed components={TITLE_COMPONENTS}>
+		<Markdown remarkPlugins={TITLE_PLUGINS} allowedElements={TITLE_ELEMENTS} unwrapDisallowed components={TITLE_COMPONENTS}>
 			{text}
 		</Markdown>
 	);
 });
 
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
-const PLUGINS = [remarkGfm, remarkSessionLinks];
+const PLUGINS = [remarkGfm, remarkSessionLinks, remarkEmojiShortcodes];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 // Reduced motion gets plain text, not a span per character that never animates.
 const prefersReducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -889,7 +891,7 @@ function remarkSoftBreaks() {
 	return (tree: Root) => splitSoftBreaks(tree);
 }
 
-const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkUserSubset, remarkSoftBreaks];
+const USER_PLUGINS: Options["remarkPlugins"] = [remarkGfm, remarkSessionLinks, remarkEmojiShortcodes, remarkUserSubset, remarkSoftBreaks];
 
 const UserTextRenderer = createContext<((text: string) => ReactNode) | undefined>(undefined);
 

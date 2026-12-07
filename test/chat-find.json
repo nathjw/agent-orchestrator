@@ -431,5 +431,55 @@
     ],
     "query": "secret",
     "ranges": []
+  },
+  {
+    "name": "emoji shortcodes keep following search offsets",
+    "source": ":robot: ready :tada: :not_an_emoji:",
+    "markdown": true,
+    "query": "ready",
+    "blocks": [
+      "🤖 ready 🎉 :not_an_emoji:"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 3,
+        "end": 8
+      }
+    ]
+  },
+  {
+    "name": "emoji search preserves literal code and URL labels",
+    "source": ":robot: `:robot:`\n\n```text\n:robot:\n```\n\n<https://example.com/:robot:>",
+    "markdown": true,
+    "query": "🤖",
+    "blocks": [
+      "🤖 :robot:",
+      ":robot:\n",
+      "https://example.com/:robot:"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
+    "name": "emoji prose link labels preserve literal destination labels",
+    "source": "[:tada:](https://example.com/:robot:) [https://example.com/:robot:/path](https://example.com/:robot:/path)",
+    "markdown": true,
+    "query": "🎉",
+    "blocks": [
+      "🎉 https://example.com/:robot:/path"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 2
+      }
+    ]
   }
 ]

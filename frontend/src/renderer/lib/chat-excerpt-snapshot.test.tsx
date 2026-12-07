@@ -141,6 +141,9 @@ describe("captured chat excerpts", () => {
 		["Escape \\*literal\\* please", "*literal*", "\\*literal\\*"],
 		["Literal &unknown; remains", "unknown", "unknown"],
 		["Emoji 🙂 **second**", "second", "second"],
+		["Before :robot: after", "🤖", ":robot:"],
+		["Before :robot: after", "after", "after"],
+		["Before :robot: after", "🤖 after", ":robot: after"],
 	])("maps decoded text to its own source offsets: %s", (source, quote, raw) => {
 		const { container } = render(<ChatMarkdown text={source} />);
 		const captured = captureExcerptSnapshot(container, select(container, quote), source);

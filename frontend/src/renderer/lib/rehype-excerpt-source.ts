@@ -1,4 +1,5 @@
 import type { Element, ElementContent, Root, Text } from "hast";
+import { emojiForShortcode } from "./emoji-shortcodes";
 
 /** Map decoded visible text back to its bounded AST source segment. */
 export function excerptSourceOffsets(raw: string, value: string, start: number, literal = false): number[] | undefined {
@@ -8,7 +9,14 @@ export function excerptSourceOffsets(raw: string, value: string, start: number, 
 		const begin = i;
 		let token = raw[i++];
 		if (!literal && token === "\\" && /[!"#$%&'()*+,\-./:;<=>?@[\]\\^_`{|}~]/.test(raw[i] ?? "")) token = raw[i++];
-		else if (!literal && token === "&") {
+		else if (!literal && token === ":") {
+			const shortcode = /^:[\w+-]+:/.exec(raw.slice(begin))?.[0];
+			const emoji = shortcode && emojiForShortcode(shortcode);
+			if (emoji && value.startsWith(emoji, visible.length)) {
+				token = emoji;
+				i = begin + shortcode.length;
+			}
+		} else if (!literal && token === "&") {
 			const entity = /^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]+);/i.exec(raw.slice(begin))?.[0];
 			if (entity) {
 				const decoder = document.createElement("textarea");

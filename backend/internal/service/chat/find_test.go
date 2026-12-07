@@ -13,6 +13,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+func TestFindUserEmojiShortcodes(t *testing.T) {
+	got := FindUserBlocks(":robot: ready `:robot:` :not_an_emoji:")
+	want := []string{"🤖 ready :robot: :not_an_emoji:"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("blocks = %#v; want %#v", got, want)
+	}
+}
+
 func TestFindSharedFixtures(t *testing.T) {
 	data, err := os.ReadFile("../../../../test/chat-find.json")
 	if err != nil {

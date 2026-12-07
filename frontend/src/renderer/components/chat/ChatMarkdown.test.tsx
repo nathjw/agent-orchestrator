@@ -9,7 +9,7 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown, ChatOpeningRef } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown, ChatOpeningRef, OriginPreviewMarkdown, UserMarkdown } from "./ChatMarkdown";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -82,8 +82,30 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
+	it.each([ChatMarkdown, UserMarkdown, OriginPreviewMarkdown, ActivityTitle])("renders emoji shortcodes in every prose renderer (%s)", Renderer => {
+		const { container } = render(<Renderer text=":robot: **Hello :tada:** :+1: :not_an_emoji: 🤖" />);
+		expect(container).toHaveTextContent("🤖 Hello 🎉 👍 :not_an_emoji: 🤖");
+	});
+
+	it("converts prose and link labels without changing code or URLs", () => {
+		const { container } = render(<ChatMarkdown text={":robot: `:robot:`\n\n```text\n:tada:\n```\n\n[:tada:](https://example.com/:robot:) https://example.com/:robot:/path"} />);
+		expect(container.querySelector("p")).toHaveTextContent("🤖 :robot:");
+		expect(container.querySelector("pre")).toHaveTextContent(":tada:");
+		expect(screen.getByRole("link", { name: "🎉" })).toHaveAttribute("href", "https://example.com/:robot:");
+		expect(screen.getByRole("link", { name: "https://example.com/:robot:/path" })).toHaveAttribute("href", "https://example.com/:robot:/path");
+	});
+
+	it("converts a completed shortcode as it streams and keeps it after settling", () => {
+		const { container, rerender } = render(<ChatMarkdown text="Hello :rob" streaming />);
+		expect(container).toHaveTextContent("Hello :rob");
+		rerender(<ChatMarkdown text="Hello :robot:" streaming />);
+		expect(container).toHaveTextContent("Hello 🤖");
+		rerender(<ChatMarkdown text="Hello :robot:" />);
+		expect(container).toHaveTextContent("Hello 🤖");
+	});
+
 	for (const streaming of [false, true]) {
-		it.each(["hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
+		it.each([":robot: needle", "hello  \nneedle", "hello\\\nneedle", "hello  \n**needle**", "hello  \n\\\nneedle", "hello\nneedle", "😀  \nneedle", "```text\n  hello\n\n  needle\n```"])(`keeps find offsets across hard breaks (streaming=${streaming}): %s`, (source) => {
 			const { container } = render(<ChatMarkdown text={source} streaming={streaming} />);
 			const blocks = renderedFindBlocks(container);
 			const expected = findTextOccurrences(findBlocks(source, true)[0], "needle");

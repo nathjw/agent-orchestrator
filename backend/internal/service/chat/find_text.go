@@ -137,7 +137,7 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 				}
 				// The bubble renders these lines as paragraphs: each line trimmed,
 				// a blank line starting the next paragraph.
-				value := unescapeFindText(strings.TrimSpace(string(line.Value(input))))
+				value := replaceEmojiShortcodes(unescapeFindText(strings.TrimSpace(string(line.Value(input)))))
 				if value == "" {
 					flush()
 					continue
@@ -155,6 +155,11 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			_, code := node.Parent().(*ast.CodeSpan)
 			if !code {
 				value = unescapeFindText(value)
+				// The renderer leaves a link's literal destination label unchanged.
+				link, linked := node.Parent().(*ast.Link)
+				if !linked || link.FirstChild() != node || link.LastChild() != node || string(link.Destination) != value {
+					value = replaceEmojiShortcodes(value)
+				}
 			}
 			if user && (code || findInsideLink(node)) {
 				literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
