@@ -2168,9 +2168,10 @@ describe("ChatWorkspace timeline", () => {
 		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
 		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
 		fireEvent.pointerUp(document.body);
-		fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+		fireEvent.focus(screen.getByRole("textbox", { name: "Comment on the selected text" }));
+		await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add to chat" })); });
 		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.excerpts).toHaveLength(24));
-		if (count === 25) expect(await screen.findByText("You can attach up to 25 annotations. Remove one before adding another.")).toBeInTheDocument();
+		if (count === 25) await waitFor(() => expect(screen.getByText("You can attach up to 25 annotations. Remove one before adding another.")).toBeInTheDocument());
 		else expect(readChatSessionDraft(sessionId).composer.excerpts?.at(-1)?.text).toBe(range.toString().trim());
 		selection.removeAllRanges();
 	});
