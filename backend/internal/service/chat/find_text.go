@@ -22,6 +22,11 @@ import (
 var findMarkdownPool = sync.Pool{New: func() any { return goldmark.New(goldmark.WithExtensions(extension.GFM)) }}
 var findUserMarkdownPool = sync.Pool{New: func() any { return newUserFindMarkdown() }}
 
+type findUserParagraphParser struct{ parser.BlockParser }
+
+// UserMarkdown disables indented code, but still parses inline Markdown in it.
+func (*findUserParagraphParser) CanAcceptIndentedLine() bool { return true }
+
 // newUserFindMarkdown parses the markdown the chat renders in a person's own
 // message (UserMarkdown in ChatMarkdown.tsx): lists, task boxes, block quotes,
 // fenced code, code spans, emphasis and links. Headings, rules, HTML, tables,
@@ -33,13 +38,9 @@ func newUserFindMarkdown() goldmark.Markdown {
 			parser.WithBlockParsers(
 				util.Prioritized(parser.NewListParser(), 300),
 				util.Prioritized(parser.NewListItemParser(), 400),
-				// Indented lines are prose in the bubble; goldmark's paragraph
-				// parser refuses them, so they are parsed as code and projected
-				// back as paragraphs in findMarkdownBlocks.
-				util.Prioritized(parser.NewCodeBlockParser(), 500),
 				util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
 				util.Prioritized(parser.NewBlockquoteParser(), 800),
-				util.Prioritized(parser.NewParagraphParser(), 1000),
+				util.Prioritized(&findUserParagraphParser{BlockParser: parser.NewParagraphParser()}, 1000),
 			),
 			parser.WithInlineParsers(
 				util.Prioritized(parser.NewCodeSpanParser(), 100),
@@ -158,21 +159,7 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			flush()
 			for i := 0; i < n.Lines().Len(); i++ {
 				line := n.Lines().At(i)
-				if !user {
-					body.Write(line.Value(input))
-					continue
-				}
-				// The bubble renders these lines as paragraphs: each line trimmed,
-				// a blank line starting the next paragraph.
-				value := replaceEmojiShortcodes(unescapeFindText(strings.TrimSpace(string(line.Value(input)))))
-				if value == "" {
-					flush()
-					continue
-				}
-				if body.Len() > 0 {
-					body.WriteByte('\n')
-				}
-				body.WriteString(value)
+				body.Write(line.Value(input))
 			}
 			flush()
 			return ast.WalkSkipChildren, nil

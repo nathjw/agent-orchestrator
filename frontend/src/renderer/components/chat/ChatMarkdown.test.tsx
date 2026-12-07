@@ -83,7 +83,7 @@ function renderWithSessionLinkHandler(text: string, onSessionLinkOpen: (url: str
 }
 
 describe("ChatMarkdown", () => {
-	it.each(findFixtures.filter(fixture => fixture.name.startsWith("emoji ")))("matches search projection: $name", fixture => {
+	it.each(findFixtures.filter(fixture => fixture.name.startsWith("emoji ") || ("userMarkdown" in fixture && fixture.userMarkdown)))("matches search projection: $name", fixture => {
 		const Renderer = "userMarkdown" in fixture && fixture.userMarkdown ? UserMarkdown : ChatMarkdown;
 		const { container } = render(<Renderer text={fixture.source} />);
 		// CodeBlock drops the fence's final newline; prose and offsets stay exact.

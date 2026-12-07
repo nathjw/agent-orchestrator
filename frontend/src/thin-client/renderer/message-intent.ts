@@ -37,6 +37,7 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 	if (metadata && (metadata.version !== 1 || !["agent_message", "agent_progress", "worker_report", "work_result", "queue_notice", "pause_notice", "joined_request"].includes(metadata.sourceKind) || !["unknown", "request", "guidance", "decision_request", "answer", "progress", "report", "response_result", "combined_result", "task_start_request", "workflow_followup"].includes(metadata.intent))) return { text };
 	const source = metadata?.sourceKind;
 	const legacy = !metadata;
+	// Strip the transport marker only for envelope parsing, never display fallbacks.
 	const clean = text.replace(/^(?::robot:|🤖)\s+/, "");
 	const result = source === "work_result" ? metadata?.result : undefined;
 	const completion = (legacy && !legacyState || source === "work_result" && !result) ? readCompletionPost(clean) : undefined;
@@ -46,7 +47,7 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 		const outcome = metadata?.requestedTurnOutcome ?? completion?.outcome ?? "unknown";
 		// Do not borrow content from an envelope that contradicts the typed outcome.
 		const compatible = !metadata || completion?.outcome === outcome;
-		const body = result?.text ?? (compatible ? completion?.body : undefined) ?? clean;
+		const body = result?.text ?? (compatible ? completion?.body : undefined) ?? text;
 		return { text: body, bodyText: body,
 			label: lookup(outcomes, outcome, "chat.intent.outcomeUnknown"), explanation: outcome === "completed" ? "chat.intent.responseOnly" : undefined,
 			diagnostic: result?.diagnostic ?? (compatible ? completion?.issue : undefined), attention: outcome !== "completed",
@@ -65,7 +66,7 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 	}
 	const workflow = source === "queue_notice" ? metadata?.workflow : undefined;
 	if (workflow) {
-		const body = [workflow.title, workflow.reason].filter(Boolean).join("\n") || metadata?.summary || clean;
+		const body = [workflow.title, workflow.reason].filter(Boolean).join("\n") || metadata?.summary || text;
 		return { text: body, bodyText: body,
 			label: workflow.state === "started" ? "chat.intent.started" : workflow.state === "start_requested" ? "chat.intent.startRequested" : "chat.messageRow.followup",
 			explanation: workflow.state === "start_requested" ? "chat.intent.startOnly" : undefined };
@@ -73,11 +74,11 @@ export function messageIntent(text: string, metadata?: Metadata | null, legacySt
 	const queue = (legacy && !legacyState || source === "queue_notice") ? readQueuePost(clean) : undefined;
 	if (queue) return { text: queue.body, bodyText: queue.body, label: queue.attention ? "chat.messageRow.followup" : "chat.intent.startRequested", attention: queue.attention };
 	if (metadata?.intent === "decision_request") {
-		const lines = clean.split(/\n+/).filter(Boolean);
+		const lines = text.split(/\n+/).filter(Boolean);
 		const questions = [...new Set(lines.filter(line => /[?？]/.test(line)))];
 		const summary = metadata.summary?.trim();
 		const reason = summary && !questions.some(question => summary.includes(question) || question.includes(summary)) ? summary : lines.find(line => !/[?？]/.test(line));
-		return { text: questions.length ? [...questions, ...(reason ? [reason] : [])].join("\n") : clean };
+		return { text: questions.length ? [...questions, ...(reason ? [reason] : [])].join("\n") : text };
 	}
 	return { text: metadata?.summary?.trim() || text };
 }

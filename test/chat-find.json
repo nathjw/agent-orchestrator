@@ -726,5 +726,90 @@
         "end": 38
       }
     ]
+  },
+  {
+    "name": "emoji user indented URL following offsets",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented URL search",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "https://example.com/:robot:/path",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 32
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented URL has no phantom emoji",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "🤖",
+    "ranges": []
+  },
+  {
+    "name": "emoji user indented inline boundaries",
+    "source": "    :robot: `:robot:` [https://example.com/:robot:/path](https://example.com/:robot:/path) [go :tada:](https://example.com) ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "🤖 :robot: https://example.com/:robot:/path go 🎉 ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 50,
+        "end": 55
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented multiline paragraphs",
+    "source": "    :white_check_mark: ready\n    `:robot:`\n\n    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "✅ ready\n:robot:",
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 2,
+        "end": 7
+      },
+      {
+        "block": 1,
+        "start": 33,
+        "end": 38
+      }
+    ]
   }
 ]

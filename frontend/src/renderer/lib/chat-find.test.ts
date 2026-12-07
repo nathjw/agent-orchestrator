@@ -4,8 +4,10 @@ import { findBlocks, findTextOccurrences, renderedFindBlocks, findRange } from "
 
 describe("chat find shared contract", () => {
 	for (const fixture of fixtures) it(fixture.name, () => {
-		const blocks = findBlocks(fixture.source, fixture.markdown);
-		expect(blocks).toEqual(fixture.blocks);
+		const blocks = fixture.blocks;
+		// The user subset is projected by the real UserMarkdown renderer in
+		// ChatMarkdown.test.tsx; findBlocks models assistant Markdown only.
+		if (!("userMarkdown" in fixture && fixture.userMarkdown)) expect(findBlocks(fixture.source, fixture.markdown)).toEqual(blocks);
 		expect(blocks.flatMap((block, index) => findTextOccurrences(block, fixture.query).map((range) => ({ block: index, ...range })))).toEqual(fixture.ranges);
 	});
 
