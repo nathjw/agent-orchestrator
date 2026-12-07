@@ -11,7 +11,7 @@ type TextEntry = { node: Text; start: number; end: number };
 export function excerptRenderedText(root: HTMLElement): { text: string; entries: TextEntry[] } {
 	let text = "";
 	const entries: TextEntry[] = [];
-	const markdown = root.querySelector(".chat-md");
+	const markdown = root.matches(".chat-md, .markdown-body") ? root : root.querySelector(".chat-md, .markdown-body");
 	const newline = () => { if (text && !text.endsWith("\n")) text += "\n"; };
 	function walk(node: Node) {
 		if (node instanceof Text) {

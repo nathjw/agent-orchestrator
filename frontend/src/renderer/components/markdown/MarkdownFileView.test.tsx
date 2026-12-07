@@ -256,3 +256,25 @@ describe("Markdown source selections", () => {
 		expect(selected.markdown?.start).toBe(source.indexOf("```"));
 	});
 });
+
+
+it.each(["next-block-start", "between-blocks", "previous-block-end"])("keeps Markdown %s endpoints bounded to selected source", async boundary => {
+	const { captureMarkdownSelection } = await import("../../lib/markdown-selection");
+	const source = "First paragraph.\n\nSecond paragraph.\n\n" + "Unrelated remaining text.\n\n".repeat(1500);
+	const { container } = render(view(source));
+	const body = container.querySelector<HTMLElement>(".markdown-body")!;
+	const [first, second] = body.querySelectorAll("p");
+	const range = document.createRange();
+	let expected: string;
+	if (boundary === "next-block-start") {
+		range.setStart(first.firstChild!, 6); range.setEnd(second, 0);
+		expected = "paragraph.";
+	} else {
+		if (boundary === "between-blocks") range.setStart(first.nextSibling!, 0);
+		else range.setStart(first, first.childNodes.length);
+		range.setEnd(second.firstChild!, 6);
+		expected = "Second";
+	}
+	const captured = captureMarkdownSelection(body, range, source, "plan.md");
+	expect(captured.markdown).toMatchObject({ text: expected, rawText: expected, start: source.indexOf(expected), end: source.indexOf(expected) + expected.length, captureMode: "exact" });
+});

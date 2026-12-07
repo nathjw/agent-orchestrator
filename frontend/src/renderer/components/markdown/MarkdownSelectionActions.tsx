@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { FileCodeReference } from "../../../shared/file-annotations";
 import { useAskInChat } from "../../lib/chat-context-bus";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
@@ -7,14 +8,15 @@ import { ChatSelectionActions } from "../chat/ChatSelectionActions";
 
 export type MarkdownReferenceIdentity = Pick<FileCodeReference, "source" | "commitSha" | "fileFingerprint" | "workspaceVersion">;
 
-export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId, hostId, identity }: {
+export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId, hostId, identity, onActiveChange }: {
 	bodyRef: RefObject<HTMLDivElement | null>; content: string; filePath: string; sessionId: string; hostId?: string; identity: MarkdownReferenceIdentity;
+	onActiveChange: (active: boolean) => void;
 }) {
 	const ask = useAskInChat(sessionId, hostId, false);
 	const [selection, setSelection] = useState<{ range: Range; excerpt: { text: string; comment?: string }; reference: FileCodeReference }>();
 	const [captureError, setCaptureError] = useState<string>();
 	const commentRef = useRef("");
-	const clear = useCallback(() => { setSelection(undefined); setCaptureError(undefined); }, []);
+	const clear = useCallback(() => { setSelection(undefined); setCaptureError(undefined); onActiveChange(false); }, [onActiveChange]);
 	useEffect(() => { clear(); }, [content, filePath, sessionId, hostId, identity, clear]);
 	useEffect(() => {
 		const body = bodyRef.current;
@@ -32,6 +34,7 @@ export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId
 				try {
 					const reference = captureMarkdownSelection(body, range, content, filePath);
 					setCaptureError(undefined);
+					onActiveChange(true);
 					setSelection({ range: range.cloneRange(), excerpt: { text: reference.markdown!.text }, reference: { ...reference, ...identity } });
 				} catch (error) { clear(); setCaptureError(error instanceof Error ? error.message : "chat.draft.excerptBodySelection"); }
 			}, 0);
@@ -39,13 +42,13 @@ export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId
 		document.addEventListener("pointerup", capture);
 		body.addEventListener("keyup", capture);
 		return () => { clearTimeout(timer); document.removeEventListener("pointerup", capture); body.removeEventListener("keyup", capture); };
-	}, [ask, bodyRef, content, filePath, identity, clear]);
+	}, [ask, bodyRef, content, filePath, identity, clear, onActiveChange]);
 	return <>
-		{selection && ask ? <ChatSelectionActions key={`${selection.reference.markdown?.start}:${selection.reference.markdown?.end}`} selection={selection} viewportRef={bodyRef} onInvalid={clear} commentRef={commentRef} onAdd={comment => {
+		{selection && ask ? createPortal(<ChatSelectionActions positioning="fixed" key={`${selection.reference.markdown?.start}:${selection.reference.markdown?.end}`} selection={selection} viewportRef={bodyRef} onInvalid={clear} commentRef={commentRef} onAdd={comment => {
 			if (!ask({ ...selection.reference, comment })) throw new Error("chat.draft.fileAnnotationAddFailed");
 			window.getSelection()?.removeAllRanges();
 			clear();
-		}} /> : null}
+		}} />, document.body) : null}
 		{captureError ? <MarkdownSelectionError message={captureError} /> : null}
 	</>;
 }

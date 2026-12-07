@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { subscribeChatComposerReferences } from "../lib/chat-context-bus";
 import { useUiStore } from "../stores/ui-store";
 import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
@@ -1013,7 +1014,6 @@ describe("FileContentPane", () => {
 	});
 });
 
-
 it("resumes annotation readiness when Retry succeeds after the initial refresh fails", async () => {
 	const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
 	const detail={sessionId:"sess-1",path:"src/retry.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
@@ -1045,7 +1045,6 @@ it("waits for fresh content on an annotation open instead of verifying cached ro
  await waitFor(()=>expect(screen.getByText("captured();")).toHaveAttribute("data-annotation-ready","true"));
 });
 
-
 it("offers Retry when only the live revision fails during annotation navigation", async () => {
  const detail={sessionId:"sess-1",path:"src/revision.ts",status:"modified",content:"captured();",size:11,binary:false,deleted:false,contentTruncated:false,diff:"",diffTruncated:false};
  let failing=true;
@@ -1059,4 +1058,35 @@ it("offers Retry when only the live revision fails during annotation navigation"
  expect(retry.closest('[data-file-annotation-retry]')).toHaveAttribute("data-file-annotation-retry","21");
  failing=false;await userEvent.click(retry);
  await waitFor(()=>expect(screen.getByText("captured();")).toHaveAttribute("data-annotation-ready","true"));
+});
+
+it("retains a Markdown comment and captured revision across a workspace refetch", async () => {
+	const original = "# Plan\n\nReview this paragraph.";
+	const detail = { sessionId: "markdown-refresh", path: "plan.md", status: "unmodified", content: original, size: original.length, binary: false, deleted: false, contentTruncated: false, diff: "", diffTruncated: false, fileFingerprint: "before" };
+	getMock.mockResolvedValue({ data: detail });
+	const receive = vi.fn(() => true);
+	const unsubscribe = subscribeChatComposerReferences("markdown-refresh", receive);
+	onTestFinished(unsubscribe);
+	onTestFinished(() => window.getSelection()?.removeAllRanges());
+	const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1000, 800));
+	const rangeRect = vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 200, 200, 20));
+	onTestFinished(() => { rect.mockRestore(); rangeRect.mockRestore(); });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={client}><TooltipProvider><FileContentPane annotation={noopAnnotation()} initialMode="rendered" path="plan.md" sessionId="markdown-refresh" split={false} /></TooltipProvider></QueryClientProvider>);
+	const paragraph = await screen.findByText("Review this paragraph.");
+	const range = document.createRange(); range.selectNodeContents(paragraph);
+	window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
+	fireEvent.pointerUp(paragraph);
+	const comment = await screen.findByRole("textbox", { name: "Comment on the selected text" });
+	expect(comment.closest("[data-chat-selection-actions]")?.parentElement).toBe(document.body);
+	await userEvent.type(comment, "Keep my correction.");
+	window.getSelection()?.removeAllRanges();
+	getMock.mockResolvedValue({ data: { ...detail, content: "# Plan\n\nThe agent rewrote this paragraph.", fileFingerprint: "after" } });
+	await act(async () => { await client.refetchQueries(); });
+	expect(screen.getByRole("textbox", { name: "Comment on the selected text" })).toBe(comment);
+	expect(comment).toHaveValue("Keep my correction.");
+	expect(screen.getByText("Review this paragraph.")).toBe(paragraph);
+	await userEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+	expect(receive).toHaveBeenCalledWith(expect.objectContaining({ comment: "Keep my correction.", fileFingerprint: "before", markdown: expect.objectContaining({ text: "Review this paragraph.", rawText: "Review this paragraph.", start: original.indexOf("Review") }) }), false);
+	await screen.findByText("The agent rewrote this paragraph.");
 });

@@ -29,7 +29,7 @@ import remarkGfm from "remark-gfm";
 import { rehypeGithubAlerts } from "rehype-github-alerts";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMarkdownFontsReady } from "../../hooks/useMarkdownFontsReady";
 import { canonicalLanguage } from "../../lib/code-highlight";
@@ -74,19 +74,7 @@ const REHYPE_PLUGINS: PluggableList = [
 	],
 ];
 
-
-export function MarkdownFileView({
-	sessionId,
-	hostId,
-	filePath,
-	content,
-	truncated,
-	version,
-	artifactOrigin,
-	snapshotSource,
-	presentation = "document",
-	annotationIdentity,
-}: {
+type MarkdownFileViewProps = {
 	annotationIdentity?: MarkdownReferenceIdentity;
 	sessionId: string;
 	hostId?: string;
@@ -101,12 +89,40 @@ export function MarkdownFileView({
 	snapshotSource?: Extract<FilesSource,{kind:"snapshot"}>;
 	/** Thumbnails share document styling without nested links or controls. */
 	presentation?: "document" | "thumbnail";
-}) {
+};
+
+export function MarkdownFileView(props: MarkdownFileViewProps) {
+	// A navigation changes the document; background content/fingerprint updates do not.
+	const identity = JSON.stringify([props.sessionId, props.hostId, props.filePath, props.artifactOrigin,
+		props.snapshotSource, props.annotationIdentity?.source?.kind, props.annotationIdentity?.source?.number,
+		props.annotationIdentity?.commitSha]);
+	return <MarkdownFileDocument key={identity} {...props} />;
+}
+
+function MarkdownFileDocument({
+	sessionId,
+	hostId,
+	filePath,
+	content: incomingContent,
+	truncated,
+	version: incomingVersion,
+	artifactOrigin,
+	snapshotSource,
+	presentation = "document",
+	annotationIdentity: incomingIdentity,
+}: MarkdownFileViewProps) {
+	const [annotationActive, setAnnotationActive] = useState(false);
+	const displayed = useRef({ content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity });
+	// Keep the DOM range and its captured revision together while a comment is open,
+	// even when an already-running workspace query returns newer file contents.
+	if (!annotationActive) displayed.current = { content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity };
+	const { content, version, annotationIdentity } = displayed.current;
 	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
 	const hasComposer = useHasChatComposer(sessionUiKey(sessionId, hostId));
 	const canAnnotate = Boolean(annotationIdentity && hasComposer && !thumbnail);
+	useEffect(() => { if (!canAnnotate) setAnnotationActive(false); }, [canAnnotate]);
 	const body = stripMarkdownFrontmatter(content);
 	const sourceOffset = content.length - body.length;
 	const plugins = useMemo<PluggableList>(() => [...REHYPE_PLUGINS, [rehypeExcerptSource, { offset: sourceOffset }]], [sourceOffset]);
@@ -222,7 +238,7 @@ export function MarkdownFileView({
 						{thumbnail ? body.slice(0, 4000) : body}
 					</Markdown>
 				</div>
-				{annotationIdentity && canAnnotate ? <MarkdownSelectionActions bodyRef={bodyRef} content={content} filePath={filePath} sessionId={sessionId} hostId={hostId} identity={annotationIdentity} /> : null}
+				{annotationIdentity && canAnnotate ? <MarkdownSelectionActions onActiveChange={setAnnotationActive} bodyRef={bodyRef} content={content} filePath={filePath} sessionId={sessionId} hostId={hostId} identity={annotationIdentity} /> : null}
 			</div>
 		</MarkdownFileContext.Provider>
 	);
