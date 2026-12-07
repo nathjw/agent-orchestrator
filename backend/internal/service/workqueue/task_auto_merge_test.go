@@ -48,8 +48,8 @@ func (s *directMergeStore) ObserveTaskAutoMerge(_ context.Context, p domain.Task
 func (s *directMergeStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
 	return s.rec, true, nil
 }
-func (s *directMergeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
-	return domain.ProjectRecord{ID: "p"}, true, nil
+func (s *directMergeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
+	return domain.ProjectRecord{ID: "p"}, id != "", nil
 }
 func (s *directMergeStore) GetPR(context.Context, string) (domain.PullRequest, bool, error) {
 	return s.pr, true, nil
@@ -258,5 +258,17 @@ func TestDirectAutoMergeStartsWithoutWorkerContinuation(t *testing.T) {
 	<-done
 	if m.calls != 1 || st.state != "merged" {
 		t.Fatal(m.calls, st.state)
+	}
+}
+
+func TestDirectAutoMergeStandaloneTask(t *testing.T) {
+	svc, st, sessions, m := directFixture()
+	st.rec.ProjectID = ""
+	sessions.task.ProjectID = ""
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if m.calls != 1 || st.state != "merged" {
+		t.Fatal(m.calls, st.reason)
 	}
 }

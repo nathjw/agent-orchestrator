@@ -76,12 +76,14 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
 		return domain.SessionRecord{}, errors.New("Waiting for the task's active work to settle")
 	}
-	project, found, err := s.Runtime.Store.GetProject(ctx, string(rec.ProjectID))
-	if err != nil {
-		return domain.SessionRecord{}, err
-	}
-	if !found || !project.ArchivedAt.IsZero() {
-		return domain.SessionRecord{}, fmt.Errorf("%w: project is unavailable or archived", errTaskMergeHeld)
+	if rec.ProjectID != "" {
+		project, found, err := s.Runtime.Store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return domain.SessionRecord{}, err
+		}
+		if !found || !project.ArchivedAt.IsZero() {
+			return domain.SessionRecord{}, fmt.Errorf("%w: project is unavailable or archived", errTaskMergeHeld)
+		}
 	}
 	rows, err := s.Runtime.Store.ListSessions(ctx, rec.ProjectID)
 	if err != nil {
