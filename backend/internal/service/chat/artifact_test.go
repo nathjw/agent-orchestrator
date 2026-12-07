@@ -254,3 +254,61 @@ func TestPublishRenderCompletedRetentionCannotBeOverwritten(t *testing.T) {
 		t.Fatalf("overwrote durable outcome: got=%+v want=%+v err=%v", got, want, err)
 	}
 }
+
+func TestLinkRetainedRenderPublishesChangeOnce(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := t.Context()
+	render, err := h.svc.PublishRender(ctx, testSession, chatsvc.RenderInput{HTML: "<p>keep me</p>", Title: "Evidence"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := renderRows(before)[0]
+	cursor, err := h.st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := domain.ArtifactReference{ArtifactID: "kept-page", SessionID: testSession, Path: "Evidence.html", Registered: true, Version: 1}
+	if err := h.st.LinkRenderArtifact(ctx, testSession, render.RenderID, ref); err != nil {
+		t.Fatal(err)
+	}
+	events, err := h.st.EventsAfter(ctx, cursor, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 {
+		t.Fatalf("link emitted %d changes, want one conversation change: %+v", len(events), events)
+	}
+	var payload struct {
+		ConversationID string `json:"conversationId"`
+	}
+	if err := json.Unmarshal([]byte(events[0].Payload), &payload); err != nil || payload.ConversationID != h.ctrl.ConversationID() {
+		t.Fatalf("wrong conversation change: %+v, %v", events[0], err)
+	}
+	after, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := renderRows(after)[0]
+	if linked.Revision != initial.Revision+1 || !linked.UpdatedAt.After(initial.UpdatedAt) || !strings.Contains(string(linked.Detail), `"artifactId":"kept-page"`) {
+		t.Fatalf("activity not revised: before=%+v after=%+v", initial, linked)
+	}
+	cursor, err = h.st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.LinkRenderArtifact(ctx, testSession, render.RenderID, ref); err != nil {
+		t.Fatal(err)
+	}
+	events, err = h.st.EventsAfter(ctx, cursor, 100)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("identical retry emitted changes: %+v, %v", events, err)
+	}
+	retried, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil || !reflect.DeepEqual(renderRows(retried)[0], linked) {
+		t.Fatalf("identical retry mutated the activity: %v", err)
+	}
+}

@@ -7,6 +7,7 @@ package gen
 
 import (
 	"context"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -75,20 +76,27 @@ func (q *Queries) GetArtifactOperation(ctx context.Context, arg GetArtifactOpera
 }
 
 const linkRenderArtifact = `-- name: LinkRenderArtifact :exec
-UPDATE conversation_activities SET detail_json=json_set(detail_json,'$.render.artifact',json(?1))
-WHERE provider_item_id=?2 AND kind='system' AND json_extract(detail_json,'$.event')='render'
-AND turn_id IN (SELECT id FROM conversation_turns WHERE handled_by_session_id=?3)
+UPDATE conversation_activities SET detail_json=json_set(detail_json,'$.render.artifact',json(?1)),
+revision=revision+1, updated_at=?2
+WHERE provider_item_id=?3 AND kind='system' AND json_extract(detail_json,'$.event')='render'
+AND turn_id IN (SELECT id FROM conversation_turns WHERE handled_by_session_id=?4)
 AND COALESCE(json_extract(detail_json,'$.render.artifact'),'')<>json(?1)
 `
 
 type LinkRenderArtifactParams struct {
 	Reference      interface{}
+	UpdatedAt      time.Time
 	ProviderItemID string
 	SessionID      domain.SessionID
 }
 
 func (q *Queries) LinkRenderArtifact(ctx context.Context, arg LinkRenderArtifactParams) error {
-	_, err := q.db.ExecContext(ctx, linkRenderArtifact, arg.Reference, arg.ProviderItemID, arg.SessionID)
+	_, err := q.db.ExecContext(ctx, linkRenderArtifact,
+		arg.Reference,
+		arg.UpdatedAt,
+		arg.ProviderItemID,
+		arg.SessionID,
+	)
 	return err
 }
 

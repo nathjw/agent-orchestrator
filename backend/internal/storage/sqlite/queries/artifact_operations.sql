@@ -24,7 +24,8 @@ AND t.state='running' AND s.session_mode='chat' AND c.current_session_id=s.id
 AND c.active_branch_id=t.branch_id;
 
 -- name: LinkRenderArtifact :exec
-UPDATE conversation_activities SET detail_json=json_set(detail_json,'$.render.artifact',json(sqlc.arg(reference)))
+UPDATE conversation_activities SET detail_json=json_set(detail_json,'$.render.artifact',json(sqlc.arg(reference))),
+revision=revision+1, updated_at=sqlc.arg(updated_at)
 WHERE provider_item_id=sqlc.arg(provider_item_id) AND kind='system' AND json_extract(detail_json,'$.event')='render'
 AND turn_id IN (SELECT id FROM conversation_turns WHERE handled_by_session_id=sqlc.arg(session_id))
 AND COALESCE(json_extract(detail_json,'$.render.artifact'),'')<>json(sqlc.arg(reference));

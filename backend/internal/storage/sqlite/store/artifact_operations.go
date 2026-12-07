@@ -97,7 +97,7 @@ func (s *Store) LinkRenderArtifact(ctx context.Context, id domain.SessionID, ren
 	}
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	return q.LinkRenderArtifact(ctx, gen.LinkRenderArtifactParams{SessionID: id, ProviderItemID: "render:" + renderID, Reference: string(raw)})
+	return q.LinkRenderArtifact(ctx, gen.LinkRenderArtifactParams{SessionID: id, ProviderItemID: "render:" + renderID, Reference: string(raw), UpdatedAt: time.Now().UTC()})
 }
 
 // ArtifactOperationResult reads an already committed retention without touching
