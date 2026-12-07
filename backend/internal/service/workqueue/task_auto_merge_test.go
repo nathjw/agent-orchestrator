@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
+	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 )
 
 type directMergeStore struct {
@@ -19,6 +21,8 @@ type directMergeStore struct {
 	state, reason string
 	observed      chan struct{}
 	comments      []domain.PullRequestComment
+	projectConfig domain.ProjectConfig
+	projectErr    error
 }
 
 func (s *directMergeStore) TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error) {
@@ -49,7 +53,7 @@ func (s *directMergeStore) GetSession(context.Context, domain.SessionID) (domain
 	return s.rec, true, nil
 }
 func (s *directMergeStore) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
-	return domain.ProjectRecord{ID: "p"}, id != "", nil
+	return domain.ProjectRecord{ID: "p", Config: s.projectConfig}, id != "", s.projectErr
 }
 func (s *directMergeStore) GetPR(context.Context, string) (domain.PullRequest, bool, error) {
 	return s.pr, true, nil
@@ -100,14 +104,95 @@ func directFixture() (*TaskMergeService, *directMergeStore, *readySessions, *dir
 	sessions := &readySessions{task: domain.Session{SessionRecord: rec, StatusReadiness: "ready", KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", Number: 1, HeadSHA: "head"}}}}
 	st := &directMergeStore{policy: domain.TaskAutoMerge{TaskID: "lead", Enabled: true, Revision: 1, Owner: "task"}, rec: rec, pr: domain.PullRequest{URL: "pr", SessionID: "lead", HeadSHA: "head"}, readyStore: readyStore{settled: true, agents: []domain.SessionRecord{rec}, reviews: []domain.CurrentHeadReviewRun{{PRURL: "pr", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}}}
 	merger := &directMerger{task: sessions}
-	svc := &TaskMergeService{Store: st, Runtime: SessionRuntime{Store: st, Sessions: sessions, Merger: merger, FeedbackReady: func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }}}
+	reviews := reviewsvc.New(reviewcore.New(reviewcore.Deps{Sessions: st, Projects: st}), nil)
+	svc := &TaskMergeService{Store: st, Runtime: SessionRuntime{Store: st, Sessions: sessions, Reviews: reviews, Merger: merger, FeedbackReady: func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }}}
 	return svc, st, sessions, merger
 }
+
+func TestDirectAutoMergeInheritedReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		worker   domain.AgentHarness
+		config   domain.ProjectConfig
+		override domain.ReviewerHarness
+		approved domain.ReviewerHarness
+		merge    bool
+	}{
+		{name: "project reviewer", worker: domain.HarnessClaudeCode, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}, approved: domain.ReviewerCodex, merge: true},
+		{name: "project default worker", worker: domain.HarnessClaudeCode, config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}, approved: domain.ReviewerCodex, merge: true},
+		{name: "task worker fallback", worker: domain.HarnessCodex, approved: domain.ReviewerCodex, merge: true},
+		{name: "unsupported worker fallback", worker: domain.HarnessDockerAgent, approved: domain.ReviewerClaudeCode, merge: true},
+		{name: "explicit task reviewer", worker: domain.HarnessCodex, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}, override: domain.ReviewerClaudeCode, approved: domain.ReviewerClaudeCode, merge: true},
+		{name: "different reviewer approval", worker: domain.HarnessCodex, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}, approved: domain.ReviewerCodex},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, sessions, merger := directFixture()
+			st.rec.Harness, st.rec.ReviewerHarness = tc.worker, tc.override
+			sessions.task.SessionRecord = st.rec
+			st.projectConfig = tc.config
+			st.reviews[0].Harness = tc.approved
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if (merger.calls == 1) != tc.merge || (st.state == "merged") != tc.merge {
+				t.Fatalf("merges=%d state=%s reason=%s; want merge=%v", merger.calls, st.state, st.reason, tc.merge)
+			}
+		})
+	}
+}
+
+type mergeReviewerSettings struct {
+	reviewsvc.Manager
+	settings domain.TaskReviewerSettings
+	err      error
+}
+
+func (s mergeReviewerSettings) TaskReviewerSettings(context.Context, domain.SessionID) (domain.TaskReviewerSettings, error) {
+	return s.settings, s.err
+}
+
+func TestDirectAutoMergeRequiresResolvedReviewer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		reviewers []domain.TaskReviewer
+		err       error
+	}{
+		{name: "settings read failed", err: errors.New("settings unavailable")},
+		{name: "empty roster"},
+		{name: "empty primary", reviewers: []domain.TaskReviewer{{ID: "primary"}}},
+		{name: "disabled primary", reviewers: []domain.TaskReviewer{{ID: "primary", Harness: domain.ReviewerCodex, Disabled: true}}},
+		{name: "saved primary differs from session", reviewers: []domain.TaskReviewer{{ID: "primary", Harness: domain.ReviewerClaudeCode}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, _, merger := directFixture()
+			svc.Runtime.Reviews = mergeReviewerSettings{settings: domain.TaskReviewerSettings{Reviewers: tc.reviewers}, err: tc.err}
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if merger.calls != 0 || st.state == "merged" {
+				t.Fatal("merged without approval from the resolved primary reviewer")
+			}
+		})
+	}
+}
+
 func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		change func(*TaskMergeService, *directMergeStore, *readySessions, *directMerger)
 	}{
+		{"review settings unavailable", func(v *TaskMergeService, _ *directMergeStore, _ *readySessions, _ *directMerger) {
+			v.Runtime.Reviews = nil
+		}},
+		{"inherited reviewer changes during refresh", func(_ *TaskMergeService, s *directMergeStore, sessions *readySessions, m *directMerger) {
+			s.rec.ReviewerHarness = ""
+			sessions.task.ReviewerHarness = ""
+			s.projectConfig.Reviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}
+			m.before = func() { s.projectConfig.Reviewers[0].Harness = domain.ReviewerClaudeCode }
+		}},
+		{"reviewer resolution fails during refresh", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, m *directMerger) {
+			m.before = func() { s.projectErr = errors.New("project unavailable") }
+		}},
 		{"planning with stale enabled policy", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
 			s.rec.TaskType = domain.TaskPlanning
 		}},
