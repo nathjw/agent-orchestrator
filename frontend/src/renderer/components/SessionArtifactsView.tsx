@@ -767,7 +767,7 @@ export function SessionArtifactsView({
 						</Tooltip>
 					</div>
 				</div>
-				<div className="relative min-h-0 flex-1" data-markdown-full-width={fullscreen && markdownFullWidth && isMarkdownPreviewPath(selected.path) || undefined} ref={contentRef}>
+				<div className="relative min-h-0 flex-1 outline-none" data-markdown-full-width={fullscreen && markdownFullWidth && isMarkdownPreviewPath(selected.path) || undefined} ref={contentRef} tabIndex={-1}>
 						<ArtifactViewerBody
 							artifact={selected}
 							htmlSource={showingHtmlSource}
@@ -797,7 +797,22 @@ export function SessionArtifactsView({
 					onNavigate: (offset) => setImageSelection((value) => value ? { ...value, index: Math.max(0, Math.min(value.images.length - 1, value.index + offset)) } : null),
 				} : undefined}
 				onKeyDown={(event) => onViewerKeyDown(event.nativeEvent)}
-				onRestoreFocus={() => { if (imageOpener.current?.isConnected) imageOpener.current.focus({ preventScroll: true }); }}>
+				toolbarActions={image ? <Tooltip>
+					<TooltipTrigger asChild>
+						<Button variant="ghost" size="icon-sm" aria-label={t("common.returnToPanel")} onClick={() => {
+							setImageSelection(null);
+							setEditingPath(null);
+							setHtmlSourcePath(null);
+							setFullscreen(false);
+							setSelectedPath(image.artifact.path);
+						}}><Minimize2 aria-hidden="true" className="size-icon-sm" /></Button>
+					</TooltipTrigger>
+					<TooltipContent side="bottom">{t("common.returnToPanel")}</TooltipContent>
+				</Tooltip> : undefined}
+				onRestoreFocus={() => {
+					const target = contentRef.current ?? imageOpener.current;
+					if (target?.isConnected) target.focus({ preventScroll: true });
+				}}>
 				{image && <div className="relative flex size-full min-h-0 min-w-0" ref={setImageContent}>
 					<ArtifactZoomContext.Provider value={zoomController}>
 						<FileMediaPreview key={image.artifact.path} hostId={hostId} kind="image" path={image.artifact.path} sessionId={session.id}

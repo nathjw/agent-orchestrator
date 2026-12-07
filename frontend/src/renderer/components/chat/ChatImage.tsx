@@ -269,13 +269,15 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 	);
 }
 
-export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRestoreFocus, children, onKeyDown }: {
+export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRestoreFocus, children, onKeyDown, toolbarActions }: {
 	open: boolean; onOpenChange: (open: boolean) => void; url: string; label: string;
 	gallery?: { index: number; count: number; onNavigate: (offset: number) => void };
 	onRestoreFocus?: () => void;
 	/** Optional artifact media renderer, retaining its zoom and pan controls. */
 	children?: ReactNode;
 	onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+	/** Additional actions supplied by an artifact viewer. */
+	toolbarActions?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const maximized = import.meta.env.VITE_AO_THIN_CLIENT === "1";
@@ -318,6 +320,7 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.previousImage")} disabled={gallery.index === 0} onClick={() => navigate(-1)}><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
 						<Button variant="ghost" size="icon-sm" aria-label={t("pr.description.nextImage")} disabled={gallery.index === gallery.count - 1} onClick={() => navigate(1)}><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
 					</> : null}
+					{toolbarActions}
 					<DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label={t("common.close")}><X aria-hidden="true" className="size-icon-sm" /></Button></DialogClose>
 				</div> : <DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>}
 				<ChatImageMenu url={url} label={label}>
