@@ -11,7 +11,8 @@ export async function handleTaskAutoMergeFixture(req, path, send) {
  send(policy);return true;
 }
 export async function verifyTaskAutoMerge({page,expect,evidence,baseline}) {
- const shot=name=>page.screenshot({path:join(evidence,`auto-merge-${baseline?"before":"after"}-${name}.png`)});
+ const inspectorBaseline = process.env.AO_THIN_SMOKE_TASK_AUTO_MERGE_INSPECTOR_BASELINE === "1";
+ const shot=name=>page.screenshot({path:join(evidence,`auto-merge-${baseline || inspectorBaseline?"before":"after"}-${name}.png`)});
  await page.getByRole("button",{name:"New general session on ASB smoke",exact:true}).click();
  await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
  const checkbox=page.getByRole("checkbox",{name:"Auto Merge PRs",exact:true});
@@ -30,20 +31,30 @@ export async function verifyTaskAutoMerge({page,expect,evidence,baseline}) {
  await page.evaluate(()=>{window.location.hash="/host/smoke-asb/project/smoke-project/session/smoke-session";});
  await expect(page.getByRole("combobox",{name:"Message the agent",exact:true})).toBeVisible();
  const open=page.getByRole("button",{name:"Open inspector panel",exact:true});if(await open.count())await open.click();
- if(!baseline){await expect(checkbox).not.toBeChecked();await checkbox.scrollIntoViewIfNeeded();}
+ const control=page.getByRole(inspectorBaseline?"checkbox":"switch",{name:"Auto Merge PRs",exact:true});
+ if(!baseline){await expect(control).not.toBeChecked();await control.scrollIntoViewIfNeeded();}
  if(!baseline){
   const cost=page.getByText("Maximum task cost (USD)",{exact:true}).first();
   await expect(cost).toBeVisible();
-  const costBox=await cost.boundingBox();const mergeBox=await checkbox.boundingBox();
+  const costBox=await cost.boundingBox();const mergeBox=await control.boundingBox();
   assert.ok(costBox && mergeBox && costBox.y < mergeBox.y,"Auto Merge PRs must follow Maximum task cost");
  }
  await shot("inspector-off");
  if(baseline)return;
- await checkbox.click();await expect(page.getByText("pending: Waiting for current-head review and passing checks",{exact:true})).toBeVisible();assert.equal(policy.enabled,true);await shot("inspector-pending");
- for(const [state,reason] of [["blocked","Task was stopped; explicitly resume before merging"],["merged","All tracked PRs merged; future attached PRs remain opted in"]]){
-  policy.state=state;policy.reason=reason;await expect(page.getByText(`${state}: ${reason}`,{exact:true})).toBeVisible();await shot(`inspector-${state}`);
+ if(!inspectorBaseline){
+  await expect(page.getByText("Daemon Auto Merge is off",{exact:true})).not.toBeVisible();
+  await page.getByRole("button",{name:"About Auto Merge PRs",exact:true}).click();
+  const help=page.getByRole("dialog",{name:"Auto Merge PRs",exact:true});
+  await expect(help).toContainText("even when the agent is idle");
+  await expect(control).not.toBeChecked();await shot("inspector-info");
+  await page.keyboard.press("Escape");await expect(help).not.toBeVisible();
  }
- await checkbox.click();await expect(page.getByText("off: Daemon Auto Merge is off",{exact:true})).toBeVisible();assert.equal(policy.enabled,false);
+ await control.focus();await page.keyboard.press("Space");
+ await expect(page.getByText(`${inspectorBaseline?"pending: ":""}Waiting for current-head review and passing checks`,{exact:true})).toBeVisible();assert.equal(policy.enabled,true);await shot("inspector-pending");
+ for(const [state,reason] of [["blocked","Task was stopped; explicitly resume before merging"],["merged","All tracked PRs merged; future attached PRs remain opted in"]]){
+  policy.state=state;policy.reason=reason;await expect(page.getByText(`${inspectorBaseline?`${state}: `:""}${reason}`,{exact:true})).toBeVisible();await shot(`inspector-${state}`);
+ }
+ await control.click();await expect(page.getByText(inspectorBaseline?"off: Daemon Auto Merge is off":"Off",{exact:true})).toBeVisible();assert.equal(policy.enabled,false);
  policy.owner="queue";policy.reason="Managed by the work queue: paused";policy.state="blocked";
- await expect(checkbox).toBeDisabled();await shot("inspector-queue");
+ await expect(control).toBeDisabled();await shot("inspector-queue");
 }

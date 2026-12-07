@@ -16,19 +16,21 @@ it("shows explicit unchecked opt-in with future PR scope",async()=>{
 });
 it("edits the root policy on the selected host using the saved revision",async()=>{
  api.get.mockResolvedValue({data:policy});api.put.mockResolvedValue({data:{...policy,enabled:true,revision:1,state:"pending",reason:"Waiting for review"}});editor();
- await screen.findByRole("checkbox");await userEvent.setup().click(screen.getByRole("checkbox"));
+ await screen.findByRole("switch");await userEvent.setup().click(screen.getByRole("switch"));
  await waitFor(()=>expect(api.put).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/auto-merge",{params:{path:{sessionId:"lead"}},body:{enabled:true,revision:0}}));
- expect(api.host).toHaveBeenLastCalledWith("host-a");await screen.findByText("pending: Waiting for review");
- expect(screen.getByRole("checkbox")).toBeChecked();
+ expect(api.host).toHaveBeenLastCalledWith("host-a");await screen.findByText("Waiting for review");
+ expect(screen.getByRole("status")).toHaveTextContent("Waiting");
+ expect(screen.getByRole("switch")).toBeChecked();
 });
-it.each(["pending","blocked","merged"])("shows %s with a reason and prevents competing queue edits",async(state)=>{
+it.each([["pending","Waiting"],["blocked","Blocked"],["merged","Merged"]])("shows %s with a reason and prevents competing queue edits",async(state,label)=>{
  api.get.mockResolvedValue({data:{...policy,owner:"queue",state,reason:"Queue policy"}});editor();
- expect(await screen.findByRole("checkbox")).toBeDisabled();expect(screen.getByRole("status")).toHaveTextContent(`${state}: Queue policy`);
+ expect(await screen.findByRole("switch")).toBeDisabled();expect(screen.getByRole("status")).toHaveTextContent(label);
+ expect(screen.getByText("Queue policy")).toBeVisible();
  expect(api.put).not.toHaveBeenCalled();
 });
 it("surfaces a failed edit and reloads current policy",async()=>{
  api.get.mockResolvedValue({data:policy});api.put.mockResolvedValue({error:{error:{code:"AUTO_MERGE_CONFLICT",message:"Policy changed"}}});editor();
- await screen.findByRole("checkbox");await userEvent.setup().click(screen.getByRole("checkbox"));
+ await screen.findByRole("switch");await userEvent.setup().click(screen.getByRole("switch"));
  expect(await screen.findByRole("alert")).toBeVisible();await waitFor(()=>expect(api.get).toHaveBeenCalledTimes(2));
 });
 it("keeps the composer compact and opens scope help without opting in",async()=>{
@@ -48,4 +50,15 @@ it("keeps the composer compact and opens scope help without opting in",async()=>
  await user.keyboard("{Enter}");
  expect(await screen.findByRole("dialog")).toHaveTextContent(/even when the agent is idle/);
  expect(change).not.toHaveBeenCalled();
+});
+
+it("keeps the inspector concise while making the full scope accessible",async()=>{
+ api.get.mockResolvedValue({data:policy});editor();
+ expect(await screen.findByRole("switch",{name:"Auto Merge PRs"})).not.toBeChecked();
+ expect(screen.getByRole("status")).toHaveTextContent("Off");
+ expect(screen.queryByText(policy.reason)).not.toBeInTheDocument();
+ expect(screen.queryByText(/even when the agent is idle/)).not.toBeInTheDocument();
+ await userEvent.setup().click(screen.getByRole("button",{name:"About Auto Merge PRs"}));
+ expect(await screen.findByRole("dialog")).toHaveTextContent(/even when the agent is idle/);
+ expect(api.put).not.toHaveBeenCalled();
 });
