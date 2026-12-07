@@ -164,6 +164,15 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 		if err := st.CommitRenderOperation(ctx, id, key, string(raw), domain.ConversationActivity{}, s.now()); err != nil {
 			return result, apierr.New(apierr.KindInternal, "RENDER_PARTIAL_FAILURE", "Inline render succeeded; retention outcome could not be persisted. Retry the same request ID.", map[string]any{"result": result})
 		}
+		// An overlapping exact retry may have completed retention first. Return
+		// that committed outcome rather than the losing caller's local result.
+		saved, err := st.ArtifactOperationResult(ctx, id, key)
+		if err != nil {
+			return result, apierr.New(apierr.KindInternal, "RENDER_PARTIAL_FAILURE", "Inline render succeeded; retention outcome could not be read. Retry the same request ID.", map[string]any{"result": result})
+		}
+		if err := json.Unmarshal([]byte(saved), &result); err != nil {
+			return result, err
+		}
 	}
 
 	return result, nil

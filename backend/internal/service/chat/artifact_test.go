@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -231,5 +232,25 @@ func TestPresentArtifactsMetadataFailureReturnsRegistrationAndRetries(t *testing
 	got, err = svc.PresentArtifacts(t.Context(), testSession, input)
 	if err != nil || got.Partial || len(artifactRows(t, h)) != 1 {
 		t.Fatalf("retry=%+v err=%v", got, err)
+	}
+}
+
+func TestPublishRenderCompletedRetentionCannotBeOverwritten(t *testing.T) {
+	h, _ := steerHarness(t)
+	input := chatsvc.RenderInput{HTML: "<p>evidence</p>", Title: "Evidence", Artifact: true, RequestID: "retention-winner"}
+	want, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || !want.Artifact.Registered {
+		t.Fatalf("got=%+v err=%v", want, err)
+	}
+	// A request already in flight completes with a different transient result.
+	loser := want
+	loser.ArtifactError = "registration_failed"
+	raw, _ := json.Marshal(loser)
+	if err := h.st.CommitRenderOperation(t.Context(), testSession, "publish:"+input.RequestID, string(raw), domain.ConversationActivity{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || got != want {
+		t.Fatalf("overwrote durable outcome: got=%+v want=%+v err=%v", got, want, err)
 	}
 }

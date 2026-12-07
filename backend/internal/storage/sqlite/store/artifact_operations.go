@@ -121,6 +121,15 @@ func (s *Store) CommitRenderOperation(ctx context.Context, id domain.SessionID, 
 		if row.ResultJson != "" && activity.ID != "" {
 			return nil
 		}
+		if row.ResultJson != "" {
+			var prior struct{ RetentionAttempted bool }
+			if err := json.Unmarshal([]byte(row.ResultJson), &prior); err != nil {
+				return err
+			}
+			if prior.RetentionAttempted {
+				return nil
+			}
+		}
 		if row.ResultJson == "" {
 			turn, err := q.ArtifactOperationTurn(ctx, gen.ArtifactOperationTurnParams{TurnID: row.TurnID.String, SessionID: id})
 			if errors.Is(err, sql.ErrNoRows) {
