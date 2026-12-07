@@ -260,8 +260,8 @@ func TestPublishRenderRouteMapsOutcomes(t *testing.T) {
 // reach the publishing service whole.
 func TestRenderRoutesAcceptA25MiBPage(t *testing.T) {
 	// Markup is the worst case for the body: encoding/json writes each < as
-	// \u003c, and the CLI accepts at most 1 MiB of it.
-	page := strings.Repeat("<", 1<<20) + strings.Repeat("A", 24<<20)
+	// \u003c, and the CLI accepts at most 5 MiB of it.
+	page := strings.Repeat("<", 5<<20) + strings.Repeat("A", 20<<20)
 	svc := &renderStub{fakeConversationService: &fakeConversationService{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{DataDir: t.TempDir()}, log, nil, httpd.APIDeps{
@@ -371,6 +371,32 @@ func TestPublishRenderRouteReportsTheArtifact(t *testing.T) {
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusCreated || !strings.Contains(string(body), tc.want) || !svc.input.Artifact {
 				t.Fatalf("status=%d body=%s artifact=%v", resp.StatusCode, body, svc.input.Artifact)
+			}
+		})
+	}
+}
+
+// Reject oversized or malformed render JSON before reaching the publisher.
+func TestRenderPublishEnvelopeBoundAndMalformedBody(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"over envelope", strings.Repeat(" ", renderpage.MaxPublishBodyBytes+1)},
+		{"malformed", `{"html":`},
+		{"wrong type", `{"html":42,"title":"x"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &renderStub{fakeConversationService: &fakeConversationService{}}
+			srv := renderRouter(t, t.TempDir(), svc)
+			resp, err := http.Post(srv.URL+"/api/v1/sessions/proj-1/renders", "application/json", strings.NewReader(tc.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var body struct{ Code string }
+			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if resp.StatusCode != http.StatusBadRequest || body.Code != "INVALID_BODY" || svc.input.HTML != "" {
+				t.Fatalf("status=%d code=%s published=%d bytes", resp.StatusCode, body.Code, len(svc.input.HTML))
 			}
 		})
 	}

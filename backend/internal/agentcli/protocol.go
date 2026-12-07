@@ -11,10 +11,35 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 )
 
 const maxBody = 16 << 20
 const maxEnvelope = 24 << 20
+
+// Requests carry their HTTP body as base64. Only render publishing receives
+// the larger body allowance; replies and all other routes retain their caps.
+const maxRequestEnvelope = (renderpage.MaxPublishBodyBytes+2)/3*4 + (64 << 10)
+
+func requestBodyLimit(method, path string) int {
+	u, err := url.ParseRequestURI(path)
+	if err == nil && method == http.MethodPost && !u.IsAbs() && u.Host == "" && u.RawQuery == "" {
+		parts := strings.Split(u.Path, "/")
+		if len(parts) == 6 && parts[1] == "api" && parts[2] == "v1" && parts[3] == "sessions" &&
+			parts[4] != "" && parts[4] != "." && parts[4] != ".." && parts[5] == "renders" {
+			return renderpage.MaxPublishBodyBytes
+		}
+	}
+	return maxBody
+}
+
+func fileEnvelopeLimit(name string) int {
+	if strings.HasSuffix(name, ".req") {
+		return maxRequestEnvelope
+	}
+	return maxEnvelope
+}
 
 type request struct {
 	Identity string      `json:"identity"`
@@ -38,7 +63,7 @@ type reply struct {
 }
 
 func (e envelope) valid(pub ed25519.PublicKey) bool {
-	if !hexID(e.Request.Identity) || !hexID(e.Request.Nonce) || e.Request.Expires < time.Now().UnixMilli() || e.Request.Expires > time.Now().Add(24*time.Hour).UnixMilli() || len(e.Request.Body) > maxBody {
+	if !hexID(e.Request.Identity) || !hexID(e.Request.Nonce) || e.Request.Expires < time.Now().UnixMilli() || e.Request.Expires > time.Now().Add(24*time.Hour).UnixMilli() || len(e.Request.Body) > requestBodyLimit(e.Request.Method, e.Request.Path) {
 		return false
 	}
 	u, err := url.ParseRequestURI(e.Request.Path)

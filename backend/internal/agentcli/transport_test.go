@@ -19,6 +19,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 )
 
 type testStore struct{}
@@ -519,5 +520,72 @@ func TestAgentDraftTransportOnlyAllowsOwnProjectProposal(t *testing.T) {
 		if status != tc.status {
 			t.Fatal(tc.path, status, body)
 		}
+	}
+}
+
+func TestRenderPublishLargeEscapedBodyThroughBothTransports(t *testing.T) {
+	const prefix, suffix = "<!doctype html><html><body><!--", "--></body></html>"
+	page := prefix + strings.Repeat("<", renderpage.MaxSourceBytes-len(prefix)-len(suffix)) + suffix
+	// Simulate local-image embedding too: base64 bytes grow the expanded page
+	// but do not expand again when encoded as JSON.
+	page += strings.Repeat("A", renderpage.MaxExpandedBytes-len(page))
+	body, err := json.Marshal(map[string]string{"html": page, "title": "Synthetic comparison"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(body) <= maxBody || len(body) > renderpage.MaxPublishBodyBytes {
+		t.Fatal("bad envelope fixture")
+	}
+	for _, filesystem := range []bool{false, true} {
+		t.Run(fmt.Sprint(filesystem), func(t *testing.T) {
+			b, _ := testBroker(t)
+			tr, _ := testTransport(t, b, Principal{SessionID: "lead", ProjectID: "p"}, filesystem)
+			startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var got struct{ HTML string }
+				if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.HTML != page {
+					t.Errorf("body changed: %v, %d bytes", err, len(got.HTML))
+				}
+				if r.Header.Get(caller.Header) != "lead" {
+					t.Error("lost owner")
+				}
+				w.WriteHeader(http.StatusCreated)
+			}))
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/api/v1/sessions/lead/renders", bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := tr.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusCreated {
+				t.Fatalf("status=%d", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestLargeRequestAllowanceIsOnlyForRenderPublishing(t *testing.T) {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/sessions/lead/conversation/messages"},
+		{http.MethodGet, "/api/v1/sessions/lead/renders"},
+		{http.MethodPost, "/api/v1/sessions/lead/renders/r1/artifact"},
+		{http.MethodPost, "/api/v1/sessions/lead/renders?extra=1"},
+		{http.MethodPost, "/api/v1/sessions/../renders"},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			b, _ := testBroker(t)
+			tr, _ := testTransport(t, b, Principal{SessionID: "lead", ProjectID: "p"}, false)
+			req, err := http.NewRequestWithContext(t.Context(), tc.method, "http://127.0.0.1"+tc.path, strings.NewReader(strings.Repeat("x", maxBody+1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tr.RoundTrip(req); err == nil || !strings.Contains(err.Error(), "request exceeds") {
+				t.Fatalf("err=%v", err)
+			}
+		})
 	}
 }

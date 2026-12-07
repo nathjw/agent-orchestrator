@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 )
 
 // A render page runs in an opaque-origin sandbox, so it cannot load a local
@@ -22,7 +24,7 @@ import (
 const (
 	maxRenderImageBytes = 10 << 20
 	// maxRenderPageBytes matches the daemon's limit on a render page.
-	maxRenderPageBytes = 25 << 20
+	maxRenderPageBytes = renderpage.MaxExpandedBytes
 	// maxImagePathChars bounds a reference the way T3's {0,2048} does; RE2
 	// cannot count that high, so findLocalImages checks it.
 	maxImagePathChars = 2048
