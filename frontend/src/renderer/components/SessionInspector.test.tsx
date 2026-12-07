@@ -1707,12 +1707,19 @@ describe("SessionInspector PR section", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("omits PR cards and PR policies until a PR is known, even for PR output", () => {
-    renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
+  it.each([undefined, "none", "pr", "artifact", "pr_artifact"] as const)("shows session policies without PR cards before a PR exists (output: %s)", (outputType) => {
+    renderWithQuery(<SessionInspector session={session([], { outputType })} />);
     expect(screen.queryByText(/PR #\d+/)).not.toBeInTheDocument();
     expect(screen.queryByText("No pull request opened yet.")).not.toBeInTheDocument();
+    expect(screen.getByText("Session controls")).toBeInTheDocument();
+    for (const name of ["Automatically fix CI failures", "Automatically fix review comments", "Archive session when pull requests merge"]) {
+      expect(screen.getByRole("switch", { name })).toBeEnabled();
+    }
+  });
+
+  it.each(["planning", "pr_review"] as const)("keeps implementation session policies hidden for %s tasks without PRs", (taskType) => {
+    renderWithQuery(<SessionInspector session={session([], { taskType })} />);
     expect(screen.queryByText("Session controls")).not.toBeInTheDocument();
-    expect(screen.queryByRole("switch", { name: "Automatically fix CI failures" })).not.toBeInTheDocument();
   });
 
   it("titles the branch block Branch without a PR and Pull request with one", () => {
@@ -1808,8 +1815,8 @@ describe("SessionInspector PR section", () => {
 
   });
 
-  it("persists the CI injection policy", async () => {
-    renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+  it.each([false, true])("persists the CI injection policy (PR attached: %s)", async (hasPR) => {
+    renderWithQuery(<SessionInspector session={session(hasPR ? [pr(7, "open")] : [], { taskType: "implementation" })} />);
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix CI failures",
@@ -2213,8 +2220,8 @@ describe("SessionInspector usage", () => {
 });
 
 describe("SessionInspector completion controls", () => {
-  it("persists the terminate-on-merge preference", async () => {
-    renderWithQuery(<SessionInspector session={session([pr(7, "open")])} />);
+  it.each([false, true])("persists the terminate-on-merge preference (PR attached: %s)", async (hasPR) => {
+    renderWithQuery(<SessionInspector session={session(hasPR ? [pr(7, "open")] : [], { taskType: "implementation" })} />);
 
     await userEvent.click(
       screen.getByRole("switch", {
@@ -2360,12 +2367,14 @@ describe("SessionInspector completion controls", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not show completion controls for orchestrator sessions", () => {
+  it.each([undefined, "implementation"] as const)("hides session policies for orchestrators without PRs (task type: %s)", (taskType) => {
     renderWithQuery(
-      <SessionInspector session={session([], { kind: "orchestrator" })} />,
+      <SessionInspector session={session([], { kind: "orchestrator", taskType })} />,
     );
 
-    expect(screen.queryByText("Completion")).not.toBeInTheDocument();
+    expect(screen.queryByText("Session controls")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Automatically fix CI failures" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Automatically fix review comments" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("switch", {
         name: "Archive session when pull requests merge",
@@ -4612,8 +4621,8 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.getByText("Agent reviews")).toBeInTheDocument();
   });
 
-  it("persists the automatic review injection toggle", async () => {
-    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+  it.each([false, true])("persists the automatic review injection toggle (PR attached: %s)", async (hasPR) => {
+    renderWithQuery(<SessionInspector session={session(hasPR ? [pr(3, "open")] : [], { taskType: "implementation" })} />);
 
     const toggle = screen.getByRole("switch", {
       name: "Automatically fix review comments",

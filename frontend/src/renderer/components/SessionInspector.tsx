@@ -419,9 +419,11 @@ const SummaryView = memo(function SummaryView({
 	// Another PR of the session that conflicts: its card hands that to the agent.
 	const conflictStepPR = focusedIsBranchPR ? undefined : focusedPR;
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
-	// CI, review, and merge policies act on a PR. Standalone sessions keep Archive.
+	// Implementation policies also apply to future PRs. Standalone sessions keep Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID;
-	const showSessionControls = hasPRs || scratchpadSession;
+	const showSessionControls = hasPRs || scratchpadSession || (
+		session.kind !== "orchestrator" && (!session.taskType || session.taskType === "implementation")
+	);
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
 	const orderedSummaries = prGroups.stacks.length > 0 ? prGroups.ordered.filter((pr): pr is SessionPRSummary => "state" in pr) : prSummaries;
