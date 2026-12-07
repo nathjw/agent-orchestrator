@@ -516,6 +516,21 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	reviewer := task.ReviewerHarness
 	if i.Settings.AutoMerge && i.Settings.AutoReview {
 		reviewer = i.Settings.Reviewer.Harness
+	} else if i.ID == "" {
+		// Direct tasks can inherit their primary reviewer or save a task-local
+		// roster. Resolve it exactly as review execution does; an empty session
+		// override is not a reviewer identity. Queue policies retain their snapshot.
+		if r.Reviews == nil {
+			return false, errors.New("task reviewer settings are unavailable")
+		}
+		settings, err := r.Reviews.TaskReviewerSettings(ctx, task.ID)
+		if err != nil {
+			return false, err
+		}
+		if len(settings.Reviewers) == 0 || settings.Reviewers[0].Harness == "" || settings.Reviewers[0].Disabled {
+			return false, errors.New("task primary reviewer is unavailable")
+		}
+		reviewer = settings.Reviewers[0].Harness
 	}
 	for _, pr := range task.PRs {
 		if pr.Merged {
