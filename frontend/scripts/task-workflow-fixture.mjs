@@ -22,10 +22,14 @@ export async function verifyTaskWorkflows({page,expect,evidence,launches,baselin
   await expect(page.getByRole("checkbox",{name:"Auto-archive on merge"})).toBeChecked();
   await expect(page.getByRole("checkbox",{name:"Auto Merge PRs"})).toHaveCount(0);
   await shot("review");
-  const theme=await page.locator("html").getAttribute("data-theme");
-  await page.evaluate(()=>document.documentElement.setAttribute("data-theme","dark"));
+  await page.getByRole("button",{name:"Settings",exact:true}).click();
+  const appearance=page.getByRole("dialog",{name:"Appearance",exact:true});
+  await appearance.getByRole("button",{name:"dark",exact:true}).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme-transition","active");
+  await appearance.getByRole("button",{name:"Close settings",exact:true}).click();
+  await expect(appearance).toHaveCount(0);
   await shot("review-dark");
-  await page.evaluate(theme=>{if(theme)document.documentElement.setAttribute("data-theme",theme);else document.documentElement.removeAttribute("data-theme");},theme);
   const viewport=await page.evaluate(()=>({width:window.innerWidth,height:window.innerHeight}));
   await page.setViewportSize({width:900,height:900});
   await expect(page.getByRole("button",{name:"Requested reviewer approval"})).toBeInViewport();
