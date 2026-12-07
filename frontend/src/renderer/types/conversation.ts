@@ -524,6 +524,7 @@ export interface SystemEventDetail {
 		| "agent.progress"
 		| "agent.pause"
 		| "compaction"
+		| "compaction.started"
 		| "model.rerouted"
 		| "auth.reauth_required"
 		| "provider.failure"

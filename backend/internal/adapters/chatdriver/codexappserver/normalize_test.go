@@ -433,12 +433,16 @@ func TestNormalizeContextCompactionItem(t *testing.T) {
 	}
 }
 
-// The reclaim is unknown until the item settles: the reduced token figure arrives
-// between start and completion. A row emitted on start would have to be rewritten
-// with the real numbers.
-func TestNormalizeContextCompactionStartIsIgnored(t *testing.T) {
-	normalizeNone(t, "item/started",
+// A start names the work without claiming that history has already been compacted.
+func TestNormalizeContextCompactionStart(t *testing.T) {
+	ev := normalizeOne(t, "item/started",
 		`{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"th1","turnId":"t1"}`)
+	if ev.Kind != ports.ChatEventActivityStarted || ev.ActivityKind != domain.ActivityKindSystem || ev.ActivityStatus != domain.ActivityStatusRunning {
+		t.Fatalf("compaction start = %+v", ev)
+	}
+	if ev.ProviderItemID != "cc-1" || ev.ProviderTurnID != "t1" || ev.Summary != "Compacting conversation history" || string(ev.Detail) != `{"event":"compaction.started"}` {
+		t.Fatalf("compaction start identity/detail = %+v", ev)
+	}
 }
 
 // The deprecated spelling, for a provider old enough to send it. It carries only

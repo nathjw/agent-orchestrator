@@ -4620,11 +4620,14 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 	}
 
 	// Drain events and verify compaction event
-	var compactedEvent *ports.ChatEvent
+	var compactedEvent, startedEvent *ports.ChatEvent
 	for {
 		ev := nextEvent(t, opened.Events())
 		if ev.Kind == ports.ChatEventMessageDelta {
 			t.Fatalf("unexpected message delta emitted during compaction turn: %q", ev.Delta)
+		}
+		if ev.Kind == ports.ChatEventActivityStarted && ev.Summary == "Compacting conversation history" {
+			startedEvent = &ev
 		}
 		if ev.Kind == ports.ChatEventCompacted {
 			compactedEvent = &ev
@@ -4637,6 +4640,13 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 	if compactedEvent == nil {
 		t.Fatal("ChatEventCompacted was not emitted")
 	}
+	if startedEvent == nil || startedEvent.ActivityStatus != domain.ActivityStatusRunning || string(startedEvent.Detail) != `{"event":"compaction.started"}` {
+		t.Fatalf("missing running compaction: %+v", startedEvent)
+	}
+	if startedEvent.ProviderItemID == "" || startedEvent.ProviderItemID != compactedEvent.ProviderItemID || startedEvent.ProviderTurnID != compactedEvent.ProviderTurnID {
+		t.Fatalf("compaction lifecycle lost correlation: start=%+v completed=%+v", startedEvent, compactedEvent)
+	}
+
 	if !strings.Contains(compactedEvent.Summary, "15.0k tokens") {
 		t.Errorf("summary = %q, want 15.0k tokens named", compactedEvent.Summary)
 	}

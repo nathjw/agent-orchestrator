@@ -1,7 +1,7 @@
 import { render as rtlRender, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { typeInLexicalEditor } from "../../test/lexical";
 import { TooltipProvider } from "../ui/tooltip";
@@ -116,6 +116,39 @@ describe("compaction in the timeline", () => {
 		expect(
 			screen.queryByRole("button", { name: /Compacted history/ }),
 		).not.toBeInTheDocument();
+	});
+});
+
+describe("compaction progress", () => {
+	beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+	afterEach(() => vi.unstubAllEnvs());
+	const turn: ConversationTurn = { id: "compact-turn", state: "running", requestedAt: "2026-08-02T10:00:00Z" };
+	const started = compaction({ turnId: turn.id, status: "running", summary: "Compacting conversation history", detail: { event: "compaction.started" } });
+
+	it("names the pending request before the provider starts its turn", () => {
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid])} compacting />);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Compacting conversation history$/);
+		expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
+	});
+
+	it("names an active compaction from the snapshot when reopening the chat", () => {
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid, started], [turn])} />);
+		expect(screen.getAllByText("Compacting conversation history")).toHaveLength(1);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Compacting conversation history$/);
+		expect(screen.queryByText("Thinking")).not.toBeInTheDocument();
+		expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
+	});
+
+	it.each(["completed", "interrupted", "failed"] as const)("clears progress when compaction is %s", async (state) => {
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot([assistantSaid, started], [turn])} />);
+		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot([
+			assistantSaid,
+			state === "completed" ? compaction({ turnId: turn.id, revision: 1 }) : { ...started, revision: 1, status: state === "failed" ? "failed" : "cancelled" },
+		], [{ ...turn, state, completedAt: "2026-08-02T10:01:00Z" }])} /></TooltipProvider>);
+		await waitFor(() => expect(screen.queryByTestId("live-working-task")).not.toBeInTheDocument());
+		expect(screen.queryByText("Compacting conversation history")).not.toBeInTheDocument();
+		if (state === "completed") await waitFor(() => expect(screen.getByText("The conversation history was compacted")).toBeInTheDocument());
+		else expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
 	});
 });
 
