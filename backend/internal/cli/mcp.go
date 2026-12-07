@@ -210,26 +210,6 @@ func (c *commandContext) callHTMLRender(ctx context.Context, raw json.RawMessage
 	return map[string]any{"content": []any{mcpText(text)}, "structuredContent": resp}
 }
 
-// The tool text follows T3's html tools, with AO's own rules from
-// skillassets/using-ao/commands/render.md.
-const (
-	mcpPageRules = `Write one self-contained HTML document with inline <style> and <script>, at most 5 MiB (5,242,880 UTF-8 bytes) before image embedding. ` +
-		`Sibling and network resources are blocked by the sandbox; embed all dependencies. ` +
-		`A local image written as an absolute path (src="/abs/shot.png", CSS url(/abs/bg.webp), or a JS string) ` +
-		`is put into the page: PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, or ICO, up to 10 MiB each, with a 25 MiB limit for the expanded page.`
-	mcpLayoutGuide = `The frame is borderless on the thread background, as wide as the reply column, and its left edge lines up with your text. ` +
-		`Use a fluid width with no outer padding, card, border, or banner title: the page is part of your reply. ` +
-		`Expansion opens fullscreen and preserves the page state. ` +
-		`Give charts fixed pixel heights. Do not size html or body with 100vh or height: 100%; the frame has a bounded height and scrolls. ` +
-		`Scripts run in a sandbox with no access to Orchestrator, cookies, or storage. Links open in the user's browser.`
-	mcpThemeGuide = `Orchestrator injects its active theme as CSS custom properties on :root, and they follow light/dark mode live: ` +
-		`--background (identical to the thread), --foreground, --muted, --muted-foreground, --card, --card-foreground, --popover, ` +
-		`--border, --border-strong, --primary, --primary-foreground, --accent, --accent-foreground, --success, --warning, ` +
-		`--destructive, --code, --link, --chart-1 ... --chart-6 (categorical series), --radius, --font-sans, --font-mono. ` +
-		`The base stylesheet sets the page background, text color, and font from these, sets body margin to 0, and hides the page scrollbar. ` +
-		`Use the variables, not hard-coded colors, so the page reads correctly in both themes.`
-)
-
 // JSON Schema counts characters; every supported UTF-8 source has no more
 // characters than bytes. Enforce the actual byte limit in readMCPToolArgs.
 var mcpHTMLSchema = map[string]any{
@@ -238,15 +218,14 @@ var mcpHTMLSchema = map[string]any{
 }
 
 var mcpTools = []map[string]any{
-	{"name": "artifact_present", "title": "Present artifact", "description": "Register owner-scoped artifact files and show them in the active Chat turn. Returns canonical references and persisted outcomes. Reuse requestId with identical arguments after a lost response. panel_only/unsupported are partial successes, not registration failures. A title requires exactly one path. Optional results explicitly select primary references with ordered supporting evidence; presentation never delivers or completes a task.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"results": resultReferencesSchema(), "paths": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": map[string]any{"type": "string"}}, "title": map[string]any{"type": "string", "maxLength": 200}, "requestId": map[string]any{"type": "string", "maxLength": 128}}, "required": []string{"requestId"}}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
+	{"name": "artifact_present", "title": "Present artifact", "description": "Register owner-scoped artifact files and show them in the active Chat turn. Returns canonical references and persisted outcomes. Reuse requestId with identical arguments after a lost response. Check partial and per-reference reasons: no-turn/unsupported outcomes preserve registration; result_area is deliberate panel placement. No active turn returns panel_only without starting a turn. A title requires exactly one path. Optional results explicitly select primary references with ordered supporting evidence; presentation never delivers or completes a task.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"results": resultReferencesSchema(), "paths": map[string]any{"type": "array", "minItems": 0, "maxItems": 100, "items": map[string]any{"type": "string"}}, "title": map[string]any{"type": "string", "maxLength": 200}, "requestId": map[string]any{"type": "string", "maxLength": 128}}, "required": []string{"requestId"}}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
 	{
 		"name":  "html_render",
 		"title": "Render HTML",
-		"description": "Show a finished HTML page (chart, table, diagram, image collage, mockup) inline in this chat thread, " +
-			"above your final reply. Call this before you write the reply. " +
-			"The reader already sees the page, so the reply must not announce it, say where it is, or restate it: " +
-			"add only what the page does not say. Use this tool, not a built-in visualize skill: Orchestrator does not show those. " +
-			mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
+		"description": "Record a self-contained HTML preview in the active Chat turn. Ordinary prose/tables need no page. " +
+			"No active turn is an error; artifact_present can instead register a durable file with panel_only state. " +
+			"artifact: true saves and registers automatically; return the canonical link, without a second registration or report. " +
+			"A recorded preview is not proof of display or task completion. " + renderPageRules + " " + renderLayoutGuide,
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -257,7 +236,7 @@ var mcpTools = []map[string]any{
 				},
 				"height": map[string]any{
 					"type": "integer", "minimum": 80, "maximum": 2000,
-					"description": "Initial frame height in CSS pixels, 80-2000; defaults to 400. The frame remains bounded.",
+					"description": renderHeightGuide,
 				},
 				"artifact": map[string]any{
 					"type": "boolean",

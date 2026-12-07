@@ -162,7 +162,7 @@ func TestMCPToolCallNeedsNoHome(t *testing.T) {
 func TestMCPHTMLRenderWithArtifactNamesTheFileOrTheError(t *testing.T) {
 	for _, tc := range []struct{ name, resp, want string }{
 		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns.html","artifact":{"registered":true,"href":"ao://sessions/p/aa-47/artifacts/Turns.html"}}`, renderShownText("r1") + "\nSaved and registered: ao://sessions/p/aa-47/artifacts/Turns.html"},
-		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, renderShownText("r1") + "\nInline render succeeded; artifact retention incomplete: disk full (saved path: )"},
+		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, renderShownText("r1") + "\nPreview recorded; artifact retention incomplete: disk full (saved path: )"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "aa-47")

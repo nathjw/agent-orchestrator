@@ -1,10 +1,11 @@
+import { contractFallbacks, contractState, serveContractFallback, noTurnConversation, verifyContractFallbacks } from "./artifact-contract-fixture.mjs";
 import { hierarchy, hierarchyFiles, hierarchyConversation, serveHierarchy, verifyHierarchy } from "./result-hierarchy-fixture.mjs";
 import { explicitPresentation, explicitFiles, serveExplicit, explicitConversation, verifyExplicit } from "./artifact-explicit-fixture.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { serveReferenceFixture } from "./artifact-reference-fixture.mjs";
 const href = (path, owner = "smoke-session") => `ao://sessions/smoke-project/${owner}/artifacts/${path}`;
-export const presentationFiles = (owner, url) => hierarchy ? hierarchyFiles(owner,url) : explicitPresentation ? explicitFiles(owner,url) : (owner === "smoke-session" ? ["before.png", "after.png"] : ["comparison.html"]).map(path => ({ id: path, path, name: path, kind: path.endsWith("html") ? "html" : "file", size: path.endsWith("html") ? 1_702_477 : 5000, registered: true, updatedAt: "2026-12-07T00:00:00Z", rawUrl: url(owner, path) }));
+export const presentationFiles = (owner, url) => hierarchy ? hierarchyFiles(owner,url) : explicitPresentation ? explicitFiles(owner,url) : (owner === "smoke-session" ? ["before.png", "after.png"] : ["comparison.html"]).filter(path => !contractState.missing || path !== "before.png").map(path => ({ id: path, path, name: path, kind: path.endsWith("html") ? "html" : "file", size: path.endsWith("html") ? 1_702_477 : 5000, registered: true, updatedAt: "2026-12-07T00:00:00Z", rawUrl: url(owner, path) }));
 let turnState = "completed";
 let compact = false;
 let history = false;
@@ -12,6 +13,7 @@ let folded = process.env.AO_THIN_SMOKE_FOLDED_BASELINE === "1";
 const body = `<!doctype html><html><body style="font:18px sans-serif;background:#eef4fa;color:#123;padding:20px"><h1>Self-contained comparison</h1><div style="display:flex;gap:20px"><section style="background:#ddd;padding:20px">Before</section><section style="background:#bde;padding:20px">After</section></div><label>Preview notes <input aria-label="Preview notes"></label><script>document.body.dataset.scriptRan='yes';fetch('https://artifact-preview.invalid/probe').then(()=>document.body.dataset.network='allowed',()=>document.body.dataset.network='blocked')</script></body></html>`;
 const html = body + '<!--' + 'x'.repeat(1_702_477 - Buffer.byteLength(body) - 7) + '-->';
 export function servePresentationFixture(path, res) {
+ if (contractFallbacks && serveContractFallback(path, res)) return true;
  if (hierarchy && serveHierarchy(path,res,html)) return true;
  if (explicitPresentation && serveExplicit(path,res,html)) return true;
 	if (path === "/api/v1/sessions/smoke-library-child/preview/files/comparison.html") {
@@ -21,6 +23,7 @@ export function servePresentationFixture(path, res) {
 	return false;
 }
 export function presentationConversation() {
+ if (contractState.noTurn) return noTurnConversation();
  if (hierarchy) return hierarchyConversation();
  if (explicitPresentation) return explicitConversation();
 	const at = "2026-12-07T00:00:00Z";
@@ -37,6 +40,7 @@ export function presentationConversation() {
 	};
 }
 export async function verifyArtifactPresentations({ page, app, expect, evidence, baseline, requests }) {
+ if (contractFallbacks) return verifyContractFallbacks({ page, app, expect, evidence, requests });
  if (hierarchy) return verifyHierarchy({page,app,expect,evidence,baseline,requests});
  if (explicitPresentation) return verifyExplicit({page,app,expect,evidence,baseline,requests});
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1100));

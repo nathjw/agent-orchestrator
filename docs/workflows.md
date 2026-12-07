@@ -241,7 +241,12 @@ return saved outcomes; partial presentation success never hides successful
 registration. Titles require one path. Retained renders register automatically.
 Reports carry status and references only, without creating previews. See the
 [artifact contract](../backend/internal/skillassets/using-ao/commands/artifact.md)
-for result fields, retry rules, size limits and partial-success exits.
+for the single delivery decision table, runnable examples, result fields and
+partial-success exits. Ordinary prose/tables need no artifact or HTML. Naming a
+primary result or presenting evidence does not deliver or accept a Planning result;
+conversation responses and proposed work remain valid results. See the
+[render guide](../backend/internal/skillassets/using-ao/commands/render.md) for exact
+source/image/transport limits, dependency diagnostics and bounded sizing.
 
 Chat resolves canonical artifact links and Markdown image sources through the
 source host and the artifact's owner, including archived task agents. For example,
@@ -282,8 +287,12 @@ if the transfer fails. Failed transfers show a dismissible notification identify
 the original artifact, even after navigating away or switching versions.
 Cancelling the Save dialog creates no file.
 
-Self-contained rendered pages use restricted remote surfaces. Web links open in
-the system browser; workspace-file links open in the inspector Files tab.
+Self-contained rendered pages use opaque, network-blocked surfaces with inline
+scripts/styles and data/blob images. The thin frame has a bordered toolbar and
+white page surface, bounded scrolling height and fullscreen Expand/Reduce without
+remounting. It does not inject live theme variables or auto-fit content height.
+Use surrounding canonical links and viewer controls for navigation/downloads;
+links inside executable pages are not a supported external-navigation contract.
 
 Task reviewers can be managed from the inspector's Reviews tab before a PR exists
 or while a review is running. The task roster starts with its queue snapshot or

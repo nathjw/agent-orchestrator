@@ -60,8 +60,9 @@ needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
 [`ao artifact add`](artifact.md) for that, before you report it.
-Reporting does not present artifacts. Use `ao artifact add FILE --show` for
-explicit placement, or return its registered canonical link. Visibility never
+Reporting does not present artifacts. Follow the [result decision table](artifact.md#choose-the-result)
+for explicit placement or a registered canonical link. Retained renders already
+register themselves; do not register them again. Visibility never
 proves task completion.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics

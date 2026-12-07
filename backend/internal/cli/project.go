@@ -102,6 +102,14 @@ type reviewerConfig struct {
 	AgentConfig *agentConfig `json:"agentConfig,omitempty"`
 }
 
+// reviewLaunch mirrors domain.ReviewLaunch for project queue defaults.
+type reviewLaunch struct {
+	PR                 string          `json:"pr"`
+	Publish            bool            `json:"publish"`
+	AutoArchiveOnMerge *bool           `json:"autoArchiveOnMerge,omitempty"`
+	Reviewer           *reviewerConfig `json:"reviewer,omitempty"`
+}
+
 type containerReapConfig struct {
 	Disabled bool `json:"disabled,omitempty"`
 }
@@ -111,6 +119,7 @@ type containerReapConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type workQueueSettings struct {
+	Review              *reviewLaunch    `json:"review,omitempty"`
 	RequestedOutput     string           `json:"requestedOutput,omitempty"`
 	TaskType            string           `json:"taskType,omitempty"`
 	MaxCostUSD          *int64           `json:"maxCostUsd,omitempty"`

@@ -86,7 +86,7 @@ func TestRenderArtifactKeepsThePageOrWarns(t *testing.T) {
 		name, resp, stdout, stderr string
 	}{
 		{"kept", `{"renderId":"r1","artifactPath":"/ao/artifacts/aa-47/Turns.html","artifact":{"registered":true,"href":"ao://sessions/p/aa-47/artifacts/Turns.html"}}`, "Saved and registered: ao://sessions/p/aa-47/artifacts/Turns.html\n", ""},
-		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, "", "Inline render succeeded; artifact retention incomplete: disk full (saved path: )\n"},
+		{"not kept", `{"renderId":"r1","artifactError":"disk full"}`, "", "Preview recorded; artifact retention incomplete: disk full (saved path: )\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "aa-47")

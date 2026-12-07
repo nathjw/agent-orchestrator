@@ -48,26 +48,15 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "render <file.html>",
 		Short: "Show a self-contained HTML page inline in this chat session's thread",
-		Long: "Show a chart, table, diagram, or mockup inline in the current chat session's\n" +
-			"thread, above your final reply. Call it before that reply, and do not announce\n" +
-			"or restate the page in it.\n\n" +
-			"The file must be one self-contained HTML document (inline <style> and <script>,\n" +
-			"at most 5 MiB / 5,242,880 UTF-8 bytes before image embedding).\n" +
-			"Sibling and network resources are blocked; embed all dependencies.\n" +
-			" A local image given by absolute path\n" +
-			"(src=\"/abs/shot.png\", CSS url(/abs/bg.webp), or a JS string) is put into\n" +
-			"the page, up to 10 MiB each and 25 MiB for the expanded page.\n" +
-			"Orchestrator stores its own copy, so write the\n" +
-			"file outside the repository.\n\n" +
-			"Style with the theme variables Orchestrator injects on :root, which follow\n" +
-			"light/dark live: --background --foreground --muted --muted-foreground --card\n" +
-			"--card-foreground --popover --border --border-strong --primary\n" +
-			"--primary-foreground --accent --accent-foreground --success --warning\n" +
-			"--destructive --code --link --chart-1..--chart-6 --radius --font-sans --font-mono.\n" +
-			"Use a fluid width with no outer padding, card, or border; give charts fixed\n" +
-			"pixel heights; never size html/body with 100vh. Chat sessions only: in a\n" +
-			"terminal session register the file with `ao artifact add` instead.",
-		Example: `ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420`,
+		Long: "Record a self-contained page preview in the active Chat turn. Use ordinary\n" +
+			"prose or tables when sufficient; return a canonical link for a durable result.\n\n" +
+			renderPageRules + "\n\n" + renderLayoutGuide + "\n\n" +
+			"Write transient inputs outside the repository. --artifact saves and registers\n" +
+			"the page automatically; check retention state and return its canonical link.\n" +
+			"Without an active Chat turn this command fails. Use ao artifact add FILE --show\n" +
+			"for an existing deliverable; no-turn presentation returns panel_only.\n" +
+			"See commands/artifact.md and commands/render.md in the using-ao guide.",
+		Example: `ao render /tmp/turns-by-day.html --title "Turns by day" --height 420`,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(title) == "" {
@@ -79,8 +68,8 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().String("request-id", "", "Exact retry ID; reuse with identical arguments")
 	cmd.Flags().Bool("json", false, "Return render and retention state as JSON")
 	cmd.Flags().StringVar(&title, "title", "", "short name for the page (required)")
-	cmd.Flags().IntVar(&height, "height", defaultRenderHeight, "first-paint frame height in CSS pixels, 80-2000; the frame then fits the page")
-	cmd.Flags().BoolVar(&artifact, "artifact", false, "also keep the page as a session artifact; only when the user asks to keep it")
+	cmd.Flags().IntVar(&height, "height", defaultRenderHeight, renderHeightGuide)
+	cmd.Flags().BoolVar(&artifact, "artifact", false, "Save and register the page as a durable artifact; returns its canonical reference")
 	return cmd
 }
 
@@ -182,13 +171,13 @@ func (c *commandContext) postRender(ctx context.Context, sessionID, html, title 
 }
 
 func renderShownText(renderID string) string {
-	return fmt.Sprintf("Shown above your reply (render %s). Do not describe the page; add only what it does not say.", renderID)
+	return fmt.Sprintf("Preview recorded for the active turn (render %s); display depends on the connected client.", renderID)
 }
 
 // renderArtifactLine reports retention independently from the successful inline render.
 func renderArtifactLine(resp renderAPIResponse) string {
 	if resp.ArtifactError != "" {
-		return "Inline render succeeded; artifact retention incomplete: " + resp.ArtifactError + " (saved path: " + resp.ArtifactPath + ")"
+		return "Preview recorded; artifact retention incomplete: " + resp.ArtifactError + " (saved path: " + resp.ArtifactPath + ")"
 	}
 	if resp.Artifact.Registered {
 		return "Saved and registered: " + resp.Artifact.Href

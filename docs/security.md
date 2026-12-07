@@ -12,3 +12,24 @@ The thin desktop never launches or manages a daemon, harness, shell, local Git o
 - Do not force-delete dirty registered worktrees, bypass agent locks, infer permission from credentials, or deploy while merely validating a build.
 
 Cloud accounts, telemetry exporters, public-tunnel setup, original desktop automation and upstream auto-update behavior are excluded from this fork. Remaining cleanup scaffolding is not authorization to re-enable them.
+
+## Inline pages and artifact identity
+
+The thin client's render-only opaque origin exposes one document, no daemon API
+capability or preload bridge. Its sandbox allows scripts; CSP allows inline
+scripts/styles, data/blob images and data fonts, while blocking connections,
+external/sibling resources, workers, nested frames, forms and `eval`. Do not
+loosen CSP to make a deliverable render. Dependency diagnostics and canonical
+Open in Artifacts/Download fallbacks preserve access without promising execution.
+
+Local image embedding happens before publishing in the CLI/native tool process,
+with that process's file access and bounded image/content checks; it is not a
+renderer filesystem bridge. Existing HTML artifacts must already contain their
+resources. See the [render contract](../backend/internal/skillassets/using-ao/commands/render.md#limits-and-resources)
+for distinct byte and transport limits.
+
+Canonical links encode project, owner and relative path segments. The source
+message's host qualifies their resolution, including archived children; switching
+hosts must not adopt cached bytes or credentials from the previous host. Saved
+versions never silently fall back to live bytes. Keep transient capability URLs
+out of agent-authored prose. Visibility does not prove completion or acceptance.
