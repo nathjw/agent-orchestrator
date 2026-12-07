@@ -1040,7 +1040,7 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 			switch event.Kind {
 			case ports.ChatEventMessageCompleted:
 				m.projectSideMessage(runtime, event)
-			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventApprovalResolved, ports.ChatEventInputResolved:
+			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventCompacted, ports.ChatEventApprovalResolved, ports.ChatEventInputResolved:
 				m.projectSideActivity(runtime, event)
 			}
 		}
@@ -1148,7 +1148,7 @@ func (m *sideManager) consumeEvents(ctx context.Context, runtime *sideRuntime) {
 			switch event.Kind {
 			case ports.ChatEventMessageDelta, ports.ChatEventMessageCompleted:
 				m.projectSideMessage(runtime, event)
-			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted,
+			case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted, ports.ChatEventCompacted,
 				ports.ChatEventCommandOutputDelta, ports.ChatEventActivityText,
 				ports.ChatEventApprovalRequested, ports.ChatEventApprovalResolved,
 				ports.ChatEventInputRequested, ports.ChatEventInputResolved:
@@ -1251,6 +1251,10 @@ func (m *sideManager) projectSideActivity(runtime *sideRuntime, event ports.Chat
 		}
 	case ports.ChatEventActivityCompleted:
 		activity.Status = "completed"
+	case ports.ChatEventCompacted:
+		activity.Status = "completed"
+		activity.Summary = firstNonEmpty(event.Summary, "Compacted the conversation history")
+		activity.Detail = compactionDetail(event)
 	}
 	if err := m.store.UpsertSideActivity(runtime.side.ID, runtime.side.Generation, activity); err != nil {
 		m.service.log.Warn("side activity projection failed", "side", runtime.side.ID, "error", err)

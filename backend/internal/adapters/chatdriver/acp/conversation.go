@@ -1092,6 +1092,16 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: id})
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerBusy})
 
+	c.emit(ports.ChatEvent{
+		Kind:           ports.ChatEventActivityStarted,
+		ProviderTurnID: id,
+		ProviderItemID: "compaction:" + id,
+		ActivityKind:   domain.ActivityKindSystem,
+		ActivityStatus: domain.ActivityStatusRunning,
+		Summary:        "Compacting conversation history",
+		Detail:         json.RawMessage(`{"event":"compaction.started"}`),
+	})
+
 	go c.runCompactionTurn(turnCtx, sessionID, id)
 	return ports.ChatCompactionResult{TokensBefore: before}, nil
 }
@@ -1150,6 +1160,7 @@ func (c *conversation) settleCompaction(turnID string) {
 	c.emit(ports.ChatEvent{
 		Kind:           ports.ChatEventCompacted,
 		ProviderTurnID: turnID,
+		ProviderItemID: "compaction:" + turnID,
 		Summary:        summary,
 		Detail:         detailBytes,
 	})

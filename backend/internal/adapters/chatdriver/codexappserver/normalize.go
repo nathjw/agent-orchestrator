@@ -1004,11 +1004,17 @@ func normalizeItem(params json.RawMessage, completed bool) []ports.ChatEvent {
 
 	if it.Type == itemContextCompaction {
 		if !completed {
-			// A compaction in flight is not yet a fact about the conversation, and the
-			// reclaim is unknown until it settles: the reduced token figure arrives
-			// between the item starting and completing. Emitting on start would put a
-			// row in the timeline that has to be rewritten with the real numbers.
-			return nil
+			// Keep the start durable so a reopened chat can name the work in flight.
+			// Completion replaces this same item with the measured reclaim.
+			return []ports.ChatEvent{{
+				Kind:           ports.ChatEventActivityStarted,
+				ProviderTurnID: p.TurnID,
+				ProviderItemID: it.itemID(),
+				ActivityKind:   domain.ActivityKindSystem,
+				ActivityStatus: domain.ActivityStatusRunning,
+				Summary:        "Compacting conversation history",
+				Detail:         json.RawMessage(`{"event":"compaction.started"}`),
+			}}
 		}
 		return []ports.ChatEvent{{
 			Kind:           ports.ChatEventCompacted,

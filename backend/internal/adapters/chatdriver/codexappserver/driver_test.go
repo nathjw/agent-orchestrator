@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -1610,8 +1611,8 @@ func TestCompactSendsOnlyTheThreadID(t *testing.T) {
 // bracketed from the token-usage reports either side of the compaction turn. This
 // replays the exact sequence a live app-server sent: a usage report with the old
 // figure arrives AFTER compaction is requested and before the compaction turn
-// starts, which is why "before" is snapshotted at turn start rather than at the
-// moment Compact is called.
+// starts, which is why "before" is captured when the item starts (or the turn
+// starts if no item start arrives), rather than when Compact is called.
 func TestCompactionReportsWhatItReclaimed(t *testing.T) {
 	d, srv := newTestDriver(t)
 	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
@@ -1651,11 +1652,25 @@ func TestCompactionReportsWhatItReclaimed(t *testing.T) {
 	if !strings.Contains(ev.Summary, "11.0k") {
 		t.Errorf("summary = %q, want the reclaimed amount named", ev.Summary)
 	}
+	// A later automatic compaction in the same turn gets its own baseline,
+	// rather than reusing the context position from the enclosing turn's start.
+	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"compact-turn","tokenUsage":{"last":{"totalTokens":20000}}}}`)
+	srv.push(`{"method":"item/started","params":{"item":{"type":"contextCompaction","id":"cc-2"},"threadId":"thread-1","turnId":"compact-turn"}}`)
+	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"compact-turn","tokenUsage":{"last":{"totalTokens":5000}}}}`)
+	srv.push(`{"method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-2"},"threadId":"thread-1","turnId":"compact-turn"}}`)
+	ev = nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if err := json.Unmarshal(ev.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	if ev.ProviderItemID != "cc-2" || detail.TokensBefore != 20000 || detail.TokensAfter != 5000 || detail.TokensReclaimed != 15000 {
+		t.Fatalf("second compaction reclaim = %s: %+v", ev.ProviderItemID, detail)
+	}
+
 }
 
 // A provider build that emits both the deprecated notification and the item
-// reports one compaction, not two. The turn id is the only key both carry.
-func TestCompactionIsReportedOncePerTurn(t *testing.T) {
+// reports one compaction, not two. The legacy spelling carries no item ID.
+func TestCompactionItemAndLegacyDuplicateAreReportedOnce(t *testing.T) {
 	d, srv := newTestDriver(t)
 	conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
 	if err != nil {
@@ -1681,6 +1696,64 @@ func TestCompactionIsReportedOncePerTurn(t *testing.T) {
 		if ev.Kind == ports.ChatEventTurnCompleted {
 			return
 		}
+	}
+}
+
+// Every started item must settle before the enclosing turn ends. A legacy
+// notification has no item ID, but must still settle a known running item.
+func TestCompactionCompletionCorrelatesEachItem(t *testing.T) {
+	item := func(method, id string) string {
+		return fmt.Sprintf(`{"method":"item/%s","params":{"item":{"type":"contextCompaction","id":%q},"threadId":"thread-1","turnId":"long-turn"}}`, method, id)
+	}
+	legacy := `{"method":"thread/compacted","params":{"threadId":"thread-1","turnId":"long-turn"}}`
+	for _, test := range []struct {
+		name   string
+		events []string
+		want   []string
+	}{
+		{"two items in a running turn", []string{item("started", "cc-1"), item("completed", "cc-1"), item("started", "cc-2"), item("completed", "cc-2"), item("completed", "cc-2"), legacy, item("started", "cc-1")}, []string{"cc-1", "cc-2"}},
+		{"legacy completes a started item first", []string{item("started", "cc-1"), legacy, item("completed", "cc-1"), legacy}, []string{"cc-1"}},
+		{"item completes before legacy", []string{item("started", "cc-1"), item("completed", "cc-1"), legacy}, []string{"cc-1"}},
+		{"legacy without a start", []string{legacy, item("completed", "cc-1"), legacy, item("started", "cc-2"), item("completed", "cc-2")}, []string{"", "cc-2"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			d, srv := newTestDriver(t)
+			conv, err := d.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: "/tmp/ws"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conv.Close() }()
+			srv.push(`{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"long-turn","status":"inProgress","items":[]}}}`)
+			for _, event := range test.events {
+				srv.push(event)
+			}
+			// A message is a processing barrier, without settling the turn.
+			srv.push(`{"method":"item/completed","params":{"item":{"type":"agentMessage","id":"barrier","text":"Still working"},"threadId":"thread-1","turnId":"long-turn"}}`)
+			var completed []string
+			running := map[string]bool{}
+			timeout := time.After(2 * time.Second)
+			for {
+				select {
+				case event := <-conv.Events():
+					switch event.Kind {
+					case ports.ChatEventActivityStarted:
+						running[event.ProviderItemID] = true
+					case ports.ChatEventCompacted:
+						completed = append(completed, event.ProviderItemID)
+						delete(running, event.ProviderItemID)
+					case ports.ChatEventTurnCompleted:
+						t.Fatal("enclosing turn ended before compaction settled")
+					case ports.ChatEventMessageCompleted:
+						if !reflect.DeepEqual(completed, test.want) || len(running) != 0 {
+							t.Fatalf("completed=%v, want %v; still running=%v", completed, test.want, running)
+						}
+						return
+					}
+				case <-timeout:
+					t.Fatal("message barrier never arrived")
+				}
+			}
+		})
 	}
 }
 

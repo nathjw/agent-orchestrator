@@ -607,7 +607,7 @@ export interface ChatWorkspaceProps {
 	configOptionError?: string;
 	/** Summarize earlier history to reclaim context. */
 	onCompact?: () => void;
-	/** A compaction is running provider-side. It takes seconds, not milliseconds. */
+	/** The compact request is awaiting provider acceptance; durable activities track its work. */
 	compacting?: boolean;
 	/** Why compaction is not available right now, from the daemon's typed refusal. */
 	compactUnavailable?: string;
@@ -2285,6 +2285,7 @@ function ChatWorkspaceContent({
 									annotationNavigationRef={annotationNavigationRef}
 									key={draftScopeKey}
 									snapshot={timelineSnapshot}
+									compacting={compacting}
 									controllerStopped={controllerStopped}
 									assetBaseUrl={assetBaseUrl}
 									remoteHost={Boolean(activeRemoteHostId)}
@@ -3303,6 +3304,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement): boolean {
  * this behavior while keeping its own composer.
  */
 export function Timeline({
+	compacting = false,
 	onAddToSideChat,
 	subagentPanel,
 	checkingSideChatAvailability,
@@ -3352,6 +3354,8 @@ export function Timeline({
 	findRequest,
 	onFindRequestHandled,
 }: {
+	/** The compact request is awaiting provider acceptance. */
+	compacting?: boolean;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
 	/** When the panel holding this transcript was last shown again after being covered (epoch ms). */
@@ -5701,7 +5705,9 @@ export function Timeline({
 							{rowStartup.steps.length > 0 || rowStartup.failed ? <SessionStartup {...rowStartup} /> : null}
 						</LiveResponseStatus>
 					) : turn?.state === "running" && !groups.some((group) => group.turnId === turn.id) ? (
-						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} task="Thinking" />
+						<LiveResponseStatus startedAt={turn.startedAt ?? turn.requestedAt} task={compacting ? "Compacting conversation history" : "Thinking"} />
+					) : compacting && !turn ? (
+						<LiveResponseStatus task="Compacting conversation history" />
 					) : openingPending && !groups.some((group) => group.live) ? (
 						// Before the brief has a turn of its own (still being created).
 						<LiveResponseStatus startedAt={openingStartedAt} />
@@ -6584,6 +6590,7 @@ function TimelineItemContent({
 	if (item.activityKind === "user_input") {
 		return item.status === "pending" ? null : <ElicitationHistory activity={item} />;
 	}
+	if (item.detail?.event === "compaction.started") return null;
 	if (isCompaction(item)) {
 		return <CompactionMarker activity={item} />;
 	}
@@ -7713,7 +7720,8 @@ function rendersNothing(run: TimelineRun): boolean {
 	const item = run.items[0];
 	if (run.kind !== "single" || !item) return false;
 	if (item.kind === "message") return item.role === "assistant" && item.text.trim() === "";
-	return (item.activityKind === "user_input" || item.activityKind === "approval") && item.status === "pending";
+	return item.detail?.event === "compaction.started" ||
+		(item.activityKind === "user_input" || item.activityKind === "approval") && item.status === "pending";
 }
 
 // Each chip names its request in a few words; picking it fills in the whole request.

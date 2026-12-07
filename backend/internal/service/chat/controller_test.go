@@ -7001,6 +7001,40 @@ func TestCompactionIsProjectedAsATimelineFact(t *testing.T) {
 	}
 }
 
+func TestCompactionProgressIsDurableAndSettlesInPlace(t *testing.T) {
+	for _, state := range []domain.TurnState{domain.TurnStateCompleted, domain.TurnStateFailed, domain.TurnStateInterrupted} {
+		t.Run(string(state), func(t *testing.T) {
+			conv := newCompactingConversation()
+			h := newHarnessWithConversation(t, conv)
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "compact-turn"})
+			conv.emit(ports.ChatEvent{
+				Kind: ports.ChatEventActivityStarted, ProviderTurnID: "compact-turn", ProviderItemID: "cc-1",
+				ActivityKind: domain.ActivityKindSystem, ActivityStatus: domain.ActivityStatusRunning,
+				Summary: "Compacting conversation history", Detail: []byte(`{"event":"compaction.started"}`),
+			})
+			started := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusRunning
+			})
+			if started.Activities[0].TurnID == "" || started.Conversation.CompactedAt != nil {
+				t.Fatalf("start must belong to a turn without claiming completion: %+v", started)
+			}
+			if state == domain.TurnStateCompleted {
+				conv.emit(ports.ChatEvent{Kind: ports.ChatEventCompacted, ProviderTurnID: "compact-turn", ProviderItemID: "cc-1"})
+			}
+			conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "compact-turn", TurnState: state})
+			settled := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+				return len(s.Turns) == 1 && s.Turns[0].State == state && len(s.Activities) == 1 && s.Activities[0].Status != domain.ActivityStatusRunning
+			})
+			if settled.Activities[0].ID != started.Activities[0].ID {
+				t.Fatal("compaction completion replaced the activity identity")
+			}
+			if (settled.Conversation.CompactedAt != nil) != (state == domain.TurnStateCompleted) {
+				t.Fatalf("compacted timestamp does not match outcome %s", state)
+			}
+		})
+	}
+}
+
 // A compaction replayed across a reconnect updates the row it already has. Two
 // entries for one compaction would read as two, and the reclaim would look twice
 // as large as it was.
