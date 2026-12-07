@@ -120,7 +120,7 @@ describe("compaction in the timeline", () => {
 });
 
 describe("compaction progress", () => {
-	beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+
 	afterEach(() => vi.unstubAllEnvs());
 	const turn: ConversationTurn = { id: "compact-turn", state: "running", requestedAt: "2026-08-02T10:00:00Z" };
 	const started = compaction({ turnId: turn.id, status: "running", summary: "Compacting conversation history", detail: { event: "compaction.started" } });

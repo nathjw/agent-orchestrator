@@ -65,7 +65,7 @@ describe("ReviewerChatSurface", () => {
 	beforeEach(() => { mocks.openSessionLink.mockReset(); mocks.chooseSettings.mockReset(); });
 
 	it("opens inspection for the selected reviewer on its host before usage is reported", () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		try {
 			const { rerender } = render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="primary" hostId="asb" />);
 			fireEvent.click(screen.getByRole("button", { name: "Inspect context" }));
@@ -140,7 +140,6 @@ describe("ReviewerChatSurface", () => {
 	);
 	});
 });
-
 
 it("keeps supporting history readable without offering the primary restore action", () => {
  render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="supporting-review" allowResume={false} />);

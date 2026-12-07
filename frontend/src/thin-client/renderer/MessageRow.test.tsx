@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { MessageRow } from "./MessageRow";
 import { MessageDetailsContext } from "./message-details-context";
 import { compactMessagePresentation, replacedMessageTools, type MessagePresentation } from "./message-row";
@@ -18,7 +18,7 @@ function presentation(direction: "incoming" | "outgoing" = "incoming", state: Me
 function message(): ConversationMessage { return { kind: "message", id: "message", turnId: "turn", role: "user", origin: "automation", senderSessionId: "sender", text: "Check the focus order.", sequence: 1, revision: 0, streaming: false, createdAt: queuedAt, presentation: presentation() }; }
 function outgoing(): ConversationActivity { return { kind: "activity", id: "outgoing", turnId: "turn", activityKind: "ao_action", status: "completed", summary: "Outgoing message", detail: { text: "Check the focus order.", action: "message.outgoing" }, sequence: 3, revision: 0, createdAt: queuedAt, presentation: presentation("outgoing", "sent") }; }
 function snapshot(items: ConversationSnapshot["items"], state: "queued" | "completed" = "queued"): ConversationSnapshot { return { ...chatFixtureEmpty, items, latestSequence: 5, turns: [{ id: "turn", state, requestedAt: queuedAt, ...(state === "completed" ? { completedAt: processedAt } : {}) }] }; }
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it.each(["orchestrator", "worker"] as const)("retains exact queued facts in the %s direct-message path", (sessionRole) => {
@@ -268,12 +268,6 @@ it("uses structured provenance for agent opening prompts and preserves native/hu
 	item.presentation = presentation(); item.presentation.metadata!.sourceKind = "future_source";
 	expect(compactMessagePresentation(item)).toBeUndefined();
 	item.presentation.embedded = true; expect(compactMessagePresentation(item)).toBeUndefined();
-});
-
-it("leaves full-desktop presentation unchanged", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	renderChat(<ChatWorkspace snapshot={snapshot([message(), outgoing()], "completed")} />);
-	expect(screen.queryByTestId("message-row")).toBeNull();
 });
 
 it.each(["steer", "agent.progress"])("uses structured %s delivery and keeps resource content below its body", async (event) => {

@@ -2089,7 +2089,7 @@ describe("SessionView", () => {
 		await chooseSessionAction(buttonName);
 
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-		expect(interfaceTransitionMock.start).toHaveBeenCalledWith({ targetMode, policy: "drain", historyPolicy: "strict" });
+		expect(interfaceTransitionMock.start).toHaveBeenCalledWith({ targetMode, policy: "interrupt", historyPolicy: "strict" });
 	});
 
 	it.each([
@@ -2147,7 +2147,7 @@ describe("SessionView", () => {
 	it("prioritizes a new refusal over an older transition notice until dismissed", () => {
 		workerSession("sess-1");
 		interfaceTransitionState.status = { supported: true, targetMode: "chat", transition: {
-			id: "old-transition", sessionId: "sess-1", sourceMode: "tui", targetMode: "chat", policy: "drain", historyPolicy: "strict", phase: "failed",
+			id: "old-transition", sessionId: "sess-1", sourceMode: "tui", targetMode: "chat", policy: "interrupt", historyPolicy: "strict", phase: "failed",
 			errorDetail: "Previous switch failed", createdAt: "2026-09-05T00:00:00Z", updatedAt: "2026-09-05T00:00:00Z",
 		} };
 		interfaceTransitionState.startError = "Current request refused";
@@ -2158,10 +2158,6 @@ describe("SessionView", () => {
 		view.rerender(<SessionView sessionId="sess-1" />);
 		expect(screen.getByText("Previous switch failed")).toBeInTheDocument();
 	});
-
-
-
-
 
 	it("keeps the policy dialog open when an explicit busy Chat choice fails", async () => {
 		interfaceTransitionState.status = { supported: true, targetMode: "tui" };
@@ -2989,7 +2985,7 @@ describe("SessionView", () => {
 
 		await chooseSessionAction("Switch to chat UI");
 
-		expect(interfaceTransitionMock.start).toHaveBeenCalledWith(expect.objectContaining({ targetMode: "chat", policy: "drain" }));
+		expect(interfaceTransitionMock.start).toHaveBeenCalledWith(expect.objectContaining({ targetMode: "chat", policy: "interrupt" }));
 		expect(screen.getByTestId("chat-surface")).toHaveAttribute("data-transitioning", "true");
 		expect(screen.queryByTestId("terminal-center")).not.toBeInTheDocument();
 	});
@@ -3953,21 +3949,18 @@ describe("SessionView", () => {
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.filesChangedOnly).toBe(true);
 	});
 
-	it("keeps the inspector toggle and trailing notification pinned while the panel changes state", () => {
+	it("keeps the inspector toggle pinned while the panel changes state", () => {
 		act(() => useUiStore.getState().setInspectorOpen(true));
 		render(<SessionView sessionId="sess-1" />);
 		const actions = screen.getByTestId("panel-topbar-controls");
 		const toggle = within(actions).getByRole("button", { name: "Close inspector panel" });
-		const notification = within(actions).getByRole("button", { name: "Notifications" });
-		const buttons = within(actions).getAllByRole("button");
-		expect(buttons.indexOf(notification)).toBeGreaterThan(buttons.indexOf(toggle));
 		expect(toggle).toHaveAttribute("aria-pressed", "true");
 
 		fireEvent.click(toggle);
 
 		expect(inspectorOpen()).toBe(false);
 		expect(screen.getByTestId("panel-topbar-controls")).toBe(actions);
-		expect(screen.getByRole("button", { name: "Notifications" })).toBe(notification);
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toBe(toggle);
 		expect(toggle).toHaveAttribute("aria-pressed", "false");
 	});
@@ -4167,7 +4160,7 @@ describe("SessionView", () => {
 
 	describe.each(["session", "host", "unmount", "return"] as const)("pending file reveal after %s navigation", (navigation) => {
 		it.each(["artifact", "linked_worktree", "artifact-refresh", "artifact-refresh-missing"] as const)("retires the %s continuation", async (resultKind) => {
-			vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 			const worker = workerSession("sess-1");
 			worker.mode = "chat";
 			const artifact = { kind: "markdown" as const, name: "report.md", path: "out/report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" };
@@ -4236,7 +4229,7 @@ describe("SessionView", () => {
 	});
 
 	it("keeps task-agent artifacts beside the transcript and separates owners on tab changes", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
 		const child = { ...lead, id: "child", taskParentId: lead.id, displayName: "Cross-check", harness: "codex", mode: "chat", artifactFiles: [{ kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z" }] };
@@ -4263,7 +4256,7 @@ describe("SessionView", () => {
 	});
 
 	it("opens a resolved lead artifact from an active child's absolute file link", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
 		lead.artifactFiles = [{ id: "lead-report", kind: "markdown", name: "report.md", path: "report.md", size: 10, updatedAt: "2026-06-10T00:00:00Z", registered: true }];
@@ -4290,7 +4283,7 @@ describe("SessionView", () => {
 	});
 
 	it.each([false, true])("keeps a standalone child's resolved artifact and transcript selected (refresh: %s)", async (refresh) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
 		const workspaceId = lead.workspaceId;
@@ -4317,7 +4310,7 @@ describe("SessionView", () => {
 	});
 
 	it.each([false, true])("preserves the new-agent name when the lead registers output (inspector open: %s)", async (open) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
 		lead.artifactFiles = [];
@@ -4352,7 +4345,7 @@ describe("SessionView", () => {
 	});
 
 	it.each(["lead", "child"])("notifies about an inactive %s registration and retains its baseline on return", async (owner) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const remoteClient = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: reviewGetMock, POST: chatViewPostMock } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
 		const lead = workerSession("sess-1");
 		lead.artifactFiles = [];
@@ -4655,7 +4648,7 @@ describe("SessionView", () => {
 	});
 
 	it("opens a child's recorded snapshot through its own session without replacing a sibling's tab", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		try {
 			const defaultGet = reviewGetMock.getMockImplementation()!;
 			reviewGetMock.mockImplementation(async (path: string, options: { params: { path: { sessionId: string } } }) =>

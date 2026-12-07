@@ -93,7 +93,7 @@ export async function clearRemoteNotification(hostId: string, id: string, queryC
 }
 
 export function useRemoteNotificationHosts(status: NotificationListStatus, enabled = true) {
-	const completeUnread = status === "unread" && import.meta.env.VITE_AO_THIN_CLIENT === "1";
+	const completeUnread = status === "unread";
 	const connected = useConnectedHosts();
 	const streaming = useSyncExternalStore(subscribeStreams, getStreamingHosts, getStreamingHosts);
 	const queries = useQueries({

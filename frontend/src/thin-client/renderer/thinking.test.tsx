@@ -29,7 +29,7 @@ function snapshot(status: "running" | "completed", text = "Local model thinking 
 }
 
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	localStorage.removeItem(THINKING_DISPLAY_KEY);
 });
 afterEach(() => {
@@ -153,7 +153,6 @@ it("updates live thinking text before the turn completes and groups finished tho
 	expect(screen.getByLabelText("still thinking").closest("details")).toHaveAttribute("open");
 });
 
-
 it("persists one choice across mounted chats and future chat mounts", async () => {
 	localStorage.setItem(THINKING_DISPLAY_KEY, "false");
  const first=snapshot("running","First host thinking");const second={...snapshot("running","Second host thinking"),sessionId:"another-session"};
@@ -167,7 +166,6 @@ it("persists one choice across mounted chats and future chat mounts", async () =
  await userEvent.click(screen.getByRole("checkbox",{name:"Keep thinking collapsed"}));
  expect(localStorage.getItem(THINKING_DISPLAY_KEY)).toBe("false");expect(screen.getByText("Local model thinking text")).toBeVisible();
 });
-
 
 it("applies preference changes from another desktop window", async () => {
 	localStorage.setItem(THINKING_DISPLAY_KEY, "false");

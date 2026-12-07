@@ -1101,19 +1101,10 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			suppressPasteTimer = window.setTimeout(clearSuppressNativePaste, SUPPRESS_NATIVE_PASTE_MS);
 		};
 		const pasteFromClipboard = () => {
-			if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
-				// Native paste delivers clipboardData only to the focused control.
-				// The thin preload deliberately has no raw clipboard-read operation.
-				clearSuppressNativePaste();
-				void aoBridge.clipboard.paste?.().catch((error) => console.warn("Unable to paste into the terminal", error));
-				return;
-			}
-			void aoBridge.clipboard
-				.readText()
-				.then(pasteText)
-				.catch((error) => {
-					console.warn("Unable to paste terminal clipboard text", error);
-				});
+			// Native paste delivers clipboardData only to the focused control.
+			// The preload deliberately has no raw clipboard-read operation.
+			clearSuppressNativePaste();
+			void aoBridge.clipboard.paste?.().catch((error) => console.warn("Unable to paste into the terminal", error));
 		};
 		const focusTerminal = () => {
 			try {

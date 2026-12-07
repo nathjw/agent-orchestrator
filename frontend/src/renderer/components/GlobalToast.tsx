@@ -25,7 +25,7 @@ export function GlobalToast() {
 
 function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast["placement"]>; toasts: Toast[] }) {
 	if (toasts.length === 0) return null;
-	const expandedError = import.meta.env.VITE_AO_THIN_CLIENT === "1" && toasts.some((toast) => toast.tone === "error");
+	const expandedError = toasts.some((toast) => toast.tone === "error");
 	return (
 		<div
 			className={`pointer-events-none fixed z-[calc(var(--z-overlay)+1)] flex max-w-[calc(100vw-24px)] gap-2 ${
@@ -45,8 +45,8 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
 	const isError = toast.tone === "error";
 	const isSuccess = toast.tone === "success";
-	const thinError = import.meta.env.VITE_AO_THIN_CLIENT === "1" && isError;
-	const dismissMs = thinError ? 0 : toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
+	const expandedError = isError;
+	const dismissMs = expandedError ? 0 : toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
 	// Hovering or focusing a toast pauses its timer so it can be read and acted on.
 	const [paused, setPaused] = useState(false);
 
@@ -64,7 +64,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 		<section
 			aria-live={isError ? "assertive" : "polite"}
 			className={`${exiting ? "toast-exit" : "toast-enter"} pointer-events-auto flex rounded-welcome-panel ${isSuccess ? "items-center gap-2 px-3 py-2" : "items-start gap-3 px-3.5 py-3"} text-xs shadow-[var(--shadow-import-modal)] ${
-				isError ? `border border-destructive/40 ${thinError ? "bg-popover ring-2 ring-destructive/20" : "bg-destructive/10"}` : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
+				isError ? `border border-destructive/40 ${expandedError ? "bg-popover ring-2 ring-destructive/20" : "bg-destructive/10"}` : "border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)]"
 			}`}
 			role={isError ? "alert" : "status"}
 			data-global-toast=""
@@ -94,7 +94,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 					{toast.action.label}
 				</Button>
 			) : null}
-			{toast.dismissible || thinError ? (
+			{toast.dismissible || expandedError ? (
 				<CloseButton
 					aria-label={t("shortcut.dismissNotification")}
 					onClick={() => dismissGlobalToast(toast.nonce)}

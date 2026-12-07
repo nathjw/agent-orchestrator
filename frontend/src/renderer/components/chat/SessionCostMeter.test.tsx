@@ -20,7 +20,7 @@ function show(over: Partial<Parameters<typeof SessionCostMeter>[0]> = {}) {
 }
 
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	get.mockReset().mockResolvedValue({ data: estimate(), response: { status: 200 } });
 	clientForSessionHost.mockReset().mockReturnValue({ GET: get });
 });

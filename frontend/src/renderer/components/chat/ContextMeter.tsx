@@ -132,9 +132,9 @@ export function ContextMeter({
 	// becomes furniture, and this one has to be noticed on the day it matters.
 	const showQuota = quota !== undefined && quota.percent >= QUOTA_WARN;
 
- const inspect = import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId && sessionId ? () => useSessionInsightsStore.getState().open({hostId,sessionId,reviewId,title:sessionTitle,view:"context"}) : undefined;
+ const inspect = hostId && sessionId ? () => useSessionInsightsStore.getState().open({hostId,sessionId,reviewId,title:sessionTitle,view:"context"}) : undefined;
  if (!hasContext && !showQuota && inspect) return <button type="button" onClick={inspect} className="rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">{pending ? "Context usage pending" : "Inspect context"}</button>;
-	if (!hasContext && !showQuota) return import.meta.env.VITE_AO_THIN_CLIENT === "1" && pending
+	if (!hasContext && !showQuota) return pending
 		? <span className="text-xs text-muted-foreground" title="Waiting for the harness to report measured context usage. Some harnesses report it only after a model response completes.">Context usage pending</span> : null;
 
 	return (
@@ -167,15 +167,15 @@ function ContextReadout({ usage, compactsAt, focusable = true }: { usage: Conver
 					<span
 						role="img"
 						aria-label={`Context ${contextUsed.toLocaleString()} / unknown`}
-						className={cn("relative inline-flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", import.meta.env.VITE_AO_THIN_CLIENT === "1" ? "gap-2" : "w-7")}
+						className={cn("relative inline-flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", "gap-2")}
 						data-context-meter=""
 						tabIndex={focusable ? 0 : -1}
 					>
 						<svg aria-hidden="true" className="size-5" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" fill="none" r="9" stroke="currentColor" strokeWidth="3" />
 						</svg>
-						<span aria-hidden="true" className={cn("absolute text-micro", import.meta.env.VITE_AO_THIN_CLIENT === "1" && "left-0 flex h-7 w-5 items-center justify-center")}>?</span>
-						{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <span className="whitespace-nowrap text-xs tabular-nums">{compactUsed.replace(/K$/, "k")} used</span>}
+						<span aria-hidden="true" className={cn("absolute text-micro", "left-0 flex h-7 w-5 items-center justify-center")}>?</span>
+						<span className="whitespace-nowrap text-xs tabular-nums">{compactUsed.replace(/K$/, "k")} used</span>
 					</span>
 				</TooltipTrigger>
 				<TooltipContent className={tooltipSurface}>
@@ -199,7 +199,7 @@ function ContextReadout({ usage, compactsAt, focusable = true }: { usage: Conver
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<div
-					className={cn("inline-flex h-7 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", import.meta.env.VITE_AO_THIN_CLIENT === "1" ? "gap-2" : "w-7", RING[severity])}
+					className={cn("inline-flex h-7 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", "gap-2", RING[severity])}
 					data-context-meter=""
 					// A progressbar rather than a bare span: the fill is the primary
 					// encoding, so a screen reader has to get the same value sighted
@@ -223,7 +223,7 @@ function ContextReadout({ usage, compactsAt, focusable = true }: { usage: Conver
 							className="transition-[stroke-dasharray] duration-300"
 						/>
 					</svg>
-					{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" data-context-tokens="">{formatTokenCount(contextUsed).replace(/ tok$/, "").replace(/K$/, "k")} of {formatTokenCount(contextWindow).replace(/ tok$/, "").replace(/K$/, "k")}</span>}
+					<span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" data-context-tokens="">{formatTokenCount(contextUsed).replace(/ tok$/, "").replace(/K$/, "k")} of {formatTokenCount(contextWindow).replace(/ tok$/, "").replace(/K$/, "k")}</span>
 				</div>
 			</TooltipTrigger>
 			<TooltipContent className={tooltipSurface}>

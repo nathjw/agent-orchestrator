@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
 }));
 
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	window.history.replaceState(null, "", "#/previous");
 	router.history = createHashHistory();
 	router.history.push("/current");

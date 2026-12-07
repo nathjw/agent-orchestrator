@@ -6,7 +6,6 @@ import {
 	apiErrorMessage,
 	CLIENT_TIME_ZONE_HEADER,
 	getApiBaseUrl,
-	hasTrustedApiBaseUrl,
 	daemonFetch,
 	setApiDaemonStatus,
 	setApiBaseUrl,
@@ -54,173 +53,23 @@ describe("client time zone header", () => {
 		expect(sent.headers.has(CLIENT_TIME_ZONE_HEADER)).toBe(false);
 	});
 
-	it("tags writes through the local daemon client", async () => {
-		setApiBaseUrl("http://127.0.0.1:3001");
-		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
-		await apiClient.POST("/api/v1/sessions", { body: {} as never });
-		const [input, init] = fetchSpy.mock.calls[0] ?? [];
-		const headers = input instanceof Request ? input.headers : new Headers((init as RequestInit | undefined)?.headers);
-		expect(headers.get(CLIENT_TIME_ZONE_HEADER)).toBe(zone);
-	});
 });
 
-describe("apiClient runtime base URL", () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-		setApiBaseUrl("http://127.0.0.1:3001");
-		setApiDaemonStatus({ state: "stopped" });
-	});
+describe("unscoped API requests", () => {
+	afterEach(() => { vi.restoreAllMocks(); setApiBaseUrl(null); });
 
-	it("rewrites requests to the current runtime daemon port", async () => {
-		const seenUrls: string[] = [];
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-			seenUrls.push(input instanceof Request ? input.url : input.toString());
-			return new Response(JSON.stringify({ projects: [] }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			});
-		});
-
-		setApiBaseUrl("http://127.0.0.1:3037/");
-
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toBeUndefined();
-		expect(getApiBaseUrl()).toBe("http://127.0.0.1:3037");
-		expect(seenUrls).toEqual(["http://127.0.0.1:3037/api/v1/projects"]);
-	});
-
-	it("rebases POSTs without Request-as-init, preserving method, body, and headers", async () => {
-		// Regression: `new Request(target, input)` needs the source request's
-		// `duplex` getter, which Electron's Chromium lacks — every request with a
-		// body threw. The rewrite must copy fields explicitly instead.
-		const seen: { url: string; method?: string; body?: string; contentType?: string | null }[] = [];
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
-			const headers = new Headers(init?.headers);
-			seen.push({
-				url: input instanceof Request ? input.url : input.toString(),
-				method: init?.method,
-				body: init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : undefined,
-				contentType: headers.get("content-type"),
-			});
-			return new Response(JSON.stringify({ session: { id: "s1" } }), {
-				status: 201,
-				headers: { "Content-Type": "application/json" },
-			});
-		});
-
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		// A request built against an older address (the daemon moved while it was
-		// being built) still takes the rebase path.
-		const { error } = await apiClient.POST("/api/v1/sessions", {
-			baseUrl: "http://127.0.0.1:3001",
-			body: { projectId: "p1", prompt: "hello" },
-		});
-
-		expect(error).toBeUndefined();
-		expect(seen).toHaveLength(1);
-		expect(seen[0].url).toBe("http://127.0.0.1:3037/api/v1/sessions");
-		expect(seen[0].method).toBe("POST");
-		expect(seen[0].contentType).toBe("application/json");
-		expect(JSON.parse(seen[0].body ?? "{}")).toEqual({ projectId: "p1", prompt: "hello" });
-	});
-
-	// Rebasing buffers the body asynchronously; building against the current
-	// address sends the request in the same task that issued it.
-	it("builds requests against the runtime daemon address and passes them straight to fetch", async () => {
-		const seen: Request[] = [];
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-			seen.push(input as Request);
-			return new Response(JSON.stringify({ session: { id: "s1" } }), {
-				status: 201,
-				headers: { "Content-Type": "application/json" },
-			});
-		});
-		setApiBaseUrl("http://127.0.0.1:3037");
-
-		const pending = apiClient.POST("/api/v1/sessions", { body: { projectId: "p1", prompt: "hello" } });
-		expect(seen).toHaveLength(1);
-		const { error } = await pending;
-
-		expect(error).toBeUndefined();
-		expect(seen[0]).toBeInstanceOf(Request);
-		expect(seen[0].url).toBe("http://127.0.0.1:3037/api/v1/sessions");
-		expect(seen[0].method).toBe("POST");
-		expect(await seen[0].json()).toEqual({ projectId: "p1", prompt: "hello" });
-
-		const viaRequest = apiClient.request("post", "/api/v1/sessions", { body: { projectId: "p1", prompt: "again" } });
-		expect(seen).toHaveLength(2);
-		await viaRequest;
-		expect(seen[1].url).toBe("http://127.0.0.1:3037/api/v1/sessions");
-	});
-
-	it("skips the rebase when the request already targets the runtime base URL", async () => {
-		const seen: (RequestInfo | URL)[] = [];
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-			seen.push(input);
-			return new Response(JSON.stringify({ projects: [] }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			});
-		});
-
-		// Match the base openapi-fetch built the request against (the dev origin
-		// in jsdom), so the rewrite has nothing to do.
-		setApiBaseUrl(window.location.origin);
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toBeUndefined();
-		expect(seen).toHaveLength(1);
-		// Untouched pass-through: fetch receives the original Request object.
-		expect(seen[0]).toBeInstanceOf(Request);
-	});
-
-	it("passes the request through untouched when the base URL is empty", async () => {
-		const seen: Request[] = [];
-		vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
-			seen.push(input as Request);
-			return new Response(JSON.stringify({ projects: [] }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			});
-		});
-
-		setApiBaseUrl("");
-
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toBeUndefined();
-		expect(getApiBaseUrl()).toBe("");
-		// Empty base → no rewrite; openapi-fetch's own request reaches fetch as-is.
-		expect(seen).toHaveLength(1);
-		expect(seen[0].url).toContain("/api/v1/projects");
-	});
-
-	it("returns unavailable without fetching when the daemon base URL is untrusted", async () => {
+	it("rejects reads and writes without opening a network connection", async () => {
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
-
-		setApiBaseUrl(null);
-
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toEqual({ message: "Daemon is not ready." });
-		expect(getApiBaseUrl()).toBe("");
-		expect(hasTrustedApiBaseUrl()).toBe(false);
+		setApiBaseUrl("http://127.0.0.1:3037");
+		for (const result of [
+			await apiClient.GET("/api/v1/projects"),
+			await apiClient.POST("/api/v1/sessions", { body: { projectId: "p1", prompt: "hello" } }),
+			await apiClient.request("post", "/api/v1/sessions", { baseUrl: "http://127.0.0.1:3001", body: { prompt: "hello" } }),
+		]) {
+			expect(result.response.status).toBe(503);
+			expect(result.error).toMatchObject({ code: "LOCAL_EXECUTION_DISABLED" });
+		}
 		expect(fetchSpy).not.toHaveBeenCalled();
-	});
-
-	it("returns the current daemon startup failure when the base URL is untrusted", async () => {
-		setApiBaseUrl(null);
-		setApiDaemonStatus({
-			state: "error",
-			code: "exited",
-			message: "Orchestrator daemon exited with code 1",
-		});
-
-		const { error } = await apiClient.GET("/api/v1/projects");
-
-		expect(error).toEqual({ code: "exited", message: "Orchestrator daemon exited with code 1" });
 	});
 });
 
@@ -323,7 +172,6 @@ describe("apiErrorMessage", () => {
 		).toBe("reviewer has not reviewed this PR");
 	});
 });
-
 
 describe("apiErrorDetails", () => {
 	it("preserves structured daemon recovery metadata", () => {

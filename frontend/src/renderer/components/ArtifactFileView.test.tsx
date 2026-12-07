@@ -235,7 +235,7 @@ describe("ArtifactFileView", () => {
 	});
 
 	it("previews arbitrarily large HTML in bounded source sections instead of rejecting it", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const cancel = vi.fn(), chunk = new Uint8Array(16 * 1024).fill(97), ranges: number[] = [];
 		let pulls = 0;
 		let revision = "";

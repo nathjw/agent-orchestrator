@@ -74,7 +74,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 	const video = fileMediaKind(row.path) === "video" ? contentUrl : undefined;
 	const pdf = previewLive && pdfPath ? contentUrl : undefined;
 	const readText = visible && Boolean(contentUrl) && textPreview;
-	const fileOptions = sessionArtifactFileQueryOptions(row.sessionId, row.path, rawUrl, undefined, import.meta.env.VITE_AO_THIN_CLIENT === "1" && row.kind === "html" ? "excerpt" : "full");
+	const fileOptions = sessionArtifactFileQueryOptions(row.sessionId, row.path, rawUrl, undefined, row.kind === "html" ? "excerpt" : "full");
 	const file = useQuery({
 		...fileOptions,
 		queryKey: [...fileOptions.queryKey, row.updatedAt],

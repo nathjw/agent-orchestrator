@@ -398,11 +398,10 @@ describe("steer message", () => {
 			"ao://sessions/project-1/worker-1",
 		);
 		expect(screen.getByText("use the simpler approach")).toBeInTheDocument();
-		expect(screen.queryByText("[from worker-1] use the simpler approach")).not.toBeInTheDocument();
+		expect(screen.getByTestId("message-row").querySelector("[data-message-body]")).not.toHaveTextContent("[from worker-1]");
 	});
 
-	it("keeps long attributed steers consistent with automation reports", async () => {
-		const user = userEvent.setup();
+	it("keeps long attributed steers fully visible", () => {
 		const body = `${"A long steering report. ".repeat(30)}See ao://sessions/project-2/worker-2`;
 		render(
 			<SteerMessage
@@ -422,11 +421,9 @@ describe("steer message", () => {
 			/>,
 		);
 
-		const label = screen.getByText(/A very long backend worker/);
-		expect(label.closest(".cursor-chat-origin-message")).toContainElement(label);
-		expect(screen.getByRole("button", { name: "Show full report" })).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Show full report" }));
-		expect(screen.getByRole("button", { name: "Hide report" })).toBeInTheDocument();
+		const label = screen.getByRole("link", { name: /A very long backend worker/ });
+		expect(screen.getByTestId("message-row")).toContainElement(label);
+		expect(screen.queryByRole("button", { name: "Show full report" })).not.toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "ao://sessions/project-2/worker-2" })).toHaveAttribute(
 			"href",
 			"ao://sessions/project-2/worker-2",

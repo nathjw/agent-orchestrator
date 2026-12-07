@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, Trash2, X } from "@/components/app-icons";
+import { ChevronDown, Circle, CornerDownLeft, GripVertical, Pencil, X } from "@/components/app-icons";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -237,7 +237,7 @@ function QueuedMessageRowContent({
 						aria-label="Delete queued message"
 						title="Remove queued message"
 					>
-						{import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <X aria-hidden="true" className="size-3.5 shrink-0" /> : <Trash2 aria-hidden="true" className="size-3.5 shrink-0" />}
+						<X aria-hidden="true" className="size-3.5 shrink-0" />
 					</Button>
 				) : null}
 				{showGrip ? (

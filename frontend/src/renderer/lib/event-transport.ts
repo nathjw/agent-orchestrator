@@ -163,7 +163,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["session-scm-summary", hostId]);
 				// Notification eligibility also depends on saved review/provider rows.
 				// Their CDC/policy updates need a REST refresh even with a live inbox SSE.
-				if (import.meta.env.VITE_AO_THIN_CLIENT === "1") invalidate(["remote-notifications", hostId]);
+				invalidate(["remote-notifications", hostId]);
 				invalidate(["session-reviews", hostId]);
 				invalidate(["session-usage", hostId]);
 				invalidate(["session-usage", "detail", hostId]);

@@ -235,7 +235,7 @@ export function SessionInterfaceSwitchDialog({
 				<div className="grid gap-2 px-5 py-4">
 					{requireExplicitTerminalStop ? (
 						<p className="text-xs leading-5 text-muted-foreground">
-							{import.meta.env.VITE_AO_THIN_CLIENT === "1" && target === "chat"
+							{target === "chat"
                                 ? "Orchestrator will stop the Terminal CLI, then reopen this conversation in Chat. Running work will be interrupted."
                                 : "Orchestrator cannot verify whether this Terminal is idle. Nothing will stop until you confirm. If work is underway, switching will interrupt it."}
 						</p>

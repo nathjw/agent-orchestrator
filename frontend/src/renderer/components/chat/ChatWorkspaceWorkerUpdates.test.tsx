@@ -72,7 +72,7 @@ function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), wor
 }
 
 describe("orchestrator worker updates", () => {
-	it("shows one collapsed spawn group and an idle worker when the daemon also recorded the spawn", async () => {
+	it("shows one expanded spawn group and an idle worker when the daemon also recorded the spawn", async () => {
 		const workspaces = [{
 			id: "proj", name: "proj", path: "/tmp/proj",
 			sessions: [{ id: "proj-288", workspaceId: "proj", title: "Audit usage", provider: "codex", kind: "worker", status: "idle", prs: [] }],
@@ -91,10 +91,7 @@ describe("orchestrator worker updates", () => {
 		// The agents a turn spawned fold with its work.
 		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
 		const group = screen.getByRole("button", { name: "Spawned 1 agent" });
-		expect(group).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
-		expect(screen.queryByText("Audit usage")).not.toBeInTheDocument();
-		await userEvent.click(group);
 		expect(group).toHaveAttribute("aria-expanded", "true");
 		expect(screen.getByText("Audit usage")).toBeInTheDocument();
 		const idle = screen.getByText("Idle");
@@ -194,23 +191,18 @@ describe("orchestrator worker updates", () => {
 		};
 		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, reply("t1", 1, "Started.")], vi.fn(), workspaces);
 		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
-		await userEvent.click(screen.getByRole("button", { name: "Spawned 1 agent" }));
 		const line = screen.getByText(label).parentElement;
 		expect(line?.querySelector(".animate-spin") !== null).toBe(spinning);
 	});
 
-	it("draws a report batch as one line that opens to its rows, and the orchestrator's answer as a normal reply", async () => {
+	it("draws a report batch as visible coordination rows, and the orchestrator's answer as a normal reply", async () => {
 		renderOrchestrator([
 			report("t1", 1, "[done] [Check regressions](ao://sessions/proj/proj-288)\nOne strong candidate: #7043\nScreened 58 PRs."),
 			command("t1", 1, "gh pr merge 7054"),
 			reply("t1", 2, "Merged [#7054](https://github.com/o/r/pull/7054)."),
 		]);
 
-		const line = screen.getByRole("button", { name: "1 Agent Report" });
-		expect(line).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByTestId("worker-update")).not.toBeInTheDocument();
-		await userEvent.click(line);
-		const row = screen.getByTestId("worker-update");
+		const row = screen.getByTestId("message-row");
 		expect(row).toHaveTextContent("Check regressions");
 		expect(row).toHaveTextContent("One strong candidate: #7043");
 		expect(screen.queryByText(/Reports since your previous turn/)).not.toBeInTheDocument();
@@ -233,7 +225,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 	});
 
-	it("draws an older worker message that names its sender only in its prefix as a row titled by the session", () => {
+	it("draws an older worker message that names its sender only in its prefix as a row titled by the sender ID", () => {
 		const workspaces = [{
 			id: "proj", name: "proj", path: "/tmp/proj",
 			sessions: [{ id: "proj-187", workspaceId: "proj", title: "PR 5051 rebase", provider: "codex", kind: "worker", status: "idle", prs: [] }],
@@ -243,11 +235,11 @@ describe("orchestrator worker updates", () => {
 			reply("t1", 2, "Noted."),
 		], vi.fn(), workspaces);
 
-		const row = screen.getByTestId("worker-update");
-		expect(row).toHaveTextContent("PR 5051 rebase");
+		const row = screen.getByTestId("message-row");
+		expect(row).toHaveTextContent("proj-187");
 		expect(row).toHaveTextContent("Rebased #5051");
-		expect(row).not.toHaveTextContent("[from");
-		expect(within(row).getByRole("link", { name: "PR 5051 rebase" })).toHaveAttribute("href", "ao://sessions/proj/proj-187");
+		expect(row.querySelector("[data-message-body]")).not.toHaveTextContent("[from");
+		expect(within(row).getByRole("link", { name: "proj-187" })).toHaveAttribute("href", "ao://sessions/proj/proj-187");
 	});
 
 	it("draws AO's task-naming prompt as the name it produced", () => {
@@ -275,7 +267,7 @@ describe("orchestrator worker updates", () => {
 
 		expect(screen.getByText("How is it going?")).toBeInTheDocument();
 		expect(screen.queryByTestId("worker-reports")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("worker-update")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("message-row")).not.toBeInTheDocument();
 		expect(screen.queryByText(/iOS pages/)).not.toBeInTheDocument();
 	});
 
@@ -309,16 +301,7 @@ describe("orchestrator worker updates", () => {
 			</QueryClientProvider>,
 		);
 
-		await userEvent.click(screen.getByRole("button", { name: /^1 Agent Report/ }));
 		expect(screen.getByText("iOS pages")).toBeInTheDocument();
-	});
-
-	it("draws one logo per sender on the reports line", () => {
-		const entries = [1, 2, 3, 4].map((n) => `[done] [Menus](ao://sessions/proj/proj-285)\nStep ${n}.`).join("\n\n");
-		renderOrchestrator([report("t1", 1, entries), reply("t1", 2, "Noted.")]);
-		const line = screen.getByRole("button", { name: /^4 Agent Reports/ });
-		expect(line.querySelectorAll("[data-report-logo]")).toHaveLength(1);
-		expect(line).not.toHaveTextContent("...");
 	});
 
 	it("still shows the work of a turn that answered with tools only", async () => {
@@ -327,8 +310,7 @@ describe("orchestrator worker updates", () => {
 			command("t1", 1, "gh pr merge 7054"),
 		]);
 
-		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
-		expect(screen.getByTestId("worker-update")).toHaveTextContent("Menus");
+		expect(screen.getByTestId("message-row")).toHaveTextContent("Menus");
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 	});
@@ -343,22 +325,22 @@ describe("agent messages in a worker chat", () => {
 		],
 	}] as unknown as WorkspaceSummary[];
 	const sent = (text: string, sender: string): ConversationMessage => ({
-		...automation("t1", 1, `[from ${sender}] ${text}`), senderSessionId: sender, senderProjectId: "proj",
+		...automation("t1", 1, `[from ${sender}] ${text}`), senderSessionId: sender, senderProjectId: "proj", senderDisplayName: sender === "proj-1" ? "Orchestrator" : "Sibling worker",
 	});
 
 	it("draws the orchestrator's message under its name, linked to its session", () => {
 		renderOrchestrator([sent("Keep the draft local until Dhruv approves.", "proj-1"), reply("t1", 2, "Kept it local.")], vi.fn(), workspaces, "worker");
 
-		const message = screen.getByTestId("agent-message");
+		const message = screen.getByTestId("message-row");
 		expect(message).toHaveTextContent("Keep the draft local until Dhruv approves.");
-		expect(message).not.toHaveTextContent("[from");
+		expect(message.querySelector("[data-message-body]")).not.toHaveTextContent("[from");
 		expect(within(message).getByRole("link", { name: "Orchestrator" })).toHaveAttribute("href", "ao://sessions/proj/proj-1");
 	});
 
-	it("marks the paths in its plain prose as code and links the sessions it names", () => {
-		renderOrchestrator([sent("Compare /tmp/proj/.ao/shot.png with proj-7, then report.", "proj-1"), reply("t1", 2, "On it.")], vi.fn(), workspaces, "worker");
+	it("preserves authored code and session links", () => {
+		renderOrchestrator([sent("Compare `/tmp/proj/.ao/shot.png` with [proj-7](ao://sessions/proj/proj-7), then report.", "proj-1"), reply("t1", 2, "On it.")], vi.fn(), workspaces, "worker");
 
-		const message = screen.getByTestId("agent-message");
+		const message = screen.getByTestId("message-row");
 		expect(within(message).getByText("/tmp/proj/.ao/shot.png").tagName).toBe("CODE");
 		expect(within(message).getByRole("link", { name: "proj-7" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 		expect(message).toHaveTextContent("Compare /tmp/proj/.ao/shot.png with proj-7, then report.");
@@ -367,7 +349,7 @@ describe("agent messages in a worker chat", () => {
 	it("keeps an authored reference link to its own target", () => {
 		renderOrchestrator([sent("See [proj-7][target].\n\n[target]: ao://sessions/proj/proj-1", "proj-1"), reply("t1", 2, "Ok.")], vi.fn(), workspaces, "worker");
 
-		const links = within(screen.getByTestId("agent-message")).getAllByRole("link", { name: "proj-7" });
+		const links = within(screen.getByTestId("message-row")).getAllByRole("link", { name: "proj-7" });
 		expect(links).toHaveLength(1);
 		expect(links[0]).toHaveAttribute("href", "ao://sessions/proj/proj-1");
 	});
@@ -391,15 +373,15 @@ describe("agent messages in a worker chat", () => {
 	it("names a sibling worker by its task", () => {
 		renderOrchestrator([sent("Rebased on main.", "proj-7"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
-		const message = screen.getByTestId("agent-message");
+		const message = screen.getByTestId("message-row");
 		expect(message).toHaveTextContent("Rebased on main.");
 		expect(within(message).getByRole("link", { name: "Sibling worker" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	});
 
-	it("leaves a message whose sender this chat cannot find as it was", () => {
+	it("keeps a message whose sender this chat cannot find as a coordination row", () => {
 		renderOrchestrator([sent("Rebased on main.", "proj-404"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
-		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		expect(screen.getByTestId("message-row")).toBeInTheDocument();
 		expect(screen.getByText("Rebased on main.")).toBeInTheDocument();
 	});
 });
@@ -410,11 +392,11 @@ describe("messages an outside tool relayed", () => {
 	it("draws an automation message under the tool's name, without its prefix or tag", () => {
 		renderOrchestrator([automation("t1", 1, `[via Grok Bot #191450] ${ask}`), reply("t1", 2, "Two PRs merged.")]);
 
-		const message = screen.getByTestId("agent-message");
+		const message = screen.getByTestId("message-row");
 		expect(message).toHaveTextContent("Grok Bot");
 		expect(message).toHaveTextContent(ask);
-		expect(message).not.toHaveTextContent("[via");
-		expect(message).not.toHaveTextContent("191450");
+		expect(message.querySelector("[data-message-body]")).not.toHaveTextContent("[via");
+		expect(message.querySelector("[data-message-body]")).not.toHaveTextContent("191450");
 		expect(screen.queryByText("automation")).not.toBeInTheDocument();
 		// The orchestrator's answer stays a full reply: the tool asked, not a worker.
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
@@ -423,7 +405,7 @@ describe("messages an outside tool relayed", () => {
 	it("draws one AO stored as the human's the same way, instead of as the user's bubble", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), origin: "human" }, reply("t1", 2, "Two PRs merged.")]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent(`Grok Bot${ask}`);
+		expect(screen.getByTestId("message-row")).toHaveTextContent(ask);
 	});
 
 	it("draws a steer it sent into a running turn the same way", () => {
@@ -437,12 +419,12 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Stopped."),
 		]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
+		expect(screen.getByTestId("message-row")).toHaveTextContent("Stop that.");
 	});
 
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 
-		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		expect(screen.getByTestId("message-row")).toBeInTheDocument();
 	});
 });

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { CoordinationPost } from "./CoordinationPost";
 import { readCompletionPost, readQueuePost } from "./coordination-post";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
@@ -31,7 +31,6 @@ function receipt(outcome = "completed", joined = false, response = "The accessib
 	].join("\n");
 }
 
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { vi.restoreAllMocks(); cleanup(); vi.unstubAllEnvs(); });
 
 it("shows a queued resume without claiming the lead already resumed", () => {
@@ -221,8 +220,8 @@ it.each(["future_state", "constructor"])("keeps an unfamiliar %s report state re
 });
 
 // Work-queue launch delivers a deferred automation message with task-owned paths.
-it.each([["1", true], ["1", false], ["0", false]] as const)("shows queued assignment files from the receiving task on its host (thin=%s, sender=%s)", async (thin, sender) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", thin);
+it.each([true, false])("shows queued assignment files from the receiving task on its host (sender=%s)", async (sender) => {
+
 	const brief = "Implement the attached specification. ".repeat(100);
 	const text = `${sender ? '[from proj-7 "Orchestrator"] ' : ""}${brief}\n\nAttached files (read these files in the workspace for context):\n- .ao/attachments/attachment-1.txt\n- .ao/attachments/attachment-2.png`;
 	const assignment = sender ? message(text) : { ...message(text), senderSessionId: undefined, senderProjectId: undefined, senderDisplayName: undefined };

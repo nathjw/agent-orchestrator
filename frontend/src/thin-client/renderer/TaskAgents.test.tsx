@@ -154,7 +154,7 @@ function setup(session?: WorkspaceSession, hostId = "asb") {
 	);
 }
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	supported = true;
 	agents = [
 		{

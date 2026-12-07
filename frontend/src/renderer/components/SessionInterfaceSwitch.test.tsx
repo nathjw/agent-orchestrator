@@ -200,7 +200,7 @@ describe("SessionInterfaceSwitchDialog", () => {
 		expect(screen.getByRole("dialog")).toHaveTextContent("Completed messages and tool work stay in the agent's context");
 	});
 
-	it("requires an explicit Terminal stop for Cloud without claiming the agent is busy", () => {
+	it("requires an explicit Terminal stop before opening Chat", () => {
 		const onChoose = vi.fn();
 		render(
 			<SessionInterfaceSwitchDialog
@@ -213,7 +213,7 @@ describe("SessionInterfaceSwitchDialog", () => {
 		);
 
 		const dialog = screen.getByRole("dialog", { name: "Switch to Chat UI?" });
-		expect(dialog).toHaveTextContent("Orchestrator cannot verify whether this Terminal is idle.");
+		expect(dialog).toHaveTextContent("Orchestrator will stop the Terminal CLI, then reopen this conversation in Chat. Running work will be interrupted.");
 		expect(within(dialog).queryByRole("button", { name: /^Finish work, then switch/ })).not.toBeInTheDocument();
 		const action = within(dialog).getByRole("button", { name: /^Terminate and then switch/ });
 		expect(onChoose).not.toHaveBeenCalled();

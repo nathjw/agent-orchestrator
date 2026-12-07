@@ -1,9 +1,9 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
 import { NotificationCenter } from "./NotificationCenter";
-import { sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
+import { useUiStore } from "../stores/ui-store";
 
 /**
  * The one page topbar. Every center-panel page (board, automations, archive,
@@ -55,7 +55,7 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 				{showControls ? (
 					<PageTopbarActions className="panel-topbar-controls" data-testid="panel-topbar-controls">
 						<div className="contents" ref={setActionsHost} />
-						{import.meta.env.VITE_AO_THIN_CLIENT !== "1" ? <NotificationCenter style={noDragStyle} /> : null}
+
 					</PageTopbarActions>
 				) : null}
 			</div>
@@ -67,16 +67,6 @@ export function PageTopbarSurface({ children, notifications = false }: { childre
 export function PageTopbarTrailingAction({ children }: { children: ReactNode }) {
 	const host = useContext(TopbarTrailingActionsContext);
 	return host ? createPortal(children, host) : null;
-}
-
-// Linux's fixed navigation cluster extends beyond the collapsed sidebar.
-// macOS clearance comes from the center-panel-titlebar CSS; Windows has its
-// own titlebar above the panel.
-function usePageTopbarPaddingLeft() {
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	return import.meta.env.VITE_AO_THIN_CLIENT !== "1" && !isSidebarOpen && isLinuxPlatform()
-		? "calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset))"
-		: "var(--space-4_5)";
 }
 
 function PageTopbarFrame({ className, ...props }: ComponentProps<"header">) {
@@ -96,7 +86,7 @@ export function PageTopbar({
 	/** High-value page actions, right-aligned. */
 	actions?: ReactNode;
 }) {
-	const paddingLeft = usePageTopbarPaddingLeft();
+	const paddingLeft = "var(--space-4_5)";
 	return (
 		<PageTopbarFrame
 			className={cn("workspace-topbar-container center-panel-titlebar relative z-chrome gap-3 border-b border-border-strong pr-(--gap-topbar-control)", className)}

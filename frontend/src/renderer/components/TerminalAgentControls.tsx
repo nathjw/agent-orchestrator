@@ -42,9 +42,7 @@ export function TerminalAgentPickerRow({
 		const switched = providerSwitch.mutateAsync({ targetHarness, model, effort: switchEffort(pending), fastMode, ultracode, autoCompactWindow });
 		void switched
 			.then(() => { setPending(undefined); closeMenu(); })
-			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), import.meta.env.VITE_AO_THIN_CLIENT === "1"
-				? { tone: "error", placement: "top-center", durationMs: 0, dismissible: true, details: errorDetails(error) }
-				: "error"));
+			.catch((error) => showGlobalToast(t("agentSwitch.switchFailed"), apiErrorMessage(error), { tone: "error", placement: "top-center", durationMs: 0, dismissible: true, details: errorDetails(error) }));
 	};
 	const target = pending ? [agentLabel(pending.harness), pending.modelLabel].filter(Boolean).join(" · ") : "";
 	// One bordered bar under the picked agent's settings: what it switches to, Switch, cancel.

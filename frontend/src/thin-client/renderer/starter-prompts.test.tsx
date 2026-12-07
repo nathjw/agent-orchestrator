@@ -6,7 +6,7 @@ import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
 import { saveStarterPrompts } from "./session-preferences";
 
-beforeEach(() => { localStorage.clear(); vi.stubEnv("VITE_AO_THIN_CLIENT", "1"); });
+beforeEach(() => { localStorage.clear();  });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); localStorage.clear(); });
 const empty = { ...chatFixture, items: [], turns: [], latestSequence: 0 };
 it("fills the composer with a custom prompt while keeping the original heading", async () => {

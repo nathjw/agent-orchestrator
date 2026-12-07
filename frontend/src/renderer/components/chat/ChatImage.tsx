@@ -44,7 +44,7 @@ const ImageViewerContext = createContext<ImageViewer | null>(null);
 
 /** One gallery per thin-client transcript; other chats and composer drafts stay separate. */
 export function ChatImageViewerScope({ children }: { children: ReactNode }) {
-	return import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ChatImageViewerProvider>{children}</ChatImageViewerProvider> : children;
+	return <ChatImageViewerProvider>{children}</ChatImageViewerProvider>;
 }
 
 function ChatImageViewerProvider({ children }: { children: ReactNode }) {
@@ -280,7 +280,6 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 	toolbarActions?: ReactNode;
 }) {
 	const { t } = useTranslation();
-	const maximized = import.meta.env.VITE_AO_THIN_CLIENT === "1";
 	const content = useRef<HTMLDivElement>(null);
 	const navigate = (offset: number) => {
 		// A navigation button can become disabled at either end. Keep focus
@@ -300,8 +299,8 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 				ref={content}
 				onOpenAutoFocus={(event) => { event.preventDefault(); content.current?.focus({ preventScroll: true }); }}
 				aria-describedby={undefined}
-				className={maximized ? "z-overlay h-svh w-screen max-w-none gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:rounded-none" : "z-overlay w-max max-w-[calc(100vw-4rem)] gap-0 bg-popover p-2 pt-10"}
-				showCloseButton={!maximized}
+				className="z-overlay h-svh w-screen max-w-none gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:rounded-none"
+				showCloseButton={false}
 				onCloseAutoFocus={restoreFocus}
 				onEscapeKeyDown={(event) => event.stopPropagation()}
 				onKeyDown={(event) => {
@@ -313,7 +312,7 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 					navigate(event.key === "ArrowLeft" ? -1 : 1);
 				}}
 			>
-				{maximized ? <div className={cn("flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-2", isMacPlatform() && "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html:has(.native-fullscreen)_&]:min-h-9 [html:has(.native-fullscreen)_&]:pl-2")}>
+				<div className={cn("flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-2", isMacPlatform() && "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html:has(.native-fullscreen)_&]:min-h-9 [html:has(.native-fullscreen)_&]:pl-2")}>
 					<DialogTitle className="min-w-0 flex-1 truncate text-sm">{label || t("chat.image.untitled")}</DialogTitle>
 					{gallery && gallery.count > 1 ? <>
 						<span aria-live="polite" aria-atomic="true" className="text-xs tabular-nums text-muted-foreground">{gallery.index + 1} / {gallery.count}</span>
@@ -322,17 +321,11 @@ export function ChatImageDialog({ open, onOpenChange, url, label, gallery, onRes
 					</> : null}
 					{toolbarActions}
 					<DialogClose asChild><Button variant="ghost" size="icon-sm" aria-label={t("common.close")}><X aria-hidden="true" className="size-icon-sm" /></Button></DialogClose>
-				</div> : <DialogTitle className="sr-only">{label || t("chat.image.untitled")}</DialogTitle>}
+				</div>
 				<ChatImageMenu url={url} label={label}>
-					{maximized ? <div className="flex min-h-0 flex-1 items-center justify-center p-2">
+					<div className="flex min-h-0 flex-1 items-center justify-center p-2">
 						{children ?? (failedSrc === url ? <p role="status" className="text-sm text-muted-foreground">{t("files.imagePreviewFailed")}</p> : <img key={url} crossOrigin={mediaCrossOrigin(url)} src={url} alt={label} onError={() => setFailedSrc(url)} className="size-full min-h-0 min-w-0 object-contain" />)}
-					</div> :
-					<img
-						crossOrigin={mediaCrossOrigin(url)}
-						src={url}
-						alt={label}
-						className="block max-h-[calc(100svh-8rem)] max-w-full rounded-md object-contain"
-					/>}
+					</div>
 				</ChatImageMenu>
 			</DialogContent>
 		</Dialog>

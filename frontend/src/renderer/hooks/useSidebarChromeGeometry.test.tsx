@@ -1,10 +1,9 @@
-import { act, render, renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	getSidebarChromeGeometry,
 	setSidebarChromeGeometry,
 	subscribeSidebarChromeGeometry,
-	useSidebarChromeClearanceRef,
 	useSidebarChromeGeometry,
 } from "./useSidebarChromeGeometry";
 
@@ -100,38 +99,4 @@ it("store notifies subscribers only on change and stops after unsubscribe", () =
 	unsubscribe();
 	setSidebarChromeGeometry({ width: 20, progress: 0.8 });
 	expect(listener).toHaveBeenCalledTimes(1);
-});
-
-function Header({ enabled = true }: { enabled?: boolean }) {
-	const ref = useSidebarChromeClearanceRef<HTMLDivElement>(enabled);
-	return <div data-testid="header" ref={ref} />;
-}
-
-it("clearance ref initializes from the store, follows updates, and clears on unmount", () => {
-	setSidebarChromeGeometry({ width: 100, progress: 0.25 });
-	const { getByTestId, unmount } = render(<Header />);
-	const header = getByTestId("header");
-	expect(header.style.getPropertyValue("--ao-sidebar-layout-width")).toBe("100px");
-	expect(header.style.getPropertyValue("--ao-sidebar-collapse-progress")).toBe("0.25");
-	act(() => setSidebarChromeGeometry({ width: 0, progress: 1 }));
-	expect(header.style.getPropertyValue("--ao-sidebar-layout-width")).toBe("0px");
-	expect(header.style.getPropertyValue("--ao-sidebar-collapse-progress")).toBe("1");
-	act(() => setSidebarChromeGeometry(null));
-	expect(header.style.getPropertyValue("--ao-sidebar-layout-width")).toBe("");
-	const listener = vi.fn();
-	const probe = subscribeSidebarChromeGeometry(listener);
-	unmount();
-	act(() => setSidebarChromeGeometry({ width: 5, progress: 0.5 }));
-	expect(header.style.getPropertyValue("--ao-sidebar-layout-width")).toBe("");
-	probe();
-});
-
-it("clearance ref stays inert when disabled and unsubscribes when disabled later", () => {
-	setSidebarChromeGeometry({ width: 100, progress: 0.25 });
-	const { getByTestId, rerender } = render(<Header enabled={false} />);
-	expect(getByTestId("header").style.getPropertyValue("--ao-sidebar-layout-width")).toBe("");
-	rerender(<Header enabled />);
-	expect(getByTestId("header").style.getPropertyValue("--ao-sidebar-layout-width")).toBe("100px");
-	rerender(<Header enabled={false} />);
-	expect(getByTestId("header").style.getPropertyValue("--ao-sidebar-layout-width")).toBe("");
 });

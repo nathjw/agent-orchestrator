@@ -226,7 +226,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		toSettledPayload,
 	} = useFileAttachments();
 	const isStandalone = projectId === STANDALONE_WORKSPACE_ID;
-	const sessionDefaults = useSessionDefaults(import.meta.env.VITE_AO_THIN_CLIENT === "1" && isStandalone ? hostId : undefined);
+	const sessionDefaults = useSessionDefaults(isStandalone ? hostId : undefined);
 	// Choices belong to this draft only; new tasks always start from configured defaults.
 	const agentDrafts = useMemo<Record<string, AgentDraft>>(() => ({}), [hostId, projectId, taskParentId]);
 	useEffect(() => {
@@ -699,7 +699,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 					model: requestedModel,
 					// Only explicit Codex picks set this; agent changes reset it, and TUI retries preserve it.
 					effort: requestedEffort,
-					mode: interfaceMode ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? submitMode : undefined),
+					mode: interfaceMode ?? submitMode,
 					approvalMode: requestedApproval ?? launchApproval,
 					accountId,
 				}),
@@ -917,13 +917,13 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		} : undefined,
 		// The interface a plain send starts in, including the Settings default.
 		effectiveInterface: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
-		interfaceControl: import.meta.env.VITE_AO_THIN_CLIENT === "1" ? {
+		interfaceControl: {
 			value: (submitMode ?? settings?.defaultSessionMode ?? "tui") as "chat" | "tui",
 			onChange: setInterfaceOverride,
 			chatAvailable,
 			terminalAvailable: !isChatOnlyAgent(selectedAgent),
 			disabled: isSubmitting || !hostConnected || !selectedAgent || !settings,
-		} : undefined,
+		},
 		refreshModels: refreshSelectedModels,
 		preparedSessionId,
 		submitMode,

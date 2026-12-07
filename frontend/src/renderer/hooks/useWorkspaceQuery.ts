@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { apiClient, apiErrorCode } from "../lib/api-client";
 import { toReviewerHarnessId } from "../lib/reviewer-harnesses";
 import { aoBridge } from "../lib/bridge";
 import { clientForHost } from "../lib/host-clients";
@@ -32,12 +32,6 @@ import {
 
 function standaloneWorkspaceName(): string {
 	return appI18n.t("standalone.workspaceName");
-}
-
-function placeStandaloneWorkspaceLast(workspaces: WorkspaceSummary[]): WorkspaceSummary[] {
-	const standalone = workspaces.find((workspace) => workspace.id === STANDALONE_WORKSPACE_ID);
-	if (!standalone) return workspaces;
-	return [...workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID), standalone];
 }
 
 function toPullRequestFacts(pr: components["schemas"]["SessionPRFacts"]): PullRequestFacts {
@@ -92,7 +86,7 @@ export function toWorkspaceSession(
 		terminalGeneration: session.terminalGeneration,
 		workspaceId: project.id,
 		workspaceName: project.name,
-		title: import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.kind === "orchestrator" ? "Orchestrator" : session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
+		title: session.kind === "orchestrator" ? "Orchestrator" : session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
 		issueId: session.issueId,
 		provider: toAgentProvider(session.harness),
 		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
@@ -130,7 +124,7 @@ export function toWorkspaceSession(
 		chatProviderPreserved: session.chatProviderPreserved,
 		needsResume: session.needsResume,
 		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
-		autoInjectReview: import.meta.env.VITE_AO_THIN_CLIENT === "1" ? session.autoInjectReview : session.autoInjectReview ?? true,
+		autoInjectReview: session.autoInjectReview,
 		autoInjectCI: session.autoInjectCI ?? true,
 		createdAt: session.createdAt,
 		updatedAt: session.updatedAt,
@@ -168,126 +162,9 @@ export function workspaceStatusesChecking(workspaces: WorkspaceSummary[] | undef
 		false
 	);
 }
-function toLocalWorkspaceSession(
-	session: components["schemas"]["ControllersSessionView"],
-	workspaceId: string,
-	workspaceName: string,
-): WorkspaceSession {
-	const status = toSessionStatus(session.status, session.isTerminated);
-	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
-	const kanbanColumn = toKanbanColumn(session.kanbanColumn, status);
-	const activity = toSessionActivity(session.activity);
-	return {
-		id: session.id,
-		terminalHandleId: session.terminalHandleId,
-		terminalGeneration: session.terminalGeneration,
-		workspaceId,
-		workspaceName,
-		title: session.terminalTitle ?? session.displayName ?? session.issueId ?? session.id,
-		issueId: session.issueId,
-		provider: toAgentProvider(session.harness),
-		reviewerHarness: toReviewerHarnessId(session.reviewerHarness),
-		reviewerConfig: session.reviewerConfig
-			? {
-					model: session.reviewerConfig.model ?? undefined,
-					mode: session.reviewerConfig.mode ?? undefined,
-					effort: session.reviewerConfig.effort ?? undefined,
-					permissions: session.reviewerConfig.permissions ?? undefined,
-				}
-			: undefined,
-		autoReviewEnabled: session.autoReviewEnabled ?? false,
-		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
-		// Carried through verbatim: the session surface must render from
-		// the mode this session was created with, not from the current default.
-		mode: session.mode === "chat" ? "chat" : "tui",
-		branch: session.branch || undefined,
-		status,
-		scmStatus,
-		kanbanColumn,
-		displayStatus: session.displayStatus || undefined,
-		provisionState: session.provisionState,
-		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
-		provisionError: session.provisionError || undefined,
-		provisionSteps: session.provisionSteps?.map((step) => ({
-			id: step.id,
-			status: step.status,
-			startedAt: step.startedAt ?? undefined,
-			endedAt: step.endedAt ?? undefined,
-		})),
-		branchState: session.branchState,
-		branchNaming: session.branchNaming,
-		isTerminated: session.isTerminated,
-		workspaceCleanup: session.workspaceCleanup,
-		needsResume: session.needsResume,
-		workspaceCleanupReportOnly: session.workspaceCleanupReportOnly,
-		terminateOnPrMerge: session.terminateOnPrMerge ?? false,
-		autoInjectReview: session.autoInjectReview ?? true,
-		autoInjectCI: session.autoInjectCI ?? true,
-		createdAt: session.createdAt,
-		updatedAt: session.updatedAt,
-		lastUserMessageAt: session.lastUserMessageAt ?? undefined,
-		lastInteractionAt: session.lastInteractionAt ?? undefined,
-		activity,
-		isPinned: session.isPinned ?? false,
-		pinnedAt: session.pinnedAt ?? undefined,
-		prs: (session.prs ?? []).map(toPullRequestFacts),
-		outputType: session.outputType,
-		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
-		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
-	};
-}
-
-class DaemonNotReadyError extends Error {
-	constructor() {
-		super("Orchestrator daemon API is not ready");
-	}
-}
 
 async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return [];
-	if (!hasTrustedApiBaseUrl()) {
-		throw new DaemonNotReadyError();
-	}
-
-	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
-		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions")]);
-
-	if (projectsError || sessionsError) {
-		throw projectsError ?? sessionsError;
-	}
-
-	const sessions = sessionsData?.sessions ?? [];
-	const standaloneName = standaloneWorkspaceName();
-	const projects = (projectsData?.projects ?? []).map((project) => {
-		const kind = toProjectKind(project.kind);
-		return {
-			id: project.id,
-			name: project.name,
-			kind,
-			path: project.path,
-			folderMissing: project.folderMissing,
-			autoSpawnPauses: project.autoSpawnPauses,
-			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
-			sessions: sessions
-				.filter((session) => session.projectId === project.id)
-				.map((session) => toWorkspaceSession(session, project)),
-		};
-	});
-	const standalone: WorkspaceSummary = {
-		id: STANDALONE_WORKSPACE_ID,
-		name: standaloneName,
-		kind: STANDALONE_PROJECT_KIND,
-		path: "Not attached to a project",
-		sessions: sessions
-			.filter((session) => !session.projectId)
-			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName)),
-	};
-	// A project the user just removed stays gone while the daemon tears it down.
-	const workspaces = applyOptimisticProjectRemovals(
-		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
-	);
-	// Pending optimistic kills must survive CDC/refetch while the daemon kill is in flight.
-	return applyOptimisticSessionKills(workspaces) ?? workspaces;
+	return [];
 }
 
 async function fetchRemoteProjects(hostId: string) {
@@ -363,21 +240,12 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 	return toRemoteWorkspaces(hostId, projects, sessions);
 }
 
-// Shared so route loaders can prefetch via queryClient.ensureQueryData (paired
-// with the router's defaultPreload: "intent") and the hook reads the same cache.
-// No refetchInterval here: every observer that carries one runs its own timer,
-// and timers started at different mount times do not dedupe. With ~18
-// subscribers that meant several /projects + /sessions fetches per tick.
-// useWorkspacePolling() is the single owner of the interval.
+// An unscoped workspace has no daemon. Shared views observe an empty list
+// until they have an explicit connected host.
 export const workspaceQueryOptions = {
 	queryKey: workspaceQueryKey,
 	queryFn: fetchWorkspaces,
-	// Retrying before the daemon is up only parks the query in a 1s backoff.
-	// Fetches started meanwhile (the ready-time invalidation, the shell's startup
-	// fetch) join that backoff instead of running, which held the first
-	// /projects + /sessions about 0.75s past "daemon listening" on cold launch.
-	// Fail fast instead; the daemon status change refetches.
-	retry: (failureCount: number, error: Error) => !(error instanceof DaemonNotReadyError) && failureCount < 1,
+	retry: false,
 	staleTime: 10_000,
 };
 

@@ -41,7 +41,7 @@ describe("useSessionLinkNavigation", () => {
 	}
 
 	it("verifies an omitted task agent and opens its retained artifact with the right owner", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead", isTerminated: true, taskAgentArchived: true } } });
 		const { result } = remoteLink();
 		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/my%20report.md")).toBe(true));
@@ -60,7 +60,7 @@ describe("useSessionLinkNavigation", () => {
 		expect(mocks.navigate).toHaveBeenCalledWith("project", "agent", "box-a");
 	});
 	it("also uses the agent's artifact owner when the task agent is already cached", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const client = new QueryClient();
 		client.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [{ id: "agent", taskParentId: "lead" }] }]);
 		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -74,7 +74,7 @@ describe("useSessionLinkNavigation", () => {
 	});
 
 	it("keeps repeated artifact clicks on the selected agent route", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.history.push("/host/box-a/project/project/session/lead?agent=agent");
 		mocks.history.flush();
 		const index = mocks.history.location.state.__TSR_index;
@@ -87,7 +87,7 @@ describe("useSessionLinkNavigation", () => {
 	});
 
 	it("opens a standalone task agent's artifact beside its transcript", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.get.mockResolvedValue({ data: { session: { id: "agent", taskParentId: "scratch" } } });
 		const { result } = remoteLink();
 		await act(async () => result.current("ao://sessions/__standalone__/agent/artifacts/report.md"));

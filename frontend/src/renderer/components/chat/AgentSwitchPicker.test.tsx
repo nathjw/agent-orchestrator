@@ -307,7 +307,7 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		await user.click(screen.getByRole("menuitem", { name: /Agent/ }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Codex" }));
-		expect(onPendingChange).toHaveBeenCalledWith({ harness: "codex" });
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex" }));
 		expect(screen.queryAllByRole("menu")).toHaveLength(1);
 	});
 
@@ -357,8 +357,6 @@ describe("AgentModelPicker", () => {
 		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", model: "gpt-x" }));
 	});
 
-
-
 	it("shows the pending agent's own model and effort rows", async () => {
 		const user = userEvent.setup();
 		open({ harness: "codex" });
@@ -373,7 +371,6 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(await screen.findByText("Couldn't load Qwen's models: qwen failed to start: Cannot find module 'tree-sitter'")).toBeInTheDocument();
 	});
-
 
 	it("offers only the agent row for a terminal's running agent", async () => {
 		const user = userEvent.setup();

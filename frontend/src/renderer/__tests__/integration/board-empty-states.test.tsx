@@ -33,6 +33,15 @@ vi.mock("../../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnOrchestratorMock,
 }));
 
+const fixtureHosts = vi.hoisted(() => ["test-host"]);
+vi.mock("../../lib/host-clients", () => ({
+	connectedHosts: () => fixtureHosts,
+	subscribeConnectedHosts: () => () => {},
+	labelForHost: () => "Test host",
+	clientForHost: () => ({ GET: getMock }),
+	clientForSessionHost: () => ({ GET: getMock }),
+}));
+
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: getMock },
 	apiErrorCode: () => undefined,
@@ -69,7 +78,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { SessionsBoard } from "../../components/SessionsBoard";
-import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
+import { remoteWorkspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { ShellProvider, type ShellContextValue } from "../../lib/shell-context";
 import { useUiStore } from "../../stores/ui-store";
@@ -133,7 +142,6 @@ const orchestratorSession: Session = {
 	prs: [],
 };
 
-
 // Kept from the latest renderBoard call so tests can rerender with the same
 // providers (e.g. simulating a projectId route-param change on a mounted board).
 let lastQueryClient: QueryClient | null = null;
@@ -172,7 +180,7 @@ beforeEach(() => {
 
 describe("global board first launch", () => {
 
-	it("renders the board shell while the daemon is booting", async () => {
+	it("does not show local daemon startup on a remote board", async () => {
 		respondWith([], []);
 		lastQueryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		lastShell = {
@@ -183,21 +191,18 @@ describe("global board first launch", () => {
 		render(
 			<QueryClientProvider client={lastQueryClient}>
 				<ShellProvider value={lastShell}>
-					<SessionsBoard />
+					<SessionsBoard hostId="test-host" projectId="proj-1" />
 				</ShellProvider>
 			</QueryClientProvider>,
 		);
 
 		expect(await screen.findByTestId("board")).toBeInTheDocument();
-		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(screen.queryByTestId("daemon-startup-loader")).not.toBeInTheDocument();
 	});
-
-
-
 
 	it("keeps the columns once a project exists", async () => {
 		respondWith([project], [workerSession]);
-		renderBoard(<SessionsBoard />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
 		expect(screen.queryByText("New project")).not.toBeInTheDocument();
@@ -215,7 +220,7 @@ describe("global board first launch", () => {
 		render(
 			<QueryClientProvider client={lastQueryClient}>
 				<ShellProvider value={lastShell}>
-					<SessionsBoard />
+					<SessionsBoard hostId="test-host" projectId="proj-1" />
 				</ShellProvider>
 			</QueryClientProvider>,
 		);
@@ -229,7 +234,7 @@ describe("global board first launch", () => {
 describe("project board with no sessions", () => {
 	it("shows the task invitation instead of empty columns", async () => {
 		respondWith([project], []);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByText("No worker sessions yet")).toBeInTheDocument();
 		// Both launchers remain reachable from the empty-state invitation.
@@ -242,7 +247,7 @@ describe("project board with no sessions", () => {
 	it("surfaces the daemon error when spawning the orchestrator fails", async () => {
 		respondWith([project], []);
 		spawnOrchestratorMock.mockRejectedValue(new Error("branch is already checked out in another worktree"));
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText("No worker sessions yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
@@ -257,27 +262,27 @@ describe("project board with no sessions", () => {
 			code: "CHAT_DRIVER_UNAVAILABLE",
 		});
 		spawnOrchestratorMock.mockRejectedValueOnce(preflightError).mockResolvedValueOnce("proj-1-orchestrator");
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText("No worker sessions yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 		await userEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
 
-		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(1, "proj-1", false, undefined);
-		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(2, "proj-1", false, "tui");
+		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(1, "proj-1", false, undefined, undefined, "test-host");
+		expect(spawnOrchestratorMock).toHaveBeenNthCalledWith(2, "proj-1", false, "tui", undefined, "test-host");
 	});
 
 	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
 		const unconfiguredProject = { ...project, orchestratorAgent: undefined };
 		respondWith([unconfiguredProject], []);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText("No worker sessions yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
 		await userEvent.click(spawnButton);
 
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
+		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1", hostId: "test-host" });
 		expect(navigateMock).not.toHaveBeenCalled();
 		expect(spawnOrchestratorMock).not.toHaveBeenCalled();
 	});
@@ -289,8 +294,9 @@ describe("project board with no sessions", () => {
 			.setOrchestratorStartupError(
 				"proj-1",
 				"Project added, but orchestrator did not start: branch is already checked out in another worktree",
+				"test-host",
 			);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		// The header copy yields to the center invitation once the empty board resolves.
 		await screen.findByTestId("project-board-empty");
@@ -300,14 +306,14 @@ describe("project board with no sessions", () => {
 
 	it("shows the starting orchestrator chat in place of the board while it starts in the background", async () => {
 		respondWith([project], []);
-		useUiStore.getState().setProjectProvisioning("proj-1", true);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		useUiStore.getState().setProjectProvisioning("proj-1", true, "test-host");
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByLabelText("Message the agent")).toBeInTheDocument();
 		expect(screen.getByLabelText("Message the agent").closest("form")).toHaveAttribute("data-starting", "true");
 		expect(screen.queryByTestId("board")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Spawn orchestrator agent" })).not.toBeInTheDocument();
-		act(() => useUiStore.getState().setProjectProvisioning("proj-1", false));
+		act(() => useUiStore.getState().setProjectProvisioning("proj-1", false, "test-host"));
 		expect(await screen.findByTestId("project-board-empty")).toBeInTheDocument();
 		expect(screen.queryByLabelText("Message the agent")).not.toBeInTheDocument();
 	});
@@ -319,9 +325,10 @@ describe("project board with no sessions", () => {
 			.setOrchestratorStartupError(
 				"proj-1",
 				"Project added, but orchestrator did not start: branch is already checked out in another worktree",
+				"test-host",
 			);
 		spawnOrchestratorMock.mockResolvedValue("proj-1-orchestrator");
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText(/Project added, but orchestrator did not start/);
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
@@ -330,7 +337,7 @@ describe("project board with no sessions", () => {
 		await waitFor(() =>
 			expect(screen.queryByText(/Project added, but orchestrator did not start/)).not.toBeInTheDocument(),
 		);
-		expect(useUiStore.getState().orchestratorStartupErrors["proj-1"]).toBeUndefined();
+		expect(useUiStore.getState().orchestratorStartupErrors["remote:test-host:proj-1"]).toBeUndefined();
 	});
 
 	it("clears a project creation startup error when switching projects", async () => {
@@ -341,20 +348,21 @@ describe("project board with no sessions", () => {
 			.setOrchestratorStartupError(
 				"proj-1",
 				"Project added, but orchestrator did not start: branch is already checked out in another worktree",
+				"test-host",
 			);
-		const { rerender } = renderBoard(<SessionsBoard projectId="proj-1" />);
+		const { rerender } = renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText(/Project added, but orchestrator did not start/);
 		rerender(
 			<QueryClientProvider client={lastQueryClient!}>
 				<ShellProvider value={lastShell!}>
-					<SessionsBoard projectId="proj-2" />
+					<SessionsBoard hostId="test-host" projectId="proj-2" />
 				</ShellProvider>
 			</QueryClientProvider>,
 		);
 
 		await screen.findByText("No worker sessions yet");
-		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["proj-1"]).toBeUndefined());
+		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["remote:test-host:proj-1"]).toBeUndefined());
 		expect(screen.queryByText(/Project added, but orchestrator did not start/)).not.toBeInTheDocument();
 	});
 
@@ -365,11 +373,12 @@ describe("project board with no sessions", () => {
 			.setOrchestratorStartupError(
 				"proj-1",
 				"Project added, but orchestrator did not start: branch is already checked out in another worktree",
+				"test-host",
 			);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText("No worker sessions yet");
-		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["proj-1"]).toBeUndefined());
+		await waitFor(() => expect(useUiStore.getState().orchestratorStartupErrors["remote:test-host:proj-1"]).toBeUndefined());
 		expect(screen.queryByText(/Project added, but orchestrator did not start/)).not.toBeInTheDocument();
 	});
 
@@ -377,7 +386,7 @@ describe("project board with no sessions", () => {
 		const otherProject: Project = { id: "proj-2", name: "other-app", path: "/repo/other-app" };
 		respondWith([project, otherProject], []);
 		spawnOrchestratorMock.mockRejectedValue(new Error("branch is already checked out in another worktree"));
-		const { rerender } = renderBoard(<SessionsBoard projectId="proj-1" />);
+		const { rerender } = renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		await screen.findByText("No worker sessions yet");
 		const [spawnButton] = screen.getAllByRole("button", { name: "Spawn orchestrator agent" });
@@ -387,7 +396,7 @@ describe("project board with no sessions", () => {
 		rerender(
 			<QueryClientProvider client={lastQueryClient!}>
 				<ShellProvider value={lastShell!}>
-					<SessionsBoard projectId="proj-2" />
+					<SessionsBoard hostId="test-host" projectId="proj-2" />
 				</ShellProvider>
 			</QueryClientProvider>,
 		);
@@ -397,7 +406,7 @@ describe("project board with no sessions", () => {
 
 	it("keeps the columns once the project has a session", async () => {
 		respondWith([project], [workerSession]);
-		renderBoard(<SessionsBoard projectId="proj-1" />);
+		renderBoard(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByText("fix the bug")).toBeInTheDocument();
 		expect(screen.queryByText("No worker sessions yet")).not.toBeInTheDocument();
@@ -410,13 +419,11 @@ describe("project board with no sessions", () => {
 describe("shared project board actions", () => {
 	function board(projectId = "proj-1") {
 		paramsMock.projectId = projectId;
-		return <SessionsBoard projectId={projectId} />;
+		return <SessionsBoard hostId="test-host" projectId={projectId} />;
 	}
 
 	function updateWorkers(sessions: WorkspaceSummary["sessions"]) {
-		act(() => lastQueryClient!.setQueryData<WorkspaceSummary[]>(workspaceQueryKey, (workspaces) =>
-			workspaces?.map((workspace) => workspace.id === "proj-1" ? { ...workspace, sessions } : workspace),
-		));
+		act(() => lastQueryClient!.setQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey("test-host"), (workspaces) => workspaces?.map((workspace) => ({ ...workspace, sessions }))));
 	}
 
 	it("keeps header action styling consistent as the center invitation appears and disappears", async () => {
@@ -472,9 +479,9 @@ describe("shared project board actions", () => {
 		for (const button of screen.getAllByRole("button", { name: "Spawn orchestrator agent" })) expect(button).toBeEnabled();
 		await userEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
 		await waitFor(() => expect(spawnOrchestratorMock).toHaveBeenCalledTimes(2));
-		expect(spawnOrchestratorMock).toHaveBeenLastCalledWith("proj-1", false, "tui");
+		expect(spawnOrchestratorMock).toHaveBeenLastCalledWith("proj-1", false, "tui", undefined, "test-host");
 		await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "orch-retry" },
+			to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "test-host", projectId: "proj-1", sessionId: "orch-retry" },
 		}));
 	});
 
@@ -505,7 +512,7 @@ describe("shared project board actions", () => {
 		else if (state === "error") getMock.mockResolvedValue({ error: new Error("Offline") });
 		else respondWith([], []);
 		renderBoard(board());
-		if (state === "missing") await waitFor(() => expect(lastQueryClient!.getQueryState(workspaceQueryKey)?.status).toBe("success"));
+		if (state === "missing") await waitFor(() => expect(lastQueryClient!.getQueryState(remoteWorkspaceQueryKey("test-host"))?.status).toBe("success"));
 		expect(screen.queryByTestId("project-board-empty")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "New task" })).toHaveClass("[--button-color:var(--primary)]");
 		expect(screen.getByRole("button", { name: "Spawn orchestrator agent" })).toHaveClass("before:bg-interactive-hover");

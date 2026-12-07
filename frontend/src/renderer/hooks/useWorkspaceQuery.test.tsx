@@ -3,7 +3,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { appI18n } from "../i18n";
-import type { WorkspaceSummary } from "../types/workspace";
 
 const { captureRendererEventMock, getMock, hasTrustedApiBaseUrlMock, remoteGetMock } = vi.hoisted(
 	() => ({
@@ -18,9 +17,9 @@ vi.mock("../lib/api-client", () => ({
 	apiClient: { GET: getMock },
 	hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
 }));
-vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: remoteGetMock }), connectedHosts: () => [], subscribeConnectedHosts: () => () => undefined }));
+vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: (path: string) => remoteGetMock(path) }), connectedHosts: () => [], subscribeConnectedHosts: () => () => undefined }));
 
-import { useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { useWorkspacePolling, useWorkspaceQuery as useUnscopedWorkspaceQuery, useRemoteHostWorkspacesQuery, useWorkspaceScope, useWorkspaceSession, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 
 it("preserves the existing local and remote workspace cache keys", () => {
 	expect(workspaceQueryKeyForHost()).toBe(workspaceQueryKey);
@@ -48,17 +47,17 @@ beforeEach(() => {
 	captureRendererEventMock.mockClear();
 	getMock.mockReset();
 	hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(true);
-	remoteGetMock.mockReset();
+	remoteGetMock.mockReset().mockImplementation(async (path: string) => ({ ...await getMock(path), response: { status: 500 } }));
 });
 
 describe("useWorkspaceQuery", () => {
-	it.each(["pending", "failed", "removed"])("keeps local workspace cleanup state %s", async (workspaceCleanup) => {
+	it.each(["pending", "failed", "removed"])("keeps host workspace cleanup state %s", async (workspaceCleanup) => {
 		respondWith({
 			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
 			sessions: { data: { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", statusReadiness: "ready",
 				activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" }, isTerminated: true, workspaceCleanup, prs: [] }] } },
 		});
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(result.current.data?.[0].sessions[0].workspaceCleanup).toBe(workspaceCleanup);
 	});
@@ -69,14 +68,14 @@ describe("useWorkspaceQuery", () => {
 			sessions: { data: { sessions: [{ id: "s1", projectId: "p1", harness: "codex", status: "working", statusReadiness,
 				activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" }, updatedAt: "2026-01-01T00:00:00Z", prs: [] }] } },
 		});
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(result.current.data?.[0].sessions[0]).toMatchObject({ status: "unknown", statusReadiness });
 		expect(result.current.data?.[0].sessions[0].activity).toBeUndefined();
 		expect(captureRendererEventMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps each artifact's inline URL, which the chat frames an HTML artifact from", async () => {
+	it("drops host-local inline URLs when projecting remote artifacts", async () => {
 		const inlineUrl = "http://ao-inline-artifact.x.localhost:3001/q3/report.html";
 		respondWith({
 			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
@@ -84,37 +83,16 @@ describe("useWorkspaceQuery", () => {
 				activity: { state: "active", lastActivityAt: "2026-01-01T00:00:00Z" }, updatedAt: "2026-01-01T00:00:00Z", prs: [],
 				artifactFiles: [{ path: "q3/report.html", name: "report.html", kind: "html", size: 12, updatedAt: "2026-01-01T00:00:00Z", inlineUrl }] }] } },
 		});
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
-		expect(result.current.data?.[0].sessions[0].artifactFiles?.[0]).toMatchObject({ path: "q3/report.html", inlineUrl });
+		expect(result.current.data?.[0].sessions[0].artifactFiles?.[0]).toMatchObject({ path: "q3/report.html", inlineUrl: undefined });
 	});
 
-	it("rejects workspace reads while the daemon base URL is untrusted", async () => {
-		hasTrustedApiBaseUrlMock.mockReturnValue(false);
-
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
-
-		await waitFor(() => expect(result.current.isError).toBe(true));
-		expect(result.current.error).toEqual(new Error("Orchestrator daemon API is not ready"));
+	it("keeps an unscoped workspace empty without requesting a local daemon", async () => {
+		const { result } = renderHook(() => useUnscopedWorkspaceQuery(), { wrapper });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(result.current.data).toEqual([]);
 		expect(getMock).not.toHaveBeenCalled();
-	});
-
-	it("fetches as soon as the daemon is ready instead of waiting out a retry backoff", async () => {
-		hasTrustedApiBaseUrlMock.mockReturnValue(false);
-		respondWith({ projects: { data: { projects: [{ id: "p1", name: "Project", path: "/p" }] } } });
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 60_000 } } });
-		const slowRetryWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-		);
-
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper: slowRetryWrapper });
-		await waitFor(() => expect(result.current.failureCount).toBe(1));
-
-		hasTrustedApiBaseUrlMock.mockReturnValue(true);
-		void queryClient.invalidateQueries({ queryKey: workspaceQueryKey }, { cancelRefetch: false });
-
-		await waitFor(() => expect(result.current.isSuccess).toBe(true), { timeout: 1_000 });
-		expect(result.current.data?.[0]).toMatchObject({ id: "p1" });
 	});
 
 	it("maps projects and their sessions, applying provider/status/title fallbacks", async () => {
@@ -175,7 +153,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		const [workspace] = result.current.data ?? [];
@@ -211,7 +189,7 @@ describe("useWorkspaceQuery", () => {
 			reviewerHarness: undefined,
 			status: "unknown",
 			branch: undefined,
-			autoInjectReview: true,
+			autoInjectReview: undefined,
 			autoInjectCI: true,
 		});
 	});
@@ -248,7 +226,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(result.current.data?.[0]).toMatchObject({
@@ -258,74 +236,6 @@ describe("useWorkspaceQuery", () => {
 		expect(result.current.data?.[0].sessions[0]).toMatchObject({
 			id: "scratch-worker-1",
 			branch: undefined,
-		});
-	});
-
-	it("falls back to the direct session read while the workspace list has not caught up", async () => {
-		getMock.mockImplementation(async (url: string, options?: { params?: { path?: { sessionId?: string } } }) => {
-			if (url === "/api/v1/projects") {
-				return {
-					data: {
-						projects: [{ id: "proj-1", name: "workspace3", path: "/tmp/workspace3", orchestratorAgent: "codex" }],
-					},
-					error: undefined,
-				};
-			}
-			if (url === "/api/v1/sessions") {
-				return { data: { sessions: [] }, error: undefined };
-			}
-			if (url === "/api/v1/sessions/{sessionId}") {
-				expect(options?.params?.path?.sessionId).toBe("sess-orch");
-				return {
-					data: {
-						session: {
-							id: "sess-orch",
-							projectId: "proj-1",
-							displayName: "orchestrate",
-							harness: "codex",
-							kind: "orchestrator",
-							mode: "tui",
-							status: "working",
-							kanbanColumn: "building",
-							displayStatus: "Working",
-							autoInjectReview: true,
-							autoInjectCI: true,
-							autoReviewEnabled: false,
-							isPinned: false,
-							isTerminated: false,
-							terminateOnPrMerge: false,
-							prs: [],
-							activity: { state: "idle", lastActivityAt: "2026-09-04T10:00:00Z" },
-							createdAt: "2026-09-04T10:00:00Z",
-							updatedAt: "2026-09-04T10:00:01Z",
-						},
-					},
-					error: undefined,
-				};
-			}
-			throw new Error(`unexpected GET ${url}`);
-		});
-
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
-		const localWrapper = ({ children }: { children: ReactNode }) => (
-			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-		);
-
-		const { result } = renderHook(() => useWorkspaceSession("sess-orch"), { wrapper: localWrapper });
-
-		await waitFor(() => expect(result.current.data?.id).toBe("sess-orch"));
-		expect(result.current.data).toMatchObject({
-			id: "sess-orch",
-			workspaceId: "proj-1",
-			workspaceName: "workspace3",
-			title: "orchestrate",
-			provider: "codex",
-			kind: "orchestrator",
-		});
-		await waitFor(() => {
-			const cached = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey);
-			expect(Array.isArray(cached)).toBe(true);
-			expect(cached?.[0]?.sessions.some((session: { id: string }) => session.id === "sess-orch")).toBe(true);
 		});
 	});
 
@@ -352,7 +262,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(result.current.data?.map((workspace) => workspace.id)).toEqual(["proj-1", "__standalone__"]);
@@ -389,7 +299,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		const sessions = result.current.data?.flatMap((workspace) => workspace.sessions) ?? [];
@@ -419,7 +329,7 @@ describe("useWorkspaceQuery", () => {
 		});
 
 		try {
-			const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+			const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 			await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 			expect(result.current.data?.[0]).toMatchObject({ name: "会话" });
@@ -467,7 +377,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		const sessions = result.current.data?.[0].sessions ?? [];
@@ -506,7 +416,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(result.current.data?.[0].sessions[0].status).toBe("merged");
@@ -532,7 +442,7 @@ describe("useWorkspaceQuery", () => {
 			},
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
 		expect(result.current.data?.[0].sessions[0].status).toBe("terminated");
@@ -543,7 +453,7 @@ describe("useWorkspaceQuery", () => {
 		const failure = new TypeError("Failed to fetch");
 		respondWith({ projects: { data: undefined, error: failure } });
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 
 		await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 3_000 });
 		expect(result.current.error).toBe(failure);
@@ -556,12 +466,11 @@ describe("useWorkspaceQuery", () => {
 			sessions: { data: undefined, error: failure },
 		});
 
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 
 		await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 3_000 });
 		expect(result.current.error).toBe(failure);
 	});
-
 
 	it("reads a hosted session without contacting the laptop or AO Cloud", async () => {
 		remoteGetMock.mockImplementation(async (path: string) => path.endsWith("/projects")
@@ -595,7 +504,7 @@ describe("useWorkspaceQuery", () => {
 			projects: { data: { projects: [{ id: "p", name: "project", path: "/repo" }] } },
 			sessions: { data: { sessions: [{ id: "s", projectId: "p", kind, isTerminated, status: "working" }] } },
 		});
-		const { result } = renderHook(() => useWorkspaceScope("p"), { wrapper });
+		const { result } = renderHook(() => useWorkspaceScope("p", undefined, "test-host"), { wrapper });
 		await waitFor(() => expect(result.current.isSuccess).toBe(true));
 		expect(result.current.data?.hasWorkerSessions).toBe(expected);
 		expect(result.current.data?.project).not.toHaveProperty("sessions");
@@ -603,7 +512,7 @@ describe("useWorkspaceQuery", () => {
 });
 
 describe("useWorkspacePolling", () => {
-	it("polls once per interval however many components subscribe", async () => {
+	it("never polls a local daemon regardless of subscriber count", async () => {
 		vi.useFakeTimers();
 		try {
 			respondWith({});
@@ -614,18 +523,18 @@ describe("useWorkspacePolling", () => {
 			renderHook(
 				() => {
 					useWorkspacePolling();
-					useWorkspaceQuery();
-					useWorkspaceQuery();
+					useUnscopedWorkspaceQuery();
+					useUnscopedWorkspaceQuery();
 				},
 				{ wrapper: shared },
 			);
 			await vi.advanceTimersByTimeAsync(0);
 			const sessionFetches = () => getMock.mock.calls.filter(([url]) => url === "/api/v1/sessions").length;
-			const afterMount = sessionFetches();
+			expect(sessionFetches()).toBe(0);
 			await vi.advanceTimersByTimeAsync(15_000);
-			expect(sessionFetches()).toBe(afterMount + 1);
+			expect(sessionFetches()).toBe(0);
 			await vi.advanceTimersByTimeAsync(15_000);
-			expect(sessionFetches()).toBe(afterMount + 2);
+			expect(sessionFetches()).toBe(0);
 		} finally {
 			vi.useRealTimers();
 		}

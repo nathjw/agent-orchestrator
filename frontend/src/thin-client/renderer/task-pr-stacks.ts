@@ -72,7 +72,7 @@ export type TaskPRGroups = ReturnType<typeof groupTaskPRs>;
 
 export function useTaskPRStacks(prs: TaskPR[], hostId?: string, enabled = true, refreshInterval = 60_000) {
 	const queryClient = useQueryClient();
-	const remote = import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(hostId);
+	const remote = Boolean(hostId);
 	const unique = [...taskPRsByURL(prs).values()];
 	// References can match returned layers, but cannot initiate a tracked read.
 	const tracked = unique.filter((pr): pr is SessionPRSummary => "state" in pr && pr.provider === "github" && Boolean(pr.url))

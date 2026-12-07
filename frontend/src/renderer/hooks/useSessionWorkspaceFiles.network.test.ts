@@ -3,9 +3,12 @@ import { createServer, type Server } from "node:http";
 import type { ListenOptions } from "node:net";
 import { QueryClient } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
+import createClient from "openapi-fetch";
+import type { paths } from "../../api/schema";
 import { getApiBaseUrl, setApiBaseUrl } from "../lib/api-client";
 import { clearMissingWorkspace, sessionArtifactFileQueryOptions, sessionWorkspaceFilesQueryOptions, sessionWorkspaceHistoryQueryOptions } from "./useSessionWorkspaceFiles";
 
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: () => createClient<paths>({ baseUrl: getApiBaseUrl() }) }));
 vi.mock("../lib/bridge", () => ({ aoBridge: {} }));
 
 it("stops missing workspace requests by session and allows explicit recovery", async () => {

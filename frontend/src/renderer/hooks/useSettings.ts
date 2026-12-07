@@ -44,7 +44,7 @@ export function useSettings(hostId?: string, enabled = true) {
 		queryFn: async ({ signal }): Promise<Settings> => {
 			// Presentation defaults only. Host-owned preferences still use the
 			// explicitly selected remote daemon; no local service is required.
-			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hostId) return {
+			if (!hostId) return {
 				defaultSessionMode: "chat", chatHarnesses: [],
 				trackerIntakeEnabled: false,
 			};
@@ -119,7 +119,6 @@ export function useUpdateHarnessDefault(hostId?: string) {
 	});
 	return { update: mutation.mutateAsync, error: mutation.error ? apiErrorMessage(mutation.error) : undefined };
 }
-
 
 export function useUpdateSessionRetention() {
 	const queryClient = useQueryClient();

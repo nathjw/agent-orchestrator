@@ -6,7 +6,7 @@ afterEach(() => {
 });
 
 it("rejects unscoped API calls even when a localhost API URL was explicitly supplied", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	vi.stubEnv("VITE_AO_API_BASE_URL", "http://127.0.0.1:3001");
 	const network = vi.fn();
 	vi.stubGlobal("fetch", network);

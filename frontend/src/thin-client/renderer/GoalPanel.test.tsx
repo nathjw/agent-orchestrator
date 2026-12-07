@@ -1,13 +1,12 @@
 import { cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
 import { mergeConversationPages, toSnapshot } from "../../renderer/hooks/useConversation";
 import type { ConversationGoal, ConversationSnapshot } from "../../renderer/types/conversation";
 
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 function snapshot(goal?: ConversationGoal): ConversationSnapshot {

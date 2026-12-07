@@ -78,10 +78,17 @@ vi.mock("../lib/api-client", () => ({
 
 vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
-	clientForHost: () => ({ GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete }),
+	clientForHost: (host: string) => host === "settings-fixture" ? { GET: h.get } : { GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete },
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
 }));
+
+// These component tests supply a daemon settings fixture even when isolating
+// launch logic without a routed host. The real unscoped boundary is tested separately.
+vi.mock("../hooks/useSettings", async (original) => {
+	const actual = await original<typeof import("../hooks/useSettings")>();
+	return { ...actual, useSettings: (host?: string, enabled?: boolean) => actual.useSettings(host ?? "settings-fixture", enabled) };
+});
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
@@ -2514,7 +2521,7 @@ describe("useTaskLaunch on the new chat page", () => {
 		["dsh-project", "chat"], ["dsh-project", "tui"],
 		["__standalone__", "chat"], ["__standalone__", "tui"],
 	] as const)("offers DSH effort before starting %s in %s and preserves the selected route", async (projectId, mode) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const model = '["litellm","deepseek-v4.1-flash"]';
 		const disabled = '["litellm","glm-5.3-flash"]';
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "deepseek-harness", model, mode: "", effort: "", approvalMode: "auto" }));
@@ -2556,7 +2563,7 @@ describe("useTaskLaunch on the new chat page", () => {
 		["__standalone__", "chat", "tui"],
 		["__standalone__", "tui", "chat"],
 	] as const)("starts %s in %s's alternative %s with the saved OpenCode approvals", async (projectId, defaultMode, chosenMode) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "", approvalMode: "bypass-permissions" }));
 		try {
 			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
@@ -2593,7 +2600,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	});
 
 	it("disables Chat for a Terminal-only harness without changing the saved default", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		try {
 			h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2")] };
 			h.remoteGet.mockImplementation(async (path: string) => path === "/api/v1/settings"
@@ -2610,7 +2617,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	});
 
 	it.each([undefined, "parent-task"])("uses host session defaults after an explicit override with parent %s", async (taskParentId) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		localStorage.setItem("ao.thin.session-defaults.box-a", JSON.stringify({ harness: "opencode-v2", model: "local/deepseek", mode: "", effort: "80", approvalMode: "accept-edits" }));
 		try {
 			h.agentCatalog = { agents: [agentReadiness("codex", "Codex"), agentReadiness("opencode-v2", "OpenCode 2")] };

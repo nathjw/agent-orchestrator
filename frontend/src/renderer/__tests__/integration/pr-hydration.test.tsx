@@ -13,6 +13,15 @@ function render(ui: ReactNode) {
 // on the session list flow through the shared workspace cache into the board.
 const { getMock, navigateMock } = vi.hoisted(() => ({ getMock: vi.fn(), navigateMock: vi.fn() }));
 
+const fixtureHosts = vi.hoisted(() => ["test-host"]);
+vi.mock("../../lib/host-clients", () => ({
+	connectedHosts: () => fixtureHosts,
+	subscribeConnectedHosts: () => () => {},
+	labelForHost: () => "Test host",
+	clientForHost: () => ({ GET: getMock }),
+	clientForSessionHost: () => ({ GET: getMock }),
+}));
+
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: getMock, POST: vi.fn() },
 	apiErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "error"),
@@ -215,7 +224,7 @@ beforeEach(() => {
 
 describe("PR hydration for a normal project (#251)", () => {
 	it("renders Board card PR numbers with lifecycle statuses only instead of 'no PR yet'", async () => {
-		renderWithProviders(<SessionsBoard />);
+		renderWithProviders(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByRole("link", { name: "PR #278 open" })).toHaveAttribute(
 			"href",
@@ -245,7 +254,7 @@ describe("PR hydration for a normal project (#251)", () => {
 
 	it("links Board attention states to PR fallback and merge conflict targets", async () => {
 		respondWithAttentionPR();
-		renderWithProviders(<SessionsBoard />);
+		renderWithProviders(<SessionsBoard hostId="test-host" projectId="proj-1" />);
 
 		expect(await screen.findByRole("link", { name: "PR #278 open" })).toHaveAttribute(
 			"href",

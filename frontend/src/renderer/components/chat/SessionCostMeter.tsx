@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { components } from "../../../api/schema";
 import { AlertTriangle } from "@/components/app-icons";
-import { hasTrustedApiBaseUrl } from "../../lib/api-client";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import type { ConversationUsage } from "../../types/conversation";
@@ -22,7 +21,7 @@ type Props = {
 /** Pricing and credentials stay on the owning daemon; other harnesses do no IO. */
 export function SessionCostMeter(props: Props) {
 	if (props.harness !== "claude-code") return null;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (!props.hostId || props.hostId === LOCAL_HOST)) return null;
+	if (!props.hostId || props.hostId === LOCAL_HOST) return null;
 	return <ClaudeSessionCostMeter key={JSON.stringify([props.hostId, props.sessionId, props.reviewId])} {...props} />;
 }
 
@@ -30,7 +29,7 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 	const { t } = useTranslation();
 	// Reviewer snapshots carry the lead's sessionId. Their own reported usage is
 	// authoritative here; the session cost endpoint prices only the lead.
-	const canRead = Boolean(!reviewId && sessionId && ((hostId && hostId !== LOCAL_HOST) || hasTrustedApiBaseUrl()));
+	const canRead = Boolean(!reviewId && sessionId && hostId && hostId !== LOCAL_HOST);
 	const fallback = usage?.currency === "USD" && validAmount(usage.cost) ? usage.cost : undefined;
 	const native = useRef({ amount: fallback, revision: 0 });
 	if (native.current.amount !== fallback) native.current = { amount: fallback, revision: native.current.revision + 1 };

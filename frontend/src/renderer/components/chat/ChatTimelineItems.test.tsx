@@ -52,9 +52,9 @@ function Cloud({ children }: { children: ReactNode }) {
 
 it("shows passive agent progress as a notice without a prompt or response control", () => {
 	render(<ActivityRow activity={{kind:"activity",id:"progress",sequence:1,revision:1,activityKind:"system",status:"completed",summary:"Agent progress",createdAt:"2026-11-24T00:00:00Z",detail:{event:"agent.progress",text:"Cross-check finished",senderSessionId:"child",senderDisplayName:"DeepSeek review"}}} />);
-	expect(screen.getByTestId("agent-progress-notice")).toHaveTextContent("Progress from DeepSeek review");
-	expect(screen.getByText("Cross-check finished")).toBeInTheDocument();
-	expect(screen.getByText("Recorded without waking the agent")).toBeInTheDocument();
+	expect(screen.getByTestId("agent-progress-notice")).toHaveTextContent(/From\s*DeepSeek review/);
+	expect(screen.getByText("Cross-check finished", { selector: "p" })).toBeInTheDocument();
+	expect(screen.getByTestId("agent-progress-notice")).toHaveTextContent("Recorded");
 	expect(screen.queryByRole("button")).toBeNull();
 });
 
@@ -896,7 +896,6 @@ describe("ProviderSwitchMarker", () => {
 describe("MCP tool rows", () => {
 	const base = { kind: "activity", sequence: 1, revision: 1, createdAt: "2026-11-08T00:00:00Z", activityKind: "mcp_tool" } as const;
 	const content = (text: string) => [{ type: "content", content: { type: "text", text } }];
-
 
 	it("draws nothing for a shown page and keeps a failed one", () => {
 		const { container } = render(

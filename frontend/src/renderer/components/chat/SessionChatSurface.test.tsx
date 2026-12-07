@@ -106,6 +106,16 @@ vi.mock("./IndependentSideChats", () => ({
 	useIndependentSideChats: () => ({ ...sideMocks, panel: null }),
 }));
 
+vi.mock("../../lib/host-clients", () => ({
+	clientForHost: () => ({ GET: getMock }),
+	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
+	connectedHosts: () => [], subscribeConnectedHosts: () => () => {},
+}));
+vi.mock("../../hooks/useSettings", async (original) => {
+	const actual = await original<typeof import("../../hooks/useSettings")>();
+	return { ...actual, useSettings: (host?: string, enabled?: boolean) => actual.useSettings(host ?? "settings-fixture", enabled) };
+});
+
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { GET: getMock, POST: postMock },
 	getApiBaseUrl: () => "",
@@ -1036,7 +1046,6 @@ describe("SessionChatSurface link routing", () => {
 	});
 });
 
-
 describe("controller catalogs during an interface handoff", () => {
  it.each([{arriving:true},{controllerTransitioning:true},{arriving:true,controllerTransitioning:true}])("keeps a cached refresh failure quiet during handoff %j and reports failures afterward", props=>{
   const client=new QueryClient();
@@ -1127,7 +1136,6 @@ describe("project remembering waits for provider permissions", () => {
 		expect(screen.getByTestId("remember-available")).toHaveTextContent("true");
 	});
 });
-
 
 describe("SessionChatSurface continuation identity", () => {
 	it("starts a fresh intent when undo makes a previously continued stop eligible again", async () => {
@@ -1289,7 +1297,6 @@ describe("SessionChatSurface startup recovery", () => {
 		expect(conversationRefreshes(invalidate)).toBe(0);
 	});
 });
-
 
 describe("selection side-chat operation ownership", () => {
 	const excerpt: ChatDraftExcerptReference = { id: "selection-operation", conversationId: "conv-sess-1", messageId: "message", revision: 1, text: "selected text", role: "assistant" };

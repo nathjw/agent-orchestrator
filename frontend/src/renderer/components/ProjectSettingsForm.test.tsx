@@ -962,7 +962,6 @@ describe("ProjectSettingsForm", () => {
 		expect(screen.getByText("Configure the model in opencode, then refresh.")).toBeInTheDocument();
 	});
 
-
 	it("preserves existing reviewer-only config fields when saving project settings", async () => {
 		getMock.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/agents/readiness") return agentCatalogResponse;
@@ -1518,7 +1517,7 @@ describe("ProjectSettingsForm", () => {
 	});
 
 	it("clears the final supporting reviewer without sending an empty extension", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		try {
 			getMock.mockImplementation(async (path: string) => {
 				if (path === "/api/v1/agents/readiness") return agentCatalogResponse;

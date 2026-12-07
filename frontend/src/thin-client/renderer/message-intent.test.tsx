@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
 import { MessageRow } from "./MessageRow";
 import { messageIntent } from "./message-intent";
@@ -15,7 +15,7 @@ const at = "2026-11-28T01:00:00Z";
 function presentation(source = "work_result", intent = "response_result"): MessagePresentation {
 	return { version: 1, direction: "incoming", source: { kind: "conversation_message", id: "notice" }, text: { kind: "conversation_message", id: "notice", field: "text" }, delivery: { state: "queued", queuedAt: at }, metadata: { version: 1, sourceKind: source, intent, emitter: { kind: "daemon" }, subject: { kind: "session", sessionId: "worker", projectId: "project", displayName: "Review worker" }, requestId: "exact-request" } };
 }
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
+
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 it.each(["completed", "failed", "interrupted", "cancelled", "delivery_unknown"])("keeps %s result independent of callback delivery and misleading text", async outcome => {
 	const p = presentation(); p.metadata!.requestedTurnOutcome = outcome;

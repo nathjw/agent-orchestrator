@@ -68,7 +68,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// The daemon determines whether this session can be forked.
 	const forkable = Boolean(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
-	const orchestratorEntries = useOrchestratorContextEntries(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? session : undefined);
+	const orchestratorEntries = useOrchestratorContextEntries(session);
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -91,7 +91,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	};
 
 	const entries: MenuEntry[] = [...orchestratorEntries, ...workspaceEntries, { kind: "separator", id: "session-workspace-sep" }];
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+	{
 		entries.push({
 			kind: "item",
 			id: "session-copy-name-id",
@@ -119,13 +119,13 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 		},
 	);
- if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId) {
+ if (session.hostId) {
   for (const view of ["context", "timeline"] as const) entries.push({kind:"item", id:`session-${view}`,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId:session.hostId!,sessionId:session.id,title:session.title,view})});
  }
 	if (canResume) {
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && session.hostId && !session.isTerminated) {
+	if (session.hostId && !session.isTerminated) {
 		if (session.activity?.state === "exited") entries.push({
 			kind: "item", id: "session-resume-remote", icon: <Play aria-hidden="true" />, label: "Resume agent",
 			onSelect: () => { void clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: session.id } } }).then(({ error }) => { if (error) throw apiErrorException(error); }).catch((error: unknown) => showGlobalToast("Could not resume agent", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) }); }); },

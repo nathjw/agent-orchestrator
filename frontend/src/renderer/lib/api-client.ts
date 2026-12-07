@@ -1,18 +1,9 @@
 import createClient from "openapi-fetch";
 import type { paths } from "../../api/schema";
 import type { DaemonStatus } from "../../shared/daemon-status";
-import { daemonFailureMessage } from "./daemon-failure";
 import { withNormalizedApiErrors } from "./api-client-errors";
 
-function devApiBaseUrl(): string {
-	return typeof window === "undefined" ? "http://127.0.0.1:3001" : window.location.origin;
-}
-
-const explicitApiBaseUrl = import.meta.env.VITE_AO_API_BASE_URL;
-const initialApiBaseUrl = explicitApiBaseUrl ?? (import.meta.env.DEV ? devApiBaseUrl() : "http://127.0.0.1:3001");
-
-let runtimeApiBaseUrl: string | null = explicitApiBaseUrl ?? null;
-let daemonStatus: DaemonStatus = { state: "stopped" };
+let runtimeApiBaseUrl: string | null = null;
 
 const baseUrlListeners = new Set<() => void>();
 
@@ -64,17 +55,15 @@ export function subscribeApiBaseUrl(listener: () => void): () => void {
 }
 
 export function setApiBaseUrl(nextBaseUrl: string | null): void {
-	const normalized = (nextBaseUrl ?? explicitApiBaseUrl ?? null)?.replace(/\/+$/, "") ?? null;
+	const normalized = (nextBaseUrl ?? null)?.replace(/\/+$/, "") ?? null;
 	if (normalized === runtimeApiBaseUrl) return;
 	runtimeApiBaseUrl = normalized;
 	baseUrlListeners.forEach((listener) => listener());
 }
 
-// The renderer records every supervisor status here so API requests made while
-// no daemon URL is trusted can return the actual startup failure, not a generic
-// availability message.
+// Event-stream helpers only use the alternate loopback hostname when the
+// supplied connection status explicitly confirms IPv6 loopback support.
 export function setApiDaemonStatus(nextStatus: DaemonStatus): void {
-	daemonStatus = nextStatus;
 	daemonServesIPv6Loopback = nextStatus.state === "ready" && nextStatus.ipv6Loopback === true;
 }
 
@@ -105,81 +94,15 @@ export async function daemonFetch(input: Request): Promise<Response> {
 	return fetch(input);
 }
 
-async function runtimeFetch(input: Request): Promise<Response> {
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
-		return Response.json({ code: "LOCAL_EXECUTION_DISABLED", message: "Choose a connected remote host. This desktop has no local daemon." }, { status: 503 });
-	}
-	tagClientTimeZone(input);
-	const baseUrl = runtimeApiBaseUrl;
-	if (baseUrl === null) {
-		return new Response(JSON.stringify({ message: daemonFailureMessage(daemonStatus), code: daemonStatus.code }), {
-			status: 503,
-			headers: { "Content-Type": "application/json" },
-		});
-	}
-
-	const send = async (): Promise<Response> => {
-		if (!baseUrl) {
-			return fetch(input);
-		}
-
-		const url = new URL(input.url);
-		const target = new URL(url.pathname + url.search + url.hash, baseUrl);
-		if (target.href === input.url) {
-			return fetch(input);
-		}
-
-		// Rebase onto the runtime base URL by copying fields explicitly and
-		// buffering the body. `new Request(target, input)` reads the source
-		// request's `duplex` getter, which Electron's Chromium lacks — it throws
-		// "The duplex member must be specified" for any request with a body, so
-		// every POST would fail in the packaged app. API bodies are small JSON;
-		// buffering sidesteps streaming-duplex semantics entirely.
-		const body = input.method === "GET" || input.method === "HEAD" ? undefined : await input.arrayBuffer();
-		return fetch(target, {
-			method: input.method,
-			headers: input.headers,
-			body,
-			signal: input.signal,
-			credentials: input.credentials,
-			cache: input.cache,
-			redirect: input.redirect,
-			referrerPolicy: input.referrerPolicy,
-			integrity: input.integrity,
-			keepalive: input.keepalive,
-		});
-	};
-
-	return send();
-}
-
+// Shared views may render before a host is selected. Fail closed instead of
+// routing an unqualified request to a local daemon or the renderer origin.
 export const apiClient = withNormalizedApiErrors(createClient<paths>({
-	baseUrl: initialApiBaseUrl,
-	fetch: runtimeFetch,
+	baseUrl: "http://unselected-host.invalid",
+	fetch: async () => Response.json({
+		code: "LOCAL_EXECUTION_DISABLED",
+		message: "Choose a connected remote host. This desktop has no local daemon.",
+	}, { status: 503 }),
 }));
-
-// Build each request against the daemon's current address, so runtimeFetch
-// passes it straight to fetch. Rebasing a request built against the
-// placeholder base has to buffer its body asynchronously, which held every
-// POST back behind whatever React rendered in the same click (a new terminal
-// waited ~20 ms for its own tab to render). runtimeFetch still rebases a
-// request built before the daemon's address changed.
-type RequestInit = { baseUrl?: string } | undefined;
-const withRuntimeBase = (init: RequestInit): RequestInit =>
-	runtimeApiBaseUrl && !init?.baseUrl ? { ...init, baseUrl: runtimeApiBaseUrl } : init;
-const HTTP_METHODS = ["GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"] as const;
-// The client's methods are generic over every path; this untyped view only
-// forwards their arguments, so callers keep the client's own signatures.
-const clientMethods = apiClient as unknown as Record<
-	(typeof HTTP_METHODS)[number],
-	(url: unknown, init?: RequestInit) => unknown
-> & { request: (method: unknown, url: unknown, init?: RequestInit) => unknown };
-for (const method of HTTP_METHODS) {
-	const send = clientMethods[method];
-	clientMethods[method] = (url, init) => send(url, withRuntimeBase(init));
-}
-const sendRequest = clientMethods.request;
-clientMethods.request = (method, url, init) => sendRequest(method, url, withRuntimeBase(init));
 
 /**
  * Human-readable message from an openapi-fetch `error` value. The daemon's
