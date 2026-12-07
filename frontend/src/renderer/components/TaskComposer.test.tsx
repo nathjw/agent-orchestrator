@@ -682,8 +682,8 @@ describe("TaskComposer", () => {
 			</Wrap>,
 		);
 
-		expect(screen.getByRole("checkbox",{name:"Daemon Auto Merge"})).not.toBeChecked();
-  if(autoMerge) await userEvent.setup().click(screen.getByRole("checkbox",{name:"Daemon Auto Merge"}));
+		expect(screen.getByRole("checkbox",{name:"Auto Merge PRs"})).not.toBeChecked();
+  if(autoMerge) await userEvent.setup().click(screen.getByRole("checkbox",{name:"Auto Merge PRs"}));
 		await waitFor(() => expect(screen.getByLabelText("Agent")).toHaveAttribute("data-value", "codex"));
 		fireEvent.change(task(), { target: { value: "Research release options" } });
 		fireEvent.click(screen.getByText("Start task"));

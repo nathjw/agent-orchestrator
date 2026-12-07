@@ -15,8 +15,9 @@ Archive stops and hides an agent while retaining its conversation. Restore revea
 
 ## Daemon Auto Merge
 
-Direct tasks default to Auto Merge off. Explicitly enable **Daemon Auto Merge**
-when creating a task, or edit it in the task inspector. The permission covers all
+Direct tasks default to Auto Merge off. Explicitly enable **Auto Merge PRs**
+when creating a task, or edit it below Maximum task cost in the task inspector.
+The chat composer puts the explanation in an info popup. The permission covers all
 current and future PRs attached to that task until disabled, matching queue
 follow-up semantics. It does not grant a worker permission to publish unrelated
 work. Conversation text and review approval never change the setting.
@@ -37,9 +38,12 @@ terminal remains held until resume; idle Chat hibernation is still eligible.
 Every nonterminal task agent must have verified runtime readiness on the current
 daemon, including after restart. Settled coordination history does not consume
 the outstanding-work safety bound. Retired children's interrupted Chat history
-does not block the live task, but their pending stops and locks still do. You can
-revoke direct-task Auto Merge while a cost hold is active or the task is completed
-or archived; revision, queue ownership and active-operation checks still apply.
+does not block the live task, but their pending stops and locks still do. A finished
+request waiting only to notify a retired child also does not block merging; its
+callback remains saved and becomes relevant again if that child is restored.
+Unfinished requests, uncertain delivery and callbacks already dispatching remain
+barriers. You can revoke direct-task Auto Merge while a cost hold is active or
+the task is completed or archived; revision, queue ownership and active-operation checks still apply.
 Disabling the setting before the final mutation check cancels automatic merge
 permission.
 Workers handle fixes and publishing within the authorized scope; the daemon owns

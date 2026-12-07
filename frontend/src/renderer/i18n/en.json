@@ -1,5 +1,6 @@
 {
-	"taskAutoMerge.label": "Daemon Auto Merge",
+	"taskAutoMerge.label": "Auto Merge PRs",
+	"taskAutoMerge.info": "About Auto Merge PRs",
 	"taskAutoMerge.scope": "Merge current and future PRs attached to this task after all guards pass, until disabled. The daemon handles merging even when the agent is idle. Separate from GitHub auto-merge.",
 	"taskAutoMerge.unavailable": "Auto Merge unavailable",
 	"taskAutoMerge.loading": "Loading Auto Merge…",

@@ -31,3 +31,21 @@ it("surfaces a failed edit and reloads current policy",async()=>{
  await screen.findByRole("checkbox");await userEvent.setup().click(screen.getByRole("checkbox"));
  expect(await screen.findByRole("alert")).toBeVisible();await waitFor(()=>expect(api.get).toHaveBeenCalledTimes(2));
 });
+it("keeps the composer compact and opens scope help without opting in",async()=>{
+ const user=userEvent.setup();const change=vi.fn();
+ render(<TaskAutoMergeField value={false} onChange={change} compact/>);
+ const checkbox=screen.getByRole("checkbox",{name:"Auto Merge PRs"});
+ expect(checkbox).not.toBeChecked();
+ expect(screen.queryByText(/current and future PRs/)).not.toBeInTheDocument();
+ const info=screen.getByRole("button",{name:"About Auto Merge PRs"});
+ expect(info).toHaveAttribute("title",expect.stringContaining("current and future PRs"));
+ await user.click(info);
+ expect(await screen.findByRole("dialog",{name:"Auto Merge PRs"})).toHaveTextContent(/Separate from GitHub auto-merge/);
+ expect(change).not.toHaveBeenCalled();
+ await user.keyboard("{Escape}");
+ await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ expect(info).toHaveFocus();
+ await user.keyboard("{Enter}");
+ expect(await screen.findByRole("dialog")).toHaveTextContent(/even when the agent is idle/);
+ expect(change).not.toHaveBeenCalled();
+});

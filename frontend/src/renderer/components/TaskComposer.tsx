@@ -1079,7 +1079,7 @@ export function TaskComposer({
 				onChange={(approvalMode) => task.chooseTurnSettings({ ...task.turnSettings, approvalMode })}
 			/>
 		</div> : null}
-		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} /></div> : null}
+		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
 		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}

@@ -1,5 +1,6 @@
 {
-	"taskAutoMerge.label": "デーモンの自動マージ",
+	"taskAutoMerge.label": "PR を自動マージ",
+	"taskAutoMerge.info": "PR の自動マージについて",
 	"taskAutoMerge.scope": "無効にするまで、このタスクに関連付けた現在および今後のPRをすべてのチェック後にマージします。エージェントが待機中でもデーモンが処理します。GitHubの自動マージとは別の機能です。",
 	"taskAutoMerge.unavailable": "自動マージを利用できません",
 	"taskAutoMerge.loading": "自動マージを読み込み中…",
