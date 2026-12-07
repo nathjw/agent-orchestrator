@@ -66,11 +66,23 @@ SELECT id, request_hash, caller_session_id, operation, payload_json, target_sess
 WHERE (caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR task_parent_id=?1)
  OR target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR task_parent_id=?1))
  AND (phase<>'finished' OR outcome='delivery_unknown' OR wake_state IN ('pending','dispatching','delivery_unknown'))
+ AND NOT (phase='finished' AND outcome<>'delivery_unknown' AND wake_state='pending'
+   AND EXISTS (
+     SELECT 1 FROM sessions caller
+     WHERE caller.id=coordination_work_requests.caller_session_id
+       AND caller.task_parent_id=?1
+       AND (caller.task_agent_archived=TRUE OR caller.is_terminated=TRUE)
+       AND caller.task_agent_locked=FALSE AND caller.task_agent_stop_pending=FALSE
+   ))
 LIMIT 1001
 `
 
 // Only unfinished or delivery-unsettled requests can block readiness. Apply
 // the safety bound after removing settled history, which is retained forever.
+// A finished request's pending callback to a retired child is parked, not live
+// task work. Keep its receipt unchanged; restoration makes it relevant again.
+// Never ignore unfinished/uncertain work, an in-flight callback, or a caller
+// with a lock or unconfirmed stop. Match the caller even when its target is the lead.
 func (q *Queries) ListTaskAutoMergeWork(ctx context.Context, taskID domain.SessionID) ([]CoordinationWorkRequest, error) {
 	rows, err := q.db.QueryContext(ctx, listTaskAutoMergeWork, taskID)
 	if err != nil {

@@ -190,3 +190,50 @@ func TestTaskAutoMergeWorkIgnoresSettledHistoryBeforeApplyingBound(t *testing.T)
 		}
 	}
 }
+
+func TestTaskAutoMergeParkedRetiredCallbacksDoNotConsumeBound(t *testing.T) {
+	s := newTestStore(t)
+	lead := coordinationCallerFixture(t, s, "retired-callbacks")
+	childRec := sampleRecord("retired-callbacks")
+	childRec.TaskParentID = lead
+	child, err := s.CreateSession(t.Context(), childRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 1001 {
+		w := coordinatedRequest(fmt.Sprintf("parked-%d", n), child.ID, lead)
+		if _, _, err := s.ReserveCoordinationWork(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishCoordinationWork(t.Context(), w.ID, "completed", "done", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outstanding := coordinatedRequest("unfinished", child.ID, lead)
+	if _, _, err := s.ReserveCoordinationWork(t.Context(), outstanding); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskAgentState(t.Context(), child.ID, false, true, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListTaskAutoMergeWork(t.Context(), lead)
+	if err != nil || len(rows) != 1 || rows[0].ID != outstanding.ID {
+		t.Fatalf("parked callbacks obscure unfinished work: count=%d err=%v", len(rows), err)
+	}
+	if err := s.FinishCoordinationWork(t.Context(), outstanding.ID, "delivery_unknown", "", "uncertain", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.ListTaskAutoMergeWork(t.Context(), lead)
+	if err != nil || len(rows) != 1 || rows[0].ID != outstanding.ID || rows[0].Outcome != "delivery_unknown" {
+		t.Fatalf("uncertain delivery lost: count=%d err=%v", len(rows), err)
+	}
+	// Restoring the caller makes its pending callbacks relevant again, without
+	// rewriting or discarding any receipt while it was retired.
+	if err := s.SetTaskAgentState(t.Context(), child.ID, false, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.ListTaskAutoMergeWork(t.Context(), lead)
+	if err != nil || len(rows) != 1001 {
+		t.Fatalf("restored callbacks missing from bound: %d %v", len(rows), err)
+	}
+}
