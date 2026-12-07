@@ -8316,6 +8316,78 @@ paths:
       summary: Set the auto-inject review setting for a session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/auto-merge:
+    get:
+      operationId: getTaskAutoMerge
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAutoMergeResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Read effective daemon Auto Merge policy and status
+      tags:
+      - sessions
+    put:
+      operationId: setTaskAutoMerge
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetTaskAutoMergeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskAutoMergeResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: Explicitly opt a direct task into daemon Auto Merge for current and
+        future PRs
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/auto-review:
     put:
       operationId: setSessionAutoReview
@@ -21077,6 +21149,8 @@ components:
           items:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
+        autoMerge:
+          type: boolean
         baseBranch:
           maxLength: 255
           type: string
@@ -25643,6 +25717,18 @@ components:
           - opencode-v2
           type: string
       type: object
+    SetTaskAutoMergeRequest:
+      properties:
+        enabled:
+          type: boolean
+        revision:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - enabled
+      - revision
+      type: object
     SetTaskCostLimitRequest:
       properties:
         maxCostUsd:
@@ -26206,6 +26292,8 @@ components:
           items:
             $ref: '#/components/schemas/AttachmentInput'
           type: array
+        autoMerge:
+          type: boolean
         baseBranch:
           maxLength: 255
           type: string
@@ -26823,6 +26911,37 @@ components:
           type: array
       required:
       - agents
+      type: object
+    TaskAutoMergeResponse:
+      properties:
+        enabled:
+          type: boolean
+        owner:
+          enum:
+          - task
+          - queue
+          type: string
+        reason:
+          type: string
+        revision:
+          format: int64
+          type: integer
+        state:
+          enum:
+          - "off"
+          - pending
+          - blocked
+          - merged
+          type: string
+        taskId:
+          type: string
+      required:
+      - taskId
+      - enabled
+      - revision
+      - owner
+      - state
+      - reason
       type: object
     TaskCostLimitResponse:
       properties:

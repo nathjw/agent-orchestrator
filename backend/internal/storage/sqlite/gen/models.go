@@ -1017,6 +1017,14 @@ type ShellTerminal struct {
 	AppTitle      string
 }
 
+type TaskAutoMerge struct {
+	TaskID   string
+	Enabled  bool
+	Revision int64
+	State    string
+	Reason   string
+}
+
 type TaskCostLimit struct {
 	TaskID          string
 	MaxCostUsd      sql.NullInt64

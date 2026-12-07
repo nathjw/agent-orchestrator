@@ -740,6 +740,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	AutoMerge          bool   `json:"autoMerge,omitempty"`
 	MaxCostUSD         *int64 `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	NotificationPolicy string `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
@@ -1459,6 +1460,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	AutoMerge       bool             `json:"autoMerge,omitempty"`
 	MaxCostUSD      *int64           `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
 	ProjectID       domain.ProjectID `json:"projectId"`
@@ -4653,4 +4655,11 @@ type HarnessCostSettingsResponse struct {
 type SetHarnessCostSettingRequest struct {
 	Harness            domain.AgentHarness `json:"harness"`
 	CountsTowardsLimit bool                `json:"countsTowardsLimit"`
+}
+
+// TaskAutoMergeResponse reports daemon-owned policy, never provider auto-merge.
+type TaskAutoMergeResponse = domain.TaskAutoMerge
+type SetTaskAutoMergeRequest struct {
+	Enabled  bool  `json:"enabled"`
+	Revision int64 `json:"revision" minimum:"0"`
 }

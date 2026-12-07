@@ -169,10 +169,11 @@ type UsageHookRecorder interface {
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
-	Insights SessionInsightsService
-	Budgets  *taskbudget.Service
-	Svc      SessionService
-	Projects interface {
+	AutoMerge TaskAutoMergeStore
+	Insights  SessionInsightsService
+	Budgets   *taskbudget.Service
+	Svc       SessionService
+	Projects  interface {
 		Get(context.Context, domain.ProjectID) (projectsvc.GetResult, error)
 	}
 	Activity  ActivityRecorder
@@ -189,6 +190,8 @@ type SessionsController struct {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Get("/usage/tasks", c.taskUsage)
+	r.Get("/sessions/{sessionId}/auto-merge", c.taskAutoMerge)
+	r.Put("/sessions/{sessionId}/auto-merge", c.taskAutoMerge)
 	r.Get("/sessions/{sessionId}/cost-limit", c.taskCostLimit)
 	r.Put("/sessions/{sessionId}/cost-limit", c.taskCostLimit)
 	r.Get("/settings/harness-costs", c.harnessCostSettings)
@@ -381,7 +384,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1751,7 +1754,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{MaxCostUSD: in.MaxCostUSD,
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

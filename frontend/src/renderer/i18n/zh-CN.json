@@ -1,4 +1,10 @@
 {
+	"taskAutoMerge.label": "自动合并 PR",
+	"taskAutoMerge.info": "关于自动合并 PR",
+	"taskAutoMerge.scope": "启用后，在所有检查通过时合并此任务当前及以后关联的 PR，直到关闭。代理空闲时也由守护进程处理。此功能独立于 GitHub 自动合并。",
+	"taskAutoMerge.unavailable": "自动合并不可用",
+	"taskAutoMerge.loading": "正在加载自动合并…",
+	"taskAutoMerge.queueOwner": "由工作队列已保存的自动合并策略管理。",
 	"taskCost.compactPlaceholder": "USD",
 	"taskCost.compactLabel": "费用上限",
 	"taskCost.label": "任务最高费用（美元）",

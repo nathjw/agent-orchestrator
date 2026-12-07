@@ -193,3 +193,9 @@ func reviewFeedbackItems(comments []ports.PRCommentObservation, reviews []domain
 	}
 	return items
 }
+
+// ReviewFeedbackReady exposes the same complete publication/snapshot barrier to
+// daemon merge orchestration; review approval alone cannot release this barrier.
+func (m *Manager) ReviewFeedbackReady(ctx context.Context, id domain.SessionID, url string) (bool, error) {
+	return m.reviewFeedbackReady(ctx, id, url)
+}

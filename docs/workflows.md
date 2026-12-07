@@ -13,6 +13,44 @@ usage. Switching projects, hosts or parent tasks resets draft overrides.
 
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
+## Daemon Auto Merge
+
+Direct tasks default to Auto Merge off. Explicitly enable **Auto Merge PRs**
+when creating a task, or edit it below Maximum task cost in the task inspector.
+The chat composer puts the explanation in an info popup. The permission covers all
+current and future PRs attached to that task until disabled, matching queue
+follow-up semantics. It does not grant a worker permission to publish unrelated
+work. Conversation text and review approval never change the setting.
+
+The daemon reconciles opted-in tasks without a worker continuation, including
+after restart. The inspector shows off, pending, blocked or merged with a reason.
+“Merged” means all currently tracked PRs are merged, including after the task is
+completed, archived or stopped. The opt-in remains active for later PRs; attaching
+an unmerged PR requires all execution and merge guards again. This feature calls
+the guarded provider merge operation; it does not enable GitHub's native auto-merge feature or bypass provider protection.
+
+A queue-owned task always uses its saved queue policy, including completed-task
+follow-ups, lane admission, Stop and cancellation. Its inspector displays queue
+ownership instead of offering a competing task override. Direct tasks recheck
+permission, ownership, reviewed head, review panels, complete actionable feedback,
+checks (including confirmed no checks), stack order and settled task/agent work.
+Stop, locks, archive/termination, pauses and cost holds prevent merging. A stopped
+terminal remains held until resume; idle Chat hibernation is still eligible.
+Every nonterminal task agent must have verified runtime readiness on the current
+daemon, including after restart. Settled coordination history does not consume
+the outstanding-work safety bound. Retired children's interrupted Chat history
+does not block the live task, but their pending stops and locks still do. A finished
+request waiting only to notify a retired child also does not block merging; its
+callback remains saved and becomes relevant again if that child is restored.
+Unfinished requests, uncertain delivery and callbacks already dispatching remain
+barriers. You can revoke direct-task Auto Merge while a cost hold is active or
+the task is completed or archived; revision, queue ownership and active-operation checks still apply.
+Disabling the setting before the final mutation check cancels automatic merge
+permission.
+Workers handle fixes and publishing within the authorized scope; the daemon owns
+merging only when this saved policy is enabled. An approval notification alone
+is not a promise that an idle worker will resume.
+
 ## Messaging and completion
 
 Choose completion notification behavior explicitly. A queued message, transport receipt, or report is not proof the requested work finished. Use stable request IDs for exact retries; conflicting reuse is an error. Saved joins wait for declared work outcomes and deliver synthesis without polling loops. Register artifacts before returning their links.

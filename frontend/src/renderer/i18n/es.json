@@ -1,4 +1,10 @@
 {
+	"taskAutoMerge.label": "Fusionar PR automáticamente",
+	"taskAutoMerge.info": "Acerca de la fusión automática de PR",
+	"taskAutoMerge.scope": "Fusiona los PR actuales y futuros de esta tarea tras superar todas las comprobaciones, hasta desactivarla. El daemon actúa incluso con el agente inactivo. Es independiente de la fusión automática de GitHub.",
+	"taskAutoMerge.unavailable": "Fusión automática no disponible",
+	"taskAutoMerge.loading": "Cargando fusión automática…",
+	"taskAutoMerge.queueOwner": "Gestionada por la política de fusión automática guardada en la cola.",
 	"taskCost.compactPlaceholder": "USD",
 	"taskCost.compactLabel": "Coste máx.",
 	"taskCost.label": "Coste máximo de la tarea (USD)",

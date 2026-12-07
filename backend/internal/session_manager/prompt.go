@@ -120,6 +120,11 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		}
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, workerNativeReviewPrompt(cfg.Project, orchestratorID != "", cfg.AutoReviewEnabled))
+			sections = append(sections, `## Daemon Auto Merge
+
+Daemon Auto Merge is controlled by an explicit saved task setting (off by default), or the saved work queue policy for queue-owned tasks. When enabled, the daemon owns merging all current and later PRs attached to this task after review, feedback, checks, stack and execution guards pass, including while your turn has ended and after restart. Do not merge those PRs yourself. Stop, holds and disabling the setting prevent automatic merging. This is separate from GitHub native auto-merge; do not enable that as a substitute.
+
+Review approval alone never enables Auto Merge and may produce only a notification, without another worker turn. Conversation text does not change the saved setting. With it off, do not promise the daemon will merge or rely on an approval continuation; finish the authorized work and report the remaining merge action. Publishing authority still comes from the task scope. Attach authorized PRs with ao session claim-pr so the daemon can track them.`)
 		}
 		sections = append(sections, workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {

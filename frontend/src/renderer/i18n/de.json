@@ -1,4 +1,10 @@
 {
+	"taskAutoMerge.label": "PRs automatisch mergen",
+	"taskAutoMerge.info": "Über das automatische Mergen von PRs",
+	"taskAutoMerge.scope": "Aktuelle und zukünftige PRs dieser Aufgabe werden nach allen Prüfungen zusammengeführt, bis diese Option deaktiviert wird. Der Daemon arbeitet auch bei inaktivem Agenten. Unabhängig von GitHubs Auto-Merge.",
+	"taskAutoMerge.unavailable": "Auto Merge nicht verfügbar",
+	"taskAutoMerge.loading": "Auto Merge wird geladen…",
+	"taskAutoMerge.queueOwner": "Die gespeicherte Auto-Merge-Regel der Warteschlange gilt.",
 	"taskCost.compactPlaceholder": "USD",
 	"taskCost.compactLabel": "Max. Kosten",
 	"taskCost.label": "Maximale Aufgabenkosten (USD)",

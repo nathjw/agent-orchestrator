@@ -1,4 +1,10 @@
 {
+	"taskAutoMerge.label": "Mesclar PRs automaticamente",
+	"taskAutoMerge.info": "Sobre a mesclagem automática de PRs",
+	"taskAutoMerge.scope": "Mescla os PRs atuais e futuros desta tarefa após todas as verificações, até ser desativada. O daemon atua mesmo com o agente inativo. É independente da mesclagem automática do GitHub.",
+	"taskAutoMerge.unavailable": "Mesclagem automática indisponível",
+	"taskAutoMerge.loading": "Carregando mesclagem automática…",
+	"taskAutoMerge.queueOwner": "Gerenciada pela política de mesclagem automática salva na fila.",
 	"taskCost.compactPlaceholder": "USD",
 	"taskCost.compactLabel": "Custo máx.",
 	"taskCost.label": "Custo máximo da tarefa (USD)",
