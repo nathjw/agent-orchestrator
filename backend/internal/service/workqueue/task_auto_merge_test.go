@@ -97,7 +97,7 @@ func (m *directMerger) Merge(ctx context.Context, r prsvc.MergeRequest) (prsvc.M
 }
 func directFixture() (*TaskMergeService, *directMergeStore, *readySessions, *directMerger) {
 	rec := domain.SessionRecord{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, AutoReviewEnabled: true, ReviewerHarness: domain.ReviewerCodex, Mode: domain.SessionModeTUI}
-	sessions := &readySessions{task: domain.Session{SessionRecord: rec, KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", Number: 1, HeadSHA: "head"}}}}
+	sessions := &readySessions{task: domain.Session{SessionRecord: rec, StatusReadiness: "ready", KanbanColumn: domain.KanbanReady, PRs: []domain.PRFacts{{URL: "pr", Number: 1, HeadSHA: "head"}}}}
 	st := &directMergeStore{policy: domain.TaskAutoMerge{TaskID: "lead", Enabled: true, Revision: 1, Owner: "task"}, rec: rec, pr: domain.PullRequest{URL: "pr", SessionID: "lead", HeadSHA: "head"}, readyStore: readyStore{settled: true, agents: []domain.SessionRecord{rec}, reviews: []domain.CurrentHeadReviewRun{{PRURL: "pr", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved}}}}
 	merger := &directMerger{task: sessions}
 	svc := &TaskMergeService{Store: st, Runtime: SessionRuntime{Store: st, Sessions: sessions, Merger: merger, FeedbackReady: func(context.Context, domain.SessionID, string) (bool, error) { return true, nil }}}

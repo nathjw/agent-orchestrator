@@ -32,7 +32,11 @@ follow-ups, lane admission, Stop and cancellation. Its inspector displays queue
 ownership instead of offering a competing task override. Direct tasks recheck
 permission, ownership, reviewed head, review panels, complete actionable feedback,
 checks (including confirmed no checks), stack order and settled task/agent work.
-Stop, locks, archive/termination, pauses and cost holds prevent merging. Disabling
+Stop, locks, archive/termination, pauses and cost holds prevent merging. A stopped
+terminal remains held until resume; idle Chat hibernation is still eligible.
+Every nonterminal task agent must have verified runtime readiness on the current
+daemon, including after restart. Settled coordination history does not consume
+the outstanding-work safety bound. Disabling
 the setting before the final mutation check cancels automatic merge permission.
 Workers handle fixes and publishing within the authorized scope; the daemon owns
 merging only when this saved policy is enabled. An approval notification alone

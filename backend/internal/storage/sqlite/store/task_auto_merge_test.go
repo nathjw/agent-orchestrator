@@ -2,6 +2,8 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,5 +105,88 @@ func TestTaskAutoMergeSurvivesDatabaseReopen(t *testing.T) {
 	rows, err := s.ListTaskAutoMerge(t.Context())
 	if err != nil || len(rows) != 1 || rows[0].TaskID != lead.ID {
 		t.Fatal(rows, err)
+	}
+}
+
+func TestTaskAutoMergeWorkIgnoresSettledHistoryBeforeApplyingBound(t *testing.T) {
+	s := newTestStore(t)
+	lead := coordinationCallerFixture(t, s, "merge-history")
+	peer := coordinationCallerFixture(t, s, "peer")
+	childRec := sampleRecord("merge-history")
+	childRec.TaskParentID = lead
+	child, err := s.CreateSession(t.Context(), childRec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 1001 {
+		caller := lead
+		if n%2 == 0 {
+			caller = child.ID
+		}
+		w := coordinatedRequest(fmt.Sprintf("history-%d", n), caller, peer)
+		if _, _, err := s.ReserveCoordinationWork(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishCoordinationWork(t.Context(), w.ID, "completed", "done", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetCoordinationWakeState(t.Context(), w.ID, "accepted", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.ListTaskAutoMergeWork(t.Context(), lead)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("settled history still counts: %d %v", len(rows), err)
+	}
+	for _, tc := range []struct{ id, phase, outcome, wake string }{
+		{"pending", "pending", "", "pending"},
+		{"dispatching", "dispatching", "", "pending"},
+		{"running", "running", "", "pending"},
+		{"callback-pending", "finished", "completed", "pending"},
+		{"callback-dispatching", "finished", "completed", "dispatching"},
+		{"unknown-outcome", "finished", "delivery_unknown", "accepted"},
+		{"unknown-callback", "finished", "completed", "delivery_unknown"},
+	} {
+		w := coordinatedRequest(tc.id, peer, child.ID)
+		if _, _, err := s.ReserveCoordinationWork(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+		if tc.phase == "dispatching" || tc.phase == "running" {
+			if _, err := s.BeginCoordinationDispatch(t.Context(), w.ID, domain.SessionModeTUI, "launch", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.phase == "running" {
+			if err := s.AcceptCoordinationChatTurn(t.Context(), w.ID, "turn", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.phase == "finished" {
+			if err := s.FinishCoordinationWork(t.Context(), w.ID, tc.outcome, "done", "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.wake == "dispatching" {
+			if ok, err := s.BeginCoordinationWake(t.Context(), w.ID, time.Now()); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+		} else if tc.wake != "pending" {
+			if err := s.SetCoordinationWakeState(t.Context(), w.ID, tc.wake, "", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		saved, found, err := s.GetCoordinationWork(t.Context(), w.ID)
+		if err != nil || !found || saved.Phase != tc.phase || saved.WakeState != tc.wake {
+			t.Fatalf("unexpected outstanding fixture: %+v %v", saved, err)
+		}
+	}
+	rows, err = s.ListTaskAutoMergeWork(t.Context(), lead)
+	if err != nil || len(rows) != 7 {
+		t.Fatalf("outstanding work lost behind history: %d %v", len(rows), err)
+	}
+	for _, w := range rows {
+		if strings.HasPrefix(w.ID, "history-") {
+			t.Fatalf("settled history returned: %s", w.ID)
+		}
 	}
 }

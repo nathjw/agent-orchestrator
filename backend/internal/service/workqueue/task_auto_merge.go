@@ -73,8 +73,8 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 	if !found || rec.Kind != domain.KindWorker || rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
 		return domain.SessionRecord{}, fmt.Errorf("%w: task is stopped, locked, archived or held", errTaskMergeHeld)
 	}
-	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
-		return domain.SessionRecord{}, errors.New("Waiting for the task's active work to settle")
+	if err := s.memberReady(ctx, rec); err != nil {
+		return domain.SessionRecord{}, err
 	}
 	if rec.ProjectID != "" {
 		project, found, err := s.Runtime.Store.GetProject(ctx, string(rec.ProjectID))
@@ -93,11 +93,16 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 	for _, r := range rows {
 		if r.TaskParentID == rec.ID {
 			ids = append(ids, r.ID)
-			if r.TaskAgentLocked {
-				return domain.SessionRecord{}, fmt.Errorf("%w: task agent is locked", errTaskMergeHeld)
+			if r.TaskAgentLocked || r.TaskAgentStopPending {
+				return domain.SessionRecord{}, fmt.Errorf("%w: task agent is locked or stopping", errTaskMergeHeld)
 			}
-			if r.TaskAgentStopPending || r.Metadata.ConversationCheckpointUnsettled || r.Activity.State == domain.ActivityActive || r.Activity.State == domain.ActivityBlocked || r.Activity.State == domain.ActivityWaitingInput {
-				return domain.SessionRecord{}, errors.New("Waiting for task agents to settle")
+			// Archived/terminated agents retain history but no longer own task work.
+			// An exited, resumable controller is different: Stop remains a merge hold.
+			if r.TaskAgentArchived || r.IsTerminated {
+				continue
+			}
+			if err := s.memberReady(ctx, r); err != nil {
+				return domain.SessionRecord{}, err
 			}
 		}
 	}
@@ -126,6 +131,34 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 		}
 	}
 	return rec, nil
+}
+
+// memberReady combines durable Stop/activity facts with this daemon's current
+// runtime recovery result. A saved idle child is not evidence of a settled
+// controller after restart. Repeat these reads in the final merge guard.
+func (s *TaskMergeService) memberReady(ctx context.Context, rec domain.SessionRecord) error {
+	if err := mergeMemberActivity(rec); err != nil {
+		return err
+	}
+	current, err := s.Runtime.Sessions.Get(ctx, rec.ID)
+	if err != nil {
+		return err
+	}
+	if current.ID != rec.ID || current.StatusReadiness != "ready" {
+		return fmt.Errorf("Waiting for runtime ownership verification for %s", rec.ID)
+	}
+	return mergeMemberActivity(current.SessionRecord)
+}
+func mergeMemberActivity(rec domain.SessionRecord) error {
+	// Stop/ExitAgent records an exited controller without terminating its session.
+	// Idle Chat hibernation keeps ActivityIdle and is deliberately eligible.
+	if rec.IsTerminated || rec.ExecutionBlocked() || rec.Activity.State == domain.ActivityExited {
+		return fmt.Errorf("%w: agent %s is stopped, locked, archived or held; resume it before merging", errTaskMergeHeld, rec.ID)
+	}
+	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
+		return fmt.Errorf("Waiting for agent %s to settle", rec.ID)
+	}
+	return nil
 }
 
 func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge) (domain.Session, error) {
