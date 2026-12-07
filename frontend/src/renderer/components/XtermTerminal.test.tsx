@@ -217,6 +217,7 @@ vi.mock("@xterm/xterm", () => ({
 		loadAddon() {}
 		open(host: HTMLElement) {
 			host.appendChild(document.createElement("textarea"));
+			host.appendChild(this.screenElement);
 			if (state.queueViewportSyncOnOpen) {
 				window.setTimeout(() => state.lifecycle.push("viewport-sync"), 0);
 			}
@@ -390,6 +391,14 @@ describe("XtermTerminal", () => {
 		setNavigatorPlatform("Linux x86_64");
 		aoBridge.clipboard.writeText = vi.fn().mockResolvedValue(undefined);
 		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("");
+		// Model Electron's native paste event, including clipboardData, instead
+		// of expecting the renderer to read the system clipboard directly.
+		aoBridge.clipboard.paste = vi.fn(async () => {
+			const text = await aoBridge.clipboard.readText();
+			const event = new Event("paste", { bubbles: true, cancelable: true });
+			Object.defineProperty(event, "clipboardData", { value: { getData: () => text } });
+			state.lastTerminal?.screenElement.dispatchEvent(event);
+		});
 		aoBridge.terminal.setFocused = vi.fn();
 		aoBridge.terminal.onFontSizeShortcut = () => () => undefined;
 		localStorage.removeItem("ao.terminalClickMode");
@@ -1389,7 +1398,6 @@ describe("XtermTerminal", () => {
 		Object.defineProperty(document, "fullscreenElement", { configurable: true, value: null });
 	});
 
-
 	it.each([true, false])("preserves newer focus after deferred fullscreen completion when visible=%s", async (isVisible) => {
 		let complete!: () => void;
 		const onToggleFullscreen = vi.fn(() => new Promise<void>((resolve) => { complete = resolve; }));
@@ -1876,45 +1884,8 @@ describe("XtermTerminal", () => {
 		expect(aoBridge.clipboard.writeText).not.toHaveBeenCalled();
 	});
 
-	it.each(["Linux x86_64", "Win32"])(
-		"pastes once from the Electron clipboard on Ctrl+Shift+V for %s",
-		async (platform) => {
-			setNavigatorPlatform(platform);
-			const onInput = vi.fn();
-			aoBridge.clipboard.readText = vi.fn().mockResolvedValue("hello\nworld");
-			const { container } = render(
-				<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />,
-			);
-
-			const event = {
-				key: "v",
-				metaKey: false,
-				ctrlKey: true,
-				shiftKey: true,
-				altKey: false,
-				preventDefault: vi.fn(),
-				stopPropagation: vi.fn(),
-			} as unknown as KeyboardEvent;
-			const allowed = state.lastTerminal!.keyHandler!(event);
-			const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
-			Object.defineProperty(pasteEvent, "clipboardData", {
-				value: { getData: vi.fn().mockReturnValue("native paste") },
-			});
-			container.firstElementChild!.dispatchEvent(pasteEvent);
-			await Promise.resolve();
-
-			expect(allowed).toBe(false);
-			expect(event.preventDefault).toHaveBeenCalled();
-			expect(event.stopPropagation).toHaveBeenCalled();
-			expect(aoBridge.clipboard.readText).toHaveBeenCalledTimes(1);
-			expect(pasteEvent.defaultPrevented).toBe(true);
-			expect(onInput).toHaveBeenCalledTimes(1);
-			expect(onInput).toHaveBeenCalledWith("hello\rworld", "paste");
-		},
-	);
-
 	it.each(["Linux x86_64", "Win32"])("thin desktop pastes through the native event once on %s", async (platform) => {
-  vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+
   setNavigatorPlatform(platform);
   const onInput=vi.fn();
   const {container}=render(<XtermTerminal theme="dark" onReady={terminal=>terminal.onUserInput(onInput)}/>);
@@ -1955,35 +1926,6 @@ describe("XtermTerminal", () => {
 		expect(event.stopPropagation).toHaveBeenCalled();
 		expect(aoBridge.clipboard.readText).toHaveBeenCalled();
 		expect(onInput).toHaveBeenCalledWith("windows paste", "paste");
-	});
-
-	it("suppresses a queued native paste event after a handled paste shortcut", async () => {
-		const onInput = vi.fn();
-		aoBridge.clipboard.readText = vi.fn().mockResolvedValue("shortcut paste");
-		const { container } = render(<XtermTerminal theme="dark" onReady={(terminal) => terminal.onUserInput(onInput)} />);
-
-		const event = {
-			key: "v",
-			metaKey: false,
-			ctrlKey: true,
-			shiftKey: true,
-			altKey: false,
-			preventDefault: vi.fn(),
-			stopPropagation: vi.fn(),
-		} as unknown as KeyboardEvent;
-		expect(state.lastTerminal!.keyHandler!(event)).toBe(false);
-		await new Promise((resolve) => window.setTimeout(resolve, 0));
-
-		const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
-		Object.defineProperty(pasteEvent, "clipboardData", {
-			value: { getData: vi.fn().mockReturnValue("native paste") },
-		});
-		container.firstElementChild!.dispatchEvent(pasteEvent);
-		await Promise.resolve();
-
-		expect(pasteEvent.defaultPrevented).toBe(true);
-		expect(onInput).toHaveBeenCalledTimes(1);
-		expect(onInput).toHaveBeenCalledWith("shortcut paste", "paste");
 	});
 
 	describe("while the terminal search box has focus", () => {

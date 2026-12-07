@@ -530,7 +530,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 		<AppLink
 			href={href}
 			artifactDownload={artifactTarget ? { hostId: sessionLinkHostId, projectId: artifactTarget.projectId, sessionId: artifactTarget.sessionId, path: artifactTarget.path } : undefined}
-			externalByDefault={import.meta.env.VITE_AO_THIN_CLIENT === "1"}
+			externalByDefault={true}
 			onBrowserOpen={onLinkOpen}
 			inAppLink={href ? () => browserLink : undefined}
 			filePath={ownArtifact ?? (filePath && href ? workspaceFileOpenTarget(href, filePath) : filePath)}
@@ -586,36 +586,6 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
-
-const ORIGIN_PREVIEW_ELEMENTS = ["a", "br", "code", "del", "em", "img", "strong"];
-const ORIGIN_PREVIEW_COMPONENTS: Components = {
-	a: ({ href, children }) => href && isAoLink(href)
-		? <MarkdownLink href={href}>{children}</MarkdownLink>
-		: <>{children}</>,
-	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,
-	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
-};
-
-/**
- * A collapsed cross-boundary report preview. Inline formatting and canonical
- * session links remain useful, while block UI, external links, and remote image
- * fetches stay inert until the reader expands the report.
- */
-export const OriginPreviewMarkdown = memo(function OriginPreviewMarkdown({ text }: { text: string }) {
-	return (
-		<div className="chat-md whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
-			<Markdown
-				allowedElements={ORIGIN_PREVIEW_ELEMENTS}
-				unwrapDisallowed
-				remarkPlugins={PLUGINS}
-				components={ORIGIN_PREVIEW_COMPONENTS}
-				urlTransform={chatUrlTransform}
-			>
-				{text}
-			</Markdown>
-		</div>
-	);
-});
 
 /** Linkify canonical session URLs without interpreting any surrounding text as Markdown. */
 export const SessionLinkedText = memo(function SessionLinkedText({ text }: { text: string }) {

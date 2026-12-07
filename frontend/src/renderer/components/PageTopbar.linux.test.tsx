@@ -21,12 +21,12 @@ describe("PageTopbar on Linux", () => {
 		useUiStore.setState({ isSidebarOpen: true });
 	});
 
-	it("pads the title past the collapse arrows when the sidebar is off-canvas", () => {
+	it("keeps title padding stable when the sidebar is off-canvas", () => {
 		useUiStore.setState({ isSidebarOpen: false });
 		render(<PageTopbar lead={<PageTopbarTitle data-testid="title">Board</PageTopbarTitle>} />);
 
 		const header = screen.getByTestId("title").closest("header");
-		expect(header?.style.paddingLeft).toBe("calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset))");
+		expect(header?.style.paddingLeft).toBe("var(--space-4_5)");
 	});
 
 	it("keeps the default title padding while the sidebar is open", () => {
@@ -36,7 +36,7 @@ describe("PageTopbar on Linux", () => {
 	});
 
 	it("keeps normal title padding with the thin client's separate collapsed rail", () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		useUiStore.setState({ isSidebarOpen: false });
 		render(<PageTopbar lead={<PageTopbarTitle data-testid="title">Board</PageTopbarTitle>} />);
 		expect(screen.getByTestId("title").closest("header")?.style.paddingLeft).toBe("var(--space-4_5)");

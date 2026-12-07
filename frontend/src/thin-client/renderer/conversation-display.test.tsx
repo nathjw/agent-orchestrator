@@ -20,7 +20,7 @@ it("updates and persists the shared width preset, including full width", async (
 	expect(localStorage.getItem("ao.thin.chat-width.v1")).toBe("full");
 });
 it("shows honest pending context usage until provider measurements arrive during a live turn", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const view = render(<ContextMeter pending />);
 	expect(screen.getByText("Context usage pending")).toHaveAttribute("title", expect.stringContaining("only after a model response"));
 	view.rerender(<ContextMeter pending usage={{ contextUsed: 25000, contextWindow: 100000, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0 }} />);

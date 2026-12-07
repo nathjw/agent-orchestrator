@@ -56,7 +56,7 @@ export async function spawnOrchestrator(
 	approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions",
 	hostId?: string,
 ): Promise<string> {
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId) {
+	if (hostId) {
 		await (await import("../../thin-client/renderer/project-defaults")).prepareRemoteOrchestrator(hostId, projectId);
 	}
 	const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/orchestrators", {

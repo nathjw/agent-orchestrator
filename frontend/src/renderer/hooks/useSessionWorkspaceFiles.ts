@@ -328,12 +328,12 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 	if (!response.ok) throw new Error(errorMessage);
 	const headSize = Number(response.headers.get("content-length")) || 0;
 	// Large/dense HTML opens in bounded source sections; hover has its own budget.
-	const thinHtml = import.meta.env.VITE_AO_THIN_CLIENT === "1" &&  /\.html?$/i.test(path);
-	const textLimit = preview === "excerpt" ? ARTIFACT_EXCERPT_BYTES : thinHtml ? HTML_INLINE_BYTES : MAX_ARTIFACT_TEXT_BYTES;
+	const htmlPreview = /\.html?$/i.test(path);
+	const textLimit = preview === "excerpt" ? ARTIFACT_EXCERPT_BYTES : htmlPreview ? HTML_INLINE_BYTES : MAX_ARTIFACT_TEXT_BYTES;
 	const { binary, bytes, content, size, truncated: readTruncated } = media
 		? { binary: true, bytes: new Uint8Array(), content: "", size: headSize, truncated: false }
 		: await readArtifactTextResponse(response, textLimit);
-	const truncated = readTruncated || (thinHtml && preview === "full" && htmlHasManyLines(content));
+	const truncated = readTruncated || (htmlPreview && preview === "full" && htmlHasManyLines(content));
 	// Previewing large HTML does not raise the existing whole-file edit limit.
 	const editable = preview === "full" && !binary && !truncated && size <= MAX_ARTIFACT_TEXT_BYTES;
 	return {

@@ -224,7 +224,7 @@ function renderWithQuery(ui: React.ReactElement) {
 
 describe("artifactExcerpt", () => {
 	it("bounds thin HTML parsing even when given a cached complete document", () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		const parse = vi.spyOn(DOMParser.prototype, "parseFromString");
 		try {
 			artifactExcerpt("html", "<p>Report</p>" + "x".repeat(70_000));
@@ -353,7 +353,7 @@ describe("ArtifactLinkPreviewCard", () => {
 	});
 
 	it("uses the separate bounded excerpt query for a thin HTML hover card", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.artifactOptions.mockClear();
 		try {
 			const page = artifact({ kind: "html", name: "chart.html", path: "chart.html" });

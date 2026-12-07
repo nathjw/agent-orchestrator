@@ -826,7 +826,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
 						message={apiErrorMessage(switchError)}
-						details={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? errorDetails(switchError) : undefined}
+						details={errorDetails(switchError)}
 						onDismiss={clearSwitchError}
 					/>
 				) : accountSwitch.error ? (

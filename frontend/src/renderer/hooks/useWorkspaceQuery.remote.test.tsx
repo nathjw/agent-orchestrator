@@ -50,7 +50,7 @@ it("lists remote projects separately so local actions cannot target a same-named
 	await prepareTwoHosts();
 	const { result } = renderHook(() => ({ local: useWorkspaceQuery(), remote: useRemoteWorkspaces() }), { wrapper });
 	await waitFor(() => expect(result.current.remote.data).toHaveLength(1));
-	expect(result.current.local.data?.map((project) => project.name)).toEqual(["Local"]);
+	expect(result.current.local.data?.map((project) => project.name)).toEqual([]);
 	expect(result.current.remote.data?.map((project) => [project.name, project.sessions[0]?.hostId])).toEqual([["Remote", "box-a"]]);
 	expect(result.current.remote.data?.[0].autoSpawnPauses?.[0]).toMatchObject({ model: "sonnet", effort: "high", kind: "worker" });
 });
@@ -311,20 +311,6 @@ it("hides a remote project while its removal is in flight, even when a poll retu
 	}
 	// Rolled back: the host's list shows it again.
 	expect(result.current.data.map((project) => project.id)).toEqual(["project-1"]);
-});
-
-it("keeps a removed local project out of a list fetched while its removal is in flight", async () => {
-	localGet.mockImplementation(async (path: string) => path === "/api/v1/projects"
-		? { data: { projects: [{ id: "project-1", name: "Gone", path: "/gone" }, { id: "project-2", name: "Kept", path: "/kept" }] } }
-		: { data: { sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", prs: [] }] } });
-	trackOptimisticProjectRemoval("project-1");
-	try {
-		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
-		await waitFor(() => expect(result.current.data).toBeDefined());
-		expect(result.current.data?.map((project) => project.id)).toEqual(["project-2"]);
-	} finally {
-		clearOptimisticProjectRemoval("project-1");
-	}
 });
 
 it("renames a remote Sessions list when the language changes", async () => {

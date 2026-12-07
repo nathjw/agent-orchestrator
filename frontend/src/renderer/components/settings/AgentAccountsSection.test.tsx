@@ -11,6 +11,16 @@ const { deleteMock, getMock, patchMock, postMock, terminalState } = vi.hoisted((
 	terminalState: { value: undefined as ((state: "attached" | "exited" | "error") => void) | undefined },
 }));
 
+vi.mock("../../lib/host-clients", () => ({
+	clientForHost: () => ({ GET: getMock }),
+	clientForSessionHost: () => ({ GET: getMock, POST: postMock, DELETE: deleteMock, PATCH: patchMock }),
+	connectedHosts: () => [], subscribeConnectedHosts: () => () => {},
+}));
+vi.mock("../../hooks/useSettings", async (original) => {
+	const actual = await original<typeof import("../../hooks/useSettings")>();
+	return { ...actual, useSettings: (host?: string, enabled?: boolean) => actual.useSettings(host ?? "settings-fixture", enabled) };
+});
+
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { DELETE: deleteMock, GET: getMock, PATCH: patchMock, POST: postMock },
 	apiErrorMessage: (error: unknown) => error instanceof Error ? error.message : "request failed",

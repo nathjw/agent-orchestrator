@@ -283,15 +283,8 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// The local daemon has no copy of a remote host's render, and the remote
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
-	if (remoteHost && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
-		return <RemoteRenderFrame title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
-	}
 	if (remoteHost) {
-		return (
-			<p className="text-xs text-muted-foreground">
-				{page.title} · {t("chat.render.remoteHost")}
-			</p>
-		);
+		return <RemoteRenderFrame title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
 	}
 	const save = () => {
 		setSaving(true);

@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 it("refreshes a mounted large HTML source view while keeping it read-only", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	let content = `<h1>Original report</h1>\n<!--${"x".repeat(300_000)}-->\n`;
 	vi.stubGlobal("fetch", vi.fn(async () => new Response(content)));
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

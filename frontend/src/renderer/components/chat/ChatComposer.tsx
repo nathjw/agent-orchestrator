@@ -2253,7 +2253,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
 	const withQueueStack = (form: ReactElement) =>
 		(
-			<div style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined} className="relative mx-auto flex w-full max-w-3xl flex-col">
+			<div style={{ maxWidth: "var(--ao-chat-max-width, none)" }} className="relative mx-auto flex w-full max-w-3xl flex-col">
 				{queuedDock ? (
 				<div
 					// The queue appears at once, like its rows: no entrance fade.
@@ -2624,7 +2624,7 @@ export const ChatComposer = memo(function ChatComposer({
 							</>
 						) : null}
 						{settings}
- {import.meta.env.VITE_AO_THIN_CLIENT === "1" && !hideThinkingToggle && <ThinkingDisplayToggle />}
+ {!hideThinkingToggle && <ThinkingDisplayToggle />}
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">

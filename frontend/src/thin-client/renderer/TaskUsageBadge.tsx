@@ -5,7 +5,7 @@ import { apiErrorException } from "../../renderer/lib/api-error-exception";
 import { formatTokenCount } from "../../renderer/lib/format-token-count";
 
 export function TaskUsageBadge({ hostId, projectId, sessionId }: { hostId?: string; projectId?: string; sessionId: string }) {
-	const enabled = import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(hostId);
+	const enabled = Boolean(hostId);
 	const query = useQuery({
 		queryKey: ["task-usage", hostId, projectId ?? "all"],
 		enabled,

@@ -28,7 +28,7 @@ it.each([
 	["report.HTM", true],
 	["report.html", false],
 ])("reads all of large HTML artifact %s (streaming: %s)", async (path, streaming) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const cancel = vi.fn();
 	const response = streaming ? new Response(new ReadableStream({
 		start(controller) {
@@ -53,26 +53,22 @@ it.each([
 	expect(cancel).not.toHaveBeenCalled();
 });
 
-it.each([
-	["report.html", "0"],
-	["report.txt", "1"],
-	["report.html.txt", "1"],
-])("keeps the existing text limit for %s (thin: %s)", async (path, thin) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", thin);
+it.each(["report.txt", "report.html.txt"])("keeps the existing text limit for %s", async (path) => {
+
 	vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(content)));
 
 	expect(await readArtifact(path)).toMatchObject({ contentTruncated: true, editable: false });
 });
 
 it.each(["<html>\0</html>", new Uint8Array([0xff, 0xfe])])("keeps binary detection for HTML-named artifacts: %s", async (body) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
 
 	expect(await readArtifact("report.html")).toMatchObject({ binary: true, content: "", editable: false });
 });
 
 it("keeps small HTML editable with its complete fingerprint", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<h1>Hello</h1>")));
 
 	const detail = await readArtifact("report.html");
@@ -81,7 +77,7 @@ it("keeps small HTML editable with its complete fingerprint", async () => {
 });
 
 it.each(["full", "excerpt"] as const)("bounds a chunked arbitrarily large HTML %s response", async (preview) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const chunk = new Uint8Array(16 * 1024).fill(97);
 	const cancel = vi.fn();
 	let pulls = 0;
@@ -100,7 +96,7 @@ it.each(["full", "excerpt"] as const)("bounds a chunked arbitrarily large HTML %
 });
 
 it("keeps excerpt and complete-view cache entries separate", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	vi.stubGlobal("fetch", vi.fn(async () => new Response(content)));
 	const client = new QueryClient();
 	try {
@@ -115,7 +111,7 @@ it("keeps excerpt and complete-view cache entries separate", async () => {
 });
 
 it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])("routes dense HTML to sections before creating a large source DOM (%j)", async (newline) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	vi.stubGlobal("fetch", vi.fn(async () => new Response(newline.repeat(HTML_INLINE_LINES))));
 	expect(await readArtifact("dense.html")).toMatchObject({ contentTruncated: true, editable: false, binary: false });
 });

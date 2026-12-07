@@ -32,9 +32,6 @@ const csp = [
 ].join("; ");
 
 export default defineConfig({
-	define: {
-		"import.meta.env.VITE_AO_THIN_CLIENT": JSON.stringify("1"),
-	},
 	resolve: {
 		dedupe: ["react", "react-dom", "motion"],
 		alias: {

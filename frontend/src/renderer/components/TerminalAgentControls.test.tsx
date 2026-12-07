@@ -45,7 +45,7 @@ describe("TerminalAgentPickerRow", () => {
 	});
 
 	it("offers an explicit Chat switch, waits for valid settings and preserves a failed switch's diagnostics", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.localSwitch.mockRejectedValue({ reason: { code: "PROVIDER_SWITCH_failed", message: "The source agent was restored", requestId: "request-42", details: { phase: "preflight" } } });
 		render(<TerminalAgentPickerRow session={{ ...session, mode: "chat" }} hostId="box-a" blocked={false} />);
 		expect(mocks.picker).toMatchObject({ terminal: false, confirmSwitch: true, agentSwitch: { hostId: "box-a", sessionKind: "worker" } });

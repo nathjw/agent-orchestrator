@@ -244,7 +244,7 @@ const MARKDOWN_FRONTMATTER = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?
 export function artifactExcerpt(kind: SessionArtifact["kind"], content: string): string {
 	let text = content;
 	if (kind === "html") {
-		const source = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? content.slice(0, ARTIFACT_EXCERPT_BYTES) : content;
+		const source = content.slice(0, ARTIFACT_EXCERPT_BYTES);
 		const document = new DOMParser().parseFromString(source, "text/html");
 		for (const node of document.querySelectorAll("script, style, noscript, template")) node.remove();
 		const title = document.title.trim();
@@ -365,7 +365,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	const page = artifact.kind === "html" && !remote && artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
 	// The raw route serves an SVG as image/svg+xml, and an <img> runs none of its scripts.
 	const image = artifact.rawUrl && (isRasterImagePath(artifact.path) || isSvgPath(artifact.path)) ? artifact.rawUrl : undefined;
-	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, undefined, import.meta.env.VITE_AO_THIN_CLIENT === "1" && artifact.kind === "html" ? "excerpt" : "full"), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
+	const file = useQuery({ ...sessionArtifactFileQueryOptions(session.id, artifact.path, artifact.rawUrl, undefined, artifact.kind === "html" ? "excerpt" : "full"), enabled: Boolean(artifact.rawUrl) && !page && !image, staleTime: 30_000 });
 	if (page) return <ArtifactPagePreview url={page} title={artifact.name} />;
 	if (image) return <ArtifactImagePreview name={artifact.name} rawUrl={image} updatedAt={artifact.updatedAt} />;
 	if (file.isLoading) return <div className="space-y-1.5"><Skeleton className="h-2.5 w-full" /><Skeleton className="h-2.5 w-5/6" /><Skeleton className="h-2.5 w-2/3" /></div>;

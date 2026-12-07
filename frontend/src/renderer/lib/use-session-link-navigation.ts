@@ -92,7 +92,7 @@ export function useSessionLinkNavigation(sourceHostId?: string): (url: string) =
 						if (error || !session || session.id !== target.sessionId || (session.projectId || STANDALONE_WORKSPACE_ID) !== target.projectId) throw new Error("Unverified session");
 						if (session.isTerminated && !artifact && !session.taskParentId) throw new Error("Archived session");
 						if (artifact) requestWorkspaceFileOpen(session.id, artifact.path, remoteHostId, "artifact");
-						if (artifact && session.taskParentId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+						if (artifact && session.taskParentId) {
 							openTaskAgentArtifact(router.history, remoteHostId, session.projectId, session.taskParentId, session.id);
 						} else navigateToSession(target.projectId, session.id, remoteHostId);
 					} catch {
@@ -120,7 +120,7 @@ export function useSessionLinkNavigation(sourceHostId?: string): (url: string) =
 			return false;
 		}
 		if (artifact) requestWorkspaceFileOpen(resolved.sessionId, artifact.path, remoteHostId, "artifact");
-		if (artifact && resolved.taskParentId && remoteHostId && import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+		if (artifact && resolved.taskParentId && remoteHostId) {
 			openTaskAgentArtifact(router.history, remoteHostId, resolved.projectId, resolved.taskParentId, resolved.sessionId);
 		} else if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);

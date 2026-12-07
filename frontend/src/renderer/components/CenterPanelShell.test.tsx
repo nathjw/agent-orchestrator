@@ -29,7 +29,7 @@ describe("CenterPanelShell platform classes", () => {
 	});
 
 	it.each(["linux", "mac"])("keeps thin-client %s headers clear without reserving floating navigation", (platform) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mockIsMac.mockReturnValue(platform === "mac");
 		mockIsLinux.mockReturnValue(platform === "linux");
 		uiState.isSidebarOpen = false;
@@ -59,9 +59,9 @@ describe("CenterPanelShell platform classes", () => {
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 	});
 
-	it("includes notifications when a workspace panel opts in", () => {
+	it("keeps navigation notifications outside workspace panels", () => {
 		render(<CenterPanelShell notifications>x</CenterPanelShell>);
-		expect(screen.getByRole("button", { name: "Notifications" })).toBeVisible();
+		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 	});
 
 	it("floats the top bar band above the panel on macOS", () => {
@@ -86,20 +86,20 @@ describe("CenterPanelShell platform classes", () => {
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
 	});
 
-	it("keeps the band for a page without a top bar while the sidebar is closed", () => {
+	it("keeps a page without a top bar bare while navigation stays in its rail", () => {
 		mockIsMac.mockReturnValue(true);
 		uiState.isSidebarOpen = false;
 		const { container } = render(<CenterPanelShell topbar={false}>x</CenterPanelShell>);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(true);
-		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(false);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--floating-topbar")).toBe(false);
+		expect(container.firstElementChild!.classList.contains("center-panel-shell--bare")).toBe(true);
 	});
 
-	it("pads the framed titlebar past the Linux nav cluster when the sidebar is collapsed", () => {
+	it("keeps Linux titlebar spacing independent of sidebar collapse", () => {
 		mockIsLinux.mockReturnValue(true);
 		uiState.isSidebarOpen = false;
 		const { container } = render(<CenterPanelShell>x</CenterPanelShell>);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--titlebar-clearance-linux")).toBe(
-			true,
+			false,
 		);
 		expect(container.firstElementChild!.classList.contains("center-panel-shell--titlebar-clearance")).toBe(false);
 	});

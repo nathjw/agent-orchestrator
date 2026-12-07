@@ -141,7 +141,7 @@ import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, SessionLinkedText, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ChatMarkdown, SessionLabelLink, SessionLinkedText, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -159,7 +159,6 @@ import {
 	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, type CommandStep, type StepIcon } from "./activity-step";
-import { CheckpointPausePost } from "./CheckpointPausePost";
 import { actionDetailLines, describeConversationActivity } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -203,13 +202,6 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 
 const ORIGIN_REPORT_COLLAPSE_AT = 600;
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
-
-function originReportPreview(text: string): string {
-	const cut = text.slice(0, ORIGIN_REPORT_PREVIEW_LENGTH);
-	const lastCompleteLine = cut.lastIndexOf("\n");
-	const preview = lastCompleteLine > 0 ? cut.slice(0, lastCompleteLine) : cut;
-	return `${preview.trimEnd()}…`;
-}
 
 /**
  * Each update reveals the share of the backlog that decays over the settle time, so
@@ -1367,43 +1359,17 @@ export function OriginMessage({ message, sessionId, queued, apiBaseUrl = getApiB
 	sessionId: string;
 	apiBaseUrl?: string | null;
 }) {
-	const [expanded, setExpanded] = useState(false);
 	const senderSessionId = message.senderSessionId?.trim();
 	const senderProjectId = message.senderProjectId?.trim();
-	const senderLabel = message.senderDisplayName?.trim() || senderSessionId;
-	const senderHref = senderSessionId && senderProjectId
-		? `ao://sessions/${encodeURIComponent(senderProjectId)}/${encodeURIComponent(senderSessionId)}`
-		: undefined;
 	const visibleText = senderSessionId ? stripSteerSenderPrefix(message.text, senderSessionId) : message.text;
 	const { body, attachments } = stagedAttachmentParts(visibleText);
-	const longReport = body.length > ORIGIN_REPORT_COLLAPSE_AT;
-	const preview = longReport
-		? originReportPreview(body)
-		: body;
 	// Queue assignments own their staged files in the receiving task, even
 	// though the message is attributed to the project orchestrator.
 	const files = <StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Assignment attachments" className="mt-2" />;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+	return (
 		<CoordinationPost presentation={message.presentation} id={message.id} queued={queued} text={body} originalText={message.text} createdAt={message.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={message.senderDisplayName ?? message.senderLabel}>
 			{files}
 		</CoordinationPost>
-	);
-
-	return (
-		<AutomationMessageFrame
-			label={senderSessionId ? <>{"[from "}{senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}{"]"}</> : message.senderLabel ?? message.origin}
-			createdAt={message.createdAt}
-		>
-			{longReport && !expanded ? (
-				<div className="line-clamp-3">
-					<OriginPreviewMarkdown text={preview} />
-				</div>
-			) : (
-				<ChatMarkdown text={body} muted safeOrigin className="whitespace-pre-wrap text-sm leading-relaxed" />
-			)}
-			{files}
-			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
-		</AutomationMessageFrame>
 	);
 }
 
@@ -1496,7 +1462,6 @@ export function AssistantMessage({
 		</div>
 	);
 }
-
 
 /**
  * What the live row says the agent is doing right now, in the words its own row
@@ -1806,29 +1771,19 @@ export function ActivityRow({
 	// Task lifecycle receipts feed the background-command panel. The launch
 	// tool remains in the transcript; each event need not add another work row.
 	if (isBackgroundTaskEvent(activity)) return null;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && compactMessagePresentation(activity)) return <MessageItemRow item={activity} />;
+	if (compactMessagePresentation(activity)) return <MessageItemRow item={activity} />;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
 	else if (activity.activityKind === "reasoning") content = <ReasoningBlock activity={activity} />;
 	else if (activity.activityKind === "error") content = <ErrorActivityRow activity={activity} />;
 	else if (activity.activityKind === "ao_action") content = <AOActionRow activity={activity} />;
-	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.pause") content = (
   <MessageRow id={activity.id} text={activity.summary} envelope={activity.detail} progress createdAt={activity.createdAt}
    legacyIdentity={{ kind: "session", sessionId: activity.detail.pauseLeadSessionId, projectId: activity.detail.pauseLeadProjectId }}
    intentContent={messageIntent(activity.summary, { version: 1, sourceKind: "pause_notice", intent: "workflow_followup", emitter: { kind: "daemon" }, pause: { id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" } })} />
- ) : (
-		<CheckpointPausePost pause={{ id: activity.detail.pauseId ?? "", state: activity.detail.pauseState ?? "", checkpoint: activity.detail.checkpoint ?? "", reason: activity.detail.pauseReason ?? "" }} createdAt={activity.createdAt} sessionId={activity.detail.pauseLeadSessionId} projectId={activity.detail.pauseLeadProjectId} name={activity.detail.pauseState === "paused" ? undefined : activity.detail.senderDisplayName} />
-	);
-	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? (
+ );
+	else if (activity.activityKind === "system" && activity.detail?.event === "agent.progress") content = (
 		<div data-testid="agent-progress-notice"><CoordinationPost presentation={activity.presentation} id={activity.id} progress text={activity.detail.text ?? activity.summary} createdAt={activity.createdAt} sessionId={activity.detail.senderSessionId} projectId={activity.detail.senderProjectId} name={activity.detail.senderDisplayName} /></div>
-	) : (
-		<div className="my-2 flex items-start gap-2 text-sm text-muted-foreground" data-testid="agent-progress-notice">
-			<Bot className="mt-0.5 size-4 shrink-0" />
-			<div className="min-w-0"><span className="font-medium">Progress from {activity.detail.senderDisplayName || activity.detail.senderSessionId}</span>
-				<div className="whitespace-pre-wrap break-words">{activity.detail.text}</div>
-				<div className="text-xs opacity-70">Recorded without waking the agent</div>
-			</div>
-		</div>
 	);
 	// The model picker already names the model that answered.
 	else if (isModelReroute(activity)) return null;
@@ -2699,46 +2654,19 @@ function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
 	const text = activity.detail?.text ?? activity.detail?.reason ?? "";
 	if (!text) return null;
 	const streaming = activity.status === "running";
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
-		return (
-			<details open={(streaming && !keepCollapsed) || undefined} className="group/thinking border-l-2 border-border-strong py-0.5 pl-3">
-				<summary className="flex cursor-pointer list-none items-center gap-2 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
-					<Brain aria-hidden="true" className="size-3.5 shrink-0" />
-					<span>{streaming ? "Thinking" : "Thought"}</span>
-					{streaming && <Loader2 aria-label="still thinking" className="size-3 animate-spin" />}
-					<ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/thinking:rotate-180" />
-				</summary>
-				<div className="min-w-0 pt-2">
-					<ChatMarkdown text={text} streaming={streaming} muted />
-					{activity.detail?.textTruncated && <p className="mt-1 text-micro text-muted-foreground/70">This thinking text is longer than Orchestrator stores, so it stops early.</p>}
-				</div>
-			</details>
-		);
-	}
-
 	return (
-		<div className="flex gap-2.5 border-l-2 border-border-strong py-0.5 pl-3">
-			<Brain aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/70" />
-			<div className="min-w-0 flex-1">
-				<div className="flex items-center gap-2">
-					<span className="text-caption text-muted-foreground/70">
-						{streaming ? "Thinking" : "Thought"}
-					</span>
-					{streaming ? (
-						<Loader2
-							aria-label="still thinking"
-							className="size-3 animate-spin text-muted-foreground/50"
-						/>
-					) : null}
-				</div>
+		<details open={(streaming && !keepCollapsed) || undefined} className="group/thinking border-l-2 border-border-strong py-0.5 pl-3">
+			<summary className="flex cursor-pointer list-none items-center gap-2 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
+				<Brain aria-hidden="true" className="size-3.5 shrink-0" />
+				<span>{streaming ? "Thinking" : "Thought"}</span>
+				{streaming && <Loader2 aria-label="still thinking" className="size-3 animate-spin" />}
+				<ChevronDown aria-hidden="true" className="size-3 transition-transform group-open/thinking:rotate-180" />
+			</summary>
+			<div className="min-w-0 pt-2">
 				<ChatMarkdown text={text} streaming={streaming} muted />
-				{activity.detail?.textTruncated ? (
-					<p className="mt-1 text-micro text-muted-foreground/70">
-						This summary is longer than Orchestrator stores, so it stops early.
-					</p>
-				) : null}
+				{activity.detail?.textTruncated && <p className="mt-1 text-micro text-muted-foreground/70">This thinking text is longer than Orchestrator stores, so it stops early.</p>}
 			</div>
-		</div>
+		</details>
 	);
 }
 
@@ -3631,7 +3559,7 @@ export function SteerMessage({
 			{longReport ? <AutomationExpandButton expanded={expanded} onClick={() => setExpanded((current) => !current)} /> : null}
 		</>
 	);
-	if (automationSteer && import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+	if (automationSteer) return (
 		<CoordinationPost presentation={activity.presentation} id={activity.id} originalText={activity.detail?.text ?? activity.summary} text={body} createdAt={activity.createdAt} sessionId={senderSessionId} projectId={senderProjectId} name={activity.detail?.senderDisplayName} midTurn notice={activity.detail?.deliveredBeforeDelete && <p className="mt-2 text-xs text-muted-foreground">The agent received this before it could be deleted.</p>}>
 			{annotationSummary}
 			<StagedAttachmentItems paths={attachments} sessionId={sessionId} apiBaseUrl={apiBaseUrl} ariaLabel="Steered attachments" className="mt-2" />

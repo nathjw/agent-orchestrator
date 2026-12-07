@@ -351,19 +351,19 @@ afterEach(() => {
 });
 
 describe("SessionInspector tabs", () => {
-  it("gives an orchestrator Summary and Files, with its account but no branch", () => {
+  it("gives an orchestrator Summary and Files, without local account chrome or a branch", () => {
     renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator" })} />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Files"]);
-    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
+    expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
     expect(screen.queryByTestId("inspector-branch")).not.toBeInTheDocument();
   });
 
-  it("gives a remote orchestrator the same tabs with its host's account", () => {
+  it("gives a remote orchestrator the same tabs without local account chrome", () => {
     renderWithQuery(<SessionInspector orchestrator hostId="box-a" session={session([], { kind: "orchestrator", hostId: "box-a" })} />);
     expect(screen.getByRole("tab", { name: "Summary" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Files" })).toBeInTheDocument();
-    expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
+    expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
   });
 
   it("shows an orchestrator's direct and rendered HTML artifacts beside Summary and Files", async () => {
@@ -418,7 +418,6 @@ describe("SessionInspector tabs", () => {
     renderWithQuery(<SessionInspector session={session([])} />);
 
     const summaryTab = screen.getByRole("tab", { name: "Summary" });
-
 
 		expect(summaryTab).not.toHaveClass("flex-1");
 		expect(summaryTab).toHaveClass("size-control-md", "p-0", "shrink-0");
@@ -1775,7 +1774,6 @@ describe("SessionInspector PR section", () => {
       "bg-surface",
     );
 
-
     for (const name of [
       "Automatically fix CI failures",
       "Automatically fix review comments",
@@ -1933,8 +1931,6 @@ const artifact = (
   ...overrides,
 });
 
-
-
 describe("SessionInspector Artifacts section", () => {
   beforeEach(() => {
     vi.stubGlobal("IntersectionObserver", class {
@@ -2022,7 +2018,6 @@ describe("SessionInspector Artifacts section", () => {
     fireEvent.click(screen.getByTitle("file-0.md"));
     expect(onOpenArtifact).toHaveBeenCalledWith({ path: "file-0.md" });
   });
-
 
   it("shows an artifact list, not the empty PR state, when the session output is artifacts", () => {
     renderWithQuery(
@@ -3258,7 +3253,7 @@ describe("SessionInspector summary reviews", () => {
   });
 
   it("lets the thin desktop request Chat for the next OpenCode reviewer pass", async () => {
-    vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
     try {
       mockCommonGets([], "", [reviewState(3, "needs_review")]);
       const common = getMock.getMockImplementation()!;

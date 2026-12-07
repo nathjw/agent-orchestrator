@@ -17,7 +17,6 @@ import { useTabListTabStop } from "../hooks/useTabListTabStop";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useHostConnection } from "../hooks/useHostConnection";
-import { useSidebarChromeClearanceRef } from "../hooks/useSidebarChromeGeometry";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { useTruncatedText } from "../hooks/useTruncatedText";
 import type { ShellTerminal } from "../hooks/useShellTerminals";
@@ -25,11 +24,10 @@ import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorage
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import { getAgentActivityView } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { aoBridge } from "../lib/bridge";
 import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
-import { sidebarOccupiesLayout, useUiStore, type Theme } from "../stores/ui-store";
+import type { Theme } from "../stores/ui-store";
 import type { TerminalTarget } from "../types/terminal";
 import { canArchiveWorkerSession, isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
@@ -104,8 +102,6 @@ type AuxiliaryTab =
 
 const WHEEL_ZOOM_THRESHOLD = 80;
 const WHEEL_ZOOM_RESET_MS = 250;
-const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 const PANE_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 
@@ -269,7 +265,6 @@ export function CenterPane({
 		() => remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined,
 		[remoteBase],
 	);
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const sessionId = session?.id;
 	const splitHiddenTabKeys = useSplitHiddenTabKeys();
 	const closeFocusedSplitPane = useSplitCloseFocused();
@@ -550,17 +545,10 @@ export function CenterPane({
 		[updateFontSize],
 	);
 
-	const floatingNavigation = import.meta.env.VITE_AO_THIN_CLIENT !== "1";
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(floatingNavigation && !isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
 			fullscreen={isFullscreen}
 			actions={topbarActions}
-			clearanceClassName={cn(
-				floatingNavigation && !isFullscreen && isMac && "session-topbar-titlebar-clearance-mac",
-				floatingNavigation && !isFullscreen && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
-			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			hideActions={isFullscreen}
 			regionWidth={terminalBounds.width > 0 ? terminalBounds.width : "100%"}

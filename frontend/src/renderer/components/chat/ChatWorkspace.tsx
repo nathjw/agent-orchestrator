@@ -109,21 +109,19 @@ import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hook
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
-import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import type { components } from "../../../api/schema";
 import { aoBridge } from "../../lib/bridge";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorageKey } from "../../lib/terminal-font-size";
 import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
-import { isLinuxPlatform, isMacPlatform } from "../../lib/platform";
 import { handleTerminalTabListKeyDown } from "../../lib/terminal-tabs";
 import { agentLabel } from "../../lib/agent-options";
 import { labelForHost } from "../../lib/host-clients";
 import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
-import { sidebarOccupiesLayout, useUiStore } from "../../stores/ui-store";
+import { useUiStore } from "../../stores/ui-store";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -366,9 +364,6 @@ const ShellTerminalTabEntry = memo(function ShellTerminalTabEntry({
 		</DraggableWorkspaceTab>
 	);
 });
-
-const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 type MessageEditDraft = ChatDraftInlineEdit;
 
@@ -1780,7 +1775,7 @@ function ChatWorkspaceContent({
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
- afterPicker={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? <ThinkingDisplayToggle /> : undefined}
+ afterPicker={<ThinkingDisplayToggle />}
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter reviewId={inspectionReviewId} sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.
@@ -1988,7 +1983,7 @@ function ChatWorkspaceContent({
 	);
 	const composerDockRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
-		if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || !conversationEmpty) return;
+		if (!conversationEmpty) return;
 		const dock = composerDockRef.current;
 		const placement = dock?.parentElement;
 		const column = dock?.querySelector<HTMLElement>("[data-chat-composer-column]");
@@ -2128,7 +2123,7 @@ function ChatWorkspaceContent({
 			style={
 				{
 					"--chat-font-size": `${CHAT_FONT_SIZE_DEFAULT}px`,
-					...(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { "--ao-composer-max-height": "20rem" } : {}),
+					"--ao-composer-max-height": "20rem",
 				} as CSSProperties
 			}
 		>
@@ -2327,15 +2322,15 @@ function ChatWorkspaceContent({
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
 
-						{hideComposer ? null : <div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3" style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { paddingRight: "3rem" } : undefined}>
+						{hideComposer ? null : <div ref={composerDockRef} className="cursor-chat-composer-dock shrink-0 px-4 pb-3" style={{ paddingRight: "3rem" }}>
 							<div
-								style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined}
+								style={{ maxWidth: "var(--ao-chat-max-width, none)" }}
 								data-empty={conversationEmpty || undefined}
 								data-chat-composer-column=""
 								className="mx-auto flex w-full max-w-3xl flex-col gap-2 transition-[max-width] duration-500 ease-out data-[empty]:max-w-2xl"
 							>
-								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <GoalPanel goal={snapshot.goal} />}
-								{import.meta.env.VITE_AO_THIN_CLIENT === "1" && <RunningCommandsPanel snapshot={snapshot} paused={controllerTransitioning || agentResuming || savedCopy || arrivingInChat || controllerStopped} />}
+								<GoalPanel goal={snapshot.goal} />
+								<RunningCommandsPanel snapshot={snapshot} paused={controllerTransitioning || agentResuming || savedCopy || arrivingInChat || controllerStopped} />
 								{discarded > 0 ? <RolledBackNotice count={discarded} /> : null}
 								{limitedTurn?.usageLimit && retryControl ? (
 									<UsageLimitNotice
@@ -2750,7 +2745,7 @@ function runsOf(items: ConversationItem[]): TimelineRun[] {
 		// Approvals, user input, errors, reasoning, and stamped system events stay
 		// boundaries. Thin-client notices also stand alone so a second activity
 		// disclosure cannot hide them after they escape the turn's work fold.
-		const runnable = isOrdinaryActivity(item) && !isThinNoticeItem(item);
+		const runnable = isOrdinaryActivity(item) && !isPersistentNoticeItem(item);
 		if (runnable && last?.kind === "activities") {
 			last.items.push(item);
 			continue;
@@ -2806,7 +2801,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
 			.map((item) => item.turnId),
 	);
-	const messageTools = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? replacedMessageTools(snapshot.items) : new Map<string, ConversationActivity[]>();
+	const messageTools = replacedMessageTools(snapshot.items);
 	const replaced = new Set([...messageTools.values()].flat().map((item) => item.id));
 	return snapshot.items.filter((item) => {
 		if (replaced.has(item.id)) return false;
@@ -2816,7 +2811,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
 		if (item.activityKind === "plan" && item.detail?.superseded) return false;
 		if (item.activityKind === "reasoning"
-			&& (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || !(item.detail?.text || item.detail?.reason))
+			&& !(item.detail?.text || item.detail?.reason)
 			&& !isSubagentLaunch(item)) return false;
 		// The page an html_render call shows is its own row right after it.
 		if (isShownAORender(item)) return false;
@@ -2932,24 +2927,12 @@ function ChatHeader({
 	);
 	// The chat tab is "selected" only when neither terminal pane is the body.
 	const timelineActive = !workspaceActiveTabKey && !reviewerActive && !shellActiveHandleId;
-	// Match CenterPane: when the sidebar is off-canvas, the fixed TitlebarNav
-	// cluster sits over the session tab strip. Terminal already reserves that
-	// space; chat must too or the back/forward buttons land on the tab label.
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
-	// The thin shell keeps collapsed navigation in its own reserved rail.
-	const floatingNavigation = import.meta.env.VITE_AO_THIN_CLIENT !== "1";
-	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(isMac && floatingNavigation);
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
-			clearanceClassName={cn(
-				floatingNavigation && isMac && "session-topbar-titlebar-clearance-mac",
-				floatingNavigation && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
-			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			tabs={
 					<div
@@ -4022,7 +4005,7 @@ export function Timeline({
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		});
 		observer.observe(node);
-		if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && scrollContent.current) observer.observe(scrollContent.current);
+		if (scrollContent.current) observer.observe(scrollContent.current);
 		return () => observer.disconnect();
 	}, [minimapEnabled]);
 	// The chat works these out once, for its login band too. A page find jumped to
@@ -5578,10 +5561,10 @@ export function Timeline({
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
-				style={{ ...(virtualized ? { overflowAnchor: "none" as const } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { paddingRight: "3rem" } : {}) }}
+				style={{ ...(virtualized ? { overflowAnchor: "none" as const } : {}), paddingRight: "3rem" }}
 			>
 				<TurnSettleSnapshot liveKey={groups.find((group) => group.live)?.key} capture={captureSettle} restore={restoreSettle} />
-					<div ref={scrollContent} data-chat-transcript-column="" style={import.meta.env.VITE_AO_THIN_CLIENT === "1" ? { maxWidth: "var(--ao-chat-max-width, none)" } : undefined} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
+					<div ref={scrollContent} data-chat-transcript-column="" style={{ maxWidth: "var(--ao-chat-max-width, none)" }} className={cn("mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4.5", revealTranscript && "chat-transcript-reveal")}>
 					{annotationNavigationError ? <p role="status" className="text-xs text-muted-foreground">{annotationNavigationError}</p> : null}
 					{hasOlder ? (
 						<div className="flex justify-center pb-1">
@@ -6097,13 +6080,13 @@ const TurnGroup = memo(function TurnGroup({
 		run.kind === "subagents" &&
 		run.items.some((launch) => {
 			const { state } = readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped);
-			return state === "working" || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && state !== "done");
+			return state !== "done";
 		});
 	const noticeRuns = group.outcome
 		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamNotice(run) || (
 			// Only an unfinished thought stays visible while the turn settles.
 			// Completed thinking belongs in its chronological work history.
-			import.meta.env.VITE_AO_THIN_CLIENT === "1" && run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status === "running"
+			run.kind === "single" && run.items[0]?.kind === "activity" && run.items[0].activityKind === "reasoning" && run.items[0].status === "running"
 		))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
@@ -6215,8 +6198,6 @@ const TurnGroup = memo(function TurnGroup({
 			key={key}
 			updates={updates}
 			queued={queued}
-			open={Boolean(activityDisclosureOverrides[key])}
-			onOpenChange={(open) => onActivityDisclosureChange(key, open)}
 		/>
 	);
 	// Set when a reports line was drawn under a message or steer, so the prompt's action row knows it is taken.
@@ -6224,7 +6205,7 @@ const TurnGroup = memo(function TurnGroup({
 	// Compact adjacent thoughts, never across a message, tool, or live thought.
 	// Build from the original order before notices are lifted out of folded work.
 	const thoughtGroups = new Map<TimelineRun, TimelineRun[]>();
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") {
+	{
 		let adjacent: TimelineRun[] | undefined;
 		for (const run of workedRuns) {
 			const item = run.items[0];
@@ -6243,11 +6224,11 @@ const TurnGroup = memo(function TurnGroup({
 			return run === thoughts[0] ? <ThinkingGroup key={`${group.key}:thoughts:${run.key}`} activities={thoughts.map((thought) => thought.items[0] as ConversationActivity)} /> : null;
 		}
 		const item = run.kind === "single" ? run.items[0] : undefined;
-		if (!workerUpdates || !item || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && compactMessagePresentation(item))) return renderRun(run);
+		if (!workerUpdates || !item || compactMessagePresentation(item)) return renderRun(run);
 		const updates = workerUpdatesOf(item);
 		// A direct send or steer is one row; a batch of reports is one line that opens to them.
 		if (updates.length > 0 && updates[0]?.state === undefined) {
-			const rows = import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity"
+			const rows = item.kind === "activity"
 				? renderRun(run)
 				: <WorkerUpdateRows key={run.key} updates={updates} queued={queued} />;
 			// Reports a worker's steer carried in travel with it, as their own line.
@@ -6298,12 +6279,11 @@ const TurnGroup = memo(function TurnGroup({
 	// into its summary. A settled turn loaded from history mounts it without the fade.
 	const disclosureKey = `${group.key}:worked`;
 	const workedDurationMs = outcome?.durationMs !== undefined && outcome.durationMs > 0 ? outcome.durationMs : undefined;
-	// Full desktop folds spawned agents with the work; thin keeps their current status visible.
+	// Keep spawned agents and their current status visible after the turn.
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
 	const spawnedLine = spawned.length > 0 ? <SpawnedAgents key="spawned" sessionIds={spawned} /> : null;
-	const foldedSpawnedLine = import.meta.env.VITE_AO_THIN_CLIENT === "1" ? null : spawnedLine;
-	const hasFoldedWork = foldedRuns.length > 0 || foldedSpawnedLine !== null;
-	const foldedWork = (): ReactNode[] => [...foldedRuns.flatMap(renderWorkerRun), ...(foldedSpawnedLine ? [foldedSpawnedLine] : [])];
+	const hasFoldedWork = foldedRuns.length > 0;
+	const foldedWork = (): ReactNode[] => foldedRuns.flatMap(renderWorkerRun);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
@@ -6351,7 +6331,7 @@ const TurnGroup = memo(function TurnGroup({
 	if (!outcome) body.push(...workedRuns.flatMap(renderWorkerRun));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...noticeRuns.flatMap(renderWorkerRun));
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && spawnedLine) body.push(spawnedLine);
+	if (spawnedLine) body.push(spawnedLine);
 	if (finalRun) body.push(renderRun(finalRun));
 	return (
 		// Positioned, so the live row that popLayout lifts out of the flow as the turn
@@ -6443,13 +6423,13 @@ function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
 function QueuedMessagesWithReports(props: Parameters<typeof QueuedMessageDock>[0]) {
 	return <>
 		<QueuedMessageDock {...props} />
-		{import.meta.env.VITE_AO_THIN_CLIENT === "1" && props.messages.map(({ message }) => message.presentation?.embedded
+		{props.messages.map(({ message }) => message.presentation?.embedded
 			? <WorkerUpdateRows key={message.id} updates={structuredReportUpdates(message) ?? []} /> : null)}
 	</>;
 }
 
 function TimelineItem(props: Parameters<typeof TimelineItemContent>[0]) {
- const reports = import.meta.env.VITE_AO_THIN_CLIENT === "1" && props.item.presentation?.embedded ? structuredReportUpdates(props.item) : undefined;
+ const reports = props.item.presentation?.embedded ? structuredReportUpdates(props.item) : undefined;
  return <><TimelineItemContent {...props} />{reports?.length ? <WorkerUpdateRows updates={reports} /> : null}</>;
 }
 
@@ -6524,7 +6504,7 @@ function TimelineItemContent({
 	/** Where a human message stands, leading the row under its bubble. */
 	status?: ReactNode;
 }) {
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && compactMessagePresentation(item)) return <MessageItemRow item={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />;
+	if (compactMessagePresentation(item)) return <MessageItemRow item={item} sessionId={sessionId} apiBaseUrl={apiBaseUrl} />;
 	if (item.kind === "message") {
 		if (item.role === "assistant") {
 			return (
@@ -7363,7 +7343,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		// Daemon communication activities need not belong to a provider turn.
 		// Keep it between that turn's rows, or at the still-active turn's tail.
 		// A separate group would put it below queued input until more output arrives.
-		if (!turnId && import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" &&
+		if (!turnId && item.kind === "activity" &&
 			(item.detail?.action === "message.outgoing" || item.detail?.event === "agent.progress" || item.detail?.event === "agent.pause")) {
 			turnId = groups.findLast(group => group.turnId && (
 				(lastSequence.get(group.turnId) ?? 0) > item.sequence ||
@@ -7606,8 +7586,8 @@ function isNoticeRun(run: TimelineRun): boolean {
 }
 
 /** State changes and consequential outcomes must survive both thin-client work folds. */
-function isThinNoticeItem(item: ConversationItem): boolean {
-	if (import.meta.env.VITE_AO_THIN_CLIENT !== "1" || item.kind !== "activity") return false;
+function isPersistentNoticeItem(item: ConversationItem): boolean {
+	if (item.kind !== "activity") return false;
 	return item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
 			activityCommandStep(item).action === "session.send" ||
@@ -7618,7 +7598,7 @@ function isThinNoticeItem(item: ConversationItem): boolean {
 
 function isNoticeItem(item: ConversationItem | undefined): boolean {
 	if (item?.kind !== "activity") return false;
-	if (isThinNoticeItem(item)) return true;
+	if (isPersistentNoticeItem(item)) return true;
 	if (item.activityKind === "error") return true;
 	// A run holding a failed call stays out of the fold, so the failure shows under it.
 	if (isOrdinaryActivity(item) && isFailedCall(item)) return true;
@@ -7750,7 +7730,7 @@ function WelcomePromptSuggestions({ open, artifact, unavailable = false, onPick 
 	const reducedMotion = useReducedMotion();
 	const prompts = artifact ? ARTIFACT_PROMPTS : CHAT_PROMPTS;
 	const custom = useStarterPrompts();
-	const shown = import.meta.env.VITE_AO_THIN_CLIENT === "1" && !artifact && custom !== undefined
+	const shown = !artifact && custom !== undefined
 		? custom.filter((item) => item.label.trim() && item.prompt.trim()).map((item) => ({ prompt: item.prompt, chip: item.label, icon: ScanSearch }))
 		: prompts.map((item) => ({ ...item, prompt: t(item.prompt), chip: t(item.chip) }));
 	return (

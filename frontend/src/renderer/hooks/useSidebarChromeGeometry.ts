@@ -1,10 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import { isMacPlatform } from "../lib/platform";
 
 export type SidebarChromeGeometry = { width: number; progress: number };
-
-const WIDTH_VAR = "--ao-sidebar-layout-width";
-const PROGRESS_VAR = "--ao-sidebar-collapse-progress";
 
 // The sidebar animates its layout width every frame. Publishing that on <html>
 // restyled the whole document each frame, so the value lives in this tiny store
@@ -62,37 +59,4 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 			setSidebarChromeGeometry(null);
 		};
 	}, [ready, gapRef, containerRef]);
-}
-
-/**
- * Callback ref for a session header that clears the native macOS chrome. It
- * writes the sidebar geometry variables onto that one element (no React state,
- * no re-render per frame) and drops them when the header unmounts. Pass
- * `enabled: false` where the header does not use the clearance class.
- */
-export function useSidebarChromeClearanceRef<T extends HTMLElement>(enabled = true): RefCallback<T> {
-	const cleanup = useRef<(() => void) | null>(null);
-	return useCallback(
-		(element: T | null) => {
-			cleanup.current?.();
-			cleanup.current = null;
-			if (!element || !enabled) return;
-			const apply = (geometry: SidebarChromeGeometry | null) => {
-				if (geometry) {
-					element.style.setProperty(WIDTH_VAR, `${geometry.width}px`);
-					element.style.setProperty(PROGRESS_VAR, String(geometry.progress));
-				} else {
-					element.style.removeProperty(WIDTH_VAR);
-					element.style.removeProperty(PROGRESS_VAR);
-				}
-			};
-			apply(current);
-			const unsubscribe = subscribeSidebarChromeGeometry(apply);
-			cleanup.current = () => {
-				unsubscribe();
-				apply(null);
-			};
-		},
-		[enabled],
-	);
 }

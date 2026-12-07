@@ -154,14 +154,14 @@ describe("ChatWorkspace subagents", () => {
 		expect(await screen.findByRole("button", { name: /Searched for 1 pattern · Read 1 file/ })).toHaveAttribute("aria-expanded", "false");
 	});
 
-	it("folds a finished team into Worked for, where it opens onto its outcomes", async () => {
+	it("keeps a finished team visible alongside Worked for and opens its outcomes", async () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace snapshot={snapshot("completed")} />);
 
 		expect(screen.getByText("Both audits are summarized above.")).toBeInTheDocument();
 		const worked = screen.getByRole("button", { name: /Worked for/ });
 		expect(worked).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByRole("button", { name: /2 subagents/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: /2 subagents/ })).toBeInTheDocument();
 
 		await user.click(worked);
 		const header = await screen.findByRole("button", { name: /2 subagents/ });

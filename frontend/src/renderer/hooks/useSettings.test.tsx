@@ -10,7 +10,7 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: () => "request failed",
 }));
 
-vi.mock("../lib/host-clients", () => ({ clientForHost: (host: string) => { remoteHost(host); return { PATCH: remotePatch }; } }));
+vi.mock("../lib/host-clients", () => ({ clientForHost: (host: string) => { remoteHost(host); return { GET: getMock, PATCH: remotePatch }; } }));
 import { useSettings, useUpdateSessionInterface } from "./useSettings";
 
 function wrapper(queryClient: QueryClient) {
@@ -48,7 +48,7 @@ describe("useSettings tracker intake gate", () => {
 			error: undefined,
 		});
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const { result } = renderHook(() => useSettings(), { wrapper: wrapper(queryClient) });
+		const { result } = renderHook(() => useSettings("box-a"), { wrapper: wrapper(queryClient) });
 
 		await waitFor(() => expect(result.current.settings?.trackerIntakeEnabled).toBe(expected));
 		expect(getMock).toHaveBeenCalledWith("/api/v1/settings", { signal: expect.any(AbortSignal) });

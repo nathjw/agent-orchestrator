@@ -43,9 +43,6 @@ vi.mock("./ArtifactFileView", () => ({
 	),
 }));
 
-
-
-
 const artifacts: SessionArtifact[] = [
 	{ kind: "markdown", name: "notes.md", path: "notes.md", size: 12, updatedAt: "2026-09-22T00:00:00Z", registered: true },
 	{ kind: "html", name: "report.html", path: "report.html", previewUrl: "http://artifact.localhost/report.html", inlineUrl: "http://ao-inline-artifact.sess-1.localhost/report.html", size: 20, updatedAt: "2026-09-23T00:00:00Z", registered: true },
@@ -66,7 +63,6 @@ function renderView(ui: ReactNode) {
 	const view = render(wrap(ui));
 	return { ...view, rerender: (next: ReactNode) => view.rerender(wrap(next)) };
 }
-
 
 beforeEach(() => {
 	vi.stubGlobal("IntersectionObserver", class {
@@ -91,8 +87,6 @@ describe("SessionArtifactsView", () => {
 		expect(within(breadcrumb).getByRole("button", { name: "notes.md" })).toBeInTheDocument();
 		expect(screen.getAllByRole("navigation", { name: "Artifact breadcrumbs" })).toHaveLength(1);
 	});
-
-
 
 	it("lists only the registered files, and still opens another file by its link", () => {
 		const files: SessionArtifact[] = [
@@ -493,7 +487,6 @@ describe("SessionArtifactsView", () => {
 	});
 
 	it.each([true, false])("offers a remote image history after returning to the panel only when supported (%s)", async (supported) => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 		const image = galleryImage("chart.png");
 		hostServesMediaVersionsMock.mockReturnValue(supported);
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "chart.png" }} session={session([image])} />);
@@ -708,9 +701,8 @@ describe("SessionArtifactsView", () => {
 	});
 });
 
-
 it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restores the grid focus on Escape", async (name) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const user = userEvent.setup();
 	const image: SessionArtifact = { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt: "2026-11-30T00:00:00Z", registered: true };
 	const view = renderView(<SessionArtifactsView hostId="host-a" session={session([image])} />);
@@ -737,7 +729,6 @@ function galleryImage(name: string, updatedAt = "2026-11-30T00:00:00Z"): Session
 }
 
 it.each(["button", "navigation"])("abandons a missing-file request on Back via %s before returning an image to its panel", async (back) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const image = galleryImage("existing.png");
 	const dismissers = new Set<() => void>();
@@ -766,7 +757,6 @@ it.each(["button", "navigation"])("abandons a missing-file request on Back via %
 });
 
 it("navigates inspector images in grid order, skipping other files and retaining the open gallery during updates", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const first = galleryImage("first.png", "2026-12-02T00:00:00Z");
 	const middle = galleryImage("middle.svg", "2026-12-01T00:00:00Z");
@@ -803,7 +793,6 @@ it("navigates inspector images in grid order, skipping other files and retaining
 });
 
 it.each([false, true])("opens an inspector image request expanded (delayed registration: %s) without reopening on refresh", async (delayed) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const first = galleryImage("first.png");
 	const second = { ...galleryImage("second.svg"), previousPaths: ["old.svg"] };
@@ -826,7 +815,6 @@ it.each([false, true])("opens an inspector image request expanded (delayed regis
 });
 
 it.each(["dismissed", "navigated"])("does not replay a %s image request on library refresh without a state provider", async (state) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const first = galleryImage("first.png");
 	const second = galleryImage("second.svg");
@@ -858,7 +846,6 @@ it.each(["dismissed", "navigated"])("does not replay a %s image request on libra
 });
 
 it("opens a linked supporting image alone, while explicit feedback still opens its file view", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const hidden = { ...galleryImage("support.png"), registered: false };
 	const files = [galleryImage("listed.png"), hidden];
@@ -873,7 +860,6 @@ it("opens a linked supporting image alone, while explicit feedback still opens i
 });
 
 it("keeps saved image preview, download and restore reachable for the navigated image's owner", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
 	const user = userEvent.setup();
 	const first = galleryImage("a.png");
 	const image = galleryImage("chart.png");
@@ -924,7 +910,7 @@ it("keeps saved image preview, download and restore reachable for the navigated 
 });
 
 it("retains image zoom, pan, pinch and native shortcuts when an Assets card opens expanded", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	let shortcut: ((action: "in" | "out" | "reset") => void) | undefined;
 	const onShortcut = vi.spyOn(aoBridge.artifactZoom, "onShortcut").mockImplementation((listener) => { shortcut = listener; return () => undefined; });
 	const engaged = vi.spyOn(aoBridge.artifactZoom, "setEngaged");
@@ -957,7 +943,6 @@ it("retains image zoom, pan, pinch and native shortcuts when an Assets card open
 	engaged.mockRestore();
 	vi.unstubAllEnvs();
 });
-
 
 it("clears an artifact menu's failed-download alert when the historical version changes", async () => {
 	const save = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockRejectedValue(new Error("Version unavailable"));

@@ -1,7 +1,7 @@
 import type { components } from "../../api/schema";
 import type { MessageKey } from "../../renderer/i18n/messages";
 import { readCompletionPost, readQueuePost } from "./coordination-post";
-import { readCheckpointPause } from "../../renderer/components/chat/CheckpointPausePost";
+import { readCheckpointPause } from "../../renderer/components/chat/checkpoint-pause";
 
 type Metadata = components["schemas"]["MessageMetadata"];
 export interface IntentContent {

@@ -447,7 +447,7 @@ export function FileContentPane({
 				source={source}
 				markdownEditing={editing && markdownAvailable}
 				mediaKind={mediaKind}
-				version={detail.mediaVersion ?? (mediaKind === "image" || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && source.kind === "artifact" && /\.html?$/i.test(path) && detail.contentTruncated) ? query.dataUpdatedAt : detail.fileFingerprint || detail.size)}
+				version={detail.mediaVersion ?? (mediaKind === "image" || (source.kind === "artifact" && /\.html?$/i.test(path) && detail.contentTruncated) ? query.dataUpdatedAt : detail.fileFingerprint || detail.size)}
 			/>
 		</>
 	);
@@ -689,7 +689,7 @@ function CompleteFileView({ annotationReady = true, annotationRange, annotation,
 		enabled: needsRevision,
 	});
 	if (mediaKind && !editing) return <FileMediaPreview hostId={hostId} kind={mediaKind} path={detail.path} sessionId={sessionId} source={source} side={detail.deleted ? "before" : "after"} version={version} />;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && source.kind === "artifact" && /\.html?$/i.test(detail.path) && detail.contentTruncated && !detail.binary && !editing) {
+	if (source.kind === "artifact" && /\.html?$/i.test(detail.path) && detail.contentTruncated && !detail.binary && !editing) {
 		return <HtmlSourcePreview key={JSON.stringify([sessionId, detail.path, source.rawUrl, source.savedVersion])} path={detail.path} rawUrl={source.rawUrl} savedVersion={source.savedVersion} sessionId={sessionId} version={version} />;
 	}
 	if (needsRevision && revision.isPending && revision.isFetching) return <PanelMessage>{t("files.loading")}</PanelMessage>;

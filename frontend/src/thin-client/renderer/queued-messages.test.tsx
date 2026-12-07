@@ -15,7 +15,7 @@ const messages: QueuedMessage[] = ["a", "b", "c"].map((text, index) => ({
 }));
 
 it("offers an explicit remove control on every confirmed queued message", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const cancel = vi.fn().mockResolvedValue(undefined);
 	const steer = vi.fn().mockResolvedValue(undefined);
 	render(<QueuedMessageDock messages={messages} canSteer onPromoteQueuedTurn={steer} onCancelQueuedTurn={cancel} />);
@@ -31,7 +31,7 @@ it("offers an explicit remove control on every confirmed queued message", async 
 });
 
 it("keeps a queued message visible and reports a failed removal", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	render(<QueuedMessageDock messages={messages} onCancelQueuedTurn={vi.fn().mockRejectedValue(new Error("Host unavailable"))} />);
 	await userEvent.click(within(screen.getByTestId("queued-message-b")).getByRole("button", { name: "Delete queued message" }));
 	await waitFor(() => expect(within(screen.getByTestId("queued-message-b")).getByRole("status")).toHaveTextContent("Host unavailable"));
@@ -39,7 +39,7 @@ it("keeps a queued message visible and reports a failed removal", async () => {
 });
 
 it.each([true, false])("renders a promoted queue prefix before its selected steer after reload (prior history loaded: %s)", (historyLoaded) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const at = "2026-11-28T00:00:00Z";
 	let snapshot: ConversationSnapshot = {
 		...chatFixture,
@@ -86,7 +86,7 @@ it.each([true, false])("renders a promoted queue prefix before its selected stee
 });
 
 it("keeps an ordinary batch after its leading message and before its reply", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	const at = "2026-11-28T00:00:00Z";
 	renderChat(<ChatWorkspace snapshot={{
 		...chatFixture,

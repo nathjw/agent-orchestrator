@@ -1572,7 +1572,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		updateGroups,
 	]);
 
-
 	// ⌘D opens a new terminal to the right of the focused pane and ⌘⇧D one
 	// below it, splitting the tab on screen if it is not split yet.
 	splitNewTerminalRef.current = (side, anchorKey) => {
@@ -1819,9 +1818,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// terminal's agent to pick and no switch running.
 	const sessionTabAgentMenu = useMemo<SessionTabAgentMenu | undefined>(() => {
 		if (!session) return undefined;
-		const picksAgent = interfaceUi.target === "chat" || import.meta.env.VITE_AO_THIN_CLIENT === "1";
-		if (!interfaceUi.switchAction && !(picksAgent && (!interfaceUi.switchControl || import.meta.env.VITE_AO_THIN_CLIENT === "1"))) return undefined;
-		return { session, hostId, blocked: agentWorking, picksAgent, switchTarget: interfaceUi.target, switchAction: interfaceUi.switchAction };
+		return { session, hostId, blocked: agentWorking, picksAgent: true, switchTarget: interfaceUi.target, switchAction: interfaceUi.switchAction };
 	}, [agentWorking, hostId, interfaceUi.switchAction, interfaceUi.switchControl, interfaceUi.target, session]);
 	// Cmd+K offers the same switch for the session on screen.
 	useEffect(() => {
@@ -2016,12 +2013,12 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 				openCenterFile(resolved.path, options);
 				return;
 			}
-			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "recorded_change") {
+			if (resolved?.kind === "recorded_change") {
 				setLinkedWorktreePath(undefined);
 				openCenterFile(resolved.path, { ...options, source: { kind: "workspace", recordedChange: true } });
 				return;
 			}
-			if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") {
+			if (resolved?.kind === "linked_worktree") {
 				setLinkedWorktreePath(reference);
 				prepareFilesInspector();
 				return;
@@ -2047,7 +2044,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			const generation = fileRevealGeneration.current;
 			void resolveSessionWorkspacePath(sessionId, path, hostId).then(resolved => {
 				if (fileRevealGeneration.current !== generation) return;
-				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && resolved?.kind === "linked_worktree") setLinkedWorktreePath(path);
+				if (resolved?.kind === "linked_worktree") setLinkedWorktreePath(path);
 			});
 		}
 		void fetchWorkspaceFiles();

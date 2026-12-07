@@ -292,7 +292,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		session.activity?.state === "blocked"
 	));
 	const chatToTerminal = session?.mode === "chat" && target === "tui";
-	const thinTerminalToChat = import.meta.env.VITE_AO_THIN_CLIENT === "1" && session?.mode === "tui" && target === "chat";
+	const terminalToChat = session?.mode === "tui" && target === "chat";
 	const begin = useCallback(async (
 		policy: Policy,
 		targetMode: Mode,
@@ -344,11 +344,11 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 	const request = useCallback(() => {
 		interfaceSwitch.resetStartError();
 		if (!busy) {
-			void begin(thinTerminalToChat ? "interrupt" : "drain", target);
+			void begin(terminalToChat ? "interrupt" : "drain", target);
 			return;
 		}
 		if (session) setDialogScope({ owner, targetMode: target });
-	}, [begin, busy, thinTerminalToChat, interfaceSwitch, owner, session, target]);
+	}, [begin, busy, terminalToChat, interfaceSwitch, owner, session, target]);
 	const choosePolicy = useCallback((policy: Policy) => {
 		if (!session || !dialogScope || dialogScope.owner !== owner || dialogScope.targetMode !== target) {
 			setDialogScope(undefined);
@@ -431,7 +431,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 		<SessionInterfaceSwitchDialog
 			open={dialogOpen}
 			target={dialogScope?.targetMode ?? target}
-			requireExplicitTerminalStop={thinTerminalToChat}
+			requireExplicitTerminalStop={terminalToChat}
 			waitingForInput={waitingForInput}
 			busy={interfaceSwitch.starting}
 			error={interfaceSwitch.startError}

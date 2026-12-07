@@ -102,18 +102,6 @@ describe("render activity", () => {
 		expect(inline.getAttribute("src")).toBe(src);
 	});
 
-	it("shows a note instead of a frame in a remote host's chat", () => {
-		// The local daemon has no copy of a remote host's render, and the remote
-		// proxy URL carries a capability token the page could read.
-		render(
-			<ChatImageSourceProvider sessionId="proj-1" remoteHost>
-				<ActivityRow activity={renderActivity()} />
-			</ChatImageSourceProvider>,
-		);
-		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByText(/Turns by day/)).toHaveTextContent("Turns by day · Open this session on its host to see the page.");
-	});
-
 	it("frames the page in a local chat", () => {
 		render(
 			<ChatImageSourceProvider sessionId="proj-1">
@@ -345,34 +333,6 @@ describe("render activity", () => {
 		}
 	});
 
-	it("keeps the page as a session artifact under its title", async () => {
-		let respond!: (response: Response) => void;
-		const fetch = vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise((resolve) => (respond = resolve)));
-		useUiStore.getState().clearGlobalToast();
-		try {
-			const { user, dialog } = await expand();
-			const keep = within(dialog).getByRole("button", { name: "Save as artifact" });
-			await user.click(keep);
-			expect(keep).toBeDisabled();
-			expect(fetch).toHaveBeenCalledTimes(1);
-			// The API client hands fetch a Request, or a rebased URL and init.
-			const request = new Request(...(fetch.mock.calls[0]! as [RequestInfo | URL, RequestInit?]));
-			expect(request.url).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/renders/r1/artifact");
-			expect(request.method).toBe("POST");
-			expect(await request.json()).toEqual({ title: "Turns by day" });
-			await act(async () =>
-				respond(new Response(JSON.stringify({ path: "Turns by day.html", name: "Turns by day.html" }), { status: 201 })),
-			);
-			await waitFor(() => expect(keep).toBeEnabled());
-			expect(useUiStore.getState().globalToasts).toEqual([
-				expect.objectContaining({ title: "Saved to artifacts: Turns by day.html", tone: "info" }),
-			]);
-		} finally {
-			useUiStore.getState().clearGlobalToast();
-			fetch.mockRestore();
-		}
-	});
-
 	it("says so when the page cannot be kept as an artifact", async () => {
 		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 404 }));
 		const logged = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -506,16 +466,6 @@ describe("artifact activity", () => {
 		post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 900 } }, expanded.contentWindow);
 		expect(expanded.style.height).toBe("900px");
 		expect(expanded.className).toContain("max-h-[calc(100svh-8rem)]");
-	});
-
-	it("shows the remote-host note instead of a frame", () => {
-		render(
-			<ChatImageSourceProvider sessionId="proj-1" remoteHost>
-				<ActivityRow activity={artifactActivity} />
-			</ChatImageSourceProvider>,
-		);
-		expect(document.querySelector("iframe")).toBeNull();
-		expect(screen.getByText(/Q3 \(final\)\.html/)).toHaveTextContent("Q3 (final).html · Open this session on its host to see the page.");
 	});
 
 	it("heads the dialog with the artifact's name and has no Save as artifact", async () => {

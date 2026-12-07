@@ -38,7 +38,7 @@ const compaction = () => activity({
 });
 
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	localStorage.clear();
 });
 afterEach(() => {
@@ -130,13 +130,6 @@ it.each([
 	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 });
 
-it("preserves the full desktop's session-send folding behavior", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "command", detail: { command: "ao send --session cross-check --message hello --notify none" } })])} />);
-	expect(screen.queryByRole("button", { name: /Messaged session/ })).not.toBeInTheDocument();
-	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
-});
-
 it.each([
 	["failed", "exit 2", { exitCode: 2 }],
 	["cancelled", "stopped", {}],
@@ -179,13 +172,6 @@ it("still folds successful subagent reports with routine work", async () => {
 	expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
 	expect(screen.getByTestId("subagent-team").closest("[data-turn-worked]")).not.toBeNull();
-});
-
-it("preserves the full desktop's folding behavior", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	renderChat(<ChatWorkspace snapshot={snapshot([compaction()])} />);
-	expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
-	expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 });
 
 it.each(["outgoing", "progress"] as const)("keeps a turnless %s row between the preceding and subsequent output", kind => {

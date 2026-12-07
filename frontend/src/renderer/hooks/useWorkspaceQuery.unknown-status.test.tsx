@@ -4,11 +4,12 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 
 const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+vi.mock("../lib/host-clients", () => ({ clientForHost: () => ({ GET: getMock }), connectedHosts: () => [], subscribeConnectedHosts: () => () => {} }));
 vi.mock("../lib/api-client", () => ({ apiClient: { GET: getMock }, hasTrustedApiBaseUrl: () => true }));
 vi.mock("./useCloudCp", () => ({ useCloudCp: () => ({ ready: false }) }));
 vi.mock("./useCloudOrg", () => ({ useCloudOrg: () => ({ ready: false }) }));
 
-import { useWorkspaceQuery } from "./useWorkspaceQuery";
+import { useRemoteHostWorkspacesQuery } from "./useWorkspaceQuery";
 
 it("maps unknown session fields safely across repeated workspace reads", async () => {
 	getMock.mockImplementation(async (url: string) => {
@@ -21,7 +22,7 @@ it("maps unknown session fields safely across repeated workspace reads", async (
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 	const wrapper = ({ children }: { children: ReactNode }) =>
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-	const { result } = renderHook(() => useWorkspaceQuery(), { wrapper });
+	const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
 	await waitFor(() => expect(result.current.isSuccess).toBe(true));
 	expect(result.current.data?.[0].sessions[0]).toMatchObject({ status: "unknown" });
 	await act(async () => { await result.current.refetch(); });

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
@@ -53,6 +53,8 @@ function conversationBody(body: Record<string, unknown> = {}) {
 }
 
 afterEach(async () => {
+	// Unmount host-bound task-agent views before removing their connection.
+	cleanup();
 	setChatDraftBoundary(sessionUiKey("session-1", "box-a"), "queued-edit", undefined);
 	useUiStore.setState({ isInspectorOpen: false, inspectorSessions: {} });
 	await disconnectHost("box-a");
@@ -502,8 +504,6 @@ it.each([
 	expect(localGet).not.toHaveBeenCalled();
 });
 
-
-
 it("opens a TUI host file in a shared center tab and renames on that host", async () => {
 	const requests: Array<{ url: string; method: string }> = [];
 	let title = "Worker";
@@ -947,7 +947,7 @@ it("switches a remote Terminal session through its host and leaves the terminal 
 	expect(terminal).toHaveAttribute("data-input-disabled", "false");
 	await userEvent.click(await screen.findByRole("button", { name: "Session actions" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Switch to chat UI" }));
-	await waitFor(() => expect(posts).toEqual([{ url: "http://127.0.0.1:4000/api/v1/sessions/session-1/interface-transition", body: { targetMode: "chat", policy: "drain", historyPolicy: "strict" } }]));
+	await waitFor(() => expect(posts).toEqual([{ url: "http://127.0.0.1:4000/api/v1/sessions/session-1/interface-transition", body: { targetMode: "chat", policy: "interrupt", historyPolicy: "strict" } }]));
 	await waitFor(() => expect(terminal).not.toBeInTheDocument());
 	expect(await screen.findByRole("combobox", { name: "Message the agent" })).toBeInTheDocument();
 	expect(localGet).not.toHaveBeenCalled();
@@ -1083,7 +1083,7 @@ function fileNavigationHost(text: string, childOnly = false) {
 }
 
 it.each(["docs/report.md", "/checkout/docs/report.md"])("opens active task-agent chat file %s in the parent's Files inspector", async (path) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	try {
 		const { fileReads, resolutions } = fileNavigationHost(`[child report](${path})`, true);
 		await connectHost("http://box-a:3001");
@@ -1097,7 +1097,7 @@ it.each(["docs/report.md", "/checkout/docs/report.md"])("opens active task-agent
 });
 
 it("leaves linked-worktree review when a chat link opens a session-workspace file", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	try {
 		const { fileReads } = fileNavigationHost("[linked checkout](/linked/src/file.ts) and [workspace report](docs/report.md)");
 		await connectHost("http://box-a:3001");
@@ -1112,7 +1112,7 @@ it("leaves linked-worktree review when a chat link opens a session-workspace fil
 });
 
 it("preserves the chat-linked file when Files is maximized and restored", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	try {
 		fileNavigationHost("[workspace report](docs/report.md#L1)");
 		await connectHost("http://box-a:3001");
@@ -1129,9 +1129,8 @@ it("preserves the chat-linked file when Files is maximized and restored", async 
 	} finally { vi.unstubAllEnvs(); }
 });
 
-
 it("resolves a cold-cache basename from the real chat turn's Open in Files action", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	try {
 		const { fileReads } = fileNavigationHost("Changed notes.");
 		let releaseManifest!: () => void;

@@ -4,7 +4,7 @@ import type { SessionArtifact } from "../../renderer/types/workspace";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ChatImage, ChatImageLinkScope, ChatImageViewerScope } from "../../renderer/components/chat/ChatImage";
 import { ChatImageSourceProvider } from "../../renderer/components/chat/chat-image-source";
 import { ChatLinkProvider, ChatMarkdown } from "../../renderer/components/chat/ChatMarkdown";
@@ -13,7 +13,6 @@ import { Dialog, DialogContent, DialogTitle } from "../../renderer/components/ui
 
 vi.mock("../../renderer/components/ArtifactThumbnail", () => ({ ArtifactThumbnail: () => <span>Thumbnail</span> }));
 
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 const image = (name: string) => <ChatImage src={`data:image/png;base64,${name}`} alt={name} />;
@@ -142,16 +141,6 @@ it("does not send viewer keys into the conversation or close an underlying dialo
 	expect(screen.getByRole("dialog", { name: "Outer" })).toBeInTheDocument();
 });
 
-it("keeps upstream's compact dialog outside the thin client", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	const user = userEvent.setup();
-	render(<ChatImageViewerScope>{image("first")}{image("second")}</ChatImageViewerScope>);
-	await user.click(screen.getByRole("button", { name: "Open image: first" }));
-	expect(screen.getByRole("dialog")).not.toHaveClass("h-svh");
-	expect(screen.queryByRole("button", { name: "Next image" })).toBeNull();
-});
-
-
 it("opens turn artifact images directly and navigates with prose and attachments in transcript order", async () => {
 	const user = userEvent.setup();
 	const onOpenArtifact = vi.fn();
@@ -186,7 +175,6 @@ it("opens an image linked to an artifact in the gallery instead of navigating to
 	await user.keyboard("{ArrowRight}");
 	expect(screen.getByRole("dialog", { name: "next" })).toBeInTheDocument();
 });
-
 
 it.each(["report.pdf", "report.html", "recording.mp4"])("keeps a thumbnail linked to %s navigable as an artifact", async (path) => {
 	const user = userEvent.setup();

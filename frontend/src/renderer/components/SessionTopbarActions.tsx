@@ -103,7 +103,7 @@ export function SessionTopbarActions({
 		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
 	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
 
-	const showBoard = isOrchestrator || (import.meta.env.VITE_AO_THIN_CLIENT === "1" && Boolean(session && projectId) && supportsProjectActions);
+	const showBoard = isOrchestrator || (Boolean(session && projectId) && supportsProjectActions);
 	const openBoard = () => {
 		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
 	};

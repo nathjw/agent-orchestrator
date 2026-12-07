@@ -451,7 +451,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 	});
 
 	it("opens a thin worker's project board on its owning remote host", async () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		paramsMock.hostId = "box-a";
 		renderTopbarSessions([worker, orchestrator], worker.id);
 		await userEvent.click(screen.getByRole("button", { name: "Board" }));
@@ -459,13 +459,13 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
 	});
 
-	it("keeps the ordinary worker topbar unchanged", () => {
+	it("offers project board navigation from an ordinary worker", () => {
 		renderTopbarSessions([worker, orchestrator], worker.id);
-		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Board" })).toBeInTheDocument();
 	});
 
 	it("does not invent a Board link for a thin general session", () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		renderTopbar({ ...worker, workspaceId: STANDALONE_WORKSPACE_ID });
 		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
 	});

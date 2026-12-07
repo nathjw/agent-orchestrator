@@ -241,11 +241,10 @@ export function AgentModelPicker({
 	const keepCurrent = () => { if (pending) onPendingChange(undefined); };
 	const live = current;
 	const { settings: hostSettings } = useSettings(hostId);
-	const thin = import.meta.env.VITE_AO_THIN_CLIENT === "1";
-	const generalDefaults = useSessionDefaults(thin && projectId === STANDALONE_WORKSPACE_ID ? hostId : undefined);
+	const generalDefaults = useSessionDefaults(projectId === STANDALONE_WORKSPACE_ID ? hostId : undefined);
 	const switchProject = useQuery({
 		queryKey: ["thin-switch-project", hostId, projectId],
-		enabled: thin && open && Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID),
+		enabled: open && Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID),
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw error;
@@ -279,15 +278,15 @@ export function AgentModelPicker({
 	const catalogs = useQueries({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
-	const waitingForProject = thin && Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID) && switchProject.isPending;
+	const waitingForProject = Boolean(hostId && projectId && projectId !== STANDALONE_WORKSPACE_ID) && switchProject.isPending;
 	const initialPick = (harness: string): PendingAgentSwitch => waitingForProject ? { harness, resolving: true } : defaultSwitchPick(harness,
 		catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
 		hostSettings?.harnessDefaults?.[harness]?.disabledModels ?? [], switchProject.data, agentSwitch.sessionKind, generalDefaults);
 	useEffect(() => {
-		if (!thin || !pending || (pending.model !== undefined && !pending.resolving)) return;
+		if (!pending || (pending.model !== undefined && !pending.resolving)) return;
 		const pick = initialPick(pending.harness);
 		if (pick.model || (pending.resolving && !pick.resolving) || pending.unavailableReason !== pick.unavailableReason) onPendingChange({ ...pending, ...pick, resolving: pick.resolving, unavailableReason: pick.unavailableReason });
-	}, [thin, pending, catalogs, hostSettings, switchProject.data, waitingForProject, generalDefaults, onPendingChange]);
+	}, [pending, catalogs, hostSettings, switchProject.data, waitingForProject, generalDefaults, onPendingChange]);
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
 	const otherSource = (harness: string, held?: PendingAgentSwitch) => otherAgentSource(
 		harness,
@@ -307,7 +306,7 @@ export function AgentModelPicker({
 	const shownCatalog = shownCatalogQuery.data;
 	const modelsProblem = pending?.unavailableReason ?? (!settable || source.models.some((model) => model.id)
 		? undefined
-		: catalogProblem(shownCatalog) ?? (thin && shownCatalogQuery.isError ? apiErrorMessage(shownCatalogQuery.error) : undefined));
+		: catalogProblem(shownCatalog) ?? (shownCatalogQuery.isError ? apiErrorMessage(shownCatalogQuery.error) : undefined));
 	const defaultModel = savedCatalog?.models?.find((model) => model.isDefault);
 	const savedLabel = !loadingModels || !savedCatalog ? undefined
 		: savedModel && savedModel !== "default" ? recordedModelName(currentHarness, savedModel, savedCatalog.models ?? [])
@@ -476,7 +475,7 @@ export function AgentModelPicker({
 															return;
 														}
 														if (agent.id === currentHarness) keepCurrent();
-														else if (agent.id !== pending?.harness) onPendingChange(thin ? initialPick(agent.id) : { harness: agent.id });
+														else if (agent.id !== pending?.harness) onPendingChange(initialPick(agent.id));
 														stayOpen(event);
 													}}
 													className={cn("text-xs text-foreground", oneShot(agent.id) && "opacity-50")}
@@ -507,7 +506,7 @@ export function AgentModelPicker({
 										</span>
 									</OptionMenuItem>
 								) : null}
-								{thin && modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">{t("agentSwitch.retryModels")}</OptionMenuItem> : null}
+								{modelsProblem ? <OptionMenuItem onSelect={(event) => { event.preventDefault(); void shownCatalogQuery.refetch(); }} className="text-xs">{t("agentSwitch.retryModels")}</OptionMenuItem> : null}
 								{waiting ? (
 									<OptionMenuItem disabled className="gap-2 text-xs text-muted-foreground">
 										<Loader2 aria-hidden="true" className="size-3 animate-spin" />
@@ -641,7 +640,7 @@ function otherAgentSource(
 	const chosen = pending ? pending.model ?? "" : undefined;
 	// Effort levels belong to a model. With none picked they are the default's.
 	const effortSource = catalog?.find((model) => (chosen ? model.id === chosen : model.isDefault)) ?? catalog?.[0];
-	const defaultEffort = effortSource?.defaultEffort ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? fallbackEffort(effortSource?.efforts ?? []) : undefined);
+	const defaultEffort = effortSource?.defaultEffort ?? (fallbackEffort(effortSource?.efforts ?? []));
 	const offersFast = Boolean(effortSource?.supportsFast);
 	const fastOn = offersFast && Boolean(pending?.fastMode);
 	const levels = (effortSource?.efforts ?? []).filter((value) => value && value.toLowerCase() !== "default");
@@ -660,7 +659,7 @@ function otherAgentSource(
 				...keep,
 				model: id || undefined,
 				modelLabel: listed.find((model) => model.id === id)?.label,
-				shownEffort: next?.defaultEffort ?? (import.meta.env.VITE_AO_THIN_CLIENT === "1" ? fallbackEffort(next?.efforts ?? []) : undefined),
+				shownEffort: next?.defaultEffort ?? (fallbackEffort(next?.efforts ?? [])),
 				fastMode: Boolean(next?.supportsFast && pending?.fastMode) || undefined,
 			});
 		},

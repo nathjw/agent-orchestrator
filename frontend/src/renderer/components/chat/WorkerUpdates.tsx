@@ -9,20 +9,18 @@
  * with where each one is now.
  */
 
-import { Bot, ChevronDown, ChevronRight, FileText, GitPullRequest, LoaderCircle, Split, Tag } from "@/components/app-icons";
+import { ChevronDown, ChevronRight, GitPullRequest, LoaderCircle, Split, Tag } from "@/components/app-icons";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { isSteer, type BatchedDelivery, type ConversationItem } from "../../types/conversation";
 import type { PullRequestFacts, WorkspaceSession } from "../../types/workspace";
 import { ArtifactPathCode, ChatMarkdown, SessionLabelLink, useChatLinkWorkspaces } from "./ChatMarkdown";
-import { formatTime, humanVisibleText, QueuedNote, stripSteerSenderPrefix } from "./ChatTimelineItems";
-import { AgentAvatar } from "../AgentAvatar";
+import { humanVisibleText, stripSteerSenderPrefix } from "./ChatTimelineItems";
 import { Pressable } from "../ui/pressable";
 import { stagedAttachmentParts } from "./messageAttachments";
 import { StagedAttachmentItems } from "./StagedAttachmentItems";
 import { CoordinationPost } from "../../../thin-client/renderer/CoordinationPost";
-import { usePlainReferences } from "./agent-prose";
 export { usePlainReferences } from "./agent-prose";
 
 import type { MessagePresentation } from "../../../thin-client/renderer/message-row";
@@ -62,12 +60,6 @@ const VIA_PREFIX = /^\[via ([^\]#\n]{1,60}?)(?: #[^\]\n]*)?\]\s*/;
 // The prompt AO used to send the orchestrator to name a new task, and the command it answered with.
 const TITLE_UPDATE = "AO TASK TITLE UPDATE";
 const RENAME_COMMAND = /\bao'?\s+session\s+rename\s+\S+\s+(["'])(.+?)\1/;
-
-const STATES: Record<string, { label: string; attention?: boolean }> = {
-	needs_input: { label: "needs you", attention: true },
-	stuck: { label: "stuck", attention: true },
-	done: { label: "done" },
-};
 
 function decode(value: string): string {
 	try {
@@ -131,7 +123,7 @@ export function structuredReportUpdates(item: ConversationItem): WorkerUpdate[] 
 }
 
 export const workerUpdatesOf = cachedBy((item): WorkerUpdate[] => {
- if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.presentation) {
+ if (item.presentation) {
   if (item.presentation.embedded) return [];
   return structuredReportUpdates(item) ?? [];
  }
@@ -199,7 +191,7 @@ export function isWorkerLead(item: ConversationItem | undefined): boolean {
 
 /** Reports the daemon folded into a human message because the orchestrator was busy. */
 export const piggybackedUpdates = cachedBy((item): WorkerUpdate[] => {
- if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.presentation?.embedded) return structuredReportUpdates(item) ?? [];
+ if (item.presentation?.embedded) return structuredReportUpdates(item) ?? [];
 	if (item.kind !== "message" || item.role !== "user" || item.origin !== "human") return [];
 	const visible = humanVisibleText(item.text);
 	if (visible === item.text) return [];
@@ -352,73 +344,12 @@ function useWorkerSession(sessionId: string | undefined, projectId?: string): Wo
 	return undefined;
 }
 
-/** Prose one agent sent another, with its plain references highlighted. Its own component, so only drawn prose reads them. */
-function AgentProse({ text, muted, className }: { text: string; muted?: boolean; className?: string }) {
-	const references = usePlainReferences();
-	return <ChatMarkdown text={text} muted={muted} safeOrigin remarkPlugins={references} className={className} />;
-}
-
 function WorkerUpdateRow({ update, queued }: { update: WorkerUpdate; queued?: boolean }) {
-	const [open, setOpen] = useState(false);
-	const session = useWorkerSession(update.sessionId, update.projectId);
 	const index = useContext(WorkerUpdateIndexContext);
 	const { text, artifacts } = update.presentation ? { text: update.body, artifacts: [] } : splitArtifacts(update.body);
-	const { headline, detail } = splitHeadline(text);
-	const state = update.state ? STATES[update.state] : undefined;
-	const attention = state?.attention && isCurrent(index, update);
-	// An older message names its sender only by session id; the session supplies its project and title.
-	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session?.workspaceId });
-	const name = <span className="block truncate">{update.name === update.sessionId ? session?.title || update.name : update.name}</span>;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return (
+	return (
 		<CoordinationPost reportProjectionMissing={update.reportProjectionMissing} presentation={update.presentation} carrierDelivery={update.carrierDelivery} pendingDelivery={update.pendingDelivery} diagnostic={update.diagnostic} envelope={update.envelope} id={update.key} text={text} originalText={update.originalText ?? update.body} createdAt={update.createdAt} sessionId={update.sessionId} projectId={update.projectId} name={update.name} state={update.state} queued={queued} superseded={Boolean(update.state && !isCurrent(index, update))}
 			artifacts={<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">{update.outputs?.map((output, i) => output.kind === "artifact" ? <ArtifactPathCode key={i} text={artifactReference(output.reference, update.sessionId)}>{output.label || output.reference.split("/").at(-1)}</ArtifactPathCode> : <ChatMarkdown key={i} text={output.reference} safeOrigin />)}{artifacts.length > 0 ? <div className="mt-3 flex flex-wrap gap-3">{artifacts.map((path) => <ArtifactPathCode key={path} text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>)}</div> : undefined}</div>} />
-	);
-	return (
-		<div className="min-w-0 text-xs" data-testid="worker-update">
-			<div className="group -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-2 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-interactive-hover">
-				<Bot aria-hidden="true" className="size-3.5 shrink-0" />
-				{/* The sender opens its session, as the "[from …]" label on a worker message does; the rest of the row expands. */}
-				{href ? (
-					<SessionLabelLink
-						href={href}
-						className="max-w-[40%] shrink-0 font-medium text-foreground decoration-foreground/40 underline-offset-2 hover:underline"
-					>
-						{name}
-					</SessionLabelLink>
-				) : (
-					<span className="max-w-[40%] shrink-0 font-medium text-foreground">{name}</span>
-				)}
-				<Pressable
-					aria-expanded={open}
-					onClick={() => setOpen((current) => !current)}
-					className="flex h-full min-w-0 flex-1 items-center gap-2 rounded"
-				>
-					{state ? (
-						<span className={cn("shrink-0", attention && "font-medium text-status-needs-you")}>{state.label}</span>
-					) : null}
-					<span className="min-w-0 flex-1 truncate transition-colors group-hover:text-foreground">{headline}</span>
-					<span className="shrink-0 tabular-nums">{formatTime(update.createdAt)}</span>
-					<ChevronRight
-						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")}
-					/>
-				</Pressable>
-			</div>
-			{artifacts.map((path) => (
-				<p key={path} className="ml-6 flex h-6 min-w-0 items-center gap-1.5 text-muted-foreground">
-					<FileText aria-hidden="true" className="size-3.5 shrink-0" />
-					{/* A listed artifact links to its preview; one the session no longer lists stays a name. */}
-					<span className="min-w-0 truncate" title={path}>
-						<ArtifactPathCode text={artifactReference(path, update.sessionId)}>{path.split("/").at(-1)}</ArtifactPathCode>
-					</span>
-				</p>
-			))}
-			{open ? (
-				<div className="mb-2 ml-6 mt-1 min-w-0">
-					<AgentProse text={detail} muted className="whitespace-pre-wrap text-xs leading-relaxed" />
-				</div>
-			) : null}
-		</div>
 	);
 }
 
@@ -438,59 +369,12 @@ export function WorkerUpdateRows({ updates, queued }: { updates: readonly Worker
 	);
 }
 
-/**
- * Reports AO delivered together, as one line that opens to their rows: a batch
- * that reached the orchestrator on its own, or one a worker's steer carried.
- * Reports sent with a human message are not drawn. It leads with the first
- * senders' agents, in black and white. A
- * report whose worker still waits on the user (stuck counts too) keeps its count
- * on the closed line; a newer update from that worker clears it.
- */
-export function ReportsLine({ updates, open, onOpenChange, queued }: {
+/** Reports delivered together retain their individual coordination rows. */
+export function ReportsLine({ updates, queued }: {
 	queued?: boolean;
 	updates: readonly WorkerUpdate[];
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
 }) {
-	const { t } = useTranslation();
-	const index = useContext(WorkerUpdateIndexContext);
-	const needsYou = updates.filter((update) => update.state && STATES[update.state]?.attention && isCurrent(index, update)).length;
-	// One logo per sender, however many reports it sent.
-	const senders = [...new Map(updates.map((update) => [update.sessionId ?? update.key, update])).values()];
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1") return <WorkerUpdateRows updates={updates} queued={queued} />;
-	return (
-		<div className="min-w-0 text-[length:var(--font-size-base)]" data-testid="worker-reports">
-			<Pressable
-				aria-expanded={open}
-				onClick={() => onOpenChange(!open)}
-				// As tall as the hover actions that float under a message, so opened rows start below them.
-				className="-mx-1.5 inline-flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-foreground/80 transition-colors hover:bg-interactive-hover hover:text-foreground"
-			>
-				<span aria-hidden="true" className="flex shrink-0 items-center">
-					{senders.slice(0, 3).map((update, position) => (
-						<ReportLogo key={update.key} update={update} first={position === 0} />
-					))}
-					{senders.length > 3 ? <span className="ml-1 leading-none text-muted-foreground">...</span> : null}
-				</span>
-				<span className="truncate">{t("chat.reports.count", { count: updates.length })}</span>
-				{needsYou > 0 ? (
-					<span className="shrink-0 font-medium text-status-needs-you">· {t("chat.reports.needsYou", { count: needsYou })}</span>
-				) : null}
-				<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
-			</Pressable>
-			{open ? <WorkerUpdateRows updates={updates} queued={queued} /> : null}
-		</div>
-	);
-}
-
-/** One sender's agent on a reports line: its logo in black and white, stacked over the one before. */
-function ReportLogo({ update, first }: { update: WorkerUpdate; first: boolean }) {
-	const provider = useWorkerSession(update.sessionId, update.projectId)?.provider;
-	return (
-		<span data-report-logo="" className={cn("grid size-[22px] shrink-0 place-items-center rounded-full border-2 border-background bg-muted", !first && "-ml-1.5")}>
-			{provider ? <AgentAvatar provider={provider} decorative className="size-3.5 grayscale" /> : <Bot className="size-3.5 text-muted-foreground" />}
-		</span>
-	);
+	return <WorkerUpdateRows updates={updates} queued={queued} />;
 }
 
 /**
@@ -507,14 +391,12 @@ export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {
 	sessionId: string;
 	apiBaseUrl: string | null;
 }) {
-	const { t } = useTranslation();
 	const updates = workerUpdatesOf(item);
 	const update = updates.length === 1 && !updates[0]!.state ? updates[0] : undefined;
-	const session = useWorkerSession(update?.sessionId, update?.projectId);
 	const via = relayedVia(item);
 	// The steer renderer also owns attachments, annotations and delivery warnings.
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && item.kind === "activity" && update) return <>{children}</>;
-	if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && (update || via)) {
+	if (item.kind === "activity" && update) return <>{children}</>;
+	if ((update || via)) {
 		const text = update?.body ?? via!.body;
 		const { body, attachments } = stagedAttachmentParts(text);
 		return (
@@ -523,49 +405,7 @@ export function FromAgent({ item, queued, children, sessionId, apiBaseUrl }: {
 			</CoordinationPost>
 		);
 	}
-	if (via) {
-		return (
-			<SenderRow
-				avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />}
-				createdAt={item.createdAt}
-				body={via.body}
-				queued={queued}
-			>
-				<span className={SENDER_NAME}>{via.name}</span>
-			</SenderRow>
-		);
-	}
-	if (!update || !session) return <>{children}</>;
-	const name = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title || update.name;
-	const href = sessionHref({ sessionId: update.sessionId, projectId: update.projectId ?? session.workspaceId });
-	return (
-		<SenderRow avatar={<Bot aria-hidden="true" className="absolute left-0 top-[3px] size-4 text-muted-foreground" />} createdAt={update.createdAt} body={update.body}>
-			{href ? (
-				<SessionLabelLink href={href} className={cn(SENDER_NAME, "decoration-foreground/40 underline-offset-2 hover:underline")}>
-					{name}
-				</SessionLabelLink>
-			) : null}
-		</SenderRow>
-	);
-}
-
-const SENDER_NAME = "float-left mr-2 text-[length:var(--chat-readable-font-size)] font-medium leading-[1.58] text-foreground";
-
-function SenderRow({ avatar, createdAt, body, queued, children }: { avatar: ReactNode; createdAt: string; body: string; queued?: boolean; children: ReactNode }) {
-	return (
-		<div className="relative min-w-0 pl-6" data-testid="agent-message">
-			{avatar}
-			<Folded watch={body}>
-				{/* The name and time float into the message's first line; the rest wraps under the name. */}
-				<span className="float-right ml-3 text-xs leading-[calc(var(--chat-readable-font-size)*1.58)] tabular-nums text-muted-foreground">
-					{formatTime(createdAt)}
-				</span>
-				{children}
-				<AgentProse text={body} />
-			</Folded>
-			{queued ? <div className="mt-1"><QueuedNote /></div> : null}
-		</div>
-	);
+	return <>{children}</>;
 }
 
 /**
@@ -650,7 +490,7 @@ export function isDuplicateSpawnAction(item: ConversationItem, spawnedIds: Reado
 
 /** The workers a turn started, each showing where it is now. */
 export function SpawnedAgents({ sessionIds }: { sessionIds: readonly string[] }) {
-	const [open, setOpen] = useState(import.meta.env.VITE_AO_THIN_CLIENT === "1");
+	const [open, setOpen] = useState(true);
 	return (
 		<div className="min-w-0 text-xs">
 			<Pressable

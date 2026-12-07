@@ -15,7 +15,7 @@ it("preserves refusal diagnostics through switch wrappers without exposing trans
 });
 
 it("keeps a thin-client switch failure visible and exposes expandable details until dismissed", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1"); vi.useFakeTimers();
+	 vi.useFakeTimers();
 	useUiStore.getState().showGlobalToast("Could not switch agents", "The previous agent was restored.", { tone: "error", details: '{"requestId":"request-123"}', placement: "top-center" });
 	render(<GlobalToast />);
 	expect(screen.getByRole("alert")).toHaveTextContent("The previous agent was restored.");

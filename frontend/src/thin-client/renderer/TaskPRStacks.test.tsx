@@ -156,7 +156,7 @@ describe("task stack presentation", () => {
 describe("host-scoped stack reads", () => {
 	let client: QueryClient;
 	beforeEach(() => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 		mocks.get.mockReset().mockResolvedValue({ data: {} });
 		mocks.host.mockClear();
 		client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -177,11 +177,6 @@ describe("host-scoped stack reads", () => {
 	it("does not read references or GitLab PRs, and deduplicates tracked PRs", async () => {
 		renderHook(() => useTaskPRStacks([pr(1), reference(1), reference(2), pr(3, { provider: "gitlab" })], "asb"), { wrapper });
 		await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(1));
-	});
-	it("does not request stacks in the full desktop", () => {
-		vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-		renderHook(() => useTaskPRStacks([pr(1)], "asb"), { wrapper });
-		expect(mocks.get).not.toHaveBeenCalled();
 	});
 	it("keeps the last known order and reports incomplete stack data on refresh failure", async () => {
 		client.setQueryData(prStackQueryKey(pr(1).url, "asb"), { stack: stack([pr(1), pr(2)]) }, { updatedAt: Date.now() - 120_000 });

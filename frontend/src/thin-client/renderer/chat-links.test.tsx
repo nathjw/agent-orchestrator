@@ -15,7 +15,7 @@ vi.mock("../../renderer/lib/use-session-link-navigation", () => ({
 }));
 
 beforeEach(() => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	get.mockResolvedValue({ data: { title: "Website preview" } });
 });
 afterEach(() => {
@@ -104,7 +104,7 @@ it("opens remote host-local URLs in the system browser", () => {
 });
 
 it("opens web links externally in every renderer mode", () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "");
+
 	const url = "https://example.test/upstream";
 	const { browser, external } = chat(`[Website](${url})`);
 	fireEvent.click(screen.getByRole("link", { name: "Website" }));

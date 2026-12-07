@@ -79,7 +79,7 @@ function useNotificationTargetNavigation(
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
 			if (notification.target.kind === "work_queue") {
-				if (import.meta.env.VITE_AO_THIN_CLIENT === "1" && hostId !== LOCAL_HOST && notification.projectId) {
+				if (hostId !== LOCAL_HOST && notification.projectId) {
 					if (onOpenQueue) onOpenQueue(notification.projectId, hostId);
 					else void navigate({ href: `/host/${encodeURIComponent(hostId)}/project/${encodeURIComponent(notification.projectId)}/queue` });
 				}
@@ -873,7 +873,7 @@ const NotificationItem = memo(function NotificationItem({
 	const { t } = useTranslation();
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
-	const canOpenQueue = import.meta.env.VITE_AO_THIN_CLIENT === "1" && notification.target.kind === "work_queue" && Boolean(notification.projectId);
+	const canOpenQueue = notification.target.kind === "work_queue" && Boolean(notification.projectId);
 	const canOpenSession = canOpenQueue || (Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore));
 	const copy = notificationCopy(notification, sessionName);
 	const titleLink = notificationPRTitleLink(notification, copy.title);
@@ -1049,7 +1049,6 @@ function notificationCopy(notification: NotificationDTO, sessionName?: string): 
 	if (!session) {
 		return { title: notification.title, body: notification.body };
 	}
-
 
 	return {
 		title: notification.title,

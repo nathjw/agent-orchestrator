@@ -102,7 +102,6 @@ export function useTaskAgents(
 	initialAgentId?: string,
 ) {
 	const enabled =
-		import.meta.env.VITE_AO_THIN_CLIENT === "1" &&
 		Boolean(
 			hostId &&
 				hostId !== LOCAL_HOST &&

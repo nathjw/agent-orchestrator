@@ -339,7 +339,7 @@ it("shows only new remote OS notifications and opens their host-qualified sessio
 });
 
 it("opens a failed work item's queue on its own host before any session exists", async () => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	try {
 		remoteSessionsReady = false;
 		remoteWorkspaceFailed = true;
@@ -359,7 +359,6 @@ it("opens a failed work item's queue on its own host before any session exists",
 	}
 });
 
-
 it("supplies host-qualified sidebar attention facts and delegates navigation through the shell", async () => {
  const openSession = vi.fn();
  render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}>
@@ -375,9 +374,8 @@ it("supplies host-qualified sidebar attention facts and delegates navigation thr
  expect(screen.queryByRole("dialog",{name:"Notifications"})).not.toBeInTheDocument();
 });
 
-
 it("delegates sessionless queue notices to guarded navigation on their owning host", async () => {
- vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+
  try {
   const openQueue=vi.fn();remoteSessionsReady=false;remoteWorkspaceFailed=true;
   remoteB=[{...notification("Queue startup needs attention"),sessionId:"",projectId:"project with/slash",type:"work_queue_start_failed",target:{kind:"work_queue",sessionId:""}}];

@@ -72,7 +72,6 @@ import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
-import { SessionAccountSummary } from "./SessionAccountSummary";
 import { PRActionButton } from "./PRActions";
 import { PRDescriptionPreview } from "./PRDescriptionPreview";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
@@ -429,7 +428,7 @@ const SummaryView = memo(function SummaryView({
 			activity={
 				<>
 					<ActivityTimeline hostId={hostId} prs={prSummaries} session={session} />
-					{import.meta.env.VITE_AO_THIN_CLIENT !== "1" && <SessionAccountSummary session={session} hostId={hostId} />}
+
 					<ResumeAgentControl
 						className="w-full"
 						containerClassName="mt-3 border-t border-(--color-border-settings-input) pt-3"
@@ -920,7 +919,6 @@ function BranchWorkElsewhere({ branchPR }: { branchPR: SessionPRSummary }) {
 		</p>
 	);
 }
-
 
 /**
  * A PR's card: the PR view's (one PR in focus, its own tab, one action button)
@@ -1611,7 +1609,7 @@ function ReviewsSection({
 			// saved surface; a thin OpenCode reviewer can explicitly select its next one.
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
 				params: { path: { sessionId: session.id } },
-				body: { ...(rerun ? { rerun: true } : {}), ...(import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" && reviewerInterface ? { interfaceMode: reviewerInterface } : {}) },
+				body: { ...(rerun ? { rerun: true } : {}), ...((reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" && reviewerInterface ? { interfaceMode: reviewerInterface } : {}) },
 			});
 			if (error) throw apiErrorException(error, t("inspector.unableStartReview"));
 			return { data, reused: response?.status === 200, rerun, ownerKey, reviewsKey, workspaceKey };
@@ -1695,7 +1693,7 @@ function ReviewsSection({
 				isAutoReviewSaving={saveAutoReview.isPending}
 				isKilling={killReview.isPending}
 				isTriggering={triggerReview.isPending}
-				reviewerInterfaceControl={import.meta.env.VITE_AO_THIN_CLIENT === "1" && (reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
+				reviewerInterfaceControl={(reviewerOverride || currentDefaultReviewerHarness) === "opencode-v2" ? <ReviewerInterfaceChoice value={reviewerInterface} onChange={setReviewerInterface} disabled={triggerReview.isPending || cancelReview.isPending || openReviewStates.some((review) => review.status === "running")} /> : undefined}
 				hostId={hostId}
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
@@ -2133,7 +2131,6 @@ function renderReviewMarkdown(body: string) {
 		</div>
 	);
 }
-
 
 function formatInlineReviewCommentMessage(comment: InspectorInlineComment & { reviewerId?: string }): string {
 	const reviewer = sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer");

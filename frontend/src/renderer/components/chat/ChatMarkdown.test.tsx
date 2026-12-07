@@ -10,7 +10,7 @@ import { findBlocks, findRange, findTextOccurrences, renderedFindBlocks } from "
 import { setApiBaseUrl } from "../../lib/api-client";
 import { renderMermaidDiagram } from "../../lib/mermaid-diagram";
 import { useUiStore } from "../../stores/ui-store";
-import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown, ChatOpeningRef, OriginPreviewMarkdown, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ArtifactPathCode, ChatLinkProvider, ChatMarkdown, ChatOpeningRef, UserMarkdown } from "./ChatMarkdown";
 import { WorkerUpdateRows } from "./WorkerUpdates";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
@@ -90,7 +90,7 @@ describe("ChatMarkdown", () => {
 		expect(renderedFindBlocks(container).map(block => block.text)).toEqual(fixture.blocks.map(block => block.replace(/\n$/, "")));
 	});
 
-	it.each([ChatMarkdown, UserMarkdown, OriginPreviewMarkdown, ActivityTitle])("renders emoji shortcodes in every prose renderer (%s)", Renderer => {
+	it.each([ChatMarkdown, UserMarkdown, ActivityTitle])("renders emoji shortcodes in every prose renderer (%s)", Renderer => {
 		const { container } = render(<Renderer text=":robot: **Hello :tada:** :+1: :not_an_emoji: 🤖" />);
 		expect(container).toHaveTextContent("🤖 Hello 🎉 👍 :not_an_emoji: 🤖");
 	});
@@ -768,7 +768,7 @@ describe("ChatMarkdown", () => {
 			expect(screen.getByRole("link", { name: "plan.md" })).toHaveAttribute("href", "ao://sessions/project/worker-1/artifacts/plan.md");
 			linkSource.workspaces = [];
 			view.rerender(report());
-			expect(screen.getByTestId("worker-update")).toHaveTextContent("Finished planning");
+			expect(screen.getByTestId("message-row")).toHaveTextContent("Finished planning");
 			expect(screen.queryByRole("link", { name: "plan.md" })).not.toBeInTheDocument();
 			fireEvent.contextMenu(screen.getByText("plan.md"));
 			await user.click(screen.getByRole("menuitem", { name: "Copy path" }));
@@ -1132,7 +1132,6 @@ describe("ChatMarkdown code highlighting", () => {
 	});
 });
 
-
 describe("ChatMarkdown block streaming", () => {
 	it.each([
 		["```text\nprint( ", "print( "],
@@ -1191,7 +1190,6 @@ describe("ChatMarkdown block streaming", () => {
 		expect(container.querySelector("p")).toBe(first);
 	});
 });
-
 
 describe("ActivityTitle", () => {
 	it("keeps code delimiters inside multi-backtick code spans", () => {
@@ -1353,7 +1351,6 @@ describe("ChatMarkdown math", () => {
 	});
 });
 
-
 it.each([false, true])("downloads an old artifact link using current host metadata (exact path reused: %s)", async (reused) => {
 	const renamed = { path: "final/summary.md", previousPaths: ["draft.md"] };
 	const get = vi.fn().mockResolvedValue({ data: { session: {
@@ -1376,7 +1373,6 @@ it.each([false, true])("downloads an old artifact link using current host metada
 		expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "archived-child" } } });
 	} finally { client.mockRestore(); save.mockRestore(); }
 });
-
 
 it.each([
 	{ error: { message: "Host disconnected" } },

@@ -1,12 +1,11 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "../../renderer/components/chat/ChatWorkspace";
 import { ContextMeter } from "../../renderer/components/chat/ContextMeter";
 import { chatFixtureLongHistory } from "../../renderer/lib/chat-fixture";
 import { renderChat } from "../../renderer/test/render-chat";
 import { toWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 
-beforeEach(() => vi.stubEnv("VITE_AO_THIN_CLIENT", "1"));
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it("keeps full-width chat's quick-jump rail available and keyboard-operable beside the text", () => {
@@ -47,6 +46,5 @@ it("uses the orchestrator role label throughout thin session projection without 
 		autoInjectCI: false, autoInjectReview: false, autoReviewEnabled: false, chatProviderPreserved: false, createdAt: "2026-11-22T00:00:00Z", displayStatus: "Idle", isPinned: false, isTerminated: false, kanbanColumn: "building", lastEventAt: "2026-11-22T00:00:00Z", needsResume: false, outputType: "none", terminateOnPrMerge: false, workspacePublished: false, id: "default-1", projectId: "default", kind: "orchestrator", harness: "opencode-v2", mode: "chat", status: "idle", statusReadiness: "ready", terminalTitle: "default-1", displayName: "default-1", updatedAt: "2026-11-22T00:00:00Z", prs: [], activity: { state: "idle", lastActivityAt: "2026-11-22T00:00:00Z" } };
 	expect(toWorkspaceSession(session, { id: "default", name: "Default" })).toMatchObject({ id: "default-1", title: "Orchestrator" });
 	expect(toWorkspaceSession({ ...session, kind: "worker" }, { id: "default", name: "Default" }).title).toBe("default-1");
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "0");
-	expect(toWorkspaceSession(session, { id: "default", name: "Default" }).title).toBe("default-1");
+
 });

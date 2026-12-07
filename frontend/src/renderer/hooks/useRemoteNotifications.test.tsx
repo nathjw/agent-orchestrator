@@ -110,13 +110,12 @@ it("does not count stale unread data after a host goes offline", async () => {
 	expect(result.current.totalUnreadCount).toBe(0);
 });
 
-
 function notice(id: string, type = "pr_merged") {
  return { id, type, title: id, status: "unread", target: {kind:"session",sessionId:"same-session"}, sessionId:"same-session",projectId:"same-project",body:"",prUrl:"",createdAt:"2026-11-27T00:00:00Z" };
 }
 
 it.each(["needs_input", "ready_to_merge", "review_changes_requested", "pr_merged"])("loads thin unread page two for %s without mixing hosts or trusting a partial cache", async (type) => {
- vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
  const recent = Array.from({length:100},(_,i)=>notice(`routine-${i}`));
  let resolved = false;
  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
@@ -146,7 +145,7 @@ it.each(["needs_input", "ready_to_merge", "review_changes_requested", "pr_merged
 });
 
 it.each(["unavailable", "repeated cursor"])("reports thin unread history as failed when page two is %s", async (failure) => {
- vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+
  vi.stubGlobal("fetch",vi.fn(async(input:RequestInfo|URL)=>{
   const url=new URL(input instanceof Request?input.url:String(input));
   const next=url.searchParams.get("cursor");
@@ -161,19 +160,18 @@ it.each(["unavailable", "repeated cursor"])("reports thin unread history as fail
  expect(result.current.totalUnreadCount).toBe(1);
 });
 
-it.each([["all","1"],["unread","0"]] as const)("keeps %s first-page-only outside thin unread mode (%s)", async(status,thin)=>{
- vi.stubEnv("VITE_AO_THIN_CLIENT",thin);
+it("keeps notification history first-page-only until pagination is requested", async()=>{
+
  const fetchMock=vi.fn(async()=>new Response(JSON.stringify({notifications:[notice("first")],nextCursor:"older",unreadCount:2,unresolvedCount:0}),{status:200,headers:{"content-type":"application/json"}}));
  vi.stubGlobal("fetch",fetchMock);await connect("A",4101);
- const {result}=renderHook(()=>useRemoteNotificationHosts(status),{wrapper});
+ const {result}=renderHook(()=>useRemoteNotificationHosts("all"),{wrapper});
  await waitFor(()=>expect(result.current.hosts[0]?.data).toBeDefined());
  expect(fetchMock).toHaveBeenCalledTimes(1);
  expect(result.current.hosts[0]?.data?.nextCursor).toBe("older");
 });
 
-
 it("recovers a failed complete unread snapshot while SSE stays live and all contains only read rows", async () => {
- vi.stubEnv("VITE_AO_THIN_CLIENT","1");
+
  let unavailable=true;
  const recent=Array.from({length:100},(_,i)=>({...notice(`recent-${i}`),status:"read"}));
  const unread=Array.from({length:100},(_,i)=>notice(`older-${i}`));
@@ -206,7 +204,7 @@ it("recovers a failed complete unread snapshot while SSE stays live and all cont
 });
 
 it.each(["pr_updated", "review_run_updated", "session_updated"])("refreshes saved review eligibility after %s while both mounted streams stay healthy", async (dependency) => {
-	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+
 	class Source {
 		static instances: Source[] = [];
 		handlers = new Map<string, (event: Event) => void>();
