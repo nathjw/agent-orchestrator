@@ -12,8 +12,9 @@ import (
 
 type trackingStore struct {
 	*fakeStore
-	target domain.ReviewTarget
-	writes int
+	target      domain.ReviewTarget
+	writes      int
+	unavailable int
 }
 
 func (s *trackingStore) ListOpenReviewTargets(context.Context) ([]domain.ReviewTarget, error) {
@@ -22,6 +23,11 @@ func (s *trackingStore) ListOpenReviewTargets(context.Context) ([]domain.ReviewT
 func (s *trackingStore) ObserveReviewTarget(_ context.Context, target domain.ReviewTarget) error {
 	s.target = target
 	s.writes++
+	return nil
+}
+
+func (s *trackingStore) RecordReviewObservationUnavailable(_ context.Context, _ domain.SessionID, _ time.Time) error {
+	s.unavailable++
 	return nil
 }
 
@@ -56,6 +62,9 @@ func TestReviewTrackingOnlyPersistsConfirmedProviderFacts(t *testing.T) {
 			err := svc.ReconcileReviewTargets(t.Context(), func(context.Context, ports.SCMPRRef) (ports.SCMObservation, error) { return tc.obs, nil })
 			if (err != nil) != tc.wantErr || st.writes != tc.writes {
 				t.Fatalf("writes=%d err=%v", st.writes, err)
+			}
+			if tc.writes == 0 && st.unavailable != 1 {
+				t.Fatalf("missing unavailable observation: %+v", st)
 			}
 			if tc.writes > 0 && (st.target.PR.Merged != tc.obs.PR.Merged || st.target.PR.SessionID != "") {
 				t.Fatalf("unexpected target: %+v", st.target)

@@ -4319,7 +4319,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** getTaskWorkflow */
+        /** Get task lifecycle, results and independent review target evidence */
         get: operations["getTaskWorkflow"];
         put?: never;
         /** applyTaskCommand */
@@ -8449,14 +8449,24 @@ export interface components {
             author?: string;
             authorAvatarUrl?: string;
             changedFiles?: number;
+            ci?: string;
+            /** Format: date-time */
+            ciObservedAt?: null | string;
             deletions?: number;
             headSha: string;
             host: string;
+            /** Format: date-time */
+            lastAttemptAt?: null | string;
             number: number;
+            observationUnavailable: boolean;
             prUrl: string;
             projectId: string;
             provider: string;
             repo: string;
+            review?: string;
+            /** Format: date-time */
+            reviewObservedAt?: null | string;
+            reviewPartial: boolean;
             sourceBranch?: string;
             /** @enum {string} */
             state?: "open" | "draft" | "merged" | "closed";

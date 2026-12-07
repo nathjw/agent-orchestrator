@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
@@ -18,11 +19,11 @@ func (s *Store) ListOpenReviewTargets(ctx context.Context) ([]domain.ReviewTarge
 	}
 	targets := make([]domain.ReviewTarget, 0, len(rows))
 	for _, row := range rows {
-		var pr domain.PullRequest
-		if err := json.Unmarshal([]byte(row.SnapshotJson), &pr); err != nil {
+		target, err := decodeReviewTarget(row)
+		if err != nil {
 			return nil, err
 		}
-		targets = append(targets, domain.NewReviewTarget(domain.SessionID(row.TaskID), domain.ProjectID(row.ProjectID), pr, row.UpdatedAt))
+		targets = append(targets, target)
 	}
 	return targets, nil
 }
@@ -51,15 +52,46 @@ func (s *Store) ObserveReviewTarget(ctx context.Context, target domain.ReviewTar
 			return domain.ErrTaskChanged
 		}
 		// Confirmed merge evidence is terminal even if an older request returns late.
-		if old.PR.Merged || target.UpdatedAt.Before(old.UpdatedAt) {
+		if old.PR.Merged || target.UpdatedAt.Before(old.UpdatedAt) || (old.LastAttemptAt != nil && target.UpdatedAt.Before(*old.LastAttemptAt)) {
 			return nil
 		}
 		target.PR.SessionID = ""
-		snapshot, err := json.Marshal(target.PR)
+		snapshot, err := json.Marshal(reviewTargetSnapshot{PullRequest: target.PR, LastAttemptAt: &target.UpdatedAt})
 		if err != nil {
 			return err
 		}
 		return q.UpdateReviewTargetSnapshot(ctx, gen.UpdateReviewTargetSnapshotParams{TaskID: string(target.TaskID), SnapshotJson: string(snapshot), UpdatedAt: target.UpdatedAt})
+	})
+}
+
+// RecordReviewObservationUnavailable retains confirmed facts and marks only the
+// failed refresh. This cannot archive, reopen, claim or request another review.
+func (s *Store) RecordReviewObservationUnavailable(ctx context.Context, id domain.SessionID, at time.Time) error {
+	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.taskWrite(scoped, id, func(ctx context.Context, q *gen.Queries) error {
+		task, err := q.GetTaskWorkflow(ctx, id)
+		if err != nil {
+			return err
+		}
+		if task.Lifecycle != string(domain.TaskOpen) {
+			return domain.ErrTaskExecutionClosed
+		}
+		target, found, err := reviewTarget(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if !found || target.PR.Merged || at.Before(target.UpdatedAt) || (target.LastAttemptAt != nil && at.Before(*target.LastAttemptAt)) {
+			return nil
+		}
+		snapshot, err := json.Marshal(reviewTargetSnapshot{PullRequest: target.PR, ObservationUnavailable: true, LastAttemptAt: &at})
+		if err != nil {
+			return err
+		}
+		return q.UpdateReviewTargetSnapshot(ctx, gen.UpdateReviewTargetSnapshotParams{TaskID: string(id), SnapshotJson: string(snapshot), UpdatedAt: target.UpdatedAt})
 	})
 }
 

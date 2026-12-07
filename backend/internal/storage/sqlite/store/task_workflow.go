@@ -478,3 +478,11 @@ func (s *Store) SetReviewAutoArchive(ctx context.Context, id domain.SessionID, e
 	task, _, err := s.GetTaskWorkflow(ctx, id)
 	return task, err
 }
+
+// Initial review preferences use the same transition authority as later edits.
+func setInitialReviewArchivePreference(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
+	if rec.InitialReviewArchive == nil {
+		return nil
+	}
+	return q.UpdateTaskReviewArchivePreference(ctx, gen.UpdateTaskReviewArchivePreferenceParams{TaskID: string(rec.ID), ReviewAutoArchiveOnMerge: *rec.InitialReviewArchive, UpdatedAt: time.Now().UTC()})
+}

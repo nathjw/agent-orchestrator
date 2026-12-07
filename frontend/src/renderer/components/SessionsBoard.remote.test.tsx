@@ -58,6 +58,7 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: (error: { message?: string }, fallback: string) => error?.message ?? fallback,
 }));
 vi.mock("../lib/host-clients", () => ({
+	clientForSessionHost: (hostId: string) => ({ GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args) }),
 	clientForHost: (hostId: string) => ({
 		GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args),
 		POST: (...args: unknown[]) => mocks.remotePost(hostId, ...args),
@@ -230,4 +231,20 @@ it("sends a refused device to the host settings instead of retrying", () => {
 	fireEvent.click(screen.getByRole("button", { name: "Edit Azure box" }));
 	expect(openGlobalSettings).toHaveBeenCalledWith("remoteHosts", { preserveProject: true });
 	expect(mocks.retryRemoteHosts).not.toHaveBeenCalled();
+});
+
+
+it("filters saved task types without changing columns or leaking the selection to another host", async () => {
+ mocks.workspaces["box-a"].sessions = [worker("box-a", "Implement"), {...worker("box-a", "Plan"),id:"planner",taskType:"planning"}, {...worker("box-a", "Review"),id:"reviewer",taskType:"pr_review"}];
+ mocks.remoteGet.mockImplementation((_host:string,path:string)=>Promise.resolve({data:path.endsWith("workflow")?{task:{taskId:"task",lifecycle:"open",epoch:1,revision:1,outputReady:false,reviewAutoArchiveOnMerge:true,updatedAt:"2026-12-07"}}:{prs:[]}}));
+ const {showHost} = renderBoard("box-a");
+ const columnLabels=Array.from(document.querySelectorAll("[aria-label]")).map(node=>node.getAttribute("aria-label")).filter(label=>label?.endsWith("sessions"));
+ fireEvent.change(screen.getByRole("combobox",{name:"Filter by task type"}),{target:{value:"pr_review"}});
+ expect(screen.getByRole("button",{name:"Review"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"Implement"})).toBeNull();
+ expect(screen.queryByRole("button",{name:"Plan"})).toBeNull();
+ expect(Array.from(document.querySelectorAll("[aria-label]")).map(node=>node.getAttribute("aria-label")).filter(label=>label?.endsWith("sessions"))).toEqual(columnLabels);
+ showHost("box-b");
+ expect(screen.getByRole("combobox",{name:"Filter by task type"})).toHaveValue("all");
+ expect(screen.getByRole("button",{name:"Fix billing"})).toBeVisible();
 });

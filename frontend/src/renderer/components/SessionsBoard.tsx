@@ -1,5 +1,6 @@
+import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -73,6 +74,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const hostOffline = Boolean(hostId) && !connected;
 	const savedHost = hostId ? shell?.remoteHosts?.find((host) => host.hostId === hostId) : undefined;
 	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label ?? hostId : undefined;
+	const [typeFilter, setTypeFilter] = useState<{scope: string; type: TaskType | "all"}>();
 	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
@@ -115,7 +117,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// The archive itself is the shell's modal; the board only shows its count.
 	const archivedCount = sessions.filter(isArchivedSession).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
-	const boardSessions = activeSessions.map((session) =>
+	const selectedType = typeFilter?.scope === scopeKey ? typeFilter.type : "all";
+	const boardSessions = activeSessions.filter(session => selectedType === "all" || (session.taskType ?? "implementation") === selectedType).map((session) =>
 		session.status === "no_signal" || session.displayStatus === "No signal"
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
@@ -225,7 +228,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
-				actions={actions}
+				actions={<><select aria-label="Filter by task type" className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}><option value="all">All task types</option>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{actions}</>}
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}

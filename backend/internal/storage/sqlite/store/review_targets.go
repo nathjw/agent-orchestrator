@@ -15,6 +15,24 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// Extra observation health lives beside the existing PR JSON snapshot. Old
+// snapshots decode with no failure; successful observations clear the notice.
+type reviewTargetSnapshot struct {
+	domain.PullRequest
+	ObservationUnavailable bool
+	LastAttemptAt          *time.Time
+}
+
+func decodeReviewTarget(row gen.ReviewTarget) (domain.ReviewTarget, error) {
+	var snapshot reviewTargetSnapshot
+	if err := json.Unmarshal([]byte(row.SnapshotJson), &snapshot); err != nil {
+		return domain.ReviewTarget{}, err
+	}
+	target := domain.NewReviewTarget(domain.SessionID(row.TaskID), domain.ProjectID(row.ProjectID), snapshot.PullRequest, row.UpdatedAt)
+	target.ObservationUnavailable, target.LastAttemptAt = snapshot.ObservationUnavailable, snapshot.LastAttemptAt
+	return target, nil
+}
+
 var _ ports.ReviewTargetStore = (*Store)(nil)
 
 func reviewTarget(ctx context.Context, q *gen.Queries, id domain.SessionID) (domain.ReviewTarget, bool, error) {
@@ -25,9 +43,8 @@ func reviewTarget(ctx context.Context, q *gen.Queries, id domain.SessionID) (dom
 	if err != nil {
 		return domain.ReviewTarget{}, false, err
 	}
-	target := domain.ReviewTarget{TaskID: id, ProjectID: domain.ProjectID(row.ProjectID), UpdatedAt: row.UpdatedAt}
-	err = json.Unmarshal([]byte(row.SnapshotJson), &target.PR)
-	return domain.NewReviewTarget(target.TaskID, target.ProjectID, target.PR, target.UpdatedAt), err == nil, err
+	target, err := decodeReviewTarget(row)
+	return target, err == nil, err
 }
 
 // GetReviewTarget reads the independently associated PR snapshot.
@@ -214,10 +231,8 @@ func (s *Store) RecordReviewPublication(ctx context.Context, id, publicationID, 
 }
 
 func insertInitialReview(ctx context.Context, q *gen.Queries, rec domain.SessionRecord) error {
-	if rec.InitialReviewArchive != nil {
-		if err := q.UpdateTaskReviewArchivePreference(ctx, gen.UpdateTaskReviewArchivePreferenceParams{TaskID: string(rec.ID), ReviewAutoArchiveOnMerge: *rec.InitialReviewArchive, UpdatedAt: time.Now().UTC()}); err != nil {
-			return err
-		}
+	if err := setInitialReviewArchivePreference(ctx, q, rec); err != nil {
+		return err
 	}
 	pr := *rec.InitialReviewPR
 	pr.SessionID = ""

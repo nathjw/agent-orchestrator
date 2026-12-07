@@ -645,3 +645,15 @@ it.each([0, 50, null])("shows saved cost limit %s under work-item automation set
  expect(card.getByText(maxCostUsd==null?"Unlimited":`$${maxCostUsd}`,{exact:true})).toBeVisible();
  expect(card.getByText("Auto merge",{exact:true})).toBeVisible();
 });
+
+it("opens a planning proposal by its saved item id without submitting or executing it",async()=>{
+ const item={...make("proposal"),draft:true,prompt:"Explore cancellation options",settings:{...settings,taskType:"planning" as const,autoReview:false,autoMerge:false}};
+ mocks.get.mockImplementation((path:string)=>Promise.resolve({data:path.endsWith("/items/{itemId}")?{item}:path==="/api/v1/task-types"?{types:[]}:data}));
+ const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const view=render(<QueryClientProvider client={cache}><WorkQueue hostId="proposal-host" projectId="p" initialItemId="proposal"/></QueryClientProvider>);
+ await screen.findByRole("dialog",{name:"Work item"});
+ expect(mocks.get).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items/{itemId}",{params:{path:{projectId:"p",itemId:"proposal"}}});
+ expect(screen.getByRole("textbox",{name:"Work item prompt"})).toHaveValue("Explore cancellation options");
+ expect(mocks.post).not.toHaveBeenCalled();expect(mocks.put).not.toHaveBeenCalled();
+ view.unmount();cache.clear();
+});

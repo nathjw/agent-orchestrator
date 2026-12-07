@@ -1,3 +1,5 @@
+import { taskTypeLabels } from "../../renderer/hooks/useTaskTypes";
+import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { Package } from "../../renderer/components/app-icons";
 import { ProjectSessions } from "./project-sessions";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -503,7 +505,10 @@ function RemoteSessionRow({
 		<SidebarMenuSubItem>
 			<button
 				type="button"
-				aria-current={active ? "page" : undefined}
+				aria-label={session.title}
+                title={session.title}
+                aria-description={orchestrator ? undefined : `Task type: ${taskTypeLabels[session.taskType ?? "implementation"]}`}
+                aria-current={active ? "page" : undefined}
 				onClick={onOpen}
 				className={cn(
 					NAV_ROW_HIGHLIGHT_HOST_CLASS,
@@ -530,6 +535,7 @@ function RemoteSessionRow({
 				>
 					{session.title}
 				</span>
+				{!orchestrator ? <TaskTypeBadge type={session.taskType} /> : null}
 				{orchestrator && indicator && <SessionStatusDot session={session} indicator={indicator} />}
 			</button>
 		</SidebarMenuSubItem>

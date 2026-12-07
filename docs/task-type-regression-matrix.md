@@ -1,0 +1,37 @@
+# Task-type regression matrix
+
+These checks follow the workflow from creation to retained results. Run the
+backend suites against scratch SQLite stores, frontend Vitest against fakes, and
+the real thin Electron client against the disposable HTTP fixture. The Electron
+fixture verifies presentation and host-qualified transport; it does not pretend
+to execute a real harness, publish a provider review or merge a real PR.
+
+| Journey | Expected durable behavior | Automated coverage |
+| --- | --- | --- |
+| Direct Implementation, Planning, PR Review creation | Saved type and initial review identity; default implementation unchanged | `TaskComposer.test.tsx` saved workflow creation; store `TestInitialReviewCreationIsAtomicAndRetryKeepsHead`, `TestTaskTypePersistenceInheritanceAndMutationGuards` |
+| Queued creation of all types | Admission retains saved type and reviewer/output settings; queue owns execution | `WorkQueue.test.tsx`, `work-item-workflows.test.ts`; store `TestTaskTypeQueuePersistence`; workqueue `review_creation_test.go` |
+| Daemon/store restart | Type, initial request, delivery and review evidence survive | Store `TestTaskTypeSurvivesStoreRestart`, `TestPlanningArtifactDeliveryRestartAndNewCycle`, `TestReviewObservationHealthSurvivesRestartWithoutChangingAssignment`; session `TestReviewTrackingRetriesSavedMergeAfterRestart` |
+| Planning result delivery | Only explicit valid artifact/response/proposal evidence sets output-ready | Store `planning_results_test.go`; controllers `planning_delivery_retry_test.go`; `PlanningResults.test.tsx` |
+| Planning acceptance and authorised reopening | Accepted result releases lane without a PR; later cycle preserves earlier links without declaring new output ready | Workqueue `TestPlanningAcceptedDeliveryReleasesQueueWithoutPR`; store `TestPlanningArtifactDeliveryRestartAndNewCycle`; `task-presentation.test.ts`, `PlanningResults.test.tsx` |
+| Review completes with changes requested | Task stays open; result is completed independently of verdict; settled assignment releases lane | Workqueue `TestReviewDeliveryReleasesQueueWhileTaskStaysOpen`, `TestReviewReadyRequiresResultAndSettledWork`; `TaskReviewTarget.test.tsx` |
+| Same PR in implementation and review-only tasks | Distinct ownership labels; failing CI is evidence for reviewer, never a fixing assignment | `task-presentation-fixture.mjs` board/inspector comparison; `TaskReviewTarget.test.tsx` |
+| New commits after review | Coverage notice; original request/SHA preserved; no rereview, lifecycle mutation or fixing | Store `TestReviewObservationHealthSurvivesRestartWithoutChangingAssignment`; workqueue `TestReviewDeliveryReleasesQueueWhileTaskStaysOpen`; Electron fixture asserts no review/lifecycle POSTs |
+| Failed/unavailable provider refresh | Last confirmed state stays; no inferred merge; durable unavailable notice | Session `TestReviewTrackingOnlyPersistsConfirmedProviderFacts`; store observation-health restart test; `TaskReviewTarget.test.tsx`; Electron unavailable state |
+| Confirmed merge and auto-archive | Preference and execution guards rechecked; no merge action; history retained | Session-manager `TestReviewArchiveRequiresMergePreferenceAndSettledWork`; store `review_tracking_test.go`; Electron merged/deferred/archived states |
+| Closed without merge | Does not imply merged or auto-archive; retains result; no automatic review | Session tracking tests; `TaskReviewTarget.test.tsx`; Electron closed state |
+| Manual lifecycle and attention | Existing complete/archive/restore/reopen, stop/lock/pause/cost guards remain authoritative | Store `task_workflow_test.go`, `planning_results_test.go`, `review_tracking_test.go`; taskworkflow `engine_test.go`; `task-presentation.test.ts` |
+| Host-qualified accessible navigation | Type filter resets by scope; artifact, conversation and proposal links retain host and owner; named controls | `SessionsBoard.remote.test.tsx`, `PlanningResults.test.tsx`, `Sidebar.test.tsx`; Electron filter and publication link checks |
+
+Desktop command, after independent `npm ci` and `thin:package` in a separate
+checkout with scratch state:
+
+```sh
+AO_THIN_SMOKE_TASK_PRESENTATION_ONLY=1 npm --prefix frontend run thin:smoke
+```
+
+For the same fixture on the base revision, also set
+`AO_THIN_SMOKE_TASK_PRESENTATION_BASELINE=1`. The runner prints its capture
+directory, checks the real window and sandbox, and uses disposable pairing data.
+The creation flow remains covered by `AO_THIN_SMOKE_TASK_WORKFLOWS_ONLY=1`.
+Record actual commands, results and any native-platform/provider gaps in the PR;
+this matrix describes coverage, not a claim that every runner was executed.
