@@ -25,13 +25,18 @@ func (s readySessions) Get(context.Context, domain.SessionID) (domain.Session, e
 
 type readyStore struct {
 	runtimeStore
-	requests []domain.CoordinationWork
-	agents   []domain.SessionRecord
-	reviews  []domain.CurrentHeadReviewRun
-	settled  bool
-	paused   bool
+	requests         []domain.CoordinationWork
+	agents           []domain.SessionRecord
+	reviews          []domain.CurrentHeadReviewRun
+	settled          bool
+	paused           bool
+	planningAccepted bool
 }
 
+func (s readyStore) GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error) {
+	now := time.Now()
+	return domain.TaskWorkflow{Lifecycle: domain.TaskCompleted, OutputReady: s.planningAccepted, CompletedAt: &now}, true, nil
+}
 func (s readyStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error) {
 	return s.requests, nil
 }
@@ -74,6 +79,7 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 		{"planning completes without PR", func(s *readySessions, st *readyStore) {
 			s.task.TaskType = domain.TaskPlanning
 			s.task.TaskLifecycle = domain.TaskCompleted
+			st.planningAccepted = true
 			s.task.PRs = nil
 		}, true},
 		{"planning stays open until accepted", func(s *readySessions, st *readyStore) { s.task.TaskType = domain.TaskPlanning; s.task.PRs = nil }, false},
@@ -246,6 +252,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			limit := int64(50)
 			item.Settings.MaxCostUSD = &limit
 			item.Settings.TaskType = domain.TaskPlanning
+			item.Settings.RequestedOutput = "work_proposals"
 			item.Settings.AutoReview = false
 			item.Settings.AutoMerge = false
 			work, err := rt.Launch(t.Context(), item)
@@ -256,7 +263,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
 				t.Fatal(err)
 			}
-			if input.Spawn == nil || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
+			if input.Spawn == nil || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
 			}
 			if input.Spawn.MaxCostUSD == nil || *input.Spawn.MaxCostUSD != limit {

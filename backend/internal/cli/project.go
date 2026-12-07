@@ -111,6 +111,7 @@ type containerReapConfig struct {
 // --config-json. Every domain key must be modeled here, or set-config drops it
 // (TestProjectConfigMirrorsDomainJSONKeys guards this).
 type workQueueSettings struct {
+	RequestedOutput     string           `json:"requestedOutput,omitempty"`
 	TaskType            string           `json:"taskType,omitempty"`
 	MaxCostUSD          *int64           `json:"maxCostUsd,omitempty"`
 	AdditionalReviewers []reviewerConfig `json:"additionalReviewers,omitempty"`

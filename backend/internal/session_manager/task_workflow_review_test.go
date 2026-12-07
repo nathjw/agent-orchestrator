@@ -256,3 +256,47 @@ func TestTaskArchiveDrainsAsyncProvisioningBeforeOwnership(t *testing.T) {
 		t.Fatalf("task=%+v err=%v", task, err)
 	}
 }
+
+func TestPRCompletionSweepExcludesPlanning(t *testing.T) {
+	for _, typ := range []domain.TaskType{domain.TaskPlanning, domain.TaskImplementation, domain.TaskPRReview} {
+		t.Run(string(typ), func(t *testing.T) {
+			m, s, _, _, _ := workflowReviewFixture(t)
+			now := time.Now()
+			rec, err := s.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "mer", Kind: domain.KindWorker, TaskType: typ, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: now, UpdatedAt: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.statusRecoveries[rec.ID] = statusRecovery{}
+			pr := domain.PullRequest{URL: "https://github.com/o/r/pull/1", SessionID: rec.ID, Number: 1, Provider: "github", Host: "github.com", Repo: "o/r", Merged: true, MergedAtProvider: now, UpdatedAt: now}
+			if err = s.WriteSCMObservation(t.Context(), pr, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+				t.Fatal(err)
+			}
+			candidates, err := s.ListTaskCompletionCandidates(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCandidate := typ != domain.TaskPlanning
+			if (len(candidates) == 1 && candidates[0] == rec.ID) != wantCandidate || len(candidates) > 1 {
+				t.Fatalf("candidates=%v for %s", candidates, typ)
+			}
+			before, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = m.CompleteSettledTasks(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			after, _, err := s.GetTaskWorkflow(t.Context(), rec.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if typ == domain.TaskPlanning {
+				if after.Lifecycle != domain.TaskOpen || after.Revision != before.Revision || after.Operation != nil {
+					t.Fatalf("planning completion attempted: before=%+v after=%+v", before, after)
+				}
+			} else if after.Lifecycle != domain.TaskCompleted {
+				t.Fatalf("PR completion regressed: %+v", after)
+			}
+		})
+	}
+}

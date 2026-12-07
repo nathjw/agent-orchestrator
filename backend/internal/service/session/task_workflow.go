@@ -2,9 +2,11 @@ package session
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
@@ -65,4 +67,19 @@ func (s *Service) RecoverTaskOperation(ctx context.Context, id domain.SessionID,
 	}
 	task, err = manager.ResumeTaskOperation(ctx, operation)
 	return task, toAPIError(err)
+}
+
+// DeliverPlanningResult validates references on this host without accepting completion.
+func (s *Service) DeliverPlanningResult(ctx context.Context, id domain.SessionID, input domain.PlanningDelivery) (domain.TaskWorkflow, error) {
+	writer, ok := s.store.(interface {
+		DeliverPlanningResult(context.Context, domain.SessionID, domain.PlanningDelivery) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Planning delivery is unavailable", nil)
+	}
+	result, err := writer.DeliverPlanningResult(ctx, id, input)
+	if errors.Is(err, ports.ErrSessionNotFound) {
+		return result, apierr.NotFound("TASK_NOT_FOUND", "Unknown worker task")
+	}
+	return result, toAPIError(err)
 }

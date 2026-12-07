@@ -84,7 +84,10 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			// Closed task input must not prevent explicit lifecycle commands.
 			// Resume still respects queue/agent holds; only completion's execution
 			// fence can be reopened here. The workflow validates the transition.
-			lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && parts[5] == "recover"))
+			// Delivery must reach its atomic saved-receipt check even after a
+			// hold or completion. New deliveries still validate lifecycle, cost,
+			// queue, stop and pause guards in the store before writing evidence.
+			lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && (parts[5] == "recover" || parts[5] == "deliver")))
 			deleteHistory := r.Method == http.MethodDelete && len(parts) == 4
 			if lifecycleCommand || deleteHistory {
 				rec, readErr := c.Svc.GetRecord(r.Context(), domain.SessionID(id))

@@ -13273,6 +13273,51 @@ paths:
       summary: applyTaskCommand
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workflow/deliver:
+    post:
+      operationId: deliverPlanningResult
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainPlanningDelivery'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskWorkflowResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: deliverPlanningResult
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workflow/recover:
     post:
       operationId: recoverTaskOperation
@@ -19462,6 +19507,9 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - plan
+          - exploration
+          - work_proposals
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'
@@ -21348,6 +21396,80 @@ components:
       - cachedTokens
       - totalTokens
       type: object
+    DomainPlanningDelivery:
+      properties:
+        expectedRevision:
+          format: int64
+          type: integer
+        references:
+          items:
+            $ref: '#/components/schemas/DomainPlanningReference'
+          type: array
+        requestId:
+          maxLength: 200
+          type: string
+        summary:
+          maxLength: 1000
+          type: string
+      required:
+      - requestId
+      - expectedRevision
+      - summary
+      - references
+      type: object
+    DomainPlanningReference:
+      properties:
+        artifactId:
+          type: string
+        conversationId:
+          type: string
+        kind:
+          enum:
+          - artifact
+          - response
+          - proposal
+          type: string
+        projectId:
+          type: string
+        reference:
+          type: string
+        sessionId:
+          type: string
+        turnId:
+          type: string
+      required:
+      - kind
+      - reference
+      type: object
+    DomainPlanningResult:
+      properties:
+        current:
+          type: boolean
+        deliveredAt:
+          format: date-time
+          type: string
+        epoch:
+          format: int64
+          type: integer
+        id:
+          type: string
+        references:
+          items:
+            $ref: '#/components/schemas/DomainPlanningReference'
+          type: array
+        summary:
+          type: string
+        taskId:
+          type: string
+      required:
+      - id
+      - taskId
+      - epoch
+      - summary
+      - references
+      - deliveredAt
+      - current
+      type: object
     DomainReviewerConfig:
       properties:
         agentConfig:
@@ -21477,6 +21599,12 @@ components:
           type: string
         operation:
           $ref: '#/components/schemas/DomainTaskOperation'
+        outputReady:
+          type: boolean
+        planningResults:
+          items:
+            $ref: '#/components/schemas/DomainPlanningResult'
+          type: array
         revision:
           format: int64
           type: integer
@@ -21486,6 +21614,7 @@ components:
           format: date-time
           type: string
       required:
+      - outputReady
       - taskId
       - lifecycle
       - epoch
@@ -26423,6 +26552,9 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - plan
+          - exploration
+          - work_proposals
           type: string
         taskParentId:
           type: string
@@ -28406,6 +28538,13 @@ components:
           enum:
           - chat
           - tui
+          type: string
+        requestedOutput:
+          enum:
+          - artifact
+          - plan
+          - exploration
+          - work_proposals
           type: string
         reviewer:
           $ref: '#/components/schemas/DomainReviewerConfig'

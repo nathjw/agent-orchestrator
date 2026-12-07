@@ -788,7 +788,7 @@ type SpawnSessionRequest struct {
 	// RequestedOutput asks for a specific deliverable. artifact tells the worker to
 	// write a file in its artifact directory instead of opening a PR. Omitted is
 	// the ordinary task flow.
-	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -4668,3 +4668,6 @@ type SetTaskAutoMergeRequest struct {
 	Enabled  bool  `json:"enabled"`
 	Revision int64 `json:"revision" minimum:"0"`
 }
+
+// DeliverPlanningResultRequest explicitly records final planning evidence.
+type DeliverPlanningResultRequest = domain.PlanningDelivery

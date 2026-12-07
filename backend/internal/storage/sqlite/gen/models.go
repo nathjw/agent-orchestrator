@@ -638,6 +638,17 @@ type PendingSessionInterfaceTransitionMessage struct {
 	MessageMetadataJson string
 }
 
+type PlanningResult struct {
+	ID             string
+	TaskID         string
+	RequestID      string
+	RequestHash    string
+	Epoch          int64
+	Summary        string
+	ReferencesJson string
+	DeliveredAt    time.Time
+}
+
 type Project struct {
 	ID            domain.ProjectID
 	Path          string

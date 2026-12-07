@@ -121,7 +121,7 @@ func specializedIssuePrompt(cfg taskPromptConfig, assignment string) string {
 func taskWorkflowPrompt(typ domain.TaskType) string {
 	switch typ.WithDefault() {
 	case domain.TaskPlanning:
-		return "## Task Workflow: Planning\n\nProduce the requested plan and report it for acceptance. Explain scope, decisions, dependencies, verification and risks. A pull request is not required. Implementation review, Auto Merge and automatic CI/conflict/comment fixing do not apply. This is an application workflow using the current chat, harness and permissions."
+		return "## Task Workflow: Planning\n\n" + domain.PlanningWorkflowInstructions
 	case domain.TaskPRReview:
 		return "## Task Workflow: PR Review\n\nPerform the requested PR review and report its results. Review completion leaves the task open for passive PR status tracking; confirmed merge uses the saved archive policy. New commits do not authorize another review or a fixing cycle. Implementation review, Auto Merge and automatic CI/conflict/comment fixing do not apply. This is an application workflow using the current chat, harness and permissions."
 	default:

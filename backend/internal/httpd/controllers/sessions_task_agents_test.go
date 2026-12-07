@@ -39,7 +39,7 @@ func TestTaskAgentMutationGuardCoversAllSessionCommandsButKeepsHistoryAndManagem
 	for _, archived := range []bool{false, true} {
 		svc := &taskAgentHTTPService{record: domain.SessionRecord{TaskParentID: "p-1", TaskAgentLocked: !archived, TaskAgentArchived: archived}}
 		c := SessionsController{Svc: svc}
-		for _, path := range []string{"send", "resume-agent", "restore", "workflow", "workflow/recover", "interface-transition", "chat/turns", "chat/settings", "chat/approvals/decision", "workspace/file", "pr/claim", "reviewer", "auto-review"} {
+		for _, path := range []string{"send", "resume-agent", "restore", "workflow", "workflow/recover", "workflow/deliver", "interface-transition", "chat/turns", "chat/settings", "chat/approvals/decision", "workspace/file", "pr/claim", "reviewer", "auto-review"} {
 			t.Run(path+map[bool]string{true: "/archived"}[archived], func(t *testing.T) {
 				called := false
 				h := c.TaskAgentMutationGuard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))

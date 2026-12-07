@@ -79,3 +79,24 @@ func (c *SessionsController) recoverTaskOperation(w http.ResponseWriter, r *http
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
 }
+
+func (c *SessionsController) deliverPlanningResult(w http.ResponseWriter, r *http.Request) {
+	var input DeliverPlanningResultRequest
+	if err := decodeJSONStrict(r, &input); err != nil || input.Validate() != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PLANNING_RESULT", domain.ErrPlanningResultInvalid.Error(), nil)
+		return
+	}
+	svc, ok := c.Svc.(interface {
+		DeliverPlanningResult(context.Context, domain.SessionID, domain.PlanningDelivery) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_WORKFLOW_UNAVAILABLE", "Planning delivery is unavailable", nil)
+		return
+	}
+	task, err := svc.DeliverPlanningResult(r.Context(), sessionID(r), input)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}

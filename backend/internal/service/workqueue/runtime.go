@@ -164,7 +164,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 			prompt += fmt.Sprintf("\n- .ao/attachments/attachment-%d%s", index+1, filepath.Ext(a.Path))
 		}
 	}
-	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{TaskType: settings.TaskType.WithDefault(), MaxCostUSD: settings.MaxCostUSD,
+	return r.Coordination.Submit(ctx, coordination.Input{ProducerMetadata: queueMessageMetadata(i, domain.MessageIntentTaskStartRequest, domain.WorkQueueLeadRequestID(i.ID)), RequestID: domain.WorkQueueLeadRequestID(i.ID), CallerSessionID: i.OrchestratorID, Operation: "spawn", NotificationPolicy: "on-completion", Spawn: &coordination.SpawnSpec{RequestedOutput: settings.RequestedOutput, TaskType: settings.TaskType.WithDefault(), MaxCostUSD: settings.MaxCostUSD,
 		ProjectID: i.ProjectID, Kind: domain.KindWorker, Harness: settings.Lead.Harness, Mode: settings.Mode, ApprovalMode: settings.Lead.AgentConfig.Permissions,
 		Prompt: prompt, Model: settings.Lead.AgentConfig.Model, Effort: settings.Lead.AgentConfig.Effort, AgentMode: settings.Lead.AgentConfig.Mode, EffortOverride: true, AgentConfigResolved: true,
 		ReviewerOverride: &settings.Reviewer, AutoReviewOverride: &settings.AutoReview, DeferInitialPrompt: true, DisplayName: name, DisplayNameExplicit: true,
@@ -430,17 +430,12 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		if !completing {
 			return false, nil
 		}
-		accepted := task.TaskLifecycle == domain.TaskCompleted
-		if task.TaskLifecycle == domain.TaskArchived {
-			// Archive retains completion evidence; an unfinished archive (or
-			// a reopened work epoch) must not count as an accepted plan.
-			workflow, found, err := r.Store.GetTaskWorkflow(ctx, task.ID)
-			if err != nil {
-				return false, err
-			}
-			accepted = found && workflow.Operation == nil && workflow.Lifecycle == domain.TaskArchived &&
-				workflow.PreviousLifecycle == domain.TaskCompleted && workflow.CompletedAt != nil
+		workflow, found, err := r.Store.GetTaskWorkflow(ctx, task.ID)
+		if err != nil {
+			return false, err
 		}
+		accepted := found && workflow.OutputReady && workflow.Operation == nil && workflow.CompletedAt != nil &&
+			(workflow.Lifecycle == domain.TaskCompleted || workflow.Lifecycle == domain.TaskArchived && workflow.PreviousLifecycle == domain.TaskCompleted)
 		if !accepted {
 			return false, nil
 		}

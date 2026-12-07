@@ -396,3 +396,45 @@ ao session claim-pr 88 --no-takeover --review
 ao session claim-pr 88 --review=false
 ```
 
+
+### ao session workflow
+
+Read saved lifecycle and planning results:
+
+```sh
+ao session workflow SESSION
+```
+
+For Planning tasks, declare a final result explicitly (this does not accept
+completion):
+
+```sh
+ao session workflow SESSION deliver --request-id result-1 --summary 'Plan ready for acceptance' --artifact plan.md
+ao session workflow SESSION deliver --request-id findings-1 --summary 'Exploration delivered' --response MESSAGE_ID
+ao session workflow SESSION deliver --request-id proposals-1 --summary 'Scoped proposals delivered' --proposal DRAFT_ID --proposal ANOTHER_DRAFT_ID
+```
+
+Use `--artifact-from CHILD_SESSION=plan.md` to deliver an artifact registered by
+a task agent. This preserves its owner even when the root has the same path;
+`--artifact plan.md` always refers to the root task. `--artifact-from` splits on
+the first `=` only, so paths can contain `=`.
+
+Reference flags are repeatable and can be combined. Artifact paths are relative
+to the session artifact directory and must already be registered. Responses are
+saved assistant message IDs from completed turns, available in conversation
+history; streaming, cancelled and failed turns are rejected. Draft proposals
+must be attributed to this task or its task agents and remain drafts until a
+human approves them. Delivery never approves or executes a proposal.
+
+Use the original `--request-id` and `--revision` for an exact retry. The read
+response contains `planningResults` and `outputReady`; output-ready remains open
+until accepted. Only after user-authorized acceptance, use:
+
+```sh
+ao session workflow SESSION complete --reason accepted
+```
+
+Pending work, stop/pause/lock and cost holds still apply. Queue planning needs no
+PR or completion of proposed implementation work to release its lane after
+accepted settlement. Reopen a completed task before a later planning cycle;
+old results remain historical and do not satisfy that cycle's delivery.

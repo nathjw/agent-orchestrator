@@ -100,3 +100,31 @@ func TestTaskWorkflowHTTPArchivedQueueHeldRootCannotDeleteHistory(t *testing.T) 
 		}
 	}
 }
+
+func (s *workflowHTTPService) DeliverPlanningResult(_ context.Context, id domain.SessionID, input domain.PlanningDelivery) (domain.TaskWorkflow, error) {
+	return domain.TaskWorkflow{TaskID: id, Lifecycle: domain.TaskOpen, OutputReady: true, PlanningResults: []domain.PlanningResult{{Summary: input.Summary, References: input.References}}}, nil
+}
+
+type planningHTTPService struct{ *workflowHTTPService }
+
+func (*planningHTTPService) TaskAgentMutationAllowed(context.Context, domain.SessionID) error {
+	return nil
+}
+func (*planningHTTPService) GetRecord(_ context.Context, id domain.SessionID) (domain.SessionRecord, error) {
+	return domain.SessionRecord{ID: id, Kind: domain.KindWorker, TaskType: domain.TaskPlanning, TaskLifecycle: domain.TaskOpen}, nil
+}
+func TestPlanningDeliveryHTTPRequiresExplicitReferences(t *testing.T) {
+	svc := &planningHTTPService{&workflowHTTPService{fakeSessionService: newFakeSessionService()}}
+	router := httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{})
+	for _, body := range []string{`{}`, `{"requestId":"r","expectedRevision":1,"summary":"Still working","references":[]}`, `{"requestId":"r","expectedRevision":1,"summary":"Delivered","references":[{"kind":"file","reference":"random.txt"}]}`, `{"requestId":"r","expectedRevision":1,"summary":"Delivered","references":[{"kind":"response","reference":"message"}]}`} {
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/ao-1/workflow/deliver", strings.NewReader(body)))
+		if strings.Contains(body, `"kind":"response"`) {
+			if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"outputReady":true`) {
+				t.Fatal(rr.Code, rr.Body.String())
+			}
+		} else if rr.Code != 400 {
+			t.Fatal(rr.Code, rr.Body.String())
+		}
+	}
+}

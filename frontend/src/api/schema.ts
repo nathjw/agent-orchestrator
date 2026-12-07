@@ -4330,6 +4330,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/workflow/deliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** deliverPlanningResult */
+        post: operations["deliverPlanningResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workflow/recover": {
         parameters: {
             query?: never;
@@ -6502,7 +6519,7 @@ export interface components {
             provisionSteps?: components["schemas"]["SessionProvisionStep"][];
             prs: components["schemas"]["SessionPRFacts"][];
             /** @enum {string} */
-            requestedOutput?: "artifact";
+            requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewerConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
             reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
@@ -7205,6 +7222,34 @@ export interface components {
             /** Format: int64 */
             totalTokens: number;
         };
+        DomainPlanningDelivery: {
+            /** Format: int64 */
+            expectedRevision: number;
+            references: components["schemas"]["DomainPlanningReference"][];
+            requestId: string;
+            summary: string;
+        };
+        DomainPlanningReference: {
+            artifactId?: string;
+            conversationId?: string;
+            /** @enum {string} */
+            kind: "artifact" | "response" | "proposal";
+            projectId?: string;
+            reference: string;
+            sessionId?: string;
+            turnId?: string;
+        };
+        DomainPlanningResult: {
+            current: boolean;
+            /** Format: date-time */
+            deliveredAt: string;
+            /** Format: int64 */
+            epoch: number;
+            id: string;
+            references: components["schemas"]["DomainPlanningReference"][];
+            summary: string;
+            taskId: string;
+        };
         DomainReviewerConfig: {
             agentConfig?: components["schemas"]["AgentConfig"];
             harness: string;
@@ -7257,6 +7302,8 @@ export interface components {
             /** @enum {string} */
             lifecycle: "open" | "completed" | "archived";
             operation?: components["schemas"]["DomainTaskOperation"];
+            outputReady: boolean;
+            planningResults?: components["schemas"]["DomainPlanningResult"][];
             /** Format: int64 */
             revision: number;
             taskId: string;
@@ -9187,7 +9234,7 @@ export interface components {
             projectId?: string;
             prompt?: string;
             /** @enum {string} */
-            requestedOutput?: "artifact";
+            requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             taskParentId?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -9936,6 +9983,8 @@ export interface components {
             maxCostUsd?: null | number;
             /** @enum {string} */
             mode: "chat" | "tui";
+            /** @enum {string} */
+            requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewer: components["schemas"]["DomainReviewerConfig"];
             taskAgents: components["schemas"]["AgentPreset"][];
             /** @enum {string} */
@@ -26475,6 +26524,60 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ControllersTaskCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskWorkflowResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deliverPlanningResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainPlanningDelivery"];
             };
         };
         responses: {

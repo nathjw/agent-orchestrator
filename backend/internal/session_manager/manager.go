@@ -6736,6 +6736,9 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, projectID)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
+	if kind == domain.KindWorker && requestedOutput != "" && requestedOutput != domain.RequestedOutputArtifact {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, "Requested output preference: "+string(requestedOutput)+". This preference does not change harness mode, tools or permissions.")
+	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
 	}

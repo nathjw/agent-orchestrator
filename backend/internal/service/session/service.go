@@ -1634,6 +1634,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("TASK_NOT_COMPLETED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskStopUnconfirmed):
 		return apierr.Conflict("TASK_STOP_UNCONFIRMED", err.Error(), nil)
+	case errors.Is(err, domain.ErrPlanningResultInvalid):
+		return apierr.Invalid("INVALID_PLANNING_RESULT", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskUnsettled):
 		return apierr.Conflict("TASK_UNSETTLED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskDeliveryUnaccepted):
