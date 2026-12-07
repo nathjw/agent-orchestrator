@@ -121,3 +121,8 @@ describe("render-frame helpers", () => {
 		}
 	});
 });
+
+it.each(["%", "%2Fchild", "%2e%2e", "%00"])("rejects malformed resource owners without throwing: %s", owner => {
+	expect(readRenderRef({ event: "render", render: { id: "page", title: "Page", height: 400, path: `/api/v1/sessions/${owner}/renders/page` } })).toBeUndefined();
+	expect(readArtifactRef({ event: "artifact", artifact: { name: "Page", path: "page.html", url: `/api/v1/sessions/${owner}/artifact-files/page.html` } })).toBeUndefined();
+});

@@ -1,3 +1,4 @@
+import { useHtmlFrameAdmission } from "../../renderer/lib/html-frame-budget";
 import { connectionRevisionForHost, subscribeConnectedHosts } from "../../renderer/lib/host-clients";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -15,17 +16,23 @@ export function RemoteRenderFrame({
 	resource,
 	title,
 	height = 420,
+	onOpenArtifact,
+	availabilityUrl,
 }: {
 	hostId: string;
 	sessionId: string;
 	resource: RemoteRenderResource;
 	title: string;
 	height?: number;
+	onOpenArtifact?: () => void;
+	/** Trusted content route, checked without reading or republishing the document. */
+	availabilityUrl?: string;
 }) {
 	const connection = useReferenceConnection(hostId);
 	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const [expanded, setExpanded] = useState(false);
-	const frame = useRef<HTMLDialogElement>(null);
+	const { container: frame, admitted, near, request, release } = useHtmlFrameAdmission();
+	const expandButton = useRef<HTMLButtonElement>(null);
 	const resize = (expand: boolean) => {
 		const dialog = frame.current;
 		if (!dialog) return;
@@ -35,17 +42,23 @@ export function RemoteRenderFrame({
 		if (expand) dialog.showModal();
 		else dialog.show();
 		setExpanded(expand);
+		if (!expand) expandButton.current?.focus({ preventScroll: true });
 	};
 	useBackNavigation(expanded, () => resize(false), 200);
 	const remote = aoBridge.remotes as typeof aoBridge.remotes & {
 		renderUrl?: (hostId: string, sessionId: string, resource: RemoteRenderResource) => Promise<string>;
 	};
 	const page = useQuery({
-		queryKey: ["thin-render", hostId, connection, revision, sessionId, resource],
-		enabled: Boolean(connection && sessionId),
+		queryKey: ["thin-render", hostId, connection, revision, sessionId, resource, availabilityUrl],
+		enabled: Boolean(admitted && connection && sessionId),
 		retry: 1,
 		queryFn: async ({ signal }) => {
 			if (!remote.renderUrl || !connection || !sessionId) throw new Error("Connect to this host to view the page.");
+			if (availabilityUrl) {
+				const response = await fetch(availabilityUrl, { signal, cache: "no-store" });
+				await response.body?.cancel();
+				if (!response.ok) throw new Error(`Page unavailable: HTTP ${response.status}`);
+			}
 			const url = await remote.renderUrl(hostId, sessionId, resource);
 			signal.throwIfAborted();
 			return url;
@@ -69,13 +82,16 @@ export function RemoteRenderFrame({
 			<header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1">
 				<span className="truncate text-sm font-medium">{title}</span>
 				<div className="flex items-center gap-1">
+				{admitted && !expanded && <Button size="xs" variant="quiet" onClick={release}>Close page preview</Button>}
+				{onOpenArtifact && <Button size="xs" variant="quiet" onClick={onOpenArtifact}>Open in Artifacts</Button>}
 				{connection && "artifactPath" in resource && <ArtifactDownloadButton hostId={hostId} sessionId={sessionId} path={resource.artifactPath} version={resource.savedVersion} name={title} />}
-				<Button size="xs" variant="quiet" aria-expanded={expanded} onClick={() => resize(!expanded)}>
+				<Button ref={expandButton} size="xs" variant="quiet" aria-expanded={expanded} onClick={() => resize(!expanded)}>
 					{expanded ? "Reduce preview" : "Expand preview"}
 				</Button>
 				</div>
 			</header>
-			{page.isError ? (
+			{"artifactPath" in resource && <p className="m-0 border-b px-3 py-1 text-xs text-muted-foreground">Self-contained page preview. Sibling files and external resources are blocked.</p>}
+			{!admitted ? <p className="p-3 text-sm text-muted-foreground">{near ? "Preview limit reached. Close another page or open this file in Artifacts." : <button type="button" onClick={request}>Load page preview</button>}</p> : page.isError ? (
 				<p role="alert" className="p-3 text-sm">
 					Unable to load this page.{" "}
 					<button className="underline" onClick={() => void page.refetch()}>
@@ -84,7 +100,7 @@ export function RemoteRenderFrame({
 				</p>
 			) : !connection ? (
 				<p className="p-3 text-sm text-muted-foreground">Connect to this host to view the page.</p>
-			) : page.data ? (
+			) : admitted && page.data ? (
 				<div className={`bg-white p-2 ${expanded ? "min-h-0 flex-1" : ""}`} data-render-padding>
 					<iframe
 						title={title}

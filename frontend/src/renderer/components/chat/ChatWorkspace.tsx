@@ -1,3 +1,4 @@
+import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
 import { compactMessagePresentation, replacedMessageTools } from "../../../thin-client/renderer/message-row";
 import { MessageItemRow } from "../../../thin-client/renderer/MessageItemRow";
@@ -4511,6 +4512,15 @@ export function Timeline({
 		}
 		viewportSize.current = next;
 	}, []);
+	const [retainedArtifactTurns, setRetainedArtifactTurns] = useState(() => new Map<symbol, string>());
+	const retainArtifactTurn = useCallback((key: string, lease: symbol, retain: boolean) => {
+		setRetainedArtifactTurns(previous => {
+			if (retain ? previous.get(lease) === key : !previous.has(lease)) return previous;
+			const next = new Map(previous);
+			if (retain) next.set(lease, key); else next.delete(lease);
+			return next;
+		});
+	}, []);
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -4580,6 +4590,12 @@ export function Timeline({
 		},
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
+			// At most three admitted pages remain mounted, including expanded frames
+			// and compact previews rendered in a portal outside the transcript DOM.
+			for (const key of retainedArtifactTurns.values()) {
+				const index = groups.findIndex(group => group.key === key);
+				if (index >= 0 && !indexes.includes(index)) indexes.push(index);
+			}
 			// Keep an in-progress inline edit mounted while its row leaves view.
 			const editing = groups.findIndex((group) => turnEditing(group, messageEdit));
 			if (editing >= 0 && !indexes.includes(editing)) indexes.push(editing);
@@ -5624,7 +5640,7 @@ export function Timeline({
 								<BatchedReportsContext.Provider value={batchedReports}>
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
 								<ForkableTurnContext.Provider value={forkableGroup(group) ? (group.turnId as string) : null}>
-								<TurnGroup
+								<TurnArtifactPresentations items={group.items} turnKey={group.key} retain={retainArtifactTurn}><TurnGroup
 									group={group}
 									harness={snapshot.harness}
 									login={group.turnId && group.outcome?.state === "failed" && group.outcome.failureCode === "auth_required"
@@ -5673,7 +5689,7 @@ export function Timeline({
 									rollbackDisabled={rollbackDisabled}
 									busy={turnShowsApproval(group) ? busy : undefined}
 									queued={Boolean(group.turnId && queued.has(group.turnId))}
-								/>
+								/></TurnArtifactPresentations>
 								</ForkableTurnContext.Provider>
 								</LatestForkTurnContext.Provider>
 								</BatchedReportsContext.Provider>

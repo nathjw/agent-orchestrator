@@ -1,3 +1,12 @@
+import { LOCAL_HOST } from "../../lib/hosts";
+import { presentationIdentity } from "../../lib/artifact-presentation";
+import { useUiStore } from "../../stores/ui-store";
+import { useArtifactReference } from "../../lib/use-artifact-reference";
+import { artifactLink } from "../../lib/session-links";
+import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFrame";
+import { ArtifactMessage, useArtifactPresentation, useRenderPresentation } from "./ArtifactPresentation";
+import { resolveResourceReference } from "../../lib/artifact-reference";
+import { useChatReferenceOwner } from "./chat-image-source";
 import { MessageRow } from "../../../thin-client/renderer/MessageRow";
 import { messageIntent } from "../../../thin-client/renderer/message-intent";
 import { compactMessagePresentation } from "../../../thin-client/renderer/message-row";
@@ -20,7 +29,7 @@ import { stagedAttachmentParts, attachmentURL, IMAGE_ATTACHMENT_PATH, splitInlin
 import { ChatImage, ChatImageButton } from "./ChatImage";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -137,7 +146,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { getApiBaseUrl } from "../../lib/api-client";
-import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
+import { readArtifactRef, readRenderRef, renderResourceOwner } from "../../lib/render-frame";
 import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
@@ -1446,7 +1455,7 @@ export function AssistantMessage({
 			data-chat-message-revision={!live && !renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!live && !renderingStreaming ? message.role : undefined}
 		>
-			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
+			<div data-chat-message-body=""><ArtifactMessage.Provider value={message.id}><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></ArtifactMessage.Provider></div>
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
 				// fragment the provider emitted while working. Copy and rollback stay
@@ -1791,8 +1800,8 @@ export function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
-	else if (renderRef) content = <RenderFrame render={renderRef} />;
-	else if (artifactRef) content = <RenderFrame artifact={artifactRef} />;
+	else if (renderRef) content = <RenderEventPresentation id={activity.id} render={renderRef} />;
+	else if (artifactRef) content = <ArtifactEventPresentation id={activity.id} artifact={artifactRef} />;
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
 	if (!toolActivity) return content;
@@ -4061,7 +4070,7 @@ export function TurnArtifacts({
 					const body = (
 						<>
 							<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-								<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={TURN_ARTIFACT_PAGE_HEIGHT} row={row} />
+								<ArtifactThumbnail previewLive={artifact.kind !== "html"} key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={TURN_ARTIFACT_PAGE_HEIGHT} row={row} />
 							</span>
 							<span className="flex min-w-0 flex-col">
 								<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
@@ -4071,7 +4080,8 @@ export function TurnArtifacts({
 					);
 					const tileClass = "group flex w-full min-w-0 flex-col gap-1.5 rounded-md text-left focus-visible:ring-1 focus-visible:ring-ring";
 					return (
-						<li key={artifact.path} className="min-w-0">
+						<ArtifactTilePresentation key={artifact.path} artifact={artifact} onOpen={onOpenArtifact}>
+						<li className="min-w-0">
 							{imageUrl ? (
 								<ChatImageButton url={imageUrl} label={artifact.name} className={tileClass}
 									aria-label={`Open ${artifact.name}, ${verb.toLowerCase()} in this turn`} title={artifact.path}>
@@ -4089,7 +4099,7 @@ export function TurnArtifacts({
 							) : (
 								<div className={tileClass} title={artifact.path}>{body}</div>
 							)}
-						</li>
+						</li></ArtifactTilePresentation>
 					);
 				})}
 			</ul>
@@ -4346,3 +4356,38 @@ export function TurnDuration({ durationMs }: { durationMs: number }) {
 }
 
 export { User };
+
+function ArtifactTilePresentation({ artifact, children, onOpen }: { artifact: import("../../types/workspace").SessionArtifact; children: ReactNode; onOpen?: (target: { path: string }) => void }) {
+	const owner = useChatReferenceOwner();
+	const resolved = owner ? resolveResourceReference({ ...owner, kind: "artifact", path: artifact.path }, [artifact]) : undefined;
+	const show = useArtifactPresentation(resolved?.status === "resolved" ? resolved.resource : undefined, `tile:${artifact.path}`);
+	return show ? children : <li><button type="button" className="text-xs underline" onClick={() => onOpen?.({ path: artifact.path })}>{artifact.name}</button></li>;
+}
+
+function ArtifactEventPresentation({ id, artifact }: { id: string; artifact: import("../../types/conversation").ArtifactRef }) {
+	const owner = useChatReferenceOwner();
+	const queryClient = useContext(QueryClientContext);
+	if (!owner || !queryClient || owner.hostId === LOCAL_HOST) return <RenderFrame artifact={artifact} />;
+	return <ResolvedArtifactEventPresentation id={id} artifact={artifact} owner={owner} />;
+}
+
+function ResolvedArtifactEventPresentation({ id, artifact, owner }: { id: string; artifact: import("../../types/conversation").ArtifactRef; owner: import("../../lib/artifact-reference").ReferenceOwner }) {
+	const { resolution, retry, contentUrl } = useArtifactReference(owner ? { ...owner, sessionId: renderResourceOwner(artifact.url)!, kind: "artifact", path: artifact.path } : undefined);
+	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
+	const show = useArtifactPresentation(resource, id);
+	const open = useUiStore(state => state.requestWorkspaceFileOpen);
+	if (!owner) return <RenderFrame artifact={artifact} />;
+	const href = resource?.canonicalHref ?? artifactLink(owner.projectId ?? "__standalone__", renderResourceOwner(artifact.url)!, artifact.path);
+	if (!show || !resource) return <div><SessionLabelLink href={href}>{artifact.name}</SessionLabelLink>{!resource && <button type="button" className="ml-1 text-xs" onClick={retry}>Preview unavailable · Retry</button>}</div>;
+	return <RemoteRenderFrame key={presentationIdentity(resource)} hostId={resource.hostId} sessionId={resource.sessionId} resource={{ artifactPath: resource.path }} title={artifact.name} availabilityUrl={contentUrl}
+		onOpenArtifact={() => open(resource.sessionId, resource.path, resource.hostId, "artifact")} />;
+}
+
+function RenderEventPresentation({ id, render }: { id: string; render: import("../../types/conversation").RenderRef }) {
+	const winner = useRenderPresentation(render.path, id);
+	if (winner !== id) return <button type="button" className="text-sm underline" onClick={() => {
+		const target = document.getElementById(`render-presentation-${winner}`);
+		target?.scrollIntoView({ block: "center" }); target?.focus({ preventScroll: true });
+	}}>{render.title}</button>;
+	return <div id={`render-presentation-${id}`} tabIndex={-1}><RenderFrame render={render} /></div>;
+}

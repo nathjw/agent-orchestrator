@@ -1,3 +1,4 @@
+import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
 import { handleTaskCostFixture, verifyTaskCosts } from "./task-cost-fixture.mjs";
@@ -126,6 +127,7 @@ const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1" || page
 const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
 const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
 const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
+const artifactPresentationsFocus = process.env.AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_ONLY === "1";
 const artifactReferencesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCES_ONLY === "1";
 const artifactImagesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_ONLY === "1";
 const artifactImagesBaseline = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_BASELINE === "1";
@@ -244,7 +246,7 @@ let liveCostAmount = 0.03;
 let showLinkedWorktreeFixture = false;
 let showStandaloneRecordedFixture = false;
 let showRichOutputFixture = false;
-let showLibraryFixture = artifactReferencesFocus;
+let showLibraryFixture = artifactReferencesFocus || artifactPresentationsFocus;
 let showLiveThinkingFixture = false;
 let showRunningCommandsFixture = false;
 let firstCommandComplete = false;
@@ -276,6 +278,7 @@ const artifactNativeUrl=nativeArtifactUrl("smoke-session",artifactPath);
 const libraryArtifact=(id,file)=>({id:`artifact-${id}`,name:file,path:file,kind:"markdown",size:30,updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:nativeArtifactUrl(id,file)});
 const libraryChild={id:"smoke-library-child",projectId:"smoke-project",taskParentId:"smoke-session",harness:"opencode-v2",kind:"task_agent",mode:"chat",displayName:"Archived research agent",isTerminated:true,taskAgentArchived:true,status:"exited",statusReadiness:"ready",activity:{state:"exited"},createdAt:"2026-11-22T00:00:00Z",updatedAt:"2026-11-22T00:00:00Z",artifactFiles:[libraryArtifact("smoke-library-child","archived-report.md")]};
 
+if (artifactPresentationsFocus) libraryChild.artifactFiles = presentationFiles(libraryChild.id, nativeArtifactUrl);
 if (artifactReferencesFocus) libraryChild.artifactFiles = referencePaths.map(path => ({ ...libraryArtifact(libraryChild.id, path), id: `fixture-${path}`, kind: "file", rawUrl: nativeArtifactUrl(libraryChild.id, encodeURIComponent(path)) }));
 
 const artifactVersion = (version, text, source = "agent") => ({ version, size: Buffer.byteLength(text), source, harness: "codex", fileFingerprint: artifactFingerprint(text), createdAt: version === 1 ? "2026-11-21T00:00:00Z" : "2026-11-22T00:00:00Z" });
@@ -400,6 +403,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
 	if (await handleTaskCostFixture(req,path,send)) return;
@@ -687,7 +691,7 @@ const server = createServer(async (req, res) => {
  }
 	const smokeSession = {
 		id: "smoke-session",
-		artifactFiles: artifactImagesFocus ? [{ ...libraryArtifact("smoke-session", "chart.svg"), kind: "file" }] : artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
+		artifactFiles: artifactPresentationsFocus ? presentationFiles("smoke-session", nativeArtifactUrl) : artifactImagesFocus ? [{ ...libraryArtifact("smoke-session", "chart.svg"), kind: "file" }] : artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
 		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
 		kind: pauseFocus || coordinationFocus || noticesFocus ? "orchestrator" : "worker",
@@ -784,6 +788,7 @@ const server = createServer(async (req, res) => {
 			{ id: "review-answer", role: "assistant", text: "OpenCode reviewer Chat is connected.", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
+	if (artifactPresentationsFocus && path === "/api/v1/sessions/smoke-session/conversation") return send(presentationConversation());
 	if (artifactReferencesFocus && path === "/api/v1/sessions/smoke-session/conversation") return send({
 		conversationId: "reference-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 2, activeBranchId: "root",
 		turns: [{ id: "reference-turn", state: "completed", requestedAt: "2026-12-01T00:00:00Z", completedAt: "2026-12-01T00:00:01Z" }],
@@ -1056,7 +1061,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1162,6 +1167,12 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if (artifactPresentationsFocus) {
+        await verifyArtifactPresentations({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_PRESENTATIONS_BASELINE === "1", requests });
+        assert.deepEqual(errors, []);
+        console.log(JSON.stringify({ scope: "contextual artifact presentations", evidence, sandbox: sandbox.enabled, errors }));
+        return;
+    }
     if (artifactReferencesFocus) {
         await verifyArtifactReferences({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCES_BASELINE === "1", requests });
         assert.deepEqual(errors, []);
