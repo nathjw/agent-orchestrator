@@ -5996,11 +5996,15 @@ export interface components {
         ClaimPRRequest: {
             allowTakeover?: null | boolean;
             pr: string;
+            publish?: null | boolean;
+            requestId?: string;
+            review?: boolean;
         };
         ClaimPRResponse: {
             branchChanged: boolean;
             ok: boolean;
             prs: components["schemas"]["SessionPRFacts"][];
+            reviewRequest?: components["schemas"]["ReviewRequest"];
             sessionId: string;
             takenOverFrom: string[];
         };
@@ -7304,6 +7308,8 @@ export interface components {
             operation?: components["schemas"]["DomainTaskOperation"];
             outputReady: boolean;
             planningResults?: components["schemas"]["DomainPlanningResult"][];
+            reviewRequests?: components["schemas"]["ReviewRequest"][];
+            reviewTarget?: components["schemas"]["ReviewTarget"];
             /** Format: int64 */
             revision: number;
             taskId: string;
@@ -8313,6 +8319,21 @@ export interface components {
             state?: "queued" | "running" | "completed" | "recovered" | "interrupted" | "failed";
             turnId?: string;
         };
+        ReviewRequest: {
+            /** Format: date-time */
+            createdAt: string;
+            error?: string;
+            id: string;
+            publicationError?: string;
+            publicationId?: string;
+            publish: boolean;
+            requestId: string;
+            result?: components["schemas"]["ReviewRun"];
+            /** @enum {string} */
+            status: "pending" | "running" | "completed" | "failed" | "cancelled";
+            targetSha: string;
+            taskId: string;
+        };
         ReviewRun: {
             autoInjectReview: boolean;
             batchId: string;
@@ -8339,6 +8360,19 @@ export interface components {
             review: components["schemas"]["ReviewRun"];
             reviewerHandleId: string;
             reviews: components["schemas"]["ReviewRun"][];
+        };
+        ReviewTarget: {
+            headSha: string;
+            host: string;
+            number: number;
+            prUrl: string;
+            projectId: string;
+            provider: string;
+            repo: string;
+            taskId: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
         };
         RoleOverride: {
             agent?: string;
@@ -9547,8 +9581,10 @@ export interface components {
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
             prUrl?: string;
+            publish?: null | boolean;
             /** @description Return 409 instead of reusing when every open PR head is already being reviewed or already has a review. */
             rejectReviewedHead?: boolean;
+            requestId?: string;
             /** @description Start a fresh pass for already-reviewed current heads; a different reviewer may run alongside one that is still running. A person's rerun reuses an active pass from the same reviewer; an agent's rerun returns 409 REVIEW_ALREADY_RUNNING instead. */
             rerun?: boolean;
             /**
@@ -9562,6 +9598,7 @@ export interface components {
             autoInjectEnabled: boolean;
             /** @description True when a new review pass was started; false when an existing run for the same commit was reused. */
             created: boolean;
+            requested?: components["schemas"]["ReviewRequest"];
             reviewerHandleId: string;
             reviewerSurface?: components["schemas"]["DomainReviewerSurface"];
             reviews: components["schemas"]["PRReviewState"][];

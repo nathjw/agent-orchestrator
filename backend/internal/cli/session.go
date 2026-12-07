@@ -49,9 +49,8 @@ type sessionClaimPROptions struct {
 	project    string
 	json       bool
 	noTakeover bool
-	// review is set when --review was passed: true claims the PR to review it
-	// with every automatic-feedback switch off, false turns CI and
-	// review-comment fixing back on to take it over.
+	// review attaches an independent target on a PR Review task. Explicit false
+	// retains the implementation takeover behavior with feedback fixing enabled.
 	review *bool
 }
 
@@ -180,6 +179,7 @@ type cleanupSessionsResponse struct {
 }
 
 type claimPRRequest struct {
+	Review        bool   `json:"review,omitempty"`
 	PR            string `json:"pr"`
 	AllowTakeover bool   `json:"allowTakeover"`
 }
@@ -196,11 +196,12 @@ type sessionPRDTO struct {
 }
 
 type claimPRResponse struct {
-	OK            bool           `json:"ok"`
-	SessionID     string         `json:"sessionId"`
-	PRs           []sessionPRDTO `json:"prs"`
-	BranchChanged bool           `json:"branchChanged"`
-	TakenOverFrom []string       `json:"takenOverFrom"`
+	ReviewRequest *domain.ReviewRequest `json:"reviewRequest,omitempty"`
+	OK            bool                  `json:"ok"`
+	SessionID     string                `json:"sessionId"`
+	PRs           []sessionPRDTO        `json:"prs"`
+	BranchChanged bool                  `json:"branchChanged"`
+	TakenOverFrom []string              `json:"takenOverFrom"`
 }
 
 type sessionListEntry struct {
@@ -457,11 +458,7 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 		Short: "Attach an existing PR to a session",
 		Long: "Attach an existing PR to a session. When session-id is omitted, the current session is read from AO_SESSION_ID.\n\n" +
 			"Claiming updates PR ownership metadata only; it does not check out the PR branch. Verify the workspace branch and HEAD before editing.\n\n" +
-			"With --review, the session claims someone else's PR to review it, not to work on it. It implies --no-takeover, so it never takes the PR from a session working on it. Before the claim, Orchestrator turns off the session's " +
-			"automatic fixing of CI failures, merge conflicts and review comments, and its native auto-review, so none of the PR's feedback reaches the agent. " +
-			"These are the session's \"Automatically fix\" switches, so they cover every PR it owns; use one session per review. " +
-			"To take the PR over later, claim it again with --review=false, which turns CI and review-comment fixing back on. " +
-			"Review comments posted while fixing was off are not sent, so read them on the PR.",
+			"With --review, a saved PR Review task attaches an independent target and requests its initial native review. Implementation ownership and its automation stay unchanged. A separate Implementation task is required for authorized takeover; task types cannot be converted.",
 		Example: `  # From inside a worker session
   ao session claim-pr 88
 
@@ -471,8 +468,8 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
   # Review someone else's PR without the agent acting on its feedback
   ao session claim-pr 88 --no-takeover --review
 
-  # Take that PR over
-  ao session claim-pr 88 --review=false`,
+  # Authorized takeover from a separate Implementation task
+  ao session claim-pr mer-4 88 --review=false`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 				return usageError{err}
@@ -493,7 +490,7 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().BoolVar(&opts.noTakeover, "no-takeover", false, "Refuse if another active session owns the PR")
-	cmd.Flags().BoolVar(&review, "review", false, "Claim to review someone else's PR: turn off automatic CI and review-comment fixing and native auto-review first, and refuse if another active session owns it (implies --no-takeover). --review=false turns fixing back on to take it over")
+	cmd.Flags().BoolVar(&review, "review", false, "Attach an independent target on a PR Review task and request its initial review; --review=false enables feedback fixing on an Implementation claim")
 	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -600,6 +597,9 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
+	if opts.review != nil && *opts.review && sess.TaskType != domain.TaskPRReview {
+		return usageError{errors.New("--review requires a PR Review task; create one with --task-type pr_review")}
+	}
 	project, err := c.fetchProjectDetails(ctx, sess.ProjectID)
 	if err != nil {
 		return err
@@ -608,10 +608,25 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
-	// A review claim sets the switches before claiming, so none of the PR's
-	// feedback can reach the agent in between. If anything after that fails,
-	// the switches go back to what they were, since they cover every PR the
-	// session owns.
+	if sess.TaskType == domain.TaskPRReview {
+		if opts.review == nil || !*opts.review {
+			return usageError{errors.New("PR Review tasks attach a review target with --review; they cannot take implementation ownership")}
+		}
+		var res claimPRResponse
+		if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/pr/claim", claimPRRequest{PR: resolvedRef, Review: true}, &res); err != nil {
+			return err
+		}
+		if opts.json {
+			return writeJSON(cmd.OutOrStdout(), res)
+		}
+		if res.ReviewRequest == nil {
+			return errors.New("daemon did not return a review request")
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "attached review target %s at %s; review %s (%s)\n", resolvedRef, res.ReviewRequest.TargetSHA, res.ReviewRequest.ID, res.ReviewRequest.Status)
+		return err
+	}
+	// An explicit implementation takeover enables feedback fixing. Restore the
+	// existing switches if the ownership claim fails.
 	restore := func(err error) error { return err }
 	if opts.review != nil {
 		var before sessionSwitchesResponse
@@ -634,11 +649,7 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 		}
 	}
 	var res claimPRResponse
-	// A review claim never takes the PR from another active session: that
-	// session would lose the PR's feedback, since the PR follows the
-	// reviewer's switches. --review=false can still take it over.
-	reviewing := opts.review != nil && *opts.review
-	req := claimPRRequest{PR: resolvedRef, AllowTakeover: !opts.noTakeover && !reviewing}
+	req := claimPRRequest{PR: resolvedRef, AllowTakeover: !opts.noTakeover}
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/pr/claim", req, &res); err != nil {
 		return restore(err)
 	}

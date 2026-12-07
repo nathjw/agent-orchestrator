@@ -345,20 +345,18 @@ unexpected changes; continuing in a different worktree leaves Orchestrator displ
 the original checkout. Review-only work should use the PR revision view or
 read-only revision diffs without switching the session's checkout.
 
-A review claim (`--review`) is the same claim made for review instead of work.
-It implies `--no-takeover`: it never takes the PR from another active session,
-which would lose the PR's feedback. Before claiming, it turns off the session's "Automatically fix CI failures" and
-"Automatically fix review comments" switches and its native auto-review, so the
-session gets none of the PR's CI failures, merge conflicts, or review comments,
-and Orchestrator's reviewer never starts on it. These are the switches the
-session inspector shows, and they cover every PR the session owns, so use a
-session that owns no other PR. If the claim is refused, the switches go back to
-what they were. The PR is not the user's: do not commit, push, rebase, or
-otherwise change it unless the user explicitly asks.
+In a saved PR Review task, `--review` attaches an independent target and requests
+its initial native review. Another task may own implementation of the same PR;
+its ownership, automation and workspace remain unchanged. V1 supports one target
+per review task. The attachment retains provider/project identity and the exact
+verified head. Repeating the attachment reuses the initial request.
 
-To take the PR over, claim it again with `--review=false`. That turns CI and
-review-comment fixing back on and leaves native auto-review off. Review comments
-posted while fixing was off are never sent, so read them on the PR.
+Review completion leaves the task OPEN. Inspect `ao review ls` and
+`ao session workflow SESSION` for attempts, verdicts and publication evidence.
+A later review requires `ao review trigger --request-id NEW_ID`; a changed head
+alone never requests another review. `--publish=false` records an internal review.
+Use a separate Implementation task for explicitly authorized takeover; task types
+cannot be converted, and `--review=false` cannot convert a PR Review task.
 
 **Flags:**
 
@@ -367,7 +365,7 @@ posted while fixing was off are never sent, so read them on the PR.
 | `--json` | Output as JSON | - |
 | `--no-takeover` | Refuse if another active session owns the PR | - |
 | `-p, --project string` | Project id to scope the lookup | - |
-| `--review` | Claim to review the PR: turn off automatic CI and review-comment fixing and native auto-review first. Implies `--no-takeover`. `--review=false` turns fixing back on to take the PR over | Switches unchanged |
+| `--review` | Attach an independent target and request its initial review in a PR Review task | Switches unchanged |
 
 **Examples:**
 
@@ -392,8 +390,8 @@ ao session claim-pr 88 --no-takeover --review
 ```
 
 ```bash
-# Take that PR over
-ao session claim-pr 88 --review=false
+# Authorized takeover from a separate Implementation task
+ao session claim-pr mer-4 88 --review=false
 ```
 
 

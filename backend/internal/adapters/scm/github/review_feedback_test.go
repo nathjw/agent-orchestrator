@@ -143,3 +143,18 @@ func TestGraphQLSummaryMatchesNativeRESTReview(t *testing.T) {
 		t.Fatal("GraphQL summary did not match native REST review")
 	}
 }
+
+func TestPublishedReviewRequiresRequestedHead(t *testing.T) {
+	fake := newFakeGH(t)
+	fake.on(http.MethodGet, "/repos/o/r/pulls/76/reviews/42", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 42, "state": "COMMENTED", "submitted_at": "2026-12-07T00:00:00Z", "commit_id": "old-head"})
+	})
+	for _, head := range []string{"old-head", "new-head"} {
+		ref := feedbackRef()
+		ref.ReviewTargetSHA = head
+		ok, err := newProviderForTest(t, fake).HasPublishedReview(t.Context(), ref, "42")
+		if err != nil || ok != (head == "old-head") {
+			t.Fatalf("head %s: %v %v", head, ok, err)
+		}
+	}
+}

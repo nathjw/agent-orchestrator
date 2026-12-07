@@ -43,6 +43,7 @@ type fakeReviewService struct {
 	rereviewSession   domain.SessionID
 	rereviewPRURL     string
 	rereviewReviewer  string
+	requested         *domain.ReviewRequest
 	triggerRequest    reviewsvc.TriggerRequest
 	autoInjectEnabled bool
 	rereviewErr       error
@@ -79,7 +80,7 @@ func (f *fakeReviewService) TriggerRequested(ctx context.Context, workerID domai
 	if err != nil {
 		return reviewsvc.TriggerOutcome{}, err
 	}
-	return reviewsvc.TriggerOutcome{TriggerResult: res, AutoInjectEnabled: req.EnableAutoInject && f.autoInjectEnabled}, nil
+	return reviewsvc.TriggerOutcome{Requested: f.requested, TriggerResult: res, AutoInjectEnabled: req.EnableAutoInject && f.autoInjectEnabled}, nil
 }
 
 func (f *fakeReviewService) RequestRereview(_ context.Context, workerID domain.SessionID, prURL, reviewer string) error {
@@ -594,5 +595,26 @@ func TestReviewsTaskSettingsAppendedConfigurationRoundTrip(t *testing.T) {
 	}
 	if len(got.Reviewers) != 2 || got.Reviewers[1].ID != "new-supporter" || got.Reviewers[1].Harness != domain.ReviewerClaudeCode || got.Reviewers[1].AgentConfig != (domain.AgentConfig{Model: "custom", Effort: "high", Permissions: domain.PermissionModeAcceptEdits}) {
 		t.Fatalf("configuration lost: %+v", got)
+	}
+}
+
+func TestReviewsTriggerIndependentRequestContract(t *testing.T) {
+	svc := &fakeReviewService{requested: &domain.ReviewRequest{ID: "attempt", TaskID: "mer-1", RequestID: "explicit", TargetSHA: "verified-sha", Status: "pending", Publish: false}}
+	srv := newReviewTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/mer-1/reviews/trigger", `{"requestId":"explicit","prUrl":"https://github.com/o/r/pull/1","publish":false}`)
+	if status != http.StatusCreated || svc.triggerRequest.RequestID != "explicit" || svc.triggerRequest.Publish == nil || *svc.triggerRequest.Publish {
+		t.Fatalf("request=%+v status=%d body=%s", svc.triggerRequest, status, body)
+	}
+	var response controllers.TriggerReviewResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Requested == nil || response.Requested.TargetSHA != "verified-sha" || response.Requested.Status != "pending" || response.AutoInjectEnabled {
+		t.Fatalf("response=%+v", response)
+	}
+	svc.triggerErr = domain.ErrTaskRequestConflict
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/mer-1/reviews/trigger", `{"requestId":"explicit","publish":true}`)
+	if status != http.StatusConflict {
+		t.Fatalf("conflict status=%d body=%s", status, body)
 	}
 }

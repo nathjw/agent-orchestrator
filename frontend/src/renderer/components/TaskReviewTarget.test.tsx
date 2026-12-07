@@ -1,0 +1,44 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ReviewTargetDetails, TaskReviewTarget } from "./TaskReviewTarget";
+import type { components } from "../../api/schema";
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), host: vi.fn() }));
+vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["host-a"] }));
+vi.mock("../lib/host-clients", () => ({ clientForSessionHost: (host: string) => { api.host(host); return { GET: api.get, POST: api.post }; } }));
+const task: components["schemas"]["DomainTaskWorkflow"] = {
+ taskId: "reviewer", lifecycle: "open", epoch: 1, revision: 2, outputReady: false, updatedAt: "2026-12-07T00:00:00Z",
+ reviewTarget: { taskId: "reviewer", projectId: "p", prUrl: "https://github.com/o/r/pull/1", provider: "github", host: "github.com", repo: "o/r", number: 1, title: "A change", headSha: "sha2", updatedAt: "2026-12-07T00:00:00Z" },
+ reviewRequests: [{ id: "attempt", taskId: "reviewer", requestId: "first", targetSha: "sha1", status: "completed", publish: false, createdAt: "2026-12-07T00:00:00Z" }],
+};
+beforeEach(() => vi.clearAllMocks());
+it("distinguishes a completed review target from owned PRs and new-head coverage", () => {
+ render(<ReviewTargetDetails task={task} compact />);
+ expect(screen.getByText("Review target")).toBeVisible();
+ expect(screen.getByText("Review completed")).toBeVisible();
+ expect(screen.getByText(/Target head changed/)).toBeVisible();
+ expect(screen.getByText("Reviewed head: sha1")).toBeVisible();
+});
+it.each(["failed", "cancelled", "pending", "running"] as const)("does not show %s as completed", status => {
+ render(<ReviewTargetDetails task={{ ...task, reviewRequests: [{ ...task.reviewRequests![0], status }] }} />);
+ expect(screen.getByText(`Review ${status}`)).toBeVisible();
+ expect(screen.queryByText("Review completed")).toBeNull();
+});
+it("requests a later review only on explicit input and uses the selected host", async () => {
+ api.get.mockResolvedValue({ data: { task } }); api.post.mockResolvedValue({ data: {} });
+ const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+ render(<QueryClientProvider client={cache}><TaskReviewTarget sessionId="reviewer" hostId="host-a" /></QueryClientProvider>);
+ await screen.findByText("Review completed"); expect(api.post).not.toHaveBeenCalled();
+ await userEvent.setup().click(screen.getByRole("button", { name: "Request another review" }));
+ await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", { params: { path: { sessionId: "reviewer" } }, body: { requestId: expect.any(String), prUrl: task.reviewTarget!.prUrl, publish: true } }));
+ expect(api.host).toHaveBeenLastCalledWith("host-a");
+});
+it("offers no new attempt on archived tasks", async () => {
+ api.get.mockResolvedValue({ data: { task: { ...task, lifecycle: "archived" } } });
+ const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+ render(<QueryClientProvider client={cache}><TaskReviewTarget sessionId="reviewer" hostId="host-a" /></QueryClientProvider>);
+ await screen.findByText("Review completed");
+ expect(screen.queryByRole("button", { name: "Request another review" })).toBeNull();
+ expect(api.post).not.toHaveBeenCalled();
+});

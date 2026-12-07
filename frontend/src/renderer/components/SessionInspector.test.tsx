@@ -5004,6 +5004,21 @@ describe("SessionInspector summary reviews", () => {
     );
   });
 
+  it("shows independent review results without implementation controls", async () => {
+    const common = commonGetsResponder();
+    getMock.mockImplementation((path, options) => path.endsWith("/workflow") ? Promise.resolve({data:{task:{
+      taskId:"sess-1", lifecycle:"open", reviewTarget:{prUrl:"https://github.com/o/r/pull/3",number:3,title:"External change",headSha:"sha1"},
+      reviewRequests:[{status:"completed",targetSha:"sha1",publish:false,result:{body:"Independent findings",verdict:"changes_requested"}}],
+    }}}) : common(path, options));
+    renderWithQuery(<SessionInspector session={session([], {taskType:"pr_review"})} view="reviews" />);
+    expect(await screen.findByText("Review completed · Changes requested")).toBeVisible();
+    await userEvent.setup().click(screen.getByText("Report",{selector:"summary"}));
+    expect(screen.getByText("Independent findings")).toBeVisible();
+    expect(screen.queryByText("No pull request opened yet.")).toBeNull();
+    expect(screen.queryByText("Automatically fix review comments")).toBeNull();
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
   it("shows reviewer settings before a PR exists", async () => {
     mockCommonGets();
     renderWithQuery(<SessionInspector session={session([])} view="reviews" />);

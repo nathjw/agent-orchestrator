@@ -748,6 +748,20 @@ type ReviewReportedCostEvent struct {
 	CostNanos int64
 }
 
+type ReviewRequest struct {
+	ID               string
+	TaskID           string
+	RequestID        string
+	TargetSha        string
+	SnapshotJson     string
+	Publish          bool
+	Error            string
+	PublicationID    string
+	PublicationError string
+	State            string
+	CreatedAt        time.Time
+}
+
 type ReviewRun struct {
 	ID               string
 	ReviewID         string
@@ -767,6 +781,18 @@ type ReviewRun struct {
 	ParentRunID      string
 	PanelSnapshot    string
 	PanelDispatched  bool
+}
+
+type ReviewTarget struct {
+	TaskID       string
+	ProjectID    string
+	PRURL        string
+	Provider     string
+	Host         string
+	Repo         string
+	Number       int64
+	SnapshotJson string
+	UpdatedAt    time.Time
 }
 
 type ReviewUsageBinding struct {

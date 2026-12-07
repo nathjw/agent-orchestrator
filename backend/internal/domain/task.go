@@ -66,6 +66,8 @@ var (
 
 // TaskWorkflow is the authoritative lifecycle and current operation of a root task.
 type TaskWorkflow struct {
+	ReviewTarget      *ReviewTarget    `json:"reviewTarget,omitempty"`
+	ReviewRequests    []ReviewRequest  `json:"reviewRequests,omitempty"`
 	PlanningResults   []PlanningResult `json:"planningResults,omitempty"`
 	OutputReady       bool             `json:"outputReady"`
 	TaskID            SessionID        `json:"taskId"`

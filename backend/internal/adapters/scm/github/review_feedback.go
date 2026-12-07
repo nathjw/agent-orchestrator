@@ -90,6 +90,7 @@ func (p *Provider) HasPublishedReview(ctx context.Context, ref ports.SCMPRRef, i
 		return false, err
 	}
 	var review struct {
+		CommitID    string `json:"commit_id"`
 		ID          uint64 `json:"id"`
 		State       string `json:"state"`
 		SubmittedAt string `json:"submitted_at"`
@@ -97,5 +98,5 @@ func (p *Provider) HasPublishedReview(ctx context.Context, ref ports.SCMPRRef, i
 	if err := json.Unmarshal(response.Body, &review); err != nil {
 		return false, err
 	}
-	return review.ID == n && review.SubmittedAt != "" && review.State != "" && !strings.EqualFold(review.State, "PENDING"), nil
+	return (ref.ReviewTargetSHA == "" || review.CommitID == ref.ReviewTargetSHA) && review.ID == n && review.SubmittedAt != "" && review.State != "" && !strings.EqualFold(review.State, "PENDING"), nil
 }

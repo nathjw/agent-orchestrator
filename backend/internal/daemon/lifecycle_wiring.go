@@ -400,6 +400,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 	})
 	reviewOpts := []reviewsvc.Option{
 		reviewsvc.WithNotificationSink(notifications),
+		reviewsvc.WithReviewTargetResolver(sessionSvc.RequestPRReview),
 		reviewsvc.WithCodexAccountOperationGate(codexOperationGate),
 		reviewsvc.WithPublicationVerifier(func(ctx context.Context, run domain.ReviewRun, id string) error {
 			pr, found, err := store.GetPR(ctx, run.PRURL)
@@ -407,7 +408,34 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 				return err
 			}
 			if !found {
-				return fmt.Errorf("review PR is not tracked")
+				target, hasTarget, targetErr := store.GetReviewTarget(ctx, run.SessionID)
+				if targetErr != nil {
+					return targetErr
+				}
+				if !hasTarget || target.PR.URL != run.PRURL {
+					return fmt.Errorf("review PR is not tracked")
+				}
+				pr = target.PR
+			}
+			request, requested, err := store.GetReviewRequest(ctx, run.ID)
+			if err != nil {
+				return err
+			}
+			if requested {
+				verifier := scmProvider
+				if verifier == nil {
+					return ports.ErrSCMUnsupported
+				}
+				ref := reviewFeedbackRef(request.PR)
+				ref.ReviewTargetSHA = request.TargetSHA
+				published, err := verifier.HasPublishedReview(ctx, ref, id)
+				if err != nil {
+					return err
+				}
+				if !published {
+					return fmt.Errorf("review is not published for the requested head")
+				}
+				return nil
 			}
 			published, err := reviewPublished(ctx, scmProvider, pr, id)
 			if err != nil {

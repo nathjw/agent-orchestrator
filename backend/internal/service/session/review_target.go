@@ -1,0 +1,92 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// RequestPRReview resolves provider evidence and saves a review-only association.
+// It deliberately does not call the implementation claimer or alter any owner.
+func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref, key string, publish bool) (domain.ReviewRequest, error) {
+	rec, found, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if !found {
+		return domain.ReviewRequest{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if err := rec.TaskType.Require(rec.TaskType.Eligibility().RequestedPRReview); err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if rec.TaskParentID != "" || rec.IsTerminated || rec.ExecutionBlocked() {
+		return domain.ReviewRequest{}, domain.ErrTaskExecutionClosed
+	}
+	store, ok := s.store.(ports.ReviewTargetStore)
+	if !ok || s.scm == nil {
+		return domain.ReviewRequest{}, ErrSCMUnavailable
+	}
+	project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if !found {
+		return domain.ReviewRequest{}, ErrProjectMismatch
+	}
+	if strings.TrimSpace(ref) == "" {
+		target, found, err := store.GetReviewTarget(ctx, id)
+		if err != nil {
+			return domain.ReviewRequest{}, err
+		}
+		if !found {
+			return domain.ReviewRequest{}, ErrInvalidPRRef
+		}
+		ref = target.PR.URL
+	}
+	prURL, number, err := normalizePRRef(ref, firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL))
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if err := s.requireProjectPRRepository(ctx, project, prURL); err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	repo, err := scmRepoForClaim(prURL)
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	obs, err := s.fetchClaimObservation(ctx, ports.SCMPRRef{Repo: repo, Number: number, URL: prURL})
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if obs.Error != nil {
+		return domain.ReviewRequest{}, fmt.Errorf("%w: %w", ErrSCMUnavailable, obs.Error)
+	}
+	canonical, canonicalNumber, err := normalizePRRef(firstNonEmpty(obs.PR.HTMLURL, obs.PR.URL, prURL), "")
+	if err != nil || canonicalNumber != number {
+		return domain.ReviewRequest{}, ErrInvalidPRRef
+	}
+	if err := s.requireProjectPRRepository(ctx, project, canonical); err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if obs.PR.Merged || obs.PR.Closed {
+		return domain.ReviewRequest{}, ErrPRNotOpen
+	}
+	if strings.TrimSpace(obs.PR.HeadSHA) == "" {
+		return domain.ReviewRequest{}, fmt.Errorf("%w: provider did not return a head SHA", ErrSCMUnavailable)
+	}
+	canonicalRepo, err := scmRepoForClaim(canonical)
+	if err != nil {
+		return domain.ReviewRequest{}, err
+	}
+	if publish && canonicalRepo.Provider != "github" {
+		return domain.ReviewRequest{}, fmt.Errorf("%w: publication verification is supported for GitHub reviews only; use publish=false for an internal review", ErrSCMUnavailable)
+	}
+	obs.PR.URL, obs.PR.Number = canonical, number
+	obs.Provider, obs.Host, obs.Repo = canonicalRepo.Provider, canonicalRepo.Host, canonicalRepo.Repo
+	pr, _, _, _, _ := claimRowsFromSCM("", obs, ports.ReviewWritePreserve, s.clock(), domain.SessionRecord{})
+	return store.SaveReviewRequest(ctx, domain.ReviewTarget{TaskID: id, ProjectID: rec.ProjectID, PR: pr}, key, publish)
+}

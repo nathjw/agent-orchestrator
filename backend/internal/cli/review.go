@@ -14,6 +14,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -60,14 +62,17 @@ type listReviewsResponse struct {
 // reports whether a new pass started, and the runs name which reviewer and
 // commit it covers.
 type triggerReviewResponse struct {
-	Created           bool          `json:"created"`
-	AutoInjectEnabled bool          `json:"autoInjectEnabled"`
-	Runs              []reviewRun   `json:"runs"`
-	Reviews           []reviewState `json:"reviews"`
+	Requested         *domain.ReviewRequest `json:"requested,omitempty"`
+	Created           bool                  `json:"created"`
+	AutoInjectEnabled bool                  `json:"autoInjectEnabled"`
+	Runs              []reviewRun           `json:"runs"`
+	Reviews           []reviewState         `json:"reviews"`
 }
 
 // triggerReviewRequest mirrors controllers.TriggerReviewRequest.
 type triggerReviewRequest struct {
+	RequestID          string             `json:"requestId,omitempty"`
+	Publish            *bool              `json:"publish,omitempty"`
 	Harness            string             `json:"harness,omitempty"`
 	AgentConfig        *reviewAgentConfig `json:"agentConfig,omitempty"`
 	PRURL              string             `json:"prUrl,omitempty"`
@@ -122,13 +127,15 @@ type reviewSessionOptions struct {
 }
 
 type reviewTriggerOptions struct {
-	session  string
-	prURL    string
-	harness  string
-	model    string
-	effort   string
-	rerun    bool
-	noInject bool
+	requestID string
+	publish   bool
+	session   string
+	prURL     string
+	harness   string
+	model     string
+	effort    string
+	rerun     bool
+	noInject  bool
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -357,7 +364,16 @@ func newReviewTriggerCommand(ctx *commandContext) *cobra.Command {
 		Use:     "trigger [worker-session-id]",
 		Aliases: []string{"execute", "restart"},
 		Short:   "Start an Orchestrator review of a worker's PR (default: this session's PR)",
-		Long: `Start an independent Orchestrator reviewer on the worker session's open PR heads.
+		Long: `Start an Orchestrator reviewer for the saved task workflow.
+
+For a PR Review task, pass --request-id <stable-id> and optionally --pr <url>.
+The target is independent of implementation ownership. The saved task reviewer
+settings apply; configure them before requesting a pass. Use --publish=false for
+an internal result (provider publication verification currently supports GitHub).
+Each explicit later review needs a new request ID; retries reuse the original ID.
+Completion leaves the task open and never starts fixing or merging.
+
+For an Implementation task, review its open PR heads as follows.
 
 With no session argument the calling Orchestrator-managed session is reviewed, so a
 worker can request a review of its own PR. Orchestrator fetches the session's
@@ -393,6 +409,8 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.harness, "harness", "", "Reviewer agent / --agent for this pass only (e.g. claude-code, codex)")
 	f.StringVar(&opts.model, "model", "", "Reviewer model for this pass only")
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
+	f.StringVar(&opts.requestID, "request-id", "", "Stable request ID for a PR Review task; use a new ID for an explicitly requested later attempt")
+	f.BoolVar(&opts.publish, "publish", true, "Publish PR Review results to the provider (false records an internal review)")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
 	return cmd
@@ -406,7 +424,7 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	if session == "" {
 		return usageError{errors.New("usage: worker session id is required (positional or --session) outside an Orchestrator-managed session")}
 	}
-	req := triggerReviewRequest{
+	req := triggerReviewRequest{RequestID: opts.requestID,
 		Harness:            strings.TrimSpace(opts.harness),
 		PRURL:              strings.TrimSpace(opts.prURL),
 		RejectReviewedHead: !opts.rerun,
@@ -421,12 +439,19 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
 		req.Source = "agent"
 	}
+	if cmd.Flags().Changed("publish") {
+		req.Publish = &opts.publish
+	}
 	path := "sessions/" + url.PathEscape(session) + "/reviews/trigger"
 	var res triggerReviewResponse
 	if err := c.postJSON(cmd.Context(), path, req, &res); err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if res.Requested != nil {
+		_, err := fmt.Fprintf(out, "review request %s: %s at %s (%s)\n", res.Requested.RequestID, res.Requested.ID, res.Requested.TargetSHA, res.Requested.Status)
+		return err
+	}
 	if !res.Created {
 		// Only reachable from an older daemon that ignores the same-commit
 		// policy; a current daemon answers 409 instead.

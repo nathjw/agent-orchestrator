@@ -61,6 +61,7 @@ type Manager interface {
 
 // Service is the API-facing review service. It delegates to the core engine.
 type Service struct {
+	requestReview       func(context.Context, domain.SessionID, string, string, bool) (domain.ReviewRequest, error)
 	engine              *reviewcore.Engine
 	store               Store
 	requester           ports.SCMReviewRequester
@@ -409,8 +410,10 @@ func (s *Service) ResolveReviewComment(ctx context.Context, workerID domain.Sess
 // TriggerRequest is a client-requested review pass with its same-commit and
 // feedback policy.
 type TriggerRequest struct {
-	Harness domain.ReviewerHarness
-	Config  domain.AgentConfig
+	RequestID string
+	Publish   *bool
+	Harness   domain.ReviewerHarness
+	Config    domain.AgentConfig
 	// Source is manual (a person) or agent (an AO session through the CLI).
 	// Automatic passes come only from the daemon through TriggerAuto.
 	Source        domain.ReviewTriggerSource
@@ -428,6 +431,7 @@ type TriggerRequest struct {
 // TriggerOutcome is the trigger result plus whether this request turned the
 // session's review auto-inject on.
 type TriggerOutcome struct {
+	Requested *domain.ReviewRequest
 	reviewcore.TriggerResult
 	AutoInjectEnabled bool
 }
@@ -446,6 +450,27 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 	}
 	if req.Rerun && req.RejectReviewedHead {
 		return TriggerOutcome{}, fmt.Errorf("%w: rerun cannot be combined with rejecting an already-reviewed head", ErrInvalid)
+	}
+	session, found, err := s.store.GetSession(ctx, workerID)
+	if err != nil {
+		return TriggerOutcome{}, err
+	}
+	if found && session.TaskType.Eligibility().RequestedPRReview {
+		if s.requestReview == nil {
+			return TriggerOutcome{}, fmt.Errorf("%w: review target resolver unavailable", ErrInvalid)
+		}
+		if req.Harness != "" || !req.Config.IsZero() || req.InterfaceMode != "" {
+			return TriggerOutcome{}, fmt.Errorf("%w: configure the task reviewer settings before requesting an independent review", ErrInvalid)
+		}
+		if strings.TrimSpace(req.RequestID) == "" {
+			return TriggerOutcome{}, fmt.Errorf("%w: requestId is required for a PR Review attempt", ErrInvalid)
+		}
+		publish := true
+		if req.Publish != nil {
+			publish = *req.Publish
+		}
+		requested, err := s.requestReview(ctx, workerID, req.PRURL, req.RequestID, publish)
+		return TriggerOutcome{Requested: &requested}, err
 	}
 	branchLookupFoundNone, err := s.refreshPRs(ctx, workerID, strings.TrimSpace(req.PRURL))
 	if err != nil {
@@ -641,12 +666,18 @@ func (s *Service) triggerWithOptions(
 
 // Cancel stops the live reviewer pane and marks running review passes as failed.
 func (s *Service) Cancel(ctx context.Context, workerID domain.SessionID) (reviewcore.CancelResult, error) {
+	if err := s.cancelPendingReviews(ctx, workerID); err != nil {
+		return reviewcore.CancelResult{}, err
+	}
 	return s.engine.Cancel(ctx, workerID)
 }
 
 // TerminateReviewer hard-destroys the reviewer pane for worker lifecycle
 // teardown and marks any running review runs as cancelled.
 func (s *Service) TerminateReviewer(ctx context.Context, workerID domain.SessionID, body string) error {
+	if err := s.cancelPendingReviews(ctx, workerID); err != nil {
+		return err
+	}
 	_, err := s.engine.TerminateReviewer(ctx, workerID, body)
 	return err
 }
@@ -844,6 +875,15 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
 	}
 
+	if targets, ok := s.store.(ports.ReviewTargetStore); ok && run.ParentRunID == "" {
+		req, found, err := targets.GetReviewRequest(ctx, run.ID)
+		if err != nil {
+			return domain.ReviewRun{}, err
+		}
+		if found && (req.Publish && githubReviewID == "" || !req.Publish && githubReviewID != "") {
+			return domain.ReviewRun{}, fmt.Errorf("%w: submission does not satisfy the saved publication policy; result remains running", ErrInvalid)
+		}
+	}
 	if run.ParentRunID != "" && githubReviewID != "" {
 		return domain.ReviewRun{}, fmt.Errorf("%w: run %q is an internal report (primary draft or supporting review), not a final synthesis run; provider review IDs are not accepted here. Inspect `ao review ls %s --json`; use the final queue supplied by a synthesis task, or have the task owner rerun a failed panel. Preserve any already-posted review ID; do not publish a duplicate", ErrInvalid, run.ID, workerID)
 	}
@@ -860,12 +900,26 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	switch run.Status {
 	case domain.ReviewRunRunning:
 		if githubReviewID != "" {
+			if targets, ok := s.store.(ports.ReviewTargetStore); ok {
+				if err := targets.RecordReviewPublication(ctx, run.ID, githubReviewID, "Awaiting provider verification"); err != nil {
+					return domain.ReviewRun{}, err
+				}
+			}
 			if s.publicationVerifier == nil {
 				return domain.ReviewRun{}, fmt.Errorf("%w: provider review validation is unavailable; result remains running", ErrInvalid)
 			}
 			verifyCtx, cancel := context.WithTimeout(ctx, prRefreshTimeout)
 			err := s.publicationVerifier(verifyCtx, run, githubReviewID)
 			cancel()
+			if targets, ok := s.store.(ports.ReviewTargetStore); ok {
+				message := ""
+				if err != nil {
+					message = err.Error()
+				}
+				if recordErr := targets.RecordReviewPublication(ctx, run.ID, githubReviewID, message); recordErr != nil {
+					return domain.ReviewRun{}, recordErr
+				}
+			}
 			if err != nil {
 				return domain.ReviewRun{}, fmt.Errorf("%w: cannot verify review %s for %s: %v; correct the ID or retry validation before resubmitting this running run", ErrInvalid, githubReviewID, run.PRURL, err)
 			}
@@ -968,7 +1022,7 @@ func (s *Service) ReconcileReviewPanels(ctx context.Context) error {
 		}
 		defer release()
 	}
-	return s.engine.ReconcileReviewPanels(ctx)
+	return errors.Join(s.reconcileRequestedReviews(ctx), s.engine.ReconcileReviewPanels(ctx))
 }
 
 func (s *Service) TaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, error) {

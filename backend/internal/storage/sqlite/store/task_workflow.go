@@ -39,6 +39,9 @@ func (s *Store) GetTaskWorkflow(ctx context.Context, id domain.SessionID) (domai
 		return domain.TaskWorkflow{}, false, err
 	}
 	result := taskWorkflowFromRow(row)
+	if err := reviewWorkflow(ctx, q, &result); err != nil {
+		return domain.TaskWorkflow{}, false, err
+	}
 	result.PlanningResults, result.OutputReady, err = planningResults(ctx, q, row)
 	if err != nil {
 		return domain.TaskWorkflow{}, false, err
@@ -333,7 +336,10 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			return err
 		}
 		result.PlanningResults, result.OutputReady, err = planningResults(ctx, q, row)
-		return err
+		if err != nil {
+			return err
+		}
+		return reviewWorkflow(ctx, q, &result)
 	})
 	return result, err
 }

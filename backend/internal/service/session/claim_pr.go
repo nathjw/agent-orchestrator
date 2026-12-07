@@ -35,11 +35,15 @@ var (
 
 // ClaimPROptions controls PR claim conflict behavior.
 type ClaimPROptions struct {
+	Review        bool
+	RequestID     string
+	Publish       *bool
 	AllowTakeover bool
 }
 
 // ClaimPRResult is the session PR read model returned after a claim.
 type ClaimPRResult struct {
+	ReviewRequest      *domain.ReviewRequest
 	PRs                []domain.PRFacts
 	BranchChanged      bool
 	TakenOverFrom      []domain.SessionID
@@ -66,6 +70,21 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	}
 	if !ok {
 		return ClaimPRResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	if opts.Review {
+		key := opts.RequestID
+		if key == "" {
+			key = "initial"
+		}
+		publish := true
+		if opts.Publish != nil {
+			publish = *opts.Publish
+		}
+		req, err := s.RequestPRReview(ctx, id, ref, key, publish)
+		return ClaimPRResult{ReviewRequest: &req}, err
+	}
+	if err := rec.TaskType.Require(rec.TaskType.Eligibility().ImplementationReview); err != nil {
+		return ClaimPRResult{}, err
 	}
 	if rec.IsTerminated {
 		return ClaimPRResult{}, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated")

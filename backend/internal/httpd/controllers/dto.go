@@ -1865,17 +1865,21 @@ func newSessionPRMergeabilitySummary(in sessionsvc.PRMergeabilitySummary) Sessio
 
 // ClaimPRRequest is the body of POST /sessions/{sessionId}/pr/claim.
 type ClaimPRRequest struct {
+	Review        bool   `json:"review,omitempty"`
+	RequestID     string `json:"requestId,omitempty"`
+	Publish       *bool  `json:"publish,omitempty"`
 	PR            string `json:"pr" minLength:"1"`
 	AllowTakeover *bool  `json:"allowTakeover,omitempty"`
 }
 
 // ClaimPRResponse is the body of POST /sessions/{sessionId}/pr/claim.
 type ClaimPRResponse struct {
-	OK            bool               `json:"ok"`
-	SessionID     domain.SessionID   `json:"sessionId"`
-	PRs           []SessionPRFacts   `json:"prs"`
-	BranchChanged bool               `json:"branchChanged"`
-	TakenOverFrom []domain.SessionID `json:"takenOverFrom"`
+	ReviewRequest *domain.ReviewRequest `json:"reviewRequest,omitempty"`
+	OK            bool                  `json:"ok"`
+	SessionID     domain.SessionID      `json:"sessionId"`
+	PRs           []SessionPRFacts      `json:"prs"`
+	BranchChanged bool                  `json:"branchChanged"`
+	TakenOverFrom []domain.SessionID    `json:"takenOverFrom"`
 }
 
 // SetActivityRequest is the body of POST /api/v1/sessions/{sessionId}/activity.
@@ -4099,6 +4103,8 @@ func capabilityNames(caps ports.ChatCapabilities) []string {
 // it for this pass only, without editing project config, so one session's choice
 // cannot change what another session in the project runs.
 type TriggerReviewRequest struct {
+	RequestID     string                       `json:"requestId,omitempty" maxLength:"200"`
+	Publish       *bool                        `json:"publish,omitempty"`
 	Harness       domain.ReviewerHarness       `json:"harness,omitempty" enum:"claude-code,codex,copilot,grok,kimi,opencode,opencode-v2"`
 	AgentConfig   domain.AgentConfig           `json:"agentConfig,omitempty"`
 	InterfaceMode domain.ReviewerInterfaceMode `json:"interfaceMode,omitempty" enum:"chat,tui"`

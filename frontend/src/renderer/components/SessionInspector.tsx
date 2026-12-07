@@ -1,3 +1,4 @@
+import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskAutoMergeEditor } from "./TaskAutoMerge";
 import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
 import { TaskCostLimitEditor } from "./TaskCostLimit";
@@ -520,7 +521,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<><SessionForksSection session={session} />{!orchestrator ? <><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} /><TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /></> : null}</>}
+			workers={<>{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });
@@ -1673,6 +1674,7 @@ function ReviewsSection({
 		(pr) =>
 			(pr.state === "open" || pr.state === "draft") && prHasReviewActivity(pr),
 	);
+ if (session.taskType === "pr_review") return <><TaskReviewerSettings key={reviewerOwnerKey} sessionId={session.id} hostId={hostId} /><TaskReviewTarget sessionId={session.id} hostId={hostId} /></>;
 	return (
 		<>
 			{/* Running a review is an action; reading them is a list. The action stays

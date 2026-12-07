@@ -1,3 +1,4 @@
+import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskCostLimitBadge } from "./TaskCostLimit";
 import { TaskUsageBadge } from "../../thin-client/renderer/TaskUsageBadge";
 import { TaskPRStacks } from "../../thin-client/renderer/TaskPRStacks";
@@ -337,6 +338,7 @@ function DesktopSessionCard({
 			footer={
 				<>
 					{footer}
+ {session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={session.hostId} compact live={live} /> : null}
 {session.hostId ? <><TaskCostLimitBadge hostId={session.hostId} sessionId={session.id} /><TaskUsageBadge hostId={session.hostId} projectId={session.workspaceId} sessionId={session.id} /></> : null}
 				</>
 			}

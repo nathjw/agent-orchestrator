@@ -166,7 +166,8 @@ SELECT
           AND NOT EXISTS (
               SELECT 1
               FROM review_run
-              WHERE pr_comment.review_id != ''
+              WHERE review_run.session_id = pr.session_id
+                AND pr_comment.review_id != ''
                 AND review_run.github_review_id != ''
                 AND review_run.github_review_id = pr_comment.review_id
           )
@@ -499,7 +500,7 @@ func (q *Queries) GetPRLastNudgeSignature(ctx context.Context, url string) (stri
 
 const listPRFactsBySession = `-- name: ListPRFactsBySession :many
 WITH current_pr AS (
-    SELECT url, head_sha
+    SELECT session_id, url, head_sha
     FROM pr
     WHERE pr.session_id = ?1
 ),
@@ -517,7 +518,8 @@ eligible_external_review AS (
       AND NOT EXISTS (
           SELECT 1
           FROM review_run
-          WHERE review_run.github_review_id != ''
+          WHERE review_run.session_id = current_pr.session_id
+            AND review_run.github_review_id != ''
             AND review_run.github_review_id = pr_reviews.review_id
       )
 ),
@@ -562,7 +564,8 @@ SELECT
           AND NOT EXISTS (
               SELECT 1
               FROM review_run
-              WHERE pr_comment.review_id != ''
+              WHERE review_run.session_id = pr.session_id
+                AND pr_comment.review_id != ''
                 AND review_run.github_review_id != ''
                 AND review_run.github_review_id = pr_comment.review_id
           )
@@ -693,7 +696,8 @@ eligible_external_review AS (
       AND NOT EXISTS (
           SELECT 1
           FROM review_run
-          WHERE review_run.github_review_id != ''
+          WHERE review_run.session_id = current_pr.session_id
+            AND review_run.github_review_id != ''
             AND review_run.github_review_id = pr_reviews.review_id
       )
 ),
@@ -742,7 +746,8 @@ SELECT
           AND NOT EXISTS (
               SELECT 1
               FROM review_run
-              WHERE pr_comment.review_id != ''
+              WHERE review_run.session_id = pr.session_id
+                AND pr_comment.review_id != ''
                 AND review_run.github_review_id != ''
                 AND review_run.github_review_id = pr_comment.review_id
           )

@@ -8,17 +8,19 @@ the review commands default to the calling session (`AO_SESSION_ID`), so
 `ao review trigger` reviews your own implementation PR. An orchestrator passes
 the implementation worker's session id.
 
-For a requested review of someone else's PR, spawn a normal worker for that
-review alone with `ao spawn --claim-pr <pr-ref> --no-takeover --review`.
-A review claim is a normal claim made with the session's automatic CI and
-review-comment fixing and native auto-review turned off first, so Orchestrator
-never sends it the PR's CI failures, merge conflicts, or review comments, and
-never starts its native reviewer on it. The PR is not the user's: the worker
-submits the requested provider review and comments directly and changes nothing
-else unless the user asks. To take the PR over later, the worker runs
-`ao session claim-pr <pr-ref> --review=false`. Do not run `ao review trigger`,
-create an ownership-only placeholder, or require an implementation owner just
-to review the PR.
+For an independent review, create a saved PR Review task with
+`ao spawn --task-type pr_review --claim-pr <pr-ref> --review --notify on-completion`.
+The independent target does not take implementation ownership. Attaching it
+requests the initial native review. Its attempt, exact verified head, outcome,
+and provider publication evidence persist across restart. It stays OPEN after
+review completion, including changes requested. It never fixes CI/comments or merges.
+
+Request a later review explicitly with `ao review trigger --request-id NEW_ID`.
+Reuse an ID only for an exact retry. Add `--publish=false` for internal-only output.
+A provider publication that fails or cannot be verified does not complete a
+published review. The current request is never duplicated or automatically replaced
+on a changed head or after failure/cancellation. Configure the task reviewer roster
+before requesting; per-trigger harness overrides are for Implementation reviews.
 
 Orchestrator's review is internal. An Orchestrator approval is not a GitHub approval: it does not
 satisfy required or independent-account reviews or branch protection, and it

@@ -46,6 +46,7 @@ type ReviewRunResponse struct {
 // TriggerReviewResponse is the body of trigger (200/201). reviews carries the
 // PR-scoped review state after the trigger.
 type TriggerReviewResponse struct {
+	Requested        *domain.ReviewRequest      `json:"requested,omitempty"`
 	ReviewerHandleID string                     `json:"reviewerHandleId"`
 	Reviews          []reviewcore.PRReviewState `json:"reviews"`
 	Runs             []domain.ReviewRun         `json:"runs"`
@@ -198,7 +199,7 @@ func (c *ReviewsController) trigger(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	res, err := c.Svc.TriggerRequested(r.Context(), sessionID(r), reviewsvc.TriggerRequest{
+	res, err := c.Svc.TriggerRequested(r.Context(), sessionID(r), reviewsvc.TriggerRequest{RequestID: in.RequestID, Publish: in.Publish,
 		Harness:            in.Harness,
 		Config:             in.AgentConfig,
 		Source:             domain.ReviewTriggerSource(strings.TrimSpace(in.Source)),
@@ -226,7 +227,7 @@ func (c *ReviewsController) trigger(w http.ResponseWriter, r *http.Request) {
 	if runs == nil {
 		runs = []domain.ReviewRun{}
 	}
-	envelope.WriteJSON(w, status, TriggerReviewResponse{
+	envelope.WriteJSON(w, status, TriggerReviewResponse{Requested: res.Requested,
 		ReviewerHandleID:  res.ReviewerHandleID,
 		Reviews:           reviews,
 		Runs:              runs,
@@ -432,6 +433,10 @@ func (c *ReviewsController) submit(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeReviewError(w http.ResponseWriter, r *http.Request, err error) {
+	if isReviewTargetError(err) {
+		writeSessionPRError(w, r, err)
+		return
+	}
 	switch {
 	case errors.Is(err, reviewsvc.ErrInvalid):
 		envelope.WriteAPIError(w, r, http.StatusUnprocessableEntity, "unprocessable", "REVIEW_INVALID", err.Error(), nil)

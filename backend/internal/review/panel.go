@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // panelStore keeps the roster and dispatch intent durable without changing the
@@ -102,6 +103,17 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 		return TriggerResult{}, err
 	}
 	mainSpec := reviewLaunchSpec(worker, main.Harness, config, runs[0], reviewQueue(runs), "", e.newID())
+	if targets, ok := e.store.(ports.ReviewTargetStore); ok && mainSpec.Independent {
+		req, found, err := targets.GetReviewRequest(ctx, runs[0].ID)
+		if err != nil {
+			return TriggerResult{}, err
+		}
+		if !found {
+			return TriggerResult{}, ErrInvalid
+		}
+		mainSpec.InternalOnly = !req.Publish
+	}
+
 	mainSpec.InterfaceMode = mode
 	settings, err := e.taskReviewerSettings(ctx, worker)
 	if err != nil {
@@ -195,7 +207,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	if err != nil {
 		return TriggerResult{}, err
 	}
-	prs, err := e.prs.ListPRsBySession(ctx, worker.ID)
+	prs, err := e.reviewPRs(ctx, worker.ID)
 	if err != nil {
 		return TriggerResult{}, err
 	}
@@ -203,7 +215,7 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 }
 
 func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionRecord, row *domain.Review, spec LaunchSpec) error {
-	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview || worker.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return err
 	}
 	release, err := e.beginHarnessUse(row.Harness)
@@ -283,7 +295,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		return err
 	}
 	worker, found, err := e.sessions.GetSession(ctx, root.SessionID)
-	if err != nil || !found || !worker.TaskType.Eligibility().ImplementationReview {
+	if err != nil || !found || (!worker.TaskType.Eligibility().ImplementationReview && !worker.TaskType.Eligibility().RequestedPRReview) {
 		return err
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, root.SessionID)
@@ -381,7 +393,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 	if len(reports) != snapshot.ExpectedReports {
 		failure = "review panel is missing supporting reports"
 	}
-	prs, err := e.prs.ListPRsBySession(ctx, worker.ID)
+	prs, err := e.reviewPRs(ctx, worker.ID)
 	if err != nil {
 		return err
 	}

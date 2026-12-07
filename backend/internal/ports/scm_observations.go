@@ -35,6 +35,8 @@ type SCMRepo struct {
 
 // SCMPRRef identifies a pull request within a provider-neutral repository.
 type SCMPRRef struct {
+	// ReviewTargetSHA optionally requires publication evidence for this exact commit.
+	ReviewTargetSHA string
 	// Repo is the normalized repository that owns the pull request.
 	Repo SCMRepo
 	// Number is the provider's pull request number within the repository.

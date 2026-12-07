@@ -258,6 +258,7 @@ type RestoreReviewerResult struct {
 // TriggerOptions selects the reviewer, its surface, and the same-commit policy
 // for one trigger.
 type TriggerOptions struct {
+	RequestedReview *domain.ReviewRequest
 	// Harness and Config override the resolved reviewer for this pass only.
 	Harness domain.ReviewerHarness
 	Config  domain.AgentConfig
@@ -335,8 +336,19 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	if !ok {
 		return TriggerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
-	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview || opts.RequestedReview != nil && worker.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return TriggerResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if opts.RequestedReview != nil {
+		request := opts.RequestedReview
+		if request.TaskID != workerID || source == domain.ReviewTriggerAuto {
+			return TriggerResult{}, ErrInvalid
+		}
+		if run, found, err := e.store.GetReviewRun(ctx, request.ID); err != nil {
+			return TriggerResult{}, err
+		} else if found {
+			return TriggerResult{Run: run, Runs: []domain.ReviewRun{run}}, nil
+		}
 	}
 	if worker.ExecutionBlocked() {
 		return TriggerResult{}, fmt.Errorf("%w: session execution is paused", ErrInvalid)
@@ -353,9 +365,12 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, fmt.Errorf("%w: worker session %q has no workspace to review", ErrInvalid, workerID)
 	}
 
-	prs, err := e.prs.ListPRsBySession(ctx, workerID)
+	prs, err := e.reviewPRs(ctx, workerID)
 	if err != nil {
 		return TriggerResult{}, err
+	}
+	if opts.RequestedReview != nil {
+		prs = []domain.PullRequest{opts.RequestedReview.PR}
 	}
 	if len(prs) == 0 {
 		return TriggerResult{}, fmt.Errorf("%w: %s", ErrInvalid, noTrackedPRMessage(worker, opts.BranchPRLookupFoundNone))
@@ -572,7 +587,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if !due(reviewState) {
 			continue
 		}
-		if e.feedbackCheck != nil {
+		if e.feedbackCheck != nil && opts.RequestedReview == nil {
 			for _, prior := range runs {
 				if prior.PRURL == reviewState.PRURL && prior.ParentRunID == "" && prior.Status == domain.ReviewRunRunning && prior.TargetSHA != reviewState.TargetSHA {
 					return TriggerResult{}, fmt.Errorf("%w: preceding review %s is still running; wait for its complete feedback", ErrFeedbackOutstanding, prior.ID)
@@ -634,6 +649,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// Completion refreshes this snapshot before delivery. Keeping the
 			// trigger-time value also makes a running pass truthful in the API.
 			AutoInjectReview: worker.AutoInjectReview,
+		}
+		if opts.RequestedReview != nil {
+			run.ID = opts.RequestedReview.ID
+			run.AutoInjectReview = false
 		}
 		if err := e.store.InsertReviewRun(ctx, run); err != nil {
 			if errors.Is(err, domain.ErrDuplicateReviewRun) {
@@ -795,6 +814,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			return TriggerResult{}, rollbackReplacement(err)
 		}
 		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, launchAgentSessionID, launchID)
+		if opts.RequestedReview != nil {
+			launchSpec.InternalOnly = !opts.RequestedReview.Publish
+		}
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
@@ -816,6 +838,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	} else {
 		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
 		launchSpec.InterfaceMode = selectedMode
+		if opts.RequestedReview != nil {
+			launchSpec.InternalOnly = !opts.RequestedReview.Publish
+		}
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(0, fmt.Errorf("notify reviewer: %w", err))
 		}
@@ -871,6 +896,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if deferInitialMessage {
 			launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
 			launchSpec.InterfaceMode = selectedMode
+			if opts.RequestedReview != nil {
+				launchSpec.InternalOnly = !opts.RequestedReview.Publish
+			}
 			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("notify replacement reviewer: %w", err))
 			}
@@ -1163,7 +1191,7 @@ func (e *Engine) restoreReviewer(ctx stdctx.Context, workerID domain.SessionID, 
 	if !ok {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
-	if !worker.TaskType.Eligibility().ImplementationReview || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
+	if (!worker.TaskType.Eligibility().ImplementationReview && !worker.TaskType.Eligibility().RequestedPRReview) || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
 		return RestoreReviewerResult{}, nil
 	}
 	harness, config, err := e.reviewerSelection(ctx, worker)
@@ -1220,7 +1248,7 @@ func (e *Engine) restoreRecoverableChatReviewer(ctx stdctx.Context, review domai
 	if !ok {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: worker session %q", ErrNotFound, review.SessionID)
 	}
-	if !worker.TaskType.Eligibility().ImplementationReview || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
+	if (!worker.TaskType.Eligibility().ImplementationReview && !worker.TaskType.Eligibility().RequestedPRReview) || worker.IsTerminated || worker.Metadata.WorkspacePath == "" {
 		return RestoreReviewerResult{}, nil
 	}
 	runs, err := e.store.ListReviewRunsBySession(ctx, review.SessionID)
@@ -1375,7 +1403,11 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 	if review.Slot == "" && selected == review.Harness {
 		config.Permissions = selectedConfig.Permissions
 	}
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewerSlot: review.Slot, ReportOnly: review.Slot != "", ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, AgentConfig: config, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	spec, err := e.restoredReviewPolicy(ctx, worker, LaunchSpec{ReviewerSlot: review.Slot, ReportOnly: review.Slot != "", ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, AgentConfig: config, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	launch, err := e.launcher.RestoreTerminal(ctx, spec)
 	if err != nil {
 		return RestoreReviewerResult{}, fmt.Errorf("restore reviewer: %w", err)
 	}
@@ -1400,7 +1432,7 @@ func (e *Engine) restoreReviewerLocked(
 	config domain.AgentConfig,
 	explicitResume bool,
 ) (RestoreReviewerResult, error) {
-	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview); err != nil {
+	if err := worker.TaskType.Require(worker.TaskType.Eligibility().ImplementationReview || worker.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return RestoreReviewerResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	reviewRows, err := e.store.ListReviewsBySession(ctx, workerID)
@@ -1508,7 +1540,7 @@ func (e *Engine) restoreReviewerLocked(
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseHarness()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{
+	spec, err := e.restoredReviewPolicy(ctx, worker, LaunchSpec{
 		ReviewSessionID:      reviewRow.ID,
 		LaunchID:             launchID,
 		WorkerID:             worker.ID,
@@ -1522,6 +1554,10 @@ func (e *Engine) restoreReviewerLocked(
 		PreviousRuns:         previousRuns,
 		InterfaceMode:        reviewRow.InterfaceMode,
 	})
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
+	launch, err := e.launcher.RestoreTerminal(ctx, spec)
 	if err != nil {
 		restoreErr := fmt.Errorf("restore reviewer: %w", err)
 		if wasExited {
@@ -1699,6 +1735,7 @@ func reviewLaunchSpec(
 	launchID string,
 ) LaunchSpec {
 	return LaunchSpec{
+		Independent:     worker.TaskType == domain.TaskPRReview,
 		RunID:           run.ID,
 		BatchID:         run.BatchID,
 		ReviewSessionID: run.ReviewID,
@@ -1878,7 +1915,7 @@ func (e *Engine) listLocked(ctx stdctx.Context, workerID domain.SessionID, selec
 			active = append(active, reviewerSurface(other))
 		}
 	}
-	prs, err := e.prs.ListPRsBySession(ctx, workerID)
+	prs, err := e.reviewPRs(ctx, workerID)
 	if err != nil {
 		return SessionReviews{}, err
 	}
@@ -2060,7 +2097,7 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 		if ok {
 			handle = review.ReviewerHandleID
 		}
-		prs, err := e.prs.ListPRsBySession(ctx, workerID)
+		prs, err := e.reviewPRs(ctx, workerID)
 		if err != nil {
 			return CancelResult{}, err
 		}
@@ -2107,7 +2144,7 @@ func (e *Engine) Cancel(ctx stdctx.Context, workerID domain.SessionID) (CancelRe
 		run.GithubReviewID = ""
 		cancelled = append(cancelled, run)
 	}
-	prs, err := e.prs.ListPRsBySession(ctx, workerID)
+	prs, err := e.reviewPRs(ctx, workerID)
 	if err != nil {
 		return CancelResult{}, err
 	}

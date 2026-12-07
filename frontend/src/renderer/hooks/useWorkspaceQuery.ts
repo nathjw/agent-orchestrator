@@ -76,6 +76,7 @@ export function toWorkspaceSession(
 	}
 	return {
 		id: session.id,
+ taskType: session.taskType,
 		taskLifecycle: session.taskLifecycle,
 		taskOperationId: session.taskOperationId,
 		taskParentId: session.taskParentId,
