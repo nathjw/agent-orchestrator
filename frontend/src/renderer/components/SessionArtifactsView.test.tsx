@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { aoBridge } from "../lib/bridge";
+import * as hostClients from "../lib/host-clients";
 import { isMacPlatform } from "../lib/platform";
+import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
+import { BackNavigationContext } from "../lib/back-navigation";
 
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
@@ -72,7 +75,7 @@ beforeEach(() => {
 		disconnect() {}
 	});
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("SessionArtifactsView", () => {
 	beforeEach(() => {
@@ -489,12 +492,16 @@ describe("SessionArtifactsView", () => {
 		await vi.waitFor(() => expect(deleteArtifactMock).toHaveBeenCalledWith({ path: "notes.md", sessionId: "sess-1", hostId: undefined }));
 	});
 
-	it("offers a remote media file's history only when its host serves media versions", async () => {
-		const image: SessionArtifact = { kind: "file", name: "chart.png", path: "chart.png", size: 30, updatedAt: "2026-09-20T00:00:00Z" };
-		hostServesMediaVersionsMock.mockReturnValue(true);
+	it.each([true, false])("offers a remote image history after returning to the panel only when supported (%s)", async (supported) => {
+		vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+		const image = galleryImage("chart.png");
+		hostServesMediaVersionsMock.mockReturnValue(supported);
 		renderView(<SessionArtifactsView hostId="remote-1" request={{ key: 1, path: "chart.png" }} session={session([image])} />);
+		expect(screen.getByRole("dialog", { name: "chart.png" })).toHaveClass("h-svh", "w-screen");
+		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
 		await userEvent.click(screen.getByRole("button", { name: "chart.png" }));
-		expect(await screen.findByRole("menuitem", { name: "Version history" })).toBeInTheDocument();
+		expect(Boolean(screen.queryByRole("menuitem", { name: "Version history" }))).toBe(supported);
 		expect(hostServesMediaVersionsMock).toHaveBeenCalledWith(expect.objectContaining({ enabled: true, hostId: "remote-1", path: "chart.png" }));
 		hostServesMediaVersionsMock.mockReturnValue(false);
 	});
@@ -724,6 +731,197 @@ it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restore
 	vi.unstubAllEnvs();
 });
 
+
+function galleryImage(name: string, updatedAt = "2026-11-30T00:00:00Z"): SessionArtifact {
+	return { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt, registered: true };
+}
+
+it.each(["button", "navigation"])("abandons a missing-file request on Back via %s before returning an image to its panel", async (back) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const image = galleryImage("existing.png");
+	const dismissers = new Set<() => void>();
+	const navigation = {
+		register: (dismiss: () => void) => { dismissers.add(dismiss); return () => { dismissers.delete(dismiss); }; },
+		dismiss: () => { dismissers.forEach((dismiss) => dismiss()); return true; },
+		subscribe: () => () => {},
+		hasLayers: () => dismissers.size > 0,
+	};
+	const ui = (files: SessionArtifact[]) => <BackNavigationContext.Provider value={navigation}>
+		<SessionArtifactsView active hostId="host-a" request={{ key: 1, path: "missing.png" }} session={session(files)} />
+	</BackNavigationContext.Provider>;
+	const view = renderView(ui([image]));
+	expect(screen.getByText(/missing.png isn't in this session's artifacts yet/)).toBeInTheDocument();
+	if (back === "button") await user.click(screen.getByRole("button", { name: "Back to artifacts" }));
+	else act(() => { navigation.dismiss(); });
+	await user.click(screen.getByRole("button", { name: /^existing.png/ }));
+	expect(screen.getByRole("dialog", { name: image.name })).toHaveClass("h-svh", "w-screen");
+	await user.click(screen.getByRole("button", { name: "Return to panel" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:existing.png");
+	// Even if the abandoned file arrives, refreshing must leave this panel open.
+	view.rerender(ui([image, galleryImage("missing.png")]));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:existing.png");
+});
+
+it("navigates inspector images in grid order, skipping other files and retaining the open gallery during updates", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png", "2026-12-02T00:00:00Z");
+	const middle = galleryImage("middle.svg", "2026-12-01T00:00:00Z");
+	const last = galleryImage("last.jpg");
+	const hidden = { ...galleryImage("support.png"), registered: false };
+	const view = renderView(<SessionArtifactsView hostId="host-a" session={session([last, hidden, ...artifacts, middle, first])} />);
+	const opener = screen.getByRole("button", { name: /^middle.svg/ });
+	await user.click(opener);
+	const dialog = screen.getByRole("dialog", { name: middle.name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(within(dialog).getByText("2 / 3")).toBeInTheDocument();
+	await user.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+	expect(within(dialog).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("110%");
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(last.name);
+	expect(within(dialog).getByRole("img")).toHaveAttribute("src", `${last.rawUrl}?v=${encodeURIComponent(last.updatedAt)}`);
+	expect(within(dialog).getByRole("button", { name: "Reset zoom" })).toHaveTextContent("100%");
+	expect(within(dialog).getByRole("button", { name: "Next image" })).toBeDisabled();
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(last.name);
+	view.rerender(<SessionArtifactsView hostId="host-a" session={session([galleryImage("new.png", "2026-12-03T00:00:00Z"), last, first])} />);
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(middle.name);
+	await user.click(within(dialog).getByRole("button", { name: "Previous image" }));
+	expect(dialog).toHaveAccessibleName(first.name);
+	expect(dialog).toHaveFocus();
+	expect(within(dialog).getByRole("button", { name: "Previous image" })).toBeDisabled();
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(first.name);
+	await user.keyboard("{ArrowRight}");
+	expect(dialog).toHaveAccessibleName(middle.name);
+	await user.keyboard("{Escape}");
+	expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it.each([false, true])("opens an inspector image request expanded (delayed registration: %s) without reopening on refresh", async (delayed) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png");
+	const second = { ...galleryImage("second.svg"), previousPaths: ["old.svg"] };
+	const request = { key: 1, path: "old.svg" };
+	const ui = (files: SessionArtifact[]) => <ArtifactInspectorStateProvider><SessionArtifactsView hostId="host-a" request={request} session={session(files)} /></ArtifactInspectorStateProvider>;
+	const view = renderView(ui(delayed ? [first] : [first, second]));
+	if (delayed) {
+		expect(screen.queryByRole("dialog")).toBeNull();
+		view.rerender(ui([first, second]));
+	}
+	const dialog = screen.getByRole("dialog", { name: second.name });
+	expect(dialog).toHaveClass("h-svh", "w-screen");
+	expect(screen.queryByTestId("artifact-view")).toBeNull();
+	await user.keyboard("{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(first.name);
+	await user.keyboard("{Escape}");
+	view.rerender(ui([first, second]));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByRole("list")).toBeInTheDocument();
+});
+
+it.each(["dismissed", "navigated"])("does not replay a %s image request on library refresh without a state provider", async (state) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("first.png");
+	const second = galleryImage("second.svg");
+	// ArtifactLibrary allocates a new request object on every query refresh.
+	const ui = (key = 1, hostId = "host-a", sessionId = "sess-1") => <SessionArtifactsView
+		hostId={hostId} request={{ key, path: first.path }}
+		session={{ ...session([{ ...first }, { ...second }]), id: sessionId }} />;
+	const view = renderView(ui());
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	if (state === "dismissed") await user.keyboard("{Escape}");
+	else await user.keyboard("{ArrowRight}");
+	view.rerender(ui());
+	if (state === "dismissed") expect(screen.queryByRole("dialog")).toBeNull();
+	else {
+		const dialog = screen.getByRole("dialog", { name: second.name });
+		expect(dialog).toHaveClass("h-svh", "w-screen");
+		expect(within(dialog).getByText("2 / 2")).toBeInTheDocument();
+	}
+	// A genuinely new request must still open, even for the same path.
+	view.rerender(ui(2));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	await user.keyboard("{Escape}");
+	// Identical request keys on another host or session are independent.
+	view.rerender(ui(2, "host-b"));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+	await user.keyboard("{Escape}");
+	view.rerender(ui(2, "host-b", "sess-2"));
+	expect(screen.getByRole("dialog", { name: first.name })).toBeInTheDocument();
+});
+
+it("opens a linked supporting image alone, while explicit feedback still opens its file view", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const hidden = { ...galleryImage("support.png"), registered: false };
+	const files = [galleryImage("listed.png"), hidden];
+	const view = renderView(<SessionArtifactsView request={{ key: 1, path: hidden.path }} session={session(files)} />);
+	const dialog = screen.getByRole("dialog", { name: hidden.name });
+	expect(within(dialog).queryByRole("button", { name: "Next image" })).toBeNull();
+	await user.keyboard("{ArrowRight}{ArrowLeft}");
+	expect(dialog).toHaveAccessibleName(hidden.name);
+	view.rerender(<SessionArtifactsView request={{ feedback: true, key: 2, path: hidden.path }} session={session(files)} />);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveAttribute("data-feedback-key", "2");
+});
+
+it("keeps saved image preview, download and restore reachable for the navigated image's owner", async () => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const first = galleryImage("a.png");
+	const image = galleryImage("chart.png");
+	const versions = [2, 1].map(version => ({ version, source: "agent", harness: "codex", size: 12,
+		fileFingerprint: String(version), createdAt: `2026-11-0${version}T12:00:00Z` }));
+	const get = vi.fn().mockResolvedValue({ data: { versions } });
+	const post = vi.fn().mockResolvedValue({ data: { versions } });
+	const client = vi.spyOn(hostClients, "clientForSessionHost").mockReturnValue({ GET: get, POST: post } as unknown as ReturnType<typeof hostClients.clientForSessionHost>);
+	const download = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
+	hostServesMediaVersionsMock.mockReturnValue(true);
+	try {
+		const ui = () => <SessionArtifactsView hostId="remote-history" request={{ key: 1, path: first.path }}
+			session={{ ...session([first, image]), id: "image-owner", provider: "codex" }} />;
+		const view = renderView(ui());
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("dialog", { name: image.name })).toHaveClass("h-svh", "w-screen");
+		await user.click(screen.getByRole("button", { name: "Return to panel" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(screen.getByTestId("artifact-view")).toHaveTextContent(`viewer:${image.path}`);
+		await vi.waitFor(() => expect(document.activeElement).toContainElement(screen.getByTestId("artifact-view")));
+		// A refresh must not replace the file/history route with the old image request.
+		view.rerender(ui());
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await user.click(screen.getByRole("button", { name: image.name }));
+		await user.click(screen.getByRole("menuitem", { name: "Version history" }));
+		const history = await screen.findByRole("menu", { name: "Version history" });
+		act(() => within(history).getAllByRole("menuitem")[1].focus());
+		await user.keyboard("{Enter}");
+		expect(await screen.findByRole("img", { name: image.path })).toHaveAttribute("src", `${image.rawUrl}?artifactVersion=1&v=1`);
+		expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/artifact-versions", {
+			params: { path: { sessionId: "image-owner" }, query: { path: image.path } },
+		});
+		expect(client.mock.calls.every(([hostId]) => hostId === "remote-history")).toBe(true);
+		await user.click(screen.getByRole("button", { name: `Download: ${image.name}` }));
+		expect(download).toHaveBeenCalledWith("remote-history", { sessionId: "image-owner", path: image.path, version: 1 });
+		await user.click(screen.getByRole("button", { name: "Restore this version" }));
+		await vi.waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/artifact-versions/restore", {
+			params: { path: { sessionId: "image-owner" } }, body: { path: image.path, version: 1 },
+		}));
+		await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Back to current" })).toBeNull());
+		expect(screen.getByTestId("artifact-view")).toHaveTextContent(`viewer:${image.path}`);
+		await user.click(screen.getByRole("button", { name: "Back to artifacts" }));
+		await user.click(screen.getByRole("button", { name: /^chart.png/ }));
+		expect(screen.getByRole("dialog", { name: image.name })).toHaveClass("h-svh", "w-screen");
+	} finally {
+		client.mockRestore(); download.mockRestore(); hostServesMediaVersionsMock.mockReturnValue(false);
+	}
+});
 
 it("retains image zoom, pan, pinch and native shortcuts when an Assets card opens expanded", async () => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
