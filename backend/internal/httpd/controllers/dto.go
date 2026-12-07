@@ -4677,3 +4677,9 @@ type SetTaskAutoMergeRequest struct {
 
 // DeliverPlanningResultRequest explicitly records final planning evidence.
 type DeliverPlanningResultRequest = domain.PlanningDelivery
+
+// ReviewSettingsRequest updates only the review-specific archive preference.
+type ReviewSettingsRequest struct {
+	ExpectedRevision   int64 `json:"expectedRevision"`
+	AutoArchiveOnMerge *bool `json:"autoArchiveOnMerge"`
+}

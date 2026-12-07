@@ -1110,15 +1110,16 @@ type TaskTerminalInput struct {
 }
 
 type TaskWorkflow struct {
-	TaskID            string
-	Lifecycle         string
-	PreviousLifecycle string
-	Epoch             int64
-	Revision          int64
-	CompletionReason  string
-	CompletedAt       sql.NullTime
-	UpdatedAt         time.Time
-	DeliveryAfter     sql.NullTime
+	TaskID                   string
+	Lifecycle                string
+	PreviousLifecycle        string
+	Epoch                    int64
+	Revision                 int64
+	CompletionReason         string
+	CompletedAt              sql.NullTime
+	UpdatedAt                time.Time
+	DeliveryAfter            sql.NullTime
+	ReviewAutoArchiveOnMerge bool
 }
 
 type UsageBinding struct {

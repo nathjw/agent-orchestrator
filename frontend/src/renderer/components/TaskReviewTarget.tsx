@@ -93,7 +93,7 @@ export function ReviewTargetDetails({
 			: "taskReview.targetHead",
 		{ sha: attempt?.targetSha.slice(0, 12) ?? "—" },
 	);
-	const changed = attempt && target.headSha !== attempt.targetSha;
+	const changed = status === "completed" && attempt && target.headSha && target.headSha !== attempt.targetSha;
 	const changedNotice = changed ? (
 		<p className="flex items-start gap-1.5 text-xs leading-relaxed text-warning">
 			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
@@ -147,6 +147,7 @@ export function ReviewTargetDetails({
 					<GitCommitHorizontal aria-hidden="true" className="size-3 shrink-0" />
 					{head}
 				</p>
+                <p className="text-muted-foreground">{t(`pr.state.${target.state ?? "open"}`)}</p>
 				{changedNotice}
 			</div>
 		);

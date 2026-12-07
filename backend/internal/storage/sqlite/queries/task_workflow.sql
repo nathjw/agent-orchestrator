@@ -91,7 +91,7 @@ WHERE sessions.id=sqlc.arg(task_id) AND (is_terminated<>sqlc.arg(archived) OR ac
 
 -- name: ListTaskCompletionCandidates :many
 SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
-WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type<>'planning'
+WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
 AND NOT EXISTS(SELECT 1 FROM task_operations o WHERE o.task_id=t.task_id AND o.phase NOT IN ('succeeded','failed','cancelled'))
 AND NOT EXISTS(SELECT 1 FROM sessions m WHERE (m.id=t.task_id OR m.task_parent_id=t.task_id)
  AND (m.activity_state NOT IN ('idle','exited') OR m.task_agent_stop_pending=1))

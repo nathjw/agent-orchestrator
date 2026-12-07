@@ -13363,6 +13363,51 @@ paths:
       summary: recoverTaskOperation
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/workflow/review-settings:
+    patch:
+      operationId: setReviewSettings
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersReviewSettingsRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ControllersTaskWorkflowResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+      summary: setReviewSettings
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -19285,6 +19330,19 @@ components:
       required:
       - ok
       type: object
+    ControllersReviewSettingsRequest:
+      properties:
+        autoArchiveOnMerge:
+          type:
+          - "null"
+          - boolean
+        expectedRevision:
+          format: int64
+          type: integer
+      required:
+      - expectedRevision
+      - autoArchiveOnMerge
+      type: object
     ControllersReviewerMemoryResponse:
       properties:
         harness:
@@ -21615,6 +21673,8 @@ components:
           items:
             $ref: '#/components/schemas/DomainPlanningResult'
           type: array
+        reviewAutoArchiveOnMerge:
+          type: boolean
         reviewRequests:
           items:
             $ref: '#/components/schemas/ReviewRequest'
@@ -21630,6 +21690,7 @@ components:
           format: date-time
           type: string
       required:
+      - reviewAutoArchiveOnMerge
       - outputReady
       - taskId
       - lifecycle

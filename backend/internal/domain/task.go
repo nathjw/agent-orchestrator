@@ -66,19 +66,20 @@ var (
 
 // TaskWorkflow is the authoritative lifecycle and current operation of a root task.
 type TaskWorkflow struct {
-	ReviewTarget      *ReviewTarget    `json:"reviewTarget,omitempty"`
-	ReviewRequests    []ReviewRequest  `json:"reviewRequests,omitempty"`
-	PlanningResults   []PlanningResult `json:"planningResults,omitempty"`
-	OutputReady       bool             `json:"outputReady"`
-	TaskID            SessionID        `json:"taskId"`
-	Lifecycle         TaskLifecycle    `json:"lifecycle" enum:"open,completed,archived"`
-	PreviousLifecycle TaskLifecycle    `json:"-"`
-	Epoch             int64            `json:"epoch"`
-	Revision          int64            `json:"revision"`
-	CompletionReason  string           `json:"completionReason,omitempty"`
-	CompletedAt       *time.Time       `json:"completedAt,omitempty"`
-	UpdatedAt         time.Time        `json:"updatedAt"`
-	Operation         *TaskOperation   `json:"operation,omitempty"`
+	ReviewAutoArchiveOnMerge bool             `json:"reviewAutoArchiveOnMerge"`
+	ReviewTarget             *ReviewTarget    `json:"reviewTarget,omitempty"`
+	ReviewRequests           []ReviewRequest  `json:"reviewRequests,omitempty"`
+	PlanningResults          []PlanningResult `json:"planningResults,omitempty"`
+	OutputReady              bool             `json:"outputReady"`
+	TaskID                   SessionID        `json:"taskId"`
+	Lifecycle                TaskLifecycle    `json:"lifecycle" enum:"open,completed,archived"`
+	PreviousLifecycle        TaskLifecycle    `json:"-"`
+	Epoch                    int64            `json:"epoch"`
+	Revision                 int64            `json:"revision"`
+	CompletionReason         string           `json:"completionReason,omitempty"`
+	CompletedAt              *time.Time       `json:"completedAt,omitempty"`
+	UpdatedAt                time.Time        `json:"updatedAt"`
+	Operation                *TaskOperation   `json:"operation,omitempty"`
 }
 
 // TaskOperation persists request identity and transition progress.

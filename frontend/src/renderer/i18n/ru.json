@@ -10,7 +10,7 @@
 	"taskReview.changes": "Запрошены изменения",
 	"taskReview.reviewedHead": "Проверенный коммит: {{sha}}",
 	"taskReview.targetHead": "Целевой коммит: {{sha}}",
-	"taskReview.changed": "Целевой коммит изменился · Ревью нового коммита не запрошено",
+	"taskReview.changed": "Новые коммиты после ревью · Ревью нового коммита не запрошено",
 	"taskReview.verified": "Публикация у провайдера подтверждена",
 	"taskReview.publicationPending": "Публикация у провайдера ожидается",
 	"taskReview.internal": "Только внутреннее ревью",

@@ -32,3 +32,25 @@ SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_p
 -- name: RecordReviewPublication :exec
 UPDATE review_requests SET publication_id=?,publication_error=? WHERE review_requests.id=?
 AND EXISTS(SELECT 1 FROM review_run WHERE review_run.id=review_requests.id AND review_run.status='running');
+
+-- name: ListOpenReviewTargets :many
+SELECT r.* FROM review_targets r JOIN task_workflows t ON t.task_id=r.task_id
+JOIN sessions s ON s.id=r.task_id
+WHERE s.task_type='pr_review' AND s.is_terminated=0 AND (t.lifecycle='open' OR (t.lifecycle='completed' AND t.completion_reason='review_merged'));
+
+-- name: UpdateTaskReviewArchivePreference :exec
+UPDATE task_workflows SET review_auto_archive_on_merge=?,revision=revision+1,updated_at=? WHERE task_id=?;
+
+-- name: ReviewSettlementHeld :one
+SELECT EXISTS(SELECT 1 FROM sessions WHERE (id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id))
+ AND (task_agent_stop_pending=1 OR task_agent_locked=1 OR
+ (is_terminated=0 AND task_agent_archived=0 AND activity_state IN ('active','blocked','waiting_input'))))
+ OR EXISTS(SELECT 1 FROM task_cost_limits WHERE task_id=sqlc.arg(task_id) AND reached=1) AS held;
+
+-- name: ReviewArchiveStopped :one
+SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
+ AND s.is_terminated=0 AND s.task_agent_archived=0 AND s.activity_state='exited') AS stopped;
+
+-- name: ListReviewLiveMembers :many
+SELECT sessions.id FROM sessions WHERE (sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+ AND sessions.is_terminated=0 AND sessions.task_agent_archived=0;

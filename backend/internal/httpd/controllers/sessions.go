@@ -255,6 +255,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Put("/sessions/{sessionId}/interface-transition/{transitionId}/notice-acknowledgement", c.acknowledgeInterfaceTransitionNotice)
 	r.Post("/sessions/{sessionId}/archive-completed", c.archiveCompleted)
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
+	r.Patch("/sessions/{sessionId}/workflow/review-settings", c.reviewSettings)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)
 	r.Post("/sessions/{sessionId}/workflow/deliver", c.deliverPlanningResult)
 	r.Post("/sessions/{sessionId}/workflow/recover", c.recoverTaskOperation)

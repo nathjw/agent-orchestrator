@@ -55,6 +55,12 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			next.ServeHTTP(w, r)
 			return
 		}
+		// This preference admits no execution. Keep revocation available under
+		// holds; storage retains root-type, revision and operation checks.
+		if r.Method == http.MethodPatch && len(parts) == 6 && parts[4] == "workflow" && parts[5] == "review-settings" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		// Input fences must not prevent stopping or archiving an agent. The
 		// existing lifecycle handlers retain their ownership/worktree checks.
 		if r.Method == http.MethodPost && len(parts) == 5 && (parts[4] == "kill" || parts[4] == "exit-agent") {

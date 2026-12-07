@@ -8,7 +8,7 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), host: vi.fn() }));
 vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["host-a"] }));
 vi.mock("../lib/host-clients", () => ({ clientForSessionHost: (host: string) => { api.host(host); return { GET: api.get, POST: api.post }; } }));
 const task: components["schemas"]["DomainTaskWorkflow"] = {
- taskId: "reviewer", lifecycle: "open", epoch: 1, revision: 2, outputReady: false, updatedAt: "2026-12-07T00:00:00Z",
+ taskId: "reviewer", lifecycle: "open", epoch: 1, revision: 2, outputReady: false, reviewAutoArchiveOnMerge: true, updatedAt: "2026-12-07T00:00:00Z",
  reviewTarget: { taskId: "reviewer", projectId: "p", prUrl: "https://github.com/o/r/pull/1", provider: "github", host: "github.com", repo: "o/r", number: 1, title: "A change", headSha: "sha2", updatedAt: "2026-12-07T00:00:00Z" },
  reviewRequests: [{ id: "attempt", taskId: "reviewer", requestId: "first", targetSha: "sha1", status: "completed", publish: false, createdAt: "2026-12-07T00:00:00Z" }],
 };
@@ -17,7 +17,7 @@ it("distinguishes a completed review target from owned PRs and new-head coverage
  render(<ReviewTargetDetails task={task} compact />);
  expect(screen.getByText("Review target")).toBeVisible();
  expect(screen.getByText("Review completed")).toBeVisible();
- expect(screen.getByText(/Target head changed/)).toBeVisible();
+ expect(screen.getByText(/New commits since review/)).toBeVisible();
  expect(screen.getByText("Reviewed head: sha1")).toBeVisible();
 });
 it.each(["failed", "cancelled", "pending", "running"] as const)("does not show %s as completed", status => {
@@ -53,4 +53,11 @@ it("uses the rich PR card with verified metadata and review-specific status", ()
  expect(screen.getByText("+42")).toBeVisible();
  expect(screen.getByText("-7")).toBeVisible();
  expect(screen.queryByText(/merge readiness/i)).toBeNull();
+});
+
+it("keeps closed-without-merge distinct on the board", () => {
+ render(<ReviewTargetDetails compact task={{...task,reviewTarget:{...task.reviewTarget!,state:"closed"}}} />);
+ expect(screen.getByText("closed")).toBeVisible();
+ expect(screen.getByText("Review completed")).toBeVisible();
+ expect(api.post).not.toHaveBeenCalled();
 });

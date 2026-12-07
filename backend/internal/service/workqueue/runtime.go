@@ -423,9 +423,6 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
-	if !task.TaskType.Eligibility().AutoMerge && i.Settings.AutoMerge {
-		return false, nil
-	}
 	if task.TaskType.WithDefault() == domain.TaskPlanning {
 		if !completing {
 			return false, nil
@@ -441,11 +438,30 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		}
 		return r.settledOwnedWork(ctx, i)
 	}
-	// Review completion alone cannot release the task. Confirmed merge and
-	// the ordinary lifecycle transition can settle its queue ownership.
+	// Review delivery settles the assignment independently of retained board visibility.
 	if task.TaskType.WithDefault() == domain.TaskPRReview {
-		if !completing || (task.TaskLifecycle != domain.TaskCompleted && task.TaskLifecycle != domain.TaskArchived) || !reviewPRsSettled(task.PRs) {
+		if !completing {
 			return false, nil
+		}
+		workflow, found, err := r.Store.GetTaskWorkflow(ctx, task.ID)
+		if err != nil {
+			return false, err
+		}
+		if !found || workflow.Operation != nil || !workflow.ReviewDelivered() {
+			return false, nil
+		}
+		if task.TaskAgentLocked || task.TaskAgentStopPending || task.WorkQueueHeld {
+			return false, nil
+		}
+		if ready, err := r.reviewMembersReady(ctx, task); err != nil || !ready {
+			return false, err
+		}
+		if guard, ok := r.Store.(interface {
+			ReviewAssignmentReady(context.Context, domain.SessionID) (bool, error)
+		}); ok {
+			if ready, err := guard.ReviewAssignmentReady(ctx, task.ID); err != nil || !ready {
+				return false, err
+			}
 		}
 		return r.settledOwnedWork(ctx, i)
 	}
@@ -549,6 +565,31 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	return true, nil
 }
 
+// reviewMembersReady verifies live runtimes before an open review task releases
+// its lane. Persisted idle activity alone is not evidence of recovery readiness.
+func (r SessionRuntime) reviewMembersReady(ctx context.Context, task domain.Session) (bool, error) {
+	if !task.IsTerminated && !task.TaskAgentArchived && task.StatusReadiness != "ready" {
+		return false, nil
+	}
+	rows, err := r.Store.ListSessions(ctx, task.ProjectID)
+	if err != nil {
+		return false, err
+	}
+	for _, rec := range rows {
+		if rec.TaskParentID != task.ID || rec.IsTerminated || rec.TaskAgentArchived {
+			continue
+		}
+		member, err := r.Sessions.Get(ctx, rec.ID)
+		if err != nil {
+			return false, err
+		}
+		if member.ID != rec.ID || member.TaskParentID != task.ID || member.StatusReadiness != "ready" {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // settledOwnedWork is shared by milestone completion and incomplete-turn detection.
 func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
 	var requests []domain.CoordinationWork
@@ -618,19 +659,6 @@ func (r SessionRuntime) settledOwnedWork(ctx context.Context, i domain.WorkQueue
 		}
 	}
 	return true, nil
-}
-
-// reviewPRsSettled matches automatic task archival: at least one PR must have
-// merged and none may remain open. Closed, unmerged PRs do not hold the lane.
-func reviewPRsSettled(prs []domain.PRFacts) bool {
-	merged := false
-	for _, pr := range prs {
-		if !pr.Merged && !pr.Closed {
-			return false
-		}
-		merged = merged || pr.Merged
-	}
-	return merged
 }
 
 func allPRsMerged(prs []domain.PRFacts) bool {

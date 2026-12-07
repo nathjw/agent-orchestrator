@@ -16,7 +16,7 @@ import (
 )
 
 func taskWorkflowFromRow(r gen.TaskWorkflow) domain.TaskWorkflow {
-	return domain.TaskWorkflow{TaskID: domain.SessionID(r.TaskID), Lifecycle: domain.TaskLifecycle(r.Lifecycle), PreviousLifecycle: domain.TaskLifecycle(r.PreviousLifecycle), Epoch: r.Epoch, Revision: r.Revision, CompletionReason: r.CompletionReason, CompletedAt: nullTimeToTimePtr(r.CompletedAt), UpdatedAt: r.UpdatedAt}
+	return domain.TaskWorkflow{ReviewAutoArchiveOnMerge: r.ReviewAutoArchiveOnMerge, TaskID: domain.SessionID(r.TaskID), Lifecycle: domain.TaskLifecycle(r.Lifecycle), PreviousLifecycle: domain.TaskLifecycle(r.PreviousLifecycle), Epoch: r.Epoch, Revision: r.Revision, CompletionReason: r.CompletionReason, CompletedAt: nullTimeToTimePtr(r.CompletedAt), UpdatedAt: r.UpdatedAt}
 }
 func taskOperationFromRow(r gen.TaskOperation) domain.TaskOperation {
 	return domain.TaskOperation{ID: r.ID, TaskID: domain.SessionID(r.TaskID), RequestID: r.RequestID, RequestHash: r.RequestHash, Command: domain.TaskCommand(r.Command), Phase: domain.TaskOperationPhase(r.Phase), Epoch: r.Epoch, Revision: r.Revision, Reason: r.Reason, Error: r.Error, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
@@ -134,6 +134,11 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		}
 		if _, err = domain.PlanTaskTransition(taskWorkflowFromRow(row), command); err != nil {
 			return err
+		}
+		if reason == "review_merged" {
+			if err := validateReviewArchive(ctx, q, domain.SessionID(row.TaskID)); err != nil {
+				return err
+			}
 		}
 		if command == domain.TaskComplete && row.Lifecycle == string(domain.TaskOpen) {
 			if err := validateTaskCompletion(ctx, q, domain.SessionID(row.TaskID), reason); err != nil {
@@ -256,6 +261,11 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		if err != nil {
 			return err
 		}
+		if op.Reason == "review_merged" {
+			if err := validateReviewArchive(ctx, q, domain.SessionID(op.TaskID)); err != nil {
+				return err
+			}
+		}
 		if transition.RequireStopped {
 			stopped, err := q.TaskOperationMembersStopped(ctx, gen.TaskOperationMembersStoppedParams{OperationID: id, TaskID: domain.SessionID(op.TaskID)})
 			if err != nil {
@@ -360,6 +370,8 @@ func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.Sessi
 		return validatePlanningCompletion(ctx, q, id, reason)
 	}
 	switch reason {
+	case "review_merged":
+		return validateReviewArchive(ctx, q, id)
 	case "accepted":
 		return nil
 	case "prs_settled":
@@ -433,4 +445,36 @@ func (s *Store) ListTaskCompletionCandidates(ctx context.Context) ([]domain.Sess
 		}
 	}
 	return result, nil
+}
+
+// SetReviewAutoArchive is independent of Auto Merge and can be revoked while
+// stopped or cost-held. Revision and operation ownership still apply.
+func (s *Store) SetReviewAutoArchive(ctx context.Context, id domain.SessionID, enabled bool, revision int64) (domain.TaskWorkflow, error) {
+	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return domain.TaskWorkflow{}, err
+	}
+	defer release()
+	err = s.taskWrite(scoped, id, func(ctx context.Context, q *gen.Queries) error {
+		rec, err := q.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if rec.TaskType != string(domain.TaskPRReview) || rec.TaskParentID.Valid {
+			return domain.ErrTaskTypeIneligible
+		}
+		task, err := q.GetTaskWorkflow(ctx, id)
+		if err != nil {
+			return err
+		}
+		if task.Revision != revision {
+			return domain.ErrTaskChanged
+		}
+		return q.UpdateTaskReviewArchivePreference(ctx, gen.UpdateTaskReviewArchivePreferenceParams{TaskID: string(id), ReviewAutoArchiveOnMerge: enabled, UpdatedAt: time.Now().UTC()})
+	})
+	if err != nil {
+		return domain.TaskWorkflow{}, err
+	}
+	task, _, err := s.GetTaskWorkflow(ctx, id)
+	return task, err
 }

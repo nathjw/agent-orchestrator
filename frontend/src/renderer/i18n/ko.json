@@ -10,7 +10,7 @@
 	"taskReview.changes": "변경 요청됨",
 	"taskReview.reviewedHead": "검토한 커밋: {{sha}}",
 	"taskReview.targetHead": "대상 커밋: {{sha}}",
-	"taskReview.changed": "대상 커밋이 변경됨 · 새 커밋 검토가 요청되지 않음",
+	"taskReview.changed": "검토 이후 새 커밋 · 새 커밋 검토가 요청되지 않음",
 	"taskReview.verified": "공급자 게시 확인됨",
 	"taskReview.publicationPending": "공급자 게시 대기 중",
 	"taskReview.internal": "내부 검토만",

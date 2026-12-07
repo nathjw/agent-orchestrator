@@ -496,3 +496,41 @@ func (m *Manager) waitTaskAgentOperation(ctx context.Context, id domain.SessionI
 		}
 	}
 }
+
+// ArchiveReviewedTarget retains completed review tasks until confirmed merge.
+// Completion admission fences idle agents; active work is never cancelled here.
+// Keep the workspace and transcript intact; automatic review archival performs
+// no checkout cleanup and never reopens a completed or archived task.
+func (m *Manager) ArchiveReviewedTarget(ctx context.Context, id domain.SessionID) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.TaskType != domain.TaskPRReview || rec.TaskParentID != "" || rec.TaskAgentLocked || rec.TaskAgentStopPending || rec.WorkQueueHeld || rec.TaskCostLimitReached {
+		return domain.ErrTaskUnsettled
+	}
+	task, err := m.taskState(ctx, id)
+	if err != nil {
+		return err
+	}
+	if task.Lifecycle == domain.TaskArchived {
+		return nil
+	}
+	if task.Operation != nil {
+		return domain.ErrTaskOperationActive
+	}
+	if !task.ReviewAutoArchiveOnMerge || task.ReviewTarget == nil || !task.ReviewTarget.PR.Merged || !task.ReviewDelivered() {
+		return nil
+	}
+	if task.Lifecycle == domain.TaskOpen {
+		task, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskComplete, Reason: "review_merged", ExpectedRevision: task.Revision})
+		if errors.Is(err, ErrTaskNotSafelyCompleted) {
+			return domain.ErrTaskUnsettled
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: id, RequestID: uuid.NewString(), Command: domain.TaskArchive, Reason: "review_merged", ExpectedRevision: task.Revision})
+	return err
+}
