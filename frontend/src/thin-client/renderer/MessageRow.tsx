@@ -67,7 +67,7 @@ export function MessageRow(props: MessageRowProps) {
 	const label = `${direction} ${name} · ${status}`;
 	const specialized = props.intentContent ?? (props.progress && !metadata ? { text: props.text } : messageIntent(props.text, metadata, props.legacyState));
 	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !batch) || intent === "decision_request";
-	const text = props.text.replace(/^(?::robot:|🤖)\s+/, "");
+	const text = props.text;
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const excerpt = props.reportProjectionMissing ? text : specialized.text;
 	const emptyText = props.reportProjectionMissing ? "" : t("chat.intent.noResponse");

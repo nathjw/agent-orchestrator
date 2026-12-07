@@ -350,3 +350,17 @@ it("moves the same queued incoming source to its accepted steer without duplicat
 	expect(screen.getByText("Work before the correction").compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	expect(row.compareDocumentPosition(screen.getByText("Work after the correction")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+const prefixedFallbacks = [
+	{ sourceKind: "agent_message", intent: "decision_request" },
+	{ sourceKind: "work_result", intent: "response_result" },
+	{ sourceKind: "queue_notice", intent: "workflow_followup", workflow: { state: "started" } },
+];
+it.each(prefixedFallbacks)("keeps a robot prefix visible without redundant Details for $sourceKind", metadata => {
+	const p = presentation(); Object.assign(p.metadata!, metadata);
+	const text = ":robot: Please confirm the rollout.";
+	render(<MessageRow id="prefixed-fallback" text={text} presentation={p} />);
+	expect(document.querySelector("[data-message-body]")).toHaveTextContent("🤖 Please confirm the rollout.");
+	expect(screen.queryByRole("button", { name: /^Details:/ })).toBeNull();
+	expect(document.querySelector("[data-message-diagnostics] pre")).toHaveTextContent(text);
+});

@@ -1,9 +1,10 @@
 import type { Element, ElementContent, Root, Text } from "hast";
+import { emojiForShortcode } from "./emoji-shortcodes";
 
 /** Map decoded visible text back to its bounded AST source segment. */
 export function excerptSourceOffsets(raw: string, value: string, start: number, literal = false): number[] | undefined {
 	const offsets = [start];
-	let visible = "";
+	let decoded = "";
 	for (let i = 0; i < raw.length;) {
 		const begin = i;
 		let token = raw[i++];
@@ -19,10 +20,30 @@ export function excerptSourceOffsets(raw: string, value: string, start: number, 
 				}
 			}
 		} else if (token === "\r") { if (raw[i] === "\n") i++; token = "\n"; }
-		visible += token;
+		decoded += token;
 		for (let k = 0; k < token.length; k++) offsets.push(start + (k === token.length - 1 ? i : begin));
 	}
-	return visible === value ? offsets : undefined;
+	// Literal URL labels and code may retain shortcodes. Keep the direct map
+	// when decoding alone already matches the rendered text.
+	if (decoded === value) return offsets;
+	if (literal) return undefined;
+
+	// Emoji conversion runs on Markdown-decoded text. Compose its boundaries
+	// with the decoder's offsets so escapes/entities inside an alias stay exact.
+	const convertedOffsets = [start];
+	let converted = "", cursor = 0;
+	for (const match of decoded.matchAll(/:[\w+-]+:/g)) {
+		const emoji = emojiForShortcode(match[0]);
+		if (!emoji) continue;
+		converted += decoded.slice(cursor, match.index) + emoji;
+		for (let i = cursor + 1; i <= match.index; i++) convertedOffsets.push(offsets[i]);
+		for (let i = 1; i < emoji.length; i++) convertedOffsets.push(offsets[match.index]);
+		cursor = match.index + match[0].length;
+		convertedOffsets.push(offsets[cursor]);
+	}
+	converted += decoded.slice(cursor);
+	for (let i = cursor + 1; i < offsets.length; i++) convertedOffsets.push(offsets[i]);
+	return converted === value ? convertedOffsets : undefined;
 }
 
 function textSpan(text: Text, base: number): ElementContent {

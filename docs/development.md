@@ -140,6 +140,12 @@ Record other failures with their exact command and error. A subprocess launch
 failure or file-mode assertion alone does not establish an environment defect;
 keep it as an unresolved validation limitation until its cause is established.
 
+## Emoji aliases
+
+Chat rendering uses `gemoji`. After updating that dependency, run `npm run emoji:generate`
+to regenerate the daemon search alias table, and commit it with the lockfile.
+The shared chat-find fixtures verify that search offsets match rendered prose.
+
 ## Desktop artwork
 
 `assets/brand/ruto.svg` and `assets/brand/AO.icon` are the source artwork for the desktop icons and mascot. On macOS with Xcode/Icon Composer, `swift scripts/generate-brand-assets.swift` regenerates the artwork, icon catalog and raster formats. Keep generated `frontend/assets/icon.*` and `Assets.car` with their sources when changing the brand.

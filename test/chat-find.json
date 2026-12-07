@@ -431,5 +431,385 @@
     ],
     "query": "secret",
     "ranges": []
+  },
+  {
+    "name": "emoji shortcodes keep following search offsets",
+    "source": ":robot: ready :tada: :not_an_emoji:",
+    "markdown": true,
+    "query": "ready",
+    "blocks": [
+      "🤖 ready 🎉 :not_an_emoji:"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 3,
+        "end": 8
+      }
+    ]
+  },
+  {
+    "name": "emoji search preserves literal code and URL labels",
+    "source": ":robot: `:robot:`\n\n```text\n:robot:\n```\n\n<https://example.com/:robot:>",
+    "markdown": true,
+    "query": "🤖",
+    "blocks": [
+      "🤖 :robot:",
+      ":robot:\n",
+      "https://example.com/:robot:"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
+    "name": "emoji prose link labels preserve literal destination labels",
+    "source": "[:tada:](https://example.com/:robot:) [https://example.com/:robot:/path](https://example.com/:robot:/path)",
+    "markdown": true,
+    "query": "🎉",
+    "blocks": [
+      "🎉 https://example.com/:robot:/path"
+    ],
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
+    "name": "emoji underscore alias search",
+    "source": ":white_check_mark: ready",
+    "markdown": true,
+    "blocks": [
+      "✅ ready"
+    ],
+    "query": "✅",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 1
+      }
+    ]
+  },
+  {
+    "name": "emoji underscore alias following offset",
+    "source": ":white_check_mark: ready",
+    "markdown": true,
+    "blocks": [
+      "✅ ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 2,
+        "end": 7
+      }
+    ]
+  },
+  {
+    "name": "emoji user underscore alias search",
+    "source": ":white_check_mark: ready",
+    "markdown": true,
+    "blocks": [
+      "✅ ready"
+    ],
+    "query": "✅",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 1
+      }
+    ],
+    "userMarkdown": true
+  },
+  {
+    "name": "emoji user underscore alias following offset",
+    "source": ":white_check_mark: ready",
+    "markdown": true,
+    "blocks": [
+      "✅ ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 2,
+        "end": 7
+      }
+    ],
+    "userMarkdown": true
+  },
+  {
+    "name": "emoji underscore URL label",
+    "source": "[https://example.com/a_b/:robot:/path](https://example.com/a_b/:robot:/path) ready",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/a_b/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 37,
+        "end": 42
+      }
+    ]
+  },
+  {
+    "name": "emoji user underscore URL label",
+    "source": "[https://example.com/a_b/:robot:/path](https://example.com/a_b/:robot:/path) ready",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/a_b/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 37,
+        "end": 42
+      }
+    ],
+    "userMarkdown": true
+  },
+  {
+    "name": "emoji implicit scheme autolink",
+    "source": "www.example.com/:robot:/path ready",
+    "markdown": true,
+    "blocks": [
+      "www.example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 29,
+        "end": 34
+      }
+    ]
+  },
+  {
+    "name": "emoji user implicit scheme autolink",
+    "source": "www.example.com/:robot:/path ready",
+    "markdown": true,
+    "blocks": [
+      "www.example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 29,
+        "end": 34
+      }
+    ],
+    "userMarkdown": true
+  },
+  {
+    "name": "emoji reference URL label",
+    "source": "[https://example.com/:robot:/path][ref] ready\n\n[ref]: https://example.com/:robot:/path",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji collapsed reference URL label",
+    "source": "[https://example.com/:robot:/path][] ready\n\n[https://example.com/:robot:/path]: https://example.com/:robot:/path",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji shortcut reference URL label",
+    "source": "[https://example.com/:robot:/path] ready\n\n[https://example.com/:robot:/path]: https://example.com/:robot:/path",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji entity encoded URL label",
+    "source": "[https://example.com/:robot:?a=1&amp;b=2](https://example.com/:robot:?a=1&amp;b=2) ready",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:?a=1&b=2 ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 36,
+        "end": 41
+      }
+    ]
+  },
+  {
+    "name": "emoji user entity encoded URL label",
+    "source": "[https://example.com/:robot:?a=1&amp;b=2](https://example.com/:robot:?a=1&amp;b=2) ready",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:?a=1&b=2 ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 36,
+        "end": 41
+      }
+    ],
+    "userMarkdown": true
+  },
+  {
+    "name": "emoji formatting and code boundaries",
+    "source": ":rob**ot**: :rob`ot`: :rob[ot](https://example.com): ready",
+    "markdown": true,
+    "blocks": [
+      ":robot: :robot: :robot: ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 24,
+        "end": 29
+      }
+    ]
+  },
+  {
+    "name": "emoji escaped URL destination",
+    "source": "[https://example.com/\\:robot:/path](https://example.com/\\:robot:/path) ready",
+    "markdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented URL following offsets",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 33,
+        "end": 38
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented URL search",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "https://example.com/:robot:/path",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 0,
+        "end": 32
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented URL has no phantom emoji",
+    "source": "    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "🤖",
+    "ranges": []
+  },
+  {
+    "name": "emoji user indented inline boundaries",
+    "source": "    :robot: `:robot:` [https://example.com/:robot:/path](https://example.com/:robot:/path) [go :tada:](https://example.com) ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "🤖 :robot: https://example.com/:robot:/path go 🎉 ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 50,
+        "end": 55
+      }
+    ]
+  },
+  {
+    "name": "emoji user indented multiline paragraphs",
+    "source": "    :white_check_mark: ready\n    `:robot:`\n\n    https://example.com/:robot:/path ready",
+    "markdown": true,
+    "userMarkdown": true,
+    "blocks": [
+      "✅ ready\n:robot:",
+      "https://example.com/:robot:/path ready"
+    ],
+    "query": "ready",
+    "ranges": [
+      {
+        "block": 0,
+        "start": 2,
+        "end": 7
+      },
+      {
+        "block": 1,
+        "start": 33,
+        "end": 38
+      }
+    ]
   }
 ]

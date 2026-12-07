@@ -233,3 +233,9 @@ it.each([["1", true], ["1", false], ["0", false]] as const)("shows queued assign
 	expect(within(files).getByText("attachment-1.txt")).toBeVisible();
 	expect(within(files).getByRole("img")).toHaveAttribute("src", "https://task-host.example/api/v1/sessions/receiving-task/preview/files/.ao/attachments/attachment-2.png");
 });
+
+it("renders emoji shortcodes in system messages while keeping original diagnostics", () => {
+	render(<CoordinationPost text=":robot: System update :tada:" createdAt={createdAt} />);
+	expect(screen.getByTestId("message-content").querySelector("[data-message-body]")).toHaveTextContent("🤖 System update 🎉");
+	expect(screen.getByTestId("message-row").querySelector("pre")).toHaveTextContent(":robot: System update :tada:");
+});

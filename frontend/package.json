@@ -89,6 +89,7 @@
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
 		"dompurify": "3.5.0",
+		"gemoji": "^8.1.0",
 		"github-markdown-css": "^5.9.0",
 		"i18next": "^26.3.6",
 		"katex": "^0.19.1",

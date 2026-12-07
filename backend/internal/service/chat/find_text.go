@@ -22,6 +22,11 @@ import (
 var findMarkdownPool = sync.Pool{New: func() any { return goldmark.New(goldmark.WithExtensions(extension.GFM)) }}
 var findUserMarkdownPool = sync.Pool{New: func() any { return newUserFindMarkdown() }}
 
+type findUserParagraphParser struct{ parser.BlockParser }
+
+// UserMarkdown disables indented code, but still parses inline Markdown in it.
+func (*findUserParagraphParser) CanAcceptIndentedLine() bool { return true }
+
 // newUserFindMarkdown parses the markdown the chat renders in a person's own
 // message (UserMarkdown in ChatMarkdown.tsx): lists, task boxes, block quotes,
 // fenced code, code spans, emphasis and links. Headings, rules, HTML, tables,
@@ -33,13 +38,9 @@ func newUserFindMarkdown() goldmark.Markdown {
 			parser.WithBlockParsers(
 				util.Prioritized(parser.NewListParser(), 300),
 				util.Prioritized(parser.NewListItemParser(), 400),
-				// Indented lines are prose in the bubble; goldmark's paragraph
-				// parser refuses them, so they are parsed as code and projected
-				// back as paragraphs in findMarkdownBlocks.
-				util.Prioritized(parser.NewCodeBlockParser(), 500),
 				util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
 				util.Prioritized(parser.NewBlockquoteParser(), 800),
-				util.Prioritized(parser.NewParagraphParser(), 1000),
+				util.Prioritized(&findUserParagraphParser{BlockParser: parser.NewParagraphParser()}, 1000),
 			),
 			parser.WithInlineParsers(
 				util.Prioritized(parser.NewCodeSpanParser(), 100),
@@ -86,7 +87,23 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 	var body strings.Builder
 	// Where the current block shows its text as written: code spans and link labels.
 	var literal [][2]int
+	// Goldmark splits unmatched delimiters (such as shortcode underscores) into
+	// adjacent text nodes. Convert their complete run, never across AST boundaries.
+	var prose strings.Builder
+	var proseLiteral bool
+	flushProse := func() {
+		if prose.Len() == 0 {
+			return
+		}
+		value := replaceEmojiShortcodes(unescapeFindText(prose.String()))
+		if proseLiteral {
+			literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
+		}
+		body.WriteString(value)
+		prose.Reset()
+	}
 	flush := func() {
+		flushProse()
 		if body.Len() > 0 {
 			block := body.String()
 			if user {
@@ -100,6 +117,9 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 		literal = literal[:0]
 	}
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if _, text := node.(*ast.Text); !text {
+			flushProse()
+		}
 		if !entering {
 			if node.Type() == ast.TypeBlock {
 				flush()
@@ -115,6 +135,14 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			return ast.WalkSkipChildren, nil
 		case *ast.AutoLink:
 			body.Write(n.Label(input))
+		case *ast.Link:
+			if label, ok := findLiteralLinkLabel(n, input); ok {
+				if user {
+					literal = append(literal, [2]int{body.Len(), body.Len() + len(label)})
+				}
+				body.WriteString(label)
+				return ast.WalkSkipChildren, nil
+			}
 		case *ast.FencedCodeBlock:
 			flush()
 			language := strings.ToLower(string(n.Language(input)))
@@ -131,36 +159,23 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 			flush()
 			for i := 0; i < n.Lines().Len(); i++ {
 				line := n.Lines().At(i)
-				if !user {
-					body.Write(line.Value(input))
-					continue
-				}
-				// The bubble renders these lines as paragraphs: each line trimmed,
-				// a blank line starting the next paragraph.
-				value := unescapeFindText(strings.TrimSpace(string(line.Value(input))))
-				if value == "" {
-					flush()
-					continue
-				}
-				if body.Len() > 0 {
-					body.WriteByte('\n')
-				}
-				body.WriteString(value)
+				body.Write(line.Value(input))
 			}
 			flush()
 			return ast.WalkSkipChildren, nil
 		case *ast.Text:
 			value := string(n.Segment.Value(input))
-			// Goldmark retains backslash escapes and entities in ordinary text.
-			_, code := node.Parent().(*ast.CodeSpan)
-			if !code {
-				value = unescapeFindText(value)
+			if _, code := node.Parent().(*ast.CodeSpan); code {
+				if user {
+					literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
+				}
+				body.WriteString(value)
+			} else {
+				proseLiteral = user && findInsideLink(node)
+				prose.WriteString(value)
 			}
-			if user && (code || findInsideLink(node)) {
-				literal = append(literal, [2]int{body.Len(), body.Len() + len(value)})
-			}
-			body.WriteString(value)
 			if n.SoftLineBreak() || n.HardLineBreak() {
+				flushProse()
 				body.WriteByte('\n')
 			}
 		case *ast.String:
@@ -191,6 +206,22 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 	})
 	flush()
 	return blocks
+}
+
+// Compare the complete, decoded plain label, regardless of Goldmark text splits.
+// Formatted labels remain prose; autolinks are handled separately by the walker.
+func findLiteralLinkLabel(link *ast.Link, input []byte) (string, bool) {
+	var label strings.Builder
+	for child := link.FirstChild(); child != nil; child = child.NextSibling() {
+		text, ok := child.(*ast.Text)
+		if !ok || text.SoftLineBreak() || text.HardLineBreak() {
+			return "", false
+		}
+		label.Write(text.Segment.Value(input))
+	}
+	value := unescapeFindText(label.String())
+	destination := unescapeFindText(string(link.Destination))
+	return value, destination == value || strings.HasPrefix(strings.ToLower(value), "www.") && destination == "http://"+value
 }
 
 func findInsideLink(node ast.Node) bool {
