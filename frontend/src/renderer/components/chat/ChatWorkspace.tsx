@@ -1,3 +1,4 @@
+import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
 import { compactMessagePresentation, replacedMessageTools } from "../../../thin-client/renderer/message-row";
@@ -2266,7 +2267,9 @@ function ChatWorkspaceContent({
 							workspacePaths={filePaths}
 						>
 							<ChatImageSourceProvider hostId={activeRemoteHostId} projectId={session?.workspaceId} sessionId={snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} artifacts={session?.artifactFiles}>
-							<ChatHostId.Provider value={activeRemoteHostId}>
+							<TaskResultsProvider sessionId={session?.taskParentId || snapshot.sessionId} hostId={activeRemoteHostId}>
+ <ChatTaskResults hostId={activeRemoteHostId}/>
+ <ChatHostId.Provider value={activeRemoteHostId}>
 							<ChatTokenSkills.Provider value={skills ?? NO_SKILLS}>
 
 								{conversationEmpty ? <ForkTextCopyNotice /> : null}
@@ -2319,7 +2322,7 @@ function ChatWorkspaceContent({
 									arriving={arrivingInChat}
 								/>
 							</ChatTokenSkills.Provider>
-							</ChatHostId.Provider>
+							</ChatHostId.Provider></TaskResultsProvider>
 							</ChatImageSourceProvider>
 						</ChatLinkProvider>
 

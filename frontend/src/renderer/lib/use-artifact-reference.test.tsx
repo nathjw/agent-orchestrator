@@ -1,10 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as hosts from "./host-clients";
 import { artifactReference, type ResourceReference } from "./artifact-reference";
 import { useArtifactReference } from "./use-artifact-reference";
+import { TaskResults } from "../components/TaskResults";
+import { useUiStore } from "../stores/ui-store";
+import type { components } from "../../api/schema";
 
 const bridge = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(), previewUrl: vi.fn() }));
 vi.mock("./bridge", () => ({ aoBridge: { remotes: bridge } }));
@@ -93,4 +96,24 @@ it("uses the staged owner route without artifact or arbitrary-path lookup", asyn
 	await waitFor(() => expect(view.result.current.resolution.status).toBe("resolved"));
 	expect(view.result.current.contentUrl).toBe("http://127.0.0.1:4000/a/api/v1/sessions/child/preview/files/.ao/attachments/attachment-abc.png");
 	expect(get).not.toHaveBeenCalled();
+});
+
+// Exercise the result card through actual identity and version resolution.
+it.each(["plot #?.png", "renamed #?.png"])("keeps live navigation for %s after the presented version is pruned", async path => {
+	get.mockImplementation(async route => route.endsWith("artifact-versions")
+		? { data: { versions: Array.from({ length: 50 }, (_, i) => ({ version: i + 2 })), mediaVersions: true } }
+		: { data: { session: { ...session, artifactFiles: [{ ...artifact, path }] } } });
+	useUiStore.setState({ workspaceFileOpenRequest: null });
+	const task = { taskId: "lead", lifecycle: "open", planningResults: [{ id: "result", current: true, presentationOnly: true,
+		references: [{ kind: "artifact", reference: artifact.path, artifactId: artifact.id, sessionId: "child", projectId: "project", version: 1, caption: "Saved plot" }],
+	}] } as components["schemas"]["DomainTaskWorkflow"];
+	render(<TaskResults task={task} hostId="a" />, { wrapper: wrapper() });
+	const latest = screen.getByRole("button", { name: "View latest" });
+	await waitFor(() => expect(latest).toBeEnabled());
+	await waitFor(() => expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/artifact-versions", expect.objectContaining({ params: { path: { sessionId: "child" }, query: { path } } })));
+	expect(screen.getByRole("button", { name: "Saved plot" })).toBeDisabled();
+	expect(screen.queryByRole("button", { name: "Download: Saved plot" })).not.toBeInTheDocument();
+	fireEvent.click(latest);
+	expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "child", hostId: "a", path, source: "artifact" });
+	expect(bridge.previewUrl).not.toHaveBeenCalled();
 });

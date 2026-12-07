@@ -2695,7 +2695,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Register files in the session's artifact directory as its deliverables */
+        /** Register artifacts and optionally author primary results with supporting evidence */
         post: operations["registerSessionArtifacts"];
         delete?: never;
         options?: never;
@@ -7296,13 +7296,19 @@ export interface components {
         };
         DomainPlanningReference: {
             artifactId?: string;
+            caption?: string;
             conversationId?: string;
+            fingerprint?: string;
+            group?: string;
             /** @enum {string} */
             kind: "artifact" | "response" | "proposal";
             projectId?: string;
             reference: string;
             sessionId?: string;
+            supporting?: components["schemas"]["DomainPlanningReference"][];
             turnId?: string;
+            /** Format: int64 */
+            version?: number;
         };
         DomainPlanningResult: {
             current: boolean;
@@ -7311,9 +7317,11 @@ export interface components {
             /** Format: int64 */
             epoch: number;
             id: string;
+            presentationOnly?: boolean;
             references: components["schemas"]["DomainPlanningReference"][];
             summary: string;
             taskId: string;
+            turnId?: string;
         };
         DomainReviewLaunch: {
             autoArchiveOnMerge?: null | boolean;
@@ -8272,8 +8280,9 @@ export interface components {
         };
         RegisterArtifactsRequest: {
             /** @description Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it. */
-            paths: string[];
+            paths?: string[];
             requestId?: string;
+            results?: components["schemas"]["DomainPlanningReference"][];
             show?: boolean;
             title?: string;
         };
@@ -8287,6 +8296,7 @@ export interface components {
             /** @description The requested paths, relative to the artifact directory. */
             registered: string[];
             requestId: string;
+            results?: components["schemas"]["DomainPlanningReference"][];
         };
         ReloadConversationMCPServersResponse: {
             servers: components["schemas"]["ConversationMCPServerPayload"][];
@@ -8588,6 +8598,8 @@ export interface components {
             previousPaths?: string[];
             rawUrl?: string;
             registered?: boolean;
+            /** @description Captured content fingerprint when size and modification time still match the saved version. */
+            sha256?: string;
             /** Format: int64 */
             size: number;
             /** Format: date-time */

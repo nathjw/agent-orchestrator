@@ -167,7 +167,9 @@ describe("SessionArtifactsView", () => {
 		const { container } = renderView(<SessionArtifactsView session={session(pages)} />);
 
 		await vi.waitFor(() => expect(container.querySelectorAll("iframe")).toHaveLength(4));
-		expect(screen.getAllByRole("listitem")).toHaveLength(6);
+		expect(screen.getAllByRole("listitem")).toHaveLength(4);
+ await userEvent.click(screen.getByRole("button", { name: "Show all files (6)" }));
+ expect(screen.getAllByRole("listitem")).toHaveLength(6);
 		expect(screen.getAllByTitle("No preview available")).toHaveLength(2);
 		expect(fetch).toHaveBeenCalledTimes(4);
 	});
@@ -503,6 +505,7 @@ describe("SessionArtifactsView", () => {
 		const image: SessionArtifact = { kind: "file", name: "chart.png", path: "chart.png", size: 30, updatedAt: "2026-09-20T00:00:00Z", registered: true };
 		const archive: SessionArtifact = { kind: "file", name: "bundle.zip", path: "bundle.zip", size: 30, updatedAt: "2026-09-20T00:00:00Z", registered: true };
 		renderView(<SessionArtifactsView session={session([...artifacts, image, archive])} />);
+ await userEvent.click(screen.getByRole("button", { name: /Show all files/ }));
 
 		await userEvent.click(screen.getByRole("button", { name: /^plan\.md/ }));
 		expect(screen.queryByRole("button", { name: "Version history" })).not.toBeInTheDocument();

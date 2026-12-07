@@ -681,6 +681,7 @@ type SessionView struct {
 
 // SessionArtifactView is one inferred file artifact for a session.
 type SessionArtifactView struct {
+	SHA256 string `json:"sha256,omitempty" description:"Captured content fingerprint when size and modification time still match the saved version."`
 	// ID is the artifact's identity. It stays the same when the file is
 	// renamed or moved; empty for a file AO has not tracked yet.
 	ID        string                     `json:"id,omitempty"`
@@ -711,15 +712,17 @@ type SessionArtifactView struct {
 // RegisterArtifactsRequest is the body of POST
 // /api/v1/sessions/{sessionId}/artifact-registrations.
 type RegisterArtifactsRequest struct {
-	Show      bool     `json:"show,omitempty"`
-	Title     string   `json:"title,omitempty" maxLength:"200"`
-	RequestID string   `json:"requestId,omitempty" maxLength:"128"`
-	Paths     []string `json:"paths" description:"Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it."`
+	Results   []domain.PlanningReference `json:"results,omitempty"`
+	Show      bool                       `json:"show,omitempty"`
+	Title     string                     `json:"title,omitempty" maxLength:"200"`
+	RequestID string                     `json:"requestId,omitempty" maxLength:"128"`
+	Paths     []string                   `json:"paths,omitempty" description:"Files or bundle directories in the session's artifact directory: absolute paths, or paths relative to it."`
 }
 
 // RegisterArtifactsResponse reports what a registration did, so the agent can
 // see what stays unlisted.
 type RegisterArtifactsResponse struct {
+	Results        []domain.PlanningReference `json:"results,omitempty"`
 	RequestID      string                     `json:"requestId"`
 	Artifacts      []domain.ArtifactReference `json:"artifacts"`
 	Partial        bool                       `json:"partial"`

@@ -265,6 +265,8 @@ vi.mock("./ChatWorkspace", async () => {
 });
 
 import { SessionChatSurface } from "./SessionChatSurface";
+import { TaskResults } from "../TaskResults";
+import type { components } from "../../../api/schema";
 import {
 	peekSessionSearchReveal,
 	requestSessionSearchReveal,
@@ -481,6 +483,17 @@ describe("SessionChatSurface pending switch effort", () => {
 });
 
 describe("SessionChatSurface search reveal", () => {
+	it("consumes a remote saved-response card click in the matching transcript", async () => {
+		useUiStore.setState({ chatMessageFocusRequest: null });
+		const task = { taskId: "owner", lifecycle: "open", planningResults: [{ id: "result", current: true, presentationOnly: true,
+			references: [{ kind: "response", reference: "answer-id", sessionId: session.id, projectId: session.workspaceId, caption: "Saved findings" }],
+		}] } as components["schemas"]["DomainTaskWorkflow"];
+		render(<Wrapper client={new QueryClient()}><TaskResults task={task} hostId="remote-1" /><SessionChatSurface session={session} hostId="remote-1" /></Wrapper>);
+		await userEvent.click(screen.getByRole("link", { name: "Saved findings" }));
+		await waitFor(() => expect(screen.getByTestId("annotation-request")).toHaveTextContent("answer-id"));
+		expect(useUiStore.getState().chatMessageFocusRequest).toBeNull();
+	});
+
 	it("forwards a search result's matched message to the timeline", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		// A palette result hands its match over before navigating here.

@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -195,5 +197,47 @@ func TestArtifactPresentToolUsesRegistrationEndpoint(t *testing.T) {
 	_ = json.Unmarshal([]byte(capture.body), &input)
 	if result.IsError || capture.path != "/api/v1/sessions/worker-1/artifact-registrations" || !input.Show || input.RequestID != "tool-1" {
 		t.Fatalf("result=%+v request=%+v path=%s", result, input, capture.path)
+	}
+}
+
+func TestArtifactPrimaryAndEvidenceUseRegistrationOperation(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	var got artifactRegisterRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"registered":["report.md","before.png"],"results":[],"artifacts":[]}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "artifact", "add", "report.md", "before.png", "--show", "--primary", "report.md", "--support", "before.png", "--request-id", "hierarchy")
+	if err != nil || len(got.Results) != 1 || got.Results[0].Reference != "report.md" || got.Results[0].Supporting[0].Reference != "before.png" || got.RequestID != "hierarchy" {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+func TestArtifactMetadataOnlyConversationResult(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	file := filepath.Join(t.TempDir(), "results.json")
+	if err := os.WriteFile(file, []byte(`[{"kind":"response","reference":"saved-message","caption":"Findings"}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var got artifactRegisterRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Error(err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(artifactRegisterResponse{Results: got.Results})
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "artifact", "add", "--results-file", file, "--request-id", "response")
+	if err != nil || len(got.Paths) != 0 || len(got.Results) != 1 || got.Results[0].Kind != "response" || !strings.Contains(out, "workflow state unchanged") {
+		t.Fatalf("got=%+v out=%s err=%v", got, out, err)
 	}
 }

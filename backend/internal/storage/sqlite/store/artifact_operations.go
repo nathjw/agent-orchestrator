@@ -51,8 +51,38 @@ func (s *Store) CompleteArtifactOperation(ctx context.Context, id domain.Session
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		if len(result.Results) > 0 {
+			session, e := q.GetSession(ctx, id)
+			if e != nil {
+				return e
+			}
+			taskID := id
+			if session.TaskParentID.Valid {
+				taskID = domain.SessionID(session.TaskParentID.String)
+			}
+			task, e := q.GetTaskWorkflow(ctx, taskID)
+			if e != nil {
+				return e
+			}
+			refs, e := validateResultReferences(ctx, q, taskID, result.Results)
+			if e != nil {
+				return e
+			}
+			result.Results = refs
+			encoded, e := json.Marshal(refs)
+			if e != nil {
+				return e
+			}
+			if e := q.InsertResultPresentation(ctx, gen.InsertResultPresentationParams{ID: uuid.NewString(), TaskID: string(taskID), RequestID: "presentation:" + string(id) + ":" + result.RequestID, RequestHash: row.InputJson, Epoch: task.Epoch, Summary: "Results", ReferencesJson: string(encoded), DeliveredAt: now, TurnID: row.TurnID.String}); e != nil {
+				return e
+			}
+		}
 		for i := range result.Artifacts {
 			ref := &result.Artifacts[i]
+			if len(result.Results) > 0 {
+				ref.Presentation, ref.Reason = "panel_only", "result_area"
+				continue
+			}
 			if ref.Presentation != "inline" {
 				continue
 			}
@@ -148,4 +178,16 @@ func (s *Store) CommitRenderOperation(ctx context.Context, id domain.SessionID, 
 		}
 		return q.FinishArtifactOperation(ctx, gen.FinishArtifactOperationParams{SessionID: string(id), RequestID: key, ResultJson: result})
 	})
+}
+
+// ValidatePresentationReferences checks result ownership without declaring delivery.
+func (s *Store) ValidatePresentationReferences(ctx context.Context, id domain.SessionID, refs []domain.PlanningReference) ([]domain.PlanningReference, error) {
+	rec, err := s.qr.GetSession(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if rec.TaskParentID.Valid {
+		id = domain.SessionID(rec.TaskParentID.String)
+	}
+	return validateResultReferences(ctx, s.qr, id, refs)
 }

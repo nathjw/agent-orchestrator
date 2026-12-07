@@ -103,3 +103,23 @@ func TestSnapshotSessionKeepsEveryFileNow(t *testing.T) {
 		t.Fatalf("report.md versions after a second call = %d", len(vs))
 	}
 }
+
+func TestTrackFingerprintOnlyDescribesUnchangedCapturedBytes(t *testing.T) {
+	h := newHarness(t)
+	h.write("plan.md", "first")
+	h.tick()
+	h.tick()
+	rows, err := h.store.ListSessionArtifacts(h.ctx, h.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := h.cap.Track(h.ctx, h.sess, rows)
+	if err != nil || len(files) != 1 || files[0].SHA256 != sha256Hex("first") {
+		t.Fatalf("captured fingerprint: %+v %v", files, err)
+	}
+	h.write("plan.md", "changed bytes")
+	files, err = h.cap.Track(h.ctx, h.sess, rows)
+	if err != nil || len(files) != 1 || files[0].SHA256 != "" {
+		t.Fatalf("stale fingerprint: %+v %v", files, err)
+	}
+}

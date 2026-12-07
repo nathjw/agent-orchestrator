@@ -59,6 +59,7 @@ function toSessionArtifact(artifact: components["schemas"]["SessionArtifact"]): 
 		size: artifact.size,
 		updatedAt: artifact.updatedAt,
 		registered: artifact.registered,
+		sha256: artifact.sha256,
 		...(artifact.previousPaths?.length ? { previousPaths: artifact.previousPaths } : {}),
 	};
 }

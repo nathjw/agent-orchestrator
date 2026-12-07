@@ -1,3 +1,4 @@
+import { InspectorTaskResults, useResultWorkflow } from "./TaskResults";
 import { useArtifactInspectorState } from "../lib/artifact-inspector-state";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -544,7 +545,11 @@ export function SessionArtifactsView({
 	const artifacts = useMemo(() => sortedArtifacts(session.artifactFiles ?? []), [session.artifactFiles]);
 	// The grid lists deliverables only. `artifacts` stays whole, so a link to any
 	// other file of the session still opens below.
-	const listedArtifacts = useMemo(() => deliverableArtifacts(artifacts), [artifacts]);
+	const resultWorkflow = useResultWorkflow(session.taskParentId || session.id, hostId);
+ const hasResults = Boolean(resultWorkflow.data?.planningResults?.length);
+ const [allFiles, setAllFiles] = useState(false);
+ useEffect(() => setAllFiles(false), [session.id, hostId]);
+ const listedArtifacts = useMemo(() => deliverableArtifacts(artifacts), [artifacts]);
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
 			(artifact.kind === "html" && (artifact.inlineUrl && artifact.rawUrl))
@@ -827,6 +832,7 @@ export function SessionArtifactsView({
 					<ArtifactZoomControls controller={zoomController} />
 				</div>}
 			</ChatImageDialog>
+			<InspectorTaskResults sessionId={session.taskParentId || session.id} hostId={hostId}/>
 			<div className="flex h-8 shrink-0 items-center gap-0.5 pl-3 pr-1 text-sm text-muted-foreground">
 				{renderBreadcrumb ? renderBreadcrumb() : <span className="min-w-0 flex-1 truncate">{t("artifacts.title")}</span>}
 				{/* The artifact directory is on this machine only for a local session. */}
@@ -842,9 +848,11 @@ export function SessionArtifactsView({
 			) : artifacts.length === 0 ? (
 				<PanelMessage>{t("artifacts.sessionEmpty")}</PanelMessage>
 			) : (
-				<ul ref={grid.listRef} className="board-scrollbar grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto px-3 pb-3 pt-1">
-					<GridSpacer height={grid.before} />
-					{listedArtifacts.slice(grid.start, grid.end).map((artifact) => {
+				<div className="flex min-h-0 flex-1 flex-col">
+ <button type="button" aria-expanded={allFiles} className="mx-3 mb-2 text-left text-sm underline" onClick={() => setAllFiles(value => !value)}>{allFiles ? t("results.fewerFiles") : t("results.showFiles", { total: listedArtifacts.length })}</button>
+ <ul ref={grid.listRef} className="board-scrollbar grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto px-3 pb-3 pt-1">
+					<GridSpacer height={allFiles ? grid.before : 0} />
+					{(allFiles ? listedArtifacts.slice(grid.start, grid.end) : hasResults ? [] : listedArtifacts.slice(0, 4)).map((artifact) => {
 						const row = artifactRow(artifact);
 						return (
 							<ArtifactGalleryCard
@@ -867,8 +875,8 @@ export function SessionArtifactsView({
 							/>
 						);
 					})}
-					<GridSpacer height={grid.after} />
-				</ul>
+					<GridSpacer height={allFiles ? grid.after : 0} />
+				</ul></div>
 			)}
 		</div>
 	);

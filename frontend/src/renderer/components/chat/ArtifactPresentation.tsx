@@ -1,3 +1,5 @@
+import { useTaskResults } from "../TaskResults";
+import { resultEntries } from "../../../../../packages/shared/artifacts/results";
 import { useUiStore } from "../../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../../types/workspace";
 import { connectionRevisionForHost, subscribeConnectedHosts } from "../../lib/host-clients";
@@ -29,11 +31,15 @@ function OwnerMetadata({ owner, receive }: { owner: ReferenceOwner; receive: (ke
 /** Built from the timeline's visible-item priority, independent of child mount/effect order and virtualization. */
 export function TurnArtifactPresentations({ items, children, turnKey = "", retain }: { items: ConversationItem[]; children: ReactNode; turnKey?: string; retain?: (turnKey: string, lease: symbol, retained: boolean) => void }) {
 	const owner = useChatReferenceOwner();
+ const results = useTaskResults();
 	const renderMath = useUiStore(state => state.renderMath);
 	const retainFrame = useMemo(() => (lease: symbol, active: boolean) => retain?.(turnKey, lease, active), [retain, turnKey]);
 	const candidates = useMemo(() => {
 		const entries: Candidate[] = [];
 		if (!owner) return entries;
+  for (const {result,reference} of resultEntries(results?.planningResults??[]).current) {
+   for(const ref of [reference,...(reference.supporting??[])]) if(ref.kind==="artifact") entries.push({placement:`result:${result.id}`,reference:{...owner,projectId:ref.projectId,sessionId:ref.sessionId!,kind:"artifact",path:ref.reference,artifactId:ref.artifactId,savedVersion:ref.version||undefined,savedFingerprint:ref.fingerprint}});
+  }
 		for (const item of items) {
 			if (item.kind === "message" && item.role === "assistant" && item.origin === "provider") {
 				for (const link of authoredArtifacts(item.text, renderMath)) entries.push({ placement: `${item.id}:${link.offset}`, reference: artifactReference(link.href, owner.hostId)! });
@@ -48,7 +54,7 @@ export function TurnArtifactPresentations({ items, children, turnKey = "", retai
 			}
 		}
 		return entries;
-	}, [items, renderMath, owner?.hostId, owner?.projectId, owner?.sessionId]);
+	}, [items, results, renderMath, owner?.hostId, owner?.projectId, owner?.sessionId]);
 	const owners = useMemo(() => [...new Map(candidates.map(candidate => [ownerKey(candidate.reference), candidate.reference])).values()], [candidates]);
 	const [metadata, setMetadata] = useState<Record<string, SessionArtifact[] | undefined>>({});
 	const receive = useMemo(() => (key: string, files: SessionArtifact[] | undefined) => setMetadata(previous => previous[key] === files ? previous : { ...previous, [key]: files }), []);

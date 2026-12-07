@@ -11,10 +11,11 @@ var ErrArtifactUnsettled = errors.New("artifact file changed during capture")
 // ArtifactPresentInput identifies an exact retry. Reusing RequestID with a
 // different payload is a conflict; completed outcomes survive turn/daemon changes.
 type ArtifactPresentInput struct {
-	Paths     []string `json:"paths"`
-	Show      bool     `json:"show"`
-	Title     string   `json:"title,omitempty"`
-	RequestID string   `json:"requestId"`
+	Results   []PlanningReference `json:"results,omitempty"`
+	Paths     []string            `json:"paths,omitempty"`
+	Show      bool                `json:"show"`
+	Title     string              `json:"title,omitempty"`
+	RequestID string              `json:"requestId"`
 }
 
 // ArtifactReference is agent-safe: Href is canonical, never a transport capability.
@@ -36,6 +37,7 @@ type ArtifactReference struct {
 
 // ArtifactPresentResult preserves successful registration independently of display.
 type ArtifactPresentResult struct {
+	Results        []PlanningReference `json:"results,omitempty"`
 	RequestID      string              `json:"requestId"`
 	Registered     []string            `json:"registered"`
 	OtherFiles     int                 `json:"otherFiles"`

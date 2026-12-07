@@ -22,7 +22,12 @@ export function artifactContentRoot(rawUrl: string | undefined, path: string): s
 /** `savedVersion` reads that kept version of the file instead of its current content. */
 export function artifactContentUrl(sessionId: string, path: string, rawUrl?: string, savedVersion?: number): string | undefined {
 	if (!rawUrl) return undefined;
-	const versioned = (url: string) => savedVersion === undefined ? url : `${url}${url.includes("?") ? "&" : "?"}artifactVersion=${savedVersion}`;
+	const versioned = (url: string) => {
+		if (savedVersion === undefined) return url;
+		const parsed = new URL(url);
+		parsed.searchParams.set("artifactVersion", String(savedVersion));
+		return parsed.toString();
+	};
 	try {
 		const { hostname } = new URL(rawUrl);
 		if (!hostname.startsWith("ao-preview-artifact.") || !hostname.endsWith(".localhost")) return versioned(rawUrl);

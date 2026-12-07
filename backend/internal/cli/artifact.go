@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,9 +32,10 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	var show, asJSON bool
-	var title, requestID string
+	var title, requestID, primary, resultsFile string
+	var support []string
 	add := &cobra.Command{
-		Use:   "add <path>...",
+		Use:   "add [path]...",
 		Short: "Register files in the artifact directory as deliverables",
 		Long: "Register files or bundle directories in this session's artifact directory as\n" +
 			"its deliverables. Only registered files are listed as artifacts. Other files\n" +
@@ -43,9 +45,9 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			"registered; a copy is a new file.",
 		Example: `  ao artifact add report.html
   ao artifact add brand.html icons/app.icon`,
-		Args: func(cmd *cobra.Command, args []string) error {
-			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
-				return usageError{err}
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 && resultsFile == "" {
+				return usageError{errors.New("provide paths or --results-file")}
 			}
 			return nil
 		},
@@ -53,9 +55,34 @@ func newArtifactCommand(ctx *commandContext) *cobra.Command {
 			if title != "" && (!show || len(args) != 1) {
 				return usageError{errors.New("--title requires --show and exactly one path")}
 			}
-			return ctx.artifactAddOptions(cmd.Context(), cmd.OutOrStdout(), artifactRegisterRequest{Paths: args, Show: show, Title: title, RequestID: requestID}, asJSON)
+			input := artifactRegisterRequest{Paths: args, Show: show, Title: title, RequestID: requestID}
+			if resultsFile != "" {
+				if primary != "" || len(support) > 0 {
+					return usageError{errors.New("use --results-file or --primary/--support")}
+				}
+				raw, err := os.ReadFile(resultsFile)
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal(raw, &input.Results); err != nil {
+					return usageError{err}
+				}
+			}
+			if primary != "" {
+				ref := domain.PlanningReference{Kind: "artifact", Reference: primary}
+				for _, path := range support {
+					ref.Supporting = append(ref.Supporting, domain.PlanningReference{Kind: "artifact", Reference: path})
+				}
+				input.Results = []domain.PlanningReference{ref}
+			} else if len(support) > 0 {
+				return usageError{errors.New("--support requires --primary")}
+			}
+			return ctx.artifactAddOptions(cmd.Context(), cmd.OutOrStdout(), input, asJSON)
 		},
 	}
+	add.Flags().StringVar(&primary, "primary", "", "Primary artifact path; references an already registered file or one in this call")
+	add.Flags().StringArrayVar(&support, "support", nil, "Supporting artifact path in authored order (repeatable, with --primary)")
+	add.Flags().StringVar(&resultsFile, "results-file", "", "JSON array of primary result references with captions, groups and supporting references")
 	add.Flags().BoolVar(&show, "show", false, "Present registered files in the active Chat turn")
 	add.Flags().StringVar(&title, "title", "", "Presentation title (one path, with --show)")
 	add.Flags().StringVar(&requestID, "request-id", "", "Exact retry identity; reuse with identical arguments")
@@ -161,8 +188,11 @@ func (c *commandContext) readTextArtifact(ctx context.Context, id, file string) 
 
 func (c *commandContext) registerArtifactRequest(ctx context.Context, input artifactRegisterRequest) (artifactRegisterResponse, error) {
 	var response artifactRegisterResponse
-	if len(input.Paths) == 0 || len(input.Paths) > domain.MaxArtifactRegistrationPaths || len(input.RequestID) > 128 || utf8.RuneCountInString(input.Title) > 200 || (input.Title != "" && (!input.Show || len(input.Paths) != 1)) {
+	if (len(input.Paths) == 0 && len(input.Results) == 0) || len(input.Paths) > domain.MaxArtifactRegistrationPaths || len(input.RequestID) > 128 || utf8.RuneCountInString(input.Title) > 200 || (input.Title != "" && (!input.Show || len(input.Paths) != 1)) {
 		return response, usageError{errors.New("invalid artifact arguments: title requires --show and one path; title limit 200 characters, request ID limit 128 bytes")}
+	}
+	if err := domain.ValidateResultReferences(input.Results); err != nil {
+		return response, usageError{err}
 	}
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
@@ -205,7 +235,12 @@ func (c *commandContext) artifactAddOptions(ctx context.Context, out io.Writer, 
 // left unregistered do not appear as artifacts, and nothing else says so.
 func artifactAddSummary(r artifactRegisterResponse) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Registered %s.\n", strings.Join(r.Registered, ", "))
+	if len(r.Registered) > 0 {
+		fmt.Fprintf(&b, "Registered %s.\n", strings.Join(r.Registered, ", "))
+	}
+	if len(r.Results) > 0 {
+		fmt.Fprintf(&b, "Presented %d primary result(s) with authored evidence; workflow state unchanged.\n", len(r.Results))
+	}
 	if r.OtherFiles > 0 {
 		noun := "files stay"
 		if r.OtherFiles == 1 {

@@ -1,3 +1,6 @@
+import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import type { components } from "../../../api/schema";
+import * as taskResults from "../TaskResults";
 import { captureExcerptSnapshot, renderedExcerptRange } from "../../lib/chat-excerpt-snapshot";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -203,4 +206,13 @@ it("a retained render owns the visual when its canonical link is repeated", asyn
  await screen.findByTitle("Kept page");
  expect(document.querySelectorAll("iframe")).toHaveLength(1);
  expect(screen.getByRole("link", { name: "Again" })).toBeVisible();
+});
+
+it("curated results suppress matching previews without requiring an active presentation turn", async () => {
+ files = toWorkspaceSession({id:"owner",artifactFiles:[{...file("before.png"),sha256:"sha"}]} as unknown as components["schemas"]["ControllersSessionView"],{id:"project",name:"Project"}).artifactFiles!;
+ vi.spyOn(taskResults,"useTaskResults").mockReturnValue({taskId:"owner",planningResults:[{id:"curated",current:true,presentationOnly:true,references:[{kind:"artifact",reference:"before.png",artifactId:"before.png",sessionId:"owner",projectId:"project",version:1,fingerprint:"sha"}]}]} as ReturnType<typeof taskResults.useTaskResults>);
+ render(view([message(`[Before](${href("before.png")})`)],true));
+ await waitFor(()=>expect(screen.queryByTestId("thumbnail")).toBeNull());
+ expect(screen.getByRole("link",{name:"Before"})).toBeVisible();
+ expect(screen.queryByRole("button",{name:"Open image: Before"})).toBeNull();
 });
