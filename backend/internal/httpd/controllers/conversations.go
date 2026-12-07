@@ -1105,8 +1105,8 @@ func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversat
 }
 
 func conversationContent(req SendConversationMessageRequest) ([]ports.ChatContent, *attachmentError) {
-	if len(req.Excerpts)+len(req.FileReferences) > 8 {
-		return nil, &attachmentError{"CHAT_ANNOTATION_LIMIT", "At most eight annotations may be attached"}
+	if len(req.Excerpts)+len(req.FileReferences) > chatsvc.MaxMessageAnnotations {
+		return nil, &attachmentError{"CHAT_ANNOTATION_LIMIT", fmt.Sprintf("At most %d annotations may be attached", chatsvc.MaxMessageAnnotations)}
 	}
 
 	spawnInputs := make([]AttachmentInput, 0, len(req.Attachments))

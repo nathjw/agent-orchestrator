@@ -9070,7 +9070,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Send a message to a chat session's agent
+      summary: Send a message with up to 25 combined chat/file annotations to a chat
+        session's agent
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/conversation/models:
@@ -24121,12 +24122,20 @@ components:
         continuation:
           type: boolean
         excerpts:
+          description: Chat excerpts; excerpts and fileReferences share a combined
+            limit of 25 annotations per message. Existing text and payload byte limits
+            also apply.
           items:
             $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          maxItems: 25
           type: array
         fileReferences:
+          description: Captured file references; excerpts and fileReferences share
+            a combined limit of 25 annotations per message. Existing per-file and
+            payload byte limits also apply.
           items:
             $ref: '#/components/schemas/ConversationFileReferenceRequest'
+          maxItems: 25
           type: array
         resources:
           items:
@@ -24201,8 +24210,11 @@ components:
         clientMessageId:
           type: string
         references:
+          description: Up to 25 chat excerpts per side question, subject to existing
+            text and payload byte limits.
           items:
             $ref: '#/components/schemas/ConversationExcerptReferenceRequest'
+          maxItems: 25
           type: array
         resources:
           items:

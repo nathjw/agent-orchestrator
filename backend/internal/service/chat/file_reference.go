@@ -17,8 +17,8 @@ import (
 var (
 	// ErrFileReferenceInvalid rejects invalid or foreign-session captured context.
 	ErrFileReferenceInvalid = errors.New("invalid captured file reference")
-	// ErrAnnotationLimit rejects more than eight combined chat/file annotations.
-	ErrAnnotationLimit = errors.New("at most eight annotations may be attached")
+	// ErrAnnotationLimit rejects more than MaxMessageAnnotations combined chat/file annotations.
+	ErrAnnotationLimit = fmt.Errorf("at most %d annotations may be attached", MaxMessageAnnotations)
 )
 
 // FileReferenceQuotedPath marks the prompt format in the existing content text
@@ -88,7 +88,7 @@ func validateFileReferenceContent(msg ports.ChatUserMessage, sessionID string) e
 			return fmt.Errorf("%w: %w", ErrFileReferenceInvalid, err)
 		}
 	}
-	if count > 8 {
+	if count > MaxMessageAnnotations {
 		return ErrAnnotationLimit
 	}
 	return nil
@@ -202,7 +202,7 @@ func replayFileReferences(raw string) ([]ports.ChatContent, bool) {
 		if kind != "file_reference" || internal {
 			continue
 		}
-		if ref == nil || len(captures) >= 8 {
+		if ref == nil || len(captures) >= MaxMessageAnnotations {
 			incomplete = true
 			continue
 		}

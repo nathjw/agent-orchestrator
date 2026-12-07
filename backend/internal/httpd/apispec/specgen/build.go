@@ -1360,7 +1360,7 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/messages", id: "sendSessionConversationMessage", tag: "conversations",
-			summary:    "Send a message to a chat session's agent",
+			summary:    "Send a message with up to 25 combined chat/file annotations to a chat session's agent",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.SendConversationMessageRequest{},
 			resps: []respUnit{

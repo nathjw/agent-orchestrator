@@ -87,10 +87,10 @@ it("accepts a 70 KiB question and captured excerpt when opening another local si
 
 it("reports an oversized recovered draft outside the React state updater", async () => {
 	const hook = await setup();
-	const references = Array.from({ length: 8 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index}`, role: "assistant" }));
+	const references = Array.from({ length: 25 }, (_, index): ChatDraftExcerptReference => ({ id: `ref-${index}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${index}`, role: "assistant" }));
 	drafts.set("destination-1", JSON.stringify({ ...emptySideChatDraft(), references }));
 	await act(async () => {
-		await expect(hook.result.current.create({ ...references[0], id: "ninth", text: "another quote" })).rejects.toThrow("chat.draft.annotationLimit");
+		await expect(hook.result.current.create({ ...references[0], id: "twenty-sixth", text: "another quote" })).rejects.toThrow("chat.draft.annotationLimit");
 	});
 	expect(hook.result.current.activeId).toBe("source");
 	expect(JSON.parse(drafts.get("destination-1")!).references).toEqual(references);
@@ -333,4 +333,18 @@ it.each(["/side", "/side explain files"])("sends literal %s to the current side 
  expect(creations.size).toBe(0);
  expect(requests).toHaveLength(1);
  expect(requests[0]).toMatchObject({text});
+});
+
+
+it("accepts 25 side-chat excerpts and refuses the 26th", async () => {
+ const hook = await setup();
+ for (let i = 0; i < 25; i++) {
+  await act(async () => { await hook.result.current.addReference("source", { id: `ref-${i}`, conversationId: "main", messageId: "answer", revision: 1, text: `quote ${i}`, role: "assistant" }); });
+ }
+ await act(async () => {
+  await expect(hook.result.current.addReference("source", { id: "extra", conversationId: "main", messageId: "answer", revision: 1, text: "extra quote", role: "assistant" })).rejects.toThrow("chat.draft.annotationLimit");
+ });
+ await act(async () => { await hook.result.current.send("source", "compare"); });
+ expect(requests[0]).toMatchObject({ references: expect.any(Array) });
+ expect((requests[0] as { references: unknown[] }).references).toHaveLength(25);
 });

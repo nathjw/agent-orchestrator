@@ -36,11 +36,12 @@ var (
 )
 
 const (
-	maxExcerptReferences   = 8
+	// MaxMessageAnnotations bounds the combined chat excerpts and file references.
+	MaxMessageAnnotations  = 25
 	maxExcerptTextBytes    = 24 * 1024
 	maxExcerptCommentRunes = 4 * 1024
 	// Each excerpt carries its source turn so a short selection keeps its
-	// meaning. Long turns are truncated so eight excerpts cannot flood the
+	// meaning. Long turns are truncated to bound each excerpt’s contribution to the
 	// provider prompt or the durable delivery row.
 	maxExcerptPairedTextBytes = 16 * 1024
 )
@@ -1658,8 +1659,8 @@ func hydrateExcerptReferences(ctx context.Context, controller *Controller, msg *
 // validateExcerptReferences checks what can be checked without the transcript,
 // so a send queued before its controller starts is bounded the same way.
 func validateExcerptReferences(excerpts []ports.ChatExcerptReference, conversationID string) error {
-	if len(excerpts) > maxExcerptReferences {
-		return fmt.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
+	if len(excerpts) > MaxMessageAnnotations {
+		return fmt.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, MaxMessageAnnotations)
 	}
 	total, rawTotal := 0, 0
 	for _, excerpt := range excerpts {

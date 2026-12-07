@@ -326,7 +326,7 @@ describe("captured chat excerpts", () => {
 	it.each([LOCAL_CHAT_MESSAGE_BYTES])("accepts exactly %i UTF-8 bytes and rejects one byte more", (limit) => {
 		const ref = { text: "引用", snapshot: { version: 1, rawText: "**引用**", captureMode: "exact" as const } };
 		const file = captureFileReference({ path: "code.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, "s");
-		for (const [refs, files] of [[[], []], [[ref], []], [[], [file]]] as const) {
+		for (const [refs, files] of [[[], []], [[ref], []], [[], [file]], [Array.from({ length: 13 }, () => ref), Array.from({ length: 12 }, () => file)]] as const) {
 			const available = limit - utf8Bytes(formatNumberedAnnotations(refs, files));
 			const question = "🙂".repeat(Math.floor(available / 4)) + "x".repeat(available % 4);
 			expect(utf8Bytes(question + formatNumberedAnnotations(refs, files))).toBe(limit);
@@ -345,4 +345,17 @@ describe("captured chat excerpts", () => {
 		expect(formatSnapshotExcerpt(fitted[0])).toContain("quote");
 		expect(rich.snapshot.turn).toBeDefined();
 	});
+});
+
+
+it("checks the shared 25-annotation boundary without relaxing excerpt byte limits", () => {
+ const refs = Array.from({ length: 25 }, () => ({ text: "quote", snapshot: { version: 1, rawText: "quote", captureMode: "exact" as const } }));
+ expect(excerptSizeError(refs)).toBeUndefined();
+ expect(excerptSizeError([...refs, refs[0]])).toBe("chat.draft.annotationLimit");
+ const file = captureFileReference({ path: "a.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code" }] }, "s");
+ expect(excerptSizeError(refs.slice(1), [file])).toBeUndefined();
+ expect(excerptSizeError(refs, [file])).toBe("chat.draft.annotationLimit");
+ const oversized = "x".repeat(24 * 1024 - 24 * 5 + 1);
+ expect(excerptSizeError([{ ...refs[0], text: oversized }, ...refs.slice(1)])).toBe("chat.draft.excerptTextLimit");
+ expect(excerptSizeError([{ ...refs[0], snapshot: { ...refs[0].snapshot, rawText: oversized } }, ...refs.slice(1)])).toBe("chat.draft.excerptSourceLimit");
 });

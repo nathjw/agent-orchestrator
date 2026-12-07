@@ -182,3 +182,21 @@ restart. The hold blocks queued input, agent starts, reviews and queue completio
 Raise or remove the limit after shutdown, then explicitly resume the task. Costs
 arrive asynchronously from harnesses, so delayed reporting and in-flight calls can
 overshoot the limit; this is an observed-spend stop, not a provider billing cap.
+
+## Chat annotation limits
+
+A message can attach up to 25 annotations in total, combining chat excerpts and
+captured file references. Side questions can attach up to 25 chat excerpts.
+The count does not increase the size budgets: selected excerpt text and captured
+raw source each have a separate combined 24 KiB UTF-8 limit, comments are limited
+to 4,096 characters each at the API (1,000 in the selection editor), and captured
+source turns retain the 16 KiB per-role
+budget (plus a truncation marker). Legacy side-reference context remains capped
+at 512 KiB combined.
+
+The composer still fits the complete expanded message into 128 KiB, dropping
+optional captured-turn context first and rejecting it if required content alone
+is too large. Each captured file remains limited to 8,000 characters including
+row separators, with at most 700 characters per row. The daemon's HTTP body and
+image limits are unchanged. Twenty-five large annotations may therefore require
+smaller selections or separate messages.

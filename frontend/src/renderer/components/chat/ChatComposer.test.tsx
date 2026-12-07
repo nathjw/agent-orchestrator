@@ -3695,3 +3695,38 @@ describe("unsent message strip", () => {
 		expect(onSend).not.toHaveBeenCalled();
 	});
 });
+
+
+it("accepts the 25th mixed annotation and refuses the 26th file selection", async () => {
+ const sessionId = "annotation-count-selection";
+ const refs = Array.from({ length: 24 }, (_, i) => ({ ...EXCERPTS[0], id: `ref-${i}` }));
+ writeChatExcerptReferences(sessionId, refs);
+ const onSend = vi.fn().mockResolvedValue(undefined);
+ render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferencesEnabled />);
+ const file = captureFileReference({ path: "a.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId);
+ act(() => { expect(sendReferenceToChat(sessionId, file)).toBe(true); });
+ act(() => { expect(sendReferenceToChat(sessionId, { ...file, id: "extra", path: "b.ts" })).toBe(false); });
+ expect(screen.getByText("You can attach up to 25 annotations. Remove one before adding another.")).toBeInTheDocument();
+ expect(readChatSessionDraft(sessionId).composer.fileReferences).toHaveLength(1);
+ const field = screen.getByLabelText("Message the agent");
+ await typeInComposer(field, "compare");
+ fireEvent.keyDown(field, { key: "Enter" });
+ await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+ expect(onSend.mock.calls[0][4]).toHaveLength(24);
+ expect(onSend.mock.calls[0][5]).toHaveLength(1);
+});
+
+it("rejects a restored draft with 26 mixed annotations without losing it", async () => {
+ const sessionId = "annotation-count-restored";
+ writeChatExcerptReferences(sessionId, Array.from({ length: 25 }, (_, i) => ({ ...EXCERPTS[0], id: `ref-${i}` })));
+ writeChatFileReferences(sessionId, [captureFileReference({ path: "a.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId)]);
+ const onSend = vi.fn();
+ render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferencesEnabled />);
+ const field = screen.getByLabelText("Message the agent");
+ await typeInComposer(field, "compare");
+ fireEvent.keyDown(field, { key: "Enter" });
+ await screen.findByText("You can attach up to 25 annotations. Remove one before adding another.");
+ expect(onSend).not.toHaveBeenCalled();
+ expect(readChatSessionDraft(sessionId).composer.excerpts).toHaveLength(25);
+ expect(readChatSessionDraft(sessionId).composer.fileReferences).toHaveLength(1);
+});
