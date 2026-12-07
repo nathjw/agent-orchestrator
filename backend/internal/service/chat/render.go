@@ -25,8 +25,8 @@ import (
 
 const (
 	// The CLI inlines an agent's local images, so a page is far larger than
-	// the 1 MiB HTML file the agent writes.
-	maxRenderHTMLBytes  = 25 << 20
+	// the 5 MiB HTML source file the agent writes.
+	maxRenderHTMLBytes  = renderpage.MaxExpandedBytes
 	maxRenderTitleRunes = 200
 	minRenderHeight     = 80
 	maxRenderHeight     = 2000

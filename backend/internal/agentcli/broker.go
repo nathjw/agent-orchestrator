@@ -107,7 +107,7 @@ func (b *Broker) Serve(ctx context.Context, handler http.Handler) error {
 			return
 		}
 		var env envelope
-		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxEnvelope))
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestEnvelope))
 		result := errorReply(http.StatusBadRequest, "AGENT_CLI_REQUEST", "Invalid agent CLI request")
 		if err == nil && readJSON(data, &env) == nil {
 			result = b.call(r.Context(), handler, env)

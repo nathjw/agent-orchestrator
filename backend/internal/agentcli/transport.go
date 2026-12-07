@@ -50,12 +50,13 @@ func (t *transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Body != nil {
 		source = r.Body
 	}
-	body, err := io.ReadAll(io.LimitReader(source, maxBody+1))
+	limit := requestBodyLimit(r.Method, r.URL.RequestURI())
+	body, err := io.ReadAll(io.LimitReader(source, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > maxBody {
-		return nil, fmt.Errorf("agent CLI request exceeds %d bytes", maxBody)
+	if len(body) > limit {
+		return nil, fmt.Errorf("agent CLI request exceeds %d bytes", limit)
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
@@ -162,11 +163,12 @@ func (t *transport) fileCall(ctx context.Context, nonce string, encoded []byte) 
 }
 
 func readFile(root *os.Root, name string) ([]byte, error) {
+	limit := fileEnvelopeLimit(name)
 	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxEnvelope {
+	if !info.Mode().IsRegular() || info.Size() > int64(limit) {
 		return nil, fmt.Errorf("invalid or oversized CLI envelope")
 	}
 	f, err := root.Open(name)
@@ -174,15 +176,15 @@ func readFile(root *os.Root, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck // read failure is reported directly
-	data, err := io.ReadAll(io.LimitReader(f, maxEnvelope+1))
-	if len(data) > maxEnvelope {
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if len(data) > limit {
 		return nil, fmt.Errorf("CLI envelope exceeds size limit")
 	}
 	return data, err
 }
 
 func writeFile(root *os.Root, name string, data []byte) error {
-	if strings.ContainsAny(name, "/\\") || len(data) > maxEnvelope {
+	if strings.ContainsAny(name, "/\\") || len(data) > fileEnvelopeLimit(name) {
 		return fmt.Errorf("invalid CLI envelope")
 	}
 	random := make([]byte, 16)

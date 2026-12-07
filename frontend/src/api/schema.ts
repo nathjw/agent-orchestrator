@@ -8124,7 +8124,7 @@ export interface components {
             artifact?: boolean;
             /** @description First-paint frame height in CSS pixels, clamped to 80-2000; the frame then fits the page. */
             height?: number;
-            /** @description A complete, self-contained HTML document, at most 25 MiB. */
+            /** @description A complete, self-contained HTML document after local image embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880 UTF-8 bytes). */
             html: string;
             /** @description Short name for the page. */
             title: string;

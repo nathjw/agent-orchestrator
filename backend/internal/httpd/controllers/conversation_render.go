@@ -64,7 +64,7 @@ func (c *ConversationsController) publishRender(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req PublishRenderRequest
-	if !decodeConversationBody(w, r, &req) {
+	if !decodeConversationBodyLimit(w, r, &req, renderpage.MaxPublishBodyBytes) {
 		return
 	}
 	result, err := svc.PublishRender(r.Context(), sessionID(r), chatsvc.RenderInput{

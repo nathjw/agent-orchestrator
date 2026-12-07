@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -128,7 +130,7 @@ func TestRenderRefusesOversizedFilesBeforeSending(t *testing.T) {
 	writeRunFileFor(t, cfg, srv)
 
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
-		"render", writePage(t, make([]byte, 1<<20+1)), "--title", "x")
+		"render", writePage(t, []byte(sizedRenderHTML(maxRenderFileBytes+1, "x"))), "--title", "x")
 	if err == nil || capture.called {
 		t.Fatalf("err=%v called=%v; want a size error and no request", err, capture.called)
 	}
@@ -202,4 +204,121 @@ type renderCapture struct {
 	path   string
 	method string
 	called bool
+}
+
+// sizedRenderHTML generates valid HTML with an exact UTF-8 byte count.
+func sizedRenderHTML(size int, fill string) string {
+	const prefix, suffix = "<!doctype html><html><body><!--", "--></body></html>"
+	n := size - len(prefix) - len(suffix)
+	return prefix + strings.Repeat(fill, n/len(fill)) + strings.Repeat("x", n%len(fill)) + suffix
+}
+
+func TestRenderSourceLimitsAgreeAcrossCLIAndMCP(t *testing.T) {
+	for _, fill := range []string{"x", "界", "<&>"} {
+		for _, size := range []int{1_702_477, maxRenderFileBytes - 1, maxRenderFileBytes, maxRenderFileBytes + 1} {
+			t.Run(fmt.Sprintf("%s/%d", fill, size), func(t *testing.T) {
+				t.Setenv("AO_SESSION_ID", "aa-47")
+				cfg := setConfigEnv(t)
+				srv, capture := renderServer(t, http.StatusCreated, `{"renderId":"r1"}`)
+				writeRunFileFor(t, cfg, srv)
+				page := sizedRenderHTML(size, fill)
+				if fill == "x" && size == 1_702_477 {
+					page = comparisonRenderHTML(size)
+				}
+				if len(page) != size {
+					t.Fatal("fixture byte count")
+				}
+				for _, native := range []bool{false, true} {
+					capture.called = false
+					if native {
+						reply := runMCP(t, mcpCall("html_render", map[string]any{"html": page, "title": "Boundary"}))[0]
+						if reply.Error != nil || reply.Result.IsError != (size > maxRenderFileBytes) {
+							t.Fatalf("native result: error=%v isError=%v", reply.Error, reply.Result.IsError)
+						}
+					} else {
+						_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+							"render", writePage(t, []byte(page)), "--title", "Boundary")
+						wantExit := 0
+						if size > maxRenderFileBytes {
+							wantExit = 2
+						}
+						if ExitCode(err) != wantExit {
+							t.Fatalf("exit=%d err=%v", ExitCode(err), err)
+						}
+					}
+					if capture.called != (size <= maxRenderFileBytes) {
+						t.Fatalf("native=%v called=%v", native, capture.called)
+					}
+					if capture.called {
+						var req renderAPIRequest
+						if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+							t.Fatal(err)
+						}
+						if req.HTML != page {
+							t.Fatalf("native=%v changed HTML bytes", native)
+						}
+						if fill == "<&>" && len(capture.body) < 5*len(page) {
+							t.Fatal("fixture did not exercise JSON escaping")
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestRenderFileGrowthIsBounded(t *testing.T) {
+	path := writePage(t, []byte("<p>small</p>"))
+	original := openRenderFile
+	t.Cleanup(func() { openRenderFile = original })
+	openRenderFile = func(name string) (*os.File, error) {
+		// Growth occurs after the path's stat and before the bounded read.
+		if err := os.WriteFile(name, []byte(sizedRenderHTML(maxRenderFileBytes+1, "x")), 0o600); err != nil {
+			return nil, err
+		}
+		return original(name)
+	}
+	_, err := readRenderFile(path)
+	if ExitCode(err) != 2 || !strings.Contains(err.Error(), "5242880 bytes") {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestRenderFileAndAPIFailureExitCodes(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := renderServer(t, http.StatusInternalServerError, `{"code":"RENDER_FAILED","message":"store failed","requestId":"q1"}`)
+	writeRunFileFor(t, cfg, srv)
+	for _, tc := range []struct {
+		name, path string
+		exit       int
+		called     bool
+	}{
+		{"missing", filepath.Join(t.TempDir(), "missing.html"), 2, false},
+		{"directory", t.TempDir(), 2, false},
+		{"API failure", writePage(t, []byte("<p>page</p>")), 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture.called = false
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "render", tc.path, "--title", "Page")
+			if ExitCode(err) != tc.exit || capture.called != tc.called {
+				t.Fatalf("err=%v called=%v", err, capture.called)
+			}
+			if tc.called && !strings.Contains(err.Error(), "RENDER_FAILED) [request q1]") {
+				t.Fatalf("lost API error: %v", err)
+			}
+		})
+	}
+}
+
+// A self-contained comparison like a screenshot-heavy report, without using
+// another session's data or checking a multi-megabyte fixture into Git.
+func comparisonRenderHTML(size int) string {
+	page := "<!doctype html><html><body><h1>Synthetic comparison</h1>"
+	for _, label := range []string{"Before", "After"} {
+		svg := `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180"><text x="10" y="90">` + label + "</text><!--" + strings.Repeat("x", size/3) + "--></svg>"
+		page += "<figure><figcaption>" + label + `</figcaption><img src="data:image/svg+xml;base64,` + base64.StdEncoding.EncodeToString([]byte(svg)) + `"></figure>`
+	}
+	page += "</body></html>"
+	return page + "<!--" + strings.Repeat("x", size-len(page)-7) + "-->"
 }

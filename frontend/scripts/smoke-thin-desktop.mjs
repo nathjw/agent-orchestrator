@@ -129,7 +129,16 @@ const artifactImagesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_ONLY === "
 const artifactImagesBaseline = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_BASELINE === "1";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1" || artifactImagesFocus;
 const chatImagesBaseline = process.env.AO_THIN_SMOKE_CHAT_IMAGES_BASELINE === "1";
-const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1";
+const renderSourceBytes = Number(process.env.AO_THIN_SMOKE_RENDER_SOURCE_BYTES ?? 0);
+assert.ok(renderSourceBytes === 0 || (renderSourceBytes >= 10000 && renderSourceBytes <= 5 * 1024 * 1024));
+const renderPreviewFocus = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_ONLY === "1" || renderSourceBytes > 0;
+function renderSourceFixture() {
+	const svg = (label, color) => `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180"><rect width="640" height="180" fill="${color}"/><text x="24" y="90" fill="white" font-size="28">${label}</text><!--${"x".repeat(Math.floor(renderSourceBytes / 3))}--></svg>`;
+	const image = (label, color) => `<figure><figcaption>${label}</figcaption><img alt="${label}" style="width:100%" src="data:image/svg+xml;base64,${Buffer.from(svg(label, color)).toString("base64")}"></figure>`;
+	const html = `<!doctype html><html><body style="font-family:sans-serif;background:#17212b;color:#fff"><h1>Synthetic comparison · ${renderSourceBytes.toLocaleString("en-US")} bytes</h1><div style="display:flex">${image("Before", "#444e65")}${image("After", "#276759")}</div><label>Preview notes <input aria-label="Preview notes"></label><script>document.body.dataset.scriptRan='yes';fetch('https://render-capacity.invalid/probe').then(()=>document.body.dataset.network='allowed',()=>document.body.dataset.network='blocked');</script></body></html>`;
+	return html + "<!--" + "x".repeat(renderSourceBytes - Buffer.byteLength(html) - 7) + "-->";
+}
+const renderSourceHTML = renderSourceBytes ? renderSourceFixture() : undefined;
 const renderPreviewBaseline = process.env.AO_THIN_SMOKE_RENDER_PREVIEW_BASELINE === "1";
 const renderPreviewRunning = renderPreviewFocus && !renderPreviewBaseline;
 const chatLinksFocus = process.env.AO_THIN_SMOKE_CHAT_LINKS_ONLY === "1";
@@ -614,7 +623,7 @@ const server = createServer(async (req, res) => {
 
  if(path === "/api/v1/sessions/smoke-session/renders/smoke-render"){
   res.writeHead(200,{"content-type":"text/html","content-security-policy":"sandbox allow-scripts allow-forms; worker-src 'none'"});
-  return res.end("<!doctype html><html><body><h1>Remote page works</h1><label>Preview notes <input aria-label='Preview notes'></label><script>document.body.dataset.scriptRan='yes';</script></body></html>");
+  return res.end(renderSourceHTML ?? "<!doctype html><html><body><h1>Remote page works</h1><label>Preview notes <input aria-label='Preview notes'></label><script>document.body.dataset.scriptRan='yes';</script></body></html>");
  }
  if(path.startsWith("/api/v1/sessions/smoke-library-child/preview/files/") || path.startsWith("/api/v1/sessions/smoke-standalone/preview/files/")){
   res.writeHead(200,{"content-type":"text/markdown"});return res.end(path.includes("smoke-library-child")?"# Archived research output\nRetained artifact.":"# Standalone artifact output\nRetained scratch artifact.");
@@ -2021,6 +2030,14 @@ try {
 		const frame = page.locator('iframe[title="Remote rendered page"]');
 		const notes = page.frameLocator('iframe[title="Remote rendered page"]').getByRole("textbox", { name: "Preview notes" });
 		await expect(notes).toBeVisible({ timeout: 45000 });
+		if (renderSourceBytes) {
+			assert.equal(Buffer.byteLength(renderSourceHTML), renderSourceBytes);
+			const body = page.frameLocator('iframe[title="Remote rendered page"]').locator("body");
+			await expect(body).toHaveAttribute("data-script-ran", "yes");
+			await expect(body).toHaveAttribute("data-network", "blocked");
+			await expect.poll(() => page.frameLocator('iframe[title="Remote rendered page"]').locator("img").evaluateAll(images => images.every(image => image.complete && image.naturalWidth > 0))).toBe(true);
+			assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
+		}
 		await notes.fill("Kept preview state");
 		await page.screenshot({ path: join(evidence, `render-preview-inline-${renderPreviewBaseline ? "before" : "after"}.png`) });
 		await page.getByRole("button", { name: "Expand preview", exact: true }).click();
@@ -2036,6 +2053,18 @@ try {
 			await checkSize();
 			assert.equal(await page.evaluate(() => document.fullscreenElement !== null), false);
 			await expect(notes).toHaveValue("Kept preview state");
+			if (renderSourceBytes) {
+				await page.getByRole("button", { name: "Reduce preview", exact: true }).click();
+				await expect(dialog).toHaveCount(0);
+				await expect(notes).toHaveValue("Kept preview state");
+				await page.getByRole("button", { name: "Expand preview", exact: true }).focus();
+				await page.keyboard.press("Enter");
+				await checkSize();
+				await expect(notes).toHaveValue("Kept preview state");
+				assert.deepEqual(errors, []);
+				console.log(JSON.stringify({ scope: "Large render source", sourceBytes: renderSourceBytes, ok: true, osSandbox: sandbox.enabled, network: "blocked", evidence, errors }));
+				return;
+			}
 			const previewUrl = page.url();
 			const input = await page.context().newCDPSession(page);
 			await input.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "back", buttons: 8, clickCount: 1 });
@@ -2083,7 +2112,7 @@ try {
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/interrupt")), false, "Closing an HTML preview must not interrupt the running agent");
 		assert.deepEqual(errors, []);
 		assert.equal(requests.some(([method, path]) => method === "POST" && path.endsWith("/conversation/messages")), false);
-		console.log(JSON.stringify({ scope: "Full-app HTML preview", baseline: renderPreviewBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		console.log(JSON.stringify({ scope: "Full-app HTML preview", sourceBytes: renderSourceBytes, baseline: renderPreviewBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (artifactImagesFocus) {

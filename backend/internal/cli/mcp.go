@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 )
@@ -23,8 +22,9 @@ import (
 
 const (
 	mcpDefaultProtocolVersion = "2025-06-18"
-	// maxMCPHTMLChars is T3's cap on a tool's html argument.
-	maxMCPHTMLChars = 512_000
+	// JSON may encode each source byte as six bytes; leave bounded room for
+	// the RPC wrapper, title and other arguments.
+	maxMCPMessageBytes = 6*maxRenderFileBytes + (64 << 10)
 )
 
 var mcpProtocolVersions = []string{mcpDefaultProtocolVersion, "2025-03-26", "2024-11-05"}
@@ -63,7 +63,10 @@ func (c *commandContext) serveMCP(ctx context.Context, in io.Reader, out io.Writ
 	reader := bufio.NewReader(in)
 	encoder := json.NewEncoder(out)
 	for {
-		line, readErr := reader.ReadBytes('\n')
+		line, readErr := readMCPLine(reader)
+		if readErr != nil && !errors.Is(readErr, io.EOF) {
+			return readErr
+		}
 		if line = bytes.TrimSpace(line); len(line) > 0 {
 			if resp := c.handleMCP(ctx, line); resp != nil {
 				if err := encoder.Encode(resp); err != nil {
@@ -74,8 +77,20 @@ func (c *commandContext) serveMCP(ctx context.Context, in io.Reader, out io.Writ
 		if errors.Is(readErr, io.EOF) {
 			return nil
 		}
-		if readErr != nil {
-			return readErr
+	}
+}
+
+// readMCPLine bounds allocation even for an unterminated message.
+func readMCPLine(reader *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(line)+len(part) > maxMCPMessageBytes {
+			return nil, fmt.Errorf("MCP message exceeds %d bytes", maxMCPMessageBytes)
+		}
+		line = append(line, part...)
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err
 		}
 	}
 }
@@ -151,8 +166,8 @@ func readMCPToolArgs(raw json.RawMessage) (mcpToolArgs, string, error) {
 			return args, "", fmt.Errorf("invalid arguments: %w", err)
 		}
 	}
-	if utf8.RuneCountInString(args.HTML) > maxMCPHTMLChars || len(args.HTML) > maxRenderFileBytes {
-		return args, "", fmt.Errorf("html is too long; the limit is %d characters and %d bytes", maxMCPHTMLChars, maxRenderFileBytes)
+	if len(args.HTML) > maxRenderFileBytes {
+		return args, "", fmt.Errorf("html is too long; the source limit is %d UTF-8 bytes (5 MiB)", maxRenderFileBytes)
 	}
 	sessionID, err := renderSessionID()
 	return args, sessionID, err
@@ -190,10 +205,10 @@ func (c *commandContext) callHTMLRender(ctx context.Context, raw json.RawMessage
 // The tool text follows T3's html tools, with AO's own rules from
 // skillassets/using-ao/commands/render.md.
 const (
-	mcpPageRules = `Write one self-contained HTML document with inline <style> and <script>. ` +
+	mcpPageRules = `Write one self-contained HTML document with inline <style> and <script>, at most 5 MiB (5,242,880 UTF-8 bytes) before image embedding. ` +
 		`Remote https:// resources, such as a CDN chart library, load as they are; relative URLs do not resolve. ` +
 		`A local image written as an absolute path (src="/abs/shot.png", CSS url(/abs/bg.webp), or a JS string) ` +
-		`is put into the page: PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, or ICO, up to 10 MiB each.`
+		`is put into the page: PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, or ICO, up to 10 MiB each, with a 25 MiB limit for the expanded page.`
 	mcpLayoutGuide = `The frame is borderless on the thread background, as wide as the reply column, and its left edge lines up with your text. ` +
 		`Use a fluid width with no outer padding, card, border, or banner title: the page is part of your reply. ` +
 		`An expanded page opens in a dialog up to 1024 px wide that fits its height, and Orchestrator centers a top-level block that has a maximum width. ` +
@@ -207,9 +222,11 @@ const (
 		`Use the variables, not hard-coded colors, so the page reads correctly in both themes.`
 )
 
+// JSON Schema counts characters; every supported UTF-8 source has no more
+// characters than bytes. Enforce the actual byte limit in readMCPToolArgs.
 var mcpHTMLSchema = map[string]any{
-	"type": "string", "minLength": 1, "maxLength": maxMCPHTMLChars,
-	"description": "A complete, self-contained HTML document.",
+	"type": "string", "minLength": 1, "maxLength": maxRenderFileBytes,
+	"description": "A complete, self-contained HTML document, at most 5 MiB (5,242,880 UTF-8 bytes). The byte limit applies even when the character count is smaller.",
 }
 
 var mcpTools = []map[string]any{

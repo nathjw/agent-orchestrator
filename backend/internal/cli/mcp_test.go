@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -92,7 +95,7 @@ func TestMCPListsChatTools(t *testing.T) {
 				t.Errorf("%s %s = %v, want %v", tool.Name, key, tool.Annotations[key], value)
 			}
 		}
-		if html := tool.InputSchema.Properties["html"]; html["maxLength"] != float64(512_000) || html["minLength"] != float64(1) {
+		if html := tool.InputSchema.Properties["html"]; html["maxLength"] != float64(maxRenderFileBytes) || html["minLength"] != float64(1) {
 			t.Errorf("%s html schema = %v", tool.Name, html)
 		}
 	}
@@ -195,8 +198,8 @@ func TestMCPToolFailuresAreToolResults(t *testing.T) {
 			"invalid render: a title is required (RENDER_INVALID) [request q1]"},
 		{"missing image", mcpCall("html_render", map[string]any{"html": `<img src="` + gone + `">`, "title": "x"}),
 			"These local images could not be read: " + gone + ". Use absolute paths to existing image files, or remove them."},
-		{"html over the cap", mcpCall("html_render", map[string]any{"html": strings.Repeat("a", maxMCPHTMLChars+1)}),
-			"html is too long; the limit is 512000 characters and 1048576 bytes"},
+		{"html over the cap", mcpCall("html_render", map[string]any{"html": strings.Repeat("a", maxRenderFileBytes+1)}),
+			"html is too long; the source limit is 5242880 UTF-8 bytes (5 MiB)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -228,6 +231,32 @@ func TestMCPProtocolErrors(t *testing.T) {
 	}{{"1", -32601}, {"null", -32700}, {"7", -32602}, {"null", -32600}, {"3", -32600}} {
 		if got := replies[i]; string(got.ID) != want.id || got.Error == nil || got.Error.Code != want.code {
 			t.Errorf("reply %d = id %s error %+v, want id %s code %d", i, got.ID, got.Error, want.id, want.code)
+		}
+	}
+}
+
+func TestMCPMessageReadIsBounded(t *testing.T) {
+	for _, terminated := range []bool{false, true} {
+		input := strings.Repeat(" ", maxMCPMessageBytes+1)
+		if terminated {
+			input += "\n"
+		}
+		_, err := readMCPLine(bufio.NewReader(strings.NewReader(input)))
+		if err == nil || !strings.Contains(err.Error(), "MCP message exceeds") {
+			t.Fatalf("terminated=%v err=%v", terminated, err)
+		}
+	}
+	line, err := readMCPLine(bufio.NewReader(strings.NewReader(`{"id":1,"method":"ping"}`)))
+	if !errors.Is(err, io.EOF) || !json.Valid(line) {
+		t.Fatalf("line=%q err=%v", line, err)
+	}
+}
+
+func TestMCPInvalidRenderArgumentTypes(t *testing.T) {
+	for _, raw := range []string{`{"html":42}`, `{"html":"x","height":"tall"}`, `{"title":false}`, `{`} {
+		_, _, err := readMCPToolArgs(json.RawMessage(raw))
+		if err == nil || !strings.Contains(err.Error(), "invalid arguments") {
+			t.Fatalf("%s: %v", raw, err)
 		}
 	}
 }

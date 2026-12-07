@@ -23712,7 +23712,9 @@ components:
             the frame then fits the page.
           type: integer
         html:
-          description: A complete, self-contained HTML document, at most 25 MiB.
+          description: A complete, self-contained HTML document after local image
+            embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880
+            UTF-8 bytes).
           type: string
         title:
           description: Short name for the page.

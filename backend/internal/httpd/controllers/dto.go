@@ -3911,7 +3911,7 @@ type ConversationTurnIDParam struct {
 // PublishRenderRequest is a self-contained HTML page an agent shows inline in
 // its chat thread.
 type PublishRenderRequest struct {
-	HTML   string `json:"html" description:"A complete, self-contained HTML document, at most 25 MiB."`
+	HTML   string `json:"html" description:"A complete, self-contained HTML document after local image embedding, at most 25 MiB. Agent-authored source is limited to 5 MiB (5,242,880 UTF-8 bytes)."`
 	Title  string `json:"title" description:"Short name for the page."`
 	Height int    `json:"height,omitempty" description:"First-paint frame height in CSS pixels, clamped to 80-2000; the frame then fits the page."`
 	// Artifact keeps the page as a session artifact too. A failed save does not fail the publish.

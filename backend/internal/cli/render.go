@@ -4,15 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/renderpage"
 
 	"github.com/spf13/cobra"
 )
 
 const (
-	maxRenderFileBytes  = 1 << 20
+	maxRenderFileBytes  = renderpage.MaxSourceBytes
 	defaultRenderHeight = 400
 )
 
@@ -42,10 +46,12 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			"thread, above your final reply. Call it before that reply, and do not announce\n" +
 			"or restate the page in it.\n\n" +
 			"The file must be one self-contained HTML document (inline <style> and <script>,\n" +
-			"at most 1 MiB). Remote https:// resources such as a CDN chart library load\n" +
+			"at most 5 MiB / 5,242,880 UTF-8 bytes before image embedding).\n" +
+			"Remote https:// resources such as a CDN chart library load\n" +
 			"as-is; relative URLs do not resolve. A local image given by absolute path\n" +
 			"(src=\"/abs/shot.png\", CSS url(/abs/bg.webp), or a JS string) is put into\n" +
-			"the page, up to 10 MiB each. Orchestrator stores its own copy, so write the\n" +
+			"the page, up to 10 MiB each and 25 MiB for the expanded page.\n" +
+			"Orchestrator stores its own copy, so write the\n" +
 			"file outside the repository.\n\n" +
 			"Style with the theme variables Orchestrator injects on :root, which follow\n" +
 			"light/dark live: --background --foreground --muted --muted-foreground --card\n" +
@@ -78,17 +84,36 @@ func renderSessionID() (string, error) {
 	return sessionID, nil
 }
 
+// Open without blocking so a FIFO swapped in after stat cannot hang the command.
+var openRenderFile = func(name string) (*os.File, error) {
+	return os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
 func readRenderFile(file string) (string, error) {
 	info, err := os.Stat(file)
 	if err != nil {
 		return "", usageError{fmt.Errorf("read %s: %w", file, err)}
 	}
+	if !info.Mode().IsRegular() {
+		return "", usageError{fmt.Errorf("%s must be a regular file", file)}
+	}
 	if info.Size() > maxRenderFileBytes {
 		return "", usageError{fmt.Errorf("%s is %d bytes; ao render accepts at most %d", file, info.Size(), maxRenderFileBytes)}
 	}
-	html, err := os.ReadFile(file)
+	f, err := openRenderFile(file)
 	if err != nil {
 		return "", usageError{fmt.Errorf("read %s: %w", file, err)}
+	}
+	defer func() { _ = f.Close() }()
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() {
+		return "", usageError{fmt.Errorf("%s must be a readable regular file", file)}
+	}
+	html, err := io.ReadAll(io.LimitReader(f, maxRenderFileBytes+1))
+	if err != nil {
+		return "", usageError{fmt.Errorf("read %s: %w", file, err)}
+	}
+	if len(html) > maxRenderFileBytes {
+		return "", usageError{fmt.Errorf("%s exceeds the source HTML limit of %d bytes (5 MiB)", file, maxRenderFileBytes)}
 	}
 	return string(html), nil
 }

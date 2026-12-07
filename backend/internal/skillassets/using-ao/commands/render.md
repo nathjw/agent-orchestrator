@@ -16,7 +16,9 @@ ao render "$TMPDIR/turns-by-day.html" --title "Turns by day" --height 420
 - Call it before your final reply. The reader already sees the page, so the
   reply must not announce it, say where it is, or restate it. Add only what the
   page does not say.
-- One self-contained HTML file: inline `<style>` and `<script>`, at most 1 MiB.
+- One self-contained HTML file: inline `<style>` and `<script>`, at most 5 MiB (5,242,880 UTF-8 bytes) before local images are embedded.
+  Both `ao render` and `html_render` enforce this byte limit, including for non-ASCII text.
+  The expanded page may be at most 25 MiB; JSON transport overhead is separate.
   Remote `https://` resources (a CDN chart library, for example) load as they are.
   Relative URLs do not resolve. Web workers do not run, and a page can reach no
   address on this computer or its local network.
