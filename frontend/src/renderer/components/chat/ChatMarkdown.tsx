@@ -1,3 +1,6 @@
+import { remarkArtifactPresentation } from "../../lib/artifact-presentation";
+import { ArtifactMessage, ArtifactSourceOffset, useArtifactPresentation } from "./ArtifactPresentation";
+import { ArtifactLinkMedia } from "./ArtifactLinkMedia";
 import { isAbsoluteMarkdownAssetSrc } from "../../lib/markdown-image-resolver";
 import { artifactReference, attachmentReference } from "../../lib/artifact-reference";
 import { useArtifactReference } from "../../lib/use-artifact-reference";
@@ -111,7 +114,7 @@ export const ActivityTitle = memo(function ActivityTitle({ text }: { text: strin
 });
 
 /** GitHub-flavoured markdown: tables, strikethrough, task lists, autolinks. */
-const PLUGINS = [remarkGfm, remarkSessionLinks, remarkEmojiShortcodes];
+const PLUGINS = [remarkGfm, remarkArtifactPresentation, remarkSessionLinks, remarkEmojiShortcodes];
 const MATH_PLUGINS = [...PLUGINS, remarkMath];
 // Reduced motion gets plain text, not a span per character that never animates.
 const prefersReducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -348,9 +351,9 @@ const MarkdownChunk = memo(function MarkdownChunk({ source, sourceOffset, repair
 		return entries;
 	}, [rehypePlugins, sourceOffset, streaming, fading, settledOffset]);
 	return <StreamingProse.Provider value={streaming}>
-		<Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
+		<ArtifactSourceOffset.Provider value={sourceOffset}><Markdown remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={COMPONENTS} urlTransform={chatUrlTransform}>
 			{repaired}
-		</Markdown>
+		</Markdown></ArtifactSourceOffset.Provider>
 	</StreamingProse.Provider>;
 });
 
@@ -475,12 +478,28 @@ function ArtifactFileLink(props: MarkdownLinkProps & { href: string }) {
 		: <MarkdownLinkTarget {...props} />;
 }
 
-/** Text stays an ordinary link; only its verified navigation identity changes. */
+/** Resolved identity chooses presentation; the original Markdown label remains selectable. */
 function ResolvedArtifactLink(props: MarkdownLinkProps & { href: string }) {
-	const { sessionLinkHostId, remoteHost } = useContext(OpenChatLink);
-	const { resolution } = useArtifactReference(artifactReference(props.href, sessionLinkHostId ?? (remoteHost ? "" : LOCAL_HOST)));
-	const href = resolution.status === "resolved" ? resolution.resource.canonicalHref ?? props.href : props.href;
-	return <MarkdownLinkTarget {...props} href={href} />;
+	const { sessionLinkHostId, remoteHost, openSession } = useContext(OpenChatLink);
+	const owner = useChatReferenceOwner();
+	const safeOrigin = useContext(SafeOriginContent);
+	const streaming = useContext(StreamingProse);
+	const { resolution, contentUrl, artifact, retry } = useArtifactReference(artifactReference(props.href, sessionLinkHostId ?? owner?.hostId ?? (remoteHost ? "" : LOCAL_HOST)));
+	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
+	const href = resource?.canonicalHref ?? props.href;
+	const message = useContext(ArtifactMessage);
+	const offset = useContext(ArtifactSourceOffset) + Number(props.node?.properties["data-artifact-offset"] ?? 0);
+	const present = useArtifactPresentation(resource, `${message}:${offset}`);
+	const link = <MarkdownLinkTarget {...props} href={href} />;
+	const layout = props.node?.properties["data-artifact-layout"];
+	if (!layout || safeOrigin || linksImage(props.node) || streaming && resource?.mediaType === "html") return link;
+	if (resource && contentUrl && present) return <ArtifactLinkMedia resource={resource} artifact={artifact} contentUrl={contentUrl}
+		label={textOf(props.children) || resource.displayName} standalone={layout === "standalone"}
+		onOpen={openSession ? () => openSession(href) : undefined}>{link}</ArtifactLinkMedia>;
+	if (resource) return link;
+	const state = resolution.status === "loading" ? "Loading artifact…" : resolution.status === "unavailable" && resolution.reason === "disconnected" ? "Host disconnected" : "Artifact unavailable or registering";
+	return <>{link}<span data-excerpt-exclude="" data-chat-find-exclude="" className="ml-1 text-xs text-muted-foreground">{state}
+		{resolution.status !== "loading" && <button type="button" className="ml-1 underline" onClick={retry}>Retry</button>}</span></>;
 }
 
 /** Whether a markdown link wraps a picture, which marks itself. */
@@ -529,7 +548,7 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node }: Markd
 	// Image thumbnails linked to artifacts open in the transcript gallery.
 	// Keep ordinary text links and external image links on their existing path.
 	const artifactTarget = href ? parseArtifactLink(href) : undefined;
-	if (artifactTarget && (isRasterImagePath(artifactTarget.path) || isSvgPath(artifactTarget.path)) && linksImage(node)
+	if (!safeOriginContent && artifactTarget && (isRasterImagePath(artifactTarget.path) || isSvgPath(artifactTarget.path)) && linksImage(node)
 		&& node?.children.every((child) => child.type === "element" && child.tagName === "img" || child.type === "text" && !child.value.trim())) return <>{children}</>;
 	// An HTML file opens as a page in the Browser, except one in this session's
 	// artifact directory: the file opener shows it in Artifacts, listed or not.
@@ -592,13 +611,13 @@ export function SessionLabelLink({ href, children, className }: { href: string; 
 	return <MarkdownLink href={href} className={className}>{children}</MarkdownLink>;
 }
 
-function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
-	if (useContext(SafeOriginContent)) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
+function MarkdownImage({ src, alt, node }: { src?: string | Blob; alt?: string; node?: HastElement }) {
+	if (useContext(SafeOriginContent) || node?.properties["data-artifact-inert"]) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
 	const { remoteHost, sessionLinkHostId } = useContext(OpenChatLink);
 	const owner = useChatReferenceOwner();
 	if (typeof src === "string") {
 		const reference = artifactReference(src, sessionLinkHostId ?? owner?.hostId ?? (remoteHost ? "" : LOCAL_HOST)) ?? (owner ? attachmentReference(src, owner) : undefined);
-		if (reference) return <ResolvedMarkdownImage reference={reference} original={src} alt={alt} />;
+		if (reference) return <ResolvedMarkdownImage reference={reference} original={src} alt={alt} node={node} />;
 		if (!isWebLink(src) && !src.startsWith("file:") && hasArtifactDirectorySegment(src)) return <KnownArtifactMarkdownImage src={src} alt={alt} />;
 		if (src.startsWith("ao:") || src.startsWith("file:") || src.startsWith("/") || src.startsWith(".ao/attachments/")) return <span className="text-muted-foreground">{alt || src}</span>;
 	}
@@ -618,15 +637,19 @@ function KnownArtifactMarkdownImage({ src, alt }: { src: string; alt?: string })
 	return <span className="text-muted-foreground">{alt || src}</span>;
 }
 
-function ResolvedMarkdownImage({ reference, original, alt }: { reference: import("../../lib/artifact-reference").ResourceReference; original: string; alt?: string }) {
+function ResolvedMarkdownImage({ reference, original, alt, node }: { reference: import("../../lib/artifact-reference").ResourceReference; original: string; alt?: string; node?: HastElement }) {
 	const { resolution, contentUrl, retry } = useArtifactReference(reference);
 	const { openSession } = useContext(OpenChatLink);
 	const canonicalHref = resolution.status === "resolved" ? resolution.resource.canonicalHref : undefined;
 	const openArtifact = useCallback(() => { if (canonicalHref) openSession?.(canonicalHref); }, [canonicalHref, openSession]);
 	const [failed, setFailed] = useState<string>();
 	const insideLink = useContext(InsideMarkdownLink);
+	const message = useContext(ArtifactMessage);
+	const offset = useContext(ArtifactSourceOffset) + Number(node?.properties["data-artifact-offset"] ?? 0);
+	const present = useArtifactPresentation(resolution.status === "resolved" ? resolution.resource : undefined, `${message}:${offset}`);
+	if (!insideLink && !present) return <MarkdownLinkTarget href={original}>{alt || reference.path}</MarkdownLinkTarget>;
 	if (resolution.status === "resolved" && resolution.resource.mediaType === "image" && contentUrl && failed !== contentUrl)
-		return <ChatImage src={contentUrl} resource={resolution.resource} onOpenArtifact={canonicalHref && openSession ? openArtifact : undefined} alt={alt ?? resolution.resource.displayName} onError={() => setFailed(contentUrl)} />;
+		return <ChatImage src={contentUrl} resource={resolution.resource} inline={node?.properties["data-artifact-layout"] === "compact"} onOpenArtifact={canonicalHref && openSession ? openArtifact : undefined} alt={alt ?? resolution.resource.displayName} onError={() => setFailed(contentUrl)} />;
 	const label = alt || reference.path;
 	const state = resolution.status === "loading" ? "Loading image…" : "Image unavailable";
 	return <span className="text-muted-foreground" title={state}>
@@ -786,7 +809,9 @@ const COMPONENTS: Components = {
 
 	// A paragraph of nothing but images is a set of pictures, not prose.
 	p: ({ children, node, ...props }) =>
-		isImageOnlyParagraph(node) ? (
+		node?.properties["data-artifact-group"] ? (
+			<div {...props} role="group" aria-label="Artifact previews" className="my-2 flex flex-wrap items-start gap-2">{children}</div>
+		) : isImageOnlyParagraph(node) ? (
 			<ChatImageGallery>{children}</ChatImageGallery>
 		) : (
 			<p {...props} className="my-2 first:mt-0 last:mb-0">{compactEmoji(children)}</p>

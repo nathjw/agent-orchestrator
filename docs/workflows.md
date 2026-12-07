@@ -213,7 +213,21 @@ Artifacts are session-owned files registered with the daemon. Preserve host/sess
 Chat resolves canonical artifact links and Markdown image sources through the
 source host and the artifact's owner, including archived task agents. For example,
 `![Caption](ao://sessions/project/owner/artifacts/diagram.png)` embeds the image;
-ordinary links remain navigable text. Encode each path segment, including spaces,
+standalone image links become bounded, labelled gallery previews. Adjacent image
+links preserve their source order and labels. Image references in prose, lists
+and tables stay compact. Standalone HTML links preview the existing artifact in
+the isolated render surface; inline references offer an explicit preview action.
+Markdown/PDF and other files retain document navigation. Quoted or forwarded
+text and code do not request media presentations.
+
+Within a turn, authored previews, stored presentation events and result tiles
+share resolved host/owner/artifact/version identity. The earliest reference owns
+the visual; repeats retain links and inspector access. Reopening history does not
+publish events. Active-turn previews do not imply completion. HTML pages mount
+near the viewport, with at most three active frames; close a page preview to free
+a slot. Expansion keeps the same iframe and its state. Only self-contained pages
+work in this surface: sibling and external resources remain blocked, with Open
+in Artifacts available. Encode each path segment, including spaces,
 `#` and `?`. Known listed artifact paths use the same resolution. This does not
 grant arbitrary filesystem or `file://` access.
 

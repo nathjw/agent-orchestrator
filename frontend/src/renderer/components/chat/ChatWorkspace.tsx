@@ -1,3 +1,4 @@
+import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
 import { compactMessagePresentation, replacedMessageTools } from "../../../thin-client/renderer/message-row";
 import { MessageItemRow } from "../../../thin-client/renderer/MessageItemRow";
@@ -4511,6 +4512,15 @@ export function Timeline({
 		}
 		viewportSize.current = next;
 	}, []);
+	const [retainedArtifactTurns, setRetainedArtifactTurns] = useState(() => new Map<symbol, string>());
+	const retainArtifactTurn = useCallback((key: string, lease: symbol, retain: boolean) => {
+		setRetainedArtifactTurns(previous => {
+			if (retain ? previous.get(lease) === key : !previous.has(lease)) return previous;
+			const next = new Map(previous);
+			if (retain) next.set(lease, key); else next.delete(lease);
+			return next;
+		});
+	}, []);
 	const virtualizer = useVirtualizer({
 		// Scroll anchoring may notify during a layout effect; defer the React
 		// update rather than attempting a synchronous flush inside that effect.
@@ -4580,6 +4590,12 @@ export function Timeline({
 		},
 		rangeExtractor: (range) => {
 			const indexes = defaultRangeExtractor(range);
+			// At most three admitted pages remain mounted, including expanded frames
+			// and compact previews rendered in a portal outside the transcript DOM.
+			for (const key of retainedArtifactTurns.values()) {
+				const index = groups.findIndex(group => group.key === key);
+				if (index >= 0 && !indexes.includes(index)) indexes.push(index);
+			}
 			// Keep an in-progress inline edit mounted while its row leaves view.
 			const editing = groups.findIndex((group) => turnEditing(group, messageEdit));
 			if (editing >= 0 && !indexes.includes(editing)) indexes.push(editing);
@@ -5625,6 +5641,7 @@ export function Timeline({
 								<LatestForkTurnContext.Provider value={latestForkTurnId}>
 								<ForkableTurnContext.Provider value={forkableGroup(group) ? (group.turnId as string) : null}>
 								<TurnGroup
+									retainArtifactTurn={retainArtifactTurn}
 									group={group}
 									harness={snapshot.harness}
 									login={group.turnId && group.outcome?.state === "failed" && group.outcome.failureCode === "auth_required"
@@ -5931,6 +5948,7 @@ function useLiveRowStep(group: TimelineGroup, paused: boolean): ConversationActi
  */
 const TurnGroup = memo(function TurnGroup({
 	group,
+	retainArtifactTurn,
 	harness,
 	activityDisclosureOverrides,
 	onActivityDisclosureChange,
@@ -5970,6 +5988,7 @@ const TurnGroup = memo(function TurnGroup({
 	workerUpdates = false,
 }: {
 	group: TimelineGroup;
+	retainArtifactTurn: (turnKey: string, lease: symbol, retained: boolean) => void;
 	harness: string;
 	activityDisclosureOverrides: Readonly<Record<string, boolean>>;
 	onActivityDisclosureChange: (key: string, open: boolean) => void;
@@ -6278,6 +6297,15 @@ const TurnGroup = memo(function TurnGroup({
 	// into the room its steps left (restoreSettle), so the work reads as collapsing
 	// into its summary. A settled turn loaded from history mounts it without the fade.
 	const disclosureKey = `${group.key}:worked`;
+	// Visible settled content owns media before expanded work does. Closed work
+	// cannot suppress a final answer or result tile; opening it must not steal an
+	// already visible iframe. Active turns retain their original transcript order.
+	const presentationItems = useMemo(() => {
+		if (!outcome) return group.items;
+		const visible = new Set([...humanRuns, ...noticeRuns, ...(finalRun ? [finalRun] : [])].flatMap(run => run.items.map(item => item.id)));
+		const unfolded = new Set((activityDisclosureOverrides[disclosureKey] ? foldedRuns : []).flatMap(run => run.items.map(item => item.id)));
+		return [...group.items.filter(item => visible.has(item.id)), ...group.items.filter(item => unfolded.has(item.id))];
+	}, [outcome, group.items, humanRuns, noticeRuns, finalRun, foldedRuns, activityDisclosureOverrides, disclosureKey]);
 	const workedDurationMs = outcome?.durationMs !== undefined && outcome.durationMs > 0 ? outcome.durationMs : undefined;
 	// Keep spawned agents and their current status visible after the turn.
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
@@ -6334,8 +6362,9 @@ const TurnGroup = memo(function TurnGroup({
 	if (spawnedLine) body.push(spawnedLine);
 	if (finalRun) body.push(renderRun(finalRun));
 	return (
-		// Positioned, so the live row that popLayout lifts out of the flow as the turn
-		// settles fades where it was rather than against some outer ancestor.
+		<TurnArtifactPresentations items={presentationItems} turnKey={group.key} retain={retainArtifactTurn}>
+		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
+		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5">
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
@@ -6406,6 +6435,7 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
+		</TurnArtifactPresentations>
 	);
 });
 

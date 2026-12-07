@@ -10,6 +10,7 @@ vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { renderUrl, 
 import { connectHost, connectedHosts, disconnectHost } from "../../renderer/lib/host-clients";
 
 beforeEach(async () => {
+	vi.stubGlobal("IntersectionObserver", class { constructor(private callback: IntersectionObserverCallback) {} observe(target: Element) { this.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); } disconnect() {} unobserve() {} });
 	connect.mockImplementation(async (_url, hostId = "host") => ({ hostId, label: hostId, url: `http://${hostId}`, base: `http://127.0.0.1:4000/${hostId}-token` }));
 	await connectHost("http://host", "host");
 	await connectHost("http://child-host", "child-host");
@@ -27,6 +28,7 @@ afterEach(async () => {
 	for (const hostId of connectedHosts()) await disconnectHost(hostId);
 	for (const method of ["showModal", "show", "close"]) Reflect.deleteProperty(HTMLDialogElement.prototype, method);
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 });
 
 async function preview(navigation: BackNavigation | null = null) {
@@ -106,4 +108,17 @@ it("keeps an interactive frame mounted across repeated successful host checks", 
 	expect(renderUrl).toHaveBeenCalledOnce();
 	expect(screen.getByTitle("HTML page")).toBe(frame);
 	expect(frame).toHaveAttribute("data-retained-state", "input and scroll state");
+});
+
+it("caps active pages at three and admits a waiting page after an explicit close", async () => {
+	const client = new QueryClient();
+	render(<QueryClientProvider client={client}>{[1, 2, 3, 4].map(id => <RemoteRenderFrame key={id} hostId="host" sessionId="session" resource={{ renderId: `page-${id}` }} title={`Page ${id}`} />)}</QueryClientProvider>);
+	await screen.findByTitle("Page 3");
+	expect(document.querySelectorAll("iframe")).toHaveLength(3);
+	expect(screen.queryByTitle("Page 4")).toBeNull();
+	expect(screen.getByText(/Preview limit reached/)).toBeVisible();
+	await userEvent.setup().click(screen.getAllByRole("button", { name: "Close page preview" })[0]);
+	await screen.findByTitle("Page 4");
+	expect(document.querySelectorAll("iframe")).toHaveLength(3);
+	expect(screen.queryByTitle("Page 1")).toBeNull();
 });

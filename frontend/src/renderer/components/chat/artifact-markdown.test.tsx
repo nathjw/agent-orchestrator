@@ -13,6 +13,7 @@ const open = vi.fn();
 const href = (path: string) => `ao://sessions/project/child/artifacts/${encodeURIComponent(path)}`;
 const file = (path: string) => ({ id: path, path, name: path, kind: "file", rawUrl: `http://daemon/${encodeURIComponent(path)}`, size: 1, updatedAt: "now" });
 beforeEach(async () => {
+	vi.stubGlobal("IntersectionObserver", class { constructor(private cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); } disconnect() {} unobserve() {} });
 	get.mockReset().mockResolvedValue({ data: { session: { id: "child", projectId: "project", isTerminated: true, taskParentId: "lead", artifactFiles: [file("diagram.svg"), file("plot #?.png"), file("page.html"), file("document.pdf"), file("movie.mp4")] } } });
 	vi.spyOn(hosts, "clientForSessionHost").mockImplementation(() => ({ GET: get }) as never);
 	bridge.connect.mockResolvedValue({ hostId: "host-a", base: "http://127.0.0.1:4000/capability", url: "http://fixture", label: "Fixture" });
@@ -20,7 +21,7 @@ beforeEach(async () => {
 	await hosts.connectHost("http://fixture");
 	open.mockReset();
 });
-afterEach(async () => { cleanup(); await hosts.disconnectHost("host-a"); vi.restoreAllMocks(); });
+afterEach(async () => { cleanup(); await hosts.disconnectHost("host-a"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function view(text: string) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 	return render(<QueryClientProvider client={client}><ChatLinkProvider sessionId="lead" sessionLinkHostId="host-a" remoteHost onSessionLinkOpen={open}>

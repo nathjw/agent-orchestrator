@@ -9,6 +9,14 @@ export function clampRenderHeight(height: number): number {
 	return Math.min(RENDER_MAX_HEIGHT, Math.max(RENDER_MIN_HEIGHT, Math.round(height)));
 }
 
+/** Extract only a valid, explicit owner from a daemon resource route. */
+export function renderResourceOwner(path: string): string | undefined {
+	try {
+		const owner = decodeURIComponent(path.split("/")[4] ?? "");
+		return owner && owner !== "." && owner !== ".." && !/[\\/\u0000-\u001f]/.test(owner) ? owner : undefined;
+	} catch { return undefined; }
+}
+
 /** The page a `render` activity points at, or undefined for anything malformed. */
 export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef | undefined {
 	const render = detail?.event === "render" ? detail.render : undefined;
@@ -19,7 +27,7 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 		typeof render.height !== "number" ||
 		!Number.isFinite(render.height) ||
 		typeof render.path !== "string" ||
-		!RENDER_PATH.test(render.path)
+		!RENDER_PATH.test(render.path) || !renderResourceOwner(render.path)
 	) {
 		return undefined;
 	}
@@ -36,7 +44,7 @@ export function readArtifactRef(detail: ConversationActivity["detail"]): Artifac
 		!isRelativePath(artifact.path) ||
 		typeof artifact.name !== "string" ||
 		typeof artifact.url !== "string" ||
-		!staysUnder(artifact.url, ARTIFACT_URL.exec(artifact.url)?.[1])
+		!staysUnder(artifact.url, ARTIFACT_URL.exec(artifact.url)?.[1]) || !renderResourceOwner(artifact.url)
 	) {
 		return undefined;
 	}

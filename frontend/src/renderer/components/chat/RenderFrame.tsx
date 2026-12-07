@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import {
 	clampRenderHeight,
+	renderResourceOwner,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
@@ -285,7 +286,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
 	if (remoteHost) {
-		return <RemoteRenderFrame hostId={source?.hostId ?? ""} sessionId={source?.sessionId ?? ""} title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
+		return <RemoteRenderFrame hostId={source?.hostId ?? ""} sessionId={renderResourceOwner("render" in props ? props.render.path : props.artifact.url) ?? ""} title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
 	}
 	const save = () => {
 		setSaving(true);
