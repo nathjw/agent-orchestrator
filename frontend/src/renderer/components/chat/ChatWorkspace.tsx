@@ -3783,15 +3783,11 @@ export function Timeline({
 				JSON.stringify(item.snapshot?.renderedRange) === JSON.stringify(selectionAction.excerpt.snapshot?.renderedRange) &&
 				JSON.stringify(item.snapshot?.diagramRange) === JSON.stringify(selectionAction.excerpt.snapshot?.diagramRange),
 		);
-		if (!duplicate && current.length + (composer.fileReferences?.length ?? 0) >= 8) {
-			setDraftPersistenceError("chat.draft.annotationLimit");
-			return;
-		}
 		const order = Math.max(Date.now(), ...current.map(item => (item.order ?? 0) + 1), ...(composer.fileReferences ?? []).map(item => item.order + 1));
 		const next = duplicate
 			? current.map((item) => (item === duplicate && comment ? { ...item, comment } : item))
 			: [...current, { ...excerpt, order }];
-		const sizeError = excerptSizeError(next);
+		const sizeError = excerptSizeError(next, composer.fileReferences);
 		if (sizeError) throw new Error(sizeError);
 		const result = writeChatExcerptReferences(draftScope, next);
 		setDraftPersistenceError(result.ok ? undefined : "chat.draft.saveFailed");

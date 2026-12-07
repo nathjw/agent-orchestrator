@@ -13,6 +13,7 @@ import (
 )
 
 type openAPISchemaNode struct {
+	MaxItems   int                          `yaml:"maxItems"`
 	Ref        string                       `yaml:"$ref"`
 	Type       any                          `yaml:"type"`
 	Format     string                       `yaml:"format"`
@@ -330,6 +331,31 @@ func TestBuildHarnessEnumsMatchSupportedVocabulary(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s.%s = %v, want %v", tc.schema, tc.field, got, want)
+		}
+	}
+}
+
+func TestBuild_AnnotationLimits(t *testing.T) {
+	got, err := specgen.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(got, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for schema, fields := range map[string][]string{
+		"SendConversationMessageRequest": {"excerpts", "fileReferences"},
+		"SendSideQuestionRequest":        {"references"},
+	} {
+		for _, field := range fields {
+			if got := doc.Components.Schemas[schema].Properties[field].MaxItems; got != 25 {
+				t.Errorf("%s.%s maxItems=%d, want 25", schema, field, got)
+			}
 		}
 	}
 }

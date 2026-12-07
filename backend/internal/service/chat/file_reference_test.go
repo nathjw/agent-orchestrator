@@ -140,8 +140,12 @@ func TestFileReferenceOwnershipAndCombinedLimit(t *testing.T) {
 	if validateFileReferenceContent(msg, "other") == nil {
 		t.Fatal("cross-session reference accepted")
 	}
-	msg.Excerpts = make([]ports.ChatExcerptReference, 8)
-	if validateFileReferenceContent(msg, "session") == nil {
+	msg.Excerpts = make([]ports.ChatExcerptReference, 24)
+	if err := validateFileReferenceContent(msg, "session"); err != nil {
+		t.Fatalf("25 mixed annotations rejected: %v", err)
+	}
+	msg.Excerpts = append(msg.Excerpts, ports.ChatExcerptReference{})
+	if !errors.Is(validateFileReferenceContent(msg, "session"), ErrAnnotationLimit) {
 		t.Fatal("combined limit ignored")
 	}
 }

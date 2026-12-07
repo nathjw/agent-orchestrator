@@ -3052,7 +3052,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send a message to a chat session's agent */
+        /** Send a message with up to 25 combined chat/file annotations to a chat session's agent */
         post: operations["sendSessionConversationMessage"];
         delete?: never;
         options?: never;
@@ -8299,7 +8299,9 @@ export interface components {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId?: string;
             continuation?: boolean;
+            /** @description Chat excerpts; excerpts and fileReferences share a combined limit of 25 annotations per message. Existing text and payload byte limits also apply. */
             excerpts?: components["schemas"]["ConversationExcerptReferenceRequest"][];
+            /** @description Captured file references; excerpts and fileReferences share a combined limit of 25 annotations per message. Existing per-file and payload byte limits also apply. */
             fileReferences?: components["schemas"]["ConversationFileReferenceRequest"][];
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;
@@ -8328,6 +8330,7 @@ export interface components {
         SendSideQuestionRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];
             clientMessageId: string;
+            /** @description Up to 25 chat excerpts per side question, subject to existing text and payload byte limits. */
             references?: components["schemas"]["ConversationExcerptReferenceRequest"][];
             resources?: components["schemas"]["ConversationResourceContentRequest"][];
             text: string;

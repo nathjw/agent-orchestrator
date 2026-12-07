@@ -1,3 +1,4 @@
+import { captureFileReference } from "../../../shared/chat-file-reference";
 import { aoBridge } from "../../lib/bridge";
 import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
@@ -32,6 +33,8 @@ import {
 	readChatSessionDraft,
 	writeChatInlineEdit,
 	writeChatComposerText,
+	writeChatExcerptReferences,
+	writeChatFileReferences,
 } from "../../lib/chat-drafts";
 import {
 	getChatDraftBoundaries,
@@ -2149,6 +2152,26 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.pointerUp(document.body);
 		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
 		expect(selection.toString()).toBe(selectedText);
+		selection.removeAllRanges();
+	});
+
+	it.each([24, 25])("validates chat selection with %i existing mixed annotations", async (count) => {
+		const sessionId = chatFixtureSettled.sessionId;
+		writeChatExcerptReferences(sessionId, Array.from({ length: count - 1 }, (_, i) => ({ id: `prior-${i}`, conversationId: chatFixtureSettled.conversationId, messageId: "prior", revision: 0, text: `prior quote ${i}`, role: "assistant" as const })));
+		writeChatFileReferences(sessionId, [captureFileReference({ path: "a.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code();" }] }, sessionId)]);
+		render(<ChatWorkspace snapshot={chatFixtureSettled} excerptsEnabled />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const source = log.querySelector("[data-chat-message-id] [data-chat-message-body]")!;
+		const range = document.createRange(); range.selectNodeContents(source);
+		const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40, 150, 100, 20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		fireEvent.pointerUp(document.body);
+		fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+		await waitFor(() => expect(readChatSessionDraft(sessionId).composer.excerpts).toHaveLength(24));
+		if (count === 25) expect(await screen.findByText("You can attach up to 25 annotations. Remove one before adding another.")).toBeInTheDocument();
+		else expect(readChatSessionDraft(sessionId).composer.excerpts?.at(-1)?.text).toBe(range.toString().trim());
 		selection.removeAllRanges();
 	});
 

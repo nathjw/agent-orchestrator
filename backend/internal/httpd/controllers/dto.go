@@ -3149,8 +3149,8 @@ type SendConversationMessageRequest struct {
 	ClientMessageID string                                `json:"clientMessageId,omitempty"`
 	Attachments     []ConversationImageContentRequest     `json:"attachments,omitempty"`
 	Resources       []ConversationResourceContentRequest  `json:"resources,omitempty"`
-	Excerpts        []ConversationExcerptReferenceRequest `json:"excerpts,omitempty"`
-	FileReferences  []ConversationFileReferenceRequest    `json:"fileReferences,omitempty"`
+	Excerpts        []ConversationExcerptReferenceRequest `json:"excerpts,omitempty" maxItems:"25" description:"Chat excerpts; excerpts and fileReferences share a combined limit of 25 annotations per message. Existing text and payload byte limits also apply."`
+	FileReferences  []ConversationFileReferenceRequest    `json:"fileReferences,omitempty" maxItems:"25" description:"Captured file references; excerpts and fileReferences share a combined limit of 25 annotations per message. Existing per-file and payload byte limits also apply."`
 	// Continuation marks the user's request to continue an interrupted task.
 	Continuation bool `json:"continuation,omitempty"`
 }
@@ -4164,7 +4164,7 @@ type CreateConversationSideChatResponse struct {
 type SendSideQuestionRequest struct {
 	Text            string                                `json:"text"`
 	ClientMessageID string                                `json:"clientMessageId"`
-	References      []ConversationExcerptReferenceRequest `json:"references,omitempty"`
+	References      []ConversationExcerptReferenceRequest `json:"references,omitempty" maxItems:"25" description:"Up to 25 chat excerpts per side question, subject to existing text and payload byte limits."`
 	Attachments     []ConversationImageContentRequest     `json:"attachments,omitempty"`
 	Resources       []ConversationResourceContentRequest  `json:"resources,omitempty"`
 }

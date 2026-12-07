@@ -643,8 +643,8 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 }
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
-	if len(excerpts) > maxExcerptReferences {
-		return nil, fmt.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
+	if len(excerpts) > MaxMessageAnnotations {
+		return nil, fmt.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, MaxMessageAnnotations)
 	}
 	if len(excerpts) == 0 {
 		return nil, nil

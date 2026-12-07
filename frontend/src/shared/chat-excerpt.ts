@@ -29,6 +29,8 @@ export interface ChatExcerptSnapshot {
 	contextOmitted?: boolean;
 }
 
+export const MAX_CHAT_ANNOTATIONS = 25;
+
 const EXCERPT_TEXT_BYTES = 24 * 1024;
 export const EXCERPT_TURN_BYTES = 16 * 1024;
 export const LOCAL_CHAT_MESSAGE_BYTES = 128 * 1024;
@@ -72,8 +74,8 @@ export function isFlowchartOnlySnapshot(snapshot: ChatExcerptSnapshot | undefine
 	return snapshot?.badgeOnly === true && snapshot.containsFlowchart === true && snapshot.captureMode === "block" && typeof snapshot.rawText === "string" && snapshot.rawText.trim().length > 0;
 }
 
-export function excerptSizeError(refs: readonly { text: string; snapshot?: ChatExcerptSnapshot }[]): string | undefined {
-	if (refs.length > 8) return "chat.draft.annotationLimit";
+export function excerptSizeError(refs: readonly { text: string; snapshot?: ChatExcerptSnapshot }[], files: readonly ChatFileReference[] = []): string | undefined {
+	if (refs.length + files.length > MAX_CHAT_ANNOTATIONS) return "chat.draft.annotationLimit";
 	if (refs.reduce((n, ref) => n + utf8Bytes(ref.text), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptTextLimit";
 	if (refs.reduce((n, ref) => n + utf8Bytes(ref.snapshot?.rawText ?? ""), 0) > EXCERPT_TEXT_BYTES) return "chat.draft.excerptSourceLimit";
 	return undefined;
