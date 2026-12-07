@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { chatFixture } from "../../renderer/lib/chat-fixture";
 import { ActivityRow } from "../../renderer/components/chat/ChatTimelineItems";
 import type { ConversationActivity, ConversationSnapshot } from "../../renderer/types/conversation";
@@ -50,7 +50,57 @@ const monitorEvent = (status = "", output = "", extra: Partial<ConversationActiv
 	detail: { event: "claude.background_task", backgroundTask: { id: "watch-1", status }, output },
 	...extra,
 });
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.useRealTimers();
+});
+
+it("waits five seconds before showing a quiet command without needing snapshot updates", () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date(at));
+	const { rerender } = render(<RunningCommandsPanel snapshot={snapshot([command("slow")])} />);
+	act(() => vi.advanceTimersByTime(4999));
+	expect(screen.queryByRole("region")).not.toBeInTheDocument();
+	act(() => vi.advanceTimersByTime(1));
+	expect(screen.getByText("1 command in progress")).toBeVisible();
+	rerender(<RunningCommandsPanel snapshot={snapshot([command("slow", { status: "completed" })])} />);
+	expect(screen.queryByRole("region")).not.toBeInTheDocument();
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+it("never shows a quick command and gives a subsequent command its own delay", () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date(at));
+	const { rerender } = render(<RunningCommandsPanel snapshot={snapshot([command("quick")])} />);
+	act(() => vi.advanceTimersByTime(3000));
+	rerender(<RunningCommandsPanel snapshot={snapshot([command("quick", { status: "completed" })])} />);
+	act(() => vi.advanceTimersByTime(5000));
+	expect(screen.queryByRole("region")).not.toBeInTheDocument();
+	const next = command("next", { createdAt: new Date().toISOString() });
+	rerender(<RunningCommandsPanel snapshot={snapshot([next])} />);
+	act(() => vi.advanceTimersByTime(4999));
+	expect(screen.queryByRole("region")).not.toBeInTheDocument();
+	act(() => vi.advanceTimersByTime(1));
+	expect(screen.getByText("1 command in progress")).toBeVisible();
+});
+
+it("delays each concurrent command without resetting its age on output updates", () => {
+	vi.useFakeTimers();
+	vi.setSystemTime(new Date(at));
+	const first = command("first");
+	const { rerender } = render(<RunningCommandsPanel snapshot={snapshot([first])} />);
+	act(() => vi.advanceTimersByTime(5000));
+	const second = command("second", { createdAt: new Date().toISOString() });
+	rerender(<RunningCommandsPanel snapshot={snapshot([first, second])} />);
+	expect(screen.getByText("1 command in progress")).toBeVisible();
+	act(() => vi.advanceTimersByTime(4000));
+	rerender(<RunningCommandsPanel snapshot={snapshot([first, {
+		...second, detail: { ...second.detail, output: "Still working" },
+	}])} />);
+	expect(screen.getByText("1 command in progress")).toBeVisible();
+	act(() => vi.advanceTimersByTime(1000));
+	expect(screen.getByText("2 commands in progress")).toBeVisible();
+});
 
 it("includes native commands and ACP/MCP shell inputs in a live turn", () => {
 	const value = snapshot([
