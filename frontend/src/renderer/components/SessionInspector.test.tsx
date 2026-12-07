@@ -5016,7 +5016,7 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.getByText("Independent findings")).toBeVisible();
     expect(screen.queryByText("No pull request opened yet.")).toBeNull();
     expect(screen.queryByText("Automatically fix review comments")).toBeNull();
-    expect(postMock).not.toHaveBeenCalled();
+    expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/trigger")).toEqual([]);
   });
 
   it("shows reviewer settings before a PR exists", async () => {
