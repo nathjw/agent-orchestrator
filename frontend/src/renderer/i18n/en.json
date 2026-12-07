@@ -3563,6 +3563,8 @@
 	"sessionImport.signIn": "Sign in",
 	"sessionImport.install": "Install",
 	"chat.capturedSelectionTruncated": "Captured selection truncated",
+	"chat.annotation.editComment": "Edit comment",
+	"chat.draft.fileAnnotationAddFailed": "Could not add this annotation. Check the chat draft for its annotation limit or save error, then try again.",
 	"chat.draft.annotationLimit": "You can attach up to 25 annotations. Remove one before adding another.",
 	"chat.draft.fileReferencesUnsupported": "This chat does not support file annotations. Reconnect to an updated daemon or remove the file annotations.",
 	"chat.draft.fileReferencesSideUnsupported": "File annotations cannot be sent to a side chat yet. Remove them or send this message in the main chat.",

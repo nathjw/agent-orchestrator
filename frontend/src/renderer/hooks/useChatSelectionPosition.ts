@@ -15,7 +15,7 @@ export function useChatSelectionPosition(
 		const button = buttonRef.current;
 		if (!range || !viewport || !button) return;
 		const anchor = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
-		const source = anchor?.closest("[data-chat-message-id]");
+		const source = anchor?.closest("[data-chat-message-id], .markdown-body");
 		if (!source) {
 			onInvalid();
 			return;

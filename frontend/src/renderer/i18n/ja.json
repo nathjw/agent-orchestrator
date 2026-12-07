@@ -4115,5 +4115,7 @@
 	"chat.intent.childIssue": "関連リクエスト: {{outcome}}",
 	"chat.intent.exactResult": "正確な結果:",
 	"chat.intent.viewTask": "保存済みタスクを表示",
-	"chat.intent.reportUnavailable": "構造化された報告の詳細は利用できません。元の通知を参考として表示しています。"
+	"chat.intent.reportUnavailable": "構造化された報告の詳細は利用できません。元の通知を参考として表示しています。",
+	"chat.annotation.editComment": "コメントを編集",
+	"chat.draft.fileAnnotationAddFailed": "注釈を追加できませんでした。チャットの下書きの注釈数上限や保存エラーを確認し、もう一度お試しください。"
 }

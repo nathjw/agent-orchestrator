@@ -315,6 +315,13 @@ func conversationSnapshotBodyQuery(t *testing.T, snapshot chatsvc.Snapshot, quer
 	return decoded
 }
 
+func TestConversationSnapshotAdvertisesMarkdownAnnotations(t *testing.T) {
+	body := conversationSnapshotBody(t, chatsvc.Snapshot{Conversation: domain.ConversationRecord{ID: "conversation-1"}, SessionID: domain.SessionID("p1-1")})
+	if body["supportsMarkdownAnnotations"] != true || body["supportsFileReferences"] != true {
+		t.Fatalf("missing annotation capabilities: %#v", body)
+	}
+}
+
 func TestConversationSnapshotCarriesTheSendersClientMessageID(t *testing.T) {
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	body := conversationSnapshotBody(t, chatsvc.Snapshot{

@@ -988,6 +988,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 	// Older daemons ignore this request field, so clients must negotiate support.
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
+	response.SupportsMarkdownAnnotations = true
 	envelope.WriteJSON(w, http.StatusOK, response)
 }
 

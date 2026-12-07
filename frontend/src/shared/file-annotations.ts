@@ -4,6 +4,11 @@ import type { FileCodeReference as SharedFileCodeReference, FileReferenceLine as
 
 export type FileReferenceLine = SharedFileReferenceLine & { side?: "file" | "old" | "new" };
 export type FileCodeReference = Omit<SharedFileCodeReference, "lines"> & {
+	comment?: string;
+	markdown?: {
+		text: string; rawText: string; start: number; end: number;
+		captureMode: "exact" | "block"; prefix: string; suffix: string;
+	};
  endSide?: "file" | "old" | "new";
  previousPath?: string;
  source?: { kind: "workspace" | "pull_request" | "artifact"; number?: number; snapshot?: string; url?: string };

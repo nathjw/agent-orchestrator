@@ -217,3 +217,42 @@ describe("MarkdownFileView", () => {
 		expect(anchors[1]).not.toHaveAttribute("node");
 	});
 });
+
+describe("Markdown source selections", () => {
+	it("anchors repeated phrases to their original occurrence after frontmatter", async () => {
+		const { captureMarkdownSelection } = await import("../../lib/markdown-selection");
+		const source = "---\r\ntitle: Plan\r\n---\r\n# First\r\n\r\nKeep this phrase.\r\n\r\n# Second\r\n\r\nKeep this phrase.\r\n";
+		const { container } = render(view(source));
+		const body = container.querySelector<HTMLElement>(".markdown-body")!;
+		const paragraphs = body.querySelectorAll("p");
+		const node = paragraphs[1].firstChild!;
+		const range = document.createRange(); range.setStart(node, 5); range.setEnd(node, 9);
+		const selected = captureMarkdownSelection(body, range, source, "plan.md");
+		expect(selected.markdown).toMatchObject({ text: "this", rawText: "this", start: source.lastIndexOf("this"), end: source.lastIndexOf("this") + 4, captureMode: "exact" });
+		expect(selected.line).toBe(10);
+		expect(selected.markdown?.prefix).toContain("# Second");
+		expect(selected.lines[0].text).toBe("Keep this phrase.");
+	});
+	it("captures Markdown syntax across formatted text and decodes entities", async () => {
+		const { captureMarkdownSelection } = await import("../../lib/markdown-selection");
+		const source = "# Plan\n\nUse **bold &amp; clear** words.";
+		const { container } = render(view(source));
+		const body = container.querySelector<HTMLElement>(".markdown-body")!;
+		const range = document.createRange(); range.selectNodeContents(body.querySelector("p")!);
+		const selected = captureMarkdownSelection(body, range, source, "plan.md");
+		expect(selected.markdown?.text).toBe("Use bold & clear words.");
+		expect(selected.markdown?.rawText).toBe("Use **bold &amp; clear** words.");
+		expect(selected.markdown?.start).toBe(source.indexOf("Use"));
+	});
+	it("bounds transformed fenced code to its block in a long document", async () => {
+		const { captureMarkdownSelection } = await import("../../lib/markdown-selection");
+		const source = "Intro\n\n".repeat(5000) + "```ts\nconst value = 1;\n```\n\nAfter";
+		const { container } = render(view(source));
+		const body = container.querySelector<HTMLElement>(".markdown-body")!;
+		const range = document.createRange(); range.selectNodeContents(body.querySelector("pre")!);
+		const selected = captureMarkdownSelection(body, range, source, "plan.md");
+		expect(selected.markdown?.captureMode).toBe("block");
+		expect(selected.markdown?.rawText).toBe("```ts\nconst value = 1;\n```");
+		expect(selected.markdown?.start).toBe(source.indexOf("```"));
+	});
+});

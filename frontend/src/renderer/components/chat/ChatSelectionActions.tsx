@@ -25,7 +25,7 @@ const EDITABLE_TARGET = 'input, textarea, select, [contenteditable], [role="text
 type HighlightApi = { Highlight?: new (...ranges: Range[]) => unknown; CSS?: { highlights?: Map<string, unknown> } };
 
 /** Geometry state stays here: scrolling must not render the conversation. */
-export function ChatSelectionActions({
+export function ChatSelectionActions<T extends { text: string; comment?: string } = ChatDraftExcerptReference>({
 	selection,
 	viewportRef,
 	onInvalid,
@@ -35,11 +35,11 @@ export function ChatSelectionActions({
 	onRemove,
 	commentRef,
 }: {
-	selection: { excerpt: ChatDraftExcerptReference; range: Range };
+	selection: { excerpt: T; range: Range };
 	viewportRef: RefObject<HTMLDivElement | null>;
 	onInvalid: () => void;
 	onAdd: (comment: string) => void | Promise<void>;
-	onSide?: (excerpt: ChatDraftExcerptReference) => void | Promise<void>;
+	onSide?: (excerpt: T) => void | Promise<void>;
 	checkingSide?: boolean;
 	onRemove?: () => void | Promise<void>;
 	commentRef?: MutableRefObject<string>;

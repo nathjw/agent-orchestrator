@@ -3160,7 +3160,7 @@ type SendConversationMessageRequest struct {
 // ResolveFileReferenceResponse describes the current availability of captured source.
 type ResolveFileReferenceResponse sessionsvc.FileReferenceResolution
 
-// ConversationFileReferenceRequest carries bounded, user-supplied captured code.
+// ConversationFileReferenceRequest carries bounded captured code or a rendered Markdown selection and comment.
 type ConversationFileReferenceRequest ports.ChatFileReference
 
 // ConversationExcerptReferenceRequest attaches a captured snapshot, or a legacy
@@ -3691,11 +3691,12 @@ type ConversationSnapshotResponse struct {
 	ContinueTurnID string                   `json:"continueTurnId"`
 	// SupportsExcerpts advertises daemon-owned source verification separately from
 	// provider capabilities. Older daemons silently ignore the excerpts input.
-	SupportsExcerpts           bool   `json:"supportsExcerpts,omitempty"`
-	SupportsFileReferences     bool   `json:"supportsFileReferences,omitempty"`
-	ConversationID             string `json:"conversationId"`
-	ActiveBranchID             string `json:"activeBranchId,omitempty"`
-	BranchedFromEarlierMessage bool   `json:"branchedFromEarlierMessage"`
+	SupportsExcerpts            bool   `json:"supportsExcerpts,omitempty"`
+	SupportsMarkdownAnnotations bool   `json:"supportsMarkdownAnnotations,omitempty"`
+	SupportsFileReferences      bool   `json:"supportsFileReferences,omitempty"`
+	ConversationID              string `json:"conversationId"`
+	ActiveBranchID              string `json:"activeBranchId,omitempty"`
+	BranchedFromEarlierMessage  bool   `json:"branchedFromEarlierMessage"`
 	// BatchedDeliveries links each queued turn AO batched into another turn's
 	// provider input. The turns list leaves those turns out.
 	BatchedDeliveries []domain.ConversationBatchedDelivery `json:"batchedDeliveries,omitempty"`

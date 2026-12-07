@@ -238,3 +238,14 @@ is too large. Each captured file remains limited to 8,000 characters including
 row separators, with at most 700 characters per row. The daemon's HTTP body and
 image limits are unchanged. Twenty-five large annotations may therefore require
 smaller selections or separate messages.
+
+Rendered Markdown selections use the same Chat draft as chat excerpts: select
+text, optionally comment, then choose Add to chat. Continue reviewing without
+leaving the document; send the combined draft when ready. Comments can be edited
+or removed in the composer before sending. Markdown annotations share the
+25-item limit and the combined 24 KiB selected-text and raw-source budgets.
+Each capture retains the file source, line range, zero-based UTF-16 source
+offsets (end exclusive), original Markdown and surrounding context. Hidden
+frontmatter still counts toward source offsets. Transformed content captures
+its surrounding source block. These are captured revision coordinates; the
+harness is instructed to verify the current document before making changes.

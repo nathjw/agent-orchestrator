@@ -1,5 +1,5 @@
 import { isExcerptSnapshot, isFlowchartOnlySnapshot, type ChatExcerptSnapshot } from "../../shared/chat-excerpt";
-import type { ChatFileReference } from "../../shared/chat-file-reference";
+import { isSupportedFileReference, type ChatFileReference } from "../../shared/chat-file-reference";
 import type { ConversationContentSummary } from "../types/conversation";
 
 /**
@@ -830,7 +830,8 @@ function isFileReference(value: unknown): value is ChatFileReference {
   Number.isSafeInteger(ref.line) && ref.line > 0 && Number.isSafeInteger(ref.endLine) && ref.endLine > 0 &&
   ["file", "old", "new"].includes(ref.side) && ["workspace", "pull_request", "artifact"].includes(ref.source?.kind) &&
   typeof ref.truncated === "boolean" && Array.isArray(ref.lines) && ref.lines.length > 0 && ref.lines.length <= 8000 &&
-  ref.lines.every(row => row && typeof row.text === "string" && ["context", "add", "del"].includes(row.kind));
+		ref.lines.every(row => row && typeof row.text === "string" && ["context", "add", "del"].includes(row.kind)) &&
+		(ref.markdown === undefined && ref.comment === undefined || isSupportedFileReference(ref));
 }
 
 function isChatSessionDraft(value: unknown, scope: ChatDraftScope): value is ChatSessionDraft {

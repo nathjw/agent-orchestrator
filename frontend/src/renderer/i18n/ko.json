@@ -4115,5 +4115,7 @@
 	"chat.intent.childIssue": "참여 요청: {{outcome}}",
 	"chat.intent.exactResult": "정확한 결과:",
 	"chat.intent.viewTask": "저장된 작업 보기",
-	"chat.intent.reportUnavailable": "구조화된 보고서 세부 정보를 사용할 수 없습니다. 참고할 수 있도록 원래 알림을 표시합니다."
+	"chat.intent.reportUnavailable": "구조화된 보고서 세부 정보를 사용할 수 없습니다. 참고할 수 있도록 원래 알림을 표시합니다.",
+	"chat.annotation.editComment": "댓글 편집",
+	"chat.draft.fileAnnotationAddFailed": "주석을 추가하지 못했습니다. 채팅 초안의 주석 수 제한이나 저장 오류를 확인한 후 다시 시도하세요."
 }

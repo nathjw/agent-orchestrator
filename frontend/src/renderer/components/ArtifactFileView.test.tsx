@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { subscribeChatComposerReferences, subscribeChatReveal } from "../lib/chat-context-bus";
+import { sessionUiKey } from "../lib/hosts";
 import { aoBridge } from "../lib/bridge";
 import { ArtifactFileView } from "./ArtifactFileView";
 import { TooltipProvider } from "./ui/tooltip";
@@ -19,6 +21,7 @@ vi.mock("../lib/host-clients", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../lib/host-clients")>()),
 	clientForSessionHost: (hostId?: string) => ({ POST: hostId ? remotePostMock : postMock, PUT: putMock }),
 }));
+vi.mock("../hooks/useChatSelectionPosition", () => ({ useChatSelectionPosition: () => ({ left: 8, top: 8, visible: true }) }));
 vi.mock("./MarkdownEditor", () => ({
 	MarkdownEditor: ({ onChange, value }: { onChange: (value: string) => void; value: string }) => (
 		<textarea aria-label="Markdown source" onChange={(event) => onChange(event.target.value)} value={value} />
@@ -353,6 +356,32 @@ describe("ArtifactFileView", () => {
 		expect(message).toContain("- Location: Selected text");
 		expect(message).toContain("- Selected text: Cache the session list.");
 		expect(message).toContain("- Path: plan.md");
+	});
+
+	it("queues Markdown comments with source coordinates and retains a refused draft", async () => {
+		const content = "---\ntitle: Review\n---\n# Plan\n\nSame phrase.\n\n## Second\n\nSame phrase.";
+		fetchMock.mockResolvedValue(new Response(content, { status: 200 }));
+		const receive = vi.fn((_reference: unknown, _reveal?: boolean) => false), reveal = vi.fn();
+		const key = sessionUiKey("sess-1", "host-one");
+		const stop = subscribeChatComposerReferences(key, receive);
+		const stopReveal = subscribeChatReveal(key, reveal);
+		try {
+			renderWithQuery(<ArtifactFileView artifactName="plan.md" path="plan.md" rawUrl={RAW_URL} sessionId="sess-1" hostId="host-one" />);
+			const paragraphs = await screen.findAllByText("Same phrase.");
+			const range = document.createRange(); range.selectNodeContents(paragraphs[1]);
+			window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range);
+			fireEvent.pointerUp(paragraphs[1]);
+			const textbox = await screen.findByRole("textbox", {name: "Comment on the selected text"});
+			await userEvent.type(textbox, "Correct only this occurrence.");
+			await userEvent.click(screen.getByRole("button", {name: "Add to chat"}));
+			expect(await screen.findByRole("alert")).toHaveTextContent("Could not add this annotation");
+			expect(textbox).toHaveValue("Correct only this occurrence.");
+			receive.mockReturnValue(true);
+			await userEvent.click(screen.getByRole("button", {name: "Add to chat"}));
+			await waitFor(() => expect(screen.queryByRole("textbox", {name: "Comment on the selected text"})).not.toBeInTheDocument());
+			expect(receive.mock.calls[1][0]).toMatchObject({sessionId: "sess-1", hostId: "host-one", path: "plan.md", source: {kind: "artifact"}, line: 10, comment: "Correct only this occurrence.", markdown: {start: content.lastIndexOf("Same phrase."), text: "Same phrase.", rawText: "Same phrase."}});
+			expect(postMock).not.toHaveBeenCalled(); expect(remotePostMock).not.toHaveBeenCalled(); expect(reveal).not.toHaveBeenCalled();
+		} finally { stop(); stopReveal(); window.getSelection()?.removeAllRanges(); }
 	});
 
 	it("copies text selected in the rendered artifact with the copy shortcut while the composer has focus", async () => {

@@ -4115,5 +4115,7 @@
 	"chat.intent.childIssue": "Beteiligte Anfrage: {{outcome}}",
 	"chat.intent.exactResult": "Genaues Ergebnis:",
 	"chat.intent.viewTask": "Gespeicherte Aufgabe ansehen",
-	"chat.intent.reportUnavailable": "Strukturierte Berichtsdetails sind nicht verfügbar. Die ursprüngliche Mitteilung wird als Kontext angezeigt."
+	"chat.intent.reportUnavailable": "Strukturierte Berichtsdetails sind nicht verfügbar. Die ursprüngliche Mitteilung wird als Kontext angezeigt.",
+	"chat.annotation.editComment": "Kommentar bearbeiten",
+	"chat.draft.fileAnnotationAddFailed": "Diese Anmerkung konnte nicht hinzugefügt werden. Prüfe das Anmerkungslimit oder den Speicherfehler im Chat-Entwurf und versuche es erneut."
 }

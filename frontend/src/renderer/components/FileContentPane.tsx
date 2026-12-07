@@ -1,3 +1,4 @@
+import { fileReferenceSource } from "../lib/file-reference-source";
 import { useArtifactInspectorState, type ArtifactEditDraft } from "../lib/artifact-inspector-state";
 import { useSelectionSnapshot } from "./diffs/SelectionStableContent";
 import { HtmlSourcePreview } from "../../thin-client/renderer/HtmlSourcePreview";
@@ -211,6 +212,12 @@ export function FileContentPane({
 		enabled: Boolean(path) && !outsideWorkspace && !selectionOrMenuActive,
 	});
 	const query = { ...queryResult, data: useSelectionSnapshot(selectionPane, queryResult.data, selectionIdentity) };
+	const markdownIdentity = useMemo(() => {
+		const identity = fileReferenceSource(source, commitSha);
+		if (!identity) return undefined;
+		return { ...identity, fileFingerprint: query.data?.fileFingerprint, workspaceVersion: query.data?.workspaceVersion };
+	}, [source, commitSha, query.data?.fileFingerprint, query.data?.workspaceVersion]);
+
 	const canReadLiveText = Boolean(path) && !fileMediaKind(path ?? "") && !outsideWorkspace && !recordedChange && mode === "file" && !editing && !initialEditing && !selectionOrMenuActive && source.kind === "workspace" && !commitSha && (scope === "combined" || scope === "uncommitted" || scope === "unstaged" || scope === "untracked");
 	const liveTextResult = useQuery({
 		...sessionSourceFileRevisionQueryOptions({ path: path ?? "", scope, sessionId, hostId, side: "after", source }),
@@ -446,7 +453,7 @@ export function FileContentPane({
 	);
 
 	const renderedView = markdownAvailable
-		? <MarkdownFileView content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source, path)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
+		? <MarkdownFileView annotationIdentity={markdownIdentity} content={detail.content} filePath={path} hostId={hostId} sessionId={sessionId} artifactOrigin={artifactOriginOf(source, path)} snapshotSource={source.kind === "snapshot" ? source : undefined} truncated={detail.contentTruncated} version={query.dataUpdatedAt} />
 		: canRenderTable(path, detail) ? <TableFileView content={detail.content} path={path} />
 		: canRenderMermaid(path, detail) ? <div className="p-3"><MermaidBlock code={detail.content} /></div>
 		: <SvgFileView content={detail.content} path={path} />;

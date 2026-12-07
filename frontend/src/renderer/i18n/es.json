@@ -4224,5 +4224,7 @@
 	"chat.intent.childIssue": "Solicitud participante: {{outcome}}",
 	"chat.intent.exactResult": "Resultado exacto:",
 	"chat.intent.viewTask": "Ver tarea guardada",
-	"chat.intent.reportUnavailable": "Los detalles estructurados del informe no están disponibles. Se muestra el aviso original como contexto."
+	"chat.intent.reportUnavailable": "Los detalles estructurados del informe no están disponibles. Se muestra el aviso original como contexto.",
+	"chat.annotation.editComment": "Editar comentario",
+	"chat.draft.fileAnnotationAddFailed": "No se pudo añadir esta anotación. Comprueba el límite de anotaciones o el error de guardado del borrador del chat e inténtalo de nuevo."
 }

@@ -5,12 +5,15 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
 // ChatFileReference is user-supplied captured code, not a verified transcript excerpt.
 // It contains no local absolute paths or credentials. Source hints do not authorize reads.
 type ChatFileReference struct {
+	Comment          string                  `json:"comment,omitempty" maxLength:"4096"`
+	Markdown         *ChatMarkdownSelection  `json:"markdown,omitempty"`
 	ReferenceFormat  string                  `json:"referenceFormat,omitempty" enum:"numbered-v1"`
 	ID               string                  `json:"id"`
 	Order            int64                   `json:"order,omitempty"`
@@ -29,6 +32,18 @@ type ChatFileReference struct {
 	Truncated        bool                    `json:"truncated"`
 	FileFingerprint  string                  `json:"fileFingerprint,omitempty"`
 	WorkspaceVersion string                  `json:"workspaceVersion,omitempty"`
+}
+
+// ChatMarkdownSelection locates a rendered selection in the captured document.
+// Offsets are zero-based UTF-16 code units, end exclusive; block captures include Markdown syntax.
+type ChatMarkdownSelection struct {
+	Text        string `json:"text"`
+	RawText     string `json:"rawText"`
+	Start       int64  `json:"start"`
+	End         int64  `json:"end"`
+	CaptureMode string `json:"captureMode" enum:"exact,block"`
+	Prefix      string `json:"prefix"`
+	Suffix      string `json:"suffix"`
 }
 
 // ChatFileReferenceSource identifies the selected comparison without granting read access.
@@ -50,6 +65,23 @@ type ChatFileReferenceLine struct {
 
 // ValidateChatFileReference bounds user-supplied context without reading mutable files.
 func ValidateChatFileReference(ref ChatFileReference) error {
+	if !utf8.ValidString(ref.Comment) || utf8.RuneCountInString(ref.Comment) > 4096 || strings.ContainsRune(ref.Comment, 0) {
+		return fmt.Errorf("invalid file annotation comment")
+	}
+	if m := ref.Markdown; m != nil {
+		if ref.Side != "file" || (m.CaptureMode != "exact" && m.CaptureMode != "block") || m.Start < 0 || m.End <= m.Start || m.End > 9007199254740991 || m.End-m.Start != int64(len(utf16.Encode([]rune(m.RawText)))) {
+			return fmt.Errorf("invalid Markdown selection range")
+		}
+		for _, text := range []string{m.Text, m.RawText, m.Prefix, m.Suffix} {
+			if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+				return fmt.Errorf("invalid Markdown selection text")
+			}
+		}
+		if strings.TrimSpace(m.Text) == "" || m.RawText == "" || len(m.Text) > 24*1024 || len(m.RawText) > 24*1024 || utf8.RuneCountInString(m.Prefix) > 256 || utf8.RuneCountInString(m.Suffix) > 256 {
+			return fmt.Errorf("markdown selection exceeds capture limits")
+		}
+	}
+
 	if ref.ReferenceFormat != "" && ref.ReferenceFormat != "numbered-v1" {
 		return fmt.Errorf("invalid annotation reference format")
 	}

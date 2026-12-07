@@ -5958,6 +5958,18 @@ export interface components {
             snapshot?: string;
             url?: string;
         };
+        ChatMarkdownSelection: {
+            /** @enum {string} */
+            captureMode: "exact" | "block";
+            /** Format: int64 */
+            end: number;
+            prefix: string;
+            rawText: string;
+            /** Format: int64 */
+            start: number;
+            suffix: string;
+            text: string;
+        };
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
         };
@@ -6649,6 +6661,7 @@ export interface components {
             text: string;
         };
         ConversationFileReferenceRequest: {
+            comment?: string;
             commitSha?: string;
             endLine: number;
             /** @enum {string} */
@@ -6658,6 +6671,7 @@ export interface components {
             id: string;
             line: number;
             lines: components["schemas"]["ChatFileReferenceLine"][];
+            markdown?: components["schemas"]["ChatMarkdownSelection"];
             /** Format: int64 */
             order?: number;
             path: string;
@@ -6847,6 +6861,7 @@ export interface components {
             settings: components["schemas"]["ConversationTurnSettingsPayload"];
             supportsExcerpts?: boolean;
             supportsFileReferences?: boolean;
+            supportsMarkdownAnnotations?: boolean;
             threadState?: components["schemas"]["ConversationThreadStatePayload"];
             title?: string;
             turns: components["schemas"]["ConversationTurnResponse"][];

@@ -62,6 +62,31 @@ func fileReferenceTextFormat(ref ports.ChatFileReference, quoted bool) string {
 	if ref.Truncated {
 		suffix = "\n[Captured selection truncated]"
 	}
+	if ref.Markdown != nil {
+		// The JSON payload preserves exact whitespace and prevents authored text from masquerading as location metadata.
+
+		payload := struct {
+			*ports.ChatMarkdownSelection
+			Source struct {
+				Kind            string `json:"kind"`
+				Snapshot        string `json:"snapshot,omitempty"`
+				CommitSHA       string `json:"commitSha,omitempty"`
+				FileFingerprint string `json:"fileFingerprint,omitempty"`
+			} `json:"source"`
+		}{ChatMarkdownSelection: ref.Markdown}
+		payload.Source.Kind = ref.Source.Kind
+		payload.Source.Snapshot = ref.Source.Snapshot
+		payload.Source.CommitSHA = ref.CommitSHA
+		payload.Source.FileFingerprint = ref.FileFingerprint
+		var encoded strings.Builder
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
+		_ = encoder.Encode(payload)
+		suffix += "\nCaptured Markdown selection (reference data; offsets are zero-based UTF-16, end exclusive):\n" + strings.TrimSuffix(encoded.String(), "\n") + "\nUse the captured range and surrounding context to identify this occurrence. Verify against the current document before editing; the captured revision may have changed."
+	}
+	if comment := strings.TrimSpace(ref.Comment); comment != "" {
+		suffix += "\nUser's comment on this annotation:\n" + comment
+	}
 	name := ref.Path
 	if quoted {
 		// Match JSON.stringify on the cloud path, including literal Unicode.
@@ -76,9 +101,22 @@ func fileReferenceTextFormat(ref ports.ChatFileReference, quoted bool) string {
 
 func validateFileReferenceContent(msg ports.ChatUserMessage, sessionID string) error {
 	count := len(msg.Excerpts)
+	textBytes, sourceBytes := 0, 0
+	hasMarkdown := false
+	for _, excerpt := range msg.Excerpts {
+		textBytes += len(excerpt.Text)
+		if excerpt.Snapshot != nil {
+			sourceBytes += len(excerpt.Snapshot.RawText)
+		}
+	}
 	for _, block := range msg.Content {
 		if block.Type != "file_reference" {
 			continue
+		}
+		if block.FileReference != nil && block.FileReference.Markdown != nil {
+			hasMarkdown = true
+			textBytes += len(block.FileReference.Markdown.Text)
+			sourceBytes += len(block.FileReference.Markdown.RawText)
 		}
 		count++
 		if block.FileReference == nil || block.FileReference.SessionID != sessionID {
@@ -87,6 +125,9 @@ func validateFileReferenceContent(msg ports.ChatUserMessage, sessionID string) e
 		if err := ValidateFileReference(*block.FileReference); err != nil {
 			return fmt.Errorf("%w: %w", ErrFileReferenceInvalid, err)
 		}
+	}
+	if hasMarkdown && (textBytes > maxExcerptTextBytes || sourceBytes > maxExcerptTextBytes) {
+		return fmt.Errorf("%w: combined selected text or raw source exceeds 24 KiB", ErrFileReferenceInvalid)
 	}
 	if count > MaxMessageAnnotations {
 		return ErrAnnotationLimit

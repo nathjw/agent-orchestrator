@@ -3730,3 +3730,49 @@ it("rejects a restored draft with 26 mixed annotations without losing it", async
  expect(readChatSessionDraft(sessionId).composer.excerpts).toHaveLength(25);
  expect(readChatSessionDraft(sessionId).composer.fileReferences).toHaveLength(1);
 });
+
+it("batches Markdown comments on repeated text in one durable input and enforces the combined limit", async () => {
+	const sessionId = "markdown-review-batch";
+	const onSend = vi.fn().mockResolvedValue(undefined);
+	const props = { draftSessionId: sessionId, onSend, fileReferencesEnabled: true, markdownAnnotationsEnabled: true };
+	const view = render(<ChatComposer {...props} />);
+	const create = (start: number) => captureFileReference({ path: "plan.md", side: "file", line: 3, endLine: 3,
+		lines: [{ kind: "context", oldNo: 3, newNo: 3, text: "same same" }], comment: `Correction ${start}`,
+		markdown: { text: "same", rawText: "same", start, end: start + 4, captureMode: "exact", prefix: "", suffix: "" },
+	}, sessionId);
+	for (let i = 0; i < 25; i++) act(() => { expect(sendReferenceToChat(sessionId, create(i * 5), false)).toBe(true); });
+	act(() => { expect(sendReferenceToChat(sessionId, create(125), false)).toBe(false); });
+	expect(readChatSessionDraft(sessionId).composer.fileReferences).toHaveLength(25);
+	expect(onSend).not.toHaveBeenCalled();
+	view.unmount();
+	render(<ChatComposer {...props} />);
+	expect(readChatSessionDraft(sessionId).composer.fileReferences?.[1].comment).toBe("Correction 5");
+	fireEvent.click(screen.getAllByRole("button", {name: "Edit comment"})[1]);
+	const comment = screen.getByRole("textbox", {name: "Comment on the selected text"});
+	fireEvent.change(comment, {target: {value: "Revised correction"}});
+	fireEvent.keyDown(comment, {key: "Enter"});
+	expect(onSend).not.toHaveBeenCalled();
+	const field = screen.getByLabelText("Message the agent");
+	await typeInComposer(field, "Apply these corrections");
+	fireEvent.keyDown(field, { key: "Enter" });
+	await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+	const references = onSend.mock.calls[0][5];
+	expect(references).toHaveLength(25);
+	expect(references[1]).toMatchObject({ comment: "Revised correction", markdown: { start: 5, end: 9 } });
+});
+
+it("keeps Markdown annotations when the daemon supports only code references", async () => {
+	const sessionId = "markdown-unsupported";
+	const ref = captureFileReference({ path: "plan.md", side: "file", line: 1, endLine: 1,
+		lines: [{kind: "context", oldNo: 1, newNo: 1, text: "quote"}], comment: "Fix this.",
+		markdown: {text: "quote", rawText: "quote", start: 0, end: 5, captureMode: "exact", prefix: "", suffix: ""},
+	}, sessionId);
+	writeChatFileReferences(sessionId, [ref]);
+	const onSend = vi.fn();
+	render(<ChatComposer draftSessionId={sessionId} onSend={onSend} fileReferencesEnabled />);
+	const field = screen.getByLabelText("Message the agent"); await typeInComposer(field, "Apply corrections");
+	fireEvent.keyDown(field, {key: "Enter"});
+	await screen.findByText(/does not support file annotations/);
+	expect(onSend).not.toHaveBeenCalled();
+	expect(readChatSessionDraft(sessionId).composer.fileReferences).toEqual([ref]);
+});

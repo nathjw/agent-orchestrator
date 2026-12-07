@@ -257,3 +257,55 @@ func TestFileReferenceBlankRowsValidateAndDeliverWithoutExtraLines(t *testing.T)
 		}
 	}
 }
+
+func TestMarkdownReferenceDeliveryAndReplay(t *testing.T) {
+	ref := testFileReference()
+	ref.Path, ref.Side, ref.Source.Kind = "plan.md", "file", "artifact"
+	ref.Comment = "Correct only the second occurrence."
+	ref.Markdown = &ports.ChatMarkdownSelection{Text: "same 😀", RawText: "same 😀", Start: 120, End: 127, CaptureMode: "exact", Prefix: "## Second\n", Suffix: " following text"}
+	if err := ValidateFileReference(ref); err != nil {
+		t.Fatal(err)
+	}
+	text := fileReferenceText(ref)
+	for _, want := range []string{`"plan.md"`, `"start":120`, `"end":127`, `"kind":"artifact"`, `Second`, ref.Comment, "UTF-16", "current document"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	raw, err := json.Marshal([]ports.ChatContent{{Type: "file_reference", FileReference: &ref}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, incomplete := replayFileReferences(string(raw))
+	if incomplete || len(replay) != 1 || replay[0].FileReference.Markdown.Start != 120 || replay[0].FileReference.Comment != ref.Comment {
+		t.Fatalf("lost selection on replay: %#v", replay)
+	}
+	ref.Markdown.End--
+	if ValidateFileReference(ref) == nil {
+		t.Fatal("accepted inconsistent UTF-16 range")
+	}
+	ref.Markdown.End++
+	ref.Markdown.Prefix = strings.Repeat("a", 257)
+	if ValidateFileReference(ref) == nil {
+		t.Fatal("accepted oversized context")
+	}
+	ref.Markdown.Prefix = ""
+	ref.Comment = strings.Repeat("a", 4097)
+	if ValidateFileReference(ref) == nil {
+		t.Fatal("accepted oversized comment")
+	}
+}
+
+func TestMarkdownReferenceCombinedTextBudget(t *testing.T) {
+	ref := testFileReference()
+	ref.Side = "file"
+	ref.Markdown = &ports.ChatMarkdownSelection{Text: strings.Repeat("a", maxExcerptTextBytes), RawText: "a", Start: 0, End: 1, CaptureMode: "exact"}
+	msg := ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}}
+	if err := validateFileReferenceContent(msg, ref.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	msg.Excerpts = []ports.ChatExcerptReference{{Text: "one more"}}
+	if !errors.Is(validateFileReferenceContent(msg, ref.SessionID), ErrFileReferenceInvalid) {
+		t.Fatal("accepted Markdown and chat selections over combined budget")
+	}
+}
