@@ -7,6 +7,12 @@ import { LOCAL_HOST, type HostId } from "./hosts";
 
 type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
 const hosts = new Map<HostId, ConnectedHost>();
+const connectionRevisions = new Map<HostId, number>();
+
+export function connectionRevisionForHost(hostId: HostId): number {
+	return connectionRevisions.get(hostId) ?? 0;
+}
+
 const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
 let snapshot: HostId[] = [];
@@ -65,18 +71,17 @@ export function clientForSessionHost(hostId?: HostId) {
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {
 	const host = await aoBridge.remotes.connect(url, hostId);
 	if (!shouldAdopt()) return host;
-	let replaced = false;
 	for (const [oldId, oldHost] of hosts) {
 		if (oldId !== host.hostId && oldHost.url === host.url) {
 			hosts.delete(oldId);
 			clients.delete(oldId);
-			replaced = true;
 		}
 	}
 	const previous = hosts.get(host.hostId);
 	if (previous?.base !== host.base) clients.delete(host.hostId);
+	connectionRevisions.set(host.hostId, connectionRevisionForHost(host.hostId) + 1);
 	hosts.set(host.hostId, host);
-	if (replaced || !previous || previous.base !== host.base || previous.label !== host.label || previous.url !== host.url) publish();
+	publish();
 	return host;
 }
 

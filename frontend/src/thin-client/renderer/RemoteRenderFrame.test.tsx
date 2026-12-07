@@ -8,7 +8,8 @@ import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/b
 const { renderUrl } = vi.hoisted(() => ({ renderUrl: vi.fn() }));
 vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { renderUrl } } }));
 vi.mock("../../renderer/lib/host-clients", () => ({
-	connectedHosts: () => ["host"],
+	subscribeConnectedHosts: () => () => {},
+	connectionRevisionForHost: () => 1, baseUrlForHost: () => "http://127.0.0.1:4000/host-token",
 	connectedHost: () => ({ base: "http://127.0.0.1:4000/host-token" }),
 }));
 vi.mock("../../renderer/components/chat/chat-image-source", () => ({
@@ -33,7 +34,7 @@ afterEach(() => {
 
 async function preview(navigation: BackNavigation | null = null) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(<QueryClientProvider client={client}><BackNavigationContext.Provider value={navigation}><RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" height={300} /></BackNavigationContext.Provider></QueryClientProvider>);
+	render(<QueryClientProvider client={client}><BackNavigationContext.Provider value={navigation}><RemoteRenderFrame hostId="host" sessionId="session" resource={{ renderId: "page" }} title="HTML page" height={300} /></BackNavigationContext.Provider></QueryClientProvider>);
 	await screen.findByTitle("HTML page");
 	return { frame: screen.getByTitle("HTML page"), user: userEvent.setup() };
 }
@@ -87,4 +88,11 @@ it("returns inline when Escape cancels the native modal", async () => {
 	screen.getByRole("button", { name: "Expand preview" }).focus();
 	await user.keyboard("{Enter}");
 	expect(screen.getByRole("dialog")).toBeInTheDocument();
+});
+
+it("routes a child artifact explicitly, independent of the open Chat owner", async () => {
+	const client = new QueryClient();
+	render(<QueryClientProvider client={client}><RemoteRenderFrame hostId="child-host" sessionId="archived-child" resource={{ artifactPath: "report.html", savedVersion: 2 }} title="Child report" /></QueryClientProvider>);
+	await screen.findByTitle("Child report");
+	expect(renderUrl).toHaveBeenCalledWith("child-host", "archived-child", { artifactPath: "report.html", savedVersion: 2 });
 });

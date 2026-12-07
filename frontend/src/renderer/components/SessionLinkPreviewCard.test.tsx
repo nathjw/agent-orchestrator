@@ -26,6 +26,19 @@ vi.mock("../lib/use-session-link-navigation", () => ({
 	useSessionLinkSource: (...args: unknown[]) => mocks.source(...args),
 }));
 
+// These tests cover preview presentation; resolver transport and host isolation
+// are exercised in use-artifact-reference.test.tsx.
+vi.mock("../lib/use-artifact-reference", async () => {
+	const { resolveResourceReference } = await import("../lib/artifact-reference");
+	const { artifactAtPath } = await import("../../../../packages/shared/artifacts/deliverables");
+	return { useArtifactReference: (reference: import("../lib/artifact-reference").ResourceReference) => {
+		const source = mocks.source(reference.hostId === "local" ? undefined : reference.hostId);
+		const session = source?.workspaces.find((workspace: WorkspaceSummary) => workspace.id === reference.projectId)?.sessions.find((session: WorkspaceSession) => session.id === reference.sessionId);
+		const artifact = artifactAtPath(session?.artifactFiles as SessionArtifact[], reference.path);
+		return { resolution: resolveResourceReference(reference, session?.artifactFiles), artifact, ownerTitle: session?.title, ownerKind: session?.kind, contentUrl: artifact?.rawUrl };
+	} };
+});
+
 vi.mock("./ui/hover-card", () => ({
 	HoverCardContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
 		<div {...props}>{children}</div>

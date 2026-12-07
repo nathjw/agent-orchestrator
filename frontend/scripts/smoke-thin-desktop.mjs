@@ -1,3 +1,4 @@
+import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
 import { handleTaskCostFixture, verifyTaskCosts } from "./task-cost-fixture.mjs";
 import { verifyArtifactDownloads } from "./artifact-download-fixture.mjs";
@@ -125,6 +126,7 @@ const largeHtmlFocus = process.env.AO_THIN_SMOKE_LARGE_HTML_ONLY === "1" || page
 const largeHtmlBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_BASELINE === "1";
 const largeHtmlRefreshBaseline = process.env.AO_THIN_SMOKE_LARGE_HTML_REFRESH_BASELINE === "1";
 const artifactPath = largeHtmlFocus ? "large-report.html" : "tldr-synthesis.md";
+const artifactReferencesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCES_ONLY === "1";
 const artifactImagesFocus = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_ONLY === "1";
 const artifactImagesBaseline = process.env.AO_THIN_SMOKE_ARTIFACT_IMAGES_BASELINE === "1";
 const chatImagesFocus = process.env.AO_THIN_SMOKE_CHAT_IMAGES_ONLY === "1" || artifactImagesFocus;
@@ -242,7 +244,7 @@ let liveCostAmount = 0.03;
 let showLinkedWorktreeFixture = false;
 let showStandaloneRecordedFixture = false;
 let showRichOutputFixture = false;
-let showLibraryFixture = false;
+let showLibraryFixture = artifactReferencesFocus;
 let showLiveThinkingFixture = false;
 let showRunningCommandsFixture = false;
 let firstCommandComplete = false;
@@ -273,6 +275,8 @@ const nativeArtifactUrl = (sessionId,file) => {
 const artifactNativeUrl=nativeArtifactUrl("smoke-session",artifactPath);
 const libraryArtifact=(id,file)=>({id:`artifact-${id}`,name:file,path:file,kind:"markdown",size:30,updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:nativeArtifactUrl(id,file)});
 const libraryChild={id:"smoke-library-child",projectId:"smoke-project",taskParentId:"smoke-session",harness:"opencode-v2",kind:"task_agent",mode:"chat",displayName:"Archived research agent",isTerminated:true,taskAgentArchived:true,status:"exited",statusReadiness:"ready",activity:{state:"exited"},createdAt:"2026-11-22T00:00:00Z",updatedAt:"2026-11-22T00:00:00Z",artifactFiles:[libraryArtifact("smoke-library-child","archived-report.md")]};
+
+if (artifactReferencesFocus) libraryChild.artifactFiles = referencePaths.map(path => ({ ...libraryArtifact(libraryChild.id, path), id: `fixture-${path}`, kind: "file", rawUrl: nativeArtifactUrl(libraryChild.id, encodeURIComponent(path)) }));
 
 const artifactVersion = (version, text, source = "agent") => ({ version, size: Buffer.byteLength(text), source, harness: "codex", fileFingerprint: artifactFingerprint(text), createdAt: version === 1 ? "2026-11-21T00:00:00Z" : "2026-11-22T00:00:00Z" });
 const requests = [];
@@ -396,6 +400,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (artifactReferencesFocus && serveReferenceFixture(path, res)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
 	if (await handleTaskCostFixture(req,path,send)) return;
 	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
@@ -779,6 +784,12 @@ const server = createServer(async (req, res) => {
 			{ id: "review-answer", role: "assistant", text: "OpenCode reviewer Chat is connected.", sequence: 2 },
 		], activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	});
+	if (artifactReferencesFocus && path === "/api/v1/sessions/smoke-session/conversation") return send({
+		conversationId: "reference-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 2, activeBranchId: "root",
+		turns: [{ id: "reference-turn", state: "completed", requestedAt: "2026-12-01T00:00:00Z", completedAt: "2026-12-01T00:00:01Z" }],
+		messages: [{ id: "reference-prompt", turnId: "reference-turn", role: "user", origin: "human", text: "Show the archived child’s images.", sequence: 1 }, { id: "reference-answer", turnId: "reference-turn", role: "assistant", text: referenceMarkdown, sequence: 2 }],
+		activities: [], settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
+	});
 	if (chatImagesFocus && path.endsWith("/conversation")) return send({
 		conversationId: "image-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: "ready", latestSequence: 3, activeBranchId: "root",
 		turns: [{ ...(artifactImagesFocus ? { artifacts: { files: [{ path: "chart.svg", status: "added" }] } } : {}), id: "image-turn", state: "completed", requestedAt: "2026-11-27T00:00:00Z", completedAt: "2026-11-27T00:00:05Z" }],
@@ -1151,6 +1162,12 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if (artifactReferencesFocus) {
+        await verifyArtifactReferences({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCES_BASELINE === "1", requests });
+        assert.deepEqual(errors, []);
+        console.log(JSON.stringify({ scope: "canonical artifact references", evidence, sandbox: sandbox.enabled, errors }));
+        return;
+    }
     if (process.env.AO_THIN_SMOKE_ARTIFACT_DOWNLOADS_ONLY === "1") {
         showLibraryFixture = true;
         await verifyArtifactDownloads({ page, app, expect, evidence, baseline: process.env.AO_THIN_SMOKE_ARTIFACT_DOWNLOADS_BASELINE === "1", artifactText });

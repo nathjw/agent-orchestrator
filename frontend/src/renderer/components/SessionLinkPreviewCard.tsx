@@ -1,3 +1,5 @@
+import { artifactReference } from "../lib/artifact-reference";
+import { useArtifactReference } from "../lib/use-artifact-reference";
 import { BrowserIcon } from "./icons";
 import { mediaCrossOrigin } from "../lib/file-media";
 import { useMemo, useState } from "react";
@@ -15,8 +17,7 @@ import { formatTimeCompact } from "../lib/format-time";
 import { clampPreviewText, parseMarkdownFrontmatter } from "../lib/markdown-frontmatter";
 import { IMAGE_CHECKERBOARD, isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { cn } from "../lib/utils";
-import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
-import { parseArtifactLink, parseSessionLink } from "../lib/session-links";
+import { parseSessionLink } from "../lib/session-links";
 import { getSessionStatusDotView, getSessionStatusView } from "../lib/session-presentation";
 import { prCanMerge, prCardPresentation, sessionPRDisplaySummaries, type PRDisplayTone } from "../lib/pr-display";
 import { useSessionLinkSource } from "../lib/use-session-link-navigation";
@@ -357,7 +358,7 @@ function ArtifactTablePreview({ rows }: { rows: string[][] }) {
 	);
 }
 
-function ArtifactContentPreview({ artifact, session, remote }: { artifact: SessionArtifact; session: WorkspaceSession; remote: boolean }) {
+function ArtifactContentPreview({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
 	const { t } = useTranslation();
 	// The frame allows same-origin, which is only safe on the dedicated inline artifact
 	// origin. A remote host's page URL carries a proxy capability token the page could
@@ -395,7 +396,7 @@ function ArtifactContentPreview({ artifact, session, remote }: { artifact: Sessi
 	);
 }
 
-function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArtifact; session: WorkspaceSession; remote: boolean }) {
+function ArtifactCardBody({ artifact, session, remote }: { artifact: SessionArtifact; session: Pick<WorkspaceSession, "id" | "title" | "kind">; remote: boolean }) {
 	const { t } = useTranslation();
 	const Icon = artifact.kind === "html" ? BrowserIcon : tabularDelimiter(artifact.path) ? Sheet : FileText;
 	const author = session.kind === "orchestrator" ? t("shell.orchestrator") : session.title;
@@ -436,22 +437,15 @@ export function ArtifactLinkPreviewCard({
 	sourceHostId?: string;
 }) {
 	const { t } = useTranslation();
-	const target = parseArtifactLink(href);
-	const source = useSessionLinkSource(sourceHostId);
-	const workspace = target ? source.workspaces.find((candidate) => candidate.id === target.projectId) : undefined;
-	const session = workspace?.sessions.find((candidate) => candidate.id === target?.sessionId);
-	const artifact = target ? artifactAtPath(session?.artifactFiles, target.path) : undefined;
-	if (session && artifact) return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
-			<ArtifactCardBody artifact={artifact} session={session} remote={Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
-		</HoverCardContent>
-	);
-	if (session) return (
-		<HoverCardContent collisionPadding={8} sideOffset={6} className="p-3">
-			<p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p>
-		</HoverCardContent>
-	);
-	if (source.isLoading) return <LoadingCard />;
-	if (source.isError) return <ErrorCard />;
-	return <UnavailableCard />;
+	const { resolution, artifact, ownerTitle, ownerKind } = useArtifactReference(artifactReference(href, sourceHostId ?? LOCAL_HOST));
+	if (resolution.status === "resolved" && artifact) {
+		const resource = resolution.resource;
+
+		return <HoverCardContent collisionPadding={8} sideOffset={6} className="w-80 p-3">
+			<ArtifactCardBody artifact={artifact} session={{ id: resource.sessionId, title: ownerTitle ?? resource.sessionId, kind: ownerKind === "orchestrator" ? "orchestrator" : "worker" }} remote={Boolean(sourceHostId && sourceHostId !== LOCAL_HOST)} />
+		</HoverCardContent>;
+	}
+	if (resolution.status === "loading") return <LoadingCard />;
+	if (resolution.status === "error") return <ErrorCard />;
+	return <HoverCardContent collisionPadding={8} sideOffset={6} className="p-3"><p role="status" className="text-sm font-medium text-foreground">{t("artifactLink.unavailable")}</p></HoverCardContent>;
 }

@@ -7,22 +7,23 @@
  */
 
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { LOCAL_HOST } from "../../lib/hosts";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import type { SessionArtifact } from "../../types/workspace";
 import { isInlineArtifactUrl } from "../../../shared/agent-page-url";
 
-type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; artifacts?: SessionArtifact[] };
+type ChatImageSource = { hostId?: string; projectId?: string; sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; artifacts?: SessionArtifact[] };
 
 const ChatImageSourceContext = createContext<ChatImageSource | undefined>(undefined);
 
-export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, artifacts, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; artifacts?: SessionArtifact[]; children: ReactNode }) {
+export function ChatImageSourceProvider({ hostId, projectId, sessionId, assetBaseUrl, remoteHost = false, artifacts, children }: { hostId?: string; projectId?: string; sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; artifacts?: SessionArtifact[]; children: ReactNode }) {
 	// The blob route is no-store, so a mount-specific version makes rewritten
 	// workspace images reload when the chat is reopened.
 	const [version] = useState(() => Date.now());
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
-	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, artifacts }), [sessionId, version, baseUrl, remoteHost, artifacts]);
+	const value = useMemo(() => ({ hostId, projectId, sessionId, version, baseUrl, remoteHost, artifacts }), [hostId, projectId, sessionId, version, baseUrl, remoteHost, artifacts]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
 }
 
@@ -67,6 +68,11 @@ export function useChatArtifactLinks(path: string | undefined): { sessionId: str
 
 /** Remote render routing stays in the trusted renderer, outside the page. */
 export function useChatRenderSource() {
- const source=useContext(ChatImageSourceContext);
- return source ? {sessionId:source.sessionId,baseUrl:source.baseUrl,remoteHost:source.remoteHost} : undefined;
+	const source = useContext(ChatImageSourceContext);
+	return source ? { hostId: source.hostId, sessionId: source.sessionId, baseUrl: source.baseUrl, remoteHost: source.remoteHost } : undefined;
+}
+
+export function useChatReferenceOwner() {
+	const source = useContext(ChatImageSourceContext);
+	return source ? { hostId: source.hostId ?? (source.remoteHost ? "" : LOCAL_HOST), sessionId: source.sessionId, projectId: source.projectId } : undefined;
 }

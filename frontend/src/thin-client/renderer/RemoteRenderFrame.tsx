@@ -1,25 +1,29 @@
-import { useRef, useState } from "react";
+import { connectionRevisionForHost, subscribeConnectedHosts } from "../../renderer/lib/host-clients";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { RemoteRenderResource } from "../../main/render-resource";
 import { aoBridge } from "../../renderer/lib/bridge";
-import { connectedHost, connectedHosts } from "../../renderer/lib/host-clients";
-import { useChatRenderSource } from "../../renderer/components/chat/chat-image-source";
+import { useReferenceConnection } from "../../renderer/lib/use-artifact-reference";
 import { ArtifactDownloadButton } from "../../renderer/components/ArtifactDownloadButton";
 import { Button } from "../../renderer/components/ui/button";
 import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
 /** An opaque render-only origin contains no API capability or preload bridge. */
 export function RemoteRenderFrame({
+	hostId,
+	sessionId,
 	resource,
 	title,
 	height = 420,
 }: {
+	hostId: string;
+	sessionId: string;
 	resource: RemoteRenderResource;
 	title: string;
 	height?: number;
 }) {
-	const source = useChatRenderSource();
-	const hostId = connectedHosts().find((id) => connectedHost(id)?.base === source?.baseUrl);
+	const connection = useReferenceConnection(hostId);
+	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const [expanded, setExpanded] = useState(false);
 	const frame = useRef<HTMLDialogElement>(null);
 	const resize = (expand: boolean) => {
@@ -37,12 +41,14 @@ export function RemoteRenderFrame({
 		renderUrl?: (hostId: string, sessionId: string, resource: RemoteRenderResource) => Promise<string>;
 	};
 	const page = useQuery({
-		queryKey: ["thin-render", hostId, source?.sessionId, resource],
-		enabled: Boolean(hostId && source?.sessionId),
+		queryKey: ["thin-render", hostId, connection, revision, sessionId, resource],
+		enabled: Boolean(connection && sessionId),
 		retry: 1,
-		queryFn: async () => {
-			if (!remote.renderUrl || !hostId || !source) throw new Error("Connect to this host to view the page.");
-			return remote.renderUrl(hostId, source.sessionId, resource);
+		queryFn: async ({ signal }) => {
+			if (!remote.renderUrl || !connection || !sessionId) throw new Error("Connect to this host to view the page.");
+			const url = await remote.renderUrl(hostId, sessionId, resource);
+			signal.throwIfAborted();
+			return url;
 		},
 	});
 	return (
@@ -63,7 +69,7 @@ export function RemoteRenderFrame({
 			<header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1">
 				<span className="truncate text-sm font-medium">{title}</span>
 				<div className="flex items-center gap-1">
-				{source && "artifactPath" in resource && <ArtifactDownloadButton hostId={hostId} sessionId={source.sessionId} path={resource.artifactPath} name={title} />}
+				{connection && "artifactPath" in resource && <ArtifactDownloadButton hostId={hostId} sessionId={sessionId} path={resource.artifactPath} version={resource.savedVersion} name={title} />}
 				<Button size="xs" variant="quiet" aria-expanded={expanded} onClick={() => resize(!expanded)}>
 					{expanded ? "Reduce preview" : "Expand preview"}
 				</Button>
@@ -76,7 +82,7 @@ export function RemoteRenderFrame({
 						Try again
 					</button>
 				</p>
-			) : !hostId ? (
+			) : !connection ? (
 				<p className="p-3 text-sm text-muted-foreground">Connect to this host to view the page.</p>
 			) : page.data ? (
 				<div className={`bg-white p-2 ${expanded ? "min-h-0 flex-1" : ""}`} data-render-padding>

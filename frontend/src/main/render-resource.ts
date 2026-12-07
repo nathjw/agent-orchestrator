@@ -1,4 +1,4 @@
-export type RemoteRenderResource = { renderId: string } | { artifactPath: string };
+export type RemoteRenderResource = { renderId: string } | { artifactPath: string; savedVersion?: number };
 
 /** A render-only origin can serve one GET/HEAD document, never an API prefix. */
 export function remoteRenderPath(sessionId: string, resource: RemoteRenderResource): string {
@@ -14,11 +14,13 @@ export function remoteRenderPath(sessionId: string, resource: RemoteRenderResour
 		return `${root}/renders/${encodeURIComponent(resource.renderId)}`;
 	if (resource && "artifactPath" in resource && typeof resource.artifactPath === "string") {
 		const parts = resource.artifactPath.split("/");
+		const version = resource.savedVersion;
+		if (version !== undefined && (!Number.isSafeInteger(version) || version < 1)) throw new Error("Invalid artifact version.");
 		if (
 			!parts.some((part) => !part || part === "." || part === ".." || /[\\\u0000-\u001f]/.test(part)) &&
 			/\.html?$/i.test(resource.artifactPath)
 		)
-			return `${root}/preview/files/${parts.map(encodeURIComponent).join("/")}?source=artifact&raw=true`;
+			return `${root}/preview/files/${parts.map(encodeURIComponent).join("/")}?source=artifact&raw=true${version === undefined ? "" : `&artifactVersion=${version}`}`;
 	}
 	throw new Error("Choose a render or an HTML artifact.");
 }

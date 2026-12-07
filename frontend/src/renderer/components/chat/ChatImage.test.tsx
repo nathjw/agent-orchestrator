@@ -165,3 +165,13 @@ describe("ChatImage source fallback", () => {
 		expect(screen.getByText("Image 1")).toBeInTheDocument();
 	});
 });
+
+it("saves resolved artifact images using explicit ownership and the requested version", async () => {
+	const { saveChatImage } = await import("./chat-image-actions");
+	const download = vi.spyOn(aoBridge.remotes, "downloadArtifact").mockResolvedValue({ status: "saved" });
+	await saveChatImage("http://unrelated.invalid/not-an-owner", "Evidence", {
+		kind: "artifact", hostId: "owner-host", sessionId: "archived-child", projectId: "project", artifactId: "stable",
+		path: "diagram.svg", displayName: "Diagram", mediaType: "image", version: { kind: "saved", number: 2 }, identity: "saved-image",
+	});
+	expect(download).toHaveBeenCalledExactlyOnceWith("owner-host", { sessionId: "archived-child", path: "diagram.svg", version: 2 });
+});

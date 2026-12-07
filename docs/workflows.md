@@ -210,6 +210,22 @@ the project's worker-request or ask-before-review policy applies.
 
 Artifacts are session-owned files registered with the daemon. Preserve host/session identity in links, previews and downloads.
 
+Chat resolves canonical artifact links and Markdown image sources through the
+source host and the artifact's owner, including archived task agents. For example,
+`![Caption](ao://sessions/project/owner/artifacts/diagram.png)` embeds the image;
+ordinary links remain navigable text. Encode each path segment, including spaces,
+`#` and `?`. Known listed artifact paths use the same resolution. This does not
+grant arbitrary filesystem or `file://` access.
+
+Plain artifact links follow the live file. Renamed paths follow their artifact
+unless a new file now occupies that path. Renderer presentation consumers can
+request a saved version explicitly with a typed owner/artifact/version reference;
+that identity is distinct from the live document, and an unavailable saved version
+never falls back to live bytes. The canonical navigation link still opens the live
+document. Transient content URLs stay in trusted desktop plumbing and must not be
+written into agent prose. Reference availability does not imply task completion.
+
+
 Download saves an artifact to a location selected on the machine running the thin
 client. It is available from artifact lists, file menus, the viewer toolbar, chat
 artifact links, HTML artifact previews and artifact image Save actions. Viewing

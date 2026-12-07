@@ -24,7 +24,7 @@ import { Button, type ButtonProps } from "../ui/button";
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ChatImageDialog } from "./ChatImage";
-import { useChatArtifactLinks, useChatRemoteHost } from "./chat-image-source";
+import { useChatArtifactLinks, useChatRemoteHost, useChatRenderSource } from "./chat-image-source";
 
 type RenderImage = { src: string; alt: string };
 
@@ -256,6 +256,7 @@ function OpenInPanelAction({ sessionId, path, onOpen }: { sessionId: string; pat
 export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactRef }) {
 	const { t } = useTranslation();
 	const remoteHost = useChatRemoteHost();
+	const source = useChatRenderSource();
 	const render = "render" in props ? props.render : undefined;
 	const links = useChatArtifactLinks("artifact" in props ? props.artifact.path : undefined);
 	const page: FramePage =
@@ -284,7 +285,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 	// proxy URL must not reach the page: its path carries the proxy's capability
 	// token, which the page could read from its own location.
 	if (remoteHost) {
-		return <RemoteRenderFrame title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
+		return <RemoteRenderFrame hostId={source?.hostId ?? ""} sessionId={source?.sessionId ?? ""} title={page.title} height={page.height} resource={"render" in props ? {renderId:props.render.id} : {artifactPath:props.artifact.path}} />;
 	}
 	const save = () => {
 		setSaving(true);

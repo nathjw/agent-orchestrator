@@ -18,3 +18,8 @@ it("limits render resources to a session render or confined HTML artifact", () =
 		expect(() => remoteRenderPath("session-1", resource)).toThrow();
 	expect(() => remoteRenderPath("../session", { renderId: "r1" })).toThrow();
 });
+
+it("keeps saved HTML versions on the same confined owner route", () => {
+	expect(remoteRenderPath("child", { artifactPath: "report #?.html", savedVersion: 2 })).toBe("/api/v1/sessions/child/preview/files/report%20%23%3F.html?source=artifact&raw=true&artifactVersion=2");
+	for (const savedVersion of [0, -1, 1.5, Infinity]) expect(() => remoteRenderPath("child", { artifactPath: "report.html", savedVersion })).toThrow();
+});

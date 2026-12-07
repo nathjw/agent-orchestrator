@@ -1,3 +1,4 @@
+import type { ResolvedResource } from "../../lib/artifact-reference";
 /**
  * Copy and save for a chat image's resolved URL.
  *
@@ -86,7 +87,14 @@ export async function copyChatImage(url: string): Promise<void> {
 }
 
 /** Resolves false when the user cancels the save dialog. */
-export async function saveChatImage(url: string, label: string): Promise<boolean> {
+export async function saveChatImage(url: string, label: string, resource?: ResolvedResource): Promise<boolean> {
+	if (resource?.kind === "artifact") {
+		const result = await aoBridge.remotes.downloadArtifact(resource.hostId, {
+			sessionId: resource.sessionId, path: resource.path,
+			...(resource.version.kind === "saved" ? { version: resource.version.number } : {}),
+		});
+		return result.status === "saved";
+	}
 	// Artifact URLs are host-qualified API capabilities. Pass only the decoded
 	// artifact identity to main; it resolves the current host connection itself.
 	for (const hostId of connectedHosts()) {
