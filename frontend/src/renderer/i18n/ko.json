@@ -1646,6 +1646,7 @@
 	"artifacts.back": "아티팩트로 돌아가기",
 	"artifacts.showIn": "{{name}}에서 보기",
 	"artifacts.zoom": "확대/축소",
+	"artifacts.fullWidth": "전체 너비",
 	"artifacts.zoomIn": "확대",
 	"artifacts.zoomOut": "축소",
 	"artifacts.resetZoom": "확대/축소 초기화",
