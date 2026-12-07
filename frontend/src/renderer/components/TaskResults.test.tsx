@@ -145,6 +145,7 @@ describe("Saved result access", () => {
 		resolvedFiles([{ id: "replacement-id", path: "report.md", name: "report.md", kind: "markdown" }]);
 		mount(value);
 		expect(screen.getByRole("button", { name: "Old report" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "View latest" })).toBeDisabled();
 		fireEvent.click(screen.getByRole("button", { name: "Old report" }));
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Download Old report" })).not.toBeInTheDocument();

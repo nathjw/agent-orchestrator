@@ -21,7 +21,9 @@ const ref = (path, caption) => ({
 const paths = () =>
 	mode === "126" || mode === "128"
 		? []
-		: mode === "118"
+		: mode === "pruned"
+			? ["renamed-plan.md"]
+			: mode === "118"
 			? ["plan.md"]
 			: mode === "129"
 				? ["comparison.html", ...Array.from({ length: 11 }, (_, i) => `capture-${i}.png`)]
@@ -36,7 +38,7 @@ const paths = () =>
 export function hierarchyFiles(session, url) {
 	return session === owner
 		? paths().map((path) => ({
-				id: path,
+				id: mode === "pruned" ? "plan.md" : path,
 				path,
 				name: path,
 				kind: path.endsWith("html") ? "html" : path.endsWith("md") ? "markdown" : "file",
@@ -49,6 +51,7 @@ export function hierarchyFiles(session, url) {
 		: [];
 }
 function refs() {
+	if (mode === "pruned") return [ref("plan.md", "Saved plan")];
 	if (mode === "126")
 		return [
 			{
@@ -165,7 +168,7 @@ export function serveHierarchy(path, res, html) {
 			},
 		});
 	if (path.endsWith("/artifact-versions"))
-		return json({ path: "comparison.html", mediaVersions: true, versions: [{ version: 1, fileFingerprint: fingerprint, createdAt: at }] });
+		return json({ path: "comparison.html", mediaVersions: true, versions: mode === "pruned" ? Array.from({ length: 50 }, (_, i) => ({ version: i + 2, fileFingerprint: fingerprint, createdAt: at })) : [{ version: 1, fileFingerprint: fingerprint, createdAt: at }] });
 	if (path.includes("/artifact-versions/1"))
 		return json({ content: "# Verification report\n\nSynthetic saved report.", version: 1, createdAt: at });
 	if (path.includes(`/sessions/${owner}/preview/files/`)) {
@@ -181,7 +184,7 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 	await page.evaluate(() => {
 		window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session";
 	});
-	for (const scenario of ["129", "127", "123", "118", "126", "128"]) {
+	for (const scenario of ["129", "127", "123", "118", "126", "128", "pruned"]) {
 		mode = scenario;
 		await page.reload();
 		await expect(page.getByText(`Synthetic task ${mode}: review the main result and its evidence.`, { exact: true })).toBeVisible();
@@ -234,12 +237,22 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 				await page.screenshot({ path: join(evidence, "hierarchy-response-focus.png") });
 				await expect(page.getByText("Findings are recorded here. Review and merge are still pending.", { exact: true })).toBeVisible();
 			}
+			if (mode === "pruned") {
+				await expect(results.getByRole("button", { name: "Saved plan", exact: true })).toBeDisabled();
+				await expect(results.getByRole("button", { name: "Download: Saved plan", exact: true })).toHaveCount(0);
+				await expect(results.getByRole("button", { name: "View latest", exact: true })).toBeEnabled();
+				await page.screenshot({ path: join(evidence, "hierarchy-pruned-after.png") });
+				await results.getByRole("button", { name: "View latest", exact: true }).click();
+				await expect(page.getByRole("tabpanel").getByRole("button", { name: "renamed-plan.md", exact: true })).toBeVisible();
+				await expect(page.getByText("Synthetic result and evidence.", { exact: true })).toBeVisible();
+				await page.screenshot({ path: join(evidence, "hierarchy-pruned-live-open.png") });
+			}
 			if (mode === "128") {
 				await expect(results.getByRole("link", { name: "Proposal 1" })).toBeVisible();
 				await expect(results.getByText(/draft-2 · Draft/)).toBeVisible();
 			}
 		}
-		await page.screenshot({ path: join(evidence, `hierarchy-${mode}-${baseline ? "before" : "after"}.png`) });
+		if (baseline || mode !== "pruned") await page.screenshot({ path: join(evidence, `hierarchy-${mode}-${baseline ? "before" : "after"}.png`) });
 	}
 	mode = "123";
 	await page.evaluate(() => {

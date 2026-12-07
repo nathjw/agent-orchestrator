@@ -214,7 +214,8 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 	});
 	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
 	const open = () => {
-		if (resource) useUiStore.getState().requestWorkspaceFileOpen(ref.sessionId!, resource.path, hostId, "artifact");
+		// Verified metadata survives a pruned saved version; never fall back to the authored path.
+		if (artifact) useUiStore.getState().requestWorkspaceFileOpen(ref.sessionId!, artifact.path, hostId, "artifact");
 	};
 	const [versionOpen, setVersionOpen] = useState(false);
 	const label = ref.caption || artifact?.name || ref.reference;
@@ -271,7 +272,7 @@ function ArtifactResult({ reference: ref, hostId, primary }: { reference: Result
 				<span>
 					{ref.sessionId} · {ref.version ? t("results.savedVersion", { version: ref.version }) : t("results.live")}
 				</span>
-				<button type="button" disabled={!resource} className="underline disabled:no-underline" onClick={open}>
+				<button type="button" disabled={!artifact} className="underline disabled:no-underline" onClick={open}>
 					{t("results.latest")}
 				</button>
 				{resource && <ArtifactDownloadButton

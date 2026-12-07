@@ -41,6 +41,7 @@ export function referenceOwnerQuery(owner: ReferenceOwner, connection: string | 
 export function useArtifactReference(reference: ResourceReference | undefined): {
 	resolution: ReferenceResolution;
 	contentUrl?: string;
+	/** Identity-verified current metadata, independent of saved-content availability. */
 	artifact?: SessionArtifact;
 	ownerTitle?: string;
 	ownerKind?: string;
