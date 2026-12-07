@@ -128,7 +128,7 @@ func TestInitialReviewCreationIsAtomicAndRetryKeepsHead(t *testing.T) {
 	rec.ClientRequestID, rec.ClientRequestHash = "review-create", "hash"
 	archive := false
 	rec.InitialReviewArchive = &archive
-	rec.InitialReviewBrief = "Check cancellation races"
+	rec.InitialReviewBrief = "Check cancellation races\n\nAttached files:\n- .ao/attachments/attachment-1.md"
 	rec.InitialReviewPR = &domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "original", Provider: "github", Host: "github.com", Repo: "o/r", SessionID: "someone-else"}
 	created, fresh, err := s.CreateClientRequestSession(t.Context(), rec)
 	if err != nil || !fresh {
@@ -173,7 +173,7 @@ func TestPreparedReviewKeepsWorkspaceAndInitialSettings(t *testing.T) {
 	archive := false
 	rec.InitialReviewArchive = &archive
 	rec.InitialReviewPR = &domain.PullRequest{URL: "https://github.com/o/r/pull/7", Number: 7, HeadSHA: "head"}
-	rec.InitialReviewBrief = "Check prepared attachments"
+	rec.InitialReviewBrief = "Check prepared attachments\n\nAttached files:\n- .ao/attachments/attachment-1.png"
 	for i := range 2 {
 		ok, err := s.PromoteTaskPreparation(t.Context(), prep.ID, rec)
 		if err != nil || ok != (i == 0) {

@@ -1101,6 +1101,14 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// Queue files are materialized now, but their paths arrive with the durable
 	// deferred assignment. They must not create an attachment-only kickoff turn.
 	initialAttachmentRefs := spawnAttachmentRefs(cfg.Attachments)
+	// Save the same durable file references for the independent reviewer before
+	// either session creation or prepared-workspace promotion persists its request.
+	// Queue briefs already contain their deferred assignment's attachment paths.
+	if cfg.Review != nil {
+		review := *cfg.Review
+		review.Brief = appendAttachmentReferences(review.Brief, initialAttachmentRefs)
+		cfg.Review = &review
+	}
 	queueAttachments, err := m.queueSpawnAttachments(ctx, cfg)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("queue attachments: %w", err)

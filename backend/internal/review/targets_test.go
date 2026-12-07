@@ -128,6 +128,7 @@ func TestIndependentReviewPanelAndRestorationPreservePolicy(t *testing.T) {
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
 	worker.TaskType = domain.TaskPRReview
+	worker.Metadata.Prompt = "Review against .ao/attachments/attachment-1.md"
 	worker.AutoReviewEnabled, worker.AutoInjectCI, worker.AutoInjectReview = false, false, false
 	seedReviewWorker(t, st, worker)
 	req, err := st.SaveReviewRequest(t.Context(), domain.NewReviewTarget(worker.ID, worker.ProjectID, domain.PullRequest{URL: "https://github.com/o/r/pull/1", Number: 1, HeadSHA: "sha1"}, time.Now()), "panel", false)
@@ -150,7 +151,7 @@ func TestIndependentReviewPanelAndRestorationPreservePolicy(t *testing.T) {
 	}
 	for _, run := range runs {
 		spec, err := e.restoredReviewPolicy(t.Context(), worker, LaunchSpec{PreviousRuns: []domain.ReviewRun{run}})
-		if err != nil || !spec.Independent || !spec.InternalOnly {
+		if err != nil || !spec.Independent || !spec.InternalOnly || spec.ReviewBrief != worker.Metadata.Prompt {
 			t.Fatalf("restored policy: %+v %v", spec, err)
 		}
 		if run.ParentRunID != "" {
@@ -169,7 +170,26 @@ func TestIndependentReviewPanelAndRestorationPreservePolicy(t *testing.T) {
 		t.Fatalf("duplicate or missing synthesis: %d", len(launcher.specs))
 	}
 	final := launcher.specs[2]
-	if !final.Independent || !final.InternalOnly || final.ReportOnly || final.RunID != req.ID {
+	if !final.Independent || !final.InternalOnly || final.ReportOnly || final.RunID != req.ID || final.ReviewBrief != worker.Metadata.Prompt {
 		t.Fatalf("synthesis policy: %+v", final)
+	}
+}
+
+func TestIndependentPanelDraftPromptsIncludeRequestedBrief(t *testing.T) {
+	for _, primary := range []bool{false, true} {
+		name := "supporting reviewer"
+		if primary {
+			name = "primary draft"
+		}
+		t.Run(name, func(t *testing.T) {
+			const brief = "Compare cancellation behavior with .ao/attachments/attachment-1.md"
+			prompt, _ := reviewTexts(LaunchSpec{Independent: true, ReportOnly: true, PrimaryDraft: primary, ReviewBrief: brief, WorkerID: "review-task", RunID: "run"})
+			if strings.Count(prompt, brief) != 1 {
+				t.Fatalf("requested brief missing or duplicated: %s", prompt)
+			}
+			if strings.Contains(prompt, "gh api --method POST") {
+				t.Fatal("private draft authorized provider publication")
+			}
+		})
 	}
 }
