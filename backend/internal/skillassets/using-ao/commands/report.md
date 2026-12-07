@@ -60,12 +60,9 @@ needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
 [`ao artifact add`](artifact.md) for that, before you report it.
-In the upstream desktop:
-
-In a chat session, an HTML file from the artifact directory that you attach
-with `--artifact` also shows in the thread.
-
-The remote-only desktop views supported files without executing artifact HTML.
+Reporting does not present artifacts. Use `ao artifact add FILE --show` for
+explicit placement, or return its registered canonical link. Visibility never
+proves task completion.
 
 Routine test logs, command output, scratch notes, and intermediate diagnostics
 are working material, not deliverables. Do not attach them unless requested or

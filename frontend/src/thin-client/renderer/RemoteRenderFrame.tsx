@@ -1,3 +1,4 @@
+import { clientForSessionHost } from "../../renderer/lib/host-clients";
 import { useHtmlFrameAdmission } from "../../renderer/lib/html-frame-budget";
 import { connectionRevisionForHost, subscribeConnectedHosts } from "../../renderer/lib/host-clients";
 import { useRef, useState, useSyncExternalStore } from "react";
@@ -31,6 +32,18 @@ export function RemoteRenderFrame({
 	const connection = useReferenceConnection(hostId);
 	const revision = useSyncExternalStore(subscribeConnectedHosts, () => connectionRevisionForHost(hostId));
 	const [expanded, setExpanded] = useState(false);
+    const [retention, setRetention] = useState<{ key: string; state: "saving" | "saved" | "failed" }>();
+    const retentionKey = JSON.stringify([hostId, sessionId, resource]);
+    const save = async () => {
+        if (!("renderId" in resource)) return;
+        const key = retentionKey;
+        setRetention({ key, state: "saving" });
+        try {
+            const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/renders/{renderId}/artifact", { params: { path: { sessionId, renderId: resource.renderId } }, body: { title } });
+            setRetention({ key, state: data?.registered && !error ? "saved" : "failed" });
+        } catch { setRetention({ key, state: "failed" }); }
+    };
+    const saveState = retention?.key === retentionKey ? retention.state : undefined;
 	const { container: frame, admitted, near, request, release } = useHtmlFrameAdmission();
 	const expandButton = useRef<HTMLButtonElement>(null);
 	const resize = (expand: boolean) => {
@@ -82,7 +95,8 @@ export function RemoteRenderFrame({
 			<header className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1">
 				<span className="truncate text-sm font-medium">{title}</span>
 				<div className="flex items-center gap-1">
-				{admitted && !expanded && <Button size="xs" variant="quiet" onClick={release}>Close page preview</Button>}
+				{connection && "renderId" in resource && <Button size="xs" variant="quiet" disabled={saveState === "saving" || saveState === "saved"} onClick={() => void save()}>{saveState === "saved" ? "Saved in Artifacts" : saveState === "saving" ? "Saving…" : "Save as artifact"}</Button>}
+ {admitted && !expanded && <Button size="xs" variant="quiet" onClick={release}>Close page preview</Button>}
 				{onOpenArtifact && <Button size="xs" variant="quiet" onClick={onOpenArtifact}>Open in Artifacts</Button>}
 				{connection && "artifactPath" in resource && <ArtifactDownloadButton hostId={hostId} sessionId={sessionId} path={resource.artifactPath} version={resource.savedVersion} name={title} />}
 				<Button ref={expandButton} size="xs" variant="quiet" aria-expanded={expanded} onClick={() => resize(!expanded)}>
@@ -90,7 +104,8 @@ export function RemoteRenderFrame({
 				</Button>
 				</div>
 			</header>
-			{"artifactPath" in resource && <p className="m-0 border-b px-3 py-1 text-xs text-muted-foreground">Self-contained page preview. Sibling files and external resources are blocked.</p>}
+			{saveState === "failed" && <p role="status" className="px-3 text-xs">Artifact retention incomplete. The inline page is still available. Retry Save as artifact.</p>}
+ {"artifactPath" in resource && <p className="m-0 border-b px-3 py-1 text-xs text-muted-foreground">Self-contained page preview. Sibling files and external resources are blocked.</p>}
 			{!admitted ? <p className="p-3 text-sm text-muted-foreground">{near ? "Preview limit reached. Close another page or open this file in Artifacts." : <button type="button" onClick={request}>Load page preview</button>}</p> : page.isError ? (
 				<p role="alert" className="p-3 text-sm">
 					Unable to load this page.{" "}

@@ -38,10 +38,12 @@ export function TurnArtifactPresentations({ items, children, turnKey = "", retai
 			if (item.kind === "message" && item.role === "assistant" && item.origin === "provider") {
 				for (const link of authoredArtifacts(item.text, renderMath)) entries.push({ placement: `${item.id}:${link.offset}`, reference: artifactReference(link.href, owner.hostId)! });
 			} else if (item.kind === "activity" && item.activityKind === "system") {
+				const render = readRenderRef(item.detail);
+				if (render?.artifact) entries.push({ placement: item.id, reference: { ...owner, sessionId: render.artifact.sessionId, projectId: render.artifact.projectId || undefined, kind: "artifact", path: render.artifact.path, artifactId: render.artifact.artifactId, savedVersion: render.artifact.version || undefined, savedFingerprint: render.artifact.fingerprint } });
 				const artifact = readArtifactRef(item.detail);
 				if (artifact) {
 					const sessionId = renderResourceOwner(artifact.url)!;
-					entries.push({ placement: item.id, reference: { ...owner, sessionId, kind: "artifact", path: artifact.path } });
+					entries.push({ placement: item.id, reference: { ...owner, sessionId, kind: "artifact", path: artifact.path, artifactId: artifact.artifactId, savedVersion: artifact.savedVersion, savedFingerprint: artifact.fingerprint } });
 				}
 			}
 		}
@@ -64,9 +66,15 @@ export function TurnArtifactPresentations({ items, children, turnKey = "", retai
 			const resolution = resolveResourceReference(candidate.reference, metadata[ownerKey(candidate.reference)]);
 			if (resolution.status !== "resolved") continue;
 			const resource = resolution.resource;
-			if (resource.mediaType !== "image" && resource.mediaType !== "html") continue;
+
 			const identity = presentationIdentity(resource);
 			if (!map.has(identity)) map.set(identity, candidate.placement);
+			// The canonical link names the live document. Suppress its duplicate
+			// visual only while it still matches this explicit saved evidence.
+			if (resource.version.kind === "saved" && resource.version.fingerprint && resource.version.fingerprint === resource.version.currentFingerprint) {
+				const live = resolveResourceReference({ ...candidate.reference, kind: "artifact", savedVersion: undefined }, metadata[ownerKey(candidate.reference)]);
+				if (live.status === "resolved") { const key = presentationIdentity(live.resource); if (!map.has(key)) map.set(key, candidate.placement); }
+			}
 		}
 		return map;
 	}, [candidates, metadata, items, owner?.hostId]);

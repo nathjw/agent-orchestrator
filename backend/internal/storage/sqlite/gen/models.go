@@ -91,6 +91,14 @@ type AppSetting struct {
 	GeneralAgents        string
 }
 
+type ArtifactOperation struct {
+	SessionID  string
+	RequestID  string
+	InputJson  string
+	TurnID     sql.NullString
+	ResultJson string
+}
+
 type Automation struct {
 	ID          domain.AutomationID
 	ProjectID   domain.ProjectID

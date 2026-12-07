@@ -350,12 +350,13 @@ func (f *fakeSessionService) Kill(_ context.Context, id domain.SessionID) (bool,
 	return true, nil
 }
 
-func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.SessionID, references []string) (sessionsvc.ArtifactRegistration, error) {
+func (f *fakeSessionService) PresentArtifacts(_ context.Context, id domain.SessionID, input domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error) {
+	references := input.Paths
 	if f.registerArtifactsErr != nil {
-		return sessionsvc.ArtifactRegistration{}, f.registerArtifactsErr
+		return domain.ArtifactPresentResult{}, f.registerArtifactsErr
 	}
 	f.artifactsRegistered = append(f.artifactsRegistered, references...)
-	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
+	return domain.ArtifactPresentResult{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
 }
 
 func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.SessionID, path string) error {

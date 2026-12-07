@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -147,5 +148,52 @@ func TestArtifactReadPreservesErrorsAndRejectsBinaryAndLargeFiles(t *testing.T) 
 				t.Fatalf("lost envelope: %v", err)
 			}
 		})
+	}
+}
+
+func TestArtifactShowStructuredPartialSuccess(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	var got artifactRegisterRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"requestId":"proof-1","registered":["page.html"],"partial":true,"artifacts":[{"registered":true,"presentation":"panel_only","reason":"no_active_chat_turn","href":"ao://sessions/p/worker-1/artifacts/page.html"}]}`))
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "artifact", "add", "page.html", "--show", "--title", "Proof", "--request-id", "proof-1", "--json")
+	if err != nil || !got.Show || got.Title != "Proof" || got.RequestID != "proof-1" {
+		t.Fatalf("request=%+v err=%v", got, err)
+	}
+	var result artifactRegisterResponse
+	if err := json.Unmarshal([]byte(out), &result); err != nil || !result.Partial || !result.Artifacts[0].Registered {
+		t.Fatalf("out=%s err=%v", out, err)
+	}
+}
+func TestArtifactShowRejectsAmbiguousTitle(t *testing.T) {
+	_, _, err := executeCLI(t, Deps{}, "artifact", "add", "a.png", "b.png", "--show", "--title", "Proof")
+	if ExitCode(err) != 2 {
+		t.Fatalf("err=%v exit=%d", err, ExitCode(err))
+	}
+}
+func TestArtifactPresentToolUsesRegistrationEndpoint(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "worker-1")
+	cfg := setConfigEnv(t)
+	capture := &renderCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capture.path = r.URL.Path
+		raw, _ := io.ReadAll(r.Body)
+		capture.body = string(raw)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"requestId":"tool-1","registered":["image.png"],"partial":false,"artifacts":[{"registered":true,"presentation":"inline"}]}`))
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	result := runMCP(t, mcpCall("artifact_present", map[string]any{"paths": []string{"image.png"}, "requestId": "tool-1"}))[0].Result
+	var input artifactRegisterRequest
+	_ = json.Unmarshal([]byte(capture.body), &input)
+	if result.IsError || capture.path != "/api/v1/sessions/worker-1/artifact-registrations" || !input.Show || input.RequestID != "tool-1" {
+		t.Fatalf("result=%+v request=%+v path=%s", result, input, capture.path)
 	}
 }

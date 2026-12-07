@@ -51,7 +51,7 @@ func (s *Service) RegisterArtifacts(ctx context.Context, id domain.SessionID, re
 	}
 	files, err := sessionartifacts.ListRegistered(ctx, dir, registered)
 	if err != nil {
-		return ArtifactRegistration{}, fmt.Errorf("list artifacts of %s: %w", id, err)
+		return ArtifactRegistration{Registered: paths}, fmt.Errorf("list artifacts of %s: %w", id, err)
 	}
 	result := ArtifactRegistration{Registered: paths, OtherRootFiles: []string{}}
 	for _, file := range files {

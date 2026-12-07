@@ -68,13 +68,13 @@ func (c *ConversationsController) publishRender(w http.ResponseWriter, r *http.R
 		return
 	}
 	result, err := svc.PublishRender(r.Context(), sessionID(r), chatsvc.RenderInput{
-		HTML: req.HTML, Title: req.Title, Height: req.Height, Artifact: req.Artifact,
+		HTML: req.HTML, Title: req.Title, Height: req.Height, Artifact: req.Artifact, RequestID: req.RequestID,
 	})
 	switch {
 	case err == nil:
 		envelope.WriteJSON(w, http.StatusCreated, PublishRenderResponse{
-			RenderID: result.RenderID, ActivityID: result.ActivityID, Path: result.Path,
-			ArtifactPath: result.ArtifactPath, ArtifactError: result.ArtifactError,
+			RequestID: result.RequestID, RenderID: result.RenderID, ActivityID: result.ActivityID, Path: result.Path,
+			ArtifactPath: result.ArtifactPath, ArtifactError: result.ArtifactError, Artifact: result.Artifact,
 		})
 	case errors.Is(err, chatsvc.ErrRenderInvalid):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RENDER_INVALID", err.Error(), nil)
@@ -105,7 +105,7 @@ func (c *ConversationsController) saveRenderArtifact(w http.ResponseWriter, r *h
 	result, err := svc.SaveRenderAsArtifact(r.Context(), sessionID(r), chi.URLParam(r, "renderId"), req.Title)
 	switch {
 	case err == nil:
-		envelope.WriteJSON(w, http.StatusCreated, SaveRenderArtifactResponse{Path: result.Path, Name: result.Name})
+		envelope.WriteJSON(w, http.StatusCreated, SaveRenderArtifactResponse{Path: result.Path, Name: result.Name, Saved: result.Saved, Registered: result.Registered, RegistrationError: result.RegistrationError, Artifact: result.Reference})
 	case errors.Is(err, chatsvc.ErrRenderNotFound):
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "RENDER_NOT_FOUND", "render not found", nil)
 	case errors.Is(err, chatsvc.ErrRenderInvalid):

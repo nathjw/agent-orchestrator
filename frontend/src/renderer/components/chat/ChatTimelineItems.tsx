@@ -1,9 +1,8 @@
+import { ArtifactLinkMedia } from "./ArtifactLinkMedia";
 import { LOCAL_HOST } from "../../lib/hosts";
-import { presentationIdentity } from "../../lib/artifact-presentation";
 import { useUiStore } from "../../stores/ui-store";
 import { useArtifactReference } from "../../lib/use-artifact-reference";
 import { artifactLink } from "../../lib/session-links";
-import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFrame";
 import { ArtifactMessage, useArtifactPresentation, useRenderPresentation } from "./ArtifactPresentation";
 import { resolveResourceReference } from "../../lib/artifact-reference";
 import { useChatReferenceOwner } from "./chat-image-source";
@@ -4372,15 +4371,16 @@ function ArtifactEventPresentation({ id, artifact }: { id: string; artifact: imp
 }
 
 function ResolvedArtifactEventPresentation({ id, artifact, owner }: { id: string; artifact: import("../../types/conversation").ArtifactRef; owner: import("../../lib/artifact-reference").ReferenceOwner }) {
-	const { resolution, retry, contentUrl } = useArtifactReference(owner ? { ...owner, sessionId: renderResourceOwner(artifact.url)!, kind: "artifact", path: artifact.path } : undefined);
+	const { resolution, retry, contentUrl, artifact: file } = useArtifactReference(owner ? { ...owner, sessionId: renderResourceOwner(artifact.url)!, kind: "artifact", path: artifact.path, artifactId: artifact.artifactId, savedVersion: artifact.savedVersion, savedFingerprint: artifact.fingerprint } : undefined);
 	const resource = resolution.status === "resolved" ? resolution.resource : undefined;
 	const show = useArtifactPresentation(resource, id);
 	const open = useUiStore(state => state.requestWorkspaceFileOpen);
 	if (!owner) return <RenderFrame artifact={artifact} />;
 	const href = resource?.canonicalHref ?? artifactLink(owner.projectId ?? "__standalone__", renderResourceOwner(artifact.url)!, artifact.path);
 	if (!show || !resource) return <div><SessionLabelLink href={href}>{artifact.name}</SessionLabelLink>{!resource && <button type="button" className="ml-1 text-xs" onClick={retry}>Preview unavailable · Retry</button>}</div>;
-	return <RemoteRenderFrame key={presentationIdentity(resource)} hostId={resource.hostId} sessionId={resource.sessionId} resource={{ artifactPath: resource.path }} title={artifact.name} availabilityUrl={contentUrl}
-		onOpenArtifact={() => open(resource.sessionId, resource.path, resource.hostId, "artifact")} />;
+	return <div><ArtifactLinkMedia resource={resource} artifact={file} contentUrl={contentUrl!} label={artifact.name} standalone
+		onOpen={() => open(resource.sessionId, resource.path, resource.hostId, "artifact")}><SessionLabelLink href={href}>{artifact.name}</SessionLabelLink></ArtifactLinkMedia>
+		<div className="text-xs text-muted-foreground">{resource.version.kind === "saved" ? `Saved version ${resource.version.number}` : "Live document"} · <button className="underline" type="button" onClick={() => open(resource.sessionId, resource.path, resource.hostId, "artifact")}>View latest</button></div></div>;
 }
 
 function RenderEventPresentation({ id, render }: { id: string; render: import("../../types/conversation").RenderRef }) {

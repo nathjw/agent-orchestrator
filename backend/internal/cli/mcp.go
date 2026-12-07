@@ -140,6 +140,8 @@ func (c *commandContext) handleMCP(ctx context.Context, line []byte) *mcpRespons
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		switch p.Name {
+		case "artifact_present":
+			resp.Result = c.callArtifactPresent(ctx, p.Arguments)
 		case "html_render":
 			resp.Result = c.callHTMLRender(ctx, p.Arguments)
 		default:
@@ -152,10 +154,11 @@ func (c *commandContext) handleMCP(ctx context.Context, line []byte) *mcpRespons
 }
 
 type mcpToolArgs struct {
-	HTML     string `json:"html"`
-	Title    string `json:"title"`
-	Height   int    `json:"height"`
-	Artifact bool   `json:"artifact"`
+	RequestID string `json:"requestId"`
+	HTML      string `json:"html"`
+	Title     string `json:"title"`
+	Height    int    `json:"height"`
+	Artifact  bool   `json:"artifact"`
 }
 
 // readMCPToolArgs decodes a call's arguments and returns the session it acts in.
@@ -176,7 +179,12 @@ func readMCPToolArgs(raw json.RawMessage) (mcpToolArgs, string, error) {
 // Every failure is a tool result the agent can read and act on, never a
 // protocol error.
 func mcpToolError(err error) map[string]any {
-	return map[string]any{"content": []any{mcpText(err.Error())}, "isError": true}
+	result := map[string]any{"content": []any{mcpText(err.Error())}, "isError": true}
+	var api *apiResponseError
+	if errors.As(err, &api) {
+		result["structuredContent"] = api.ErrorBody
+	}
+	return result
 }
 
 func mcpText(text string) map[string]any {
@@ -191,7 +199,7 @@ func (c *commandContext) callHTMLRender(ctx context.Context, raw json.RawMessage
 	if args.Height == 0 {
 		args.Height = defaultRenderHeight
 	}
-	resp, err := c.postRender(ctx, sessionID, args.HTML, args.Title, args.Height, args.Artifact)
+	resp, err := c.postRender(ctx, sessionID, args.HTML, args.Title, args.Height, args.Artifact, args.RequestID)
 	if err != nil {
 		return mcpToolError(err)
 	}
@@ -199,20 +207,20 @@ func (c *commandContext) callHTMLRender(ctx context.Context, raw json.RawMessage
 	if line := renderArtifactLine(resp); line != "" {
 		text += "\n" + line
 	}
-	return map[string]any{"content": []any{mcpText(text)}}
+	return map[string]any{"content": []any{mcpText(text)}, "structuredContent": resp}
 }
 
 // The tool text follows T3's html tools, with AO's own rules from
 // skillassets/using-ao/commands/render.md.
 const (
 	mcpPageRules = `Write one self-contained HTML document with inline <style> and <script>, at most 5 MiB (5,242,880 UTF-8 bytes) before image embedding. ` +
-		`Remote https:// resources, such as a CDN chart library, load as they are; relative URLs do not resolve. ` +
+		`Sibling and network resources are blocked by the sandbox; embed all dependencies. ` +
 		`A local image written as an absolute path (src="/abs/shot.png", CSS url(/abs/bg.webp), or a JS string) ` +
 		`is put into the page: PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, or ICO, up to 10 MiB each, with a 25 MiB limit for the expanded page.`
 	mcpLayoutGuide = `The frame is borderless on the thread background, as wide as the reply column, and its left edge lines up with your text. ` +
 		`Use a fluid width with no outer padding, card, border, or banner title: the page is part of your reply. ` +
-		`An expanded page opens in a dialog up to 1024 px wide that fits its height, and Orchestrator centers a top-level block that has a maximum width. ` +
-		`Give charts fixed pixel heights. Do not size html or body with 100vh or height: 100%; the frame grows to fit the page, and viewport heights make it grow again. ` +
+		`Expansion opens fullscreen and preserves the page state. ` +
+		`Give charts fixed pixel heights. Do not size html or body with 100vh or height: 100%; the frame has a bounded height and scrolls. ` +
 		`Scripts run in a sandbox with no access to Orchestrator, cookies, or storage. Links open in the user's browser.`
 	mcpThemeGuide = `Orchestrator injects its active theme as CSS custom properties on :root, and they follow light/dark mode live: ` +
 		`--background (identical to the thread), --foreground, --muted, --muted-foreground, --card, --card-foreground, --popover, ` +
@@ -230,6 +238,7 @@ var mcpHTMLSchema = map[string]any{
 }
 
 var mcpTools = []map[string]any{
+	{"name": "artifact_present", "title": "Present artifact", "description": "Register owner-scoped artifact files and show them in the active Chat turn. Returns canonical references and persisted outcomes. Reuse requestId with identical arguments after a lost response. panel_only/unsupported are partial successes, not registration failures. A title requires exactly one path.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"paths": map[string]any{"type": "array", "minItems": 1, "maxItems": 100, "items": map[string]any{"type": "string"}}, "title": map[string]any{"type": "string", "maxLength": 200}, "requestId": map[string]any{"type": "string", "maxLength": 128}}, "required": []string{"paths", "requestId"}}, "annotations": map[string]any{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
 	{
 		"name":  "html_render",
 		"title": "Render HTML",
@@ -241,19 +250,19 @@ var mcpTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"html": mcpHTMLSchema,
+				"requestId": map[string]any{"type": "string", "maxLength": 128, "description": "Stable exact-retry ID; reuse with identical arguments after a lost response."},
+				"html":      mcpHTMLSchema,
 				"title": map[string]any{
 					"type": "string", "minLength": 1, "maxLength": 200, "description": "Short name for the page.",
 				},
 				"height": map[string]any{
 					"type": "integer", "minimum": 80, "maximum": 2000,
-					"description": "Initial frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.",
+					"description": "Initial frame height in CSS pixels, 80-2000; defaults to 400. The frame remains bounded.",
 				},
 				"artifact": map[string]any{
 					"type": "boolean",
 					"description": "Also keep the page as a session artifact, a deliverable the user keeps. " +
-						"Set it only when the user asks to keep the page, then run ao artifact add on the path this " +
-						"returns, or the page may not be listed as an artifact.",
+						"Retention also registers the page and returns its canonical reference and registration state.",
 				},
 			},
 			"required": []string{"html", "title"},
@@ -263,4 +272,21 @@ var mcpTools = []map[string]any{
 			"title": "Render HTML", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true,
 		},
 	},
+}
+
+func (c *commandContext) callArtifactPresent(ctx context.Context, raw json.RawMessage) map[string]any {
+	var input artifactRegisterRequest
+	if err := json.Unmarshal(raw, &input); err != nil {
+		return mcpToolError(err)
+	}
+	if input.RequestID == "" {
+		return mcpToolError(errors.New("requestId is required for safe retries"))
+	}
+	input.Show = true
+	result, err := c.registerArtifactRequest(ctx, input)
+	if err != nil {
+		return mcpToolError(err)
+	}
+	data, _ := json.Marshal(result)
+	return map[string]any{"content": []any{mcpText(string(data))}, "structuredContent": result, "isError": false}
 }

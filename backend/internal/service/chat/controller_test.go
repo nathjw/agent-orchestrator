@@ -3384,6 +3384,7 @@ func newHarnessInWorkspace(
 		},
 	})
 
+	svc.SetArtifactRegistrar(artifactService(h).RegisterRetainedArtifact)
 	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
 		SessionID:     testSession,
 		ProjectID:     testProject,

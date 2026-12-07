@@ -5,210 +5,310 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
-type artifactDetail struct {
-	Event    string `json:"event"`
-	Artifact struct {
-		Path string `json:"path"`
-		Name string `json:"name"`
-		URL  string `json:"url"`
-	} `json:"artifact"`
+func artifactService(h *harness) *sessionsvc.Service {
+	return sessionsvc.NewWithDeps(sessionsvc.Deps{Store: h.st, DataDir: h.rendersDir, ArtifactTracker: artifactversions.New(h.st, h.rendersDir, nil)})
 }
-
-// artifactRows reads the conversation's "artifact" activities straight from the
-// store: a report records them before it returns.
-func artifactRows(t *testing.T, h *harness) []artifactDetail {
+func writeArtifact(t *testing.T, dir, rel string) string {
 	t.Helper()
-	snapshot, err := h.st.LoadConversationSnapshot(context.Background(), h.ctrl.ConversationID())
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("<p>evidence</p>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+func artifactRows(t *testing.T, h *harness) []domain.ConversationActivity {
+	t.Helper()
+	snapshot, err := h.st.LoadConversationSnapshot(t.Context(), h.ctrl.ConversationID())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rows []artifactDetail
+	var rows []domain.ConversationActivity
 	for _, a := range snapshot.Activities {
-		var d artifactDetail
-		if a.Kind == domain.ActivityKindSystem && json.Unmarshal(a.Detail, &d) == nil && d.Event == "artifact" {
-			if a.Summary != d.Artifact.Name || a.Status != domain.ActivityStatusCompleted {
-				t.Errorf("artifact row summary=%q status=%q", a.Summary, a.Status)
-			}
-			rows = append(rows, d)
+		var d struct {
+			Event string `json:"event"`
+		}
+		if json.Unmarshal(a.Detail, &d) == nil && d.Event == "artifact" {
+			rows = append(rows, a)
 		}
 	}
 	return rows
 }
-
-func writeArtifact(t *testing.T, dir, rel string) string {
-	t.Helper()
-	file := filepath.Join(dir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte("<p>report</p>"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return file
-}
-
-func TestRecordReportedArtifactShowsTheHTMLPageInTheRunningTurn(t *testing.T) {
+func TestPresentArtifactsDurableRetry(t *testing.T) {
 	h, _ := steerHarness(t)
-	ctx := context.Background()
-	// The session's stored artifact directory wins over the default one.
-	dir := t.TempDir()
-	if _, err := h.st.UpdateSessionArtifactOutput(ctx, testSession, dir, domain.SessionOutputNone); err != nil {
+	svc := artifactService(h)
+	p := writeArtifact(t, sessionartifacts.Dir(h.rendersDir, testSession), "Before & after.html")
+	input := domain.ArtifactPresentInput{Paths: []string{p}, Show: true, Title: "Comparison", RequestID: "same-request"}
+	got, err := svc.PresentArtifacts(t.Context(), testSession, input)
+	if err != nil || len(got.Artifacts) != 1 || got.Artifacts[0].Presentation != "inline" || got.Artifacts[0].Version != 1 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	if !strings.HasPrefix(got.Artifacts[0].Href, "ao://sessions/") {
+		t.Fatal(got)
+	}
+	// Reconstruct the service and remove the file: exact retries return persisted outcomes.
+	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
-	page := writeArtifact(t, dir, "q3/Q3 (final).html")
-	writeArtifact(t, dir, "summary.HTM")
-
-	h.svc.RecordReportedArtifact(ctx, testSession, page)
-	rows := artifactRows(t, h)
-	want := artifactDetail{Event: "artifact"}
-	want.Artifact.Path = "q3/Q3 (final).html"
-	want.Artifact.Name = "Q3 (final).html"
-	want.Artifact.URL = "/api/v1/sessions/" + string(testSession) + "/artifact-files/q3/Q3%20%28final%29.html"
-	if len(rows) != 1 || rows[0] != want {
-		t.Fatalf("rows = %+v, want %+v", rows, want)
+	again, err := artifactService(h).PresentArtifacts(t.Context(), testSession, input)
+	if err != nil || !reflect.DeepEqual(got, again) || len(artifactRows(t, h)) != 1 {
+		t.Fatalf("retry=%+v err=%v", again, err)
 	}
-
-	// The same file again in this turn, by a relative path, keeps its one row.
-	h.svc.RecordReportedArtifact(ctx, testSession, "./q3/../q3/Q3 (final).html")
-	if rows := artifactRows(t, h); len(rows) != 1 {
-		t.Fatalf("rows after a repeat = %+v, want one", rows)
-	}
-
-	h.svc.RecordReportedArtifact(ctx, testSession, "summary.HTM")
-	rows = artifactRows(t, h)
-	if len(rows) != 2 || rows[1].Artifact.Path != "summary.HTM" || rows[1].Artifact.Name != "summary.HTM" {
-		t.Fatalf("rows = %+v, want summary.HTM second", rows)
+	input.Title = "Changed"
+	if _, err := svc.PresentArtifacts(t.Context(), testSession, input); err == nil {
+		t.Fatal("conflicting request accepted")
 	}
 }
-
-func TestRecordReportedArtifactSkipsWhatItCannotShow(t *testing.T) {
+func TestPresentArtifactsNoTurnAndRegistrationOnly(t *testing.T) {
+	h := newHarness(t)
+	svc := artifactService(h)
+	writeArtifact(t, sessionartifacts.Dir(h.rendersDir, testSession), "page.html")
+	for _, show := range []bool{false, true} {
+		got, err := svc.PresentArtifacts(t.Context(), testSession, domain.ArtifactPresentInput{Paths: []string{"page.html"}, Show: show})
+		if err != nil || len(got.Artifacts) != 1 || !got.Artifacts[0].Registered || got.Artifacts[0].Presentation != "panel_only" || got.Partial != show {
+			t.Fatalf("got=%+v err=%v", got, err)
+		}
+	}
+	if len(artifactRows(t, h)) != 0 {
+		t.Fatal("invented turn")
+	}
+}
+func TestPresentArtifactsValidatesAndReportsUnsupported(t *testing.T) {
 	h, _ := steerHarness(t)
-	ctx := context.Background()
+	svc := artifactService(h)
 	dir := sessionartifacts.Dir(h.rendersDir, testSession)
-	writeArtifact(t, dir, "notes.md")
-	writeArtifact(t, dir, "folder.html/index.html")
-	// One byte past what the artifact file route serves; sparse, so cheap.
-	huge := writeArtifact(t, dir, "huge.html")
-	if err := os.Truncate(huge, attachmentstore.MaxFileBytes+1); err != nil {
+	writeArtifact(t, dir, "notes.bin")
+	p := writeArtifact(t, dir, "dependent.html")
+	if err := os.WriteFile(p, []byte(`<img src="missing.png">`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	outside := writeArtifact(t, t.TempDir(), "outside.html")
-	if err := os.Symlink(outside, filepath.Join(dir, "escape.html")); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"missing.html", "../escape.html"} {
+		if _, err := svc.PresentArtifacts(t.Context(), testSession, domain.ArtifactPresentInput{Paths: []string{p}, Show: true}); err == nil {
+			t.Fatalf("accepted %s", p)
+		}
 	}
-	for _, reference := range []string{
-		"notes.md",
-		filepath.Join(dir, "notes.md"),
-		outside,
-		"../outside.html",
-		"escape.html",
-		"folder.html",
-		"huge.html",
-		"gone.html",
-		"",
-	} {
-		h.svc.RecordReportedArtifact(ctx, testSession, reference)
-	}
-	if rows := artifactRows(t, h); len(rows) != 0 {
-		t.Fatalf("rows = %+v, want none", rows)
-	}
-
-	// A terminal session has no thread.
-	tui := domain.SessionID("p1-2")
-	tuiDir := t.TempDir()
-	page := writeArtifact(t, tuiDir, "page.html")
-	if _, err := h.st.CreateSession(ctx, domain.SessionRecord{
-		ID: tui, ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
-		Metadata: domain.SessionMetadata{ArtifactDir: tuiDir}, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.svc.RecordReportedArtifact(ctx, tui, page)
-	if rows := artifactRows(t, h); len(rows) != 0 {
-		t.Fatalf("rows = %+v, want none", rows)
-	}
-
-	// A page in the default directory (no stored one) does show.
-	writeArtifact(t, dir, "page.html")
-	h.svc.RecordReportedArtifact(ctx, testSession, "page.html")
-	if rows := artifactRows(t, h); len(rows) != 1 || rows[0].Artifact.Path != "page.html" {
-		t.Fatalf("rows = %+v, want page.html alone", rows)
+	for _, p := range []string{"notes.bin", "dependent.html"} {
+		got, err := svc.PresentArtifacts(t.Context(), testSession, domain.ArtifactPresentInput{Paths: []string{p}, Show: true})
+		if err != nil || !got.Partial || got.Artifacts[0].Presentation != "unsupported" || !got.Artifacts[0].Registered {
+			t.Fatalf("got=%+v err=%v", got, err)
+		}
 	}
 }
-
-func TestRecordReportedArtifactWithoutARunningTurnShowsNothing(t *testing.T) {
-	provider := newSteerRecorder()
-	h := newHarnessWithConversation(t, provider)
-	ctx := context.Background()
-	page := writeArtifact(t, sessionartifacts.Dir(h.rendersDir, testSession), "page.html")
-	h.svc.RecordReportedArtifact(ctx, testSession, page)
-	if rows := artifactRows(t, h); len(rows) != 0 {
-		t.Fatalf("rows = %+v, want none", rows)
-	}
-
-	// The same controller shows the page once a turn runs, so the skip above
-	// was the missing turn, not a missing controller.
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "turn-1", Origin: domain.MessageOriginHuman}); err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
-	h.svc.RecordReportedArtifact(ctx, testSession, page)
-	if rows := artifactRows(t, h); len(rows) != 1 {
-		t.Fatalf("rows = %+v, want one once a turn runs", rows)
-	}
-}
-
-// An agent that keeps a render as an artifact and then reports that file would
-// otherwise show the same page twice in the turn.
-func TestRecordReportedArtifactSkipsARenderKeptInTheSameTurn(t *testing.T) {
+func TestPresentArtifactsInterruptedReservationNeverMovesToAnotherTurn(t *testing.T) {
 	h, provider := steerHarness(t)
-	ctx := context.Background()
-	result, err := h.svc.PublishRender(ctx, testSession, chatsvc.RenderInput{HTML: "<p>q3</p>", Title: "Q3 status", Artifact: true})
-	if err != nil || result.ArtifactPath == "" {
-		t.Fatalf("PublishRender = %+v, %v", result, err)
+	svc := artifactService(h)
+	writeArtifact(t, sessionartifacts.Dir(h.rendersDir, testSession), "page.html")
+	input := domain.ArtifactPresentInput{Paths: []string{"page.html"}, Show: true, RequestID: "interrupted"}
+	raw, _ := json.Marshal(input)
+	if _, err := h.st.ReserveArtifactOperation(t.Context(), testSession, input.RequestID, string(raw)); err != nil {
+		t.Fatal(err)
 	}
-	h.svc.RecordReportedArtifact(ctx, testSession, result.ArtifactPath)
-	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	// Simulate a crash after registration but before committing presentation.
+	if _, err := svc.RegisterArtifacts(t.Context(), testSession, input.Paths); err != nil {
+		t.Fatal(err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateInterrupted})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateInterrupted
+	})
+	got, err := artifactService(h).PresentArtifacts(t.Context(), testSession, input)
+	if err != nil || got.Artifacts[0].Presentation != "panel_only" || len(artifactRows(t, h)) != 0 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+func TestRenderRegistrationFailurePreservesInlineRender(t *testing.T) {
+	h, _ := steerHarness(t)
+	h.svc.SetArtifactRegistrar(func(context.Context, domain.SessionID, domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error) {
+		return domain.ArtifactPresentResult{}, os.ErrPermission
+	})
+	got, err := h.svc.PublishRender(t.Context(), testSession, chatsvc.RenderInput{HTML: "<p>kept</p>", Title: "Kept", Artifact: true})
+	if err != nil || got.RenderID == "" || got.ArtifactPath == "" || got.ArtifactError != "registration_failed" || got.Artifact.Registered {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(t.Context(), h.ctrl.ConversationID())
+	if err != nil || len(renderRows(snapshot)) != 1 {
+		t.Fatalf("render lost: %v", err)
+	}
+}
+
+func TestPresentArtifactsTerminalAndOversized(t *testing.T) {
+	h := newHarness(t)
+	svc := artifactService(h)
+	dir := sessionartifacts.Dir(h.rendersDir, testSession)
+	p := writeArtifact(t, dir, "large.html")
+	if err := os.Truncate(p, artifactversions.MaxFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.PresentArtifacts(t.Context(), testSession, domain.ArtifactPresentInput{Paths: []string{p}, Show: true})
+	if err != nil || !got.Partial || got.Artifacts[0].Reason != "file_too_large" {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	rec, found, err := h.st.GetSession(t.Context(), testSession)
+	if err != nil || !found {
+		t.Fatal(err)
+	}
+	rec.Mode = domain.SessionModeTUI
+	if err := h.st.UpdateSession(t.Context(), rec); err != nil {
+		t.Fatal(err)
+	}
+	p = writeArtifact(t, dir, "page.html")
+	got, err = svc.PresentArtifacts(t.Context(), testSession, domain.ArtifactPresentInput{Paths: []string{p}, Show: true})
+	if err != nil || !got.Artifacts[0].Registered || got.Artifacts[0].Presentation != "panel_only" || len(artifactRows(t, h)) != 0 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+}
+
+func TestPublishRenderExactRetryAndRetainedRename(t *testing.T) {
+	h, _ := steerHarness(t)
+	input := chatsvc.RenderInput{HTML: "<p>evidence</p>", Title: "Evidence", Artifact: true, RequestID: "retry-render"}
+	got, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || !got.Artifact.Registered {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	again, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || got != again {
+		t.Fatalf("retry=%+v err=%v", again, err)
+	}
+	snapshot, err := h.st.LoadConversationSnapshot(t.Context(), h.ctrl.ConversationID())
+	if err != nil || len(renderRows(snapshot)) != 1 {
+		t.Fatalf("duplicate render: %v", err)
+	}
+	renamed := filepath.Join(filepath.Dir(got.ArtifactPath), "renamed.html")
+	if err := os.Rename(got.ArtifactPath, renamed); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := h.svc.SaveRenderAsArtifact(t.Context(), testSession, got.RenderID, input.Title)
+	if err != nil || !saved.Registered || saved.Reference.ArtifactID != got.Artifact.ArtifactID {
+		t.Fatalf("saved=%+v err=%v", saved, err)
+	}
+	if _, err := os.Stat(got.ArtifactPath); !os.IsNotExist(err) {
+		t.Fatalf("retry recreated old file: %v", err)
+	}
+	input.HTML = "<p>changed</p>"
+	if _, err := h.svc.PublishRender(t.Context(), testSession, input); err == nil {
+		t.Fatal("conflicting render request accepted")
+	}
+}
+
+type artifactMetadataFailureStore struct {
+	*store.Store
+	fail bool
+}
+
+func (s *artifactMetadataFailureStore) ListSessionArtifactsForSessions(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID][]domain.SessionArtifactRecord, error) {
+	if s.fail {
+		return nil, os.ErrPermission
+	}
+	return s.Store.ListSessionArtifactsForSessions(ctx, ids)
+}
+
+func TestPresentArtifactsMetadataFailureReturnsRegistrationAndRetries(t *testing.T) {
+	h, _ := steerHarness(t)
+	st := &artifactMetadataFailureStore{Store: h.st, fail: true}
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: st, DataDir: h.rendersDir, ArtifactTracker: artifactversions.New(h.st, h.rendersDir, nil)})
+	writeArtifact(t, sessionartifacts.Dir(h.rendersDir, testSession), "page.html")
+	input := domain.ArtifactPresentInput{Paths: []string{"page.html"}, Show: true, RequestID: "metadata-retry"}
+	got, err := svc.PresentArtifacts(t.Context(), testSession, input)
+	if err == nil || !got.Partial || len(got.Registered) != 1 || len(artifactRows(t, h)) != 0 {
+		t.Fatalf("got=%+v err=%v", got, err)
+	}
+	st.fail = false
+	got, err = svc.PresentArtifacts(t.Context(), testSession, input)
+	if err != nil || got.Partial || len(artifactRows(t, h)) != 1 {
+		t.Fatalf("retry=%+v err=%v", got, err)
+	}
+}
+
+func TestPublishRenderCompletedRetentionCannotBeOverwritten(t *testing.T) {
+	h, _ := steerHarness(t)
+	input := chatsvc.RenderInput{HTML: "<p>evidence</p>", Title: "Evidence", Artifact: true, RequestID: "retention-winner"}
+	want, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || !want.Artifact.Registered {
+		t.Fatalf("got=%+v err=%v", want, err)
+	}
+	// A request already in flight completes with a different transient result.
+	loser := want
+	loser.ArtifactError = "registration_failed"
+	raw, _ := json.Marshal(loser)
+	if err := h.st.CommitRenderOperation(t.Context(), testSession, "publish:"+input.RequestID, string(raw), domain.ConversationActivity{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.svc.PublishRender(t.Context(), testSession, input)
+	if err != nil || got != want {
+		t.Fatalf("overwrote durable outcome: got=%+v want=%+v err=%v", got, want, err)
+	}
+}
+
+func TestLinkRetainedRenderPublishesChangeOnce(t *testing.T) {
+	h, _ := steerHarness(t)
+	ctx := t.Context()
+	render, err := h.svc.PublishRender(ctx, testSession, chatsvc.RenderInput{HTML: "<p>keep me</p>", Title: "Evidence"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if renders, artifacts := renderRows(snapshot), artifactRows(t, h); len(renders) != 1 || len(artifacts) != 0 {
-		t.Fatalf("renders = %d, artifacts = %+v; want the render alone", len(renders), artifacts)
+	before, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// A different file in the same turn still shows.
-	writeArtifact(t, filepath.Dir(result.ArtifactPath), "appendix.html")
-	h.svc.RecordReportedArtifact(ctx, testSession, "appendix.html")
-	if rows := artifactRows(t, h); len(rows) != 1 || rows[0].Artifact.Path != "appendix.html" {
-		t.Fatalf("rows = %+v, want appendix.html", rows)
+	initial := renderRows(before)[0]
+	cursor, err := h.st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// The kept page reported in the next turn shows there.
-	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
-	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateCompleted
-	})
-	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "again", ClientMessageID: "turn-2", Origin: domain.MessageOriginHuman}); err != nil {
-		t.Fatalf("Send: %v", err)
+	ref := domain.ArtifactReference{ArtifactID: "kept-page", SessionID: testSession, Path: "Evidence.html", Registered: true, Version: 1}
+	if err := h.st.LinkRenderArtifact(ctx, testSession, render.RenderID, ref); err != nil {
+		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for len(provider.sentTexts()) < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	events, err := h.st.EventsAfter(ctx, cursor, 100)
+	if err != nil {
+		t.Fatal(err)
 	}
-	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-2"})
-	h.svc.RecordReportedArtifact(ctx, testSession, result.ArtifactPath)
-	if rows := artifactRows(t, h); len(rows) != 2 || rows[1].Artifact.Path != "Q3 status.html" {
-		t.Fatalf("rows = %+v, want Q3 status.html in the next turn", rows)
+	if len(events) != 1 {
+		t.Fatalf("link emitted %d changes, want one conversation change: %+v", len(events), events)
+	}
+	var payload struct {
+		ConversationID string `json:"conversationId"`
+	}
+	if err := json.Unmarshal([]byte(events[0].Payload), &payload); err != nil || payload.ConversationID != h.ctrl.ConversationID() {
+		t.Fatalf("wrong conversation change: %+v, %v", events[0], err)
+	}
+	after, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := renderRows(after)[0]
+	if linked.Revision != initial.Revision+1 || !linked.UpdatedAt.After(initial.UpdatedAt) || !strings.Contains(string(linked.Detail), `"artifactId":"kept-page"`) {
+		t.Fatalf("activity not revised: before=%+v after=%+v", initial, linked)
+	}
+	cursor, err = h.st.LatestSeq(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.LinkRenderArtifact(ctx, testSession, render.RenderID, ref); err != nil {
+		t.Fatal(err)
+	}
+	events, err = h.st.EventsAfter(ctx, cursor, 100)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("identical retry emitted changes: %+v, %v", events, err)
+	}
+	retried, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil || !reflect.DeepEqual(renderRows(retried)[0], linked) {
+		t.Fatalf("identical retry mutated the activity: %v", err)
 	}
 }

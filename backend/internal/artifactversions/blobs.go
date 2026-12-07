@@ -11,15 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // incomingPrefix names a blob being written. A file with this prefix left in
 // the blobs directory is the remainder of an interrupted write.
 const incomingPrefix = "incoming-"
-
-// ErrTooLarge reports a file over the version size limit.
-var ErrTooLarge = errors.New("artifact file exceeds the version size limit")
 
 // blobsDir is the blob store's directory, relative to the artifact directory.
 var blobsDir = filepath.Join(sessionartifacts.VersionsDir, "blobs")
@@ -46,7 +45,7 @@ func blobPath(sum string) string {
 
 // stage copies src into a temporary file in the store while hashing it, so
 // the stored bytes are exactly the hashed ones. Content larger than limit is
-// discarded and reported as ErrTooLarge.
+// discarded and reported as domain.ErrArtifactTooLarge.
 func (b blobStore) stage(src io.Reader, limit int64) (stagedBlob, error) {
 	if err := b.root.MkdirAll(blobsDir, 0o755); err != nil {
 		return stagedBlob{}, err
@@ -61,7 +60,7 @@ func (b blobStore) stage(src io.Reader, limit int64) (stagedBlob, error) {
 		err = closeErr
 	}
 	if err == nil && n > limit {
-		err = ErrTooLarge
+		err = domain.ErrArtifactTooLarge
 	}
 	if err != nil {
 		_ = b.root.Remove(tmp)
@@ -156,7 +155,7 @@ func (b blobStore) read(sum string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, ErrTooLarge
+		return nil, domain.ErrArtifactTooLarge
 	}
 	return data, nil
 }

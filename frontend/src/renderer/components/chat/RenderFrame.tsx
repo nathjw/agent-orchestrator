@@ -200,6 +200,7 @@ async function saveRenderAsArtifact(render: RenderRef): Promise<string> {
 		body: { title: render.title },
 	});
 	if (!data) throw apiErrorException(error, "save render as artifact failed");
+ if (!data.registered) throw new Error(data.registrationError || "Page saved but registration failed");
 	return data.name;
 }
 
