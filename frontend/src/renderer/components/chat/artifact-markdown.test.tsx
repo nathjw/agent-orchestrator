@@ -81,3 +81,16 @@ it("opens the resolved owner from the image gallery", async () => {
 	expect(open).toHaveBeenCalledWith(href("diagram.svg"));
 	expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it.each(["docs/artifacts/chart.png", "./artifacts/chart.png"])("retains the confined workspace fallback for unlisted %s", path => {
+	view(`![Workspace chart](${path})`);
+	const image = screen.getByRole("img", { name: "Workspace chart" });
+	const url = new URL(image.getAttribute("src")!);
+	expect(url.pathname).toBe("/capability/api/v1/sessions/lead/workspace/file/blob");
+	expect(url.searchParams.get("path")).toBe(path.replace(/^\.\//, ""));
+	expect(get).not.toHaveBeenCalled();
+});
+it.each(["/tmp/artifacts/unknown/chart.png", "file:///tmp/artifacts/unknown/chart.png", "ao://sessions/project/child/artifacts/../chart.png"])("keeps unmatched absolute or scheme-qualified references inert: %s", path => {
+	const { container } = view(`![Untrusted](${path})`);
+	expect(container.querySelector("img")).toBeNull();
+});

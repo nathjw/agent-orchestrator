@@ -400,7 +400,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
-	if (artifactReferencesFocus && serveReferenceFixture(path, res)) return;
+	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
 	if (await handleTaskCostFixture(req,path,send)) return;
 	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
@@ -2056,6 +2056,18 @@ try {
 			assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
 		}
 		await notes.fill("Kept preview state");
+		if (process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCE_REVIEW === "1") {
+			const originalFrame = await frame.elementHandle();
+			for (let check = 0; check < 2; check++) {
+				const probes = requests.filter(([method, path]) => method === "GET" && path === "/healthz").length;
+				await page.evaluate(() => window.dispatchEvent(new Event("ao:remote-host-check")));
+				await expect.poll(() => requests.filter(([method, path]) => method === "GET" && path === "/healthz").length).toBeGreaterThan(probes);
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				assert.equal(await originalFrame.evaluate(element => element.isConnected), true);
+				await expect(notes).toHaveValue("Kept preview state");
+			}
+		}
+
 		await page.screenshot({ path: join(evidence, `render-preview-inline-${renderPreviewBaseline ? "before" : "after"}.png`) });
 		await page.getByRole("button", { name: "Expand preview", exact: true }).click();
 		await page.getByRole("button", { name: "Reduce preview", exact: true }).scrollIntoViewIfNeeded();

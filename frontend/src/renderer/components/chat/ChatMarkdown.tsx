@@ -1,3 +1,4 @@
+import { isAbsoluteMarkdownAssetSrc } from "../../lib/markdown-image-resolver";
 import { artifactReference, attachmentReference } from "../../lib/artifact-reference";
 import { useArtifactReference } from "../../lib/use-artifact-reference";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -611,7 +612,10 @@ function KnownArtifactMarkdownImage({ src, alt }: { src: string; alt?: string })
 	const { sessionLinkHostId, remoteHost } = useContext(OpenChatLink);
 	const href = artifactLinkForTarget(src, useChatLinkWorkspaces());
 	const reference = href ? artifactReference(href, sessionLinkHostId ?? (remoteHost ? "" : LOCAL_HOST)) : undefined;
-	return reference ? <ResolvedMarkdownImage reference={reference} original={href!} alt={alt} /> : <span className="text-muted-foreground">{alt || src}</span>;
+	if (reference) return <ResolvedMarkdownImage reference={reference} original={href!} alt={alt} />;
+	// An artifacts directory can also be an ordinary directory in the checkout.
+	if (!isAbsoluteMarkdownAssetSrc(src) && !src.startsWith(".ao/attachments/")) return <ChatImage src={src} alt={alt} />;
+	return <span className="text-muted-foreground">{alt || src}</span>;
 }
 
 function ResolvedMarkdownImage({ reference, original, alt }: { reference: import("../../lib/artifact-reference").ResourceReference; original: string; alt?: string }) {

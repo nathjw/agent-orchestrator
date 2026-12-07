@@ -71,17 +71,22 @@ export function clientForSessionHost(hostId?: HostId) {
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {
 	const host = await aoBridge.remotes.connect(url, hostId);
 	if (!shouldAdopt()) return host;
+	let replaced = false;
 	for (const [oldId, oldHost] of hosts) {
 		if (oldId !== host.hostId && oldHost.url === host.url) {
 			hosts.delete(oldId);
 			clients.delete(oldId);
+			replaced = true;
 		}
 	}
 	const previous = hosts.get(host.hostId);
 	if (previous?.base !== host.base) clients.delete(host.hostId);
-	connectionRevisions.set(host.hostId, connectionRevisionForHost(host.hostId) + 1);
+	// Routine health checks return the same live connection. Only a new
+	// connection invalidates resource capabilities and mounted preview frames.
+	const connectionChanged = !previous || previous.base !== host.base || previous.url !== host.url;
+	if (connectionChanged) connectionRevisions.set(host.hostId, connectionRevisionForHost(host.hostId) + 1);
 	hosts.set(host.hostId, host);
-	publish();
+	if (replaced || connectionChanged || previous?.label !== host.label) publish();
 	return host;
 }
 
