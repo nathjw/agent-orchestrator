@@ -8,6 +8,7 @@ The retained product includes Chat and Terminal sessions, task agents, work queu
 
 - [Development](docs/development.md): install dependencies, build, test, and regenerate contracts.
 - [Operations](docs/operations.md): connect hosts, build bundles, and update an existing daemon service.
+- [Releases](docs/releases.md): build tagged downloads locally or in Actions, publish to GitHub, and install without source.
 - [Architecture](docs/architecture.md): component ownership and durable state.
 - [Security](docs/security.md): authentication, host identity, and execution boundaries.
 - [Workflows](docs/workflows.md): tasks, messaging, reviews, pauses, and artifacts.

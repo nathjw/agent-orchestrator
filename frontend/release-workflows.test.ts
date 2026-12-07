@@ -42,8 +42,19 @@ describe("private workflows", () => {
     return Promise.all(names.map(async (name) => ({ name, contents: await readFile(path.join(directory, name), "utf8") })));
   }
 
-  it("does not publish releases or release tags", async () => {
-    expect(findReleaseMutationViolations(await readWorkflows())).toEqual([]);
+  it("keeps release publication out of test and PR workflows", async () => {
+    expect(findReleaseMutationViolations((await readWorkflows()).filter(({ name }) => name !== "releases.yml"))).toEqual([]);
+  });
+
+  it("limits release writes to an explicitly enabled publisher after successful builds", async () => {
+    const workflow = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
+    expect(workflow).not.toMatch(/pull_request/);
+    expect(workflow).toMatch(/tags: \['v\*'\]/);
+    expect(workflow).toMatch(/publish:\n    needs: build/);
+    expect(workflow).toMatch(/inputs\.publish/);
+    expect(workflow).toMatch(/vars\.AO_RELEASE_PUBLISH == 'true'/);
+    expect(workflow.match(/contents: write/g)).toHaveLength(1);
+    expect(workflow).toMatch(/scripts\/release\.py publish/);
   });
 
   it("keeps local reusable workflow and action references valid", async () => {

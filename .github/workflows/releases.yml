@@ -1,0 +1,109 @@
+name: Tagged releases
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag (must match frontend/package.json)
+        required: true
+        type: string
+      publish:
+        description: Upload and publish the complete release after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: daemon-linux-x64
+          - os: ubuntu-24.04
+            target: client-linux-x64
+          - os: windows-2025
+            target: client-windows-x64
+          - os: macos-15
+            target: client-macos-arm64
+          - os: macos-15-intel
+            target: client-macos-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Test release tooling
+        run: python -m unittest discover -s scripts -p 'test_release*.py'
+      - name: Build tagged source and verify archive
+        run: |
+          python scripts/release.py build --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release" --linux-client-builder native
+          python scripts/release.py verify --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release"
+      - name: Smoke Linux daemon with scratch state
+        if: matrix.target == 'daemon-linux-x64'
+        run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-linux-x64.tar.gz"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-${{ matrix.target }}
+          path: ${{ runner.temp }}/release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  publish:
+    needs: build
+    # Local publishing is the default. Tag pushes build only unless explicitly enabled.
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && vars.AO_RELEASE_PUBLISH == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/release
+          merge-multiple: true
+      - name: Upload verified assets and publish once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          python scripts/release.py upload --tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release"
+          python scripts/release.py publish --tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" \
+            --target daemon-linux-x64 --target client-linux-x64 --target client-windows-x64 \
+            --target client-macos-arm64 --target client-macos-x64
