@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/url"
 	"path"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -49,8 +50,8 @@ func (s *Service) presentArtifacts(ctx context.Context, id domain.SessionID, in 
 		return result, apierr.Invalid("INVALID_ARTIFACT_PRESENTATION", "Use 1-100 paths; a title (up to 200 characters) requires --show and exactly one path; request ID is at most 128 bytes", nil)
 	}
 	for _, p := range in.Paths {
-		if strings.Contains(p, "\\") || strings.ContainsFunc(p, unicode.IsControl) {
-			return result, apierr.Invalid("INVALID_ARTIFACT_PATH", "Artifact paths cannot contain backslashes or control characters", nil)
+		if (runtime.GOOS != "windows" && strings.Contains(p, "\\")) || strings.ContainsFunc(p, unicode.IsControl) {
+			return result, apierr.Invalid("INVALID_ARTIFACT_PATH", "Artifact paths cannot contain control characters or non-native separators", nil)
 		}
 	}
 	if in.RequestID == "" {
