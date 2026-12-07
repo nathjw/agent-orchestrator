@@ -5,18 +5,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RemoteRenderFrame } from "./RemoteRenderFrame";
 import { BackNavigationContext, type BackNavigation } from "../../renderer/lib/back-navigation";
 
-const { renderUrl } = vi.hoisted(() => ({ renderUrl: vi.fn() }));
-vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { renderUrl } } }));
-vi.mock("../../renderer/lib/host-clients", () => ({
-	connectedHosts: () => ["host"],
-	connectedHost: () => ({ base: "http://127.0.0.1:4000/host-token" }),
-}));
-vi.mock("../../renderer/components/chat/chat-image-source", () => ({
-	useChatRenderSource: () => ({ sessionId: "session", baseUrl: "http://127.0.0.1:4000/host-token" }),
-}));
+const { renderUrl, connect, disconnect } = vi.hoisted(() => ({ renderUrl: vi.fn(), connect: vi.fn(), disconnect: vi.fn() }));
+vi.mock("../../renderer/lib/bridge", () => ({ aoBridge: { remotes: { renderUrl, connect, disconnect } } }));
+import { connectHost, connectedHosts, disconnectHost } from "../../renderer/lib/host-clients";
 
-beforeEach(() => {
-	renderUrl.mockResolvedValue("http://ao-render-example.localhost:4000/");
+beforeEach(async () => {
+	connect.mockImplementation(async (_url, hostId = "host") => ({ hostId, label: hostId, url: `http://${hostId}`, base: `http://127.0.0.1:4000/${hostId}-token` }));
+	await connectHost("http://host", "host");
+	await connectHost("http://child-host", "child-host");
+	renderUrl.mockReset().mockResolvedValue("http://ao-render-example.localhost:4000/");
 	// jsdom does not implement the native dialog lifecycle or keyboard cancel.
 	for (const method of ["showModal", "show", "close"]) {
 		Object.defineProperty(HTMLDialogElement.prototype, method, {
@@ -25,15 +22,16 @@ beforeEach(() => {
 		});
 	}
 });
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+	for (const hostId of connectedHosts()) await disconnectHost(hostId);
 	for (const method of ["showModal", "show", "close"]) Reflect.deleteProperty(HTMLDialogElement.prototype, method);
 	vi.restoreAllMocks();
 });
 
 async function preview(navigation: BackNavigation | null = null) {
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	render(<QueryClientProvider client={client}><BackNavigationContext.Provider value={navigation}><RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" height={300} /></BackNavigationContext.Provider></QueryClientProvider>);
+	render(<QueryClientProvider client={client}><BackNavigationContext.Provider value={navigation}><RemoteRenderFrame hostId="host" sessionId="session" resource={{ renderId: "page" }} title="HTML page" height={300} /></BackNavigationContext.Provider></QueryClientProvider>);
 	await screen.findByTitle("HTML page");
 	return { frame: screen.getByTitle("HTML page"), user: userEvent.setup() };
 }
@@ -87,4 +85,25 @@ it("returns inline when Escape cancels the native modal", async () => {
 	screen.getByRole("button", { name: "Expand preview" }).focus();
 	await user.keyboard("{Enter}");
 	expect(screen.getByRole("dialog")).toBeInTheDocument();
+});
+
+it("routes a child artifact explicitly, independent of the open Chat owner", async () => {
+	const client = new QueryClient();
+	render(<QueryClientProvider client={client}><RemoteRenderFrame hostId="child-host" sessionId="archived-child" resource={{ artifactPath: "report.html", savedVersion: 2 }} title="Child report" /></QueryClientProvider>);
+	await screen.findByTitle("Child report");
+	expect(renderUrl).toHaveBeenCalledWith("child-host", "archived-child", { artifactPath: "report.html", savedVersion: 2 });
+});
+
+it("keeps an interactive frame mounted across repeated successful host checks", async () => {
+	const { frame } = await preview();
+	frame.setAttribute("data-retained-state", "input and scroll state");
+	// A new query would remain pending and replace the iframe with Loading.
+	renderUrl.mockImplementation(() => new Promise(() => {}));
+	await act(async () => {
+		await connectHost("http://host", "host");
+		await connectHost("http://host", "host");
+	});
+	expect(renderUrl).toHaveBeenCalledOnce();
+	expect(screen.getByTitle("HTML page")).toBe(frame);
+	expect(frame).toHaveAttribute("data-retained-state", "input and scroll state");
 });

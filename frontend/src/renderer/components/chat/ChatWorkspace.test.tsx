@@ -1999,7 +1999,7 @@ describe("ChatWorkspace timeline", () => {
 		const onInterrupt = vi.fn();
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items = snapshot.items.filter(item => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
-		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} composerNotice={<RemoteRenderFrame resource={{ renderId: "page" }} title="HTML page" />} />);
+		render(<ChatWorkspace snapshot={snapshot} onInterrupt={onInterrupt} composerNotice={<RemoteRenderFrame hostId="host" sessionId="session" resource={{ renderId: "page" }} title="HTML page" />} />);
 		const preview = screen.getByRole("region", { name: "HTML page" }) as HTMLDialogElement;
 		preview.close = () => { preview.open = false; };
 		preview.showModal = preview.show = () => { preview.open = true; };

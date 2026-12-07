@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const remotes = vi.hoisted(() => ({ connect: vi.fn(), disconnect: vi.fn(async () => undefined) }));
 vi.mock("./bridge", () => ({ aoBridge: { remotes } }));
 
-import { clientForHost, connectHost, connectedHosts, disconnectHost, isQuickTunnelHost, subscribeConnectedHosts } from "./host-clients";
+import { clientForHost, connectionRevisionForHost, connectHost, connectedHosts, disconnectHost, isQuickTunnelHost, subscribeConnectedHosts } from "./host-clients";
 
 afterEach(async () => {
 	for (const hostId of connectedHosts()) await disconnectHost(hostId);
@@ -45,4 +45,25 @@ it("publishes an endpoint change even when its loopback proxy keeps the same bas
 	expect(changed).toHaveBeenCalledOnce();
 	expect(isQuickTunnelHost("h_box")).toBe(true);
 	stop();
+});
+
+it("advances the resource revision only for connection replacement or re-establishment", async () => {
+	const host = { hostId: "revision-host", label: "Box", url: "http://box", base: "http://127.0.0.1:4000/token" };
+	remotes.connect.mockResolvedValue(host);
+	await connectHost(host.url);
+	const original = connectionRevisionForHost(host.hostId);
+	await connectHost(host.url);
+	expect(connectionRevisionForHost(host.hostId)).toBe(original);
+	remotes.connect.mockResolvedValue({ ...host, label: "Renamed box" });
+	await connectHost(host.url);
+	expect(connectionRevisionForHost(host.hostId)).toBe(original);
+	await disconnectHost(host.hostId);
+	await connectHost(host.url);
+	expect(connectionRevisionForHost(host.hostId)).toBe(original + 1);
+	remotes.connect.mockResolvedValue({ ...host, base: "http://127.0.0.1:4001/new" });
+	await connectHost(host.url);
+	expect(connectionRevisionForHost(host.hostId)).toBe(original + 2);
+	remotes.connect.mockResolvedValue({ ...host, url: "http://replacement", base: "http://127.0.0.1:4001/new" });
+	await connectHost("http://replacement");
+	expect(connectionRevisionForHost(host.hostId)).toBe(original + 3);
 });

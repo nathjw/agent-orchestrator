@@ -7,6 +7,12 @@ import { LOCAL_HOST, type HostId } from "./hosts";
 
 type ConnectedHost = { hostId: HostId; label: string; url: string; base: string };
 const hosts = new Map<HostId, ConnectedHost>();
+const connectionRevisions = new Map<HostId, number>();
+
+export function connectionRevisionForHost(hostId: HostId): number {
+	return connectionRevisions.get(hostId) ?? 0;
+}
+
 const clients = new Map<HostId, ReturnType<typeof createClient<paths>>>();
 const listeners = new Set<() => void>();
 let snapshot: HostId[] = [];
@@ -75,8 +81,12 @@ export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () 
 	}
 	const previous = hosts.get(host.hostId);
 	if (previous?.base !== host.base) clients.delete(host.hostId);
+	// Routine health checks return the same live connection. Only a new
+	// connection invalidates resource capabilities and mounted preview frames.
+	const connectionChanged = !previous || previous.base !== host.base || previous.url !== host.url;
+	if (connectionChanged) connectionRevisions.set(host.hostId, connectionRevisionForHost(host.hostId) + 1);
 	hosts.set(host.hostId, host);
-	if (replaced || !previous || previous.base !== host.base || previous.label !== host.label || previous.url !== host.url) publish();
+	if (replaced || connectionChanged || previous?.label !== host.label) publish();
 	return host;
 }
 

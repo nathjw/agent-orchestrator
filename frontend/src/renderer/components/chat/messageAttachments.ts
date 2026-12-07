@@ -7,6 +7,7 @@ import { fileMediaKind } from "../../lib/file-media";
 const ATTACHMENT_REFERENCE_BLOCK =
 	/(?:^|\n\n)(?:Attached files \(read these files in the workspace(?: for context)?\)|Attached images \(read these files in the workspace for visual context\)):\n((?:- [^\n]+(?:\n|$))+)$/;
 const STAGED_ATTACHMENT_PATH = /^\.ao\/attachments\/(?:attachment|image)-[A-Za-z0-9][A-Za-z0-9._-]*$/;
+export function isStagedAttachmentPath(path: string): boolean { return STAGED_ATTACHMENT_PATH.test(path); }
 export const IMAGE_ATTACHMENT_PATH = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 
 export function stagedAttachmentParts(text: string): { body: string; attachments: string[] } {
@@ -19,7 +20,7 @@ export function stagedAttachmentParts(text: string): { body: string; attachments
 		.map((line) => line.slice(2));
 	// Only reinterpret paths AO itself stages. A user can write an identically
 	// worded example about docs/screenshot.png; that prose must remain untouched.
-	if (attachments.length === 0 || attachments.some((path) => !STAGED_ATTACHMENT_PATH.test(path))) {
+	if (attachments.length === 0 || attachments.some((path) => !isStagedAttachmentPath(path))) {
 		return { body: text, attachments: [] };
 	}
 	// The match begins at the generated separator, so slicing at its index

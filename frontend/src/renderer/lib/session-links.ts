@@ -43,7 +43,7 @@ export function parseArtifactLink(value: string): ArtifactLinkTarget | undefined
 	const path: string[] = [];
 	for (const segment of segments.slice(3)) {
 		const decoded = decodeSegment(segment);
-		if (!decoded?.trim() || decoded === "." || decoded === ".." || /[/\\]/.test(decoded)) return undefined;
+		if (!decoded?.trim() || decoded === "." || decoded === ".." || /[/\\\u0000-\u001f\u007f]/.test(decoded)) return undefined;
 		path.push(decoded);
 	}
 	return { ...target, path: path.join("/") };
@@ -159,7 +159,7 @@ function linkSegments(value: string): string[] | undefined {
 function sessionTarget([project, session]: string[]): SessionLinkTarget | undefined {
 	const projectId = decodeSegment(project!);
 	const sessionId = decodeSegment(session!);
-	if (!projectId?.trim() || !sessionId?.trim() || projectId.includes("/") || sessionId.includes("/")) return undefined;
+	if (!projectId?.trim() || !sessionId?.trim() || [projectId, sessionId].some(id => id === "." || id === ".." || /[/\\\u0000-\u001f\u007f]/.test(id))) return undefined;
 	return { projectId, sessionId };
 }
 

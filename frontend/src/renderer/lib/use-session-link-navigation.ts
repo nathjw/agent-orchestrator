@@ -1,10 +1,12 @@
+import { referenceOwnerQuery } from "./use-artifact-reference";
+import { artifactReference, resolveResourceReference } from "./artifact-reference";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, type RouterHistory } from "@tanstack/react-router";
 import { useCallback, useSyncExternalStore } from "react";
 import { remoteWorkspaceQueryKey, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
-import { clientForSessionHost } from "./host-clients";
+import { baseUrlForHost, connectionRevisionForHost, clientForSessionHost } from "./host-clients";
 import { LOCAL_HOST } from "./hosts";
 import { useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
@@ -54,6 +56,7 @@ export function useSessionLinkSource(sourceHostId?: string): SessionLinkSource {
 
 export function useSessionLinkNavigation(sourceHostId?: string): (url: string) => boolean {
 	const router = useRouter();
+	const queryClient = useQueryClient();
 	const remoteHostId = sourceHostId && sourceHostId !== LOCAL_HOST ? sourceHostId : undefined;
 	const source = useSessionLinkSource(sourceHostId);
 	const navigateToSession = useNavigateToSession();
@@ -79,6 +82,28 @@ export function useSessionLinkNavigation(sourceHostId?: string): (url: string) =
 				dedupeKey: "session-link:error",
 			});
 			return false;
+		}
+		if (artifact && remoteHostId) {
+			const connection = baseUrlForHost(remoteHostId);
+			const revision = connectionRevisionForHost(remoteHostId);
+			const sourceRoute = router.history.location.href;
+			void (async () => {
+				try {
+					const reference = artifactReference(url, remoteHostId)!;
+					const session = await queryClient.fetchQuery(referenceOwnerQuery(reference, connection));
+					// Navigation can outlive its source connection. Never apply an old response.
+					if (router.history.location.href !== sourceRoute || !connection || baseUrlForHost(remoteHostId) !== connection || connectionRevisionForHost(remoteHostId) !== revision) return;
+					if (!session) throw new Error("Unverified session");
+					const result = resolveResourceReference(reference, session.artifactFiles);
+					const path = result.status === "resolved" ? result.resource.path : artifact.path;
+					requestWorkspaceFileOpen(session.id, path, remoteHostId, "artifact");
+					if (session.taskParentId) openTaskAgentArtifact(router.history, remoteHostId, session.projectId, session.taskParentId, session.id);
+					else navigateToSession(target.projectId, session.id, remoteHostId);
+				} catch {
+					showGlobalToast("That session is missing or is not accessible on this host.", undefined, { tone: "error", placement: "top-center", dismissible: true, dedupeKey: "session-link:error" });
+				}
+			})();
+			return true;
 		}
 		const resolved = resolveSessionLink(url, source.workspaces);
 		if (!resolved) {
@@ -125,5 +150,5 @@ export function useSessionLinkNavigation(sourceHostId?: string): (url: string) =
 		} else if (remoteHostId) navigateToSession(resolved.projectId, resolved.sessionId, remoteHostId);
 		else navigateToSession(resolved.projectId, resolved.sessionId);
 		return true;
-	}, [navigateToSession, remoteHostId, requestWorkspaceFileOpen, showGlobalToast, source, router]);
+	}, [queryClient, navigateToSession, remoteHostId, requestWorkspaceFileOpen, showGlobalToast, source, router]);
 }

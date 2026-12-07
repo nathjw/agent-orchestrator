@@ -1,3 +1,8 @@
+import { isAbsoluteMarkdownAssetSrc } from "../../lib/markdown-image-resolver";
+import { artifactReference, attachmentReference } from "../../lib/artifact-reference";
+import { useArtifactReference } from "../../lib/use-artifact-reference";
+import { LOCAL_HOST } from "../../lib/hosts";
+import { useChatReferenceOwner } from "./chat-image-source";
 import { MessageDetailsContext } from "../../../thin-client/renderer/message-details-context";
 import type { Element as HastElement } from "hast";
 import { rehypeExcerptSource, excerptElementProps } from "../../lib/rehype-excerpt-source";
@@ -445,6 +450,7 @@ type MarkdownLinkProps = { href?: string; children?: ReactNode; className?: stri
 
 function MarkdownLink(props: MarkdownLinkProps) {
 	const { href } = props;
+	const canResolve = Boolean(useContext(QueryClientContext));
 	// Safe-origin text links only what it wrote as an ao:// link. Mapping its
 	// file links to artifacts first would hand the safe-origin check a link the
 	// text never wrote, so they stay text there. A chat that cannot open an
@@ -453,7 +459,7 @@ function MarkdownLink(props: MarkdownLinkProps) {
 	const { openSession } = useContext(OpenChatLink);
 	return href && !safeOriginContent && openSession && !isWebLink(href) && !isAoLink(href) && hasArtifactDirectorySegment(href)
 		? <ArtifactFileLink {...props} href={href} />
-		: <MarkdownLinkTarget {...props} />;
+		: canResolve && href && parseArtifactLink(href) ? <ResolvedArtifactLink {...props} href={href} /> : <MarkdownLinkTarget {...props} />;
 }
 
 /**
@@ -465,8 +471,16 @@ function MarkdownLink(props: MarkdownLinkProps) {
 function ArtifactFileLink(props: MarkdownLinkProps & { href: string }) {
 	const artifact = artifactLinkForTarget(props.href, useChatLinkWorkspaces());
 	return artifact
-		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(props.href)} />
+		? <ResolvedArtifactLink {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(props.href)} />
 		: <MarkdownLinkTarget {...props} />;
+}
+
+/** Text stays an ordinary link; only its verified navigation identity changes. */
+function ResolvedArtifactLink(props: MarkdownLinkProps & { href: string }) {
+	const { sessionLinkHostId, remoteHost } = useContext(OpenChatLink);
+	const { resolution } = useArtifactReference(artifactReference(props.href, sessionLinkHostId ?? (remoteHost ? "" : LOCAL_HOST)));
+	const href = resolution.status === "resolved" ? resolution.resource.canonicalHref ?? props.href : props.href;
+	return <MarkdownLinkTarget {...props} href={href} />;
 }
 
 /** Whether a markdown link wraps a picture, which marks itself. */
@@ -580,11 +594,45 @@ export function SessionLabelLink({ href, children, className }: { href: string; 
 
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	if (useContext(SafeOriginContent)) return <span className="text-muted-foreground">{alt || (typeof src === "string" ? src : "")}</span>;
-	const { remoteHost } = useContext(OpenChatLink);
+	const { remoteHost, sessionLinkHostId } = useContext(OpenChatLink);
+	const owner = useChatReferenceOwner();
+	if (typeof src === "string") {
+		const reference = artifactReference(src, sessionLinkHostId ?? owner?.hostId ?? (remoteHost ? "" : LOCAL_HOST)) ?? (owner ? attachmentReference(src, owner) : undefined);
+		if (reference) return <ResolvedMarkdownImage reference={reference} original={src} alt={alt} />;
+		if (!isWebLink(src) && !src.startsWith("file:") && hasArtifactDirectorySegment(src)) return <KnownArtifactMarkdownImage src={src} alt={alt} />;
+		if (src.startsWith("ao:") || src.startsWith("file:") || src.startsWith("/") || src.startsWith(".ao/attachments/")) return <span className="text-muted-foreground">{alt || src}</span>;
+	}
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
 	}
 	return <ChatImage src={src} alt={alt} />;
+}
+
+function KnownArtifactMarkdownImage({ src, alt }: { src: string; alt?: string }) {
+	const { sessionLinkHostId, remoteHost } = useContext(OpenChatLink);
+	const href = artifactLinkForTarget(src, useChatLinkWorkspaces());
+	const reference = href ? artifactReference(href, sessionLinkHostId ?? (remoteHost ? "" : LOCAL_HOST)) : undefined;
+	if (reference) return <ResolvedMarkdownImage reference={reference} original={href!} alt={alt} />;
+	// An artifacts directory can also be an ordinary directory in the checkout.
+	if (!isAbsoluteMarkdownAssetSrc(src) && !src.startsWith(".ao/attachments/")) return <ChatImage src={src} alt={alt} />;
+	return <span className="text-muted-foreground">{alt || src}</span>;
+}
+
+function ResolvedMarkdownImage({ reference, original, alt }: { reference: import("../../lib/artifact-reference").ResourceReference; original: string; alt?: string }) {
+	const { resolution, contentUrl, retry } = useArtifactReference(reference);
+	const { openSession } = useContext(OpenChatLink);
+	const canonicalHref = resolution.status === "resolved" ? resolution.resource.canonicalHref : undefined;
+	const openArtifact = useCallback(() => { if (canonicalHref) openSession?.(canonicalHref); }, [canonicalHref, openSession]);
+	const [failed, setFailed] = useState<string>();
+	const insideLink = useContext(InsideMarkdownLink);
+	if (resolution.status === "resolved" && resolution.resource.mediaType === "image" && contentUrl && failed !== contentUrl)
+		return <ChatImage src={contentUrl} resource={resolution.resource} onOpenArtifact={canonicalHref && openSession ? openArtifact : undefined} alt={alt ?? resolution.resource.displayName} onError={() => setFailed(contentUrl)} />;
+	const label = alt || reference.path;
+	const state = resolution.status === "loading" ? "Loading image…" : "Image unavailable";
+	return <span className="text-muted-foreground" title={state}>
+		{insideLink || reference.kind === "attachment" ? label : <MarkdownLinkTarget href={original}>{label}</MarkdownLinkTarget>}
+		{!insideLink && <button type="button" className="ml-1 text-xs underline" onClick={() => { setFailed(undefined); retry(); }}>{resolution.status === "loading" ? state : "Retry image"}</button>}
+	</span>;
 }
 
 /** Linkify canonical session URLs without interpreting any surrounding text as Markdown. */

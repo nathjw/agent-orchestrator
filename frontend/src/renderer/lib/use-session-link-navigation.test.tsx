@@ -1,14 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createHashHistory } from "@tanstack/react-router";
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook as testRenderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
 
+function renderHook<T>(hook: () => T, options?: Parameters<typeof testRenderHook>[1]) {
+	const client = new QueryClient();
+	return testRenderHook(hook, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>, ...options });
+}
+
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), workspace: vi.fn(), get: vi.fn(), history: undefined as unknown as ReturnType<typeof createHashHistory> }));
 vi.mock("@tanstack/react-router", async (original) => ({ ...await original<typeof import("@tanstack/react-router")>(), useRouter: () => ({ history: mocks.history }) }));
-vi.mock("./host-clients", () => ({ clientForSessionHost: () => ({ GET: mocks.get }) }));
+vi.mock("./host-clients", () => ({ connectionRevisionForHost: () => 1, baseUrlForHost: () => "http://proxy", clientForSessionHost: () => ({ GET: mocks.get }) }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
@@ -45,7 +50,7 @@ describe("useSessionLinkNavigation", () => {
 		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead", isTerminated: true, taskAgentArchived: true } } });
 		const { result } = remoteLink();
 		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/my%20report.md")).toBe(true));
-		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", { params: { path: { sessionId: "agent" } } });
+		expect(mocks.get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", expect.objectContaining({ params: { path: { sessionId: "agent" } } }));
 		mocks.history.flush();
 		expect(window.location.hash).toBe("#/host/box-a/project/project/session/lead?agent=agent");
 		expect(mocks.navigate).not.toHaveBeenCalled();
@@ -59,18 +64,19 @@ describe("useSessionLinkNavigation", () => {
 		await act(async () => result.current("ao://sessions/project/agent"));
 		expect(mocks.navigate).toHaveBeenCalledWith("project", "agent", "box-a");
 	});
-	it("also uses the agent's artifact owner when the task agent is already cached", async () => {
+	it("also verifies the agent's artifact owner when the task agent is already cached", async () => {
+		mocks.get.mockResolvedValue({ data: { session: { id: "agent", projectId: "project", taskParentId: "lead" } } });
 
 		const client = new QueryClient();
 		client.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [{ id: "agent", taskParentId: "lead" }] }]);
 		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 		const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper });
-		act(() => expect(result.current("ao://sessions/project/agent/artifacts/report.md")).toBe(true));
+		await act(async () => expect(result.current("ao://sessions/project/agent/artifacts/report.md")).toBe(true));
 		mocks.history.flush();
 		expect(window.location.hash).toBe("#/host/box-a/project/project/session/lead?agent=agent");
 		expect(mocks.navigate).not.toHaveBeenCalled();
 		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "agent", hostId: "box-a", source: "artifact", path: "report.md" });
-		expect(mocks.get).not.toHaveBeenCalled();
+		expect(mocks.get).toHaveBeenCalledOnce();
 	});
 
 	it("keeps repeated artifact clicks on the selected agent route", async () => {
@@ -181,4 +187,20 @@ describe("useSessionLinkNavigation", () => {
 		act(() => expect(result.current("ao://sessions/project/session")).toBe(false));
 		expect(useUiStore.getState().globalToasts.at(-1)?.title).toContain("daemon connection");
 	});
+});
+
+it("does not apply artifact navigation after the reader leaves the source route", async () => {
+	const history = createHashHistory();
+	mocks.history = history;
+	let finish!: (response: unknown) => void;
+	mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+	const client = new QueryClient();
+	client.setQueryData(["remote-workspaces", "box-a"], [{ id: "project", sessions: [] }]);
+	const { result } = renderHook(() => useSessionLinkNavigation("box-a"), { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+	useUiStore.setState({ workspaceFileOpenRequest: null });
+	act(() => { result.current("ao://sessions/project/agent/artifacts/report.md"); });
+	history.push("/elsewhere");
+	await act(async () => { finish({ data: { session: { id: "agent", projectId: "project" } } }); });
+	expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+	history.destroy();
 });
