@@ -1677,6 +1677,7 @@
 	"artifacts.back": "Voltar aos artefatos",
 	"artifacts.showIn": "Mostrar no {{name}}",
 	"artifacts.zoom": "Zoom",
+	"artifacts.fullWidth": "Largura total",
 	"artifacts.zoomIn": "Aumentar zoom",
 	"artifacts.zoomOut": "Diminuir zoom",
 	"artifacts.resetZoom": "Redefinir zoom",

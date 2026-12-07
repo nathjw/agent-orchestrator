@@ -16,6 +16,7 @@ import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ART
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentRoot, artifactContentUrl } from "../lib/artifact-content-url";
+import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import { isRasterImagePath, isSvgPath } from "../lib/image-files";
 import { FileMediaPreview } from "./FileMediaPreview";
 import { ChatImageDialog } from "./chat/ChatImage";
@@ -564,6 +565,7 @@ export function SessionArtifactsView({
 	const [htmlSourcePath, setHtmlSourcePath] = useState<string | null>(null);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
+	const [markdownFullWidth, setMarkdownFullWidth] = useState(false);
 	useBackNavigation(selectedPath !== null && (active || fullscreen), () => setSelectedPath(null));
 	useBackNavigation(fullscreen, () => setFullscreen(false), 10);
 	const [previewVersion, setPreviewVersion] = useState<number | null>(null);
@@ -715,6 +717,17 @@ export function SessionArtifactsView({
 					{!renderBreadcrumb && <div aria-hidden="true" className="min-w-0 flex-1" />}
 					<div className="flex shrink-0 items-center gap-0.5">
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
+						{fullscreen && isMarkdownPreviewPath(selected.path) ? (
+							<Button
+								aria-pressed={markdownFullWidth}
+								onClick={() => setMarkdownFullWidth((current) => !current)}
+								size="xs"
+								type="button"
+								variant={markdownFullWidth ? "secondary" : "quiet"}
+							>
+								{t("artifacts.fullWidth")}
+							</Button>
+						) : null}
 						<ArtifactDownloadButton key={`${selected.path}:${previewVersion}`} hostId={hostId} sessionId={session.id} path={selected.path} name={selected.name} version={previewVersion ?? undefined} />
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -733,7 +746,7 @@ export function SessionArtifactsView({
 						</Tooltip>
 					</div>
 				</div>
-				<div className="relative min-h-0 flex-1" ref={contentRef}>
+				<div className="relative min-h-0 flex-1" data-markdown-full-width={fullscreen && markdownFullWidth && isMarkdownPreviewPath(selected.path) || undefined} ref={contentRef}>
 						<ArtifactViewerBody
 							artifact={selected}
 							htmlSource={showingHtmlSource}

@@ -1948,6 +1948,7 @@
 	"artifacts.back": "Назад к артефактам",
 	"artifacts.showIn": "Показать в {{name}}",
 	"artifacts.zoom": "Масштаб",
+	"artifacts.fullWidth": "На всю ширину",
 	"artifacts.zoomIn": "Увеличить",
 	"artifacts.zoomOut": "Уменьшить",
 	"artifacts.resetZoom": "Сбросить масштаб",

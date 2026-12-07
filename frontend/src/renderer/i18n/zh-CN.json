@@ -1630,6 +1630,7 @@
 	"artifacts.back": "返回产物",
 	"artifacts.showIn": "在 {{name}} 中显示",
 	"artifacts.zoom": "缩放",
+	"artifacts.fullWidth": "全宽",
 	"artifacts.zoomIn": "放大",
 	"artifacts.zoomOut": "缩小",
 	"artifacts.resetZoom": "重置缩放",

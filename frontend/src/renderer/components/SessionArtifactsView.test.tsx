@@ -543,6 +543,39 @@ describe("SessionArtifactsView", () => {
 		expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
 	});
 
+	it.each(["notes.md", "NOTES.MARKDOWN"])("toggles full width only in the expanded Markdown viewer for %s", async (path) => {
+		const file = { ...artifacts[0], name: path, path };
+		renderView(<SessionArtifactsView request={{ key: 1, path }} session={session([file])} />);
+		const viewer = screen.getByTestId("artifact-view");
+		const isFullWidth = () => viewer.closest('[data-markdown-full-width="true"]');
+		expect(screen.queryByRole("button", { name: "Full width" })).not.toBeInTheDocument();
+		expect(isFullWidth()).toBeNull();
+
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		const toggle = screen.getByRole("button", { name: "Full width" });
+		expect(toggle).toHaveAttribute("aria-pressed", "false");
+		toggle.focus();
+		await userEvent.keyboard(" ");
+		expect(toggle).toHaveAttribute("aria-pressed", "true");
+		expect(isFullWidth()).not.toBeNull();
+		expect(screen.getByTestId("artifact-view")).toBe(viewer);
+
+		await userEvent.click(screen.getByRole("button", { name: "Return to panel" }));
+		expect(isFullWidth()).toBeNull();
+		expect(screen.queryByRole("button", { name: "Full width" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		expect(screen.getByRole("button", { name: "Full width" })).toHaveAttribute("aria-pressed", "true");
+		await userEvent.click(screen.getByRole("button", { name: "Full width" }));
+		expect(isFullWidth()).toBeNull();
+		expect(screen.getByRole("button", { name: "Full width" })).toHaveAttribute("aria-pressed", "false");
+	});
+
+	it("does not offer Markdown full width for an expanded HTML artifact", async () => {
+		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
+		await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
+		expect(screen.queryByRole("button", { name: "Full width" })).not.toBeInTheDocument();
+	});
+
 	it("covers the whole app window without taking the window itself full screen", async () => {
 		const action = vi.spyOn(aoBridge.menu, "action").mockResolvedValue(undefined);
 		renderView(<SessionArtifactsView session={session()} />);

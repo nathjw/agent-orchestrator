@@ -1646,6 +1646,7 @@
 	"artifacts.back": "アーティファクトに戻る",
 	"artifacts.showIn": "{{name}}で表示",
 	"artifacts.zoom": "ズーム",
+	"artifacts.fullWidth": "全幅",
 	"artifacts.zoomIn": "拡大",
 	"artifacts.zoomOut": "縮小",
 	"artifacts.resetZoom": "ズームをリセット",
