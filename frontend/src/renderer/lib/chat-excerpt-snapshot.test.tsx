@@ -144,6 +144,9 @@ describe("captured chat excerpts", () => {
 		["Before :robot: after", "🤖", ":robot:"],
 		["Before :robot: after", "after", "after"],
 		["Before :robot: after", "🤖 after", ":robot: after"],
+		["**Intro** \\:robot: after", "after", "after"],
+		["Before :unknown:robot: \\:robot: after", "after", "after"],
+		["Before [https://example.com/&#58;robot:](https://example.com/&#58;robot:) after", ":robot:", "&#58;robot:"],
 	])("maps decoded text to its own source offsets: %s", (source, quote, raw) => {
 		const { container } = render(<ChatMarkdown text={source} />);
 		const captured = captureExcerptSnapshot(container, select(container, quote), source);
@@ -151,6 +154,23 @@ describe("captured chat excerpts", () => {
 		expect(captured.snapshot.rawText).toBe(raw);
 		expect(captured.snapshot.captureMode).toBe("exact");
 	});
+	it.each([
+		"\\:robot:", "&#58;robot:", "&#x3a;robot:", "&colon;robot:",
+		":robot\\:", ":robot&#58;", ":r&#111;bot:", "\\:r&#111;bot\\:",
+	])("composes decoded shortcode offsets for exact selections: %s", shortcode => {
+		const source = `Before ${shortcode} after`;
+		const { container } = render(<ChatMarkdown text={source} />);
+		expect(container).toHaveTextContent("Before 🤖 after");
+		for (const [quote, raw] of [["🤖", shortcode], ["after", "after"], ["🤖 after", `${shortcode} after`]]) {
+			const captured = captureExcerptSnapshot(container, select(container, quote), source);
+			expect(captured.text).toBe(quote);
+			expect(captured.snapshot.captureMode).toBe("exact");
+			expect(captured.snapshot.rawText).toBe(raw);
+			expect(captured.snapshot.sourceRange).toEqual({ start: source.indexOf(raw), end: source.indexOf(raw) + raw.length, offsetUnit: "utf-16" });
+			expect(renderedExcerptRange(container, quote, captured.snapshot)?.toString()).toBe(quote);
+		}
+	});
+
 	it("preserves code tabs, blank lines, entities, backslashes and CRLF offsets", () => {
 		const raw = "```txt\r\n\t&quot;\\x\r\n\r\nlast\r\n```";
 		const code = "\t&quot;\\x\n\nlast";
