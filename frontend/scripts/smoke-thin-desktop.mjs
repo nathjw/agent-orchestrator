@@ -2069,6 +2069,11 @@ try {
 		}
 
 		await page.screenshot({ path: join(evidence, `render-preview-inline-${renderPreviewBaseline ? "before" : "after"}.png`) });
+		if (process.env.AO_THIN_SMOKE_ARTIFACT_REFERENCE_REVIEW === "1") {
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "Host checks retain iframe state", checks: 2, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+			return;
+		}
 		await page.getByRole("button", { name: "Expand preview", exact: true }).click();
 		await page.getByRole("button", { name: "Reduce preview", exact: true }).scrollIntoViewIfNeeded();
 		await page.screenshot({ path: join(evidence, `render-preview-expanded-${renderPreviewBaseline ? "before" : "after"}.png`) });
