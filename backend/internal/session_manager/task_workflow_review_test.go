@@ -257,7 +257,7 @@ func TestTaskArchiveDrainsAsyncProvisioningBeforeOwnership(t *testing.T) {
 	}
 }
 
-func TestPRCompletionSweepExcludesPlanning(t *testing.T) {
+func TestPRCompletionSweepOnlyIncludesImplementation(t *testing.T) {
 	for _, typ := range []domain.TaskType{domain.TaskPlanning, domain.TaskImplementation, domain.TaskPRReview} {
 		t.Run(string(typ), func(t *testing.T) {
 			m, s, _, _, _ := workflowReviewFixture(t)
@@ -275,7 +275,7 @@ func TestPRCompletionSweepExcludesPlanning(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantCandidate := typ != domain.TaskPlanning
+			wantCandidate := typ == domain.TaskImplementation
 			if (len(candidates) == 1 && candidates[0] == rec.ID) != wantCandidate || len(candidates) > 1 {
 				t.Fatalf("candidates=%v for %s", candidates, typ)
 			}
