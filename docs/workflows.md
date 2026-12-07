@@ -30,10 +30,10 @@ Generated task and standing instructions use the saved workflow on launch and
 restore. Planning issues request a plan for acceptance; specialized workflows
 omit implementation-review and Auto Merge guidance even when project defaults
 request worker reviews. Explicit task text remains intact.
-Planning completion does not require a PR. PR Review reserves a separate requested
-review capability: implementation auto-review never launches its reviews. The
-specialised review workflow is added separately; review completion must leave the
-task open for passive tracking, with archive on confirmed merge enabled by default.
+Planning completion does not require a PR. PR Review uses a separate requested
+review capability: implementation auto-review never launches its reviews. Review
+completion leaves the task open. Passive tracking and default archive on confirmed
+merge are the next workflow layer; they do not schedule reviews.
 New heads do not reopen tasks or start implementation automation. Eligibility does
 not replace lifecycle, stop, lock, pause, cost or queue ownership checks.
 
@@ -345,3 +345,31 @@ the saved identity remains in history even if its content is no longer available
 To replace accepted results, explicitly reopen, deliver the revised result and
 accept again. The same recovery applies to Planning tasks accepted before
 explicit delivery existed: old acceptance alone does not satisfy queue readiness.
+
+## Independent PR Review work
+
+A PR Review task attaches one review target separately from implementation PR
+ownership. `ao session claim-pr PR --review` on that type verifies the provider,
+project repository, canonical PR identity and exact head, then records the initial
+request. It can coexist with an implementation owner and never changes that
+owner's settings, checkout or native review barriers. `ao spawn --review
+--claim-pr PR` creates this saved task type. Existing Implementation claims retain
+their explicit takeover behavior; review tasks cannot convert into owners.
+
+The daemon dispatches saved review requests using the native reviewer and task
+reviewer roster. Request identity is durable and doubles as the primary run ID;
+recovery never creates a second attempt for the same request. A failed or
+cancelled request is terminal. A later review requires an explicit
+`ao review trigger --request-id NEW_ID`, which verifies the head again. New heads
+alone never schedule work. Configure reviewer settings before requesting a pass.
+Use `--publish=false` to request an internal result; v1 publication verification
+is supported for GitHub. Published results require a verified provider review on the exact requested commit. Uncertain publication
+retains the submitted provider ID and error without declaring completion.
+
+Task workflow inspection includes the target, request history and native result
+references. Pending, running, completed, failed and cancelled outcomes are
+separate from task lifecycle and provider approval. Changes requested is a
+completed review, not a fixing instruction. Completion leaves the task OPEN.
+The board and inspector label these PRs as review targets rather than owned PRs.
+Passive target observation and archive-on-confirmed-merge build on this separate
+association; this request dispatcher never derives new work from observations.

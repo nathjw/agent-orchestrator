@@ -18157,6 +18157,14 @@ components:
         pr:
           minLength: 1
           type: string
+        publish:
+          type:
+          - "null"
+          - boolean
+        requestId:
+          type: string
+        review:
+          type: boolean
       required:
       - pr
       type: object
@@ -18170,6 +18178,8 @@ components:
           items:
             $ref: '#/components/schemas/SessionPRFacts'
           type: array
+        reviewRequest:
+          $ref: '#/components/schemas/ReviewRequest'
         sessionId:
           type: string
         takenOverFrom:
@@ -21605,6 +21615,12 @@ components:
           items:
             $ref: '#/components/schemas/DomainPlanningResult'
           type: array
+        reviewRequests:
+          items:
+            $ref: '#/components/schemas/ReviewRequest'
+          type: array
+        reviewTarget:
+          $ref: '#/components/schemas/ReviewTarget'
         revision:
           format: int64
           type: integer
@@ -24199,6 +24215,46 @@ components:
         turnId:
           type: string
       type: object
+    ReviewRequest:
+      properties:
+        createdAt:
+          format: date-time
+          type: string
+        error:
+          type: string
+        id:
+          type: string
+        publicationError:
+          type: string
+        publicationId:
+          type: string
+        publish:
+          type: boolean
+        requestId:
+          type: string
+        result:
+          $ref: '#/components/schemas/ReviewRun'
+        status:
+          enum:
+          - pending
+          - running
+          - completed
+          - failed
+          - cancelled
+          type: string
+        targetSha:
+          type: string
+        taskId:
+          type: string
+      required:
+      - id
+      - taskId
+      - requestId
+      - targetSha
+      - publish
+      - status
+      - createdAt
+      type: object
     ReviewRun:
       properties:
         autoInjectReview:
@@ -24273,6 +24329,62 @@ components:
       - review
       - reviews
       - reviewerHandleId
+      type: object
+    ReviewTarget:
+      properties:
+        additions:
+          type: integer
+        author:
+          type: string
+        authorAvatarUrl:
+          type: string
+        changedFiles:
+          type: integer
+        deletions:
+          type: integer
+        headSha:
+          type: string
+        host:
+          type: string
+        number:
+          type: integer
+        prUrl:
+          type: string
+        projectId:
+          type: string
+        provider:
+          type: string
+        repo:
+          type: string
+        sourceBranch:
+          type: string
+        state:
+          enum:
+          - open
+          - draft
+          - merged
+          - closed
+          type: string
+        targetBranch:
+          type: string
+        taskId:
+          type: string
+        title:
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+      required:
+      - taskId
+      - projectId
+      - prUrl
+      - provider
+      - host
+      - repo
+      - number
+      - title
+      - headSha
+      - updatedAt
       type: object
     RoleOverride:
       properties:
@@ -27344,10 +27456,17 @@ components:
             session first if AO does not track it yet (never from another active session).
             Omit to review every eligible PR on the session.
           type: string
+        publish:
+          type:
+          - "null"
+          - boolean
         rejectReviewedHead:
           description: Return 409 instead of reusing when every open PR head is already
             being reviewed or already has a review.
           type: boolean
+        requestId:
+          maxLength: 200
+          type: string
         rerun:
           description: Start a fresh pass for already-reviewed current heads; a different
             reviewer may run alongside one that is still running. A person's rerun
@@ -27372,6 +27491,8 @@ components:
           description: True when a new review pass was started; false when an existing
             run for the same commit was reused.
           type: boolean
+        requested:
+          $ref: '#/components/schemas/ReviewRequest'
         reviewerHandleId:
           type: string
         reviewerSurface:

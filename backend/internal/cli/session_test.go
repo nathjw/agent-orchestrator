@@ -1232,8 +1232,12 @@ func TestSessionKill_SendsCallerSession(t *testing.T) {
 // reviewClaimServer is a fake daemon for review claims. It records each API
 // request with its body, reports the session's switches as all on, and
 // refuses the claim when refuseClaim is set.
-func reviewClaimServer(t *testing.T, refuseClaim bool) (*httptest.Server, func() []string) {
+func reviewClaimServer(t *testing.T, refuseClaim bool, taskTypes ...string) (*httptest.Server, func() []string) {
 	t.Helper()
+	taskType := "pr_review"
+	if len(taskTypes) > 0 {
+		taskType = taskTypes[0]
+	}
 	var mu sync.Mutex
 	var got []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1247,7 +1251,7 @@ func reviewClaimServer(t *testing.T, refuseClaim bool) (*httptest.Server, func()
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/sessions/demo-1":
 			sess := strings.TrimSuffix(sessionJSON("demo-1", "demo", "worker", "working", false), "}") +
-				`,"autoInjectCI":true,"autoInjectReview":true,"autoReviewEnabled":true}`
+				` ,"taskType":"` + taskType + `","autoInjectCI":true,"autoInjectReview":true,"autoReviewEnabled":true}`
 			_, _ = io.WriteString(w, `{"session":`+sess+`}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/projects/demo":
 			_, _ = io.WriteString(w, `{"status":"ok","project":{"id":"demo","name":"Demo","path":"/repo/demo","repo":"https://github.com/aoagents/agent-orchestrator","defaultBranch":"main"}}`)
@@ -1261,7 +1265,7 @@ func reviewClaimServer(t *testing.T, refuseClaim bool) (*httptest.Server, func()
 				_, _ = io.WriteString(w, `{"error":"conflict","code":"PR_CLAIMED_BY_ACTIVE_SESSION","message":"PR is already claimed by active session demo-2 (omit --no-takeover to steal)"}`)
 				return
 			}
-			_, _ = io.WriteString(w, `{"ok":true,"sessionId":"demo-1","prs":[{"url":"https://github.com/aoagents/agent-orchestrator/pull/142","number":142,"state":"open","ci":"failing","review":"review_required","mergeability":"mergeable","reviewComments":false,"updatedAt":"2026-06-04T12:00:00Z"}],"branchChanged":false,"takenOverFrom":[]}`)
+			_, _ = io.WriteString(w, `{"ok":true,"reviewRequest":{"id":"initial-run","targetSha":"sha1","status":"pending"},"sessionId":"demo-1","prs":[{"url":"https://github.com/aoagents/agent-orchestrator/pull/142","number":142,"state":"open","ci":"failing","review":"review_required","mergeability":"mergeable","reviewComments":false,"updatedAt":"2026-06-04T12:00:00Z"}],"branchChanged":false,"takenOverFrom":[]}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1274,54 +1278,36 @@ func reviewClaimServer(t *testing.T, refuseClaim bool) (*httptest.Server, func()
 	}
 }
 
-func TestSessionClaimPRReview_TurnsEverySwitchOffBeforeTheClaim(t *testing.T) {
+func TestSessionClaimPRReview_AttachesIndependentTargetWithoutSwitches(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "demo-1")
 	cfg := setConfigEnv(t)
 	srv, requests := reviewClaimServer(t, false)
 	writeRunFileFor(t, cfg, srv)
-
-	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "142", "--no-takeover", "--review")
+	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "142", "--review")
 	if err != nil {
-		t.Fatalf("claim-pr --review failed: %v stderr=%s", err, errOut)
-	}
-	want := []string{
-		"GET /api/v1/sessions/demo-1",
-		"GET /api/v1/projects/demo",
-		"GET /api/v1/sessions/demo-1",
-		`PATCH /api/v1/sessions/demo-1/auto-inject-ci {"autoInjectCI":false}`,
-		`PATCH /api/v1/sessions/demo-1/auto-inject-review {"autoInjectReview":false}`,
-		`PUT /api/v1/sessions/demo-1/auto-review {"enabled":false}`,
-		`POST /api/v1/sessions/demo-1/pr/claim {"pr":"https://github.com/aoagents/agent-orchestrator/pull/142","allowTakeover":false}`,
-	}
-	if got := requests(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("requests=%#v want %#v", got, want)
-	}
-	if !strings.Contains(out, "claimed PR #142") || !strings.Contains(out, "reviewing: automatic fixing of CI failures, merge conflicts and review comments and native auto-review are off") {
-		t.Fatalf("unexpected output: %s", out)
-	}
-}
-
-// --review alone must never take the PR from another active session: that
-// session would lose the PR's feedback, because the PR follows the reviewer's
-// switches once claimed.
-func TestSessionClaimPRReview_ImpliesNoTakeover(t *testing.T) {
-	cfg := setConfigEnv(t)
-	srv, requests := reviewClaimServer(t, false)
-	writeRunFileFor(t, cfg, srv)
-
-	if _, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "demo-1", "142", "--review"); err != nil {
-		t.Fatalf("claim-pr --review failed: %v stderr=%s", err, errOut)
+		t.Fatalf("%v %s", err, stderr)
 	}
 	got := requests()
-	claim := `POST /api/v1/sessions/demo-1/pr/claim {"pr":"https://github.com/aoagents/agent-orchestrator/pull/142","allowTakeover":false}`
-	if len(got) == 0 || got[len(got)-1] != claim {
-		t.Fatalf("requests=%#v, want the claim last with allowTakeover false", got)
+	if len(got) != 3 || !strings.Contains(got[2], `"review":true`) || !strings.Contains(got[2], `"allowTakeover":false`) {
+		t.Fatalf("unexpected ownership/switch mutation: %v", got)
+	}
+	if !strings.Contains(out, "attached review target") || !strings.Contains(out, "sha1") {
+		t.Fatal(out)
+	}
+}
+func TestSessionClaimPRReview_RejectsImplementationConversion(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, requests := reviewClaimServer(t, false, "implementation")
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "demo-1", "142", "--review")
+	if err == nil || !strings.Contains(err.Error(), "requires a PR Review task") || len(requests()) != 1 {
+		t.Fatalf("conversion: %v %v", err, requests())
 	}
 }
 
 func TestSessionClaimPRReviewFalse_TurnsFixingBackOnToTakeOver(t *testing.T) {
 	cfg := setConfigEnv(t)
-	srv, requests := reviewClaimServer(t, false)
+	srv, requests := reviewClaimServer(t, false, "implementation")
 	writeRunFileFor(t, cfg, srv)
 
 	out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "demo-1", "142", "--review=false")
@@ -1346,28 +1332,15 @@ func TestSessionClaimPRReviewFalse_TurnsFixingBackOnToTakeOver(t *testing.T) {
 
 // A refused review claim must not leave the session's switches off, because
 // they cover every PR the session owns.
-func TestSessionClaimPRReview_RestoresSwitchesWhenTheClaimIsRefused(t *testing.T) {
+func TestSessionClaimPRReview_RefusedAttachmentDoesNotMutateSwitches(t *testing.T) {
 	cfg := setConfigEnv(t)
 	srv, requests := reviewClaimServer(t, true)
 	writeRunFileFor(t, cfg, srv)
-
-	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "demo-1", "142", "--no-takeover", "--review")
-	if err == nil || !strings.Contains(err.Error(), "already claimed by active session demo-2") {
-		t.Fatalf("err=%v, want the refused claim", err)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "claim-pr", "demo-1", "142", "--review")
+	if err == nil {
+		t.Fatal("wanted failure")
 	}
-	want := []string{
-		"GET /api/v1/sessions/demo-1",
-		"GET /api/v1/projects/demo",
-		"GET /api/v1/sessions/demo-1",
-		`PATCH /api/v1/sessions/demo-1/auto-inject-ci {"autoInjectCI":false}`,
-		`PATCH /api/v1/sessions/demo-1/auto-inject-review {"autoInjectReview":false}`,
-		`PUT /api/v1/sessions/demo-1/auto-review {"enabled":false}`,
-		`POST /api/v1/sessions/demo-1/pr/claim {"pr":"https://github.com/aoagents/agent-orchestrator/pull/142","allowTakeover":false}`,
-		`PATCH /api/v1/sessions/demo-1/auto-inject-ci {"autoInjectCI":true}`,
-		`PATCH /api/v1/sessions/demo-1/auto-inject-review {"autoInjectReview":true}`,
-		`PUT /api/v1/sessions/demo-1/auto-review {"enabled":true}`,
-	}
-	if got := requests(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("requests=%#v want %#v", got, want)
+	if len(requests()) != 3 {
+		t.Fatalf("failure mutated switches: %v", requests())
 	}
 }

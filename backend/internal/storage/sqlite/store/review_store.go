@@ -301,6 +301,17 @@ func (s *Store) InsertReviewRun(ctx context.Context, r domain.ReviewRun) error {
 			if r.TriggerSource == "" {
 				r.TriggerSource = domain.ReviewTriggerManual
 			}
+			request, requestErr := q.GetReviewRequest(ctx, r.ID)
+			if requestErr == nil {
+				if request.State != "pending" || request.TaskID != string(r.SessionID) || request.TargetSha != r.TargetSHA {
+					return domain.ErrTaskRequestConflict
+				}
+				if err := requireReviewRequestExecution(ctx, q, r.SessionID); err != nil {
+					return err
+				}
+			} else if !errors.Is(requestErr, sql.ErrNoRows) {
+				return requestErr
+			}
 			err := q.InsertReviewRun(ctx, reviewRunParams(r))
 			if isSQLiteUnique(err) {
 				return fmt.Errorf("insert review run: %w", domain.ErrDuplicateReviewRun)

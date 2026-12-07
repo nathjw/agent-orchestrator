@@ -269,6 +269,12 @@ describe("portable inspector presentations", () => {
     expect(screen.getByText("ada")).toBeInTheDocument();
   });
 
+  it.each([false,true])("keeps initials without external image loading (compact=%s)", (compact) => {
+    const {container}=render(<InspectorPullRequestCardView compact={compact} countNounLabel={(count,noun)=>`${count} ${noun}`} externalLink={ExternalLink} openLabel="Open PR" pr={{provider:"github",author:"ada",authorAvatarUrl:null,number:12,href:"https://example.com/pull/12",state:"open",stateLabel:"open",changedFiles:2,additions:4,deletions:1,card:{primary:{key:"review",label:"Review completed",links:[],tone:"success"},supporting:[]}}} />);
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByText("A")).toBeInTheDocument();
+  });
+
   it("renders PR facts and host-owned actions from a neutral view model", () => {
     render(
       <InspectorPullRequestCardView

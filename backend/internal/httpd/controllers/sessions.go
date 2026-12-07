@@ -1311,12 +1311,12 @@ func (c *SessionsController) claimPR(w http.ResponseWriter, r *http.Request) {
 	if in.AllowTakeover != nil {
 		allowTakeover = *in.AllowTakeover
 	}
-	res, err := c.Svc.ClaimPR(r.Context(), sessionID(r), in.PR, sessionsvc.ClaimPROptions{AllowTakeover: allowTakeover})
+	res, err := c.Svc.ClaimPR(r.Context(), sessionID(r), in.PR, sessionsvc.ClaimPROptions{AllowTakeover: allowTakeover, Review: in.Review, RequestID: in.RequestID, Publish: in.Publish})
 	if err != nil {
 		writeSessionPRError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
+	envelope.WriteJSON(w, http.StatusOK, ClaimPRResponse{ReviewRequest: res.ReviewRequest, OK: true, SessionID: sessionID(r), PRs: sessionPRFacts(res.PRs), BranchChanged: res.BranchChanged, TakenOverFrom: nonNilSessionIDs(res.TakenOverFrom)})
 }
 
 func (c *SessionsController) rename(w http.ResponseWriter, r *http.Request) {
@@ -2116,9 +2116,23 @@ func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	return filter, nil
 }
 
+func isReviewTargetError(err error) bool {
+	for _, target := range []error{domain.ErrTaskTypeIneligible, domain.ErrTaskRequestConflict, domain.ErrTaskUnsettled, domain.ErrTaskExecutionClosed, domain.ErrTaskOperationActive, domain.ErrTaskCostLimitReached, sessionsvc.ErrInvalidPRRef, sessionsvc.ErrPRNotFound, sessionsvc.ErrPRNotOpen, sessionsvc.ErrProjectMismatch, sessionsvc.ErrSCMUnavailable} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
 func writeSessionPRError(w http.ResponseWriter, r *http.Request, err error) {
 	var claimed ports.PRClaimedByActiveSessionError
 	switch {
+	case errors.Is(err, domain.ErrTaskRequestConflict):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_REQUEST_CONFLICT", "Review request ID or target conflicts with saved work", nil)
+	case errors.Is(err, domain.ErrTaskUnsettled), errors.Is(err, domain.ErrTaskExecutionClosed), errors.Is(err, domain.ErrTaskOperationActive), errors.Is(err, domain.ErrTaskCostLimitReached):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "REVIEW_TASK_HELD", err.Error(), nil)
+
 	case errors.Is(err, sessionsvc.ErrInvalidPRRef):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_PR_REF", "PR reference must be a full PR/MR URL or a number resolved against the project origin or canonical repository. For a workspace child repository, pass its full PR/MR URL; a root without a remote cannot resolve numbers.", nil)
 	case errors.Is(err, sessionsvc.ErrPRNotFound):

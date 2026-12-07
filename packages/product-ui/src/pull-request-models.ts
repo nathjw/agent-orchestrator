@@ -91,7 +91,8 @@ export type PRCardPresentation = {
 export type PRSummaryMetadata = {
 	provider: string;
 	author?: string;
-	authorAvatarUrl?: string;
+	// Null keeps the initials avatar without loading a provider image.
+	authorAvatarUrl?: string | null;
 	sourceBranch?: string;
 	targetBranch?: string;
 	changedFiles: number;

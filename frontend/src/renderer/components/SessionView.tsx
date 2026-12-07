@@ -500,11 +500,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const reviewerQuery = useQuery({
 		queryKey: sessionReviewsQueryKey(sessionId, hostId),
 		enabled: Boolean(
-			(hostId ? remoteBase : window.ao) && session && sessionIsActive(session) && !isOrchestratorSession(session) && session.prs.length > 0,
+			(hostId ? remoteBase : window.ao) && session && sessionIsActive(session) && !isOrchestratorSession(session) && (session.prs.length > 0 || session.taskType === "pr_review"),
 		),
 		refetchInterval: (query) => {
 			const data = query.state.data as ReviewsResponse | undefined;
-			return data?.reviews?.some((review) => review.status === "running") ? 2500 : false;
+			return data?.reviews?.some((review) => review.status === "running") ? 2500 : session?.taskType === "pr_review" ? 5000 : false;
 		},
 		queryFn: async () => {
 			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}/reviews", {

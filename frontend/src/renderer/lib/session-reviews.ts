@@ -43,6 +43,7 @@ export function sessionReviewsQueryOptions(session: WorkspaceSession, enabled: b
 
 /** Review states for a session's active PRs. Open and draft PRs can be reviewed; merged/closed PRs cannot. */
 export function openReviewStatesFor(session: WorkspaceSession, reviewStates: PRReviewState[]): PRReviewState[] {
+ if (session.taskType === "pr_review") return reviewStates;
 	const openPRURLs = new Set(
 		sortedPRs(session)
 			.filter((pr) => pr.state === "open" || pr.state === "draft")

@@ -518,6 +518,7 @@ SELECT EXISTS(SELECT 1 FROM conversation_turns WHERE (handled_by_session_id IN m
  OR EXISTS(SELECT 1 FROM conversation_edit_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
  OR EXISTS(SELECT 1 FROM conversation_steer_deliveries WHERE conversation_id IN owned_conversations AND state='reserved')
  OR EXISTS(SELECT 1 FROM review_run WHERE session_id IN members AND status='running')
+ OR EXISTS(SELECT 1 FROM review_requests WHERE task_id IN members AND state='pending' AND NOT EXISTS(SELECT 1 FROM review_run WHERE review_run.id=review_requests.id))
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id IN members AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM coordination_work_requests WHERE
   (target_session_id IN members AND phase<>'finished') OR

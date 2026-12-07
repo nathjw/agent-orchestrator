@@ -1,0 +1,104 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+)
+
+type requestedStore struct {
+	*fakeStore
+	ports.ReviewTargetStore
+	request          domain.ReviewRequest
+	publicationID    string
+	publicationError string
+}
+
+func (s *requestedStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	return domain.SessionRecord{ID: id, TaskType: domain.TaskPRReview, TaskLifecycle: domain.TaskOpen, AutoInjectReview: true}, true, nil
+}
+func (s *requestedStore) GetReviewRequest(_ context.Context, id string) (domain.ReviewRequest, bool, error) {
+	return s.request, s.request.ID == id, nil
+}
+func (s *requestedStore) RecordReviewPublication(_ context.Context, _ string, id, message string) error {
+	s.publicationID = id
+	s.publicationError = message
+	return nil
+}
+func TestRequestedReviewPublicationFailureAndInternalCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		publish   bool
+		id        string
+		verifyErr error
+		status    domain.ReviewRunStatus
+		wantErr   bool
+	}{
+		{"internal changes requested", false, "", nil, domain.ReviewRunRunning, false},
+		{"publication absent", true, "", nil, domain.ReviewRunRunning, true},
+		{"publication uncertain", true, "42", errors.New("provider unavailable"), domain.ReviewRunRunning, true},
+		{"publication verified", true, "42", nil, domain.ReviewRunRunning, false},
+		{"cancelled", true, "42", nil, domain.ReviewRunCancelled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &requestedStore{fakeStore: &fakeStore{ok: true, run: domain.ReviewRun{ID: "request", SessionID: "task", Status: tc.status, TargetSHA: "sha1"}}, request: domain.ReviewRequest{ID: "request", Publish: tc.publish}}
+			svc := New(nil, st, WithPublicationVerifier(func(_ context.Context, run domain.ReviewRun, id string) error {
+				if run.TargetSHA != "sha1" {
+					t.Fatal("lost target SHA")
+				}
+				return tc.verifyErr
+			}))
+			run, err := svc.Submit(t.Context(), "task", "request", domain.VerdictChangesRequested, "findings", tc.id)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("run=%+v err=%v", run, err)
+			}
+			if !tc.wantErr && (run.Status != domain.ReviewRunComplete || run.AutoInjectReview || run.GithubReviewID != tc.id) {
+				t.Fatalf("wrong result: %+v", run)
+			}
+			if tc.wantErr && st.updateCalls != 0 {
+				t.Fatal("failed or cancelled review completed")
+			}
+			if tc.verifyErr != nil && (st.publicationID != "42" || st.publicationError == "") {
+				t.Fatal("uncertain publication evidence lost")
+			}
+			if len(st.autoInjectSets) != 0 {
+				t.Fatal("review enabled fixing")
+			}
+		})
+	}
+}
+
+func (s *requestedStore) ListPendingReviewRequests(context.Context) ([]domain.ReviewRequest, error) {
+	return []domain.ReviewRequest{s.request}, nil
+}
+func (s *requestedStore) FailReviewRequest(_ context.Context, _ string, state, message string) error {
+	s.request.Status = state
+	s.request.Error = message
+	return nil
+}
+
+func TestRequestedReviewDispatchRetainsHoldsAndBoundsFailures(t *testing.T) {
+	for _, err := range []error{domain.ErrTaskUnsettled, domain.ErrTaskCostLimitReached, domain.ErrTaskOperationActive, errors.New("launcher unavailable")} {
+		st := &requestedStore{fakeStore: &fakeStore{}, request: domain.ReviewRequest{ID: "request", TaskID: "task", Status: "pending"}}
+		svc := New(nil, st)
+		calls := 0
+		svc.engineTrigger = func(context.Context, domain.SessionID, reviewcore.TriggerOptions) (reviewcore.TriggerResult, error) {
+			calls++
+			return reviewcore.TriggerResult{}, err
+		}
+		if e := svc.reconcileRequestedReviews(t.Context()); e != nil {
+			t.Fatal(e)
+		}
+		want := "pending"
+		if err.Error() == "launcher unavailable" {
+			want = "failed"
+		}
+		if calls != 1 || st.request.Status != want {
+			t.Fatalf("dispatch %v: %+v", err, st.request)
+		}
+	}
+}
