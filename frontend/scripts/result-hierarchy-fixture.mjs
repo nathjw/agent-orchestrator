@@ -243,7 +243,7 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 				await expect(results.getByRole("button", { name: "View latest", exact: true })).toBeEnabled();
 				await page.screenshot({ path: join(evidence, "hierarchy-pruned-after.png") });
 				await results.getByRole("button", { name: "View latest", exact: true }).click();
-				await expect(page.getByRole("tabpanel").getByRole("button", { name: "renamed-plan.md", exact: true })).toBeVisible();
+				await expect(page.getByRole("button", { name: "renamed-plan.md", exact: true }).and(page.locator('[aria-haspopup="menu"]'))).toBeVisible();
 				await expect(page.getByText("Synthetic result and evidence.", { exact: true })).toBeVisible();
 				await page.screenshot({ path: join(evidence, "hierarchy-pruned-live-open.png") });
 			}
