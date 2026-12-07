@@ -570,7 +570,11 @@ export function SessionArtifactsView({
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [markdownFullWidth, setMarkdownFullWidth] = useState(false);
-	useBackNavigation(selectedPath !== null && (active || fullscreen), () => setSelectedPath(null));
+	const backToArtifacts = () => {
+		setSelectedPath(null);
+		setAwaitedPath(null);
+	};
+	useBackNavigation(selectedPath !== null && (active || fullscreen), backToArtifacts);
 	useBackNavigation(fullscreen, () => setFullscreen(false), 10);
 	const [previewVersion, setPreviewVersion] = useState<number | null>(null);
 	const [zoomController] = useState(() => new ArtifactZoomController());
@@ -673,6 +677,8 @@ export function SessionArtifactsView({
 		if (listed.path !== selectedPath) setSelectedPath(listed.path);
 	}, [awaitedPath, listed, openImage, request?.feedback, selectedPath]);
 	const openArtifact = (artifact: SessionArtifact) => {
+		// A card selection supersedes any file we were waiting to receive.
+		setAwaitedPath(null);
 		if (openImage(artifact)) return;
 		setEditingPath(null);
 		setHtmlSourcePath(null);
@@ -725,7 +731,7 @@ export function SessionArtifactsView({
 					{renderBreadcrumb ? renderBreadcrumb(artifactNameMenu) : <>
 					<Button
 						aria-label={t("artifacts.back")}
-						onClick={() => setSelectedPath(null)}
+						onClick={backToArtifacts}
 						size="icon-sm"
 						type="button"
 						variant="ghost"
@@ -830,7 +836,7 @@ export function SessionArtifactsView({
 			    shows once the session lists it; until then, say so rather than
 			    leave the gallery as if nothing was asked. */}
 			{selectedPath !== null && selectedPath === awaitedPath ? (
-				<PanelMessage action={<Button onClick={() => setSelectedPath(null)} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>}>
+				<PanelMessage action={<Button onClick={backToArtifacts} size="sm" type="button" variant="secondary">{t("artifacts.back")}</Button>}>
 					{t("artifacts.notListedYet", { name: selectedPath })}
 				</PanelMessage>
 			) : artifacts.length === 0 ? (
@@ -855,7 +861,7 @@ export function SessionArtifactsView({
 									session={session}
 									iconOnly
 									variant="sidebar"
-									onEdit={() => { setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
+									onEdit={() => { setAwaitedPath(null); setEditingPath(artifact.path); setHtmlSourcePath(artifact.path); setSelectedPath(artifact.path); }}
 									className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
 								/>}
 							/>

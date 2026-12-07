@@ -7,6 +7,7 @@ import { aoBridge } from "../lib/bridge";
 import * as hostClients from "../lib/host-clients";
 import { isMacPlatform } from "../lib/platform";
 import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
+import { BackNavigationContext } from "../lib/back-navigation";
 
 // The zoom chord is Cmd on macOS and Ctrl elsewhere, never both, as in the app menu.
 const primaryModifier = () => (isMacPlatform() ? { metaKey: true } : { ctrlKey: true });
@@ -734,6 +735,35 @@ it.each(["chart.png", "drawing.svg"])("opens %s from Assets expanded and restore
 function galleryImage(name: string, updatedAt = "2026-11-30T00:00:00Z"): SessionArtifact {
 	return { kind: "file", name, path: name, rawUrl: `http://127.0.0.1:4000/host-a/${name}`, size: 12, updatedAt, registered: true };
 }
+
+it.each(["button", "navigation"])("abandons a missing-file request on Back via %s before returning an image to its panel", async (back) => {
+	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
+	const user = userEvent.setup();
+	const image = galleryImage("existing.png");
+	const dismissers = new Set<() => void>();
+	const navigation = {
+		register: (dismiss: () => void) => { dismissers.add(dismiss); return () => { dismissers.delete(dismiss); }; },
+		dismiss: () => { dismissers.forEach((dismiss) => dismiss()); return true; },
+		subscribe: () => () => {},
+		hasLayers: () => dismissers.size > 0,
+	};
+	const ui = (files: SessionArtifact[]) => <BackNavigationContext.Provider value={navigation}>
+		<SessionArtifactsView active hostId="host-a" request={{ key: 1, path: "missing.png" }} session={session(files)} />
+	</BackNavigationContext.Provider>;
+	const view = renderView(ui([image]));
+	expect(screen.getByText(/missing.png isn't in this session's artifacts yet/)).toBeInTheDocument();
+	if (back === "button") await user.click(screen.getByRole("button", { name: "Back to artifacts" }));
+	else act(() => { navigation.dismiss(); });
+	await user.click(screen.getByRole("button", { name: /^existing.png/ }));
+	expect(screen.getByRole("dialog", { name: image.name })).toHaveClass("h-svh", "w-screen");
+	await user.click(screen.getByRole("button", { name: "Return to panel" }));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:existing.png");
+	// Even if the abandoned file arrives, refreshing must leave this panel open.
+	view.rerender(ui([image, galleryImage("missing.png")]));
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.getByTestId("artifact-view")).toHaveTextContent("viewer:existing.png");
+});
 
 it("navigates inspector images in grid order, skipping other files and retaining the open gallery during updates", async () => {
 	vi.stubEnv("VITE_AO_THIN_CLIENT", "1");
