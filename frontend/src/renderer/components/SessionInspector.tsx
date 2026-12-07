@@ -421,7 +421,9 @@ const SummaryView = memo(function SummaryView({
 	const otherPRConflict = useOtherPRConflictStep(session, hostId, conflictStepPR);
 	// Implementation policies also apply to future PRs. Standalone sessions keep Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID;
-	const showSessionControls = hasPRs || scratchpadSession || !session.taskType || session.taskType === "implementation";
+	const showSessionControls = hasPRs || scratchpadSession || (
+		session.kind !== "orchestrator" && (!session.taskType || session.taskType === "implementation")
+	);
 	const prView = usePRViewEnabled();
 	const stackNavigation = prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} focused={focusedPR} onFocus={prView ? focusPR : undefined} /> : null;
 	const orderedSummaries = prGroups.stacks.length > 0 ? prGroups.ordered.filter((pr): pr is SessionPRSummary => "state" in pr) : prSummaries;

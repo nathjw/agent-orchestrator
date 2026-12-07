@@ -2367,12 +2367,14 @@ describe("SessionInspector completion controls", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("does not show completion controls for orchestrator sessions", () => {
+  it.each([undefined, "implementation"] as const)("hides session policies for orchestrators without PRs (task type: %s)", (taskType) => {
     renderWithQuery(
-      <SessionInspector session={session([], { kind: "orchestrator" })} />,
+      <SessionInspector session={session([], { kind: "orchestrator", taskType })} />,
     );
 
-    expect(screen.queryByText("Completion")).not.toBeInTheDocument();
+    expect(screen.queryByText("Session controls")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Automatically fix CI failures" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Automatically fix review comments" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("switch", {
         name: "Archive session when pull requests merge",
