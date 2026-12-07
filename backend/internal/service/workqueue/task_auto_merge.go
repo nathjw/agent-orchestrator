@@ -215,7 +215,17 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 	if current.Owner != "task" || !current.Enabled || current.Revision != p.Revision {
 		return "blocked", "Managed by the work queue or setting changed", nil
 	}
-	task, err := s.permitted(ctx, p)
+	// Completion is an observation of tracked PR facts, not admission to new
+	// execution. Closing or stopping the task after merge cannot undo it.
+	task, err := s.Runtime.Sessions.Get(ctx, p.TaskID)
+	if err != nil {
+		return "", "", err
+	}
+	if allPRsMerged(task.PRs) {
+		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
+	}
+	// Any unmerged PR (including a later follow-up) still needs every guard.
+	task, err = s.permitted(ctx, p)
 	if err != nil {
 		if errors.Is(err, errTaskMergeHeld) {
 			return "blocked", err.Error(), nil

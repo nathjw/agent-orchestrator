@@ -272,3 +272,94 @@ func TestDirectAutoMergeStandaloneTask(t *testing.T) {
 		t.Fatal(m.calls, st.reason)
 	}
 }
+
+func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		close func(*directMergeStore)
+	}{
+		{"completed", func(st *directMergeStore) { st.rec.TaskLifecycle = domain.TaskCompleted }},
+		{"archived", func(st *directMergeStore) { st.rec.TaskLifecycle = domain.TaskArchived }},
+		{"terminated on merge", func(st *directMergeStore) { st.rec.IsTerminated = true }},
+		{"terminal stopped", func(st *directMergeStore) { st.rec.Activity.State = domain.ActivityExited }},
+		{"chat interrupted", func(st *directMergeStore) { st.interrupted = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, st, sessions, merger := directFixture()
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st.state != "merged" || merger.calls != 1 {
+				t.Fatalf("initial merge: %s calls=%d", st.reason, merger.calls)
+			}
+			original := st.rec
+			tc.close(st)
+			sessions.task.SessionRecord = st.rec
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st.state != "merged" || merger.calls != 1 {
+				t.Fatalf("closed task lost merged outcome: state=%s reason=%s calls=%d", st.state, st.reason, merger.calls)
+			}
+			// Retired runtime/review readiness is no longer needed to report the
+			// provider-confirmed outcome. Reconciliation must not launch more work.
+			sessions.task.StatusReadiness = "unavailable"
+			feedback := svc.Runtime.FeedbackReady
+			svc.Runtime.FeedbackReady = nil
+			for n := 0; n < 2; n++ {
+				restarted := &TaskMergeService{Store: st, Runtime: svc.Runtime}
+				if err := restarted.Reconcile(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if st.state != "merged" || merger.calls != 1 {
+					t.Fatalf("lost merged status after %s: %s state=%s calls=%d", tc.name, st.reason, st.state, merger.calls)
+				}
+			}
+			svc.Runtime.FeedbackReady = feedback
+			sessions.task.StatusReadiness = "ready"
+			sessions.task.PRs = append(sessions.task.PRs, domain.PRFacts{URL: "followup", Number: 2, HeadSHA: "head"})
+			st.reviews = append(st.reviews, domain.CurrentHeadReviewRun{PRURL: "followup", Harness: domain.ReviewerCodex, Status: domain.ReviewRunComplete, Verdict: domain.VerdictApproved})
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st.state != "blocked" || merger.calls != 1 {
+				t.Fatalf("new PR bypassed closed execution: %s calls=%d", st.reason, merger.calls)
+			}
+			st.rec, st.interrupted = original, false
+			sessions.task.SessionRecord = original
+			if err := svc.Reconcile(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if st.state != "merged" || merger.calls != 2 {
+				t.Fatalf("resumed follow-up did not merge: %s calls=%d", st.reason, merger.calls)
+			}
+		})
+	}
+}
+
+func TestDirectAutoMergeMergedObservationRespectsPolicyAndTrackedPRs(t *testing.T) {
+	for _, state := range []string{"disabled", "queue", "revision", "no tracked PRs"} {
+		t.Run(state, func(t *testing.T) {
+			svc, st, sessions, merger := directFixture()
+			sessions.task.PRs[0].Merged = true
+			policy := st.policy
+			switch state {
+			case "disabled":
+				st.policy.Enabled = false
+			case "queue":
+				st.policy.Owner = "queue"
+			case "revision":
+				st.policy.Revision++
+			case "no tracked PRs":
+				sessions.task.PRs = nil
+			}
+			observed, reason, err := svc.reconcileTask(t.Context(), policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if observed == "merged" || merger.calls != 0 {
+				t.Fatalf("invalid merged observation: %s %s calls=%d", observed, reason, merger.calls)
+			}
+		})
+	}
+}

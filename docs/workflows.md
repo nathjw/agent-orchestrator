@@ -24,9 +24,10 @@ work. Conversation text and review approval never change the setting.
 
 The daemon reconciles opted-in tasks without a worker continuation, including
 after restart. The inspector shows off, pending, blocked or merged with a reason.
-“Merged” means all currently tracked PRs are merged; the opt-in remains active
-for later PRs. This feature calls the guarded provider merge operation; it does
-not enable GitHub's native auto-merge feature or bypass provider protection.
+“Merged” means all currently tracked PRs are merged, including after the task is
+completed, archived or stopped. The opt-in remains active for later PRs; attaching
+an unmerged PR requires all execution and merge guards again. This feature calls
+the guarded provider merge operation; it does not enable GitHub's native auto-merge feature or bypass provider protection.
 
 A queue-owned task always uses its saved queue policy, including completed-task
 follow-ups, lane admission, Stop and cancellation. Its inspector displays queue
