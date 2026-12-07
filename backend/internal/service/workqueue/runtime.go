@@ -45,6 +45,7 @@ type Runtime interface {
 }
 
 type runtimeStore interface {
+	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
 	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
 	ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error)
 	GetPRLastNudgeSignature(context.Context, string) (string, error)
@@ -426,7 +427,21 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		return false, nil
 	}
 	if task.TaskType.WithDefault() == domain.TaskPlanning {
-		if !completing || task.TaskLifecycle != domain.TaskCompleted {
+		if !completing {
+			return false, nil
+		}
+		accepted := task.TaskLifecycle == domain.TaskCompleted
+		if task.TaskLifecycle == domain.TaskArchived {
+			// Archive retains completion evidence; an unfinished archive (or
+			// a reopened work epoch) must not count as an accepted plan.
+			workflow, found, err := r.Store.GetTaskWorkflow(ctx, task.ID)
+			if err != nil {
+				return false, err
+			}
+			accepted = found && workflow.Operation == nil && workflow.Lifecycle == domain.TaskArchived &&
+				workflow.PreviousLifecycle == domain.TaskCompleted && workflow.CompletedAt != nil
+		}
+		if !accepted {
 			return false, nil
 		}
 		return r.settledOwnedWork(ctx, i)
