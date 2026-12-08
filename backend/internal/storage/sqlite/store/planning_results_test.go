@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,9 +49,9 @@ func TestPlanningArtifactDeliveryRestartAndNewCycle(t *testing.T) {
 	if wf.OutputReady {
 		t.Fatal("registration inferred delivery")
 	}
-	_, _, err = s.BeginTaskOperation(t.Context(), rec.ID, "premature", domain.TaskComplete, "accepted", wf.Revision, time.Now())
+	_, _, err = s.BeginTaskOperation(t.Context(), rec.ID, "premature", domain.TaskComplete, "prs_settled", wf.Revision, time.Now())
 	if !errors.Is(err, domain.ErrTaskDeliveryUnaccepted) {
-		t.Fatalf("accepted missing delivery: %v", err)
+		t.Fatalf("automatically accepted missing delivery: %v", err)
 	}
 	in := planningDelivery(t, s, rec.ID, domain.PlanningReference{Kind: "artifact", Reference: "plan.md"})
 	wf, err = s.DeliverPlanningResult(t.Context(), rec.ID, in)
@@ -93,7 +94,7 @@ func TestPlanningArtifactDeliveryRestartAndNewCycle(t *testing.T) {
 	if wf.PlanningResults[0].Current {
 		t.Fatal("reopen retained current delivery")
 	}
-	_, _, err = s.BeginTaskOperation(t.Context(), rec.ID, "stale-accept", domain.TaskComplete, "accepted", wf.Revision, time.Now())
+	_, _, err = s.BeginTaskOperation(t.Context(), rec.ID, "stale-accept", domain.TaskComplete, "prs_settled", wf.Revision, time.Now())
 	if !errors.Is(err, domain.ErrTaskDeliveryUnaccepted) {
 		t.Fatal("old result accepted", err)
 	}
@@ -242,6 +243,44 @@ func TestPlanningDeliveryAndAcceptanceRespectHolds(t *testing.T) {
 				in.RequestID = "second"
 				if _, err = s.DeliverPlanningResult(t.Context(), rec.ID, in); !errors.Is(err, expected) {
 					t.Fatalf("%s delivery bypassed: %v", hold, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanningManualAcceptanceWithoutDelivery(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		name := "no output"
+		if registered {
+			name = "registered artifact"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			rec := planningSession(t, s, "")
+			if registered {
+				if _, _, err := s.AddSessionArtifacts(t.Context(), rec.ID, []domain.SessionArtifactRegistration{{Path: "plan.md"}}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			engine := taskworkflow.New(s, planningEffects{})
+			for i, command := range []domain.TaskCommand{domain.TaskComplete, domain.TaskReopen, domain.TaskComplete} {
+				wf := taskWorkflow(t, s, rec.ID)
+				request := taskworkflow.Request{TaskID: rec.ID, RequestID: fmt.Sprintf("acceptance-%d", i), Command: command, Reason: "accepted", ExpectedRevision: wf.Revision}
+				got, err := engine.Run(t.Context(), request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got.OutputReady || len(got.PlanningResults) != 0 {
+					t.Fatalf("manual acceptance invented delivery: %+v", got)
+				}
+				if command == domain.TaskComplete {
+					if got.Lifecycle != domain.TaskCompleted || got.CompletionReason != "accepted" || got.CompletedAt == nil {
+						t.Fatalf("acceptance not saved: %+v", got)
+					}
+					if _, err := engine.Run(t.Context(), request); err != nil {
+						t.Fatalf("exact acceptance retry: %v", err)
+					}
 				}
 			}
 		})

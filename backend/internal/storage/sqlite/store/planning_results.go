@@ -104,15 +104,10 @@ func (s *Store) DeliverPlanningResult(ctx context.Context, id domain.SessionID, 
 }
 
 func validatePlanningCompletion(ctx context.Context, q *gen.Queries, id domain.SessionID, reason string) error {
-	task, err := q.GetTaskWorkflow(ctx, id)
-	if err != nil {
-		return err
-	}
-	_, ready, err := planningResults(ctx, q, task)
-	if err != nil {
-		return err
-	}
-	if !ready || reason != "accepted" {
+	// Explicit acceptance is the human's completion decision, even when the
+	// agent omitted delivery. Do not invent output-ready evidence or reuse an
+	// earlier cycle's results. Automatic PR settlement cannot accept planning.
+	if reason != "accepted" {
 		return domain.ErrTaskDeliveryUnaccepted
 	}
 	held, err := q.PlanningDeliveryHeld(ctx, id)

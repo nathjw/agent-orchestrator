@@ -51,7 +51,7 @@ func TestResultPresentationPersistsHierarchyWithoutDelivery(t *testing.T) {
 	if !got.PresentationOnly || len(got.References) != 2 || got.References[0].Supporting[0].Caption != "Before" || got.References[0].Supporting[1].SessionID != child.ID || got.References[0].Supporting[1].ArtifactID == "" {
 		t.Fatalf("lost hierarchy: %+v", got)
 	}
-	if _, _, err = s.BeginTaskOperation(t.Context(), root.ID, "accept", domain.TaskComplete, "accepted", wf.Revision, time.Now()); err == nil {
+	if _, _, err = s.BeginTaskOperation(t.Context(), root.ID, "accept", domain.TaskComplete, "prs_settled", wf.Revision, time.Now()); err == nil {
 		t.Fatal("presentation authorized completion")
 	}
 }

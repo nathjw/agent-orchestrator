@@ -79,8 +79,13 @@ Generated task and standing instructions use the saved workflow on launch and
 restore. Planning issues request a plan for acceptance; specialized workflows
 omit implementation-review and Auto Merge guidance even when project defaults
 request worker reviews. Explicit task text remains intact.
-Planning completion does not require a PR. PR Review uses a separate requested
-review capability: implementation auto-review never launches its reviews. Review
+Planning completion does not require a PR. Agents must explicitly deliver final
+results before reporting ready for acceptance, including with no output preference.
+Artifact registration and done reports do not deliver results. A human can manually
+accept a Planning task without a delivery record; acceptance does not create
+output-ready evidence. Pending work and execution holds still apply.
+
+PR Review uses a separate requested review capability: implementation auto-review never launches its reviews. Review
 completion leaves the task open. Passive tracking and default archive on confirmed
 merge do not schedule reviews.
 New heads do not reopen tasks or start implementation automation. Eligibility does

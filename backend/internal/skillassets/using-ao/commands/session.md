@@ -438,6 +438,11 @@ until accepted. Only after user-authorized acceptance, use:
 ao session workflow SESSION complete --reason accepted
 ```
 
+Manual acceptance does not require a delivery record, including when no output
+preference was selected. It records the human decision without inventing delivery
+evidence. Agents must still deliver their final results before reporting ready;
+registering artifacts or sending `ao report --done` does not deliver them.
+
 Pending work, stop/pause/lock and cost holds still apply. Queue planning needs no
 PR or completion of proposed implementation work to release its lane after
 accepted settlement. Reopen a completed task before a later planning cycle;

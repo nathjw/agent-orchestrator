@@ -39,7 +39,7 @@ type WorkQueueSettings struct {
 func WorkQueueWorkflowInstructions(item WorkQueueItem) string {
 	switch item.Settings.TaskType.WithDefault() {
 	case TaskPlanning:
-		return "## Project work queue workflow\n\nThis is a Planning task. " + PlanningWorkflowInstructions + "\n\nKeep routine progress in the task conversation. Report genuine blockers and final completion only. The lane can settle after delivered results are accepted and pending agents/messages settle, without a PR or execution of proposals. Existing stop, pause, cost and queue ownership guards apply."
+		return "## Project work queue workflow\n\nThis is a Planning task. " + PlanningWorkflowInstructions + "\n\nKeep routine progress in the task conversation. Report genuine blockers and final completion only. The lane can settle after explicit acceptance and pending agents/messages settle, without a PR or execution of proposals. Existing stop, pause, cost and queue ownership guards apply."
 	case TaskPRReview:
 		return "## Project work queue workflow\n\nThis is a PR Review task. Perform the requested review. Implementation Auto Merge and automatic CI, conflict and review-comment fixing do not apply. Review completion leaves the task open for passive PR tracking; new commits do not start another review. Existing task stop, pause, cost and queue ownership rules still apply."
 	}
