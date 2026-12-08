@@ -15,7 +15,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 	var requestID, reason, summary string
 	var artifacts, artifactSources, responses, proposals []string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflow <id> [complete|archive|stop_and_archive|reopen|restore|recover|deliver]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflow <id> [hold|release_hold|complete|archive|stop_and_archive|reopen|restore|recover|deliver]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 			return usageError{err}
 		}
@@ -32,7 +32,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		}
 		if action != "" && action != "recover" && action != "deliver" {
 			switch domain.TaskCommand(action) {
-			case domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
+			case domain.TaskHold, domain.TaskReleaseHold, domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
 			default:
 				return taskWorkflowUsageError("unknown task command %q", action)
 			}

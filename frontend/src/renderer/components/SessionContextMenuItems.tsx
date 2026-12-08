@@ -126,7 +126,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}
 	if (session.hostId && !session.isTerminated) {
-		if (session.activity?.state === "exited") entries.push({
+		if (session.activity?.state === "exited" && session.taskLifecycle !== "on_hold") entries.push({
 			kind: "item", id: "session-resume-remote", icon: <Play aria-hidden="true" />, label: "Resume agent",
 			onSelect: () => { void clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: session.id } } }).then(({ error }) => { if (error) throw apiErrorException(error); }).catch((error: unknown) => showGlobalToast("Could not resume agent", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) }); }); },
 		});
@@ -148,6 +148,27 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				: await client.POST("/api/v1/sessions/{sessionId}/workflow", { params, body: { requestId: crypto.randomUUID(), command: "complete", reason: "accepted", expectedRevision: data.task.revision } });
 			if (result.error) throw apiErrorException(result.error);
 		};
+		if (!session.taskOperationId && (session.taskLifecycle === "open" || session.taskLifecycle === "on_hold")) {
+			const held = session.taskLifecycle === "on_hold";
+			entries.push({
+				kind: "item", id: "session-hold", icon: <Clock3 aria-hidden="true" />,
+				label: held ? "Move to active" : "Put on hold",
+				description: held ? "Release the hold without starting agents" : "Stop task work and keep it for later",
+				onSelect: () => {
+					void (async () => {
+						const client = clientForSessionHost(session.hostId);
+						const params = { path: { sessionId: session.id } };
+						const { data, error } = await client.GET("/api/v1/sessions/{sessionId}/workflow", { params });
+						if (error || !data) throw apiErrorException(error);
+						const result = await client.POST("/api/v1/sessions/{sessionId}/workflow", { params, body: {
+							requestId: crypto.randomUUID(), command: held ? "release_hold" : "hold", expectedRevision: data.task.revision,
+						} });
+						if (result.error) throw apiErrorException(result.error);
+					})().catch((error: unknown) => showGlobalToast("Task state unchanged", error instanceof Error ? error.message : undefined, "error"))
+					.finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: ["task-workflow", session.hostId, session.id] }); });
+				},
+			});
+		}
 		const recover = Boolean(session.taskOperationId);
 		if (recover || session.taskLifecycle === "open") entries.push({
 			kind: "item", id: "session-complete-task", icon: <Square aria-hidden="true" />,

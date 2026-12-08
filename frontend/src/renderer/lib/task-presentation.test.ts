@@ -28,3 +28,10 @@ it("describes auto-archive without promising a merge or bypassing deferred guard
 	expect(reviewArchiveStatus({ ...task, reviewTarget: { state: "merged" } as TaskWorkflow["reviewTarget"] })).toMatch(/archive pending or deferred/);
 	expect(reviewArchiveStatus({ ...task, reviewTarget: { state: "closed" } as TaskWorkflow["reviewTarget"] })).toMatch(/Closed without merge/);
 });
+
+it("shows held work before purpose progress and suspends review auto-archive", () => {
+	for (const taskType of ["implementation", "planning", "pr_review"] as const) {
+		expect(taskProgress({ ...session, taskType, taskLifecycle: "on_hold" })).toBe("On hold");
+	}
+	expect(reviewArchiveStatus({ ...task, lifecycle: "on_hold" })).toBe("On hold · Auto-archive suspended");
+});

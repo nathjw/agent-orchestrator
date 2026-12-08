@@ -425,7 +425,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if err != nil {
 		return false, err
 	}
-	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
+	if task.TaskLifecycle == domain.TaskOnHold || task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
 	if task.TaskType.WithDefault() == domain.TaskPlanning {

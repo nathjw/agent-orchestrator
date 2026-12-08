@@ -26,7 +26,7 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if rec.TaskParentID != "" {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	if request.Command == domain.TaskReopen && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
+	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
 	return m.taskWorkflow.Run(ctx, request)
@@ -46,7 +46,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	m := e.m
 	// This closes pane input before draining leases. Physical task mutation locks
 	// are acquired only by the individual storage transactions below the engine.
-	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill, command == domain.TaskStopAndArchive && task.Operation == nil); err != nil {
+	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill, (command == domain.TaskStopAndArchive || command == domain.TaskHold) && task.Operation == nil); err != nil {
 		return nil, err
 	}
 	releases := []func(){func() { m.endAgentOperation(task.TaskID, agentOperationKill) }}
@@ -93,7 +93,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
 	for _, member := range members {
 		id := member.ID
-		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent, command == domain.TaskStopAndArchive && task.Operation == nil); err != nil {
+		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent, (command == domain.TaskStopAndArchive || command == domain.TaskHold) && task.Operation == nil); err != nil {
 			return fail(err)
 		}
 		releases = append(releases, func() { m.endAgentOperation(id, agentOperationTaskAgent) })
@@ -324,7 +324,7 @@ func (m *Manager) ArchiveCompletedDelivery(ctx context.Context, id domain.Sessio
 	if err != nil {
 		return false, err
 	}
-	if task.Lifecycle == domain.TaskArchived {
+	if task.Lifecycle == domain.TaskArchived || task.Lifecycle == domain.TaskOnHold {
 		return false, nil
 	}
 	if task.Lifecycle == domain.TaskOpen {

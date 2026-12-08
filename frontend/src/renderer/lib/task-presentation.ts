@@ -8,8 +8,9 @@ export type TaskWorkflow = components["schemas"]["DomainTaskWorkflow"];
 
 /** Purpose/progress comes from saved workflow facts, never an idle/active turn. */
 export function taskProgress(session: WorkspaceSession, task?: TaskWorkflow, t: TFunction = appI18n.t): string | undefined {
-	if (!session.taskType || session.taskType === "implementation") return undefined;
 	const lifecycle = task?.lifecycle ?? session.taskLifecycle;
+	if (lifecycle === "on_hold") return "On hold";
+	if (!session.taskType || session.taskType === "implementation") return undefined;
 	if (lifecycle === "archived" || session.isTerminated) return t("taskPresentation.archived");
 	if (task?.operation && !["succeeded", "failed", "cancelled"].includes(task.operation.phase)) {
 		return task.operation.phase === "recovery_required" ? t("taskPresentation.lifecycleAttention") : t("taskPresentation.lifecyclePending");
@@ -28,6 +29,7 @@ export function taskProgress(session: WorkspaceSession, task?: TaskWorkflow, t: 
 }
 
 export function reviewArchiveStatus(task: TaskWorkflow, t: TFunction = appI18n.t): string {
+	if (task.lifecycle === "on_hold") return "On hold · Auto-archive suspended";
 	if (task.lifecycle === "archived") return task.completionReason === "review_merged" ? t("taskPresentation.archivedOnMerge") : t("taskPresentation.archived");
 	if (!task.reviewAutoArchiveOnMerge) return t("taskPresentation.archiveOff");
 	if (task.operation && !["succeeded", "cancelled"].includes(task.operation.phase)) {

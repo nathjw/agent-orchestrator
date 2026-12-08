@@ -16,6 +16,7 @@ type TaskLifecycle string
 // Task lifecycles separate accepted completion from runtime activity.
 const (
 	TaskOpen      TaskLifecycle = "open"
+	TaskOnHold    TaskLifecycle = "on_hold"
 	TaskCompleted TaskLifecycle = "completed"
 	TaskArchived  TaskLifecycle = "archived"
 )
@@ -25,6 +26,8 @@ type TaskCommand string
 
 // Task commands preserve the distinction between history and execution.
 const (
+	TaskHold           TaskCommand = "hold"
+	TaskReleaseHold    TaskCommand = "release_hold"
 	TaskComplete       TaskCommand = "complete"
 	TaskArchive        TaskCommand = "archive"
 	TaskStopAndArchive TaskCommand = "stop_and_archive"
@@ -61,7 +64,7 @@ var (
 	ErrTaskStopUnconfirmed    = errors.New("task execution has not been confirmed stopped")
 	ErrTaskUnsettled          = errors.New("task still has unsettled work")
 	ErrTaskDeliveryUnaccepted = errors.New("task delivery has not been accepted")
-	ErrTaskExecutionClosed    = errors.New("task execution is closed; reopen the task before starting work")
+	ErrTaskExecutionClosed    = errors.New("task execution is closed; release its hold or reopen it before starting work")
 )
 
 // TaskWorkflow is the authoritative lifecycle and current operation of a root task.
@@ -72,7 +75,7 @@ type TaskWorkflow struct {
 	PlanningResults          []PlanningResult `json:"planningResults,omitempty"`
 	OutputReady              bool             `json:"outputReady"`
 	TaskID                   SessionID        `json:"taskId"`
-	Lifecycle                TaskLifecycle    `json:"lifecycle" enum:"open,completed,archived"`
+	Lifecycle                TaskLifecycle    `json:"lifecycle" enum:"open,on_hold,completed,archived"`
 	PreviousLifecycle        TaskLifecycle    `json:"-"`
 	Epoch                    int64            `json:"epoch"`
 	Revision                 int64            `json:"revision"`
@@ -88,7 +91,7 @@ type TaskOperation struct {
 	TaskID      SessionID          `json:"taskId"`
 	RequestID   string             `json:"requestId"`
 	RequestHash string             `json:"-"`
-	Command     TaskCommand        `json:"command" enum:"complete,archive,stop_and_archive,reopen,restore"`
+	Command     TaskCommand        `json:"command" enum:"hold,release_hold,complete,archive,stop_and_archive,reopen,restore"`
 	Phase       TaskOperationPhase `json:"phase" enum:"requested,draining,stopping,committing,recovery_required,succeeded,failed,cancelled"`
 	Epoch       int64              `json:"epoch"`
 	Revision    int64              `json:"revision"`
@@ -109,10 +112,24 @@ type TaskTransition struct {
 
 // PlanTaskTransition defines allowed commands and the evidence each requires.
 func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition, error) {
-	if task.Lifecycle != TaskOpen && task.Lifecycle != TaskCompleted && task.Lifecycle != TaskArchived {
+	if task.Lifecycle != TaskOpen && task.Lifecycle != TaskOnHold && task.Lifecycle != TaskCompleted && task.Lifecycle != TaskArchived {
 		return TaskTransition{}, fmt.Errorf("unknown task lifecycle %q", task.Lifecycle)
 	}
 	switch command {
+	case TaskHold:
+		if task.Lifecycle == TaskOnHold {
+			return TaskTransition{Next: TaskOnHold, Noop: true}, nil
+		}
+		if task.Lifecycle == TaskOpen {
+			return TaskTransition{Next: TaskOnHold, RequireStopped: true}, nil
+		}
+	case TaskReleaseHold:
+		if task.Lifecycle == TaskOpen {
+			return TaskTransition{Next: TaskOpen, Noop: true}, nil
+		}
+		if task.Lifecycle == TaskOnHold {
+			return TaskTransition{Next: TaskOpen}, nil
+		}
 	case TaskComplete:
 		if task.Lifecycle == TaskCompleted {
 			return TaskTransition{Next: TaskCompleted, Noop: true}, nil
@@ -145,7 +162,7 @@ func PlanTaskTransition(task TaskWorkflow, command TaskCommand) (TaskTransition,
 			return TaskTransition{Next: task.Lifecycle, Noop: true}, nil
 		}
 		next := task.PreviousLifecycle
-		if next != TaskCompleted {
+		if next != TaskCompleted && next != TaskOnHold {
 			next = TaskOpen
 		}
 		return TaskTransition{Next: next, NewEpoch: true}, nil

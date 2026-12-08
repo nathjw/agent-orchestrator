@@ -274,7 +274,7 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
 			}
-			if op.Command == string(domain.TaskStopAndArchive) {
+			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
 				taskID := domain.SessionID(op.TaskID)
 				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
 					return err

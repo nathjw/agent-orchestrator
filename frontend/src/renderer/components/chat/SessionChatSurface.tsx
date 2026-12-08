@@ -691,7 +691,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				assetBaseUrl={assetBaseUrl}
 				remoteHostId={hostId}
 				snapshot={renderSnapshot}
-				newWorkDisabled={newWorkDisabled || hostUnreachable}
+				newWorkDisabled={newWorkDisabled || hostUnreachable || session.taskLifecycle === "on_hold"}
 				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : pendingSwitch?.unavailableReason ?? (pendingSwitch?.resolving ? "Loading the target agent's model and effort defaults…" : undefined)}
 				savedCopy={hostUnreachable}
@@ -822,7 +822,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				}}
 				commandError={commands.error}
 				agentSwitch={agentSwitch}
-				composerNotice={interfaceSwitch?.errorNotice ?? (switchError ? (
+				composerNotice={session.taskLifecycle === "on_hold" ? <p role="status" className="px-3 py-2 text-sm text-muted-foreground">On hold. Use Move to active in the task menu to continue.</p> : interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
 						title={t("agentSwitch.couldNotSwitch")}
 						message={apiErrorMessage(switchError)}

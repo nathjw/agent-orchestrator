@@ -42,7 +42,7 @@ func (c *SessionsController) taskCommand(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	switch in.Command {
-	case domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
+	case domain.TaskHold, domain.TaskReleaseHold, domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
 	default:
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_COMMAND", "Unknown task command", nil)
 		return

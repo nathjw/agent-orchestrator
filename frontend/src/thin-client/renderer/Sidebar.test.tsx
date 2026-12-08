@@ -200,13 +200,17 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 
 it("puts board, work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
 	const task = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({ id, title: id, workspaceId: "p", workspaceName: "P", provider: "codex", status: "working", kanbanColumn: "building", updatedAt: "2026-11-22T00:00:00Z", prs: [], ...extra });
-	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Completed task", { taskLifecycle: "completed", status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
+	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task("Held task", { taskLifecycle: "on_hold" }), task("Completed task", { taskLifecycle: "completed", status: "exited", scmStatus: "merged", kanbanColumn: "ready" }), task("Ready to merge", { status: "mergeable", kanbanColumn: "ready" }), task("Active task"), task("Pinned task", { isPinned: true }), task("Orchestrator", { kind: "orchestrator", activity: { state: "active", lastActivityAt: "2026-11-24T00:00:00Z" } })] }] });
 	expect(screen.queryByRole("button", { name: "Completed task" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("button", { name: "Held task" })).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "On hold (1)" }));
+	expect(screen.getByRole("button", { name: "Held task" })).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "On hold (1)" }));
 	expect(screen.getByRole("button", { name: "Ready to merge" })).toBeVisible();
 	const rows = screen.getAllByRole("button").map((button) => button.textContent);
 	const artifacts = screen.getByRole("button", { name: "Artifacts in P on Host B" });
 	expect(Array.from(artifacts.closest("ul")!.querySelectorAll("button")).map(row => row.textContent)).toEqual([
-		"Board", "Work queue", "Artifacts", "Orchestrator", "Active taskI", "Pinned taskI", "Ready to mergeI", "Completed (1)", "",
+		"Board", "Work queue", "Artifacts", "Orchestrator", "Active taskI", "Pinned taskI", "Ready to mergeI", "On hold (1)", "Completed (1)", "",
 	]);
 	const orchestrator = within(artifacts.closest("ul")!).getByRole("button", { name: "Orchestrator" });
 	expect(orchestrator.querySelector("[data-orchestrator-icon] img")).toBeInTheDocument();
@@ -238,10 +242,10 @@ it.each([
 	if (task.activity?.state === "active") expect(dot).toHaveClass("animate-status-pulse");
 });
 
-it("reveals the selected completed task", () => {
-	const task: WorkspaceSession = { id: "done", title: "Finished task", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", taskLifecycle: "completed", updatedAt: "2026-11-22T00:00:00Z", prs: [] };
+it.each(["completed", "on_hold"] as const)("reveals the selected %s task", (taskLifecycle) => {
+	const task: WorkspaceSession = { id: "done", title: "Finished task", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", taskLifecycle, updatedAt: "2026-11-22T00:00:00Z", prs: [] };
 	setup({ activeSessionId: task.id, workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task] }] });
-	expect(screen.getByRole("button", { name: "Completed (1)" })).toHaveAttribute("aria-expanded", "true");
+	expect(screen.getByRole("button", { name: `${taskLifecycle === "on_hold" ? "On hold" : "Completed"} (1)` })).toHaveAttribute("aria-expanded", "true");
 	expect(screen.getByRole("button", { name: task.title })).toBeVisible();
 });
 
@@ -519,4 +523,15 @@ it("disables archiving completed tasks on an offline host", async () => {
 	setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }], workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [{ id: "done", title: "Done", workspaceId: "p", workspaceName: "P", provider: "codex", status: "merged", taskLifecycle: "completed", updatedAt: "", prs: [] }] }] });
 	await userEvent.click(screen.getByRole("button", { name: "Completed task actions in P on Host B" }));
 	expect(screen.getByRole("menuitem", { name: "Archive all completed tasks" })).toHaveAttribute("aria-disabled", "true");
+});
+
+it("keeps held general sessions in their own collapsed section", () => {
+ const workspace = generalWorkspaces[1]!;
+ const held = { ...workspace.sessions[0]!, taskLifecycle: "on_hold" as const };
+ setup({ activeSessionId: undefined, workspaces: [{ ...workspace, sessions: [held] }] });
+ expect(screen.getByRole("button", { name: "On hold (1)" })).toHaveAttribute("aria-expanded", "false");
+ expect(screen.queryByRole("button", { name: held.title })).toBeNull();
+ fireEvent.click(screen.getByRole("button", { name: "Search" }));
+ fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: held.title } });
+ expect(screen.getByRole("button", { name: held.title })).toBeVisible();
 });

@@ -551,3 +551,38 @@ func TestTaskRestoreRevealsHistoryAndExplicitResumeReopens(t *testing.T) {
 		t.Fatalf("explicit resume did not reopen only the lead: %+v", resumed)
 	}
 }
+
+func TestHoldStopsAllChatAgentsWithoutArchivingAndRequiresExplicitRelease(t *testing.T) {
+	m, st, _, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	task, _, err := st.GetTaskWorkflow(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := m.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: ids[0], RequestID: "hold-task", Command: domain.TaskHold, ExpectedRevision: task.Revision})
+	if err != nil || held.Lifecycle != domain.TaskOnHold {
+		t.Fatalf("hold: %+v %v", held, err)
+	}
+	for _, id := range ids {
+		rec, found, err := st.GetSession(t.Context(), id)
+		if err != nil || !found || rec.IsTerminated || rec.TaskAgentArchived || rec.Activity.State != domain.ActivityExited || !rec.ExecutionBlocked() {
+			t.Fatalf("held member %s: %+v %v", id, rec, err)
+		}
+		if err := m.ReopenTaskForResume(t.Context(), id); !errors.Is(err, domain.ErrTaskExecutionClosed) {
+			t.Fatalf("resume bypassed hold: %v", err)
+		}
+	}
+	if archived, err := m.ArchiveCompletedDelivery(t.Context(), ids[0]); err != nil || archived {
+		t.Fatalf("auto-archive bypassed hold: %v %v", archived, err)
+	}
+	released, err := m.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: ids[0], RequestID: "release-task", Command: domain.TaskReleaseHold, ExpectedRevision: held.Revision})
+	if err != nil || released.Lifecycle != domain.TaskOpen {
+		t.Fatalf("release: %+v %v", released, err)
+	}
+	for _, id := range ids {
+		rec, _, err := st.GetSession(t.Context(), id)
+		if err != nil || rec.Activity.State != domain.ActivityExited || rec.IsTerminated {
+			t.Fatalf("release started member: %+v %v", rec, err)
+		}
+	}
+}

@@ -1,3 +1,4 @@
+import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
 import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
 import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
@@ -390,6 +391,7 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,autoMerge:true,mode:settings.mode,maxCostUsd:50});
 }
 let queueSubmissionGate;
+const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixture() : undefined;
 const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
@@ -398,6 +400,7 @@ const server = createServer(async (req, res) => {
 		res.writeHead(status, { "content-type": "application/json" });
 		res.end(JSON.stringify(body));
 	};
+	if (taskHold && await taskHold.handle(req,path,send)) return;
 	if (taskPresentation?.handle(req,path,send)) return;
 	if (path === "/api/v1/task-types") return send({types:taskWorkflowTypes});
  if (path === "/api/v1/identity") return send({ hostId: "smoke-asb", apiVersion: 1 });
@@ -1066,7 +1069,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1172,6 +1175,10 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+    if(taskHold){
+      await verifyTaskHold({page,expect,evidence,requests,baseline:process.env.AO_THIN_SMOKE_TASK_HOLD_BASELINE==="1"});
+      assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task hold",evidence,sandbox:sandbox.enabled,errors}));return;
+    }
     if(taskPresentation){
       await verifyTaskPresentation({page,expect,evidence,fixture:taskPresentation,requests,baseline:process.env.AO_THIN_SMOKE_TASK_PRESENTATION_BASELINE==="1"});
       assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task presentation",evidence,sandbox:sandbox.enabled,errors}));return;

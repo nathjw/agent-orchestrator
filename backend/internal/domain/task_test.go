@@ -9,6 +9,10 @@ func TestTaskTransitionTable(t *testing.T) {
 		next                 TaskLifecycle
 		stopped, epoch, noop bool
 	}{
+		{TaskOpen, TaskHold, TaskOnHold, true, false, false},
+		{TaskOnHold, TaskHold, TaskOnHold, false, false, true},
+		{TaskOnHold, TaskReleaseHold, TaskOpen, false, false, false},
+		{TaskOnHold, TaskStopAndArchive, TaskArchived, false, false, false},
 		{TaskOpen, TaskComplete, TaskCompleted, true, false, false},
 		{TaskCompleted, TaskComplete, TaskCompleted, false, false, true},
 		{TaskCompleted, TaskArchive, TaskArchived, false, false, false},
@@ -30,6 +34,7 @@ func TestTaskTransitionTable(t *testing.T) {
 		state   TaskLifecycle
 		command TaskCommand
 	}{
+		{TaskOnHold, TaskComplete}, {TaskOnHold, TaskReopen}, {TaskOnHold, TaskArchive}, {TaskCompleted, TaskHold}, {TaskArchived, TaskReleaseHold},
 		{TaskOpen, TaskArchive}, {TaskArchived, TaskComplete}, {TaskArchived, TaskReopen}, {"unknown", TaskArchive}, {TaskOpen, "unknown"},
 	} {
 		if _, err := PlanTaskTransition(TaskWorkflow{Lifecycle: tc.state}, tc.command); err == nil {
@@ -50,7 +55,7 @@ func TestRecoveryRetainsTaskOperationOwnership(t *testing.T) {
 // Stop proof must survive archive/restore, and a reopened epoch must establish
 // its own proof before it can be completed again.
 func TestTaskCommandSequencesPreserveCompletionProof(t *testing.T) {
-	commands := []TaskCommand{TaskComplete, TaskArchive, TaskStopAndArchive, TaskReopen, TaskRestore}
+	commands := []TaskCommand{TaskHold, TaskReleaseHold, TaskComplete, TaskArchive, TaskStopAndArchive, TaskReopen, TaskRestore}
 	var walk func(TaskWorkflow, bool, int)
 	walk = func(task TaskWorkflow, stopped bool, depth int) {
 		if depth == 0 {
@@ -72,10 +77,10 @@ func TestTaskCommandSequencesPreserveCompletionProof(t *testing.T) {
 				}
 			}
 			next.Lifecycle = plan.Next
-			if (next.Lifecycle == TaskCompleted || next.Lifecycle == TaskArchived) && !proof {
+			if (next.Lifecycle == TaskOnHold || next.Lifecycle == TaskCompleted || next.Lifecycle == TaskArchived) && !proof {
 				t.Fatalf("%+v --%s--> %+v closed without stop proof", task, command, next)
 			}
-			if task.Lifecycle != TaskOpen && next.Lifecycle == TaskOpen && next.Epoch <= task.Epoch {
+			if task.Lifecycle != TaskOpen && task.Lifecycle != TaskOnHold && next.Lifecycle == TaskOpen && next.Epoch <= task.Epoch {
 				t.Fatalf("%s reopened without a new work epoch", command)
 			}
 			if command == TaskRestore && task.Lifecycle == TaskArchived && task.PreviousLifecycle == TaskCompleted && next.Lifecycle != TaskCompleted {

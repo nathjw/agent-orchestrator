@@ -129,7 +129,7 @@ export type SessionBranchState = {
 
 export type WorkspaceSession = {
  taskType?: "implementation" | "planning" | "pr_review";
-	taskLifecycle?: "open" | "completed" | "archived";
+	taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
 	taskOperationId?: string;
 	taskParentId?: string;
 	taskAgentLocked?: boolean;

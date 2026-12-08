@@ -17,7 +17,7 @@ const advanceTaskOperation = `-- name: AdvanceTaskOperation :one
 UPDATE task_operations SET phase = ?1, error = ?2,
  revision = revision+1,updated_at = ?3
 WHERE id = ?4 AND revision = ?5
-RETURNING id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at
+RETURNING id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command
 `
 
 type AdvanceTaskOperationParams struct {
@@ -42,7 +42,6 @@ func (q *Queries) AdvanceTaskOperation(ctx context.Context, arg AdvanceTaskOpera
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -50,6 +49,7 @@ func (q *Queries) AdvanceTaskOperation(ctx context.Context, arg AdvanceTaskOpera
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
@@ -102,7 +102,7 @@ func (q *Queries) ConfirmTaskOperationMemberStopped(ctx context.Context, arg Con
 }
 
 const getActiveTaskOperation = `-- name: GetActiveTaskOperation :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled')
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled')
 `
 
 func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (TaskOperation, error) {
@@ -113,7 +113,6 @@ func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (Ta
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -121,12 +120,13 @@ func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (Ta
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskOperation = `-- name: GetTaskOperation :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE id = ?
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE id = ?
 `
 
 func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperation, error) {
@@ -137,7 +137,6 @@ func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperatio
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -145,12 +144,13 @@ func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperatio
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskOperationByRequest = `-- name: GetTaskOperationByRequest :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE request_id = ?
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE request_id = ?
 `
 
 func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID string) (TaskOperation, error) {
@@ -161,7 +161,6 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -169,12 +168,13 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskWorkflow = `-- name: GetTaskWorkflow :one
-SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge FROM task_workflows WHERE task_id = (
+SELECT task_id, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge, lifecycle, previous_lifecycle FROM task_workflows WHERE task_id = (
  SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id = ?1
 )
 `
@@ -184,8 +184,6 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 	var i TaskWorkflow
 	err := row.Scan(
 		&i.TaskID,
-		&i.Lifecycle,
-		&i.PreviousLifecycle,
 		&i.Epoch,
 		&i.Revision,
 		&i.CompletionReason,
@@ -193,13 +191,15 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
 		&i.ReviewAutoArchiveOnMerge,
+		&i.Lifecycle,
+		&i.PreviousLifecycle,
 	)
 	return i, err
 }
 
 const insertTaskOperation = `-- name: InsertTaskOperation :one
 INSERT INTO task_operations(id,task_id,request_id,request_hash,command,phase,epoch,reason,created_at,updated_at)
-VALUES(?,?,?,?,?,'requested',?,?,?,?) RETURNING id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at
+VALUES(?,?,?,?,?,'requested',?,?,?,?) RETURNING id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command
 `
 
 type InsertTaskOperationParams struct {
@@ -232,7 +232,6 @@ func (q *Queries) InsertTaskOperation(ctx context.Context, arg InsertTaskOperati
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -240,12 +239,13 @@ func (q *Queries) InsertTaskOperation(ctx context.Context, arg InsertTaskOperati
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const listActiveTaskOperations = `-- name: ListActiveTaskOperations :many
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE phase NOT IN ('succeeded','failed','cancelled') ORDER BY created_at,id
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE phase NOT IN ('succeeded','failed','cancelled') ORDER BY created_at,id
 `
 
 func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation, error) {
@@ -262,7 +262,6 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 			&i.TaskID,
 			&i.RequestID,
 			&i.RequestHash,
-			&i.Command,
 			&i.Phase,
 			&i.Epoch,
 			&i.Revision,
@@ -270,6 +269,7 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Command,
 		); err != nil {
 			return nil, err
 		}
@@ -415,7 +415,7 @@ func (q *Queries) ProjectTaskLifecycleToSession(ctx context.Context, arg Project
 }
 
 const rejectStoppedTaskEdits = `-- name: RejectStoppedTaskEdits :exec
-UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=?1
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
 `
 
@@ -430,7 +430,7 @@ func (q *Queries) RejectStoppedTaskEdits(ctx context.Context, arg RejectStoppedT
 }
 
 const rejectStoppedTaskSteers = `-- name: RejectStoppedTaskSteers :exec
-UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=?1
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
 `
 
@@ -445,7 +445,7 @@ func (q *Queries) RejectStoppedTaskSteers(ctx context.Context, arg RejectStopped
 }
 
 const settleStoppedTaskCoordination = `-- name: SettleStoppedTaskCoordination :exec
-UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=?1,updated_at=?1
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task stopped',completed_at=?1,updated_at=?1
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2) AND phase<>'finished'
 `
 
@@ -476,7 +476,7 @@ func (q *Queries) SnapshotTaskOperationMembers(ctx context.Context, arg Snapshot
 }
 
 const suppressStoppedTaskCallbacks = `-- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=?1
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task stopped',updated_at=?1
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
  AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
   OR (phase<>'finished' AND wake_state='unavailable'
@@ -567,7 +567,7 @@ UPDATE task_workflows SET lifecycle=?1,previous_lifecycle=?2,
  epoch=?3,revision=revision+1,completion_reason=?4,
  completed_at=?5,delivery_after=?6,updated_at=?7
 WHERE task_id=?8 AND revision=?9
-RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge
+RETURNING task_id, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge, lifecycle, previous_lifecycle
 `
 
 type UpdateTaskWorkflowParams struct {
@@ -597,8 +597,6 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 	var i TaskWorkflow
 	err := row.Scan(
 		&i.TaskID,
-		&i.Lifecycle,
-		&i.PreviousLifecycle,
 		&i.Epoch,
 		&i.Revision,
 		&i.CompletionReason,
@@ -606,6 +604,8 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
 		&i.ReviewAutoArchiveOnMerge,
+		&i.Lifecycle,
+		&i.PreviousLifecycle,
 	)
 	return i, err
 }

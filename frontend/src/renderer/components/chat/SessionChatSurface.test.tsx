@@ -962,6 +962,13 @@ describe("SessionChatSurface link routing", () => {
 		expect(screen.getByRole("button", { name: "Session actions" })).toBeInTheDocument();
 	});
 
+	it("explains held history and disables new work", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<Wrapper client={queryClient}><SessionChatSurface session={{ ...session, taskLifecycle: "on_hold" }} /></Wrapper>);
+		expect(screen.getByText("On hold. Use Move to active in the task menu to continue.")).toBeVisible();
+		expect(screen.getByTestId("chat-new-work")).toHaveAttribute("data-disabled", "true");
+	});
+
 	it("fences new work without applying the decision-blocking agent lock", () => {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },

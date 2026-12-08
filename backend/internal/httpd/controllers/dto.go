@@ -656,7 +656,7 @@ type WorkspaceTreeEntry struct {
 type SessionView struct {
 	TaskEligibility domain.TaskEligibility `json:"taskEligibility"`
 	domain.Session
-	TaskLifecycle   domain.TaskLifecycle `json:"taskLifecycle,omitempty" enum:"open,completed,archived"`
+	TaskLifecycle   domain.TaskLifecycle `json:"taskLifecycle,omitempty" enum:"open,on_hold,completed,archived"`
 	TaskOperationID string               `json:"taskOperationId,omitempty"`
 	Branch          string               `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
@@ -4647,7 +4647,7 @@ type WorkQueueDraftDeleteResponse workqueuesvc.AgentDraftDeleteResult
 // TaskCommandRequest reserves a single idempotent transition against fresh facts.
 type TaskCommandRequest struct {
 	RequestID        string             `json:"requestId" minLength:"1" maxLength:"200"`
-	Command          domain.TaskCommand `json:"command" enum:"complete,archive,stop_and_archive,reopen,restore"`
+	Command          domain.TaskCommand `json:"command" enum:"hold,release_hold,complete,archive,stop_and_archive,reopen,restore"`
 	Reason           string             `json:"reason,omitempty" enum:"accepted,prs_settled"`
 	ExpectedRevision int64              `json:"expectedRevision" minimum:"0"`
 }

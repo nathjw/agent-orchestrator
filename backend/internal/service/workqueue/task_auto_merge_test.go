@@ -369,6 +369,7 @@ func TestDirectAutoMergePreservesMergedStatusAfterExecutionCloses(t *testing.T) 
 		name  string
 		close func(*directMergeStore)
 	}{
+		{"on hold", func(st *directMergeStore) { st.rec.TaskLifecycle = domain.TaskOnHold }},
 		{"completed", func(st *directMergeStore) { st.rec.TaskLifecycle = domain.TaskCompleted }},
 		{"archived", func(st *directMergeStore) { st.rec.TaskLifecycle = domain.TaskArchived }},
 		{"terminated on merge", func(st *directMergeStore) { st.rec.IsTerminated = true }},

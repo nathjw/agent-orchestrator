@@ -105,11 +105,11 @@ WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=s
  AND state NOT IN ('resumed','cancelled');
 
 -- name: SettleStoppedTaskCoordination :exec
-UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task stopped',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)) AND phase<>'finished';
 
 -- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=sqlc.arg(now)
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task stopped',updated_at=sqlc.arg(now)
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
  AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
   OR (phase<>'finished' AND wake_state='unavailable'
@@ -117,11 +117,11 @@ WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=s
    AND COALESCE(json_extract(payload_json, '$.pauseStage'), '')<>'ready'));
 
 -- name: RejectStoppedTaskEdits :exec
-UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=sqlc.arg(now)
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
 
 -- name: RejectStoppedTaskSteers :exec
-UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=sqlc.arg(now)
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
 
 -- name: TaskGenerationStopConfirmed :one

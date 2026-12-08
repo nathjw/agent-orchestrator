@@ -437,7 +437,7 @@ func TestExplicitArchiveSuppressesOutboundCheckpointCallback(t *testing.T) {
 			assertSuppressed := func() domain.CoordinationWork {
 				t.Helper()
 				w, found, err := s.GetCoordinationWork(t.Context(), work.ID)
-				if err != nil || !found || w.WakeState != "unavailable" || w.WakeError != "Task archived" {
+				if err != nil || !found || w.WakeState != "unavailable" || w.WakeError != "Task stopped" {
 					t.Fatalf("callback: %+v %v", w, err)
 				}
 				return w
@@ -477,5 +477,56 @@ func TestExplicitArchiveSuppressesOutboundCheckpointCallback(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHoldStopsTaskAndReleasePreservesUnfinishedHistory(t *testing.T) {
+	s, effect, request := fixture(t)
+	engine := taskworkflow.New(s, effect)
+	request.Command = domain.TaskHold
+	request.Reason = ""
+	held, err := engine.Run(t.Context(), request)
+	if err != nil || held.Lifecycle != domain.TaskOnHold || held.Operation != nil || held.CompletedAt != nil {
+		t.Fatalf("hold: %+v %v", held, err)
+	}
+	rec, found, err := s.GetSession(t.Context(), request.TaskID)
+	if err != nil || !found || rec.IsTerminated || !rec.ExecutionBlocked() || rec.Activity.State != domain.ActivityExited {
+		t.Fatalf("held execution: %+v %v", rec, err)
+	}
+	child := rec
+	child.ID = ""
+	child.TaskParentID = rec.ID
+	if _, err := s.CreateSession(t.Context(), child); !errors.Is(err, domain.ErrTaskExecutionClosed) {
+		t.Fatalf("held execution mutation: %v", err)
+	}
+	if _, err := engine.Run(t.Context(), request); err != nil || effect.stopped != 1 {
+		t.Fatalf("hold retry repeated effects: %d %v", effect.stopped, err)
+	}
+	request.RequestID = "release"
+	request.Command = domain.TaskReleaseHold
+	request.ExpectedRevision = held.Revision
+	released, err := engine.Run(t.Context(), request)
+	if err != nil || released.Lifecycle != domain.TaskOpen || released.Epoch != held.Epoch || released.CompletedAt != nil || effect.stopped != 1 {
+		t.Fatalf("release: %+v %v", released, err)
+	}
+	rec, _, err = s.GetSession(t.Context(), request.TaskID)
+	if err != nil || rec.IsTerminated || rec.ExecutionBlocked() || rec.Activity.State != domain.ActivityExited {
+		t.Fatalf("release must not launch execution: %+v %v", rec, err)
+	}
+}
+
+func TestHoldUnknownStopRemainsRecoverable(t *testing.T) {
+	s, effect, request := fixture(t)
+	request.Command = domain.TaskHold
+	effect.stopErr = errors.New("runtime outcome unknown")
+	engine := taskworkflow.New(s, effect)
+	task, err := engine.Run(t.Context(), request)
+	if err == nil || task.Lifecycle != domain.TaskOpen || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
+		t.Fatalf("uncertain hold: %+v %v", task, err)
+	}
+	effect.stopErr = nil
+	recovered, err := taskworkflow.New(s, effect).Resume(t.Context(), task.Operation.ID)
+	if err != nil || recovered.Lifecycle != domain.TaskOnHold || recovered.Operation != nil {
+		t.Fatalf("hold recovery: %+v %v", recovered, err)
 	}
 }

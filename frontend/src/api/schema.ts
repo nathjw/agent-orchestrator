@@ -4322,7 +4322,7 @@ export interface paths {
         /** Get task lifecycle, results and independent review target evidence */
         get: operations["getTaskWorkflow"];
         put?: never;
-        /** applyTaskCommand */
+        /** Hold, release, complete, archive or restore a task */
         post: operations["applyTaskCommand"];
         delete?: never;
         options?: never;
@@ -6593,7 +6593,7 @@ export interface components {
             taskCostLimitReached?: boolean;
             taskEligibility: components["schemas"]["TaskEligibility"];
             /** @enum {string} */
-            taskLifecycle?: "open" | "completed" | "archived";
+            taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
             taskOperationId?: string;
             taskParentId?: string;
             /** @enum {string} */
@@ -6622,7 +6622,7 @@ export interface components {
         };
         ControllersTaskCommandRequest: {
             /** @enum {string} */
-            command: "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
+            command: "hold" | "release_hold" | "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
             /** Format: int64 */
             expectedRevision: number;
             /** @enum {string} */
@@ -7355,7 +7355,7 @@ export interface components {
         };
         DomainTaskOperation: {
             /** @enum {string} */
-            command: "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
+            command: "hold" | "release_hold" | "complete" | "archive" | "stop_and_archive" | "reopen" | "restore";
             /** Format: date-time */
             createdAt: string;
             /** Format: int64 */
@@ -7384,7 +7384,7 @@ export interface components {
             /** Format: int64 */
             epoch: number;
             /** @enum {string} */
-            lifecycle: "open" | "completed" | "archived";
+            lifecycle: "open" | "on_hold" | "completed" | "archived";
             operation?: components["schemas"]["DomainTaskOperation"];
             outputReady: boolean;
             planningResults?: components["schemas"]["DomainPlanningResult"][];
