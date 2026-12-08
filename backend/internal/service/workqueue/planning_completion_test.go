@@ -22,11 +22,13 @@ func TestPlanningReadyPreservesAcceptanceAcrossArchive(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		commands []domain.TaskCommand
+		deliver  bool
 		want     bool
 	}{
-		{"complete then archive", []domain.TaskCommand{domain.TaskComplete, domain.TaskArchive}, true},
-		{"archive unfinished", []domain.TaskCommand{domain.TaskStopAndArchive}, false},
-		{"reopen then archive", []domain.TaskCommand{domain.TaskComplete, domain.TaskReopen, domain.TaskStopAndArchive}, false},
+		{"complete then archive", []domain.TaskCommand{domain.TaskComplete, domain.TaskArchive}, true, true},
+		{"manual acceptance then archive", []domain.TaskCommand{domain.TaskComplete, domain.TaskArchive}, false, true},
+		{"archive unfinished", []domain.TaskCommand{domain.TaskStopAndArchive}, true, false},
+		{"reopen then archive", []domain.TaskCommand{domain.TaskComplete, domain.TaskReopen, domain.TaskStopAndArchive}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := sqlitetest.MustOpen(t)
@@ -45,9 +47,11 @@ func TestPlanningReadyPreservesAcceptanceAcrossArchive(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "deliver", ExpectedRevision: wf.Revision, Summary: "Plan ready", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
-			if err != nil {
-				t.Fatal(err)
+			if tc.deliver {
+				_, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "deliver", ExpectedRevision: wf.Revision, Summary: "Plan ready", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			engine := taskworkflow.New(st, planningCompletionEffects{})
 			for _, command := range tc.commands {
@@ -78,6 +82,16 @@ func TestPlanningReadyPreservesAcceptanceAcrossArchive(t *testing.T) {
 }
 
 func TestPlanningAcceptedDeliveryReleasesQueueWithoutPR(t *testing.T) {
+	for _, deliver := range []bool{false, true} {
+		name := "manual acceptance without delivery"
+		if deliver {
+			name = "delivered result"
+		}
+		t.Run(name, func(t *testing.T) { testPlanningAcceptanceReleasesQueue(t, deliver) })
+	}
+}
+
+func testPlanningAcceptanceReleasesQueue(t *testing.T, deliver bool) {
 	s, st, base := fixture(t)
 	settings := settingsFixture()
 	settings.TaskType = domain.TaskPlanning
@@ -126,9 +140,11 @@ func TestPlanningAcceptedDeliveryReleasesQueueWithoutPR(t *testing.T) {
 	if _, err = st.SetWorkQueueRunning(t.Context(), "p", view(t, s).Queue.Revision, true, "ready", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "delivery", ExpectedRevision: wf.Revision, Summary: "Plan delivered", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
-	if err != nil {
-		t.Fatal(err)
+	if deliver {
+		_, err = st.DeliverPlanningResult(t.Context(), lead.ID, domain.PlanningDelivery{RequestID: "delivery", ExpectedRevision: wf.Revision, Summary: "Plan delivered", References: []domain.PlanningReference{{Kind: "artifact", Reference: "plan.md"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	sweep(t, s, 1)
 	if read(t, s, item.ID).State == "completed" {

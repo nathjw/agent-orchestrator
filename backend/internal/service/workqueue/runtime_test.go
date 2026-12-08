@@ -39,7 +39,10 @@ func (s readyStore) GetTaskWorkflow(context.Context, domain.SessionID) (domain.T
 	if s.reviewDelivered {
 		return domain.TaskWorkflow{Lifecycle: domain.TaskOpen, ReviewRequests: []domain.ReviewRequest{{Status: "completed", Result: &domain.ReviewRun{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}}}, true, nil
 	}
-	return domain.TaskWorkflow{Lifecycle: domain.TaskCompleted, OutputReady: s.planningAccepted, CompletedAt: &now}, true, nil
+	if s.planningAccepted {
+		return domain.TaskWorkflow{Lifecycle: domain.TaskCompleted, CompletionReason: "accepted", CompletedAt: &now}, true, nil
+	}
+	return domain.TaskWorkflow{Lifecycle: domain.TaskOpen}, true, nil
 }
 func (s readyStore) ListWorkQueueOwnedRequests(context.Context, string) ([]domain.CoordinationWork, error) {
 	return s.requests, nil

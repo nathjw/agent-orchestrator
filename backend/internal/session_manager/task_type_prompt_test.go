@@ -13,14 +13,16 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 		typ     domain.TaskType
 		heading string
 		issue   string
+		output  domain.RequestedOutput
 	}{
-		{domain.TaskPlanning, "## Task Workflow: Planning", "Plan work for issue 42."},
-		{domain.TaskPRReview, "## Task Workflow: PR Review", "Review the PR referenced by issue 42."},
+		{domain.TaskPlanning, "## Task Workflow: Planning", "Plan work for issue 42.", "exploration"},
+		{domain.TaskPlanning, "## Task Workflow: Planning", "Plan work for issue 42.", ""},
+		{domain.TaskPRReview, "## Task Workflow: PR Review", "Review the PR referenced by issue 42.", "exploration"},
 	} {
 		for _, prepared := range []bool{false, true} {
-			name := string(tc.typ) + "/direct"
+			name := string(tc.typ) + "/" + string(tc.output) + "/direct"
 			if prepared {
-				name = string(tc.typ) + "/prepared"
+				name = string(tc.typ) + "/" + string(tc.output) + "/prepared"
 			}
 			t.Run(name, func(t *testing.T) {
 				m, st, _, _ := newManager()
@@ -33,7 +35,7 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 				project.Config.AutoReview = true
 				project.Config.WorkersRequestReview = true
 				st.projects["mer"] = project
-				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskType: tc.typ, IssueID: "42", RequestedOutput: "exploration"}
+				cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, TaskType: tc.typ, IssueID: "42", RequestedOutput: tc.output}
 				if prepared {
 					token, err := m.PrepareTaskWorkspace(t.Context(), project)
 					if err != nil {
@@ -66,11 +68,14 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 						if strings.Contains(prompt, "ao review trigger") {
 							t.Errorf("%s includes review instructions for planning", stage)
 						}
-						for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "Requested output preference: exploration"} {
+						for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "No output preference means choose a suitable format; delivery is still required", "ao report --done do not deliver results", "outputReady: true"} {
 							if !strings.Contains(prompt, want) {
 								t.Errorf("%s lost %s", stage, want)
 							}
 						}
+					}
+					if tc.output != "" && !strings.Contains(prompt, "Requested output preference: "+string(tc.output)) {
+						t.Errorf("%s lost output preference", stage)
 					}
 					if !strings.Contains(prompt, tc.heading) {
 						t.Errorf("%s lost saved workflow instructions", stage)

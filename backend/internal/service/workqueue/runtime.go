@@ -460,7 +460,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 		if err != nil {
 			return false, err
 		}
-		accepted := found && workflow.OutputReady && workflow.Operation == nil && workflow.CompletedAt != nil &&
+		accepted := found && workflow.Operation == nil && workflow.CompletedAt != nil &&
 			(workflow.Lifecycle == domain.TaskCompleted || workflow.Lifecycle == domain.TaskArchived && workflow.PreviousLifecycle == domain.TaskCompleted)
 		if !accepted {
 			return false, nil
