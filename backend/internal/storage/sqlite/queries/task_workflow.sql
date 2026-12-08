@@ -141,3 +141,9 @@ UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now),last_ta
 WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ));
+
+-- name: FenceWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now)
+WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+));

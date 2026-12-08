@@ -101,6 +101,23 @@ func (q *Queries) ConfirmTaskOperationMemberStopped(ctx context.Context, arg Con
 	return result.RowsAffected()
 }
 
+const fenceWorkQueueTaskHold = `-- name: FenceWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=?1
+WHERE state='in_progress' AND (lead_session_id=?2 OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=?2 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+))
+`
+
+type FenceWorkQueueTaskHoldParams struct {
+	Now    time.Time
+	TaskID string
+}
+
+func (q *Queries) FenceWorkQueueTaskHold(ctx context.Context, arg FenceWorkQueueTaskHoldParams) error {
+	_, err := q.db.ExecContext(ctx, fenceWorkQueueTaskHold, arg.Now, arg.TaskID)
+	return err
+}
+
 const getActiveTaskOperation = `-- name: GetActiveTaskOperation :one
 SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled')
 `

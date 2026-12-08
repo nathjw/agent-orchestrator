@@ -149,10 +149,10 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if err != nil {
 			return err
 		}
-		// Record intentional queue interruption before stopping can finish its root
-		// request. The queue revision also fences scheduler snapshots taken before hold.
+		// Fence scheduler snapshots at reservation without claiming that a hold
+		// took effect: cancellation before stopping must leave restoration intact.
 		if command == domain.TaskHold && row.Lifecycle == string(domain.TaskOpen) {
-			if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: row.TaskID, OperationID: op.ID, Now: now}); err != nil {
+			if err := q.FenceWorkQueueTaskHold(ctx, gen.FenceWorkQueueTaskHoldParams{TaskID: row.TaskID, Now: now}); err != nil {
 				return err
 			}
 		}
@@ -172,6 +172,14 @@ func (s *Store) AdvanceTaskOperation(ctx context.Context, id string, revision in
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
 		if err := domain.ValidateTaskOperationAdvance(domain.TaskOperationPhase(op.Phase), phase); err != nil {
 			return err
+		}
+		if op.Command == string(domain.TaskHold) && phase == domain.TaskOperationStopping {
+			// From this durable boundary onward uncertainty retains ownership in
+			// recovery. Record interruption before any stop can finish the root
+			// request, never for a reservation that can still fail without effects.
+			if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: op.TaskID, OperationID: op.ID, Now: now}); err != nil {
+				return err
+			}
 		}
 		row, err := q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{ID: id, ExpectedRevision: revision, Phase: string(phase), Error: message, UpdatedAt: now})
 		result = taskOperationFromRow(row)

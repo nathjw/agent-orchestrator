@@ -326,3 +326,94 @@ func TestQueueHoldDiscardsSnapshotCapturedDuringStop(t *testing.T) {
 		t.Fatal("retained superseded snapshot", err)
 	}
 }
+
+// Cancel after durable reservation, before the engine can enter stopping.
+// The engine must settle failure using its uncancelled bookkeeping context.
+type cancelledHoldStore struct {
+	*sqlite.Store
+	cancelAt domain.TaskOperationPhase
+	cancel   context.CancelFunc
+}
+
+func (s cancelledHoldStore) AdvanceTaskOperation(ctx context.Context, id string, revision int64, phase domain.TaskOperationPhase, message string, now time.Time) (domain.TaskOperation, error) {
+	if phase == s.cancelAt {
+		s.cancel()
+	}
+	return s.Store.AdvanceTaskOperation(ctx, id, revision, phase, message, now)
+}
+func TestFailedHoldBeforeStoppingPreservesQueueRestoration(t *testing.T) {
+	for _, priorHold := range []bool{false, true} {
+		for _, cancelAt := range []domain.TaskOperationPhase{domain.TaskOperationDraining, domain.TaskOperationStopping} {
+			name := string(cancelAt)
+			if priorHold {
+				name += "/earlier_successful_hold"
+			}
+			t.Run(name, func(t *testing.T) {
+				s, st, rt, sessions, i, _ := heldQueueFixture(t)
+				rt.real.Coordination = coordination.New(coordination.Deps{Store: st})
+				if priorHold {
+					queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
+					queueTaskCommand(t, st, i.LeadSessionID, domain.TaskReleaseHold)
+					// New explicit work after the earlier successful hold is now active.
+					_, err := st.MutateSessionRecord(t.Context(), i.LeadSessionID, func(rec *domain.SessionRecord) (bool, error) {
+						rec.Activity.State = domain.ActivityActive
+						return true, nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+					t.Fatal(err)
+				}
+				sweep(t, s, 3)
+				before := read(t, s, i.ID)
+				pause, found, err := st.GetWorkQueuePause(t.Context(), i.ID)
+				if err != nil || !found || !pause.Stopped || len(pause.Agents) != 1 || len(pause.Active) != 1 {
+					t.Fatalf("pause=%+v found=%v err=%v", pause, found, err)
+				}
+				task, _, err := st.GetTaskWorkflow(t.Context(), i.LeadSessionID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				effects := queueHoldEffects{store: st, beforeStop: func() { t.Fatal("failed hold must not stop agents") }}
+				engine := taskworkflow.New(cancelledHoldStore{Store: st, cancelAt: cancelAt, cancel: cancel}, effects)
+				result, err := engine.Run(ctx, taskworkflow.Request{TaskID: i.LeadSessionID, RequestID: "cancel-reserved-hold", Command: domain.TaskHold, ExpectedRevision: task.Revision})
+				if !errors.Is(err, context.Canceled) || result.Lifecycle != domain.TaskOpen || result.Operation != nil {
+					t.Fatalf("cancelled hold=%+v err=%v", result, err)
+				}
+				op, found, err := st.GetTaskOperationByRequest(t.Context(), "cancel-reserved-hold")
+				if err != nil || !found || op.Phase != domain.TaskOperationFailed {
+					t.Fatalf("operation=%+v found=%v err=%v", op, found, err)
+				}
+				after := read(t, s, i.ID)
+				if after.RootHoldOperationID != before.RootHoldOperationID || (after.LastTaskHoldAt == nil) != (before.LastTaskHoldAt == nil) || before.LastTaskHoldAt != nil && !after.LastTaskHoldAt.Equal(*before.LastTaskHoldAt) {
+					t.Fatalf("failed reservation changed hold evidence: id %q -> %q, time %v -> %v", before.RootHoldOperationID, after.RootHoldOperationID, before.LastTaskHoldAt, after.LastTaskHoldAt)
+				}
+				start(t, s)
+				sweep(t, s, 4)
+				if len(sessions.resumed) != 1 || sessions.resumed[0] != i.LeadSessionID {
+					t.Fatalf("queue failed to restore captured controller: %v", sessions.resumed)
+				}
+				if _, found, err := st.GetWorkQueuePause(t.Context(), i.ID); err != nil || found {
+					t.Fatalf("restoration retained pause: %v %v", found, err)
+				}
+				requests, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				restoredInput := false
+				for _, w := range requests {
+					if strings.HasPrefix(w.ID, "queue-resume-") && w.TargetSessionID == i.LeadSessionID {
+						restoredInput = true
+					}
+				}
+				if !restoredInput {
+					t.Fatal("queue discarded captured active work instead of restoring it")
+				}
+			})
+		}
+	}
+}
