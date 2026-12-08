@@ -366,12 +366,19 @@ export function WorkspaceReviewPane({
 	const displayKey = `${pageKey}:${pageIndex}`;
 	const displayedDiffsRef = useRef({ key: displayKey, files: new Map<string, FileDiffMetadata>() });
 	const metadataByPath = new Map(fetchedMetadataByPath);
+	const retainedPaths = new Set<string>();
 	if (displayedDiffsRef.current.key === displayKey) {
 		for (const file of files) {
 			const previous = displayedDiffsRef.current.files.get(file.path);
-			if (!file.binary && !metadataByPath.has(file.path) && pendingDiffPaths.has(file.path) && previous) metadataByPath.set(file.path, previous);
+			if (!file.binary && !metadataByPath.has(file.path) && pendingDiffPaths.has(file.path) && previous) {
+				metadataByPath.set(file.path, previous);
+				retainedPaths.add(file.path);
+			}
 		}
 	}
+	// Retained lines belong to an older revision than the manifest's fingerprint
+	// and line positions. Keep reading/scrolling available, but wait for the new
+	// patch before feedback, viewed markers, selections or context reads use it.
 
 	const summaryById = useMemo(() => new Map(files.map((file) => [`${reviewSelectionKey}:${file.path}`, file])), [files, reviewSelectionKey]);
 	// Highlighted code gets an "Ask in chat" button (or Cmd/Ctrl+L) while the
@@ -382,8 +389,8 @@ export function WorkspaceReviewPane({
 		// Pierre portals the custom header into this host's light DOM; the selected
 		// code is in its shadow root. Search this host to keep the file lookup local.
 		const file = summaryById.get(selection.host.querySelector("[data-review-item-id]")?.getAttribute("data-review-item-id") ?? "");
-		return file && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: file.fileFingerprint, workspaceVersion }) ?? false : false;
-	}, askInChat !== undefined && captureSource !== undefined);
+		return file && !retainedPaths.has(file.path) && captureSource ? askInChat?.({ ...codeReference(file.path, selection, true), ...captureSource, scope, previousPath: file.previousPath, fileFingerprint: file.fileFingerprint, workspaceVersion }) ?? false : false;
+	}, askInChat !== undefined && captureSource !== undefined && retainedPaths.size === 0);
 
 	const loadDiffFiles = useCallback(
 		async (metadata: FileDiffMetadata, signal?: AbortSignal) => {
@@ -391,6 +398,7 @@ export function WorkspaceReviewPane({
 			// the exact object stored in our parse cache, so resolve by stable path.
 			const file = files.find((candidate) => candidate.path === metadata.name);
 			if (!file) throw new Error(t("files.error.loadFile"));
+			if (retainedPaths.has(file.path)) throw new Error(t("files.loadingDiff"));
 			const read = { commitShas: target.commitShas, view: target.view, sessionId, path: file.path, scope, workspaceVersion, hostId, signal };
 			const [before, after] = await Promise.all([
 				fetchWorkspaceFileRevision({ ...read, side: "before" }),
@@ -401,7 +409,7 @@ export function WorkspaceReviewPane({
 			if (metadata.type === "rename-pure") return { oldFile: null, newFile };
 			return { oldFile: { name: file.previousPath || file.path, contents: before.content, cacheKey: before.revision }, newFile };
 		},
-		[files, scope, sessionId, hostId, t, target.commitShas, target.view, workspaceVersion],
+		[files, retainedPaths, scope, sessionId, hostId, t, target.commitShas, target.view, workspaceVersion],
 	);
 
 	// Keyed by patch content (not workspace version), so a refresh that leaves a
@@ -488,7 +496,7 @@ export function WorkspaceReviewPane({
 
 	const beginLineAnnotation = useCallback((itemId: string, lineNumber: number, side: "deletions" | "additions") => {
 		const file = summaryById.get(itemId);
-		if (!file) return;
+		if (!file || retainedPaths.has(file.path)) return;
 		annotation.begin({
 			path: file.path,
 			previousPath: file.previousPath,
@@ -501,7 +509,7 @@ export function WorkspaceReviewPane({
 			fileFingerprint: file.fileFingerprint,
 			surface: "review",
 		});
-	}, [annotation, workspaceVersion, scope, summaryById]);
+	}, [annotation, retainedPaths, workspaceVersion, scope, summaryById]);
 	const toggleCollapsed = useCallback((file: WorkspaceFileSummary) => {
 		const path = file.path;
 		// An explicit expansion opts deferred files into loading, just like
@@ -526,9 +534,10 @@ export function WorkspaceReviewPane({
 		});
 	}, []);
 	const markViewed = useCallback((file: WorkspaceFileSummary, checked: boolean) => {
+		if (retainedPaths.has(file.path)) return;
 		toggleViewed(file);
 		if (checked) collapsePath(file.path);
-	}, [collapsePath, toggleViewed]);
+	}, [collapsePath, retainedPaths, toggleViewed]);
 	const collapseAll = useCallback(() => {
 		setCollapsedPaths((current) => {
 			const next = new Set(current);
@@ -783,6 +792,7 @@ export function WorkspaceReviewPane({
 						}}
 						renderGutterUtility={(getHoveredLine, item) => (
 							<LineFeedbackButtonControl
+								disabled={retainedPaths.has(summaryById.get(item.id)?.path ?? "")}
 								gutter
 								label={t("files.addFeedback")}
 								onClick={() => {
@@ -798,6 +808,7 @@ export function WorkspaceReviewPane({
 							if (!file) return null;
 							const isViewed = viewed.has(file.path);
 							const isCollapsed = collapsedPaths.has(file.path);
+							const isRetained = retainedPaths.has(file.path);
 
 							const fileAnnotationTarget = annotation.targets.find((target) => target.surface !== "focused" && target.path === file.path && target.side === "file");
 							const fileAnnotationActive = fileAnnotationTarget != null;
@@ -853,7 +864,7 @@ export function WorkspaceReviewPane({
 															</HeaderActionTooltip>
 														) : null}
 														<HeaderActionTooltip label={t("files.addFeedback")}>
-															<Button aria-label={t("files.addFeedback")} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
+															<Button aria-label={t("files.addFeedback")} disabled={isRetained} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
 														</HeaderActionTooltip>
 													</div>
 													<DropdownMenu>
@@ -877,7 +888,7 @@ export function WorkspaceReviewPane({
 															) : null}
 
 
-															<DropdownMenuItem className="gap-2" onSelect={() => { fileMenuHandoffRef.current = true; annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint }); }}>
+															<DropdownMenuItem disabled={isRetained} className="gap-2" onSelect={() => { fileMenuHandoffRef.current = true; annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint }); }}>
 																<MessageSquarePlus aria-hidden="true" className="size-icon-sm text-passive" />
 																{t("files.addFeedback")}
 															</DropdownMenuItem>
@@ -888,6 +899,7 @@ export function WorkspaceReviewPane({
 														    centred on the header's trailing action column. */}
 														<span className="grid size-6 place-items-center">
 															<Checkbox
+																disabled={isRetained}
 																aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
 																checked={isViewed}
 																className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
