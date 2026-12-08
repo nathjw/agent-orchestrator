@@ -53,11 +53,11 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 			return usageError{fmt.Errorf("unsupported --permissions value")}
 		}
 		var result json.RawMessage
+		parent, err := ctx.fetchScopedSession(cmd.Context(), args[0], "")
+		if err != nil {
+			return err
+		}
 		if presetName != "" {
-			parent, err := ctx.fetchScopedSession(cmd.Context(), args[0], "")
-			if err != nil {
-				return err
-			}
 			list, err := ctx.loadAgentPresets(cmd.Context(), parent.ProjectID)
 			if err != nil {
 				return err
@@ -71,7 +71,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 		request := struct {
 			spawnRequest
 			TaskParentID string `json:"taskParentId"`
-		}{spawnRequest: spawnRequest{DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy, ApprovalMode: approval, EffortOverride: presetName != "" || cmd.Flags().Changed("effort")}, TaskParentID: args[0]}
+		}{spawnRequest: spawnRequest{ProjectID: parent.ProjectID, DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy, ApprovalMode: approval, EffortOverride: presetName != "" || cmd.Flags().Changed("effort")}, TaskParentID: args[0]}
 		if notification.policy == "on-completion" {
 			started, err := ctx.spawnWithNotification(cmd.Context(), notification, request)
 			if err != nil {

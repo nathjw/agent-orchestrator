@@ -3,10 +3,104 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestTaskAgentCreateUsesParentProject(t *testing.T) {
+	for _, project := range []string{"parent-project", ""} {
+		for _, notify := range []string{"none", "on-completion"} {
+			t.Run(project+"/"+notify, func(t *testing.T) {
+				cfg := setConfigEnv(t)
+				t.Setenv("AO_SESSION_ID", "caller")
+				t.Setenv("AO_PROJECT_ID", "wrong-project")
+				var requests []string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					requests = append(requests, r.Method+" "+r.URL.Path)
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/sessions/parent":
+						_, _ = fmt.Fprintf(w, `{"session":{"id":"parent","projectId":%q}}`, project)
+					case "/api/v1/sessions", "/api/v1/work-requests":
+						var request struct {
+							spawnRequest
+							TaskParentID string `json:"taskParentId"`
+						}
+						if notify == "on-completion" {
+							var work workAPIRequest
+							if err := json.NewDecoder(r.Body).Decode(&work); err != nil {
+								t.Error(err)
+							}
+							if work.CallerSessionID != "caller" || work.RequestID != "create-test" || work.Operation != "spawn" || work.NotificationPolicy != notify {
+								t.Errorf("work request: %+v", work)
+							}
+							if err := json.Unmarshal(work.Spawn, &request); err != nil {
+								t.Error(err)
+							}
+						} else if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+							t.Error(err)
+						}
+						if request.ProjectID != project || request.TaskParentID != "parent" || request.Model != "test-model" || request.Prompt != "Test" {
+							t.Errorf("spawn scope or tuning lost: %+v", request)
+						}
+						if notify == "on-completion" {
+							_, _ = io.WriteString(w, `{"request":{"id":"create-test","targetSessionId":"extra","phase":"running"}}`)
+						} else {
+							_, _ = io.WriteString(w, `{"session":{"id":"extra","status":"idle"}}`)
+						}
+					case "/api/v1/sessions/extra":
+						_, _ = io.WriteString(w, `{"session":{"id":"extra","status":"idle"}}`)
+					default:
+						t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+						http.NotFound(w, r)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				writeRunFileFor(t, cfg, srv)
+				args := []string{"task-agent", "create", "parent", "--name", "Test", "--model", "test-model", "--prompt", "Test", "--notify", notify}
+				wantRequests := "GET /api/v1/sessions/parent,POST /api/v1/sessions"
+				if notify == "on-completion" {
+					args = append(args, "--request-id", "create-test")
+					wantRequests = "GET /api/v1/sessions/parent,POST /api/v1/work-requests,GET /api/v1/sessions/extra"
+				}
+				out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+				if err != nil || !strings.Contains(out, "extra") {
+					t.Fatalf("out=%s err=%v", out, err)
+				}
+				if strings.Join(requests, ",") != wantRequests {
+					t.Fatalf("requests=%v; want %s", requests, wantRequests)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskAgentCreateStopsWhenParentLookupFails(t *testing.T) {
+	for _, notify := range []string{"none", "on-completion"} {
+		t.Run(notify, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", "caller")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/sessions/parent" {
+					t.Errorf("creation attempted without resolving parent: %s %s", r.Method, r.URL.Path)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"code":"AGENT_CLI_SCOPE","message":"session is outside this agent's project or standalone task","requestId":"parent-test"}`)
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "task-agent", "create", "parent", "--name", "Test", "--prompt", "Test", "--notify", notify)
+			if ExitCode(err) != 1 || !strings.Contains(err.Error(), "AGENT_CLI_SCOPE") || !strings.Contains(err.Error(), "parent-test") {
+				t.Fatalf("parent lookup error lost: %v", err)
+			}
+		})
+	}
+}
 
 func TestTaskAgentCLIUsesDaemonRoutesAndRetainsTuning(t *testing.T) {
 	for _, tc := range []struct {

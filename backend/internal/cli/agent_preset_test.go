@@ -74,6 +74,9 @@ func TestAgentPresetLookupAndSpawnScopes(t *testing.T) {
 				t.Fatalf("%v stderr=%s", err, stderr)
 			}
 			if tc.spawn {
+				if tc.args[0] == "task-agent" && spawned.ProjectID != "actual" {
+					t.Fatalf("parent project lost: %+v", spawned)
+				}
 				if spawned.Harness != "opencode-v2" || spawned.Model != "local/deepseek" || spawned.Effort != "max" || spawned.ApprovalMode != "bypass-permissions" || !spawned.EffortOverride {
 					t.Fatalf("tuning lost: %+v", spawned)
 				}
