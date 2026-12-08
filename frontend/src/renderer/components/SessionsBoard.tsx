@@ -38,6 +38,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { demoBoardSessions } from "../lib/demo-board-sessions";
 import { useUiStore } from "../stores/ui-store";
+import { useBoardViewStore } from "../stores/board-view-store";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
 import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -76,8 +77,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const savedHost = hostId ? shell?.remoteHosts?.find((host) => host.hostId === hostId) : undefined;
 	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label ?? hostId : undefined;
 	const [typeFilter, setTypeFilter] = useState<{scope: string; type: TaskType | "all"}>();
-	const [holdFilter, setHoldFilter] = useState<{ scope: string; hide: boolean }>();
 	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
+	const hideOnHold = useBoardViewStore((state) => state.hiddenOnHoldScopes.includes(scopeKey));
+	const setHideOnHold = useBoardViewStore((state) => state.setHideOnHold);
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
 	// whose turn it is.
@@ -120,7 +122,6 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const archivedCount = sessions.filter(isArchivedSession).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
 	const selectedType = typeFilter?.scope === scopeKey ? typeFilter.type : "all";
-	const hideOnHold = holdFilter?.scope === scopeKey && holdFilter.hide;
 	const boardSessions = activeSessions.filter(session =>
 		(!hideOnHold || session.taskLifecycle !== "on_hold") &&
 		(selectedType === "all" || (session.taskType ?? "implementation") === selectedType),
@@ -236,7 +237,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				)}
 				actions={<>
 					<label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs">
-						<Checkbox checked={hideOnHold} onCheckedChange={checked => setHoldFilter({ scope: scopeKey, hide: checked === true })} />
+						<Checkbox checked={hideOnHold} onCheckedChange={checked => setHideOnHold(scopeKey, checked === true)} />
 						{t("taskPresentation.hideOnHold")}
 					</label>
 					<select aria-label={t("taskPresentation.filter")} className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}>

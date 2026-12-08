@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
+import { useBoardViewStore } from "../stores/board-view-store";
 import { ArchiveModalHost } from "./ArchiveModalHost";
 import { SessionsBoard } from "./SessionsBoard";
 import { TooltipProvider } from "./ui/tooltip";
@@ -124,6 +125,8 @@ function renderBoard(hostId: string, client = new QueryClient({ defaultOptions: 
 }
 
 beforeEach(() => {
+	window.localStorage.removeItem("ao.board.hidden-on-hold-scopes");
+	useBoardViewStore.setState({ hiddenOnHoldScopes: [] });
 	for (const mock of [mocks.navigate, mocks.localGet, mocks.localPost, mocks.remoteGet, mocks.remotePost,
 		mocks.requestNewTask, mocks.openRemoteProjectSettings, mocks.retryRemoteHosts]) mock.mockReset();
 	mocks.connected = ["box-a", "box-b"];
@@ -287,6 +290,24 @@ it.each(["host", "project"])("does not apply the hold filter to a different %s w
 	fireEvent.click(screen.getByRole("checkbox", { name: "Hide on-hold tasks" }));
 	expect(screen.queryByRole("button", { name: "Held task" })).toBeNull();
 	rendered.rerender(view(scope === "host" ? "box-b" : "box-a", scope === "project" ? "other" : "shared"));
+	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).not.toBeChecked();
+	expect(screen.getByRole("button", { name: "Held task" })).toBeVisible();
+	rendered.rerender(view("box-a", "shared"));
+	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).toBeChecked();
+	expect(screen.queryByRole("button", { name: "Held task" })).toBeNull();
+});
+
+it("remembers both hold-filter choices after reopening the board", () => {
+	mocks.workspaces["box-a"].sessions = [{ ...worker("box-a", "Held task"), taskLifecycle: "on_hold" }];
+	const first = renderBoard("box-a");
+	fireEvent.click(screen.getByRole("checkbox", { name: "Hide on-hold tasks" }));
+	first.unmount();
+	const second = renderBoard("box-a");
+	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).toBeChecked();
+	expect(screen.queryByRole("button", { name: "Held task" })).toBeNull();
+	fireEvent.click(screen.getByRole("checkbox", { name: "Hide on-hold tasks" }));
+	second.unmount();
+	renderBoard("box-a");
 	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).not.toBeChecked();
 	expect(screen.getByRole("button", { name: "Held task" })).toBeVisible();
 });
