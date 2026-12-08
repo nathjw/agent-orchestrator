@@ -236,7 +236,6 @@ export function WorkspaceReviewPane({
 	// Reads and navigation share the selected source and revision.
 	const onOpenFile = onOpenFileProp;
 	const allFiles = useMemo(() => target.files ?? [], [target.files]);
-	const filesKnown = target.files !== undefined;
 	const reviewSelectionKey = target.key;
 	const viewedSessionKey = sessionUiKey(sessionId, hostId);
 	const normalizedFilter = filter.trim().toLowerCase();
@@ -268,19 +267,23 @@ export function WorkspaceReviewPane({
 		cancelFileAnnotations(annotation, (entry) => entry.surface === "review");
 	}, [annotation, reviewSelectionKey]);
 
-	// Reset the collapse / deferred / batch state only when the review target
-	// itself changes (workspace version, target, its files arriving, session) — computed
-	// from the unfiltered allFiles. Keying on the filtered `files` instead would
-	// reset all of this on every file-filter keystroke, discarding the user's manual
-	// expand/collapse, loaded deferred diffs, and progressive batch progress.
+	// Edits refresh data, not the reader's expansion choices. Apply defaults only
+	// to newly encountered files; a different session or review starts afresh.
+	const interactionKey = JSON.stringify([viewedSessionKey, reviewSelectionKey, selectionKey]);
+	const knownFilesRef = useRef({ key: interactionKey, paths: new Set<string>() });
 	useEffect(() => {
+		const previous = knownFilesRef.current;
+		const sameReview = previous.key === interactionKey;
+		const paths = new Set(allFiles.map((file) => file.path));
 		const savedViewed = readViewedRecords(viewedStorageKey(viewedSessionKey, reviewSelectionKey));
-		setCollapsedPaths(new Set(allFiles.filter((file) => isDeferredByDefault(file) || isViewedRecord(file, savedViewed)).map((file) => file.path)));
-		setLoadedDeferredPaths(new Set());
-		setActiveBatchCount(WORKSPACE_REVIEW_INITIAL_BATCHES);
-		setPendingScrollPath(null);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- reset on review-target identity, not on allFiles' reference (which changes on every poll) or the filtered files (which changes per keystroke).
-	}, [workspaceVersion, reviewSelectionKey, filesKnown, viewedSessionKey]);
+		setCollapsedPaths((current) => new Set([
+			...(sameReview ? [...current].filter((path) => paths.has(path)) : []),
+			...allFiles.filter((file) => (!sameReview || !previous.paths.has(file.path)) && (isDeferredByDefault(file) || isViewedRecord(file, savedViewed))).map((file) => file.path),
+		]));
+		setLoadedDeferredPaths((current) => new Set(sameReview ? [...current].filter((path) => paths.has(path)) : []));
+		if (!sameReview) setPendingScrollPath(null);
+		knownFilesRef.current = { key: interactionKey, paths };
+	}, [allFiles, interactionKey, reviewSelectionKey, viewedSessionKey]);
 
 	// Opening a deferred file must not change the regular batches' query keys.
 	const regularBatches = useMemo(() => chunked(files.filter((file) => !isDeferredByDefault(file)).map((file) => file.path), WORKSPACE_REVIEW_BATCH_SIZE), [files]);
@@ -314,7 +317,7 @@ export function WorkspaceReviewPane({
 		}
 	}, [activeBatchCount, regularBatches.length, patchQueries]);
 
-	const { metadataByPath, endOfFilePaths } = useMemo(() => {
+	const { metadataByPath: fetchedMetadataByPath, endOfFilePaths } = useMemo(() => {
 		const result = new Map<string, FileDiffMetadata>();
 		const endOfFile = new Set<string>();
 		for (const query of patchQueries) {
@@ -344,17 +347,31 @@ export function WorkspaceReviewPane({
 		return result;
 	}, [patchQueries]);
 	// A batch still in flight (or still queued behind activeBatchCount) is the
-	// only reason a requested file can legitimately have no patch yet. Once its
-	// batch settles, a file with no diff is a failure the user can retry or step
-	// around, not a load that will finish on its own.
+	// normal reason a requested file has no patch yet. A stale snapshot also
+	// waits for the newer manifest requested below, without removing old rows.
+	// Other settled missing diffs keep their retry/unavailable surface.
 	const pendingDiffPaths = useMemo(() => {
 		const result = new Set<string>();
 		batches.forEach((paths, index) => {
 			const query = patchQueries[index];
-			if (!query || query.isPending || query.isFetching) for (const path of paths) result.add(path);
+			if (!query || query.isPending || query.isFetching || isStaleWorkspaceSnapshotError(query.error)) for (const path of paths) result.add(path);
 		});
 		return result;
 	}, [batches, patchQueries]);
+
+	// A new workspace version (or changed batch membership) has an empty query
+	// cache until its read completes. Removing every item in that interval loses
+	// CodeView's measured heights and scroll anchor. Retain only pending paths
+	// from this page/selection, and let settled empty/error responses replace them.
+	const displayKey = `${pageKey}:${pageIndex}`;
+	const displayedDiffsRef = useRef({ key: displayKey, files: new Map<string, FileDiffMetadata>() });
+	const metadataByPath = new Map(fetchedMetadataByPath);
+	if (displayedDiffsRef.current.key === displayKey) {
+		for (const file of files) {
+			const previous = displayedDiffsRef.current.files.get(file.path);
+			if (!file.binary && !metadataByPath.has(file.path) && pendingDiffPaths.has(file.path) && previous) metadataByPath.set(file.path, previous);
+		}
+	}
 
 	const summaryById = useMemo(() => new Map(files.map((file) => [`${reviewSelectionKey}:${file.path}`, file])), [files, reviewSelectionKey]);
 	// Highlighted code gets an "Ask in chat" button (or Cmd/Ctrl+L) while the
@@ -428,7 +445,9 @@ export function WorkspaceReviewPane({
 				if (file.binary) return [];
 				const metadata = metadataByPath.get(file.path);
 				if (!metadata) return [];
-				const fileDiff = stableFileDiff(endOfFile.get(file.path) ?? metadata);
+				const previous = displayedDiffsRef.current.key === displayKey ? publishedItemsRef.current.get(itemId(file.path)) : undefined;
+				const retained = !fetchedMetadataByPath.has(file.path) && pendingDiffPaths.has(file.path);
+				const fileDiff = retained && previous?.type === "diff" ? previous.fileDiff : stableFileDiff(endOfFile.get(file.path) ?? metadata);
 				const collapsed = collapsedPaths.has(file.path);
 				const fileTargets = annotation.targets.filter((target) => target.surface !== "focused" && target.path === file.path);
 				const fileAnnotationActive = fileTargets.some((target) => target.side === "file");
@@ -441,7 +460,6 @@ export function WorkspaceReviewPane({
 				const annotationRevision = lastRevision?.key === annotationKey ? lastRevision.revision : (lastRevision?.revision ?? 0) + 1;
 				annotationRevisionsRef.current.set(id, { key: annotationKey, revision: annotationRevision });
 				const version = (diffContentVersion(fileDiff) * 4 + (collapsed ? 1 : 0) + (fileAnnotationActive ? 2 : 0)) * ANNOTATION_REVISION_SPAN + (annotationRevision % ANNOTATION_REVISION_SPAN);
-				const previous = publishedItemsRef.current.get(id);
 				if (previous?.type === "diff" && activeTargets.length === 0 && !fileAnnotationActive && previous.annotations == null && previous.fileDiff === fileDiff && previous.version === version && previous.collapsed === collapsed) return [previous];
 				const item: CodeViewItem<"feedback"> = {
 					id,
@@ -462,8 +480,11 @@ export function WorkspaceReviewPane({
 				return [item];
 			});
 		},
-		[annotation.targets, collapsedPaths, endOfFileContents, endOfFileFiles, files, metadataByPath, reviewSelectionKey],
+		[annotation.targets, collapsedPaths, displayKey, endOfFileContents, endOfFileFiles, fetchedMetadataByPath, files, metadataByPath, pendingDiffPaths, reviewSelectionKey],
 	);
+	useEffect(() => {
+		displayedDiffsRef.current = { key: displayKey, files: metadataByPath };
+	}, [displayKey, metadataByPath]);
 
 	const beginLineAnnotation = useCallback((itemId: string, lineNumber: number, side: "deletions" | "additions") => {
 		const file = summaryById.get(itemId);

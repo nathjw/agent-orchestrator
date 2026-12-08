@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	defaultWorkspaceReviewTarget,
 	prefetchDefaultWorkspaceReviewDiffs,
+	WorkspaceRequestError,
 	type FilesChanges,
 	type ReviewTarget,
 	type WorkspaceFilesResponse,
@@ -526,6 +527,98 @@ describe("WorkspaceReviewPane", () => {
 		if (!alreadyOpen) mount();
 		await waitFor(() => expect(screen.getByTestId("review-patch")).toHaveTextContent("new-content"));
 		expect(screen.getByTestId("review-patch")).not.toHaveTextContent("old-content");
+	});
+
+	it("keeps hydrated rows and expansion choices mounted through delayed workspace refreshes", async () => {
+		const data = workspace(["README.md", "src/App.tsx", "package-lock.json"].map((path) => ({ path, status: "modified" as const, additions: 1, deletions: 0, size: 20, binary: false, fileFingerprint: "before" })));
+		const response = (version: string, paths: string[]) => ({ data: { sessionId: "sess-1", workspaceVersion: version, groups: paths.map((path) => ({ repository: "", patch: `${path} ${version} ends-at-eof`, truncated: false, includedPaths: [path], deferred: [] })) } });
+		postMock.mockImplementation(async (_url, init) => response(init.body.workspaceVersion, init.body.paths));
+		getMock.mockImplementation(async (_url, init) => ({ data: { binary: false, content: "contents", revision: `rev-${init.params.query.side}`, truncated: false } }));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (manifest = data) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={annotation()} target={reviewTarget(manifest)} filter="" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane());
+		await waitFor(() => expect(screen.getByTestId("code-view").querySelector('[data-partial="false"]')).toBeInTheDocument());
+		await userEvent.click(screen.getByRole("button", { name: "Collapse src/App.tsx" }));
+		await userEvent.click(screen.getByRole("button", { name: "Expand package-lock.json" }));
+		await waitFor(() => expect(screen.getAllByTestId("review-patch")).toHaveLength(3));
+		await waitFor(() => expect(screen.getByTestId("code-view").querySelectorAll('[data-partial="false"]')).toHaveLength(3));
+		const rows = screen.getAllByTestId("review-patch");
+		const scroll = screen.getByTestId("code-view");
+		scroll.scrollTop = 430;
+		let release = () => {};
+		const ready = new Promise<void>((resolve) => { release = resolve; });
+		postMock.mockImplementation(async (_url, init) => { await ready; return response(init.body.workspaceVersion, init.body.paths); });
+		view.rerender(pane({ ...data, workspaceVersion: "workspace-2", files: [...data.files] }));
+		expect(screen.getAllByTestId("review-patch")).toEqual(rows);
+		expect(screen.getByTestId("code-view")).toBe(scroll);
+		expect(scroll.scrollTop).toBe(430);
+		expect(scroll.querySelectorAll('[data-partial="false"]')).toHaveLength(3);
+		expect(screen.getByRole("button", { name: "Expand src/App.tsx" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Collapse package-lock.json" })).toHaveAttribute("aria-expanded", "true");
+		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
+		// Another edit can arrive before the previous version has finished loading.
+		view.rerender(pane({ ...data, workspaceVersion: "workspace-3" }));
+		expect(screen.getAllByTestId("review-patch")).toEqual(rows);
+		await act(async () => release());
+		await waitFor(() => expect(screen.getAllByTestId("review-patch").every((row) => row.textContent?.includes("workspace-3"))).toBe(true));
+		expect(screen.getAllByTestId("review-patch")).toEqual(rows);
+		expect(screen.getByRole("button", { name: "Expand src/App.tsx" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.getByRole("button", { name: "Collapse package-lock.json" })).toHaveAttribute("aria-expanded", "true");
+	});
+
+	it.each(["empty", "error", "stale"])("retains pending rows when batch membership changes, then handles a %s response", async (outcome) => {
+		const data = workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false }]);
+		const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+		const invalidate = vi.spyOn(client, "invalidateQueries");
+		const pane = (target = reviewTarget(data)) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={annotation()} target={target} filter="" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane());
+		const row = await screen.findByTestId("review-patch");
+		let release = () => {};
+		const ready = new Promise<void>((resolve) => { release = resolve; });
+		postMock.mockImplementation(async () => {
+			await ready;
+			if (outcome === "stale") throw new WorkspaceRequestError("snapshot changed", "WORKSPACE_SNAPSHOT_STALE", 409);
+			if (outcome === "error") throw new Error("refresh failed");
+			return { data: { sessionId: "sess-1", workspaceVersion: "workspace-2", groups: [] } };
+		});
+		const target = { ...reviewTarget(data), workspaceVersion: "workspace-2", files: [...data.files, { ...data.files[0], path: "README.md" }] };
+		view.rerender(pane(target));
+		expect(screen.getByTestId("review-patch")).toBe(row);
+		expect(screen.getByRole("checkbox", { name: "Mark README.md as viewed" })).toBeInTheDocument();
+		await act(async () => release());
+		if (outcome === "stale") {
+			await screen.findByText("snapshot changed");
+			expect(screen.getByTestId("review-patch")).toBe(row);
+			expect(invalidate).toHaveBeenCalledWith({ queryKey: ["session-workspace-files", "sess-1"] });
+			return;
+		}
+		await waitFor(() => expect(screen.queryByTestId("review-patch")).not.toBeInTheDocument(), { timeout: 5000 });
+		if (outcome === "error") expect(screen.getByText("refresh failed")).toBeInTheDocument();
+	});
+
+	it("removes disappeared files and gives new deferred files their default state during refresh", async () => {
+		const data = workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false }]);
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (manifest = data) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={annotation()} target={reviewTarget(manifest)} filter="" sessionId="sess-1" split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane());
+		await screen.findByTestId("review-patch");
+		postMock.mockImplementation(() => new Promise(() => {}));
+		const next = workspace([{ ...data.files[0], path: "package-lock.json" }]);
+		view.rerender(pane({ ...next, workspaceVersion: "workspace-2" }));
+		expect(screen.queryByTestId("review-patch")).not.toBeInTheDocument();
+		expect(screen.queryByRole("checkbox", { name: "Mark src/App.tsx as viewed" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Expand package-lock.json" })).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it.each(["host", "session", "selection"])("never retains another %s's pending diff", async (change) => {
+		const target = reviewTarget(workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false }]));
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const pane = (changed = false) => <QueryClientProvider client={client}><TooltipProvider><WorkspaceReviewPane annotation={annotation()} target={changed && change === "selection" ? { ...target, key: "other", selectionKey: "other", commitShas: ["other"] } : target} filter="" hostId={changed && change === "host" ? "host-b" : "host-a"} sessionId={changed && change === "session" ? "sess-2" : "sess-1"} split={false} /></TooltipProvider></QueryClientProvider>;
+		const view = render(pane());
+		await screen.findByTestId("review-patch");
+		postMock.mockImplementation(() => new Promise(() => {}));
+		view.rerender(pane(true));
+		expect(screen.queryByTestId("review-patch")).not.toBeInTheDocument();
 	});
 
 	it("requests grouped patches and renders a continuous review for a selected commit", async () => {
