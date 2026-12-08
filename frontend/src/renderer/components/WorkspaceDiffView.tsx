@@ -651,11 +651,13 @@ function LineFeedbackButton({
 // and the Pierre-backed viewers. Pierre only provides the hovered-line slot;
 // the control, styling, and annotation behavior remain AO-owned.
 export function LineFeedbackButtonControl({
+	disabled = false,
 	expanded = false,
 	gutter = false,
 	label,
 	onClick,
 }: {
+	disabled?: boolean;
 	expanded?: boolean;
 	gutter?: boolean;
 	label: string;
@@ -663,6 +665,7 @@ export function LineFeedbackButtonControl({
 }) {
 	return (
 		<Button
+			disabled={disabled}
 			aria-label={label}
 			aria-expanded={expanded || undefined}
 			className={cn(
