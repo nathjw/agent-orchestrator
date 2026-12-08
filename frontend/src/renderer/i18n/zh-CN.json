@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "隐藏暂停中的任务",
 	"taskPresentation.badge": "任务类型：{{type}}",
 	"taskPresentation.filter": "按任务类型筛选",
 	"taskPresentation.allTypes": "所有任务类型",

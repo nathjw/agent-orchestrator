@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "Hide on-hold tasks",
 	"taskPresentation.badge": "Task type: {{type}}",
 	"taskPresentation.filter": "Filter by task type",
 	"taskPresentation.allTypes": "All task types",

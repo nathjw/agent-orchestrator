@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "Скрыть отложенные задачи",
 	"taskPresentation.badge": "Тип задачи: {{type}}",
 	"taskPresentation.filter": "Фильтр по типу задачи",
 	"taskPresentation.allTypes": "Все типы задач",

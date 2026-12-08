@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "Zurückgestellte Aufgaben ausblenden",
 	"taskPresentation.badge": "Aufgabentyp: {{type}}",
 	"taskPresentation.filter": "Nach Aufgabentyp filtern",
 	"taskPresentation.allTypes": "Alle Aufgabentypen",

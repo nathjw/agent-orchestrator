@@ -248,3 +248,45 @@ it("filters saved task types without changing columns or leaking the selection t
  expect(screen.getByRole("combobox",{name:"Filter by task type"})).toHaveValue("all");
  expect(screen.getByRole("button",{name:"Fix billing"})).toBeVisible();
 });
+
+
+it("hides held tasks across lanes, combines with task type, and restores them when unchecked", () => {
+	mocks.workspaces["box-a"].sessions = [
+		{ ...worker("box-a", "Active task"), taskLifecycle: "open" },
+		{ ...worker("box-a", "Held implementation"), id: "held", taskLifecycle: "on_hold", kanbanColumn: "building" },
+		{ ...worker("box-a", "Held review"), id: "held-review", taskType: "pr_review", taskLifecycle: "on_hold", kanbanColumn: "ready" },
+	];
+	renderBoard("box-a");
+	const checkbox = screen.getByRole("checkbox", { name: "Hide on-hold tasks" });
+	expect(checkbox).not.toBeChecked();
+	expect(screen.getByRole("button", { name: "Held implementation" })).toBeVisible();
+	expect(screen.getByRole("button", { name: "Held review" })).toBeVisible();
+	fireEvent.click(checkbox);
+	expect(checkbox).toBeChecked();
+	expect(screen.queryByRole("button", { name: "Held implementation" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Held review" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Active task" })).toBeVisible();
+	fireEvent.change(screen.getByRole("combobox", { name: "Filter by task type" }), { target: { value: "pr_review" } });
+	expect(screen.queryByRole("button", { name: "Active task" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Held review" })).toBeNull();
+	fireEvent.click(checkbox);
+	expect(screen.getByRole("button", { name: "Held review" })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Held implementation" })).toBeNull();
+	expect(mocks.remotePost).not.toHaveBeenCalled();
+});
+
+it.each(["host", "project"])("does not apply the hold filter to a different %s without remounting", (scope) => {
+	mocks.workspaces["box-a"].sessions = [{ ...worker("box-a", "Held task"), taskLifecycle: "on_hold" }];
+	mocks.workspaces["box-b"].sessions = [{ ...worker("box-b", "Held task"), taskLifecycle: "on_hold" }];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	clients.push(client);
+	const view = (hostId: string, projectId: string) => <QueryClientProvider client={client}>
+		<TooltipProvider><SessionsBoard hostId={hostId} projectId={projectId} /></TooltipProvider>
+	</QueryClientProvider>;
+	const rendered = render(view("box-a", "shared"));
+	fireEvent.click(screen.getByRole("checkbox", { name: "Hide on-hold tasks" }));
+	expect(screen.queryByRole("button", { name: "Held task" })).toBeNull();
+	rendered.rerender(view(scope === "host" ? "box-b" : "box-a", scope === "project" ? "other" : "shared"));
+	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).not.toBeChecked();
+	expect(screen.getByRole("button", { name: "Held task" })).toBeVisible();
+});

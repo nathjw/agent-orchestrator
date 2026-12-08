@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "保留中のタスクを非表示",
 	"taskPresentation.badge": "タスクの種類：{{type}}",
 	"taskPresentation.filter": "タスクの種類で絞り込む",
 	"taskPresentation.allTypes": "すべての種類",
