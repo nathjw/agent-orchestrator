@@ -104,6 +104,13 @@ UPDATE cooperative_pauses SET state='cancelled',updated_at=sqlc.arg(now)
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
  AND state NOT IN ('resumed','cancelled');
 
+-- name: ListStoppedTaskUnboundSpawns :many
+SELECT w.id AS request_id, s.id AS session_id, s.session_mode AS mode
+FROM coordination_work_requests w JOIN sessions s ON s.client_request_id='work:'||w.id
+ AND s.client_request_hash=w.request_hash
+WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
+ AND w.operation='spawn' AND w.phase='pending' AND w.target_session_id='';
+
 -- name: SettleStoppedTaskCoordination :exec
 UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task stopped',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)) AND phase<>'finished';

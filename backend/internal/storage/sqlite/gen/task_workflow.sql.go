@@ -340,6 +340,43 @@ func (q *Queries) ListLatestTaskHoldMembers(ctx context.Context, taskID string) 
 	return items, nil
 }
 
+const listStoppedTaskUnboundSpawns = `-- name: ListStoppedTaskUnboundSpawns :many
+SELECT w.id AS request_id, s.id AS session_id, s.session_mode AS mode
+FROM coordination_work_requests w JOIN sessions s ON s.client_request_id='work:'||w.id
+ AND s.client_request_hash=w.request_hash
+WHERE (s.id=?1 OR s.task_parent_id=?1)
+ AND w.operation='spawn' AND w.phase='pending' AND w.target_session_id=''
+`
+
+type ListStoppedTaskUnboundSpawnsRow struct {
+	RequestID string
+	SessionID domain.SessionID
+	Mode      domain.SessionMode
+}
+
+func (q *Queries) ListStoppedTaskUnboundSpawns(ctx context.Context, taskID domain.SessionID) ([]ListStoppedTaskUnboundSpawnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStoppedTaskUnboundSpawns, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStoppedTaskUnboundSpawnsRow{}
+	for rows.Next() {
+		var i ListStoppedTaskUnboundSpawnsRow
+		if err := rows.Scan(&i.RequestID, &i.SessionID, &i.Mode); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskCompletionCandidates = `-- name: ListTaskCompletionCandidates :many
 SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
 WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'

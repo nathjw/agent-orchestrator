@@ -313,6 +313,21 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
 					return err
 				}
+				// Spawn can finish before coordination binds its deferred input.
+				// Capture that exact client-request identity before settling the
+				// stopped task, so the pending prompt cannot survive the hold.
+				spawns, err := q.ListStoppedTaskUnboundSpawns(ctx, taskID)
+				if err != nil {
+					return err
+				}
+				for _, spawn := range spawns {
+					if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: spawn.RequestID, TargetSessionID: string(spawn.SessionID), TargetMode: string(domain.NormalizeSessionMode(spawn.Mode)), UpdatedAt: now}); err != nil {
+						return err
+					}
+					if err := captureCoordinationRecipient(ctx, q, spawn.RequestID, spawn.SessionID); err != nil {
+						return err
+					}
+				}
 				if err := q.SettleStoppedTaskCoordination(ctx, gen.SettleStoppedTaskCoordinationParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
 					return err
 				}
