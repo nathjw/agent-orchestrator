@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -283,16 +284,21 @@ func TestQueueCompletionRejectsHeldTaskAndActiveOperation(t *testing.T) {
 	}
 }
 func TestHoldDoesNotHideEarlierQueueFailure(t *testing.T) {
-	s, st, _, _, i, _ := heldQueueFixture(t)
-	if err := st.FinishCoordinationWork(t.Context(), domain.WorkQueueLeadRequestID(i.ID), "failed", "failed", "failed before hold", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
-	queueTaskCommand(t, st, i.LeadSessionID, domain.TaskReleaseHold)
-	sweep(t, s, 2)
-	i = read(t, s, i.ID)
-	if i.RootHoldOperationID != "" || !strings.HasPrefix(i.Error, manualInterventionPrefix) {
-		t.Fatalf("hold hid previous failure: %+v", i)
+	for _, outcome := range []string{"failed", "cancelled", "interrupted"} {
+		t.Run(outcome, func(t *testing.T) {
+			s, st, _, _, i, _ := heldQueueFixture(t)
+			if err := st.FinishCoordinationWork(t.Context(), domain.WorkQueueLeadRequestID(i.ID), outcome, "failed", "failed before hold", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
+			queueTaskCommand(t, st, i.LeadSessionID, domain.TaskReleaseHold)
+			sweep(t, s, 2)
+			i = read(t, s, i.ID)
+			if i.RootHoldOperationID != "" || !strings.HasPrefix(i.Error, manualInterventionPrefix) {
+				t.Fatalf("hold hid previous failure: %+v", i)
+			}
+
+		})
 	}
 }
 
@@ -415,5 +421,131 @@ func TestFailedHoldBeforeStoppingPreservesQueueRestoration(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func acceptHeldQueueTerminalRoot(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem) {
+	t.Helper()
+	rec, err := st.MutateSessionRecord(t.Context(), i.LeadSessionID, func(rec *domain.SessionRecord) (bool, error) {
+		rec.Metadata.RuntimeLaunchID = "hold-native-launch"
+		rec.Metadata.AgentSessionID = "hold-native-session"
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := domain.WorkQueueLeadRequestID(i.ID)
+	if started, err := st.BeginCoordinationDispatch(t.Context(), id, domain.SessionModeTUI, rec.Metadata.RuntimeLaunchID, time.Now()); err != nil || !started {
+		t.Fatal("dispatch", started, err)
+	}
+	signal := ports.ActivitySignal{CoordinationProtocol: 1, CoordinationID: domain.CoordinationWorkDeliveryID(id), Event: "user-prompt-submit", ProviderTurnID: "hold-native-turn", Timestamp: time.Now()}
+	if applied, err := st.UpdateSessionFromActivitySignalAndRecordCoordination(t.Context(), rec, rec.Revision, signal.CoordinationID, signal); err != nil || !applied {
+		t.Fatal("accept native work", applied, err)
+	}
+	root, found, err := st.GetCoordinationWork(t.Context(), id)
+	if err != nil || !found || root.Phase != "running" || root.TargetMode != domain.SessionModeTUI {
+		t.Fatalf("root=%+v found=%v err=%v", root, found, err)
+	}
+}
+func TestHeldInitializedLeadReleasesProjectStartupSlot(t *testing.T) {
+	s, st, rt, sessions, i, next := heldQueueFixture(t)
+	acceptHeldQueueTerminalRoot(t, st, i)
+	// Persist the reachable window after native acceptance but before starting
+	// reconciliation has acknowledged that initialized lead.
+	i = read(t, s, i.ID)
+	i.Phase = "starting"
+	i.DispatchAccepted = false
+	if err := st.UpdateWorkQueueItem(t.Context(), i); err != nil {
+		t.Fatal(err)
+	}
+	lane, err := s.AddLane(t.Context(), "p", "Independent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parallel := add(t, s, "other-lane", lane.ID)
+	queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
+	sweep(t, s, 6)
+	i = read(t, s, i.ID)
+	task, _, err := st.GetTaskWorkflow(t.Context(), i.LeadSessionID)
+	if err != nil || task.Lifecycle != domain.TaskOnHold || i.State != "in_progress" || i.Phase != "running" || !i.DispatchAccepted || read(t, s, next.ID).State != "pending" {
+		t.Fatalf("held lane/startup ownership: %+v task=%+v err=%v", i, task, err)
+	}
+	other := read(t, s, parallel.ID)
+	if other.State != "in_progress" || other.Phase != "running" || rt.launches != 2 {
+		t.Fatalf("held startup blocked other lane: %+v launches=%d", other, rt.launches)
+	}
+	if len(sessions.resumed) != 0 {
+		t.Fatal("holding restarted a controller")
+	}
+}
+
+type observedHoldStore struct {
+	*sqlite.Store
+	afterReservation func()
+}
+
+func (s observedHoldStore) BeginTaskOperation(ctx context.Context, id domain.SessionID, requestID string, command domain.TaskCommand, reason string, revision int64, now time.Time) (domain.TaskOperation, bool, error) {
+	op, created, err := s.Store.BeginTaskOperation(ctx, id, requestID, command, reason, revision, now)
+	if err == nil && created && s.afterReservation != nil {
+		s.afterReservation()
+	}
+	return op, created, err
+}
+func TestCoordinationObservationDuringHoldPreservesQueueProgress(t *testing.T) {
+	for _, phase := range []string{"reservation", "stopping"} {
+		t.Run(phase, func(t *testing.T) {
+			s, st, rt, sessions, i, _ := heldQueueFixture(t)
+			acceptHeldQueueTerminalRoot(t, st, i)
+			coord := coordination.New(coordination.Deps{Store: st, HoldWork: s.HoldWork})
+			id := domain.WorkQueueLeadRequestID(i.ID)
+			observed := false
+			observe := func() {
+				observed = true
+				if err := coord.Process(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				root, _, err := st.GetCoordinationWork(t.Context(), id)
+				if err != nil || root.Phase != "running" {
+					t.Fatalf("observer settled root before hold owned its outcome: %+v %v", root, err)
+				}
+			}
+			store := observedHoldStore{Store: st}
+			effects := queueHoldEffects{store: st}
+			if phase == "reservation" {
+				store.afterReservation = observe
+			} else {
+				effects.beforeStop = observe
+			}
+			task, _, err := st.GetTaskWorkflow(t.Context(), i.LeadSessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = taskworkflow.New(store, effects).Run(t.Context(), taskworkflow.Request{TaskID: i.LeadSessionID, RequestID: "observed-hold", Command: domain.TaskHold, ExpectedRevision: task.Revision})
+			if err != nil || !observed {
+				t.Fatal("hold observation", observed, err)
+			}
+			root, _, err := st.GetCoordinationWork(t.Context(), id)
+			if err != nil || root.Outcome != "interrupted" {
+				t.Fatalf("hold lost interruption: %+v %v", root, err)
+			}
+			queueTaskCommand(t, st, i.LeadSessionID, domain.TaskReleaseHold)
+			sweep(t, s, 3)
+			i = read(t, s, i.ID)
+			if i.Error != "" || i.Phase != "running" || i.RuntimeFailures != 0 {
+				t.Fatalf("hold became queue failure: %+v", i)
+			}
+			if _, err := sessions.ResumeAgent(t.Context(), i.LeadSessionID); err != nil {
+				t.Fatal(err)
+			}
+			rt.ready[i.ID] = true
+			sweep(t, s, 2)
+			if read(t, s, i.ID).State != "completed" {
+				t.Fatal("explicit new work could not complete")
+			}
+			requests, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID)
+			if err != nil || len(requests) != 1 || requests[0].Outcome != "interrupted" {
+				t.Fatalf("original request replayed: %+v %v", requests, err)
+			}
+		})
 	}
 }

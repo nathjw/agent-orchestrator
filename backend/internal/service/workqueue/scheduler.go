@@ -570,6 +570,23 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	// turning the intentional interruption into a permanent startup failure.
 	if found && q.Running && !i.CancelRequested && i.Phase != "stopping" &&
 		(lead.TaskLifecycle == domain.TaskOnHold || lead.TaskOperationID != "") {
+		if i.Phase == "starting" {
+			root, found, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
+			if err != nil {
+				return false, err
+			}
+			if found && root.TargetSessionID == lead.ID && (root.Phase == "running" || root.Phase == "finished") {
+				// The initialized lead owns its lane, not the project's startup
+				// slot. Record its receipt even while execution remains held.
+				i.LeadSessionID = lead.ID
+				if root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
+					i.Phase, i.Error = "blocked", "Task startup failed: "+root.ErrorMessage
+				} else {
+					i.Phase, i.DispatchAccepted = "running", true
+				}
+				return s.saveRestoration(ctx, i)
+			}
+		}
 		return false, nil
 	}
 	if found && i.LeadSessionID != lead.ID {

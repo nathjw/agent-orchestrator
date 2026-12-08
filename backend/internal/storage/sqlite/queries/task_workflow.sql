@@ -147,3 +147,12 @@ UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now)
 WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ));
+
+-- name: TaskHoldOwnsCoordinationWork :one
+SELECT EXISTS(
+ SELECT 1 FROM coordination_work_requests w
+ JOIN sessions target ON target.id=w.target_session_id
+ JOIN task_operations op ON op.task_id=COALESCE(target.task_parent_id,target.id)
+ WHERE w.id=sqlc.arg(request_id) AND op.command='hold'
+ AND op.phase NOT IN ('succeeded','failed','cancelled')
+) AS held;

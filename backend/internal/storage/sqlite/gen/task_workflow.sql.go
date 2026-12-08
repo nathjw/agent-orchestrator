@@ -577,6 +577,23 @@ func (q *Queries) TaskHasUnsettledWork(ctx context.Context, taskID domain.Sessio
 	return unsettled, err
 }
 
+const taskHoldOwnsCoordinationWork = `-- name: TaskHoldOwnsCoordinationWork :one
+SELECT EXISTS(
+ SELECT 1 FROM coordination_work_requests w
+ JOIN sessions target ON target.id=w.target_session_id
+ JOIN task_operations op ON op.task_id=COALESCE(target.task_parent_id,target.id)
+ WHERE w.id=?1 AND op.command='hold'
+ AND op.phase NOT IN ('succeeded','failed','cancelled')
+) AS held
+`
+
+func (q *Queries) TaskHoldOwnsCoordinationWork(ctx context.Context, requestID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskHoldOwnsCoordinationWork, requestID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const taskOperationMembersStopped = `-- name: TaskOperationMembersStopped :one
 SELECT NOT EXISTS (
  SELECT 1 FROM sessions s LEFT JOIN task_operation_members m

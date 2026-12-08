@@ -107,6 +107,13 @@ func (s *Store) ForwardWorkQueueContinuation(ctx context.Context, id string) err
 }
 
 func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, error) {
+	// A task hold owns interruption settlement from reservation through commit.
+	// Observation of its execution fence must not cancel the receipt first.
+	// This check shares the outcome transaction, including native stop hooks.
+	held, err := q.TaskHoldOwnsCoordinationWork(ctx, id)
+	if err != nil || held {
+		return held, err
+	}
 	item, err := q.FindWorkQueueItemForRequest(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
