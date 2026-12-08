@@ -57,6 +57,12 @@ func TestTaskWorkflowHTTPUsesRevisionAndRequestIdentity(t *testing.T) {
 	if status != 200 || svc.request.TaskID != "ao-1" || svc.request.ExpectedRevision != 12 || svc.request.RequestID != "accept-1" {
 		t.Fatalf("command %d %s %+v", status, body, svc.request)
 	}
+	for _, command := range []string{"hold", "release_hold"} {
+		body, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow", `{"requestId":"hold-request","command":"`+command+`","expectedRevision":12}`)
+		if status != 200 || string(svc.request.Command) != command || svc.request.ExpectedRevision != 12 {
+			t.Fatalf("hold command %s: %d %s %+v", command, status, body, svc.request)
+		}
+	}
 	svc.conflict = true
 	body, status, _ = doRequest(t, server, http.MethodPost, "/api/v1/sessions/ao-1/workflow", payload)
 	if status != 409 || !strings.Contains(string(body), "TASK_CHANGED") {

@@ -1,3 +1,5 @@
+import { SessionContextMenuItems } from "../../renderer/components/SessionContextMenuItems";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../../renderer/components/ui/context-menu";
 import { taskTypeLabels } from "../../renderer/hooks/useTaskTypes";
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { Package } from "../../renderer/components/app-icons";
@@ -165,7 +167,7 @@ export function ThinSidebar(props: Props) {
 	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession) => (
 		<RemoteSessionRow
 			key={session.id}
-			session={session}
+			session={{ ...session, hostId: workspace.hostId }}
 			active={!panel && activeHostId === workspace.hostId && activeSessionId === session.id}
 			onOpen={() => props.onSession(workspace.id, session.id, workspace.hostId!)}
 		/>
@@ -434,7 +436,11 @@ export function ThinSidebar(props: Props) {
 														onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID, item.hostId)} disabled={item.status !== "connected"} label={`Standalone artifacts on ${item.label}`} />
 												</SidebarMenuSubItem></SidebarMenuSub></SidebarMenuItem>
 												{scratchpads.map((workspace) => <SidebarMenuItem key={workspace.id}>
-													<SidebarMenuSub className="mx-0 border-0 px-0">{workspace.sessions.filter((session) => !session.isTerminated).map((session) => renderSession(workspace, session))}</SidebarMenuSub>
+													<SidebarMenuSub className="mx-0 border-0 px-0"><ProjectSessions
+                                                        sessions={workspace.sessions} searching={Boolean(query)}
+                                                        selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+                                                        renderSession={(session) => renderSession(workspace, session)}
+                                                    /></SidebarMenuSub>
 												</SidebarMenuItem>)}
 											</SidebarMenu>
 										</div>
@@ -503,6 +509,8 @@ function RemoteSessionRow({
 	}, [session, active, markRead]);
 	return (
 		<SidebarMenuSubItem>
+			<ContextMenu>
+			<ContextMenuTrigger asChild>
 			<button
 				type="button"
 				aria-label={session.title}
@@ -538,6 +546,9 @@ function RemoteSessionRow({
 				{!orchestrator ? <TaskTypeBadge type={session.taskType} compact /> : null}
 				{orchestrator && indicator && <SessionStatusDot session={session} indicator={indicator} />}
 			</button>
+			</ContextMenuTrigger>
+			<ContextMenuContent><SessionContextMenuItems session={session} /></ContextMenuContent>
+			</ContextMenu>
 		</SidebarMenuSubItem>
 	);
 }

@@ -1276,7 +1276,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
-		!taskAgents.selected && !session.taskAgentLocked && !session.taskAgentArchived && !session.taskAgentStopPending && !(session.taskParentId && sessionAgentExited(session)) &&
+		session.taskLifecycle !== "on_hold" && !taskAgents.selected && !session.taskAgentLocked && !session.taskAgentArchived && !session.taskAgentStopPending && !(session.taskParentId && sessionAgentExited(session)) &&
 		(hostId ? Boolean(remoteBase) : daemonStatus.state === "ready") &&
 		routedTerminalTarget.kind === "worker" &&
 		(!activeShellTerminalHandleId ||
@@ -2340,7 +2340,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 									accountMoveQueues={interfaceUi.accountMoveQueues}
 									arriving={interfaceUi.optimisticTarget === "chat"}
 									agentResuming={quietResume}
-									newWorkDisabled={interfaceUi.newWorkDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
+									newWorkDisabled={interfaceUi.newWorkDisabled || taskAgents.selected || Boolean(session?.taskLifecycle === "on_hold" || session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									interfaceSwitch={{ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }}
 									onOpenShell={addShellTerminal}
@@ -2366,7 +2366,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 							) : (
 								<CenterPane
 									hostId={hostId}
-									agentInputDisabled={interfaceUi.agentInputDisabled || taskAgents.selected || Boolean(session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
+									agentInputDisabled={interfaceUi.agentInputDisabled || taskAgents.selected || Boolean(session?.taskLifecycle === "on_hold" || session?.taskAgentLocked || session?.taskAgentArchived || session?.taskAgentStopPending)}
 									terminalBooting={interfaceUi.optimisticTarget === "tui"}
 									terminalSwitchingLabel={accountSwitchingLabel}
 									daemonReady={hostId ? Boolean(remoteBase) : daemonStatus.state === "ready"}

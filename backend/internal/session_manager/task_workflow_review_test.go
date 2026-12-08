@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 func workflowReviewFixture(t *testing.T) (*Manager, *sqlite.Store, *lifecycle.Manager, *fakeRuntime, domain.SessionRecord) {
@@ -299,4 +300,80 @@ func TestPRCompletionSweepOnlyIncludesImplementation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTaskHoldRejectsAsyncProvisioningWithoutCancellingStartup(t *testing.T) {
+	m, st, _, _, _ := archiveChatFixture(t)
+	close(st.proceed)
+	ws := &pausedTaskWorkspace{fakeWorkspace: &fakeWorkspace{path: t.TempDir()}, entered: make(chan context.Context, 1), release: make(chan struct{})}
+	m.workspace = ws
+	deferred := deferredBackground(m)
+	rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat, Prompt: "start work", Async: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.asyncChatSpawnsMu.Lock()
+	run := m.asyncChatSpawns[rec.ID]
+	m.asyncChatSpawnsMu.Unlock()
+	go (*deferred)[0]()
+	workerCtx := <-ws.entered
+	defer func() { run.cancel(); close(ws.release); <-run.done }()
+	task, _, err := st.GetTaskWorkflow(t.Context(), rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stale := range []bool{true, false} {
+		revision := task.Revision
+		want := domain.ErrTaskUnsettled
+		if stale {
+			revision--
+			want = domain.ErrTaskChanged
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: rec.ID, RequestID: "hold-startup", Command: domain.TaskHold, ExpectedRevision: revision})
+		cancel()
+		if !errors.Is(err, want) {
+			t.Fatalf("stale=%v hold error=%v want=%v", stale, err, want)
+		}
+		if workerCtx.Err() != nil {
+			t.Fatal("refused hold cancelled startup")
+		}
+		current, _, err := st.GetTaskWorkflow(t.Context(), rec.ID)
+		if err != nil || current.Revision != task.Revision || current.Operation != nil || current.Lifecycle != domain.TaskOpen {
+			t.Fatalf("refused hold mutated task: %+v %v", current, err)
+		}
+	}
+}
+
+func TestTaskHoldRejectsBusyChildWithoutStoppingParent(t *testing.T) {
+	m, st, chat, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	if err := m.beginAgentOperation(t.Context(), ids[1], agentOperationTaskAgent); err != nil {
+		t.Fatal(err)
+	}
+	defer m.endAgentOperation(ids[1], agentOperationTaskAgent)
+	task, _, err := st.GetTaskWorkflow(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: ids[0], RequestID: "hold-busy-child", Command: domain.TaskHold, ExpectedRevision: task.Revision})
+	if !errors.Is(err, domain.ErrTaskUnsettled) {
+		t.Fatalf("hold busy child: %v", err)
+	}
+	current, _, err := st.GetTaskWorkflow(t.Context(), ids[0])
+	if err != nil || current.Operation != nil || current.Lifecycle != domain.TaskOpen || current.Revision != task.Revision {
+		t.Fatalf("refused hold mutated task: %+v %v", current, err)
+	}
+	for _, id := range ids {
+		if !chat.HasLiveChatController(id) {
+			t.Fatalf("refused hold stopped %s", id)
+		}
+	}
+	// Preparation must release the parent's lease when child admission fails.
+	if err := m.beginAgentOperation(t.Context(), ids[0], agentOperationTaskAgent); err != nil {
+		t.Fatal(err)
+	}
+	m.endAgentOperation(ids[0], agentOperationTaskAgent)
 }

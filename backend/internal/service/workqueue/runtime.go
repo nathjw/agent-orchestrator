@@ -45,7 +45,10 @@ type Runtime interface {
 }
 
 type runtimeStore interface {
+	WorkQueueRestorationContext(context.Context, domain.WorkQueueItem) (context.Context, error)
+	ValidateWorkQueueRestoration(context.Context) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
+	ListLatestTaskHoldMembers(context.Context, domain.SessionID) ([]domain.TaskStoppedMember, error)
 	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
 	ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error)
 	GetPRLastNudgeSignature(context.Context, string) (string, error)
@@ -258,15 +261,37 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 }
 
 // Resume restores only captured controllers and interrupted assignments.
-func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if i.State == "completed" {
-		current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) (err error) {
+	current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if found {
+		if i.State == "completed" && strings.HasPrefix(current.Error, manualInterventionPrefix) {
+			return domain.ErrWorkQueueConflict
+		}
+		ctx, err = r.Store.WorkQueueRestorationContext(ctx, current)
 		if err != nil {
 			return err
 		}
-		if found && strings.HasPrefix(current.Error, manualInterventionPrefix) {
-			return domain.ErrWorkQueueConflict
-		}
+		// Service adapters may map admission conflicts to API errors. Preserve
+		// queue conflict semantics so an intentional hold costs no retry budget.
+		defer func() {
+			if err != nil {
+				if stale := r.Store.ValidateWorkQueueRestoration(ctx); stale != nil {
+					err = stale
+				}
+			}
+		}()
+		i.LastTaskHoldAt, i.RootHoldOperationID = current.LastTaskHoldAt, current.RootHoldOperationID
+	}
+	guarded := found
+	workflow, exists, err := r.Store.GetTaskWorkflow(ctx, i.LeadSessionID)
+	if err != nil {
+		return err
+	}
+	if exists && (workflow.Lifecycle == domain.TaskOnHold || workflow.Operation != nil) {
+		return errRecoveryPending
 	}
 	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
 	if err != nil {
@@ -275,8 +300,10 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if snapshot.Cancelled {
 		return domain.ErrWorkQueueConflict
 	}
-	if !found {
-		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
+	// A task hold supersedes a queue stop. Release only makes the task active;
+	// it does not authorize replaying the old interrupted inputs or controllers.
+	if i.LastTaskHoldAt != nil && found && !snapshot.CapturedAt.After(*i.LastTaskHoldAt) {
+		return r.Store.ClearWorkQueuePause(ctx, i.ID)
 	}
 	if snapshot.Stopped {
 		// Invalidate shutdown before any controller can restart. Retain the
@@ -297,28 +324,25 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			return fmt.Errorf("request %s has uncertain delivery; inspect its history and cancel the item rather than retrying unproven input", w.ID)
 		}
 	}
-	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
-		return err
-	}
-
 	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
 	if err != nil {
 		return err
 	}
 	if !found {
-		for _, w := range requests {
-			if w.Phase != "finished" && w.TargetSessionID != "" {
-				snapshot.Agents = append(snapshot.Agents, w.TargetSessionID)
-			}
+		snapshot, err = r.inferResumeSnapshot(ctx, i, rows, requests)
+		if err != nil {
+			return err
 		}
-		for _, rec := range rows {
-			if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
-				continue
-			}
-			if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
-				snapshot.Agents = append(snapshot.Agents, rec.ID)
-				snapshot.Active = append(snapshot.Active, rec.ID)
-			}
+		if i.LastTaskHoldAt != nil && len(snapshot.Agents) == 0 {
+			return nil
+		}
+	}
+	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
+		return err
+	}
+	if guarded {
+		if err := r.Store.ValidateWorkQueueRestoration(ctx); err != nil {
+			return err
 		}
 	}
 	resume := map[domain.SessionID]bool{}
@@ -387,7 +411,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
-	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" {
+	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
 			return err
@@ -425,7 +449,7 @@ func (r SessionRuntime) ready(ctx context.Context, i domain.WorkQueueItem, compl
 	if err != nil {
 		return false, err
 	}
-	if task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
+	if task.TaskLifecycle == domain.TaskOnHold || task.TaskCostLimitReached || task.Metadata.ConversationCheckpointUnsettled {
 		return false, nil
 	}
 	if task.TaskType.WithDefault() == domain.TaskPlanning {
@@ -809,4 +833,52 @@ func (r SessionRuntime) ValidateReviewTarget(ctx context.Context, project domain
 		return fmt.Errorf("PR target validation is unavailable on this host")
 	}
 	return validator.ValidateReviewTarget(ctx, project, settings)
+}
+
+// Only an interrupted initial request can be settled by an intentional hold.
+// A failure that preceded the hold still requires its ordinary recovery.
+func intentionallyHeldRoot(i domain.WorkQueueItem, root domain.CoordinationWork) bool {
+	return i.RootHoldOperationID != "" && root.Outcome == "interrupted"
+}
+
+// Without a shutdown snapshot, current generations and unfinished inputs can
+// prove post-hold work. A historical hold is not evidence about a later crash.
+func (r SessionRuntime) inferResumeSnapshot(ctx context.Context, i domain.WorkQueueItem, rows []domain.SessionRecord, requests []domain.CoordinationWork) (domain.WorkQueuePause, error) {
+	snapshot := domain.WorkQueuePause{}
+	held := map[domain.SessionID]domain.TaskStoppedMember{}
+	if i.LastTaskHoldAt == nil {
+		snapshot.Agents = []domain.SessionID{i.LeadSessionID}
+	} else {
+		snapshot.CapturedAt = *i.LastTaskHoldAt
+		members, err := r.Store.ListLatestTaskHoldMembers(ctx, i.LeadSessionID)
+		if err != nil {
+			return snapshot, err
+		}
+		for _, member := range members {
+			held[member.SessionID] = member
+		}
+	}
+	for _, w := range requests {
+		if w.Phase != "finished" && w.TargetSessionID != "" &&
+			(i.LastTaskHoldAt == nil || w.CreatedAt.After(*i.LastTaskHoldAt)) {
+			snapshot.Agents = append(snapshot.Agents, w.TargetSessionID)
+		}
+	}
+	for _, rec := range rows {
+		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+			continue
+		}
+		member, wasHeld := held[rec.ID]
+		if wasHeld && member.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID && member.ControllerGeneration == rec.Metadata.ControllerGeneration {
+			continue // This exact generation has a confirmed hold stop receipt.
+		}
+		if i.LastTaskHoldAt != nil && (rec.ID == i.LeadSessionID || wasHeld) {
+			snapshot.Agents = append(snapshot.Agents, rec.ID)
+		}
+		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
+			snapshot.Agents = append(snapshot.Agents, rec.ID)
+			snapshot.Active = append(snapshot.Active, rec.ID)
+		}
+	}
+	return snapshot, nil
 }

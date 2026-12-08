@@ -1088,7 +1088,6 @@ type TaskOperation struct {
 	TaskID      string
 	RequestID   string
 	RequestHash string
-	Command     string
 	Phase       string
 	Epoch       int64
 	Revision    int64
@@ -1096,6 +1095,7 @@ type TaskOperation struct {
 	Error       string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	Command     string
 }
 
 type TaskOperationMember struct {
@@ -1122,8 +1122,6 @@ type TaskTerminalInput struct {
 
 type TaskWorkflow struct {
 	TaskID                   string
-	Lifecycle                string
-	PreviousLifecycle        string
 	Epoch                    int64
 	Revision                 int64
 	CompletionReason         string
@@ -1131,6 +1129,8 @@ type TaskWorkflow struct {
 	UpdatedAt                time.Time
 	DeliveryAfter            sql.NullTime
 	ReviewAutoArchiveOnMerge bool
+	Lifecycle                string
+	PreviousLifecycle        string
 }
 
 type UsageBinding struct {
@@ -1241,6 +1241,8 @@ type WorkQueueItem struct {
 	PRCycle                 int64
 	FollowupFailureRevision int64
 	OriginalLaneID          string
+	RootHoldOperationID     string
+	LastTaskHoldAt          sql.NullTime
 }
 
 type WorkQueueLane struct {

@@ -66,6 +66,7 @@ func TestReadyRequiresTaskPRReviewAndSettledOwnedWork(t *testing.T) {
 		want   bool
 	}{
 		{"explicit checkpoint pause", func(_ *readySessions, s *readyStore) { s.paused = true }, false},
+		{"task on hold", func(s *readySessions, _ *readyStore) { s.task.TaskLifecycle = domain.TaskOnHold }, false},
 		{"cost limit reached", func(s *readySessions, _ *readyStore) { s.task.TaskCostLimitReached = true }, false},
 		{"approved current head", func(*readySessions, *readyStore) {}, true},
 		{"no PR is not ready", func(s *readySessions, _ *readyStore) { s.task.PRs = nil }, false},
@@ -139,6 +140,12 @@ type resumeStore struct {
 	cleared  bool
 }
 
+func (s *resumeStore) GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error) {
+	return domain.TaskWorkflow{Lifecycle: domain.TaskOpen}, true, nil
+}
+func (s *resumeStore) GetWorkQueueItem(context.Context, string) (domain.WorkQueueItem, bool, error) {
+	return domain.WorkQueueItem{}, false, nil
+}
 func (s *resumeStore) GetWorkQueuePause(context.Context, string) (domain.WorkQueuePause, bool, error) {
 	return s.snapshot, true, nil
 }

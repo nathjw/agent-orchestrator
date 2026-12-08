@@ -442,3 +442,12 @@ Pending work, stop/pause/lock and cost holds still apply. Queue planning needs n
 PR or completion of proposed implementation work to release its lane after
 accepted settlement. Reopen a completed task before a later planning cycle;
 old results remain historical and do not satisfy that cycle's delivery.
+
+## Put unfinished work on hold
+
+`ao session workflow SESSION hold` confirms a stop for all task agents and keeps
+its workspace and history. Automatic work and auto-archive remain blocked. If
+stopping is uncertain, inspect workflow and use `recover`; do not bypass ownership.
+`ao session workflow SESSION release_hold` moves it back to active without starting
+agents or replaying cancelled input. Only release a hold when the user asks to
+continue that task. An archived held task restores to On hold.

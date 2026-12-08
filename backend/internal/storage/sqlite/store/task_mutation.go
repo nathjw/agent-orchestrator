@@ -120,6 +120,10 @@ func (s *Store) TryAcquireTaskMutation(ctx context.Context, id domain.SessionID)
 	if err != nil {
 		return nil, nil, err
 	}
+	if err := verifyWorkQueueRestoration(scoped, s.qr); err != nil {
+		release()
+		return nil, nil, err
+	}
 	if err := verifyTaskMutation(scoped, s.qr, id); err != nil {
 		release()
 		return nil, nil, err
@@ -301,6 +305,9 @@ func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.Sessi
 }
 
 func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+		return err
+	}
 	budget, err := q.GetTaskCostLimit(ctx, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

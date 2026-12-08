@@ -143,6 +143,9 @@ func TestForkBaselineRejectsUnsupportedVersions(t *testing.T) {
 	for _, version := range []int64{forkMinimumSourceVersion - 1, int64(99999999999999999)} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			db := openMigratedTestDBIn(t, t.TempDir())
+			// Model a database whose effective schema is unsupported. Leaving
+			// earlier applied rows makes MAX(version_id) a supported version.
+			forkExec(t, db, `DELETE FROM goose_db_version WHERE id<>(SELECT MAX(id) FROM goose_db_version)`)
 			forkExec(t, db, `UPDATE goose_db_version SET version_id=? WHERE id=(SELECT MAX(id) FROM goose_db_version)`, version)
 			if err := migrate(db); err == nil {
 				t.Fatalf("accepted schema %d", version)

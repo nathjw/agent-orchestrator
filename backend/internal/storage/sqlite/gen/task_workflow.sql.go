@@ -17,7 +17,7 @@ const advanceTaskOperation = `-- name: AdvanceTaskOperation :one
 UPDATE task_operations SET phase = ?1, error = ?2,
  revision = revision+1,updated_at = ?3
 WHERE id = ?4 AND revision = ?5
-RETURNING id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at
+RETURNING id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command
 `
 
 type AdvanceTaskOperationParams struct {
@@ -42,7 +42,6 @@ func (q *Queries) AdvanceTaskOperation(ctx context.Context, arg AdvanceTaskOpera
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -50,6 +49,7 @@ func (q *Queries) AdvanceTaskOperation(ctx context.Context, arg AdvanceTaskOpera
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
@@ -101,8 +101,26 @@ func (q *Queries) ConfirmTaskOperationMemberStopped(ctx context.Context, arg Con
 	return result.RowsAffected()
 }
 
+const fenceWorkQueueTaskHold = `-- name: FenceWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=?1
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=?2 OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=?2 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+))
+`
+
+type FenceWorkQueueTaskHoldParams struct {
+	Now    time.Time
+	TaskID string
+}
+
+func (q *Queries) FenceWorkQueueTaskHold(ctx context.Context, arg FenceWorkQueueTaskHoldParams) error {
+	_, err := q.db.ExecContext(ctx, fenceWorkQueueTaskHold, arg.Now, arg.TaskID)
+	return err
+}
+
 const getActiveTaskOperation = `-- name: GetActiveTaskOperation :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled')
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE task_id = ? AND phase NOT IN ('succeeded','failed','cancelled')
 `
 
 func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (TaskOperation, error) {
@@ -113,7 +131,6 @@ func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (Ta
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -121,12 +138,13 @@ func (q *Queries) GetActiveTaskOperation(ctx context.Context, taskID string) (Ta
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskOperation = `-- name: GetTaskOperation :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE id = ?
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE id = ?
 `
 
 func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperation, error) {
@@ -137,7 +155,6 @@ func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperatio
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -145,12 +162,13 @@ func (q *Queries) GetTaskOperation(ctx context.Context, id string) (TaskOperatio
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskOperationByRequest = `-- name: GetTaskOperationByRequest :one
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE request_id = ?
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE request_id = ?
 `
 
 func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID string) (TaskOperation, error) {
@@ -161,7 +179,6 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -169,12 +186,13 @@ func (q *Queries) GetTaskOperationByRequest(ctx context.Context, requestID strin
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const getTaskWorkflow = `-- name: GetTaskWorkflow :one
-SELECT task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge FROM task_workflows WHERE task_id = (
+SELECT task_id, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge, lifecycle, previous_lifecycle FROM task_workflows WHERE task_id = (
  SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id = ?1
 )
 `
@@ -184,8 +202,6 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 	var i TaskWorkflow
 	err := row.Scan(
 		&i.TaskID,
-		&i.Lifecycle,
-		&i.PreviousLifecycle,
 		&i.Epoch,
 		&i.Revision,
 		&i.CompletionReason,
@@ -193,13 +209,15 @@ func (q *Queries) GetTaskWorkflow(ctx context.Context, sessionID domain.SessionI
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
 		&i.ReviewAutoArchiveOnMerge,
+		&i.Lifecycle,
+		&i.PreviousLifecycle,
 	)
 	return i, err
 }
 
 const insertTaskOperation = `-- name: InsertTaskOperation :one
 INSERT INTO task_operations(id,task_id,request_id,request_hash,command,phase,epoch,reason,created_at,updated_at)
-VALUES(?,?,?,?,?,'requested',?,?,?,?) RETURNING id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at
+VALUES(?,?,?,?,?,'requested',?,?,?,?) RETURNING id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command
 `
 
 type InsertTaskOperationParams struct {
@@ -232,7 +250,6 @@ func (q *Queries) InsertTaskOperation(ctx context.Context, arg InsertTaskOperati
 		&i.TaskID,
 		&i.RequestID,
 		&i.RequestHash,
-		&i.Command,
 		&i.Phase,
 		&i.Epoch,
 		&i.Revision,
@@ -240,12 +257,13 @@ func (q *Queries) InsertTaskOperation(ctx context.Context, arg InsertTaskOperati
 		&i.Error,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Command,
 	)
 	return i, err
 }
 
 const listActiveTaskOperations = `-- name: ListActiveTaskOperations :many
-SELECT id, task_id, request_id, request_hash, command, phase, epoch, revision, reason, error, created_at, updated_at FROM task_operations WHERE phase NOT IN ('succeeded','failed','cancelled') ORDER BY created_at,id
+SELECT id, task_id, request_id, request_hash, phase, epoch, revision, reason, error, created_at, updated_at, command FROM task_operations WHERE phase NOT IN ('succeeded','failed','cancelled') ORDER BY created_at,id
 `
 
 func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation, error) {
@@ -262,7 +280,6 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 			&i.TaskID,
 			&i.RequestID,
 			&i.RequestHash,
-			&i.Command,
 			&i.Phase,
 			&i.Epoch,
 			&i.Revision,
@@ -270,7 +287,83 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Command,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLatestTaskHoldMembers = `-- name: ListLatestTaskHoldMembers :many
+SELECT m.operation_id, m.session_id, m.runtime_launch_id, m.controller_generation, m.stopped FROM task_operation_members m
+WHERE m.operation_id=(SELECT op.id FROM task_operations op
+ WHERE op.task_id=?1 AND op.command='hold' AND op.phase='succeeded'
+ AND EXISTS(SELECT 1 FROM task_operation_members stopped WHERE stopped.operation_id=op.id AND stopped.stopped=1)
+ ORDER BY op.created_at DESC,op.id DESC LIMIT 1) AND m.stopped=1
+ORDER BY m.session_id
+`
+
+func (q *Queries) ListLatestTaskHoldMembers(ctx context.Context, taskID string) ([]TaskOperationMember, error) {
+	rows, err := q.db.QueryContext(ctx, listLatestTaskHoldMembers, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskOperationMember{}
+	for rows.Next() {
+		var i TaskOperationMember
+		if err := rows.Scan(
+			&i.OperationID,
+			&i.SessionID,
+			&i.RuntimeLaunchID,
+			&i.ControllerGeneration,
+			&i.Stopped,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStoppedTaskUnboundSpawns = `-- name: ListStoppedTaskUnboundSpawns :many
+SELECT w.id AS request_id, s.id AS session_id, s.session_mode AS mode
+FROM coordination_work_requests w JOIN sessions s ON s.client_request_id='work:'||w.id
+ AND s.client_request_hash=w.request_hash
+WHERE (s.id=?1 OR s.task_parent_id=?1)
+ AND w.operation='spawn' AND w.phase='pending' AND w.target_session_id=''
+`
+
+type ListStoppedTaskUnboundSpawnsRow struct {
+	RequestID string
+	SessionID domain.SessionID
+	Mode      domain.SessionMode
+}
+
+func (q *Queries) ListStoppedTaskUnboundSpawns(ctx context.Context, taskID domain.SessionID) ([]ListStoppedTaskUnboundSpawnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStoppedTaskUnboundSpawns, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStoppedTaskUnboundSpawnsRow{}
+	for rows.Next() {
+		var i ListStoppedTaskUnboundSpawnsRow
+		if err := rows.Scan(&i.RequestID, &i.SessionID, &i.Mode); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -414,8 +507,30 @@ func (q *Queries) ProjectTaskLifecycleToSession(ctx context.Context, arg Project
 	return err
 }
 
+const recordWorkQueueTaskHold = `-- name: RecordWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=?1,last_task_hold_at=?1,
+ root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
+  SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
+ ) THEN ?2 ELSE root_hold_operation_id END
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=?3 OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=?3 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+))
+`
+
+type RecordWorkQueueTaskHoldParams struct {
+	Now         time.Time
+	OperationID string
+	TaskID      string
+}
+
+func (q *Queries) RecordWorkQueueTaskHold(ctx context.Context, arg RecordWorkQueueTaskHoldParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkQueueTaskHold, arg.Now, arg.OperationID, arg.TaskID)
+	return err
+}
+
 const rejectStoppedTaskEdits = `-- name: RejectStoppedTaskEdits :exec
-UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=?1
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
 `
 
@@ -430,7 +545,7 @@ func (q *Queries) RejectStoppedTaskEdits(ctx context.Context, arg RejectStoppedT
 }
 
 const rejectStoppedTaskSteers = `-- name: RejectStoppedTaskSteers :exec
-UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=?1
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=?1
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
 `
 
@@ -445,7 +560,7 @@ func (q *Queries) RejectStoppedTaskSteers(ctx context.Context, arg RejectStopped
 }
 
 const settleStoppedTaskCoordination = `-- name: SettleStoppedTaskCoordination :exec
-UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=?1,updated_at=?1
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task stopped',completed_at=?1,updated_at=?1
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2) AND phase<>'finished'
 `
 
@@ -476,7 +591,7 @@ func (q *Queries) SnapshotTaskOperationMembers(ctx context.Context, arg Snapshot
 }
 
 const suppressStoppedTaskCallbacks = `-- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=?1
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task stopped',updated_at=?1
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2)
  AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
   OR (phase<>'finished' AND wake_state='unavailable'
@@ -539,6 +654,23 @@ func (q *Queries) TaskHasUnsettledWork(ctx context.Context, taskID domain.Sessio
 	return unsettled, err
 }
 
+const taskHoldOwnsCoordinationWork = `-- name: TaskHoldOwnsCoordinationWork :one
+SELECT EXISTS(
+ SELECT 1 FROM coordination_work_requests w
+ JOIN sessions target ON target.id=w.target_session_id
+ JOIN task_operations op ON op.task_id=COALESCE(target.task_parent_id,target.id)
+ WHERE w.id=?1 AND op.command='hold'
+ AND op.phase NOT IN ('succeeded','failed','cancelled')
+) AS held
+`
+
+func (q *Queries) TaskHoldOwnsCoordinationWork(ctx context.Context, requestID string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskHoldOwnsCoordinationWork, requestID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
+}
+
 const taskOperationMembersStopped = `-- name: TaskOperationMembersStopped :one
 SELECT NOT EXISTS (
  SELECT 1 FROM sessions s LEFT JOIN task_operation_members m
@@ -567,7 +699,7 @@ UPDATE task_workflows SET lifecycle=?1,previous_lifecycle=?2,
  epoch=?3,revision=revision+1,completion_reason=?4,
  completed_at=?5,delivery_after=?6,updated_at=?7
 WHERE task_id=?8 AND revision=?9
-RETURNING task_id, lifecycle, previous_lifecycle, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge
+RETURNING task_id, epoch, revision, completion_reason, completed_at, updated_at, delivery_after, review_auto_archive_on_merge, lifecycle, previous_lifecycle
 `
 
 type UpdateTaskWorkflowParams struct {
@@ -597,8 +729,6 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 	var i TaskWorkflow
 	err := row.Scan(
 		&i.TaskID,
-		&i.Lifecycle,
-		&i.PreviousLifecycle,
 		&i.Epoch,
 		&i.Revision,
 		&i.CompletionReason,
@@ -606,6 +736,8 @@ func (q *Queries) UpdateTaskWorkflow(ctx context.Context, arg UpdateTaskWorkflow
 		&i.UpdatedAt,
 		&i.DeliveryAfter,
 		&i.ReviewAutoArchiveOnMerge,
+		&i.Lifecycle,
+		&i.PreviousLifecycle,
 	)
 	return i, err
 }

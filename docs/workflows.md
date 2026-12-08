@@ -13,6 +13,30 @@ usage. Switching projects, hosts or parent tasks resets draft overrides.
 
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
+## On hold
+
+Put an unfinished task **On hold** from its task menu to stop its agents and
+keep it for later. Held tasks appear in a collapsed section above Completed;
+search and selection reveal them. The hold preserves the checkout, conversation,
+artifacts, task agents and delivered results. Opening history does not resume work.
+
+A hold commits only after every agent has a confirmed stop. An uncertain stop
+retains operation ownership and offers Retry task operation. Like an explicit
+stop, holding interrupts queued task inputs and callbacks; releasing does not
+replay them. Automatic work, merging, completion and auto-archive stay blocked.
+A queue-owned task remains assigned to its lane while held. Restarting its queue
+waits for the hold to be released without consuming the queue failure budget or
+replaying earlier interrupted inputs. A hold requested during agent startup is
+refused without cancelling startup; retry after preparation settles.
+
+**Move to active** releases the hold without launching agents or starting a new
+result-delivery cycle. It is available even while the queue is paused; the queue
+execution fence remains until its ordinary restoration finishes. Resume or send
+new work explicitly afterward. Archiving a
+held task remains an explicit action; restoring it restores the hold.
+The CLI equivalents are `ao session workflow ID hold` and
+`ao session workflow ID release_hold`.
+
 ## Saved task types
 
 Root tasks have a creation-only `taskType`: `implementation`, `planning`, or

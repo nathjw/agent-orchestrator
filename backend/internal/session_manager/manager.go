@@ -3715,6 +3715,11 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 			m.endAgentResume(id)
 		}
 	}()
+	// The agent lease excludes a new local hold during relaunch. Validate the
+	// restoration's durable queue revision only after owning that lease.
+	if err := m.checkTaskMutationUnderAgentLease(ctx, id); err != nil {
+		return RestoreResult{}, err
+	}
 	if active, err := m.hasActiveInterfaceTransition(ctx, id); err != nil {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: interface transition: %w", id, err)
 	} else if active {

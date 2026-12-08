@@ -566,6 +566,29 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	if err != nil {
 		return false, err
 	}
+	// An indefinite hold owns its lane without entering queue stop/resume or
+	// turning the intentional interruption into a permanent startup failure.
+	if found && q.Running && !i.CancelRequested && i.Phase != "stopping" &&
+		(lead.TaskLifecycle == domain.TaskOnHold || lead.TaskOperationID != "") {
+		if i.Phase == "starting" {
+			root, found, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
+			if err != nil {
+				return false, err
+			}
+			if found && root.TargetSessionID == lead.ID && (root.Phase == "running" || root.Phase == "finished") {
+				// The initialized lead owns its lane, not the project's startup
+				// slot. Record its receipt even while execution remains held.
+				i.LeadSessionID = lead.ID
+				if root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
+					i.Phase, i.Error = "blocked", "Task startup failed: "+root.ErrorMessage
+				} else {
+					i.Phase, i.DispatchAccepted = "running", true
+				}
+				return s.saveRestoration(ctx, i)
+			}
+		}
+		return false, nil
+	}
 	if found && i.LeadSessionID != lead.ID {
 		i.LeadSessionID = lead.ID
 		return s.saveRestoration(ctx, i)
@@ -712,7 +735,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return false, err
 	}
 	if i.Phase == "starting" {
-		if rootFound && root.Phase == "finished" && (root.Outcome != "completed" || root.TargetSessionID == "") {
+		if rootFound && root.Phase == "finished" && (root.Outcome != "completed" && !intentionallyHeldRoot(i, root) || root.TargetSessionID == "") {
 			i.Phase = "blocked"
 			if root.TargetSessionID != "" {
 				i.LeadSessionID = root.TargetSessionID
@@ -739,7 +762,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		_, err := s.d.Runtime.Launch(ctx, i)
 		return false, err
 	}
-	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 && i.PRCycle == 0 {
+	if rootFound && root.Phase == "finished" && root.Outcome != "completed" && i.ResumeGeneration == 0 && i.PRCycle == 0 && !intentionallyHeldRoot(i, root) {
 		i.Phase = "blocked"
 		i.Error = manualInterventionPrefix + fmt.Sprintf("task request %s. %s", root.Outcome, root.ErrorMessage)
 		return s.save(ctx, i)

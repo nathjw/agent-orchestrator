@@ -20,8 +20,9 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 	const tasks = live.filter((session) => session.kind !== "orchestrator");
 	return {
 		orchestrators: live.filter((session) => session.kind === "orchestrator").sort(recent),
-		active: tasks.filter((session) => !completed(session)).sort((a, b) => statusOrder(a) - statusOrder(b) || recent(a, b)),
+		active: tasks.filter((session) => !completed(session) && session.taskLifecycle !== "on_hold").sort((a, b) => statusOrder(a) - statusOrder(b) || recent(a, b)),
 		completed: tasks.filter(completed).sort(recent),
+		onHold: tasks.filter((session) => session.taskLifecycle === "on_hold").sort(recent),
 	};
 }
 export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem, queueItem, completedActions }: {
@@ -31,6 +32,10 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 }) {
 	const groups = projectSessionGroups(sessions);
 	const [expanded, setExpanded] = useState(false);
+	const [holdExpanded, setHoldExpanded] = useState(false);
+	const selectedHeld = groups.onHold.some((session) => session.id === selectedId);
+	useEffect(() => { if (selectedHeld) setHoldExpanded(true); }, [selectedHeld, selectedId]);
+	const holdVisible = holdExpanded || (searching && groups.onHold.length > 0);
 	const selectedCompleted = groups.completed.some((session) => session.id === selectedId);
 	useEffect(() => { if (selectedCompleted) setExpanded(true); }, [selectedCompleted, selectedId]);
 	const visible = expanded || (searching && groups.completed.length > 0);
@@ -39,6 +44,14 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 		{artifactsItem}
 		{groups.orchestrators.map(renderSession)}
 		{groups.active.map(renderSession)}
+		{groups.onHold.length > 0 && <SidebarMenuSubItem>
+			<button type="button" aria-expanded={holdVisible} onClick={() => setHoldExpanded(!holdExpanded)}
+				className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
+				<ChevronRight aria-hidden="true" className={`size-3 ${holdVisible ? "rotate-90" : ""}`} />
+				On hold ({groups.onHold.length})
+			</button>
+			{holdVisible && <ul>{groups.onHold.map(renderSession)}</ul>}
+		</SidebarMenuSubItem>}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
 			<div className="flex items-center gap-0.5 pr-1">
 				<button type="button" aria-expanded={visible} onClick={() => setExpanded(!expanded)}

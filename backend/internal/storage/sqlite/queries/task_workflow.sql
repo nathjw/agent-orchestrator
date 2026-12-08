@@ -104,12 +104,19 @@ UPDATE cooperative_pauses SET state='cancelled',updated_at=sqlc.arg(now)
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
  AND state NOT IN ('resumed','cancelled');
 
+-- name: ListStoppedTaskUnboundSpawns :many
+SELECT w.id AS request_id, s.id AS session_id, s.session_mode AS mode
+FROM coordination_work_requests w JOIN sessions s ON s.client_request_id='work:'||w.id
+ AND s.client_request_hash=w.request_hash
+WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
+ AND w.operation='spawn' AND w.phase='pending' AND w.target_session_id='';
+
 -- name: SettleStoppedTaskCoordination :exec
-UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task archived',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
+UPDATE coordination_work_requests SET phase='finished',outcome='interrupted',error_message='Task stopped',completed_at=sqlc.arg(now),updated_at=sqlc.arg(now)
 WHERE target_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)) AND phase<>'finished';
 
 -- name: SuppressStoppedTaskCallbacks :exec
-UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task archived',updated_at=sqlc.arg(now)
+UPDATE coordination_work_requests SET wake_suppressed=1,wake_state='unavailable',wake_error='Task stopped',updated_at=sqlc.arg(now)
 WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
  AND wake_suppressed=0 AND (wake_state IN ('pending','dispatching','delivery_unknown')
   OR (phase<>'finished' AND wake_state='unavailable'
@@ -117,11 +124,11 @@ WHERE caller_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=s
    AND COALESCE(json_extract(payload_json, '$.pauseStage'), '')<>'ready'));
 
 -- name: RejectStoppedTaskEdits :exec
-UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=sqlc.arg(now)
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
 
 -- name: RejectStoppedTaskSteers :exec
-UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task archived',settled_at=sqlc.arg(now)
+UPDATE conversation_steer_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=sqlc.arg(now)
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)));
 
 -- name: TaskGenerationStopConfirmed :one
@@ -132,3 +139,37 @@ SELECT EXISTS (
  AND o.phase NOT IN ('succeeded','failed','cancelled')
  AND m.runtime_launch_id=s.runtime_launch_id AND m.controller_generation=s.controller_generation
 ) AS stopped;
+
+-- name: RecordWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now),last_task_hold_at=sqlc.arg(now),
+ root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
+  SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
+ ) THEN sqlc.arg(operation_id) ELSE root_hold_operation_id END
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+));
+
+-- name: FenceWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now)
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+));
+
+-- name: TaskHoldOwnsCoordinationWork :one
+SELECT EXISTS(
+ SELECT 1 FROM coordination_work_requests w
+ JOIN sessions target ON target.id=w.target_session_id
+ JOIN task_operations op ON op.task_id=COALESCE(target.task_parent_id,target.id)
+ WHERE w.id=sqlc.arg(request_id) AND op.command='hold'
+ AND op.phase NOT IN ('succeeded','failed','cancelled')
+) AS held;
+
+-- name: ListLatestTaskHoldMembers :many
+SELECT m.* FROM task_operation_members m
+WHERE m.operation_id=(SELECT op.id FROM task_operations op
+ WHERE op.task_id=sqlc.arg(task_id) AND op.command='hold' AND op.phase='succeeded'
+ AND EXISTS(SELECT 1 FROM task_operation_members stopped WHERE stopped.operation_id=op.id AND stopped.stopped=1)
+ ORDER BY op.created_at DESC,op.id DESC LIMIT 1) AND m.stopped=1
+ORDER BY m.session_id;

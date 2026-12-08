@@ -18,6 +18,11 @@ const exitedSession: WorkspaceSession = {
 };
 
 describe("canResumeAgent", () => {
+	it("requires an explicit release before held tasks can resume", () => {
+		const held = { ...exitedSession, taskLifecycle: "on_hold" } as const;
+		expect(canResumeAgent(held)).toBe(false);
+		expect(canResumeAgentOnOpen(held)).toBe(false);
+	});
 	it("allows explicit resume of completed history but prevents resume-on-open", () => {
 		const completed = { ...exitedSession, taskLifecycle: "completed" } as const;
 		expect(canResumeAgent(completed)).toBe(true);

@@ -149,6 +149,13 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if err != nil {
 			return err
 		}
+		// Fence scheduler snapshots at reservation without claiming that a hold
+		// took effect: cancellation before stopping must leave restoration intact.
+		if command == domain.TaskHold && row.Lifecycle == string(domain.TaskOpen) {
+			if err := q.FenceWorkQueueTaskHold(ctx, gen.FenceWorkQueueTaskHoldParams{TaskID: row.TaskID, Now: now}); err != nil {
+				return err
+			}
+		}
 		if err := q.SnapshotTaskOperationMembers(ctx, gen.SnapshotTaskOperationMembersParams{OperationID: op.ID, TaskID: domain.SessionID(row.TaskID)}); err != nil {
 			return err
 		}
@@ -165,6 +172,14 @@ func (s *Store) AdvanceTaskOperation(ctx context.Context, id string, revision in
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
 		if err := domain.ValidateTaskOperationAdvance(domain.TaskOperationPhase(op.Phase), phase); err != nil {
 			return err
+		}
+		if op.Command == string(domain.TaskHold) && phase == domain.TaskOperationStopping {
+			// From this durable boundary onward uncertainty retains ownership in
+			// recovery. Record interruption before any stop can finish the root
+			// request, never for a reservation that can still fail without effects.
+			if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: op.TaskID, OperationID: op.ID, Now: now}); err != nil {
+				return err
+			}
 		}
 		row, err := q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{ID: id, ExpectedRevision: revision, Phase: string(phase), Error: message, UpdatedAt: now})
 		result = taskOperationFromRow(row)
@@ -221,11 +236,24 @@ func (s *Store) ListTaskOperationMembers(ctx context.Context, id string) ([]doma
 	if err != nil {
 		return nil, err
 	}
+	return taskStoppedMembers(rows), nil
+}
+
+// ListLatestTaskHoldMembers identifies generations stopped by the latest hold.
+func (s *Store) ListLatestTaskHoldMembers(ctx context.Context, id domain.SessionID) ([]domain.TaskStoppedMember, error) {
+	rows, err := s.qr.ListLatestTaskHoldMembers(ctx, string(id))
+	if err != nil {
+		return nil, err
+	}
+	return taskStoppedMembers(rows), nil
+}
+
+func taskStoppedMembers(rows []gen.TaskOperationMember) []domain.TaskStoppedMember {
 	result := make([]domain.TaskStoppedMember, 0, len(rows))
 	for _, r := range rows {
 		result = append(result, domain.TaskStoppedMember{OperationID: r.OperationID, SessionID: domain.SessionID(r.SessionID), RuntimeLaunchID: r.RuntimeLaunchID, ControllerGeneration: r.ControllerGeneration, Stopped: r.Stopped})
 	}
-	return result, nil
+	return result
 }
 
 // ConfirmTaskMemberStopped is called only after an adapter confirms this generation stopped.
@@ -274,10 +302,31 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
 			}
-			if op.Command == string(domain.TaskStopAndArchive) {
+			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
+				if op.Command == string(domain.TaskHold) {
+					// Also invalidate queue snapshots captured while stops were settling.
+					if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: op.TaskID, OperationID: op.ID, Now: now}); err != nil {
+						return err
+					}
+				}
 				taskID := domain.SessionID(op.TaskID)
 				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
 					return err
+				}
+				// Spawn can finish before coordination binds its deferred input.
+				// Capture that exact client-request identity before settling the
+				// stopped task, so the pending prompt cannot survive the hold.
+				spawns, err := q.ListStoppedTaskUnboundSpawns(ctx, taskID)
+				if err != nil {
+					return err
+				}
+				for _, spawn := range spawns {
+					if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: spawn.RequestID, TargetSessionID: string(spawn.SessionID), TargetMode: string(domain.NormalizeSessionMode(spawn.Mode)), UpdatedAt: now}); err != nil {
+						return err
+					}
+					if err := captureCoordinationRecipient(ctx, q, spawn.RequestID, spawn.SessionID); err != nil {
+						return err
+					}
 				}
 				if err := q.SettleStoppedTaskCoordination(ctx, gen.SettleStoppedTaskCoordinationParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
 					return err

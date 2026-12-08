@@ -13271,7 +13271,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
-      summary: applyTaskCommand
+      summary: Hold, release, complete, archive or restore a task
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/workflow/deliver:
@@ -19707,6 +19707,7 @@ components:
         taskLifecycle:
           enum:
           - open
+          - on_hold
           - completed
           - archived
           type: string
@@ -19800,6 +19801,8 @@ components:
       properties:
         command:
           enum:
+          - hold
+          - release_hold
           - complete
           - archive
           - stop_and_archive
@@ -21706,6 +21709,8 @@ components:
       properties:
         command:
           enum:
+          - hold
+          - release_hold
           - complete
           - archive
           - stop_and_archive
@@ -21785,6 +21790,7 @@ components:
         lifecycle:
           enum:
           - open
+          - on_hold
           - completed
           - archived
           type: string

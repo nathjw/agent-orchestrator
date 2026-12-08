@@ -59,7 +59,7 @@ export function canResumeAgent(
 	transition?: SessionInterfaceTransition,
 ): boolean {
 	return Boolean(
-		session && !session.taskOperationId &&
+		session && session.taskLifecycle !== "on_hold" && !session.taskOperationId &&
 			(session.needsResume && sessionIsActive(session) || sessionAgentExited(session)) &&
 			!interfaceTransitionIsActive(transition),
 	);
