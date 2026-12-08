@@ -45,6 +45,8 @@ type Runtime interface {
 }
 
 type runtimeStore interface {
+	WorkQueueRestorationContext(context.Context, domain.WorkQueueItem) (context.Context, error)
+	ValidateWorkQueueRestoration(context.Context) error
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
 	ListLatestTaskHoldMembers(context.Context, domain.SessionID) ([]domain.TaskStoppedMember, error)
 	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
@@ -259,7 +261,7 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 }
 
 // Resume restores only captured controllers and interrupted assignments.
-func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) (err error) {
 	current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
 	if err != nil {
 		return err
@@ -268,8 +270,22 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 		if i.State == "completed" && strings.HasPrefix(current.Error, manualInterventionPrefix) {
 			return domain.ErrWorkQueueConflict
 		}
+		ctx, err = r.Store.WorkQueueRestorationContext(ctx, current)
+		if err != nil {
+			return err
+		}
+		// Service adapters may map admission conflicts to API errors. Preserve
+		// queue conflict semantics so an intentional hold costs no retry budget.
+		defer func() {
+			if err != nil {
+				if stale := r.Store.ValidateWorkQueueRestoration(ctx); stale != nil {
+					err = stale
+				}
+			}
+		}()
 		i.LastTaskHoldAt, i.RootHoldOperationID = current.LastTaskHoldAt, current.RootHoldOperationID
 	}
+	guarded := found
 	workflow, exists, err := r.Store.GetTaskWorkflow(ctx, i.LeadSessionID)
 	if err != nil {
 		return err
@@ -323,6 +339,11 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
 		return err
+	}
+	if guarded {
+		if err := r.Store.ValidateWorkQueueRestoration(ctx); err != nil {
+			return err
+		}
 	}
 	resume := map[domain.SessionID]bool{}
 	for _, id := range snapshot.Agents {

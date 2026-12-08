@@ -62,6 +62,9 @@ func (s *Store) ReserveWorkQueueContinuation(ctx context.Context, original, item
 	defer s.writeMu.Unlock()
 	id := w.ID
 	err := s.inTx(ctx, "continue paused queue work", func(q *gen.Queries) error {
+		if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+			return err
+		}
 		old, err := q.GetWorkQueueContinuation(ctx, original)
 		if err == nil {
 			id = old
@@ -191,7 +194,12 @@ func (s *Store) AdvanceWorkQueueEpoch(ctx context.Context, project domain.Projec
 func (s *Store) ClearWorkQueuePause(ctx context.Context, item string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.qw.ClearWorkQueuePause(ctx, item)
+	return s.inTx(ctx, "clear queue pause", func(q *gen.Queries) error {
+		if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+			return err
+		}
+		return q.ClearWorkQueuePause(ctx, item)
+	})
 }
 
 // MarkWorkQueuePauseStopped records confirmed shutdown, without replacing owners.
@@ -208,8 +216,13 @@ func (s *Store) MarkWorkQueuePauseStopped(ctx context.Context, item string, gene
 func (s *Store) MarkWorkQueuePauseResuming(ctx context.Context, item string, generation int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.MarkWorkQueuePauseResuming(ctx, gen.MarkWorkQueuePauseResumingParams{ItemID: item, Generation: generation})
-	return queueChanged(n, err)
+	return s.inTx(ctx, "admit queue restoration", func(q *gen.Queries) error {
+		if err := verifyWorkQueueRestoration(ctx, q); err != nil {
+			return err
+		}
+		n, err := q.MarkWorkQueuePauseResuming(ctx, gen.MarkWorkQueuePauseResumingParams{ItemID: item, Generation: generation})
+		return queueChanged(n, err)
+	})
 }
 
 // CompleteWorkQueueFollowupCancellation retains confirmed cancellation rather
