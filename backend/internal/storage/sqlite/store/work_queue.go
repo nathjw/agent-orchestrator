@@ -441,6 +441,20 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
+			if err == nil {
+				workflow, err := q.GetTaskWorkflow(ctx, item.LeadSessionID)
+				if err != nil {
+					return err
+				}
+				if workflow.Lifecycle == string(domain.TaskOnHold) {
+					return domain.ErrWorkQueueConflict
+				}
+				if _, err := q.GetActiveTaskOperation(ctx, workflow.TaskID); err == nil {
+					return domain.ErrWorkQueueConflict
+				} else if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
 			if err == nil && rec.TaskType == string(domain.TaskPRReview) {
 				if err := validateReviewAssignment(ctx, q, item.LeadSessionID); err != nil {
 					return err
@@ -601,7 +615,7 @@ func itemFromGen(r gen.WorkQueueItem) (domain.WorkQueueItem, error) {
 		raisedBy = &domain.WorkQueueAgent{SessionID: domain.SessionID(r.RaisedBySessionID), Name: r.RaisedByName}
 	}
 	settings.TaskType = settings.TaskType.WithDefault()
-	return domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
+	return domain.WorkQueueItem{RootHoldOperationID: r.RootHoldOperationID, LastTaskHoldAt: queueTime(r.LastTaskHoldAt), RaisedByAgent: raisedBy, Attachments: attachments, ID: r.ID, CreationHash: r.CreationHash, ProjectID: domain.ProjectID(r.ProjectID), LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, Prompt: r.Prompt, Settings: settings, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error, LeadSessionID: domain.SessionID(r.LeadSessionID), OrchestratorID: domain.SessionID(r.OrchestratorID), Attempt: r.Attempt, DispatchID: r.DispatchID, DispatchAccepted: r.DispatchAccepted, CancelRequested: r.CancelRequested, PRCycle: r.PRCycle, FollowupFailureRevision: r.FollowupFailureRevision, ResumeGeneration: r.ResumeGeneration, RuntimeFailures: r.RuntimeFailures, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: queueTime(r.StartedAt), CompletedAt: queueTime(r.CompletedAt)}, nil
 }
 func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error) {
 	out := make([]domain.WorkQueueItem, 0, len(rows))

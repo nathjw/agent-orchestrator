@@ -1,4 +1,6 @@
 -- +goose Up
+ALTER TABLE work_queue_items ADD COLUMN root_hold_operation_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE work_queue_items ADD COLUMN last_task_hold_at TIMESTAMP;
 -- Replace constrained columns without dropping parent tables or cascading history.
 DROP TRIGGER tasks_session_insert;
 DROP TRIGGER task_workflows_cdc;
@@ -34,6 +36,8 @@ END;
 -- +goose StatementEnd
 
 -- +goose Down
+ALTER TABLE work_queue_items DROP COLUMN root_hold_operation_id;
+ALTER TABLE work_queue_items DROP COLUMN last_task_hold_at;
 -- Downgrade refuses held state/history rather than silently changing its meaning.
 -- Replace constrained columns without dropping parent tables or cascading history.
 DROP TRIGGER tasks_session_insert;

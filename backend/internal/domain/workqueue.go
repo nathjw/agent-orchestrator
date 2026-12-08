@@ -160,6 +160,11 @@ type WorkQueueItem struct {
 	StartedAt        *time.Time            `json:"startedAt,omitempty"`
 	CompletedAt      *time.Time            `json:"completedAt,omitempty"`
 
+	// RootHoldOperationID records intentional interruption of an unfinished lead request.
+	RootHoldOperationID string `json:"-"`
+	// LastTaskHoldAt invalidates queue pause snapshots predating an explicit hold.
+	LastTaskHoldAt *time.Time `json:"-"`
+
 	// FollowupFailureRevision identifies one persisted human-intervention fact.
 	FollowupFailureRevision int64 `json:"-"`
 }

@@ -24,7 +24,10 @@ A hold commits only after every agent has a confirmed stop. An uncertain stop
 retains operation ownership and offers Retry task operation. Like an explicit
 stop, holding interrupts queued task inputs and callbacks; releasing does not
 replay them. Automatic work, merging, completion and auto-archive stay blocked.
-A queue-owned task remains assigned to its lane while held.
+A queue-owned task remains assigned to its lane while held. Restarting its queue
+waits for the hold to be released without consuming the queue failure budget or
+replaying earlier interrupted inputs. A hold requested during agent startup is
+refused without cancelling startup; retry after preparation settles.
 
 **Move to active** releases the hold without launching agents or starting a new
 result-delivery cycle. Resume or send new work explicitly afterward. Archiving a

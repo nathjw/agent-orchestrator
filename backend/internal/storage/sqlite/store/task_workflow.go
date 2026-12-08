@@ -149,6 +149,13 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 		if err != nil {
 			return err
 		}
+		// Record intentional queue interruption before stopping can finish its root
+		// request. The queue revision also fences scheduler snapshots taken before hold.
+		if command == domain.TaskHold && row.Lifecycle == string(domain.TaskOpen) {
+			if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: row.TaskID, OperationID: op.ID, Now: now}); err != nil {
+				return err
+			}
+		}
 		if err := q.SnapshotTaskOperationMembers(ctx, gen.SnapshotTaskOperationMembersParams{OperationID: op.ID, TaskID: domain.SessionID(row.TaskID)}); err != nil {
 			return err
 		}
@@ -275,6 +282,12 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				return domain.ErrTaskStopUnconfirmed
 			}
 			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
+				if op.Command == string(domain.TaskHold) {
+					// Also invalidate queue snapshots captured while stops were settling.
+					if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: op.TaskID, OperationID: op.ID, Now: now}); err != nil {
+						return err
+					}
+				}
 				taskID := domain.SessionID(op.TaskID)
 				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
 					return err

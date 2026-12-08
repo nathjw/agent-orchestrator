@@ -1241,6 +1241,8 @@ type WorkQueueItem struct {
 	PRCycle                 int64
 	FollowupFailureRevision int64
 	OriginalLaneID          string
+	RootHoldOperationID     string
+	LastTaskHoldAt          sql.NullTime
 }
 
 type WorkQueueLane struct {

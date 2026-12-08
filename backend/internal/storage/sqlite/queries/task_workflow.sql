@@ -132,3 +132,12 @@ SELECT EXISTS (
  AND o.phase NOT IN ('succeeded','failed','cancelled')
  AND m.runtime_launch_id=s.runtime_launch_id AND m.controller_generation=s.controller_generation
 ) AS stopped;
+
+-- name: RecordWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now),last_task_hold_at=sqlc.arg(now),
+ root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
+  SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
+ ) THEN sqlc.arg(operation_id) ELSE root_hold_operation_id END
+WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+));

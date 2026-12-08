@@ -259,14 +259,22 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 
 // Resume restores only captured controllers and interrupted assignments.
 func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
-	if i.State == "completed" {
-		current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
-		if err != nil {
-			return err
-		}
-		if found && strings.HasPrefix(current.Error, manualInterventionPrefix) {
+	current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+	if found {
+		if i.State == "completed" && strings.HasPrefix(current.Error, manualInterventionPrefix) {
 			return domain.ErrWorkQueueConflict
 		}
+		i.LastTaskHoldAt, i.RootHoldOperationID = current.LastTaskHoldAt, current.RootHoldOperationID
+	}
+	workflow, exists, err := r.Store.GetTaskWorkflow(ctx, i.LeadSessionID)
+	if err != nil {
+		return err
+	}
+	if exists && (workflow.Lifecycle == domain.TaskOnHold || workflow.Operation != nil) {
+		return errRecoveryPending
 	}
 	snapshot, found, err := r.Store.GetWorkQueuePause(ctx, i.ID)
 	if err != nil {
@@ -274,6 +282,11 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	if snapshot.Cancelled {
 		return domain.ErrWorkQueueConflict
+	}
+	// A task hold supersedes a queue stop. Release only makes the task active;
+	// it does not authorize replaying the old interrupted inputs or controllers.
+	if i.LastTaskHoldAt != nil && (!found || !snapshot.CapturedAt.After(*i.LastTaskHoldAt)) {
+		return r.Store.ClearWorkQueuePause(ctx, i.ID)
 	}
 	if !found {
 		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
@@ -387,7 +400,7 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	if err != nil {
 		return err
 	}
-	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" {
+	if i.State != "completed" && i.PRCycle == 0 && ok && root.Phase == "finished" && root.Outcome != "completed" && !intentionallyHeldRoot(i, root) {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%s/retry/%s/%d", i.ID, i.Attempt, generation)))
 		if _, err = r.Coordination.TrackQueueInput(ctx, "queue-retry-"+hex.EncodeToString(hash[:20]), i.LeadSessionID, "[AO work queue retry] Continue the saved assignment in this task. Preserve retained work and finish the original deliverable without repeating completed work. Never diagnose Orchestrator or harness failures; persistent application failures require human intervention.", queueFollowupMetadata(i, "queue-retry-"+hex.EncodeToString(hash[:20]), "Continue the saved assignment; preserve completed work and finish the original deliverable.")); err != nil {
 			return err
@@ -809,4 +822,10 @@ func (r SessionRuntime) ValidateReviewTarget(ctx context.Context, project domain
 		return fmt.Errorf("PR target validation is unavailable on this host")
 	}
 	return validator.ValidateReviewTarget(ctx, project, settings)
+}
+
+// Only an interrupted initial request can be settled by an intentional hold.
+// A failure that preceded the hold still requires its ordinary recovery.
+func intentionallyHeldRoot(i domain.WorkQueueItem, root domain.CoordinationWork) bool {
+	return i.RootHoldOperationID != "" && root.Outcome == "interrupted"
 }

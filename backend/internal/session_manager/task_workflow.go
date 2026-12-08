@@ -44,9 +44,31 @@ type taskWorkflowEffects struct{ m *Manager }
 
 func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkflow, command domain.TaskCommand) (func(), error) {
 	m := e.m
+	admit := func(id domain.SessionID, kind agentOperationKind) error {
+		if command == domain.TaskHold && task.Operation == nil {
+			rec, err := m.getRecord(ctx, id)
+			if err != nil {
+				return err
+			}
+			m.asyncChatSpawnsMu.Lock()
+			starting := m.asyncChatSpawns[id] != nil
+			m.asyncChatSpawnsMu.Unlock()
+			if starting || rec.ProvisionState.IsProvisioning() {
+				return domain.ErrTaskUnsettled
+			}
+			// Reject busy startup without cancelling it before durable admission.
+			// Its rollback would otherwise invalidate the caller's task revision.
+			err = m.beginAgentOperation(ctx, id, kind)
+			if errors.Is(err, errAgentOperationInProgress) {
+				return domain.ErrTaskUnsettled
+			}
+			return err
+		}
+		return m.waitTaskAgentOperation(ctx, id, kind, command == domain.TaskStopAndArchive && task.Operation == nil)
+	}
 	// This closes pane input before draining leases. Physical task mutation locks
 	// are acquired only by the individual storage transactions below the engine.
-	if err := m.waitTaskAgentOperation(ctx, task.TaskID, agentOperationKill, (command == domain.TaskStopAndArchive || command == domain.TaskHold) && task.Operation == nil); err != nil {
+	if err := admit(task.TaskID, agentOperationKill); err != nil {
 		return nil, err
 	}
 	releases := []func(){func() { m.endAgentOperation(task.TaskID, agentOperationKill) }}
@@ -93,7 +115,7 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	sort.Slice(members, func(i, j int) bool { return members[i].ID < members[j].ID })
 	for _, member := range members {
 		id := member.ID
-		if err := m.waitTaskAgentOperation(ctx, id, agentOperationTaskAgent, (command == domain.TaskStopAndArchive || command == domain.TaskHold) && task.Operation == nil); err != nil {
+		if err := admit(id, agentOperationTaskAgent); err != nil {
 			return fail(err)
 		}
 		releases = append(releases, func() { m.endAgentOperation(id, agentOperationTaskAgent) })

@@ -414,6 +414,27 @@ func (q *Queries) ProjectTaskLifecycleToSession(ctx context.Context, arg Project
 	return err
 }
 
+const recordWorkQueueTaskHold = `-- name: RecordWorkQueueTaskHold :exec
+UPDATE work_queue_items SET revision=revision+1,updated_at=?1,last_task_hold_at=?1,
+ root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
+  SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
+ ) THEN ?2 ELSE root_hold_operation_id END
+WHERE state='in_progress' AND (lead_session_id=?3 OR EXISTS(
+ SELECT 1 FROM sessions s WHERE s.id=?3 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
+))
+`
+
+type RecordWorkQueueTaskHoldParams struct {
+	Now         time.Time
+	OperationID string
+	TaskID      string
+}
+
+func (q *Queries) RecordWorkQueueTaskHold(ctx context.Context, arg RecordWorkQueueTaskHoldParams) error {
+	_, err := q.db.ExecContext(ctx, recordWorkQueueTaskHold, arg.Now, arg.OperationID, arg.TaskID)
+	return err
+}
+
 const rejectStoppedTaskEdits = `-- name: RejectStoppedTaskEdits :exec
 UPDATE conversation_edit_deliveries SET state='rejected',rejection_kind='task_stopped',rejection_message='Task stopped',settled_at=?1
 WHERE state='reserved' AND conversation_id IN (SELECT conversations.id FROM conversations WHERE conversations.current_session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?2 OR sessions.task_parent_id=?2))
