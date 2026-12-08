@@ -1,4 +1,5 @@
 {
+	"taskPresentation.hideOnHold": "Ocultar tarefas em espera",
 	"taskPresentation.badge": "Tipo de tarefa: {{type}}",
 	"taskPresentation.filter": "Filtrar por tipo de tarefa",
 	"taskPresentation.allTypes": "Todos os tipos de tarefa",

@@ -54,6 +54,7 @@ import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useDiagnosticsEnabled, usePressureState, useSessionMemory } from "../hooks/useSessionMemory";
 import { AppMemoryIndicator, toSessionFacts } from "./SessionMemoryPanel";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import {
 	BoardSessionCardAdapter,
 	sessionsBoardLabels,
@@ -75,6 +76,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const savedHost = hostId ? shell?.remoteHosts?.find((host) => host.hostId === hostId) : undefined;
 	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label ?? hostId : undefined;
 	const [typeFilter, setTypeFilter] = useState<{scope: string; type: TaskType | "all"}>();
+	const [holdFilter, setHoldFilter] = useState<{ scope: string; hide: boolean }>();
 	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
@@ -118,7 +120,11 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const archivedCount = sessions.filter(isArchivedSession).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
 	const selectedType = typeFilter?.scope === scopeKey ? typeFilter.type : "all";
-	const boardSessions = activeSessions.filter(session => selectedType === "all" || (session.taskType ?? "implementation") === selectedType).map((session) =>
+	const hideOnHold = holdFilter?.scope === scopeKey && holdFilter.hide;
+	const boardSessions = activeSessions.filter(session =>
+		(!hideOnHold || session.taskLifecycle !== "on_hold") &&
+		(selectedType === "all" || (session.taskType ?? "implementation") === selectedType),
+	).map((session) =>
 		session.status === "no_signal" || session.displayStatus === "No signal"
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
@@ -228,7 +234,17 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 						{hostLabel ? <span className="truncate text-muted-foreground">· {hostLabel}</span> : null}
 					</PageTopbarTitle>
 				)}
-				actions={<><select aria-label={t("taskPresentation.filter")} className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}><option value="all">{t("taskPresentation.allTypes")}</option>{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{actions}</>}
+				actions={<>
+					<label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs">
+						<Checkbox checked={hideOnHold} onCheckedChange={checked => setHoldFilter({ scope: scopeKey, hide: checked === true })} />
+						{t("taskPresentation.hideOnHold")}
+					</label>
+					<select aria-label={t("taskPresentation.filter")} className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}>
+						<option value="all">{t("taskPresentation.allTypes")}</option>
+						{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+					</select>
+					{actions}
+				</>}
 			/>
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
