@@ -30,7 +30,9 @@ replaying earlier interrupted inputs. A hold requested during agent startup is
 refused without cancelling startup; retry after preparation settles.
 
 **Move to active** releases the hold without launching agents or starting a new
-result-delivery cycle. Resume or send new work explicitly afterward. Archiving a
+result-delivery cycle. It is available even while the queue is paused; the queue
+execution fence remains until its ordinary restoration finishes. Resume or send
+new work explicitly afterward. Archiving a
 held task remains an explicit action; restoring it restores the hold.
 The CLI equivalents are `ao session workflow ID hold` and
 `ao session workflow ID release_hold`.

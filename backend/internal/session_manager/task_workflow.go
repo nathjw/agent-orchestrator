@@ -26,7 +26,13 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if rec.TaskParentID != "" {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
+	// Releasing a task hold changes lifecycle only. A retained queue pause must
+	// keep fencing execution, but cannot prevent the release needed for queue
+	// restoration to discard that pause without replaying interrupted work.
+	if request.Command == domain.TaskReopen && rec.WorkQueueHeld {
+		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
+	}
+	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
 	return m.taskWorkflow.Run(ctx, request)

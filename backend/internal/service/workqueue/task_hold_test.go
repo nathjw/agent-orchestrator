@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
@@ -140,46 +142,97 @@ func TestInitialQueueTurnHoldReleaseAndExplicitResumeCompletes(t *testing.T) {
 	}
 }
 func TestQueueStopHoldStartReleaseDiscardsInterruptedSnapshot(t *testing.T) {
-	s, st, rt, sessions, i, next := heldQueueFixture(t)
-	if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
-		t.Fatal(err)
-	}
-	sweep(t, s, 3)
-	snapshot, found, err := st.GetWorkQueuePause(t.Context(), i.ID)
-	if err != nil || !found || len(snapshot.Agents) != 1 || len(snapshot.Active) != 1 {
-		t.Fatalf("pause=%+v found=%v err=%v", snapshot, found, err)
-	}
-	beforeHold := read(t, s, i.ID)
-	queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
-	start(t, s)
-	sweep(t, s, 5)
-	i = read(t, s, i.ID)
-	if i.Phase != "paused" || i.RuntimeFailures != 0 || i.Error != "" || read(t, s, next.ID).State != "pending" {
-		t.Fatalf("held queue restoration failed: %+v", i)
-	}
-	if err := rt.real.Resume(t.Context(), i, view(t, s).Queue.Generation); !errors.Is(err, errRecoveryPending) {
-		t.Fatalf("direct resume while held: %v", err)
-	}
-	queueTaskCommand(t, st, i.LeadSessionID, domain.TaskReleaseHold)
-	// Even a caller holding the pre-hold item must discard the saved inputs.
-	if err := rt.real.Resume(t.Context(), beforeHold, view(t, s).Queue.Generation); err != nil {
-		t.Fatal(err)
-	}
-	sweep(t, s, 4)
-	i = read(t, s, i.ID)
-	if i.Phase != "running" || i.RuntimeFailures != 0 || i.Error != "" || len(sessions.resumed) != 0 || rt.messages != 0 {
-		t.Fatalf("release replayed snapshot or blocked queue: %+v resumed=%v", i, sessions.resumed)
-	}
-	if _, found, err := st.GetWorkQueuePause(t.Context(), i.ID); err != nil || found {
-		t.Fatalf("stale snapshot retained: %v %v", found, err)
-	}
-	if _, err := sessions.ResumeAgent(t.Context(), i.LeadSessionID); err != nil {
-		t.Fatal(err)
-	}
-	rt.ready[i.ID] = true
-	sweep(t, s, 2)
-	if read(t, s, i.ID).State != "completed" {
-		t.Fatal("released work did not complete")
+	for _, tc := range []struct {
+		name                          string
+		holdFirst, releaseBeforeStart bool
+	}{
+		{name: "stop_hold_start_release"},
+		{name: "hold_stop_start_release", holdFirst: true},
+		{name: "stop_hold_release_start", releaseBeforeStart: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, st, rt, sessions, i, next := heldQueueFixture(t)
+			rt.real.Coordination = coordination.New(coordination.Deps{Store: st})
+			beforeHold := read(t, s, i.ID)
+			if tc.holdFirst {
+				queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
+			}
+			if _, err := s.SetRunning(t.Context(), "p", view(t, s).Queue.Revision, false); err != nil {
+				t.Fatal(err)
+			}
+			sweep(t, s, 3)
+			snapshot, found, err := st.GetWorkQueuePause(t.Context(), i.ID)
+			wantCaptured := 1
+			if tc.holdFirst {
+				wantCaptured = 0
+			}
+			if err != nil || !found || !snapshot.Stopped || len(snapshot.Agents) != wantCaptured || len(snapshot.Active) != wantCaptured {
+				t.Fatalf("pause=%+v found=%v err=%v", snapshot, found, err)
+			}
+			if !tc.holdFirst {
+				queueTaskCommand(t, st, i.LeadSessionID, domain.TaskHold)
+			}
+			if !tc.releaseBeforeStart {
+				start(t, s)
+			}
+			sweep(t, s, 5)
+			i = read(t, s, i.ID)
+			if i.Phase != "paused" || i.RuntimeFailures != 0 || i.Error != "" || read(t, s, next.ID).State != "pending" {
+				t.Fatalf("held queue restoration failed: %+v", i)
+			}
+			if err := rt.real.Resume(t.Context(), i, view(t, s).Queue.Generation); !errors.Is(err, errRecoveryPending) {
+				t.Fatalf("direct resume while held: %v", err)
+			}
+			// Exercise the public manager admission, including WorkQueueHeld derived
+			// from the retained stopped snapshot, rather than bypassing it with Engine.
+			manager := sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: t.TempDir()})
+			task, _, err := st.GetTaskWorkflow(t.Context(), i.LeadSessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			released, err := manager.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: i.LeadSessionID, RequestID: "release-queue-hold", Command: domain.TaskReleaseHold, ExpectedRevision: task.Revision})
+			if err != nil || released.Lifecycle != domain.TaskOpen {
+				t.Fatalf("manager release: %+v %v", released, err)
+			}
+			rec, _, err := st.GetSession(t.Context(), i.LeadSessionID)
+			if err != nil || !rec.WorkQueueHeld || rec.Activity.State != domain.ActivityExited {
+				t.Fatalf("release removed execution fence or started task: %+v %v", rec, err)
+			}
+			if err := manager.ReopenTaskForResume(t.Context(), i.LeadSessionID); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+				t.Fatalf("release bypassed queue execution fence: %v", err)
+			}
+			if tc.releaseBeforeStart {
+				start(t, s)
+			}
+			// Even a caller holding the pre-hold item must discard the saved inputs.
+			if err := rt.real.Resume(t.Context(), beforeHold, view(t, s).Queue.Generation); err != nil {
+				t.Fatal(err)
+			}
+			sweep(t, s, 4)
+			i = read(t, s, i.ID)
+			if i.Phase != "running" || i.RuntimeFailures != 0 || i.Error != "" || len(sessions.resumed) != 0 || rt.messages != 0 {
+				t.Fatalf("release replayed snapshot or blocked queue: %+v resumed=%v", i, sessions.resumed)
+			}
+			if _, found, err := st.GetWorkQueuePause(t.Context(), i.ID); err != nil || found {
+				t.Fatalf("stale snapshot retained: %v %v", found, err)
+			}
+			requests, err := st.ListWorkQueueOwnedRequests(t.Context(), i.ID)
+			if err != nil || len(requests) != 1 || requests[0].Outcome != "interrupted" {
+				t.Fatalf("release replayed cancelled input: %+v %v", requests, err)
+			}
+			rec, _, err = st.GetSession(t.Context(), i.LeadSessionID)
+			if err != nil || rec.WorkQueueHeld {
+				t.Fatalf("queue restoration retained execution fence: %+v %v", rec, err)
+			}
+			if _, err := sessions.ResumeAgent(t.Context(), i.LeadSessionID); err != nil {
+				t.Fatal(err)
+			}
+			rt.ready[i.ID] = true
+			sweep(t, s, 2)
+			if read(t, s, i.ID).State != "completed" {
+				t.Fatal("released work did not complete")
+			}
+		})
 	}
 }
 func TestQueueCompletionRechecksHoldAfterReadiness(t *testing.T) {
