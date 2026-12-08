@@ -103,7 +103,8 @@ func (q *Queries) ConfirmTaskOperationMemberStopped(ctx context.Context, arg Con
 
 const fenceWorkQueueTaskHold = `-- name: FenceWorkQueueTaskHold :exec
 UPDATE work_queue_items SET revision=revision+1,updated_at=?1
-WHERE state='in_progress' AND (lead_session_id=?2 OR EXISTS(
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=?2 OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=?2 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ))
 `
@@ -301,6 +302,44 @@ func (q *Queries) ListActiveTaskOperations(ctx context.Context) ([]TaskOperation
 	return items, nil
 }
 
+const listLatestTaskHoldMembers = `-- name: ListLatestTaskHoldMembers :many
+SELECT m.operation_id, m.session_id, m.runtime_launch_id, m.controller_generation, m.stopped FROM task_operation_members m
+WHERE m.operation_id=(SELECT op.id FROM task_operations op
+ WHERE op.task_id=?1 AND op.command='hold' AND op.phase='succeeded'
+ AND EXISTS(SELECT 1 FROM task_operation_members stopped WHERE stopped.operation_id=op.id AND stopped.stopped=1)
+ ORDER BY op.created_at DESC,op.id DESC LIMIT 1) AND m.stopped=1
+ORDER BY m.session_id
+`
+
+func (q *Queries) ListLatestTaskHoldMembers(ctx context.Context, taskID string) ([]TaskOperationMember, error) {
+	rows, err := q.db.QueryContext(ctx, listLatestTaskHoldMembers, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskOperationMember{}
+	for rows.Next() {
+		var i TaskOperationMember
+		if err := rows.Scan(
+			&i.OperationID,
+			&i.SessionID,
+			&i.RuntimeLaunchID,
+			&i.ControllerGeneration,
+			&i.Stopped,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskCompletionCandidates = `-- name: ListTaskCompletionCandidates :many
 SELECT t.task_id FROM task_workflows t JOIN sessions s ON s.id=t.task_id
 WHERE t.lifecycle='open' AND s.is_task_preparation=0 AND s.is_terminated=0 AND s.task_type='implementation'
@@ -436,7 +475,8 @@ UPDATE work_queue_items SET revision=revision+1,updated_at=?1,last_task_hold_at=
  root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
   SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
  ) THEN ?2 ELSE root_hold_operation_id END
-WHERE state='in_progress' AND (lead_session_id=?3 OR EXISTS(
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=?3 OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=?3 AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ))
 `

@@ -285,7 +285,14 @@ func (s *Store) FinishCoordinationWork(ctx context.Context, id, outcome, excerpt
 	}
 	_, err = taskAcknowledgementWrite(ctx, s, owner, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
 		if outcome == "interrupted" || outcome == "cancelled" {
-			held, err := queueRequestHeld(ctx, q, id)
+			// An execution fence alone cannot prove cancellation during a hold.
+			// Native boundary hooks bypass this synthetic-observation guard:
+			// their matching outcomes must survive a pre-stop hold failure.
+			held, err := q.TaskHoldOwnsCoordinationWork(ctx, id)
+			if err != nil || held {
+				return struct{}{}, err
+			}
+			held, err = queueRequestHeld(ctx, q, id)
 			if err != nil || held {
 				return struct{}{}, err
 			}

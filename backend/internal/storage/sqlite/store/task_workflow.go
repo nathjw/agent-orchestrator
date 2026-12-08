@@ -236,11 +236,24 @@ func (s *Store) ListTaskOperationMembers(ctx context.Context, id string) ([]doma
 	if err != nil {
 		return nil, err
 	}
+	return taskStoppedMembers(rows), nil
+}
+
+// ListLatestTaskHoldMembers identifies generations stopped by the latest hold.
+func (s *Store) ListLatestTaskHoldMembers(ctx context.Context, id domain.SessionID) ([]domain.TaskStoppedMember, error) {
+	rows, err := s.qr.ListLatestTaskHoldMembers(ctx, string(id))
+	if err != nil {
+		return nil, err
+	}
+	return taskStoppedMembers(rows), nil
+}
+
+func taskStoppedMembers(rows []gen.TaskOperationMember) []domain.TaskStoppedMember {
 	result := make([]domain.TaskStoppedMember, 0, len(rows))
 	for _, r := range rows {
 		result = append(result, domain.TaskStoppedMember{OperationID: r.OperationID, SessionID: domain.SessionID(r.SessionID), RuntimeLaunchID: r.RuntimeLaunchID, ControllerGeneration: r.ControllerGeneration, Stopped: r.Stopped})
 	}
-	return result, nil
+	return result
 }
 
 // ConfirmTaskMemberStopped is called only after an adapter confirms this generation stopped.

@@ -138,13 +138,15 @@ UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now),last_ta
  root_hold_operation_id=CASE WHEN root_hold_operation_id='' AND EXISTS(
   SELECT 1 FROM coordination_work_requests w WHERE w.id='queue-lead-'||work_queue_items.id AND w.phase<>'finished'
  ) THEN sqlc.arg(operation_id) ELSE root_hold_operation_id END
-WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ));
 
 -- name: FenceWorkQueueTaskHold :exec
 UPDATE work_queue_items SET revision=revision+1,updated_at=sqlc.arg(now)
-WHERE state='in_progress' AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
+WHERE (state='in_progress' OR id IN (SELECT item_id FROM work_queue_followup_owners))
+AND (lead_session_id=sqlc.arg(task_id) OR EXISTS(
  SELECT 1 FROM sessions s WHERE s.id=sqlc.arg(task_id) AND s.client_request_id='work:queue-lead-'||work_queue_items.id
 ));
 
@@ -156,3 +158,11 @@ SELECT EXISTS(
  WHERE w.id=sqlc.arg(request_id) AND op.command='hold'
  AND op.phase NOT IN ('succeeded','failed','cancelled')
 ) AS held;
+
+-- name: ListLatestTaskHoldMembers :many
+SELECT m.* FROM task_operation_members m
+WHERE m.operation_id=(SELECT op.id FROM task_operations op
+ WHERE op.task_id=sqlc.arg(task_id) AND op.command='hold' AND op.phase='succeeded'
+ AND EXISTS(SELECT 1 FROM task_operation_members stopped WHERE stopped.operation_id=op.id AND stopped.stopped=1)
+ ORDER BY op.created_at DESC,op.id DESC LIMIT 1) AND m.stopped=1
+ORDER BY m.session_id;

@@ -46,6 +46,7 @@ type Runtime interface {
 
 type runtimeStore interface {
 	GetTaskWorkflow(context.Context, domain.SessionID) (domain.TaskWorkflow, bool, error)
+	ListLatestTaskHoldMembers(context.Context, domain.SessionID) ([]domain.TaskStoppedMember, error)
 	ListPRComments(context.Context, string) ([]domain.PullRequestComment, error)
 	ListPRReviews(context.Context, string) ([]domain.PullRequestReview, error)
 	GetPRLastNudgeSignature(context.Context, string) (string, error)
@@ -285,11 +286,8 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 	}
 	// A task hold supersedes a queue stop. Release only makes the task active;
 	// it does not authorize replaying the old interrupted inputs or controllers.
-	if i.LastTaskHoldAt != nil && (!found || !snapshot.CapturedAt.After(*i.LastTaskHoldAt)) {
+	if i.LastTaskHoldAt != nil && found && !snapshot.CapturedAt.After(*i.LastTaskHoldAt) {
 		return r.Store.ClearWorkQueuePause(ctx, i.ID)
-	}
-	if !found {
-		snapshot = domain.WorkQueuePause{Agents: []domain.SessionID{i.LeadSessionID}}
 	}
 	if snapshot.Stopped {
 		// Invalidate shutdown before any controller can restart. Retain the
@@ -310,29 +308,21 @@ func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, gene
 			return fmt.Errorf("request %s has uncertain delivery; inspect its history and cancel the item rather than retrying unproven input", w.ID)
 		}
 	}
-	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
-		return err
-	}
-
 	rows, err := r.Store.ListSessions(ctx, i.ProjectID)
 	if err != nil {
 		return err
 	}
 	if !found {
-		for _, w := range requests {
-			if w.Phase != "finished" && w.TargetSessionID != "" {
-				snapshot.Agents = append(snapshot.Agents, w.TargetSessionID)
-			}
+		snapshot, err = r.inferResumeSnapshot(ctx, i, rows, requests)
+		if err != nil {
+			return err
 		}
-		for _, rec := range rows {
-			if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
-				continue
-			}
-			if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
-				snapshot.Agents = append(snapshot.Agents, rec.ID)
-				snapshot.Active = append(snapshot.Active, rec.ID)
-			}
+		if i.LastTaskHoldAt != nil && len(snapshot.Agents) == 0 {
+			return nil
 		}
+	}
+	if _, err = r.Orchestrator(ctx, i.ProjectID); err != nil {
+		return err
 	}
 	resume := map[domain.SessionID]bool{}
 	for _, id := range snapshot.Agents {
@@ -828,4 +818,46 @@ func (r SessionRuntime) ValidateReviewTarget(ctx context.Context, project domain
 // A failure that preceded the hold still requires its ordinary recovery.
 func intentionallyHeldRoot(i domain.WorkQueueItem, root domain.CoordinationWork) bool {
 	return i.RootHoldOperationID != "" && root.Outcome == "interrupted"
+}
+
+// Without a shutdown snapshot, current generations and unfinished inputs can
+// prove post-hold work. A historical hold is not evidence about a later crash.
+func (r SessionRuntime) inferResumeSnapshot(ctx context.Context, i domain.WorkQueueItem, rows []domain.SessionRecord, requests []domain.CoordinationWork) (domain.WorkQueuePause, error) {
+	snapshot := domain.WorkQueuePause{}
+	held := map[domain.SessionID]domain.TaskStoppedMember{}
+	if i.LastTaskHoldAt == nil {
+		snapshot.Agents = []domain.SessionID{i.LeadSessionID}
+	} else {
+		snapshot.CapturedAt = *i.LastTaskHoldAt
+		members, err := r.Store.ListLatestTaskHoldMembers(ctx, i.LeadSessionID)
+		if err != nil {
+			return snapshot, err
+		}
+		for _, member := range members {
+			held[member.SessionID] = member
+		}
+	}
+	for _, w := range requests {
+		if w.Phase != "finished" && w.TargetSessionID != "" &&
+			(i.LastTaskHoldAt == nil || w.CreatedAt.After(*i.LastTaskHoldAt)) {
+			snapshot.Agents = append(snapshot.Agents, w.TargetSessionID)
+		}
+	}
+	for _, rec := range rows {
+		if rec.ID != i.LeadSessionID && rec.TaskParentID != i.LeadSessionID {
+			continue
+		}
+		member, wasHeld := held[rec.ID]
+		if wasHeld && member.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID && member.ControllerGeneration == rec.Metadata.ControllerGeneration {
+			continue // This exact generation has a confirmed hold stop receipt.
+		}
+		if i.LastTaskHoldAt != nil && (rec.ID == i.LeadSessionID || wasHeld) {
+			snapshot.Agents = append(snapshot.Agents, rec.ID)
+		}
+		if rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Metadata.ConversationCheckpointUnsettled {
+			snapshot.Agents = append(snapshot.Agents, rec.ID)
+			snapshot.Active = append(snapshot.Active, rec.ID)
+		}
+	}
+	return snapshot, nil
 }
