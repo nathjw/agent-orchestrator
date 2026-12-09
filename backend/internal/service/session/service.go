@@ -1412,11 +1412,32 @@ func (s *Service) ListPage(ctx context.Context, filter ListFilter) (ListPage, er
 	if filter.Limit > 0 {
 		matched, page.NextCursor = pageSessionRecords(matched, after, filter.Limit)
 	}
+	activeTasks := s.activeTaskAgents(recs)
 	page.Sessions, err = s.sessionsFromRecords(ctx, matched, recoveryRevision)
 	if err != nil {
 		return ListPage{}, err
 	}
+	if s.statusRecoveryRevision() == recoveryRevision {
+		for i := range page.Sessions {
+			page.Sessions[i].HasActiveTaskAgent = !page.Sessions[i].IsTerminated && activeTasks[page.Sessions[i].ID]
+		}
+	}
 	return page, nil
+}
+
+// Reuse the list snapshot before children are filtered out. No per-task reads
+// are needed, and an idle or hibernated lead does not hide a working child.
+func (s *Service) activeTaskAgents(records []domain.SessionRecord) map[domain.SessionID]bool {
+	active := make(map[domain.SessionID]bool)
+	for _, rec := range records {
+		if rec.TaskParentID == "" || rec.IsTerminated || rec.TaskAgentArchived || rec.IsTaskPreparation {
+			continue
+		}
+		if rec.ProvisionState.IsProvisioning() || (rec.Activity.State == domain.ActivityActive && s.sessionStatusReadiness(rec) == "ready") {
+			active[rec.TaskParentID] = true
+		}
+	}
+	return active
 }
 
 // sessionsFromRecords builds the read model for already-selected rows, batching
@@ -1621,12 +1642,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
 	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
-	readiness := "ready"
-	if recovery, ok := s.manager.(interface {
-		SessionStatusReadiness(domain.SessionRecord) string
-	}); ok {
-		readiness = recovery.SessionStatusReadiness(rec)
-	}
+	readiness := s.sessionStatusReadiness(rec)
 	return domain.Session{
 		SessionRecord:              rec,
 		WorkspaceCleanup:           cleanup.WorkspaceDisposition,
@@ -2078,4 +2094,13 @@ func (s *Service) harnessSignals(h domain.AgentHarness) bool {
 		return false
 	}
 	return s.signalCapable(h)
+}
+
+func (s *Service) sessionStatusReadiness(rec domain.SessionRecord) string {
+	if recovery, ok := s.manager.(interface {
+		SessionStatusReadiness(domain.SessionRecord) string
+	}); ok {
+		return recovery.SessionStatusReadiness(rec)
+	}
+	return "ready"
 }

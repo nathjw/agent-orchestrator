@@ -11,6 +11,7 @@ import {
 	Columns2,
 	ChevronRight,
 	LayoutDashboard,
+	LoaderCircle,
 	MoreVertical,
 	Plus,
 	Search,
@@ -503,7 +504,7 @@ function RemoteSessionRow({
 	onOpen: () => void;
 }) {
 	const markRead = useSessionReadStore((state) => state.markRead);
-	const indicator = getSessionRowIndicator(session);
+	const indicator = session.hasActiveTaskAgent ? "working" : getSessionRowIndicator(session);
 	const dot = getSessionStatusDotView(session);
 	const orchestrator = session.kind === "orchestrator";
 	useEffect(() => {
@@ -535,7 +536,12 @@ function RemoteSessionRow({
 				) : (
 					<span aria-hidden="true" title={session.displayStatus ?? getSessionStatusView(session.status).label}
 						className="relative z-[1] inline-flex w-5 shrink-0 items-center justify-center">
-						<span data-session-status={session.status} className={cn("size-2 rounded-full", dot.className, dot.breathe && "animate-status-pulse")} />
+						{indicator === "working" ? (
+							<LoaderCircle data-session-status={session.status} data-session-spinner=""
+								className="size-3 animate-spin text-muted-foreground motion-reduce:animate-none" />
+						) : (
+							<span data-session-status={session.status} className={cn("size-2 rounded-full", dot.className)} />
+						)}
 					</span>
 				)}
 				<span

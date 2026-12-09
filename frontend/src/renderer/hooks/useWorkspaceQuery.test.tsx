@@ -51,6 +51,17 @@ beforeEach(() => {
 });
 
 describe("useWorkspaceQuery", () => {
+	it("keeps task-agent activity separate from an idle lead", async () => {
+		respondWith({
+			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
+			sessions: { data: { sessions: [{ id: "lead", projectId: "p1", harness: "codex", status: "idle", hasActiveTaskAgent: true,
+				activity: { state: "idle", lastActivityAt: "2026-01-01T00:00:00Z" }, prs: [] }] } },
+		});
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(result.current.data?.[0].sessions[0]).toMatchObject({ hostId: "test-host", hasActiveTaskAgent: true, status: "idle", activity: { state: "idle" } });
+	});
+
 	it("keeps fork ancestry separate from task-agent ownership", async () => {
 		respondWith({
 			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },

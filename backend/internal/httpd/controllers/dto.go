@@ -654,6 +654,8 @@ type WorkspaceTreeEntry struct {
 // prs is a list. The embedded domain.Session.Metadata and domain.Session.PRs
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
+	// HasActiveTaskAgent is a list-only summary of verified task-agent activity.
+	HasActiveTaskAgent bool `json:"hasActiveTaskAgent,omitempty"`
 	// ForkSourceSessionID is visual ancestry only; forks remain independent sessions.
 	ForkSourceSessionID domain.SessionID       `json:"forkSourceSessionId,omitempty"`
 	TaskEligibility     domain.TaskEligibility `json:"taskEligibility"`
