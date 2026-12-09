@@ -1,8 +1,9 @@
 package sqlite
 
 import (
-	"github.com/pressly/goose/v3"
 	"testing"
+
+	"github.com/pressly/goose/v3"
 )
 
 func TestWorkQueueDependenciesUpgradeAndChanges(t *testing.T) {
