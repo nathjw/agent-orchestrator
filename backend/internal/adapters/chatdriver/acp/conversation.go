@@ -454,6 +454,27 @@ func (c *conversation) Capabilities() ports.ChatCapabilities {
 
 func (c *conversation) Events() <-chan ports.ChatEvent { return c.events }
 
+// CheckStartupIntegrationIdle supplements durable Chat settlement with the
+// adapter's prompt and interaction ownership. Unknown transport state is not
+// evidence that it is safe to replace a provider.
+func (c *conversation) CheckStartupIntegrationIdle(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.prepared != nil || c.activeTurn != "" || c.settlingTurn != "" ||
+		len(c.pending) != 0 || len(c.pendingInputs) != 0 {
+		return ports.ErrChatHistoryUnsettled
+	}
+	select {
+	case <-c.conn.Done():
+		return ports.ErrChatRecoveryInconclusive
+	default:
+	}
+	return nil
+}
+
 // PreservesProviderOnClose reports that Close detaches only when this
 // conversation is backed by the daemon-independent host.
 func (c *conversation) PreservesProviderOnClose() bool { return c.proc.terminate != nil }

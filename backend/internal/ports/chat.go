@@ -1279,6 +1279,14 @@ type ChatProviderPreserver interface {
 	PreservesProviderOnClose() bool
 }
 
+// ChatStartupIntegrationPreparer may replace a stale startup integration only
+// before prompt dispatch. guard must be called before shutdown, launch and
+// publication; non-nil history additionally requires durable checkpoint proof.
+// Implementations must never retry a provider prompt or start an empty thread.
+type ChatStartupIntegrationPreparer interface {
+	PrepareStartupIntegration(context.Context, ChatTurnSettings, func(context.Context, []ChatEvent) error) error
+}
+
 // ChatProviderTerminator is optionally implemented when explicit session
 // destruction must do more than detach the controller.
 type ChatProviderTerminator interface {
