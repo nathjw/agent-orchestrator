@@ -1,8 +1,12 @@
 package claudecode
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -31,6 +35,44 @@ func transferMsg(id, parent, role string, content any, stop string) map[string]a
 func exportFixture(raw []byte) (ports.ConversationExport, error) {
 	return exportClaudeLineage(context.Background(), raw, ports.ConversationExportRequest{NativeSessionRef: ports.NativeSessionRef{NativeSessionID: "native", ConfigDir: "/account"}, Workspace: "/workspace"})
 }
+
+func TestConversationExportPreservesSessionOwnerAsBookkeeping(t *testing.T) {
+	user := transferFixture(t, transferMsg("u", "", "user", "question", ""))
+	assistant := transferFixture(t, transferMsg("a", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"))
+	conversation := append(bytes.Clone(user), assistant...)
+	want, err := exportFixture(conversation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Native ownership rows have no message, timestamp, cwd or lineage UUID.
+	owner := []byte(`{"type":"session-owner","accountUuid":"account-one","organizationUuid":"org-one","sessionId":"native"}` + "\n")
+	updatedOwner := []byte(`{"type":"session-owner","accountUuid":"account-two","organizationUuid":"org-one","sessionId":"native"}` + "\n")
+	for _, tc := range []struct {
+		name  string
+		parts [][]byte
+	}{
+		{"before", [][]byte{owner, conversation}},
+		{"between", [][]byte{user, owner, assistant}},
+		{"after", [][]byte{conversation, owner}},
+		{"repeated", [][]byte{owner, user, owner, assistant, updatedOwner}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := bytes.Join(tc.parts, nil)
+			out, err := exportFixture(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(out.Messages, want.Messages) || out.Leaf != want.Leaf || !reflect.DeepEqual(out.Provenance, want.Provenance) {
+				t.Fatal("ownership bookkeeping changed the exported conversation or active lineage")
+			}
+			sum := sha256.Sum256(raw)
+			if !bytes.Equal(out.RawSource, raw) || out.Digest != hex.EncodeToString(sum[:]) || out.Digest == want.Digest {
+				t.Fatal("ownership bookkeeping was not retained in raw provenance and its digest")
+			}
+		})
+	}
+}
+
 func TestConversationExportPreservesLongLineageAndTools(t *testing.T) {
 	text := "early-CEDAR" + strings.Repeat("retained text ", 5000) + "middle-OTTER" + strings.Repeat("remaining text ", 5000) + "late-VIOLET"
 	records := []map[string]any{transferMsg("u0", "", "user", text, "")}

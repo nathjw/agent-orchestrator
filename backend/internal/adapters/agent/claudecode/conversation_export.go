@@ -158,7 +158,7 @@ func exportClaudeLineage(ctx context.Context, raw []byte, req ports.Conversation
 			nodes[r.UUID] = r
 			records[r.UUID] = bytes.Clone(scanner.Bytes())
 			out.Leaf = r.UUID
-		case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link":
+		case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner":
 			// Native bookkeeping retained in raw provenance, never target instructions.
 		default:
 			return out, transferError("unsupported record type %q", r.Type)
