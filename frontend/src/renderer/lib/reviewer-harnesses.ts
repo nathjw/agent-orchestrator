@@ -11,7 +11,7 @@ import type { components } from "../../api/schema";
 export type ReviewerHarnessId = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 
 const REVIEWER_HARNESS_IDS = [
-	"claude-code", "codex", "copilot", "grok", "kimi", "opencode", "opencode-v2",
+	"claude-code", "codex", "copilot", "deepseek-harness", "grok", "kimi", "opencode", "opencode-v2",
 ] as const satisfies readonly ReviewerHarnessId[];
 
 type UnlistedReviewerHarness = Exclude<ReviewerHarnessId, (typeof REVIEWER_HARNESS_IDS)[number]>;

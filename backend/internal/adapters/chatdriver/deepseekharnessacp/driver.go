@@ -33,6 +33,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		PromptFailureCode:        promptFailureCode,
 		SessionPreamble:          SessionPreamble,
 		PermissionPolicy:         permissionPolicy,
+		ReadOnly:                 reviewerReadOnly,
 		RequireAdvertisedOptions: true,
 		Capabilities:             ports.ChatCapabilities{ports.ChatCapabilityHistory: true},
 		NativeHistory: func(ctx context.Context, cfg acpdriver.LaunchConfig, id string) ([]ports.ChatEvent, error) {
@@ -90,6 +91,13 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 			return nil, nil, err
 		}
 		args = append(args, scope...)
+	}
+	if cfg.ReadOnly || cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
+		policy, err := reviewerSettings(ctx, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		args = append(args, policy...)
 	}
 	return args, nil, nil
 }

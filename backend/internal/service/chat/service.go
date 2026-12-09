@@ -823,7 +823,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		}
 	}
 	if owner.Kind == domain.ConversationOwnerReview {
-		cfg.ReadOnly = (cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessCodex) || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
+		cfg.ReadOnly = (cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessDeepSeek) || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	}
 	if cfg.ProviderConversationID == "" {
 		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {

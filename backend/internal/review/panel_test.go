@@ -52,13 +52,17 @@ func (l *panelLauncher) Cancel(_ context.Context, handle string, _ domain.Review
 }
 
 func panelFixture(t *testing.T, count int, options ...TriggerOptions) (*Engine, *sqlite.Store, *panelLauncher, TriggerResult) {
+	return panelHarnessFixture(t, count, domain.ReviewerClaudeCode, options...)
+}
+
+func panelHarnessFixture(t *testing.T, count int, harness domain.ReviewerHarness, options ...TriggerOptions) (*Engine, *sqlite.Store, *panelLauncher, TriggerResult) {
 	t.Helper()
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
 	seedReviewWorker(t, st, worker)
 	roster := make([]domain.ReviewerConfig, count)
 	for i := range roster {
-		roster[i] = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: fmt.Sprintf("cheap-%d", i)}}
+		roster[i] = domain.ReviewerConfig{Harness: harness, AgentConfig: domain.AgentConfig{Model: fmt.Sprintf("cheap-%d", i)}}
 	}
 	launcher := &panelLauncher{}
 	e := New(Deps{Store: st, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: roster}}, Launcher: launcher})

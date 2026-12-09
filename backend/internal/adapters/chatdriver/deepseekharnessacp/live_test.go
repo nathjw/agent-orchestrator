@@ -161,10 +161,51 @@ func TestLiveDeepSeekSelectedModelAndEffort(t *testing.T) {
 				reply.WriteString(event.Text)
 			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted || !strings.Contains(reply.String(), "AO_DSH_CHAT_SELECTION_OK") {
-					t.Fatalf("selected DSH route did not complete with expected marker: state=%s", event.TurnState)
+					t.Fatalf("selected DSH route did not complete with expected marker: state=%s failure=%s", event.TurnState, event.FailureCode)
 				}
 				return
 			}
 		}
 	}
+}
+
+// Exercise the installed harness with the actual reviewer overlay, without
+// spending a model request. This is startup/recovery evidence, not inference.
+func TestLiveDeepSeekReviewerStartupAndResume(t *testing.T) {
+	if os.Getenv("AO_LIVE_DEEPSEEK") != "1" {
+		t.Skip("set AO_LIVE_DEEPSEEK=1")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dataDir, work := t.TempDir(), t.TempDir()
+	driver := New(deepseekharness.New(), slog.New(slog.DiscardHandler))
+	env := map[string]string{"DSH_TELEMETRY_DISABLED": "1", "AO_REVIEW_SESSION_ID": "live-review", "AO_REVIEW_WORKER_SESSION_ID": "fixture-worker"}
+	cfg := ports.ChatStartConfig{SessionID: "live-review", DataDir: dataDir, WorkspacePath: work, ReadOnly: true, Permissions: ports.PermissionModeDefault, Env: env}
+	conv, err := driver.Start(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if err := persistenthost.Shutdown(stopCtx, dataDir, "live-review"); err != nil {
+			t.Error(err)
+		}
+	}()
+	id := conv.ProviderConversationID()
+	if id == "" {
+		t.Fatal("missing native reviewer identity")
+	}
+	if err := conv.Close(); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := driver.Resume(ctx, ports.ChatResumeConfig{SessionID: cfg.SessionID, DataDir: dataDir, WorkspacePath: work, ReadOnly: true, Permissions: cfg.Permissions, Env: env, ProviderConversationID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if resumed.ProviderConversationID() != id {
+		t.Fatal("reviewer recovery replaced native identity")
+	}
+	t.Log("installed DSH accepted restricted reviewer overlay and resumed the same native session")
 }

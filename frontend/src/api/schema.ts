@@ -9132,7 +9132,7 @@ export interface components {
         SetSessionReviewerRequest: {
             agentConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
+            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2" | "deepseek-harness";
         };
         SetTaskAutoMergeRequest: {
             enabled: boolean;
@@ -9695,7 +9695,7 @@ export interface components {
             /** @description Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker. */
             enableAutoInject?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2";
+            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */

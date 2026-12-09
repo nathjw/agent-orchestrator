@@ -24,6 +24,8 @@ import { createHash } from "node:crypto";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
+const deepseekReviewer = process.env.AO_THIN_SMOKE_DEEPSEEK_REVIEWER === "1";
+const deepseekBaseline = process.env.AO_THIN_SMOKE_DEEPSEEK_BASELINE === "1";
 const reviewerAdditions = process.env.AO_THIN_SMOKE_REVIEWER_ADDITIONS === "1";
 const reviewerSettingsBaseline = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_BASELINE === "1";
 const reviewerSettingsRunning = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_RUNNING === "1";
@@ -319,6 +321,7 @@ let projectConfig = {
 };
 const readiness = {
 	agents: [
+        ...(deepseekReviewer ? [{id:"deepseek-harness",label:"DeepSeek",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
         ...(reviewerAdditions ? [{id:"claude-code",label:"Claude Code",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
 		{
 			id: "codex",
@@ -1247,7 +1250,12 @@ try {
             await expect(page.getByRole("button", {name:"New reviewer approval",exact:true})).toHaveText("Read-only (default)");
             await page.getByRole("button", {name:"New reviewer harness and model",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Agent/}).hover();
-            await page.getByRole("menuitemradio", {name:"OpenCode 2",exact:true}).click();
+            if (deepseekReviewer) {
+                await expect(page.getByRole("menuitemradio", {name:"DeepSeek",exact:true})).toHaveCount(deepseekBaseline ? 0 : 1);
+                await page.screenshot({path:join(evidence,`deepseek-selector-${deepseekBaseline?"before":"after"}.png`)});
+                if (deepseekBaseline) { console.log(JSON.stringify({scope:"DeepSeek reviewer baseline",evidence,osSandbox:sandbox.enabled})); return; }
+            }
+            await page.getByRole("menuitemradio", {name:deepseekReviewer?"DeepSeek":"OpenCode 2",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Model/}).click();
             await page.getByRole("menuitemradio", {name:"Fixture alternate",exact:true}).click();
             await page.getByRole("menuitem", {name:/^Effort/}).click();
@@ -1260,7 +1268,7 @@ try {
             await expect(page.getByRole("button", {name:"Supporting reviewer 2 harness and model",exact:true})).toBeVisible();
             assert.equal(taskReviewerSettings.reviewers.length,3);
             assert.deepEqual(taskReviewerSettings.reviewers[2].agentConfig,{model:"fixture-alternate",mode:"",effort:"high",permissions:"accept-edits"});
-            assert.equal(taskReviewerSettings.reviewers[2].harness,"opencode-v2");
+            assert.equal(taskReviewerSettings.reviewers[2].harness,deepseekReviewer?"deepseek-harness":"opencode-v2");
             assert.equal(new Set(taskReviewerSettings.reviewers.map(r=>r.id)).size,3);
             await page.screenshot({path:join(evidence,`reviewer-addition-${phase}-saved.png`)});
             await page.getByRole("button", {name:"Supporting reviewer 2 approval",exact:true}).click();

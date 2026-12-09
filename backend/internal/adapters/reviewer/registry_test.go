@@ -63,7 +63,7 @@ func TestRegistryMatchesDomainVocabulary(t *testing.T) {
 	}
 	want := []domain.ReviewerHarness{
 		domain.ReviewerClaudeCode, domain.ReviewerCodex, domain.ReviewerCopilot,
-		domain.ReviewerGrok, domain.ReviewerKimi, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
+		domain.ReviewerGrok, domain.ReviewerDeepSeek, domain.ReviewerKimi, domain.ReviewerOpenCode, domain.ReviewerOpenCodeV2,
 	}
 	if len(registered) != len(want) {
 		t.Fatalf("registered reviewers = %d, want supported set of %d", len(registered), len(want))

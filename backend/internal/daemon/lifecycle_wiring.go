@@ -857,6 +857,8 @@ func (c chatLauncher) startReviewChat(ctx context.Context, cfg reviewcore.Review
 	switch cfg.Harness {
 	case domain.HarnessOpenCodeV2:
 		permissions = cfg.Permissions
+	case domain.HarnessDeepSeek:
+		permissions = ports.NormalizePermissionMode(cfg.Permissions)
 	case domain.HarnessCodex:
 		permissions = ports.NormalizePermissionMode(cfg.Permissions)
 	}
