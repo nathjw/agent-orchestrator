@@ -3,6 +3,7 @@ package deepseekharnessacp
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,9 @@ import (
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+//go:embed reviewer_policy.mjs
+var reviewerPolicyScript []byte
 
 // A launch-scoped final overlay prevents a user profile or environment default
 // from silently widening the reviewer's file policy. Explicit approval choices
@@ -38,6 +42,21 @@ func reviewerSettings(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string
 	// independent review. Their native session remains owned by the panel.
 	for _, id := range []string{"tool-plugin-manager", "tool-agent-team", "tool-subagent-control", "tool-subagent", "tool-subagent-fork", "tool-workflow"} {
 		patch = append(patch, map[string]any{"id": id, "disabled": true})
+	}
+	if cfg.ReadOnly {
+		scriptSum := sha256.Sum256(reviewerPolicyScript)
+		script := filepath.Join(cfg.DataDir, "agent-runtime", "deepseek-harness", fmt.Sprintf("reviewer-policy-%x.mjs", scriptSum[:16]))
+		if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
+			return nil, err
+		}
+		if err := hookutil.AtomicWriteFile(script, reviewerPolicyScript, 0o600); err != nil {
+			return nil, err
+		}
+		patch = append(patch,
+			map[string]any{"insert": []map[string]any{{"id": "ao-reviewer-policy", "name": script, "config": map[string]any{"workerID": cfg.Env["AO_REVIEW_WORKER_SESSION_ID"], "submitPattern": claudecode.ReviewerSubmitCommandPattern()}}}},
+			// ACP must not accept even its first prompt until the native guard exists.
+			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "aoReviewerPolicy"}},
+		)
 	}
 	raw, err := json.Marshal(patch)
 	if err != nil {

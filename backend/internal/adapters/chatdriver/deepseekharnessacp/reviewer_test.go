@@ -3,17 +3,20 @@ package deepseekharnessacp
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestReviewerLaunchPolicy(t *testing.T) {
 	for _, readOnly := range []bool{true, false} {
-		cfg := acpdriver.LaunchConfig{DataDir: t.TempDir(), ReadOnly: readOnly, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review"}}
+		cfg := acpdriver.LaunchConfig{DataDir: t.TempDir(), ReadOnly: readOnly, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review", "AO_REVIEW_WORKER_SESSION_ID": "worker-1"}}
 		args, _, err := configure(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -26,6 +29,11 @@ func TestReviewerLaunchPolicy(t *testing.T) {
 			t.Fatal(err)
 		}
 		var patches []struct {
+			Insert []struct {
+				Name   string         `json:"name"`
+				Config map[string]any `json:"config"`
+			} `json:"insert"`
+			Inject   []string       `json:"inject"`
 			ID       string         `json:"id"`
 			Config   map[string]any `json:"config"`
 			Disabled bool           `json:"disabled"`
@@ -40,11 +48,35 @@ func TestReviewerLaunchPolicy(t *testing.T) {
 		if patches[0].Config["mode"] != want || patches[1].Config["policy"] != "ask" {
 			t.Fatalf("policy=%s", raw)
 		}
-		for _, patch := range patches[2:] {
+		for _, patch := range patches[2:8] {
 			if !patch.Disabled {
 				t.Fatalf("delegation/plugin tool enabled: %s", patch.ID)
 			}
 		}
+		if readOnly {
+			if len(patches) != 10 || len(patches[8].Insert) != 1 || strings.Join(patches[9].Inject, ",") != "acpAppStartup,aoReviewerPolicy" {
+				t.Fatalf("missing pre-execution guard or startup barrier: %s", raw)
+			}
+			guard := patches[8].Insert[0]
+			script, err := os.ReadFile(guard.Name)
+			if err != nil || string(script) != string(reviewerPolicyScript) || guard.Config["workerID"] != "worker-1" || guard.Config["submitPattern"] != claudecode.ReviewerSubmitCommandPattern() {
+				t.Fatalf("guard=%+v err=%v", guard, err)
+			}
+		} else if len(patches) != 8 {
+			t.Fatalf("explicit approval policy unexpectedly restricted: %s", raw)
+		}
+	}
+}
+
+func TestReviewerNativeGuard(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required for native guard tests")
+	}
+	cmd := exec.CommandContext(t.Context(), node, "--test", "reviewer_policy_test.mjs")
+	cmd.Env = append(os.Environ(), "AO_TEST_SUBMIT_PATTERN="+claudecode.ReviewerSubmitCommandPattern())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native guard: %v\n%s", err, output)
 	}
 }
 

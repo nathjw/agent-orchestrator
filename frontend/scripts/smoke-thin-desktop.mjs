@@ -25,6 +25,8 @@ const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const deepseekReviewer = process.env.AO_THIN_SMOKE_DEEPSEEK_REVIEWER === "1";
+const deepseekQueue = process.env.AO_THIN_SMOKE_DEEPSEEK_QUEUE === "1";
+const deepseekQueueBaseline = process.env.AO_THIN_SMOKE_DEEPSEEK_QUEUE_BASELINE === "1";
 const deepseekBaseline = process.env.AO_THIN_SMOKE_DEEPSEEK_BASELINE === "1";
 const reviewerAdditions = process.env.AO_THIN_SMOKE_REVIEWER_ADDITIONS === "1";
 const reviewerSettingsBaseline = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_BASELINE === "1";
@@ -385,6 +387,7 @@ const inspectionItems = [
  {...inspectionBase,id:"inspect-response",parentId:"inspect-model",kind:"assistant_response",role:"assistant",title:"Assistant response",text:"The review is complete. No regressions found.",raw:{role:"assistant",content:"The review is complete. No regressions found."},rawSource:"native",startedAt:inspectionTime(1970),endedAt:inspectionTime(1980)},
 ];
 const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},taskAgents:[],reviewer:{harness:"codex",agentConfig:{model:"fixture-model",effort:"low",permissions:"auto"}},autoReview:false,mode:"chat"};
+if(deepseekQueue){queueSettingsFixture.autoReview=true;delete queueSettingsFixture.reviewer.agentConfig.permissions;}
 const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",paused:false,position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
 if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
@@ -1178,6 +1181,25 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if(deepseekQueue){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await page.getByRole("button",{name:"Work item",exact:true}).click();
+  const editor=page.getByRole("dialog",{name:"New work item"});
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review this disposable fixture target");
+  await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();
+  await page.getByRole("menuitem",{name:"DeepSeek",exact:true}).click();
+  await expect(editor.getByRole("button",{name:"Reviewer approval",exact:true})).toHaveText(deepseekQueueBaseline?"Auto":"Read-only (default)");
+  await editor.getByRole("button",{name:"Reviewer approval",exact:true}).scrollIntoViewIfNeeded();
+  await page.screenshot({path:join(evidence,`deepseek-queue-${deepseekQueueBaseline?"before":"after"}.png`)});
+  await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await editor.getByRole("button",{name:"Add to queue",exact:true}).click();
+  await expect.poll(()=>queueBriefs.size).toBe(1);
+  const saved=[...queueBriefs.values()][0].settings.reviewer;
+  assert.equal(saved.harness,"deepseek-harness");
+  assert.equal(saved.agentConfig.permissions,deepseekQueueBaseline?"auto":undefined);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"DeepSeek primary queue reviewer",baseline:deepseekQueueBaseline,saved,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
     if(taskHold){
       await verifyTaskHold({page,expect,evidence,requests,baseline:process.env.AO_THIN_SMOKE_TASK_HOLD_BASELINE==="1"});
       assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task hold",evidence,sandbox:sandbox.enabled,errors}));return;

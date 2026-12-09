@@ -172,3 +172,15 @@ it.each(["implementation","planning","pr_review"] as const)("creates a %s queue 
  if(type!=="implementation")expect(saved.settings).toMatchObject({autoMerge:false,autoReview:false});
  if(type==="pr_review")expect(saved.settings.review).toMatchObject({pr:"https://github.com/o/r/pull/7",autoArchiveOnMerge:true,publish:true});
 });
+
+
+it("saves an unset primary DeepSeek reviewer permission without granting Auto", async () => {
+ api.get.mockResolvedValue({data:{autoMergeSupported:true,queue:{running:false,revision:1},defaults:{...defaults,reviewer:{harness:"opencode-v2",agentConfig:{model:"opencode-v2/default"}}},lanes:[{id:"lane",name:"Main"}],items:[],hasMore:false}});
+ const {user,dialog}=await editor();
+ await user.selectOptions(dialog.getByLabelText("Reviewer harness"),"deepseek-harness");
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"Reviewer model"})).toHaveTextContent("Default model"));
+ await waitFor(()=>expect(dialog.getByRole("button",{name:"Add to queue"})).toBeEnabled());
+ await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ expect(api.post.mock.calls[0][1].body.settings.reviewer).toMatchObject({harness:"deepseek-harness",agentConfig:{model:"deepseek-harness/default"}});
+ expect(api.post.mock.calls[0][1].body.settings.reviewer.agentConfig.permissions).toBeUndefined();
+});

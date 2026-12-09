@@ -79,6 +79,10 @@ var reviewerSubmitCommandPattern = regexp.MustCompile(`^printf '%s' ` + reviewer
 	`gh api --method POST repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/[0-9]+/reviews --input - --jq '\.id'` +
 	`|ao review submit --session (?P<session>[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*) --reviews -)$`)
 
+// ReviewerSubmitCommandPattern exposes the canonical submission grammar to native
+// reviewer guards. Consumers must also enforce the named worker-session capture.
+func ReviewerSubmitCommandPattern() string { return reviewerSubmitCommandPattern.String() }
+
 // ReviewerSubmitCommandAllowed reports whether a reviewer's Bash command is one
 // of the exact submit shapes the review prompt dictates. The `ao review submit`
 // shape must name workerSessionID (dotted like the project id it inherits); an
