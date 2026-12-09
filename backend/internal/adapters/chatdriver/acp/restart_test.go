@@ -234,3 +234,38 @@ func TestPersistentACPRequiresDurableSessionIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistentACPStagesNativePolicyOnlyForSettledTurns(t *testing.T) {
+	cfg, start := restartFixture(t, map[string]string{})
+	calls := 0
+	cfg.PrepareTurnPolicy = func(_ context.Context, launch LaunchConfig, _ ports.ChatTurnSettings) error {
+		calls++
+		if launch.SessionID != start.SessionID || launch.ProviderScopeID != start.ProviderScopeID {
+			t.Fatal("policy lost provider scope")
+		}
+		return nil
+	}
+	conv, err := New(cfg, nil).Start(t.Context(), start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conv.(ports.ChatProviderTerminator).Terminate() }()
+	_ = nextEvent(t, conv.Events())
+	if calls != 0 {
+		t.Fatal("turn policy ran before a turn")
+	}
+	ref, err := conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "fixture"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatal("missing policy staging")
+	}
+	if _, err = conv.SendTurn(t.Context(), ports.ChatUserMessage{Text: "overlap"}); err == nil {
+		t.Fatal("overlapping turn accepted")
+	}
+	if calls != 1 {
+		t.Fatal("busy turn changed staged policy")
+	}
+	conv.(ports.ChatDeferredTurnStarter).DiscardDeferredTurn(ref.ProviderTurnID)
+}

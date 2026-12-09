@@ -1541,3 +1541,14 @@ describe("permissions for the agent picked for the next message", () => {
 		expect(onPendingChange).toHaveBeenCalledWith({ harness: "kimi", approvalMode: "default" });
 	});
 });
+
+
+it("describes DSH workspace and unsandboxed worker permissions", async () => {
+ const user = userEvent.setup();
+ render(<TurnSettingsBar harness="deepseek-harness" models={[]} settings={{ approvalMode: "auto" }} onChange={vi.fn()} agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />);
+ await user.click(screen.getByRole("button", { name: "Approval policy for the next turn" }));
+ expect(screen.getByText("Disables DSH filesystem confinement and automatically approves native permission requests")).toBeInTheDocument();
+ expect(screen.getByText("Allows workspace writes and automatically approves native permission requests")).toBeInTheDocument();
+ expect(screen.getByText("Allows workspace writes; approves file edits and asks about other approval requests")).toBeInTheDocument();
+ expect(screen.getByText("Preserves DSH's native sandbox and approval settings")).toBeInTheDocument();
+});

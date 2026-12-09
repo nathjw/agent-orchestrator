@@ -88,6 +88,7 @@ type nestedMessageState struct {
 }
 
 type conversation struct {
+	prepareTurnPolicy    func(context.Context, ports.ChatTurnSettings) error
 	harness              domain.AgentHarness
 	conn                 *acpsdk.ClientSideConnection
 	legacyWire           *legacyACPTransport
@@ -547,6 +548,12 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.prepared != nil || c.activeTurn != "" {
 		return ports.ChatTurnRef{}, errors.New("ACP conversation already has a turn in flight")
 	}
+	if c.prepareTurnPolicy != nil {
+		if err := c.prepareTurnPolicy(ctx, msg.Settings); err != nil {
+			return ports.ChatTurnRef{}, err
+		}
+	}
+
 	id := uuid.NewString()
 	c.prepared = &preparedTurn{id: id, clientMessageID: msg.ClientMessageID, prompt: prompt}
 	return ports.ChatTurnRef{ProviderTurnID: id}, nil

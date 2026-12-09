@@ -22,7 +22,7 @@ var reviewerPolicyScript []byte
 
 // A launch-scoped final overlay prevents a user profile or environment default
 // from silently widening the reviewer's file policy. Explicit approval choices
-// retain DSH's workspace sandbox, just as the worker ACP binding does.
+// retain DSH's workspace sandbox, independently of worker Bypass.
 func reviewerSettings(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -55,7 +55,7 @@ func reviewerSettings(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string
 		patch = append(patch,
 			map[string]any{"insert": []map[string]any{{"id": "ao-reviewer-policy", "name": script, "config": map[string]any{"workerID": cfg.Env["AO_REVIEW_WORKER_SESSION_ID"], "submitPattern": claudecode.ReviewerSubmitCommandPattern()}}}},
 			// ACP must not accept even its first prompt until the native guard exists.
-			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "aoReviewerPolicy"}},
+			map[string]any{"id": "acp", "inject": []string{"acpAppStartup", "aoWorkerPolicy", "aoReviewerPolicy"}},
 		)
 	}
 	raw, err := json.Marshal(patch)

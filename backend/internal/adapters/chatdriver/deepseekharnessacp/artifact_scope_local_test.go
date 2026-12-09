@@ -15,6 +15,9 @@ func TestLocalArtifactScopeIsNotGrantedToReadOnlyReviewer(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := 4
+		if readOnly {
+			want = 6
+		}
 		raw, err := os.ReadFile(args[len(args)-1])
 		if err != nil {
 			t.Fatal(err)

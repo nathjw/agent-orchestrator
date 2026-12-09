@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -86,5 +88,86 @@ func TestTerminalBridgeProtocolKeepsOneNativeControllerAndSubsequentPrompts(t *t
 	}
 	if !strings.Contains(string(output), "ANSWER "+multiline) || strings.Count(string(output), "ANSWER ") != 3 {
 		t.Fatalf("multiline frame became separate prompts: %s", output)
+	}
+}
+
+func TestTerminalWorkerAndTaskAgentPolicyMatchesChatMapping(t *testing.T) {
+	p := &Plugin{resolvedBinary: "dsh"}
+	data := t.TempDir()
+	for _, id := range []string{"worker", "task-agent"} {
+		for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+			cfg := ports.LaunchConfig{DataDir: data, SessionID: id, Permissions: mode}
+			argv, err := p.terminalCommand(t.Context(), cfg, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(argv[2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var launch struct {
+				AutoApproveKinds []string `json:"autoApproveKinds"`
+			}
+			if err := json.Unmarshal(raw, &launch); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(launch.AutoApproveKinds, AutoApprovalKinds(mode)) {
+				t.Fatal("terminal approval mapping differs", launch)
+			}
+			raw, err = os.ReadFile(policySelectionPath(data, id, "terminal"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var policy struct {
+				Mode string `json:"mode"`
+			}
+			if err := json.Unmarshal(raw, &policy); err != nil {
+				t.Fatal(err)
+			}
+			if policy.Mode != WorkerSandboxMode(mode) {
+				t.Fatal("terminal sandbox differs", policy)
+			}
+		}
+	}
+}
+
+func TestTerminalPermissionAnswererUsesSharedPolicy(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node fixture unavailable")
+	}
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAcceptEdits, ports.PermissionModeAuto, ports.PermissionModeBypassPermissions} {
+		for _, kind := range []string{"edit", "execute"} {
+			t.Run(string(mode)+"/"+kind, func(t *testing.T) {
+				root := t.TempDir()
+				provider := filepath.Join(root, "provider.mjs")
+				source := `import{createInterface}from'node:readline';const rl=createInterface({input:process.stdin});let prompt;rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='session/prompt'){prompt=m.id;console.log(JSON.stringify({jsonrpc:'2.0',id:'ask',method:'session/request_permission',params:{toolCall:{title:'test',kind:process.env.TEST_TOOL_KIND},options:[{kind:'allow_once',optionId:'allow'}]}}));return;}if(m.id==='ask'){console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:JSON.stringify(m.result)}}}}));console.log(JSON.stringify({jsonrpc:'2.0',id:prompt,result:{stopReason:'end_turn'}}));return;}if(m.id!==undefined)console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.method==='session/new'?{sessionId:'fixture'}:{}}));if(m.method==='session/close')rl.close();});`
+				if err := os.WriteFile(provider, []byte(source), 0600); err != nil {
+					t.Fatal(err)
+				}
+				bridge := filepath.Join(root, "bridge.mjs")
+				if err := os.WriteFile(bridge, terminalBridgeScript, 0600); err != nil {
+					t.Fatal(err)
+				}
+				raw, _ := json.Marshal(map[string]any{"argv": []string{node, provider}, "ao": node, "prompt": "fixture", "autoApproveKinds": AutoApprovalKinds(mode)})
+				config := filepath.Join(root, "config.json")
+				if err := os.WriteFile(config, raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, node, bridge, config)
+				cmd.Env = append(os.Environ(), "TEST_TOOL_KIND="+kind)
+				cmd.Stdin = strings.NewReader("/exit\n")
+				output, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("bridge: %v %s", err, output)
+				}
+				allowed := mode == ports.PermissionModeAuto || mode == ports.PermissionModeBypassPermissions || (mode == ports.PermissionModeAcceptEdits && kind == "edit")
+				if strings.Contains(string(output), `"optionId":"allow"`) != allowed {
+					t.Fatalf("approval=%s want allowed=%v", output, allowed)
+				}
+			})
+		}
 	}
 }

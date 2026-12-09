@@ -13,11 +13,11 @@ import (
 )
 
 func TestConfigureBootsTheACPProfile(t *testing.T) {
-	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{})
+	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "worker"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(args, []string{"--profile", "acp"}) {
+	if len(args) != 4 || !reflect.DeepEqual(args[:3], []string{"--profile", "acp", "--patch"}) {
 		t.Fatalf("args = %#v", args)
 	}
 	// The profile owns the model route and credentials, so AO adds no overlay.
@@ -151,5 +151,33 @@ func TestSessionPreambleOmitWhenEmpty(t *testing.T) {
 func TestHarnessConstantMatchesTheRegistryKey(t *testing.T) {
 	if domain.HarnessDeepSeek != "deepseek-harness" {
 		t.Fatalf("harness = %q", domain.HarnessDeepSeek)
+	}
+}
+
+func TestNativePolicyKeepsReviewerAuthoritySeparate(t *testing.T) {
+	for _, mode := range []ports.PermissionMode{ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
+		for _, readOnly := range []bool{false, true} {
+			got, artifacts := nativePolicy(acpdriver.LaunchConfig{Permissions: mode, ReadOnly: readOnly, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review"}})
+			want := "workspace-write"
+			if readOnly {
+				want = "read-only"
+			}
+			if got != want || artifacts {
+				t.Fatalf("reviewer mode=%s readonly=%v: %s artifacts=%v", mode, readOnly, got, artifacts)
+			}
+		}
+	}
+}
+
+func TestPrepareTurnPolicyRefusesPreIntegrationProvider(t *testing.T) {
+	cfg := acpdriver.LaunchConfig{DataDir: t.TempDir(), SessionID: "worker"}
+	if err := prepareTurnPolicy(t.Context(), cfg, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions}); err == nil {
+		t.Fatal("old provider silently accepted full access")
+	}
+	if _, _, err := configure(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareTurnPolicy(t.Context(), cfg, ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -30,6 +31,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		Harness:                  domain.HarnessDeepSeek,
 		Configure:                configure,
 		SessionOptions:           sessionOptions,
+		PrepareTurnPolicy:        prepareTurnPolicy,
 		PromptFailureCode:        promptFailureCode,
 		SessionPreamble:          SessionPreamble,
 		PermissionPolicy:         permissionPolicy,
@@ -85,13 +87,12 @@ func promptFailureCode(err error) domain.ConversationFailureCode {
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 	args := []string{"--profile", acpProfile}
-	if !cfg.ReadOnly {
-		scope, err := deepseekharness.ArtifactSettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID), agentcli.Mailbox(cfg.Env))
-		if err != nil {
-			return nil, nil, err
-		}
-		args = append(args, scope...)
+	mode, artifacts := nativePolicy(cfg)
+	scope, err := deepseekharness.PolicySettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID), cfg.ProviderScopeID, mode, artifacts, policyRoots(cfg)...)
+	if err != nil {
+		return nil, nil, err
 	}
+	args = append(args, scope...)
 	if cfg.ReadOnly || cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
 		policy, err := reviewerSettings(ctx, cfg)
 		if err != nil {
@@ -145,25 +146,53 @@ func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 	)}
 }
 
-// permissionPolicy is AO's side of accept-edits and auto. DeepSeek Harness asks
-// through session/request_permission with one-shot allow/reject choices and
-// expects the client to answer, so AO answers per request rather than granting
-// anything up front. Bypass matches the Terminal bridge: accept native
-// one-shot requests automatically while retaining the provider sandbox.
+// permissionPolicy answers native ask requests. The separate native worker
+// policy selects confinement; never would reject requests before this answerer.
 func permissionPolicy(
 	mode ports.PermissionMode,
 	params acpsdk.RequestPermissionRequest,
 ) (acpsdk.PermissionOptionId, bool) {
-	mode = ports.NormalizePermissionMode(mode)
-	kind := params.ToolCall.Kind
-	if mode != ports.PermissionModeAuto && mode != ports.PermissionModeBypassPermissions && (mode != ports.PermissionModeAcceptEdits || kind == nil ||
-		(*kind != acpsdk.ToolKindEdit && *kind != acpsdk.ToolKindDelete && *kind != acpsdk.ToolKindMove)) {
+
+	kind := ""
+	if params.ToolCall.Kind != nil {
+		kind = string(*params.ToolCall.Kind)
+	}
+	kinds := deepseekharness.AutoApprovalKinds(mode)
+	if !slices.Contains(kinds, "*") && !slices.Contains(kinds, kind) {
 		return "", false
 	}
+
 	for _, option := range params.Options {
 		if option.Kind == acpsdk.PermissionOptionKindAllowOnce {
 			return option.OptionId, true
 		}
 	}
 	return "", false
+}
+
+// Reviewer choices deliberately retain their existing workspace/read-only
+// authority, regardless of worker Bypass or host defaults.
+func nativePolicy(cfg acpdriver.LaunchConfig) (string, bool) {
+	if cfg.ReadOnly {
+		return "read-only", false
+	}
+	if cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
+		return "workspace-write", false
+	}
+	return deepseekharness.WorkerSandboxMode(cfg.Permissions), true
+}
+func policyRoots(cfg acpdriver.LaunchConfig) []string {
+	_, artifacts := nativePolicy(cfg)
+	if !artifacts {
+		return nil
+	}
+	return []string{agentcli.Mailbox(cfg.Env)}
+}
+func prepareTurnPolicy(ctx context.Context, cfg acpdriver.LaunchConfig, settings ports.ChatTurnSettings) error {
+	if settings.Approval == "" {
+		return nil
+	}
+	cfg.Permissions = settings.Approval
+	mode, _ := nativePolicy(cfg)
+	return deepseekharness.UpdatePolicySelection(ctx, cfg.DataDir, string(cfg.SessionID), cfg.ProviderScopeID, mode)
 }
