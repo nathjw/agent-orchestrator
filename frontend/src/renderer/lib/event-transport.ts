@@ -1,3 +1,4 @@
+import { workspaceRefreshDeferred } from "./workspace-refresh-batch";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
 import { eventStreamBaseUrl, getApiBaseUrl, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
@@ -129,7 +130,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// key receives at most one in-flight refresh and one queued catch-up.
 			const refreshes = new Map<string, { dirty: boolean }>();
 			const invalidate = (queryKey: QueryKey) => {
-				if (disposed) return;
+				if (disposed || workspaceRefreshDeferred(queryClient, queryKey)) return;
 				const key = JSON.stringify(queryKey);
 				const running = refreshes.get(key);
 				if (running) {
@@ -153,7 +154,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			const refreshRemote = (hostId: string, reconnect = false) => {
 				const connection = remoteSources.get(hostId);
-				if (connection) connection.lastRefreshAt = Date.now();
+				if (connection) {
+					connection.lastRefreshAt = Date.now();
+					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					connection.idOnlyTimer = undefined;
+				}
 				invalidate(["remote-workspaces", hostId]);
 				invalidate(["project", hostId]);
 				invalidate(["project-config", hostId]);
@@ -181,6 +186,14 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			// An id-only session update refreshes the host's lists at most once per
 			// ID_ONLY_WORKSPACE_REFRESH_MS, as it does for the local daemon.
 			const refreshRemoteForIdOnlyUpdate = (hostId: string, connection: RemoteConnection) => {
+				if (workspaceRefreshDeferred(queryClient, ["remote-workspaces", hostId])) {
+					// The batch's final read covers this bookkeeping update. Do not
+					// leave a delayed list refresh, or accelerate other query types.
+					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					connection.idOnlyTimer = undefined;
+					connection.lastRefreshAt = Date.now();
+					return;
+				}
 				const wait = connection.lastRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
 				if (wait <= 0) {
 					refreshRemote(hostId);

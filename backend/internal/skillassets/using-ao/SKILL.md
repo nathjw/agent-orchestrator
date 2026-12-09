@@ -32,7 +32,7 @@ health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 | `send` | Send a message to a running agent session | Messaging a live agent; use `--steer` to correct it mid-turn | [commands/send.md](commands/send.md) |
 | `work-queue` | Read, edit or delete authorized planning drafts; propose new drafts | Refining a project plan before human approval | [commands/work-queue.md](commands/work-queue.md) |
 | `work` | Inspect durable requested-turn outcomes and callback delivery | Checking a known receipt or recovering transport failure, without resending | [commands/work.md](commands/work.md) |
-| `report` | Persist a meaningful worker report | Checkpoints, blockers, decisions, outputs, and completion | [commands/report.md](commands/report.md) |
+| `report` | Persist an explicitly requested worker report | Only when the user or delegated task requests a report | [commands/report.md](commands/report.md) |
 | `artifact` | Register, present and name primary/supporting results | Returning durable files or deliberately showing evidence | [commands/artifact.md](commands/artifact.md) |
 | `pane` | Split this session's tabs in the desktop window and run commands in its terminal tabs (Developer Mode preview) | Putting a terminal, file or reviewer beside the chat, or running a command in a terminal the user can see | [commands/pane.md](commands/pane.md) |
 | `render` | Record a self-contained HTML preview; optionally save/register it | Answering with a chart, table, diagram, or mockup | [commands/render.md](commands/render.md) |

@@ -49,6 +49,7 @@ vi.mock("./host-clients", () => ({
 	clientForSessionHost: () => ({ GET: remoteGetMock }),
 }));
 
+import { beginWorkspaceRefreshBatch } from "./workspace-refresh-batch";
 import { createEventTransport } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
@@ -1281,4 +1282,38 @@ it("refreshes again when a root catch-up joins an older targeted conversation fe
 		client.clear();
 		vi.useRealTimers();
 	}
+});
+
+
+it("coalesces archive CDC refreshes per client and host without delaying other hosts or chats", async () => {
+	vi.useFakeTimers();
+	try {
+		connectedHostsMock.mockReturnValue(["box-a", "box-b"]);
+		baseUrlForHostMock.mockImplementation((host) => `http://127.0.0.1:4000/${host}`);
+		const client = fakeQueryClient([["box-a", "same"]]);
+		const disconnect = createEventTransport(client).connect();
+		const source = (host: string) => EventSourceStub.instances.find((item) => item.url.includes(`/${host}/`))!;
+		for (const host of ["box-a", "box-b"]) source(host).emit("cursor", "0");
+		await vi.advanceTimersByTimeAsync(0);
+		vi.mocked(client.invalidateQueries).mockClear();
+		const batch = beginWorkspaceRefreshBatch(client, "box-a");
+		for (let i = 0; i < 25; i++) {
+			source("box-a").emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: String(i), payload: { isTerminated: true } }));
+			source("box-a").emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: String(i), payload: { id: String(i) } }));
+			await vi.advanceTimersByTimeAsync(20);
+		}
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
+		source("box-b").emit("pr_updated", "{}");
+		source("box-a").emit("session_updated", JSON.stringify({ sessionId: "same", payload: { conversationId: "chat" } }));
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-b"] }, { cancelRefetch: false });
+		expect(remoteGetMock).toHaveBeenCalled();
+		await batch.finish();
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] });
+		vi.mocked(client.invalidateQueries).mockClear();
+		await vi.advanceTimersByTimeAsync(5_000);
+		expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
+		source("box-a").emit("pr_updated", "{}");
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "box-a"] }, { cancelRefetch: false });
+		disconnect();
+	} finally { vi.useRealTimers(); }
 });

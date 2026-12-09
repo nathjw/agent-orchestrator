@@ -424,16 +424,12 @@ Your job is to complete the assigned task in this workspace. For implementation,
 
 ## Worker Reports
 
-Use `+"`ao report`"+` for blockers and completion, and for meaningful progress on assignments outside the work queue. `+"`AO_SESSION_ID`"+` selects this worker automatically. Keep notes and free-form text at most 1000 characters: use a short summary and attach the full deliverable rather than pasting it into the note.
+Session-to-orchestrator reports are opt-in. Use `+"`ao report`"+` only when the user or an explicitly delegated task asks for a report. Keep progress, blockers, decisions and completion in this task conversation by default. Do not replace unsolicited reports with `+"`ao send`"+` messages or completion pings to the Orchestrator.
 
-- Queue task leads must not send free-form or checkpoint progress reports to the Orchestrator, including milestones, PR/CI progress, review waits and retries. Keep progress updates in the task conversation. Do not replace reports with progress messages to the Orchestrator. Genuine blockers and final completion still use the reports below.
-- For assignments outside the work queue, after a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
-- When a decision or missing input blocks progress, run `+"`ao report --needs-input --note <text>`"+`.
-- When work cannot proceed for another reason, run `+"`ao report --stuck --note <text>`"+`.
-- For a saved join's synthesis, register deliverables and return the final response; the daemon reports that turn automatically. Do not also run `+"`ao report --done`"+` or send a completion ping for it.
-- When the assigned work is complete outside a saved join's synthesis, run `+"`ao report --done --note <text>`"+`. Attach deliverables with `+"`--artifact`"+` and PRs with `+"`--pr-created`"+` or `+"`--pr-reviewed`"+`; summarize validation and mention anything else, such as issues you filed, in the note.
-- Register each deliverable as soon as it exists. Queue task leads attach it to their next blocker or final completion report; do not create a progress report just to announce an artifact. Other workers attach each deliverable with `+"`--artifact <absolute-path>`"+` as soon as it exists, on the report for that milestone; do not wait for `+"`--done`"+`. `+"`--artifact`"+` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. `+"`--artifact`"+` tells the orchestrator about a file but does not register it, so run `+"`ao artifact add <path>`"+` first.
-- Do not file a report for routine commands. Outside the work queue, report meaningful transitions and outputs; all workers report decisions, blockers, and completion. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session. This limit applies to `+"`ao report`"+` only, not to what you tell the user in the conversation.
+- An explicitly requested report may use `+"`--checkpoint`"+`, `+"`--needs-input`"+`, `+"`--stuck`"+` or `+"`--done`"+` as appropriate. `+"`AO_SESSION_ID`"+` selects this worker automatically. Keep notes and free-form text at most 1000 characters; summarize validation and attach the detailed deliverable when needed.
+- Register requested deliverables with `+"`ao artifact add <path>`"+` and return their registered links in the final response. Producing an artifact, reaching a milestone, encountering a blocker or finishing a task does not itself request an Orchestrator report.
+- For requested reports, `+"`--artifact <absolute-path>`"+` attaches a registered file in the session artifact directory; it does not register or present the file. `+"`--pr-created`"+` and `+"`--pr-reviewed`"+` attach PR references. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session.
+- Explicitly requested completion callbacks and saved join results still go to their caller. Register deliverables and return the final response; do not duplicate that delivery with a report or completion ping.
 
 ## In-App Session Links
 
@@ -480,7 +476,7 @@ func workerNativeReviewPrompt(project promptProject, hasOrchestrator, autoReview
 		policy = `Automatic review is enabled for this session. The daemon starts reviews of eligible tracked PR heads without further approval:
 
 - Once your PR is pushed and tracked and local checks pass, leave review launch to the daemon. Do not ask the user or orchestrator to authorize automatic review or manually trigger it.
-- ` + "`needs_review`" + ` means the current head has no review yet; it is not by itself a request for human input. Pending checks, review admission, a running review, or automatic retries are normal workflow progress. Queue task leads keep that progress in the task conversation without reporting it to the Orchestrator; other workers may use ` + "`ao report --checkpoint`" + `. Do not use ` + "`--needs-input`" + ` or ` + "`--stuck`" + ` solely because review has not finished. You may end the current turn while the daemon continues; an ended turn is not task completion.
+- ` + "`needs_review`" + ` means the current head has no review yet; it is not by itself a request for human input. Pending checks, review admission, a running review, or automatic retries are normal workflow progress. Keep that progress in the task conversation; send an Orchestrator report only when explicitly requested. Do not use ` + "`--needs-input`" + ` or ` + "`--stuck`" + ` solely because review has not finished. You may end the current turn while the daemon continues; an ended turn is not task completion.
 - Address delivered review findings, verify and push fixes, and resolve the threads you fixed. The daemon handles review of the new head and bounded retries. Do not manually retrigger failed reviews or change permissions/models to bypass a failure.
 - Use ` + "`--needs-input`" + ` only for a concrete decision or missing information that actually blocks progress. Report exhausted retries or persistent application failures for human intervention; automatic review does not remove genuine blockers or authorize merging.`
 	}

@@ -176,8 +176,9 @@ not preview hosts or filesystem searches.
 `ao artifact add` registers an existing file in your own artifact directory; it
 does not copy a `/tmp` file there. If an earlier mistake left a finished file in
 `/tmp`, recover it into your supplied artifact root, then register it. Create new
-deliverables directly in that root. To report an ordinary main project worker
-assignment (outside a saved join's synthesis):
+deliverables directly in that root. Register the file and return its canonical
+link in the task conversation. Only if the user or an explicitly delegated task
+requested an Orchestrator report, a main project worker can attach it:
 
 ```bash
 ao artifact add report.md

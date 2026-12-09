@@ -6720,6 +6720,51 @@ paths:
       summary: Answer a pending approval in a reviewer conversation
       tags:
       - conversations
+  /api/v1/reviews/{reviewId}/conversation/compact:
+    post:
+      operationId: compactReviewerConversation
+      parameters:
+      - description: Reviewer conversation identifier.
+        in: path
+        name: reviewId
+        required: true
+        schema:
+          description: Reviewer conversation identifier.
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompactConversationResponse'
+          description: Accepted
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Summarize earlier history to reclaim context in a reviewer conversation
+      tags:
+      - conversations
   /api/v1/reviews/{reviewId}/conversation/inputs/{requestId}/resolve:
     post:
       operationId: resolveReviewerConversationInput

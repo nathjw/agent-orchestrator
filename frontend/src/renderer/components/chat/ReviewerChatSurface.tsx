@@ -97,6 +97,9 @@ export function ReviewerChatSurface({
 			onDecide={commands.resolve}
 			onResolveInput={commands.resolveInput}
 			onInterrupt={commands.interrupt}
+			onCompact={commands.compact}
+			compacting={commands.compacting}
+			compactUnavailable={commands.compactUnavailable}
 			onResumeAgent={allowResume ? () => commands.resumeAgent(workerSessionId) : undefined}
 			resumingAgent={commands.resumingAgent}
 			resumeError={commands.resumeError}

@@ -250,31 +250,33 @@ func TestBuildSystemPrompt_WorkerWithOrchestratorUsesOrchestratorParallelHandoff
 	}
 }
 
-func TestBuildSystemPrompt_WorkerRequiresDurableReports(t *testing.T) {
+func TestBuildSystemPrompt_WorkerReportsRequireExplicitRequest(t *testing.T) {
 	got := buildSystemPromptText(systemPromptConfig{
 		Role:                  sessionPromptRoleWorker,
 		Project:               promptProject{ID: "mer", Name: "Mercury"},
 		OrchestratorSessionID: "mer-orchestrator",
 	})
 	for _, want := range []string{
-		"## Worker Reports",
-		"For assignments outside the work queue, after a meaningful milestone",
-		"ao report --checkpoint --note <text>",
-		"Queue task leads must not send free-form or checkpoint progress reports",
-		"Do not replace reports with progress messages to the Orchestrator",
-		"Queue task leads attach it to their next blocker or final completion report",
-		"ao report --needs-input --note <text>",
-		"ao report --stuck --note <text>",
-		"ao report --done --note <text>",
-		"Do not file a report for routine commands",
-		"applies to `ao report` only",
-		"summarize validation and mention anything else, such as issues you filed, in the note",
+		"Session-to-orchestrator reports are opt-in",
+		"only when the user or an explicitly delegated task asks for a report",
+		"Keep progress, blockers, decisions and completion in this task conversation by default",
+		"Do not replace unsolicited reports",
+		"Explicitly requested completion callbacks and saved join results still go to their caller",
+		"`--checkpoint`", "`--needs-input`", "`--stuck`", "`--done`",
 		"`--artifact <absolute-path>`",
-		"`--artifact` takes only a path to a file in the session artifact directory",
 		"`--done` does not terminate the session",
 	} {
 		if !strings.Contains(got, want) {
-			t.Fatalf("worker prompt missing report instruction %q:\n%s", want, got)
+			t.Errorf("worker prompt missing report instruction %q", want)
+		}
+	}
+	for _, unwanted := range []string{
+		"after a meaningful milestone, run",
+		"all workers report decisions, blockers, and completion",
+		"When the assigned work is complete outside a saved join's synthesis, run",
+	} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("worker prompt requires an unsolicited report: %q", unwanted)
 		}
 	}
 }
@@ -475,8 +477,7 @@ func TestBuildSystemPrompt_AutomaticReviewDoesNotRequestInput(t *testing.T) {
 				"Automatic review is enabled for this session",
 				"leave review launch to the daemon",
 				"`needs_review` means the current head has no review yet",
-				"Queue task leads keep that progress in the task conversation without reporting it to the Orchestrator",
-				"other workers may use `ao report --checkpoint`",
+				"Keep that progress in the task conversation; send an Orchestrator report only when explicitly requested",
 				"only for a concrete decision or missing information that actually blocks progress",
 				"Report exhausted retries or persistent application failures for human intervention",
 				"An Orchestrator approval is not a GitHub approval",

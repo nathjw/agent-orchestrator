@@ -65,3 +65,50 @@ it("surfaces a failed reviewer restore and permits retry", async () => {
 	await waitFor(() => expect(result.current.resumeError).toBeUndefined());
 	client.clear();
 });
+
+it.each(["host", "review"])("keeps compaction scoped to its initiating reviewer when switching %s", async (switchTarget) => {
+	let finish!: (value: { data: object }) => void;
+	mocks.post.mockReset().mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+	mocks.client.mockReturnValue({ POST: mocks.post });
+	const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+	const invalidate = vi.spyOn(client, "invalidateQueries");
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	const { result, rerender } = renderHook(({ reviewId, hostId }) => useReviewerConversationCommands(reviewId, hostId), {
+		initialProps: { reviewId: "review-a", hostId: "host-a" }, wrapper,
+	});
+	act(() => result.current.compact());
+	await waitFor(() => expect(result.current.compacting).toBe(true));
+	expect(mocks.client).toHaveBeenCalledWith("host-a");
+	expect(mocks.post).toHaveBeenCalledWith("/api/v1/reviews/{reviewId}/conversation/compact", { params: { path: { reviewId: "review-a" } } });
+	expect(result.current.busy).toBe(false);
+	rerender(switchTarget === "host" ? { reviewId: "review-a", hostId: "host-b" } : { reviewId: "review-b", hostId: "host-a" });
+	expect(result.current.compacting).toBe(false);
+	await act(async () => finish({ data: { tokensBefore: 15650 } }));
+	await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: reviewerConversationQueryKey("review-a", "host-a") }));
+	expect(invalidate).toHaveBeenCalledTimes(1);
+	client.clear();
+});
+
+it.each([
+	["CHAT_COMPACTION_UNSUPPORTED", "This agent cannot compact its history"],
+	["CHAT_COMPACTION_BUSY", undefined],
+	["INTERNAL_ERROR", undefined],
+])("surfaces %s only for the affected reviewer and allows retry", async (code, unavailable) => {
+	mocks.post.mockReset().mockResolvedValueOnce({ error: { code, message: "Compaction refused" } }).mockResolvedValueOnce({ data: {} });
+	mocks.client.mockReturnValue({ POST: mocks.post });
+	const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+	const { result, rerender } = renderHook(({ reviewId }) => useReviewerConversationCommands(reviewId, "host-a"), { initialProps: { reviewId: "review-a" }, wrapper });
+	act(() => result.current.compact());
+	await waitFor(() => expect(result.current.error).toBe("Compaction refused"));
+	expect(result.current.compactUnavailable).toBe(unavailable);
+	expect(result.current.compacting).toBe(false);
+	rerender({ reviewId: "review-b" });
+	expect(result.current.error).toBeUndefined();
+	expect(result.current.compactUnavailable).toBeUndefined();
+	rerender({ reviewId: "review-a" });
+	act(() => result.current.compact());
+	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2));
+	await waitFor(() => expect(result.current.error).toBeUndefined());
+	client.clear();
+});

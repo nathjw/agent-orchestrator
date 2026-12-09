@@ -1,3 +1,4 @@
+import type { WorkspaceRefreshBatch } from "../lib/workspace-refresh-batch";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
@@ -28,9 +29,10 @@ export const terminateSessionMutationKey = ["terminate-session"] as const;
  * The session to archive. `deleteArtifacts` asks the daemon to delete the
  * session's artifact files; only
  * the archive dialog sets it. `onlyIfCompleted` uses the daemon's guarded
- * project-scoped archive route and never deletes artifacts.
+ * project-scoped archive route and never deletes artifacts. A bulk caller may
+ * supply `refreshBatch`; it must finish that batch in a finally block.
  */
-export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; onlyIfCompleted?: boolean };
+export type TerminateSessionRequest = WorkspaceSession & { deleteArtifacts?: boolean; onlyIfCompleted?: boolean; refreshBatch?: WorkspaceRefreshBatch };
 
 /** Resolves to whether the daemon confirmed it deleted the artifacts. */
 async function terminateSession(session: TerminateSessionRequest): Promise<boolean> {
@@ -142,19 +144,50 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			queryClient.setQueryData<WorkspaceSummary[]>(queryKey, (workspaces) =>
 				applyTerminatedSession(workspaces, session.id, session.hostId),
 			);
-			await queryClient.invalidateQueries({ queryKey });
-			reportArchiveCleanup(queryClient, session, t);
-			options.onSuccess?.(session);
+			const refreshed = () => {
+				reportArchiveCleanup(queryClient, session, t);
+				options.onSuccess?.(session);
+			};
+			const refreshBatch = session.refreshBatch;
+			if (session.onlyIfCompleted && refreshBatch && refreshBatch.hostId === session.hostId) {
+				// The sidebar derives its rows from the raw session list. Record the
+				// confirmed archive there too so releasing the optimistic overlay
+				// cannot resurrect a success if the final refresh fails/offlines.
+				const confirmCachedArchive = () => {
+					queryClient.setQueryData<WorkspaceSummary[]>(queryKey, (workspaces) =>
+						applyTerminatedSession(workspaces, session.id, session.hostId));
+					queryClient.setQueryData<{ id: string; isTerminated?: boolean }[]>(remoteSessionsQueryKey(refreshBatch.hostId),
+						(rows) => rows?.map((row) => row.id === session.id ? { ...row, isTerminated: true } : row));
+				};
+				confirmCachedArchive();
+				// All mutations are now confirmed. Release the overlays before the
+				// final read so a concurrent restore/reopen wins reconciliation.
+				refreshBatch.beforeRefresh(() => {
+					confirmCachedArchive();
+					clearOptimisticSessionKill(session.id, session.hostId);
+				});
+				refreshBatch.afterRefresh(refreshed);
+			} else {
+				await queryClient.invalidateQueries({ queryKey });
+				refreshed();
+			}
 		},
 		onError: (_error, session, context) => {
-			// Restore the pre-mutation snapshots so a failed kill un-archives the card
-			// rather than leaving it wrongly terminated.
+			// Restore only this task: a failed kill must not undo other archives
+			// or unrelated updates that arrived while its request was pending.
 			clearOptimisticSessionKill(session.id, session.hostId);
 			const ctx = context as TerminateMutationContext | undefined;
-			if (ctx?.workspace) queryClient.setQueryData(ctx.workspace[0], ctx.workspace[1]);
+			if (ctx?.workspace) {
+				const previous = ctx.workspace[1]?.flatMap((workspace) => workspace.sessions)
+					.find((row) => row.id === session.id && row.hostId === session.hostId);
+				queryClient.setQueryData<WorkspaceSummary[]>(ctx.workspace[0], (current) => current?.map((workspace) => ({
+					...workspace,
+					sessions: workspace.sessions.map((row) => previous && row.id === session.id && row.hostId === session.hostId ? previous : row),
+				})));
+			}
 		},
 		onSettled: (_data, error, session) => {
-			if (!error) clearOptimisticSessionKill(session.id, session.hostId);
+			if (!error && !(session.onlyIfCompleted && session.refreshBatch && session.refreshBatch.hostId === session.hostId)) clearOptimisticSessionKill(session.id, session.hostId);
 		},
 	});
 }

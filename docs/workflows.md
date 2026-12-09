@@ -154,11 +154,12 @@ using the saved prompt and settings. After confirmed startup it sends a deduplic
 Orchestrator command or acknowledgement is required; notice delivery does not gate
 task progress.
 
-Queue task leads keep routine progress in their task conversation. They do not
-send free-form or checkpoint reports to the Orchestrator for milestones, PR/CI
-progress, review waits or retries. They still report genuine blockers, decisions
-and final completion. Artifacts are registered when ready and attached to the
-next blocker or completion report, without a separate progress report.
+Workers, including queue task leads, keep progress, blockers, decisions and
+completion in their task conversation. Session-to-orchestrator reports are
+opt-in: use `ao report` only when the user or an explicitly delegated task asks
+for one. Reaching a milestone, creating an artifact or finishing work does not
+require a report. Register requested artifacts and return their links in the task
+conversation. Explicit reports and requested completion callbacks remain available.
 
 The launch request's completion notice to the orchestrator is also informational.
 Once that request has finished with known delivery, its pending notification does
@@ -181,6 +182,11 @@ Completed and cancelled work lives in a system-owned Completed lane, opened from
 PR stacks retain branch/base relationships and head identity. Merge readiness is checked against the current provider facts and expected head SHA. Session completion does not itself authorize a merge.
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
+
+Type `/compact` in a reviewer chat to summarize its earlier history and reclaim
+context, just as in a task chat. This affects only the selected reviewer. Finish
+or stop its current turn first; providers without compaction support report that
+the command is unavailable. Progress and completion appear in the review chat.
 
 Review reports submitted through shell JSON encode apostrophes as `\u0027`,
 which JSON decoding restores to the original prose. The strict reviewer command
@@ -257,7 +263,7 @@ daemon owns review launch without another approval request. Waiting for checks,
 review admission or bounded retries is checkpoint progress, not a `needs_input`
 report by itself. Concrete decisions, missing information and exhausted recovery
 still require attention. Queue leads keep this progress in the task conversation
-without sending checkpoint reports to the Orchestrator. With automatic review off,
+without unsolicited reports to the Orchestrator. With automatic review off,
 the project's worker-request or ask-before-review policy applies.
 
 ## Artifacts and inspection

@@ -1,3 +1,5 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { beginWorkspaceRefreshBatch, type WorkspaceRefreshBatch } from "../../renderer/lib/workspace-refresh-batch";
 import { useRef, useState } from "react";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { useTerminateSession } from "../../renderer/hooks/useTerminateSession";
@@ -9,6 +11,7 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 	workspace?: WorkspaceSummary; hostId: string; hostLabel: string; connected: boolean; onClose: () => void;
 }) {
 	const archive = useTerminateSession();
+	const queryClient = useQueryClient();
 	const running = useRef(false);
 	const [progress, setProgress] = useState<{ done: number; total: number }>();
 	const [error, setError] = useState("");
@@ -18,6 +21,13 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 	const candidates = retryIds ? tasks.filter((task) => retryIds.has(task.id)) : tasks;
 	const confirm = async () => {
 		if (running.current || !connected || !workspace || !candidates.length) return;
+		let refreshBatch: WorkspaceRefreshBatch;
+		try {
+			refreshBatch = beginWorkspaceRefreshBatch(queryClient, hostId);
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "Could not start archive batch.");
+			return;
+		}
 		running.current = true;
 		setError("");
 		const batch = [...candidates];
@@ -26,14 +36,18 @@ export function ArchiveCompletedTasks({ workspace, hostId, hostLabel, connected,
 		let archived = 0;
 		// The daemon checks completed under task ownership. A stale snapshot can
 		// produce a conflict, but cannot stop newly reopened work.
-		for (const [index, task] of batch.entries()) {
-			try {
-				await archive.mutateAsync({ ...task, onlyIfCompleted: true });
-				archived++;
-			} catch (cause) {
-				failures.push({ id: task.id, message: `${task.title}: ${cause instanceof Error ? cause.message : "Could not archive task."}` });
+		try {
+			for (const [index, task] of batch.entries()) {
+				try {
+					await archive.mutateAsync({ ...task, onlyIfCompleted: true, refreshBatch });
+					archived++;
+				} catch (cause) {
+					failures.push({ id: task.id, message: `${task.title}: ${cause instanceof Error ? cause.message : "Could not archive task."}` });
+				}
+				setProgress({ done: index + 1, total: batch.length });
 			}
-			setProgress({ done: index + 1, total: batch.length });
+		} finally {
+			await refreshBatch.finish();
 		}
 		running.current = false;
 		setProgress(undefined);

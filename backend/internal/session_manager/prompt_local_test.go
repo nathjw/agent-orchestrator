@@ -82,6 +82,47 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 	}
 }
 
+// Spawn and restore both assemble multiple guidance sections. An artifact or
+// automatic-review section must not reintroduce mandatory reports, and explicit
+// human reporting requests must survive prompt assembly unchanged.
+func TestLocalWorkerReportsAreOptInOnSpawnAndRestore(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, taskType := range []domain.TaskType{domain.TaskImplementation, domain.TaskPlanning, domain.TaskPRReview} {
+			t.Run(string(mode)+"/"+string(taskType), func(t *testing.T) {
+				m, st, _, _ := newManager()
+				m.dataDir = t.TempDir()
+				st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: t.TempDir(), Config: testRoleAgents()}
+				request := "Send an ao report --done when this assignment is finished."
+				cfg := ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "mer", RequestedMode: mode, TaskType: taskType, Prompt: request}
+				prompt, spawned, err := m.buildSpawnTexts(t.Context(), cfg, "mer-7")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if prompt != request {
+					t.Fatalf("explicit report request changed: %q", prompt)
+				}
+				st.sessions["mer-7"] = domain.SessionRecord{ID: "mer-7", ProjectID: "mer", Kind: domain.KindWorker, TaskType: taskType, Mode: mode}
+				restored, err := m.buildSystemPrompt(t.Context(), domain.KindWorker, "mer", "mer-7", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, text := range []string{spawned, restored} {
+					for _, want := range []string{"Session-to-orchestrator reports are opt-in", "only when the user or an explicitly delegated task requests it", "--notify on-completion", "ao report list"} {
+						if !strings.Contains(text, want) {
+							t.Errorf("missing reporting contract %q", want)
+						}
+					}
+					for _, unwanted := range []string{"after a meaningful milestone, run", "workers report completed assignments with", "when the whole assignment is finished, submit ao report", "other workers may use `ao report --checkpoint`"} {
+						if strings.Contains(text, unwanted) {
+							t.Errorf("assembled prompt requires unsolicited reports: %q", unwanted)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
 	m, st, _, _ := newManager()
 	m.dataDir = t.TempDir()

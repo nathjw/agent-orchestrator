@@ -1,7 +1,10 @@
 # ao report
 
-Persist a meaningful worker report for durable delivery to the active project
-orchestrator.
+Persist an explicitly requested worker report for durable delivery to the active
+project orchestrator. Use this command only when the user or an explicitly
+delegated task asks for a report. Keep progress, blockers, decisions and completion
+in the task conversation by default; do not send unsolicited reports or substitute
+Orchestrator messages for them.
 
 ## Syntax
 
@@ -29,15 +32,13 @@ automatic. Orchestrators do not report to themselves.
 For a saved `ao work join` synthesis, register deliverables and return the final
 response. The daemon automatically sends that turn's result/artifacts to the
 original caller; do not also submit `ao report --done` or a completion ping for
-it. Ordinary project assignments still use the reports below.
+it. Ordinary project assignments, including queue tasks, do not require a report
+just because a milestone, blocker or completion occurs. Requested completion
+callbacks still work independently of this command.
 
-Queue task leads do not send free-form or checkpoint progress reports, including
-milestones, PR/CI progress, review waits and retries. Keep progress updates in the
-task conversation; do not replace reports with progress messages to the
-Orchestrator. Use `--needs-input` for decisions or missing input, `--stuck` for
-genuine blockers, and `--done` only when the saved queue workflow is complete.
-Register artifacts as soon as they exist and attach them to the next blocker or
-final completion report; an artifact does not require a progress report.
+For an explicitly requested report, use `--checkpoint` for progress,
+`--needs-input` for decisions or missing input, `--stuck` for genuine blockers,
+and `--done` only when the assignment's workflow is complete.
 
 Notes and free-form text are limited to 1000 characters. Use one short summary
 sentence and attach the detailed deliverable; do not squeeze the document into
@@ -46,16 +47,13 @@ the note. Successful submission prints the saved report ID (or returns it with
 has read it. Do not resend. `ao report list` reads this worker's saved reports;
 `--project` reads the project list.
 
-For assignments outside the work queue, use reports for meaningful transitions,
-decisions, blockers, required input, outputs, and terminal judgment. Do not file a
-report for routine commands. Outputs do not imply completion, and `--done` does
-not terminate the session.
+Outputs do not imply completion, and `--done` does not terminate the session.
+Register artifacts as soon as they are ready and return their links in the task
+conversation. Artifact creation does not require an Orchestrator report.
 
-For assignments outside the work queue, attach a reviewable deliverable as soon
-as it is ready, not only at `--done`:
-use `--artifact <absolute-path>` on the report for the milestone that produced it,
-one flag per deliverable, not its supporting files. Examples include a requested
-document, a rendered dashboard, or another output the orchestrator or human
+When a requested report includes a reviewable deliverable, attach it with
+`--artifact <absolute-path>`, one flag per deliverable, not its supporting files.
+Examples include a requested document, a rendered dashboard, or another output the orchestrator or human
 needs to open directly. `--artifact` takes only a path to a file in the session
 artifact directory; mention issues, links, and other URLs in the note.
 `--artifact` does not make a file appear as a session artifact: run
@@ -89,7 +87,7 @@ worker ended an earlier turn while waiting for children.
 **Examples:**
 
 ```bash
-ao report "The focused tests pass; I am checking the generated diff."
+ao report --checkpoint --note "Requested update: the focused tests pass."
 ao report --done --note "Ready for review." \
   --pr-created https://github.com/owner/repo/pull/88
 ```
