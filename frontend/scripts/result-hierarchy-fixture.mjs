@@ -189,7 +189,15 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 		await page.reload();
 		await expect(page.getByText(`Synthetic task ${mode}: review the main result and its evidence.`, { exact: true })).toBeVisible();
 		if (!baseline) {
+			const bar = page.getByRole("button", { name: /primary results? View in inspector/ });
+			await expect(bar).toBeVisible();
+			assert.ok((await bar.boundingBox()).height <= 40, "Chat results bar stays one slim row");
+			await page.screenshot({ path: join(evidence, `hierarchy-${mode}-bar.png`) });
+			await bar.focus();
+			await page.keyboard.press("Enter");
+			await expect(page.getByRole("tab", { name: "Artifacts", exact: true })).toHaveAttribute("aria-selected", "true");
 			const results = page.getByRole("region", { name: "Task results" });
+			await expect(results).toHaveCount(1);
 			await expect(results).toBeVisible();
 			if (mode === "129") {
 				await expect(page.locator("iframe")).toHaveCount(1);
@@ -229,6 +237,19 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 				await expect.poll(async () => readFile(destination, "utf8").catch(() => "")).toContain("Synthetic result");
 			}
 			if (mode === "127" || mode === "123") await expect(results.getByText(`Show all evidence (${paths().length - 1})`)).toBeVisible();
+			if (mode === "118") {
+				for (const from of ["artifacts", "summary", "closed"]) {
+					await results.getByRole("button", { name: "View latest", exact: true }).click();
+					await expect(page.getByText("Synthetic result and evidence.", { exact: true })).toBeVisible();
+					await expect(results).toHaveCount(0);
+					if (from === "summary") await page.getByRole("tab", { name: "Summary", exact: true }).click();
+					if (from === "closed") await page.getByRole("button", { name: "Close inspector panel", exact: true }).click();
+					await bar.click();
+					await expect(results).toBeVisible();
+					await expect(page.getByRole("tab", { name: "Artifacts", exact: true })).toHaveAttribute("aria-selected", "true");
+				}
+				await page.screenshot({ path: join(evidence, "hierarchy-results-return.png") });
+			}
 			if (mode === "126") {
 				await expect(results.getByRole("link", { name: "Conversation findings" })).toBeVisible();
 				await expect(results.getByText("Task: completed")).toBeVisible();

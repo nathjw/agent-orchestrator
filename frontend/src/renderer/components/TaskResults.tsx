@@ -1,3 +1,4 @@
+import { ChevronRight, Package } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { ArtifactVersionPreview } from "./ArtifactHistory";
@@ -54,13 +55,35 @@ function ConnectedTaskResultsProvider({ sessionId, hostId, children }: { session
 }
 export function ChatTaskResults({ hostId }: { hostId?: string }) {
 	const task = useTaskResults();
-	return hostId && task ? <TaskResults key={`${hostId}:${task.taskId}`} task={task} hostId={hostId} /> : null;
+	const { t } = useTranslation();
+	if (!hostId || !task) return null;
+	const { current, history } = resultEntries(task.planningResults ?? []);
+	if (!current.length && !history.length) return null;
+	return (
+		<button
+			type="button"
+			className="flex h-9 min-w-0 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+			data-chat-find-exclude=""
+			data-excerpt-exclude=""
+			onClick={() => {
+				useUiStore.getState().openInspectorResults(sessionUiKey(task.taskId, hostId));
+			}}
+		>
+			<Package aria-hidden="true" className="size-3.5 shrink-0" />
+			<span className="min-w-0 flex-1 truncate text-left font-medium">
+				{current.length ? t("results.primaryCount", { count: current.length }) : t("results.history", { total: history.length })}
+			</span>
+			{" "}
+			<span className="shrink-0">{t("results.viewInInspector")}</span>
+			<ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+		</button>
+	);
 }
 export function InspectorTaskResults({ sessionId, hostId }: { sessionId: string; hostId?: string }) {
 	const query = useResultWorkflow(sessionId, hostId);
 	return hostId && query.data ? <TaskResults key={`${hostId}:${sessionId}`} task={query.data} hostId={hostId} /> : null;
 }
-/** Same hierarchy in Chat and inspector; workflow state remains a separate durable fact. */
+/** Full result hierarchy for the inspector; Chat links here through a compact bar. */
 export function TaskResults({ task, hostId }: { task: Workflow; hostId: string }) {
 	const { t } = useTranslation();
 	const { current, history } = resultEntries(task.planningResults ?? []);

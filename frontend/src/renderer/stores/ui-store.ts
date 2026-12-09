@@ -63,6 +63,9 @@ export type InspectorSessionState = {
 	view: InspectorView;
 	fileLinkRequest?: { path: string; key: number; line?: number };
 	fileLinkSequence?: number;
+	/** One-shot navigation to task Results, without changing the selected agent. */
+	resultsRequest?: number;
+	resultsSequence?: number;
 	/** The session's chat has subagents, so the inspector offers its Subagents tab. */
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Files. */
@@ -328,6 +331,8 @@ export type UiState = {
 	setInspectorOpen: (isOpen: boolean) => void;
 	toggleInspector: () => void;
 	setInspectorView: (sessionId: string, view: InspectorView) => void;
+	openInspectorResults: (sessionId: string) => void;
+	consumeInspectorResultsRequest: (sessionId: string, key: number) => void;
 	openInspectorFile: (sessionId: string, path: string, line?: number) => void;
 	consumeInspectorFileRequest: (sessionId: string, key: number) => void;
 	/**
@@ -709,6 +714,22 @@ export const useUiStore = create<UiState>((set, get) => ({
 		const current = state.inspectorSessions[sessionId];
 		if (current?.fileLinkRequest?.key !== key) return state;
 		return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, fileLinkRequest: undefined } } };
+	}),
+	openInspectorResults: (sessionId) => set((state) => {
+		const current = inspectorState(state.inspectorSessions, sessionId);
+		const key = (current.resultsSequence ?? 0) + 1;
+		return {
+			isInspectorOpen: true,
+			inspectorSessions: {
+				...state.inspectorSessions,
+				[sessionId]: { ...current, initialized: true, view: "artifacts", artifactsUnseen: false, resultsRequest: key, resultsSequence: key },
+			},
+		};
+	}),
+	consumeInspectorResultsRequest: (sessionId, key) => set((state) => {
+		const current = state.inspectorSessions[sessionId];
+		if (current?.resultsRequest !== key) return state;
+		return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, resultsRequest: undefined } } };
 	}),
 	setInspectorView: (sessionId, view) =>
 		set((state) => {

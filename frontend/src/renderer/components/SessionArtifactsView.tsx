@@ -529,6 +529,8 @@ export function SessionArtifactsView({
 	active = true,
 	hostId,
 	onRequestConsumed,
+	overviewRequest,
+	onOverviewRequestConsumed,
 	request,
 	session,
 	renderBreadcrumb,
@@ -537,6 +539,8 @@ export function SessionArtifactsView({
 	hostId?: string;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
+	overviewRequest?: number;
+	onOverviewRequestConsumed?: (key: number) => void;
 	session: WorkspaceSession;
 	/** Optional owner navigation for an embedded artifact library. */
 	renderBreadcrumb?: (file?: ReactNode) => ReactNode;
@@ -644,6 +648,21 @@ export function SessionArtifactsView({
 			setAwaitedPath(request.path);
 		}
 	}, [request, retainedState, uiKey]);
+
+	useEffect(() => {
+		if (overviewRequest === undefined) return;
+		// Navigation leaves the retained per-owner edit drafts intact. Consume
+		// after clearing the selection so tab remounts do not reopen the file.
+		if (retainedState) retainedState.selectedPath = null;
+		setSelectedPath(null);
+		setAwaitedPath(null);
+		setImageSelection(null);
+		setEditingPath(null);
+		setHtmlSourcePath(null);
+		setFullscreen(false);
+		setPreviewVersion(null);
+		onOverviewRequestConsumed?.(overviewRequest);
+	}, [overviewRequest, onOverviewRequestConsumed, retainedState]);
 
 	// A file renamed while it is open, or opened by a link from before its
 	// rename, is found by the path it had.

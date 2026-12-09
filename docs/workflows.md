@@ -533,8 +533,10 @@ Presentation-only entries never satisfy planning delivery or completion guards.
 See the [artifact guide](../backend/internal/skillassets/using-ao/commands/artifact.md#primary-results-and-supporting-evidence)
 for CLI/native-tool metadata and limits.
 
-Chat and the inspector share the same host-qualified hierarchy. All distinct
-primary results stay visible; a later declaration for the same stable primary
+Chat shows a slim primary-result count bar that opens the host-qualified Results
+section in the inspector. Full result cards and supporting previews stay in the
+inspector, keeping the conversation visible. All distinct primary results remain
+accessible; a later declaration for the same stable primary
 identity moves the earlier presentation into history. Four support references
 appear initially, with remaining evidence under a keyboard-operable disclosure.
 Absent metadata, four neutral previews and Show all retain discoverability without
