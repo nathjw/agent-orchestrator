@@ -1,6 +1,7 @@
 package codexappserver
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,32 +16,38 @@ var _ ports.ChatConfigOptionController = (*conversation)(nil)
 // persists it; the app-server client must still select a program on every turn.
 type daybreakThread struct {
 	ID        string          `json:"id"`
+	Model     string          `json:"model"`
 	Enabled   json.RawMessage `json:"daybreakEnabled"`
 	Ephemeral bool            `json:"ephemeral"`
 }
 
-func (c *conversation) readDaybreak(ctx context.Context) (enabled, supported bool, err error) {
+type daybreakState struct {
+	enabled, supported bool
+	model              string
+}
+
+func (c *conversation) readDaybreak(ctx context.Context) (daybreakState, error) {
 	if c.ephemeral {
-		return false, false, nil
+		return daybreakState{}, nil
 	}
 	var response struct {
 		Thread daybreakThread `json:"thread"`
 	}
 	if err := c.conn.request(ctx, "thread/read", map[string]any{"threadId": c.threadID, "includeTurns": false}, &response); err != nil {
-		return false, false, fmt.Errorf("read Codex Daybreak setting: %w", err)
+		return daybreakState{}, fmt.Errorf("read Codex Daybreak setting: %w", err)
 	}
 	if response.Thread.ID != c.threadID {
-		return false, false, fmt.Errorf("read Codex Daybreak setting: returned a different thread")
+		return daybreakState{}, fmt.Errorf("read Codex Daybreak setting: returned a different thread")
 	}
 	if response.Thread.Ephemeral || len(response.Thread.Enabled) == 0 {
-		return false, false, nil
+		return daybreakState{}, nil
 	}
 	var choice *bool
 	if err := json.Unmarshal(response.Thread.Enabled, &choice); err != nil {
-		return false, false, fmt.Errorf("read Codex Daybreak setting: %w", err)
+		return daybreakState{}, fmt.Errorf("read Codex Daybreak setting: %w", err)
 	}
 	if choice != nil {
-		return *choice, true, nil
+		return daybreakState{enabled: *choice, supported: true, model: response.Thread.Model}, nil
 	}
 	var config struct {
 		Config struct {
@@ -48,9 +55,9 @@ func (c *conversation) readDaybreak(ctx context.Context) (enabled, supported boo
 		} `json:"config"`
 	}
 	if err := c.conn.request(ctx, "config/read", map[string]any{}, &config); err != nil {
-		return false, false, fmt.Errorf("read Codex Daybreak default: %w", err)
+		return daybreakState{}, fmt.Errorf("read Codex Daybreak default: %w", err)
 	}
-	return config.Config.Daybreak, true, nil
+	return daybreakState{enabled: config.Config.Daybreak, supported: true, model: response.Thread.Model}, nil
 }
 
 func daybreakOption(enabled bool) []ports.ChatConfigOption {
@@ -60,11 +67,11 @@ func daybreakOption(enabled bool) []ports.ChatConfigOption {
 func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfigOption, error) {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	enabled, supported, err := c.readDaybreak(ctx)
-	if err != nil || !supported {
+	state, err := c.readDaybreak(ctx)
+	if err != nil || !state.supported {
 		return nil, err
 	}
-	return daybreakOption(enabled), nil
+	return daybreakOption(state.enabled), nil
 }
 
 func (c *conversation) SetConfigOption(ctx context.Context, id string, value ports.ChatConfigOptionValue) ([]ports.ChatConfigOption, error) {
@@ -73,11 +80,11 @@ func (c *conversation) SetConfigOption(ctx context.Context, id string, value por
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
-	_, supported, err := c.readDaybreak(ctx)
+	state, err := c.readDaybreak(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !supported {
+	if !state.supported {
 		return nil, fmt.Errorf("%w: this Codex thread does not support Daybreak settings", ports.ErrChatConfigOptionInvalid)
 	}
 	if *value.Boolean {
@@ -165,14 +172,14 @@ func (c *conversation) daybreakPrograms(ctx context.Context) (map[string][]strin
 // Called with sendMu held. Omission is not an off switch: always send standard
 // when Daybreak is off on a thread that supports the setting.
 func (c *conversation) applyDaybreak(ctx context.Context, params map[string]any, model string) error {
-	enabled, supported, err := c.readDaybreak(ctx)
+	state, err := c.readDaybreak(ctx)
 	if err != nil {
 		return err
 	}
-	if !supported {
+	if !state.supported {
 		return nil
 	}
-	if !enabled {
+	if !state.enabled {
 		params["cyberAccessProgram"] = "standard"
 		return nil
 	}
@@ -180,6 +187,7 @@ func (c *conversation) applyDaybreak(ctx context.Context, params map[string]any,
 	if err != nil {
 		return err
 	}
+	model = cmp.Or(model, state.model, c.threadModel)
 	program := daybreakProgram(programs[model])
 	if program == "" {
 		return fmt.Errorf("Daybreak access is not available for model %q; turn Daybreak off or select a supported model", model)

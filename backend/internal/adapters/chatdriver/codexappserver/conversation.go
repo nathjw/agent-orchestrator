@@ -410,7 +410,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		planMode = msg.Settings.Plan
 	}
 	planKnown := params["collaborationMode"] != nil
-	if err := c.applyDaybreak(ctx, params, cmp.Or(msg.Settings.Model, c.threadModel)); err != nil {
+	if err := c.applyDaybreak(ctx, params, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
 

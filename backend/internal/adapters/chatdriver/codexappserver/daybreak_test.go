@@ -7,8 +7,42 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func TestDaybreakReconnectUsesNativeThreadModel(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		t.Run(map[bool]string{false: "cold resume", true: "live reconnect"}[live], func(t *testing.T) {
+			d, server := newTestDriver(t)
+			server.reply("thread/read", `{"thread":{"id":"thread-1","daybreakEnabled":true,"model":"native-model"}}`)
+			server.reply("model/list", `{"data":[{"id":"native-model","availableAccessPrograms":{"cyber":["daybreakBlue"]}}]}`)
+			if live {
+				server.replyError("initialize", -32600, "Already initialized")
+				proc, err := d.spawn(context.Background(), "codex", "/tmp/ws", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.persistent = true
+				d.connectHost = func(context.Context, persistenthost.Config) (*persistenthost.Transport, error) {
+					return &persistenthost.Transport{Stdin: proc.stdin, Stdout: proc.stdout, Reconnected: true, NextRequestID: 41}, nil
+				}
+			}
+			conv, err := d.Resume(context.Background(), ports.ChatResumeConfig{SessionID: "daybreak-resume", ProviderConversationID: "thread-1", WorkspacePath: t.TempDir(), DataDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = conv.Close() })
+			if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "continue"}); err != nil {
+				t.Fatal(err)
+			}
+			request := server.awaitFrame(func(f frame) bool { return f.Method == "turn/start" })
+			if !strings.Contains(string(request.Params), `"cyberAccessProgram":"daybreakBlue"`) {
+				t.Fatalf("turn/start=%s", request.Params)
+			}
+		})
+	}
+}
 
 func daybreakConversation(t *testing.T, choice string) (*conversation, *scriptedServer) {
 	t.Helper()
