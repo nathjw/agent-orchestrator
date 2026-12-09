@@ -1,0 +1,100 @@
+package agentcli
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type workflowPolicyStore struct{ testStore }
+
+func (workflowPolicyStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	s := domain.SessionRecord{ID: id, ProjectID: "p", Kind: domain.KindWorker}
+	switch id {
+	case "foreign":
+		s.ProjectID = "other"
+	case "orchestrator":
+		s.Kind = domain.KindOrchestrator
+	case "child", "sibling":
+		s.TaskParentID = "lead"
+		s.Kind = domain.KindTaskAgent
+	case "locked":
+		s.TaskAgentLocked = true
+	case "archived":
+		s.TaskAgentArchived = true
+	case "stopped":
+		s.IsTerminated = true
+	case "standalone", "other-standalone":
+		s.ProjectID = ""
+	case "standalone-child":
+		s.ProjectID = ""
+		s.TaskParentID = "standalone"
+		s.Kind = domain.KindTaskAgent
+	}
+	return s, id != "missing", nil
+}
+
+func TestWorkflowScopedTransportAuthorization(t *testing.T) {
+	for _, filesystem := range []bool{false, true} {
+		t.Run(map[bool]string{false: "socket", true: "filesystem"}[filesystem], func(t *testing.T) {
+			b, _ := testBroker(t)
+			b.store = workflowPolicyStore{}
+			var calls atomic.Int32
+			startBroker(t, b, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls.Add(1); w.WriteHeader(http.StatusNoContent) }))
+			for _, tc := range []struct {
+				name, actor, target, method, tail string
+				allowed                           bool
+			}{
+				{"own read", "lead", "lead", "GET", "workflow", true},
+				{"project read", "lead", "unrelated", "GET", "workflow", true},
+				{"own delivery", "lead", "lead", "POST", "workflow/deliver", true},
+				{"orchestrator delivery", "orchestrator", "lead", "POST", "workflow/deliver", true},
+				{"foreign read", "lead", "foreign", "GET", "workflow", false},
+				{"foreign delivery", "lead", "foreign", "POST", "workflow/deliver", false},
+				{"orchestrator foreign delivery", "orchestrator", "foreign", "POST", "workflow/deliver", false},
+				{"unrelated delivery", "lead", "unrelated", "POST", "workflow/deliver", false},
+				{"child cannot deliver parent", "child", "lead", "POST", "workflow/deliver", false},
+				{"reviewer read", "reviewer", "lead", "GET", "workflow", false},
+				{"reviewer delivery", "reviewer", "lead", "POST", "workflow/deliver", false},
+				{"locked delivery", "locked", "locked", "POST", "workflow/deliver", false},
+				{"archived delivery", "archived", "archived", "POST", "workflow/deliver", false},
+				{"stopped delivery", "stopped", "stopped", "POST", "workflow/deliver", false},
+				{"stopped read", "stopped", "stopped", "GET", "workflow", true},
+				{"lifecycle mutation", "lead", "lead", "POST", "workflow", false},
+				{"orchestrator lifecycle mutation", "orchestrator", "lead", "POST", "workflow", false},
+				{"recovery", "lead", "lead", "POST", "workflow/recover", false},
+				{"wrong method", "lead", "lead", "PUT", "workflow/deliver", false},
+				{"nested route", "lead", "lead", "POST", "workflow/deliver/accept", false},
+				{"standalone read", "standalone", "standalone", "GET", "workflow", true},
+				{"standalone delivery", "standalone", "standalone", "POST", "workflow/deliver", true},
+				{"standalone child read", "standalone-child", "standalone", "GET", "workflow", true},
+				{"foreign standalone read", "standalone", "other-standalone", "GET", "workflow", false},
+				{"foreign standalone delivery", "standalone", "other-standalone", "POST", "workflow/deliver", false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					p := Principal{SessionID: tc.actor, ProjectID: "p"}
+					if strings.HasPrefix(tc.actor, "standalone") {
+						p.ProjectID = ""
+					}
+					if tc.actor == "reviewer" {
+						p.SessionID, p.ReviewID = "lead", "review"
+					}
+					tr, _ := testTransport(t, b, p, filesystem)
+					before := calls.Load()
+					status, body := doCall(t, tr, tc.method, "/api/v1/sessions/"+tc.target+"/"+tc.tail, `{"requestId":"delivery","command":"complete","reason":"accepted"}`)
+					if tc.allowed {
+						if status != http.StatusNoContent || calls.Load() != before+1 {
+							t.Fatalf("allowed request: %d %s", status, body)
+						}
+					} else if status != http.StatusForbidden || !strings.Contains(body, "AGENT_CLI_SCOPE") || calls.Load() != before {
+						t.Fatalf("request escaped scope: %d %s", status, body)
+					}
+				})
+			}
+		})
+	}
+}

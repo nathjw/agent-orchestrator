@@ -213,7 +213,7 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 		tail := strings.Join(parts[2:], "/")
 		if in.Method == http.MethodGet {
 			switch tail {
-			case "", "pr", "reviews", "task-agents", "task-agent/terminal-history", "work-queue-presets", "conversation", "context", "timeline", "history", "fork-options":
+			case "", "pr", "reviews", "task-agents", "task-agent/terminal-history", "work-queue-presets", "conversation", "context", "timeline", "history", "fork-options", "workflow":
 				return nil
 			}
 			if strings.HasPrefix(tail, "preview/files/") && u.Query().Get("source") == "artifact" {
@@ -231,6 +231,9 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 			owned := target.ID == actor.ID || target.TaskParentID == actor.ID || actor.TaskParentID != "" && target.TaskParentID == actor.TaskParentID || actor.Kind == domain.KindOrchestrator
 			if !owned {
 				return fmt.Errorf("only this task's agents or its orchestrator may manage the session")
+			}
+			if in.Method == http.MethodPost && tail == "workflow/deliver" {
+				return nil // service validates planning roots, references and execution fences; never accepts completion
 			}
 			switch tail {
 			case "", "pr/claim", "reviews/trigger", "reviews/cancel", "exit-agent", "resume-agent", "restore", "kill", "rollback", "task-agent", "auto-review", "auto-inject-ci", "auto-inject-review", "artifact-registrations", "preview", "renders", "fork":
