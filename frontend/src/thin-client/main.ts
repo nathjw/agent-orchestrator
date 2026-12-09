@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell, webContents } from "electron";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -215,7 +215,33 @@ void app.whenReady().then(async () => {
 		Menu.buildFromTemplate([
 			...(process.platform === "darwin" ? [{ role: "appMenu" as const }] : []),
 			{ role: "editMenu" },
-			{ role: "viewMenu" },
+			{
+				role: "viewMenu",
+				submenu: [
+					{ role: "reload" },
+					{ role: "forceReload" },
+					{ role: "toggleDevTools" },
+					{ type: "separator" },
+					{ role: "resetZoom" },
+					// Custom actions halve Electron's default 0.5-level zoom step.
+					{
+						label: "Zoom In", accelerator: "CommandOrControl+Plus",
+						click: () => {
+							const contents = webContents.getFocusedWebContents();
+							if (contents) contents.zoomLevel += 0.25;
+						},
+					},
+					{
+						label: "Zoom Out", accelerator: "CommandOrControl+-",
+						click: () => {
+							const contents = webContents.getFocusedWebContents();
+							if (contents) contents.zoomLevel -= 0.25;
+						},
+					},
+					{ type: "separator" },
+					{ role: "togglefullscreen" },
+				],
+			},
 			{ role: "windowMenu" },
 		]),
 	);
