@@ -654,7 +654,9 @@ type WorkspaceTreeEntry struct {
 // prs is a list. The embedded domain.Session.Metadata and domain.Session.PRs
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
-	TaskEligibility domain.TaskEligibility `json:"taskEligibility"`
+	// ForkSourceSessionID is visual ancestry only; forks remain independent sessions.
+	ForkSourceSessionID domain.SessionID       `json:"forkSourceSessionId,omitempty"`
+	TaskEligibility     domain.TaskEligibility `json:"taskEligibility"`
 	domain.Session
 	TaskLifecycle   domain.TaskLifecycle `json:"taskLifecycle,omitempty" enum:"open,on_hold,completed,archived"`
 	TaskOperationID string               `json:"taskOperationId,omitempty"`

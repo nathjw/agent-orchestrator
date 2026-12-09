@@ -81,6 +81,7 @@ export function toWorkspaceSession(
 		taskLifecycle: session.taskLifecycle,
 		taskOperationId: session.taskOperationId,
 		taskParentId: session.taskParentId,
+		forkSourceSessionId: session.forkSourceSessionId,
 		taskAgentLocked: session.taskAgentLocked,
 		taskAgentArchived: session.taskAgentArchived,
 		taskAgentStopPending: session.taskAgentStopPending,

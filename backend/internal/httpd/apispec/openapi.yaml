@@ -7423,7 +7423,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: List sessions
+      summary: List sessions with display facts and fork ancestry
       tags:
       - sessions
     post:
@@ -19546,6 +19546,8 @@ components:
           - Merged
           - Closed without merge
           - Terminated
+          type: string
+        forkSourceSessionId:
           type: string
         harness:
           type: string

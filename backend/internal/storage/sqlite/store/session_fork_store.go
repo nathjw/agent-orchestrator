@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -189,4 +190,24 @@ func (s *Store) SetConversationBranchHandoffNote(ctx context.Context, conversati
 		return fmt.Errorf("set handoff note: branch %s not found", branchID)
 	}
 	return nil
+}
+
+// ListSessionForkSources batches visual ancestry for session read models.
+func (s *Store) ListSessionForkSources(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionID, error) {
+	out := make(map[domain.SessionID]domain.SessionID, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListSessionForkSources(ctx, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("list fork sources: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.ForkSessionID)] = domain.SessionID(row.SourceSessionID)
+	}
+	return out, nil
 }

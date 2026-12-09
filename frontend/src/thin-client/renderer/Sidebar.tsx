@@ -164,12 +164,13 @@ export function ThinSidebar(props: Props) {
 			return next;
 		});
 	}, [navigationKey, activeHostId, activeProjectId, activeWorkspaceKey, activeSection]);
-	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession) => (
+	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession, children?: ReactNode) => (
 		<RemoteSessionRow
 			key={session.id}
 			session={{ ...session, hostId: workspace.hostId }}
 			active={!panel && activeHostId === workspace.hostId && activeSessionId === session.id}
 			onOpen={() => props.onSession(workspace.id, session.id, workspace.hostId!)}
+			children={children}
 		/>
 	);
 	const renderProject = (item: RemoteHost, workspace: WorkspaceSummary) => {
@@ -286,7 +287,7 @@ export function ThinSidebar(props: Props) {
 									</DropdownMenuItem>
 								</DropdownMenuContent>
 							</DropdownMenu>}
-							renderSession={(session) => renderSession(workspace, session)} />
+							renderSession={(session, children) => renderSession(workspace, session, children)} />
 					</SidebarMenuSub>
 				)}
 			</SidebarMenuItem>
@@ -439,7 +440,7 @@ export function ThinSidebar(props: Props) {
 													<SidebarMenuSub className="mx-0 border-0 px-0"><ProjectSessions
                                                         sessions={workspace.sessions} searching={Boolean(query)}
                                                         selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
-                                                        renderSession={(session) => renderSession(workspace, session)}
+                                                        renderSession={(session, children) => renderSession(workspace, session, children)}
                                                     /></SidebarMenuSub>
 												</SidebarMenuItem>)}
 											</SidebarMenu>
@@ -494,7 +495,9 @@ function RemoteSessionRow({
 	session,
 	active,
 	onOpen,
+	children,
 }: {
+	children?: ReactNode;
 	session: WorkspaceSession;
 	active: boolean;
 	onOpen: () => void;
@@ -549,6 +552,7 @@ function RemoteSessionRow({
 			</ContextMenuTrigger>
 			<ContextMenuContent><SessionContextMenuItems session={session} /></ContextMenuContent>
 			</ContextMenu>
+			{children}
 		</SidebarMenuSubItem>
 	);
 }

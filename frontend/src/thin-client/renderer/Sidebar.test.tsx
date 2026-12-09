@@ -535,3 +535,58 @@ it("keeps held general sessions in their own collapsed section", () => {
  fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: held.title } });
  expect(screen.getByRole("button", { name: held.title })).toBeVisible();
 });
+
+function forkSession(id: string, source?: string, lifecycle: WorkspaceSession["taskLifecycle"] = "open"): WorkspaceSession {
+	return { id, title: id, forkSourceSessionId: source, taskLifecycle: lifecycle,
+		workspaceId: "p", workspaceName: "Project", provider: "codex", prs: [], status: "idle", updatedAt: "2026-12-01T00:00:00Z" };
+}
+
+it.each(["p", STANDALONE_WORKSPACE_ID])("visually nests fork chains in %s and preserves independent navigation", (projectId) => {
+	const props = setup({ workspaces: [{ id: projectId, hostId: "a", name: "Project", path: "", sessions: [
+		forkSession("nested", "fork"), forkSession("fork", "original"), forkSession("original"), forkSession("unrelated"),
+	] }], activeHostId: "a", activeSessionId: "nested" });
+	const original = screen.getByRole("button", { name: "original" });
+	const fork = screen.getByRole("button", { name: "fork" });
+	const nested = screen.getByRole("button", { name: "nested" });
+	expect(original.closest("li")).toContainElement(fork);
+	expect(fork.closest("li")).toContainElement(nested);
+	expect(original.closest("li")).not.toContainElement(screen.getByRole("button", { name: "unrelated" }));
+	expect(nested).toHaveAttribute("aria-current", "page");
+	expect(original).not.toHaveAttribute("aria-current");
+	fireEvent.click(fork);
+	expect(props.onSession).toHaveBeenLastCalledWith(projectId, "fork", "a");
+});
+
+it("keeps forks visible when originals are missing, archived, or in another lifecycle section", () => {
+	setup({ workspaces: [{ id: "p", hostId: "a", name: "Project", path: "", sessions: [
+		forkSession("orphan", "missing"), { ...forkSession("archived"), isTerminated: true }, forkSession("live fork", "archived"),
+		forkSession("completed original", undefined, "completed"), forkSession("active fork", "completed original"),
+		forkSession("held fork", "active fork", "on_hold"), forkSession("completed fork", "completed original", "completed"),
+	] }] });
+	for (const name of ["orphan", "live fork", "active fork"]) expect(screen.getByRole("button", { name })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "archived" })).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Completed (2)" }));
+	expect(screen.getByRole("button", { name: "completed original" }).closest("li")).toContainElement(screen.getByRole("button", { name: "completed fork" }));
+	fireEvent.click(screen.getByRole("button", { name: "On hold (1)" }));
+	expect(screen.getByRole("button", { name: "held fork" })).toBeVisible();
+});
+
+it("keeps matching forks visible during search and never attaches to another host's original", () => {
+	setup({ workspaces: [
+		{ id: "p", hostId: "a", name: "Project", path: "", sessions: [forkSession("original"), forkSession("fork result", "original")] },
+		{ id: "p", hostId: "b", name: "Project", path: "", sessions: [forkSession("remote fork", "original")] },
+	] });
+	const original = screen.getByRole("button", { name: "original" });
+	expect(original.closest("li")).not.toContainElement(screen.getByRole("button", { name: "remote fork" }));
+	fireEvent.click(screen.getByRole("button", { name: /search/i }));
+	fireEvent.change(screen.getByRole("textbox"), { target: { value: "fork result" } });
+	expect(screen.getByRole("button", { name: "fork result" })).toBeVisible();
+	expect(screen.queryByRole("button", { name: "original" })).not.toBeInTheDocument();
+});
+
+it("does not lose sessions with cyclic or self-referencing ancestry", () => {
+	setup({ workspaces: [{ id: "p", hostId: "a", name: "Project", path: "", sessions: [
+		forkSession("a", "b"), forkSession("b", "a"), forkSession("self", "self"),
+	] }] });
+	for (const name of ["a", "b", "self"]) expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+});

@@ -3030,7 +3030,7 @@ func sessionOperations() []operation {
 	return []operation{
 		{
 			method: http.MethodGet, path: "/api/v1/sessions", id: "listSessions", tag: "sessions",
-			summary:    "List sessions",
+			summary:    "List sessions with display facts and fork ancestry",
 			pathParams: []any{controllers.ListSessionsQuery{}},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ListSessionsResponse{}},
