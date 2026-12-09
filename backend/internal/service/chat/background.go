@@ -111,16 +111,17 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 // The provider's live catalog keeps this text-only call from inheriting an
 // expensive reasoning setting or choosing a level its model cannot use.
 func backgroundTaskSettings(ctx context.Context, conversation ports.ChatConversation) (ports.ChatTurnSettings, error) {
-	switch provider := conversation.(type) {
-	case ports.ChatConfigOptionController:
+	if provider, ok := conversation.(ports.ChatConfigOptionController); ok {
 		catalog, err := provider.ListConfigOptions(ctx)
 		if err != nil {
 			return ports.ChatTurnSettings{}, err
 		}
+		hasNativeEffort := false
 		for _, option := range catalog {
 			if option.Category != "thought_level" || option.Type != ports.ChatConfigOptionSelect {
 				continue
 			}
+			hasNativeEffort = true
 			values := make([]string, 0, len(option.Choices))
 			for _, choice := range option.Choices {
 				values = append(values, choice.Value)
@@ -131,7 +132,14 @@ func backgroundTaskSettings(ctx context.Context, conversation ports.ChatConversa
 				}
 			}
 		}
-	case ports.ChatModelLister:
+		if hasNativeEffort {
+			return ports.ChatTurnSettings{}, nil
+		}
+	}
+	// A provider can expose both interfaces while its config catalog contains
+	// only unrelated controls (or none on an ephemeral thread). In that case,
+	// use the active model's advertised effort levels instead of its default.
+	if provider, ok := conversation.(ports.ChatModelLister); ok {
 		catalog, err := provider.ListModels(ctx)
 		if err != nil {
 			return ports.ChatTurnSettings{}, err
