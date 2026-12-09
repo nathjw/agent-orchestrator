@@ -25,9 +25,10 @@ func (s *Service) SetTerminalProviderSwitcher(switcher TerminalProviderSwitcher)
 }
 
 type providerSwitchActivityDetail struct {
-	Event         string              `json:"event"`
-	SourceHarness domain.AgentHarness `json:"sourceHarness"`
-	TargetHarness domain.AgentHarness `json:"targetHarness"`
+	Transfer      *ports.ConversationSeed `json:"transfer,omitempty"`
+	Event         string                  `json:"event"`
+	SourceHarness domain.AgentHarness     `json:"sourceHarness"`
+	TargetHarness domain.AgentHarness     `json:"targetHarness"`
 	// What AO knows of each side's settings. A side on its agent's default has none.
 	SourceModel  string `json:"sourceModel,omitempty"`
 	TargetModel  string `json:"targetModel,omitempty"`
@@ -144,12 +145,22 @@ func (s *Service) messageDelivered(ctx context.Context, id domain.SessionID, cli
 }
 
 func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) error {
+	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
+	if request.TransferMode != "" && request.TransferMode != "summarized" && request.TransferMode != "full" {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "unknown conversation transfer mode"}
+	}
+	if request.TransferMode == "full" && (request.TargetHarness != domain.HarnessDeepSeek || strings.TrimSpace(request.IdempotencyKey) == "" || request.Model == "") {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "full transfer requires Claude Chat to DSH Chat, an explicit model and an operation identity"}
+	}
 	if request.TargetHarness == "" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "target provider is required"}
 	}
 	if record, found, err := s.sessions.GetSession(ctx, id); err != nil {
 		return err
 	} else if found && domain.NormalizeSessionMode(record.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {
+		if request.TransferMode == "full" {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "full transfer supports Chat only"}
+		}
 		// One builder writes the note for both UIs.
 		started := time.Now()
 		if request.HandoffNote, err = s.HandoffNote(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey)); err != nil {
@@ -194,6 +205,33 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "the source Chat controller is not ready", Cause: err}
 	}
+	if request.TransferMode == "full" && source.harness == domain.HarnessDeepSeek {
+		conversation, readErr := s.store.ConversationForSession(ctx, id)
+		if readErr != nil {
+			return readErr
+		}
+		marker, ok := s.latestSwitchMarker(ctx, conversation.ID)
+		if !ok || marker.Transfer == nil || marker.TargetModel != request.Model || marker.Transfer.NativeID != record.Metadata.ProviderConversationID {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "active DSH session is not this verified full transfer"}
+		}
+		rows, readErr := s.reader.LoadConversationSnapshot(ctx, conversation.ID)
+		if readErr != nil {
+			return readErr
+		}
+		same := false
+		for _, activity := range rows.Activities {
+			if activity.ProviderItemID == marker.BranchID+":provider-switch" && activity.RequestID == request.IdempotencyKey {
+				same = true
+			}
+		}
+		if !same {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "full transfer retry has a different operation identity"}
+		}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "verified full transfer is already active", Cause: domain.ErrProviderAlreadyActive}
+	}
+	if request.TransferMode == "full" && source.harness != domain.HarnessClaudeCode {
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "full transfer requires an active Claude Code source"}
+	}
 	if source.harness == request.TargetHarness {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "target provider is already active", Cause: domain.ErrProviderAlreadyActive}
 	}
@@ -220,9 +258,12 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalPendingInteraction, Detail: "answer the pending provider interaction before switching"}
 	}
 	started := time.Now()
-	noteInput, err := s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
-	if err != nil {
-		return err
+	var noteInput domain.HandoffNoteInput
+	if request.TransferMode != "full" {
+		noteInput, err = s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
+		if err != nil {
+			return err
+		}
 	}
 	if err := source.BeginIdleBranchHandoff(ctx); err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: err.Error(), Cause: err}
@@ -244,6 +285,44 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	activeBranch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 	if err != nil {
 		return err
+	}
+	var transfer *ports.ConversationSeed
+	var exported ports.ConversationExport
+	var exporter ports.ChatConversationExporter
+	var seeder ports.ChatConversationSeeder
+	if request.TransferMode == "full" {
+		for branch := activeBranch; ; {
+			if branch.Strategy == domain.ConversationBranchStrategyApproximateContext || branch.Strategy == domain.ConversationBranchStrategyFullTransfer {
+				return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "full original lineage across earlier provider transfers is unavailable"}
+			}
+			if branch.ParentBranchID == "" {
+				break
+			}
+			branch, err = s.store.ConversationBranch(ctx, conversation.ID, branch.ParentBranchID)
+			if err != nil {
+				return err
+			}
+		}
+		var ok bool
+		exporter, ok = sourceDriver.(ports.ChatConversationExporter)
+		if !ok {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "source has no strict native exporter"}
+		}
+		targetDriver, driverErr := s.drivers.Driver(request.TargetHarness)
+		if driverErr != nil {
+			return driverErr
+		}
+		seeder, ok = targetDriver.(ports.ChatConversationSeeder)
+		if !ok {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "target has no verified native importer"}
+		}
+		if err = seeder.PreflightConversationTransfer(ctx, ports.ChatStartConfig{SessionID: id, DataDir: startCfg.DataDir, WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env, Model: request.Model}); err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: err.Error(), Cause: err}
+		}
+		exported, err = exporter.ExportConversation(ctx, ports.ChatResumeConfig{ProviderConversationID: source.conv.ProviderConversationID(), WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env})
+		if err != nil {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: err.Error(), Cause: err}
+		}
 	}
 	// The outgoing provider's model, for the handoff marker. Read before it is stopped.
 	sourceModel := cmp.Or(source.Settings().Model, record.Metadata.Model)
@@ -272,18 +351,42 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	}
 	stopped := time.Since(stopStarted)
 	noteInput.ChangedFiles = <-changedFiles
-	handoffNote := domain.BuildHandoffNote(noteInput)
+	handoffNote := ""
+	if request.TransferMode != "full" {
+		handoffNote = domain.BuildHandoffNote(noteInput)
+	} else {
+		settled, exportErr := exporter.ExportConversation(operationCtx, ports.ChatResumeConfig{ProviderConversationID: source.conv.ProviderConversationID(), WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env})
+		if exportErr != nil {
+			return restore(exportErr)
+		}
+		if settled.Digest != exported.Digest {
+			return restore(fmt.Errorf("full transfer source changed after capture; retry from the settled boundary"))
+		}
+		seed, importErr := seeder.ImportConversation(operationCtx, ports.ConversationSeedRequest{OperationID: activeBranch.ID + ":" + request.IdempotencyKey, Export: exported, Target: ports.ChatStartConfig{SessionID: id, DataDir: startCfg.DataDir, WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env, Model: request.Model}})
+		if importErr != nil {
+			return restore(importErr)
+		}
+		transfer = &seed
+	}
 	noteReady := time.Since(stopStarted)
 
 	targetCfg := cloneStartConfig(startCfg)
 	targetCfg.Harness = request.TargetHarness
 	targetCfg.ProviderConversationID = ""
+	if transfer != nil {
+		targetCfg.ProviderConversationID = transfer.NativeID
+	}
 	// The source may have been rejoined after a daemon restart. The target is a
 	// new provider with no host to rejoin, so it must be allowed to start one.
 	targetCfg.ReconnectOnly = false
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
+		FullTransfer:   transfer != nil,
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+	}
+	if transfer != nil {
+		raw, _ := json.Marshal(transfer)
+		targetCfg.ProviderSwitch.TransferManifest = string(raw)
 	}
 	if request.TargetHarness == domain.HarnessClaudeCode {
 		targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
@@ -308,7 +411,8 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
 		targetRecord.UpdatedAt = s.now()
 		marker := providerSwitchActivityDetail{
-			Event: "provider_switch", SourceHarness: source.harness,
+			Transfer: transfer,
+			Event:    "provider_switch", SourceHarness: source.harness,
 			TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
 			SourceModel: sourceModel, TargetModel: request.Model, TargetEffort: request.Effort,
 			TargetAutoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
@@ -321,7 +425,7 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		switchActivity := domain.ConversationActivity{
 			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
 			Status:  domain.ActivityStatusCompleted,
-			Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
+			Summary: providerTransferSummary(source.harness, request.TargetHarness, transfer),
 			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
 			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
@@ -444,4 +548,11 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 		}
 		return
 	}
+}
+
+func providerTransferSummary(source, target domain.AgentHarness, transfer *ports.ConversationSeed) string {
+	if transfer != nil {
+		return fmt.Sprintf("Full history transferred from Claude Code to DeepSeek: %d native messages verified; context checked before each request", transfer.Messages)
+	}
+	return "Switched provider from " + string(source) + " to " + string(target)
 }

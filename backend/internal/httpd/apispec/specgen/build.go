@@ -1381,7 +1381,7 @@ func shellTerminalOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/provider-switch", id: "switchSessionProvider", tag: "conversations",
-			summary:    "Switch an idle Chat session to another provider",
+			summary:    "Switch an idle Chat session; Claude to DSH may explicitly preserve full retained history",
 			pathParams: []any{controllers.SessionIDParam{}},
 			reqBody:    controllers.ProviderSwitchRequest{},
 			resps: []respUnit{

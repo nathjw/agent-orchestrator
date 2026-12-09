@@ -47,7 +47,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 			if err != nil {
 				return nil, err
 			}
-			return nativeHistory(id, snapshot)
+			return transferHistory(cfg, id, snapshot)
 		},
 	}, log), plugin: plugin}
 }
@@ -99,6 +99,11 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		}
 		args = append(args, policy...)
 	}
+	transfer, err := transferSettings(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	args = append(args, transfer...)
 	return args, nil, nil
 }
 

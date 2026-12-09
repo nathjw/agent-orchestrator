@@ -364,6 +364,9 @@ type ChatStartConfig struct {
 
 // ChatResumeConfig reattaches to a provider conversation after a restart.
 type ChatResumeConfig struct {
+	// FullTransfer requires the verified manifest and forbids empty-session fallback.
+	FullTransfer   bool
+	TransferDigest string
 	// ReconnectOnly forbids launching a replacement provider during a health check.
 	ReconnectOnly bool
 	// See ChatStartConfig.ProviderIDsScoped.

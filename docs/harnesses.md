@@ -53,3 +53,59 @@ Explicit Auto, Accept edits and Bypass settings use the same approval behavior
 and workspace sandbox as DeepSeek worker Chat. Model identifiers and effort
 values must come from the selected host's DSH catalog. Terminal reviewer launches
 are rejected; the worker Terminal bridge does not enforce the reviewer policy.
+
+### Full Claude Chat → DeepSeek Chat transfer
+
+In an idle Claude Code Chat, choose DeepSeek and an explicit configured model in
+its composer, then select **Full retained history** before sending the next
+message. **Summarized handoff** remains the default and is a separate, abbreviated
+alternative. Full transfer currently supports Chat only, in this one direction.
+It keeps the task, checkout, branch, PR ownership and existing Chat timeline.
+
+Full transfer reads the bound Claude account's native active lineage, including
+its final assistant response and completed tool exchanges. It does not use the
+bounded display history. Text and tool arguments/results are retained without
+turn or character clipping; source records and their digest remain in a private
+immutable transfer bundle under the daemon's data directory. The transferred
+DSH session is independently identified, saved with the installed native API and
+reloaded before activation. Old tool calls are history, never commands to replay;
+old Claude usage is not charged as new DSH usage.
+
+The validated contract is DSH **0.2.2-rc.5, session format 4**. Other versions fail
+closed. Missing ancestry, unreadable or changing source data, unfinished turns,
+images, attachments, nonportable reasoning, external persisted tool-output
+references and unknown semantic blocks refuse the full transfer. A resource
+limit (256 MiB source, 32 MiB record) also refuses rather than truncates. Earlier
+summarized provider switches cannot establish a complete original lineage.
+Claude remains active or is restored when preparation fails; no summary is
+silently substituted. Resolve the reason or explicitly select summarized handoff.
+
+DSH's current instructions and tools remain authoritative. Before dispatch, a
+strict guard verifies the imported messages exactly and checks the configured
+route's advertised context window against a conservative UTF-8 byte estimate of
+the **whole request**, current tools and output reserve. This estimate can refuse
+histories an exact tokenizer might fit. Unknown capacity also refuses. The
+selected LAN route `deepseek-v4.1-flash` advertises 1,047,552 tokens; that capacity
+is read from configuration, not assumed for other routes.
+
+Automatic compaction and tool-result pruning stay disabled for this transferred
+conversation. The guard continues checking later requests: if a manual edit,
+compaction or model change loses the imported prefix, it refuses dispatch. This
+initial strict mode does not automatically transition to a compacted conversation.
+Incompatible model selections are refused before changing saved settings or the
+running provider. Cold resume keeps the verified route, and switching to another
+provider remains available.
+A successful archive import alone does not prove model-visible context; the
+request guard enforces that distinction on every continuation.
+
+Retries use the same operation identity and complete child. The native API
+atomically publishes the initial seed. A corrupt/incomplete or conflicting child
+is left untouched and refused; recovery never rewrites provider storage. Restart
+uses the durable branch manifest and cannot fall back to an empty DSH session.
+
+A failed switch away restores the transferred branch's complete policy, including
+its verified digest, model binding and refusal of empty-session fallback. Branch
+reactivation uses the same durable binding. The request guard applies to the
+transferred parent; native DSH subagents use their own authorization and model
+policy. Separately forked AO tasks are new native conversations and do not inherit
+this parent's strict-transfer guarantee.

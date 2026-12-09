@@ -1017,7 +1017,7 @@ export interface ConversationSnapshot {
 
 /** The provider-history fidelity of the active branch. */
 export interface ConversationBranchMaterialization {
-	strategy: "native" | "approximate_context" | (string & {});
+	strategy: "native" | "approximate_context" | "full_transfer" | (string & {});
 	/** True when AO's bounded reconstructed context omitted some text. */
 	replayTruncated: boolean;
 }

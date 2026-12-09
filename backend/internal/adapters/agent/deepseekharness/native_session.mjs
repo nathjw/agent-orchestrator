@@ -2,7 +2,9 @@
 // full profile boot (which would mount models, network services or telemetry).
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { realpathSync } from 'node:fs';
+import { realpathSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { importTransfer } from './transfer_import.mjs';
 import { createHash } from 'node:crypto';
 
 let input = '';
@@ -15,7 +17,12 @@ const require = createRequire(realpathSync(request.binary));
 const load = name => import(pathToFileURL(require.resolve(name)).href);
 const { Context } = await load('@deepseek-ai/cordis');
 const persistence = await load('@deepseek-ai/dsh-session-persistence-jsonl');
-const { buildForkSeed, SessionSeq, Session } = await load('@deepseek-ai/dsh-session');
+const sdk = await load('@deepseek-ai/dsh-session');
+const { buildForkSeed, SessionSeq, Session } = sdk;
+if ((request.operation === 'import' || request.operation === 'transfer-check')) {
+  const pkg = JSON.parse(readFileSync(join(dirname(dirname(realpathSync(request.binary))), 'package.json'), 'utf8'));
+  if (pkg.name !== '@deepseek-ai/dsh' || pkg.version !== '0.2.2-rc.5' || sdk.SESSION_FORMAT_VERSION !== 4) throw new Error('full transfer requires validated DSH 0.2.2-rc.5 / format 4');
+}
 const ctx = new Context();
 const fiber = ctx.plugin(persistence, { root: request.home + '/sessions' });
 await fiber.await();
@@ -38,6 +45,12 @@ function validate(snapshot, id, cwd) {
   if (snapshot.events.some(event => event.type === 'agent-preset/selected')) throw new Error('custom agent preset cannot migrate');
 }
 try {
+  if (request.operation === 'transfer-check') {
+    if (typeof Session?.create !== 'function' || typeof buildForkSeed !== 'function' || typeof service.create !== 'function') throw new Error('required native transfer APIs unavailable');
+    console.log(JSON.stringify({ready:true}));
+  } else if (request.operation === 'import') {
+    console.log(JSON.stringify(await importTransfer(request, service, sdk)));
+  } else {
   const source = await read(request.id);
   validate(source, request.id, request.cwd);
   if (request.operation === 'read') {
@@ -78,4 +91,5 @@ try {
     }
     console.log(JSON.stringify({ child: request.child }));
   } else throw new Error('unknown native session operation');
+  }
 } finally { await fiber.dispose(); }

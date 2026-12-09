@@ -293,6 +293,8 @@ type Controller struct {
 	// well as on disk so a dispatch does not need a read, and updated together with
 	// the row so the two cannot drift.
 	settings domain.ConversationSettings
+	// Immutable once published; the native transfer was verified for this route.
+	fullTransferModel string
 	// cancelQueuedAt is set when the user interrupts, and is the cutoff for the
 	// queue that interrupt cancels. Zero means nothing is being cancelled.
 	cancelQueuedAt time.Time
@@ -1913,11 +1915,17 @@ func (c *Controller) Settings() domain.ConversationSettings {
 	return c.settings
 }
 
+// ErrFullTransferModelFixed rejects changes to the verified transfer route.
+var ErrFullTransferModelFixed = errors.New("full-transfer conversations keep their verified model; switch providers to use a different route")
+
 // SetSettings records the provider choices for the next turn.
 //
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
+	if c.fullTransferModel != "" && settings.Model != c.fullTransferModel {
+		return ErrFullTransferModelFixed
+	}
 	if err := c.store.SetConversationSettings(ctx, c.conversation.ID, settings, c.now()); err != nil {
 		return fmt.Errorf("record conversation settings: %w", err)
 	}

@@ -803,17 +803,17 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// Conversation settings are durable user choices. Restore the selected
 	// model when rebuilding a controller after a daemon restart; the caller's
 	// session default must not silently replace it.
-	if cfg.ProviderConversationID != "" && conversation.Settings.Model != "" {
+	if cfg.ProviderSwitch == nil && cfg.ProviderConversationID != "" && conversation.Settings.Model != "" {
 		cfg.Model = conversation.Settings.Model
 	}
-	if cfg.ProviderConversationID != "" {
+	if cfg.ProviderSwitch == nil && cfg.ProviderConversationID != "" {
 		cfg.Effort = conversation.Settings.ReasoningEffort
 	}
 	// Reviewer approvals are fixed by their launch configuration, not editable in
 	// Chat. An explicit launch must also repair older conversations that recorded
 	// a hard-coded Auto policy instead of the configured reviewer permissions.
 	fixedReviewerPermissions := owner.Kind == domain.ConversationOwnerReview && cfg.Permissions != ""
-	if cfg.ProviderConversationID != "" && conversation.Settings.ApprovalMode != "" && !fixedReviewerPermissions {
+	if cfg.ProviderSwitch == nil && cfg.ProviderConversationID != "" && conversation.Settings.ApprovalMode != "" && !fixedReviewerPermissions {
 		cfg.Permissions = conversation.Settings.ApprovalMode
 	}
 	if fixedReviewerPermissions && conversation.Settings.ApprovalMode != cfg.Permissions {
@@ -825,9 +825,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if owner.Kind == domain.ConversationOwnerReview {
 		cfg.ReadOnly = (cfg.Harness != domain.HarnessOpenCodeV2 && cfg.Harness != domain.HarnessCodex && cfg.Harness != domain.HarnessDeepSeek) || ports.NormalizePermissionMode(cfg.Permissions) == ports.PermissionModeDefault
 	}
-	if cfg.ProviderConversationID == "" {
-		if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
-			return nil, err
+	if cfg.ProviderConversationID == "" || cfg.ProviderSwitch != nil {
+		if cfg.ProviderConversationID == "" {
+			if err := chatAdmissionError(driver, cfg.Harness, caps, cfg.Permissions); err != nil {
+				return nil, err
+			}
 		}
 		conversation.Settings.Model = cfg.Model
 		conversation.Settings.ReasoningEffort = cfg.Effort
@@ -876,13 +878,29 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 
 	var conv ports.ChatConversation
 	hostID := providerHostID(cfg)
+	transferBranch := activeBranch
+	if cfg.ProviderSwitch != nil {
+		transferBranch = domain.ConversationBranch{}
+		if cfg.ProviderSwitch.FullTransfer {
+			transferBranch.Strategy = domain.ConversationBranchStrategyFullTransfer
+			transferBranch.TransferManifest = cfg.ProviderSwitch.TransferManifest
+		}
+	}
+	policy, err := transferPolicyForBranch(transferBranch, cfg.ProviderConversationID, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
 	freshIfMissing := cfg.FreshIfProviderConversationMissing
 	if cfg.ProviderConversationID != "" {
 		// A target that has not answered yet still needs its standing context, though
 		// the source's turns come before it.
-		unanswered := s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
-		freshIfMissing = freshIfMissing || unanswered
+		// During a switch activeBranch still identifies the source. Its turns
+		// cannot prove that the newly seeded target received AO standing context.
+		unanswered := cfg.ProviderSwitch != nil || s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
+		freshIfMissing = (freshIfMissing || unanswered) && !policy.full
 		conv, err = resume(ctx, ports.ChatResumeConfig{
+			FullTransfer:           policy.full,
+			TransferDigest:         policy.digest,
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
 			FreshIfMissing:         freshIfMissing,
@@ -1073,6 +1091,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			providerBoundary.Strategy = domain.ConversationBranchStrategyApproximateContext
 			providerBoundary.ReplayCutoffSequence = cfg.ProviderSwitch.SourceSequence
 			providerBoundary.ReplayTruncated = true
+			if cfg.ProviderSwitch.FullTransfer {
+				providerBoundary.TransferManifest = cfg.ProviderSwitch.TransferManifest
+				providerBoundary.Strategy = domain.ConversationBranchStrategyFullTransfer
+				providerBoundary.ReplayTruncated = false
+			}
 			// Stored with the branch, so a later restart of its provider reads it back.
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
@@ -1100,6 +1123,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 	}
@@ -2998,6 +3022,11 @@ func (s *Service) SetConfigOption(
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
 	previous := controller.Settings()
+	// DSH's validated native contract names its route option "model". Refuse
+	// before mutating the provider as well as before saving AO settings.
+	if controller.fullTransferModel != "" && configID == "model" && value.Select != controller.fullTransferModel {
+		return nil, ErrFullTransferModelFixed
+	}
 	options, err := configurer.SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return nil, err
