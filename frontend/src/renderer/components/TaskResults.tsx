@@ -66,9 +66,7 @@ export function ChatTaskResults({ hostId }: { hostId?: string }) {
 			data-chat-find-exclude=""
 			data-excerpt-exclude=""
 			onClick={() => {
-				const state = useUiStore.getState();
-				state.setInspectorView(sessionUiKey(task.taskId, hostId), "artifacts");
-				state.setInspectorOpen(true);
+				useUiStore.getState().openInspectorResults(sessionUiKey(task.taskId, hostId));
 			}}
 		>
 			<Package aria-hidden="true" className="size-3.5 shrink-0" />

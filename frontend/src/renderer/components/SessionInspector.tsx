@@ -209,6 +209,10 @@ export const SessionInspector = memo(function SessionInspector({
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
 	const resultWorkflow = useResultWorkflow(session?.taskParentId || session?.id || "", session ? hostId : undefined);
+	const resultsRequest = useUiStore(state => session ? state.inspectorSessions[sessionUiKey(session.id, hostId)]?.resultsRequest : undefined);
+	const consumeResultsRequest = useCallback((key: number) => {
+		if (session) useUiStore.getState().consumeInspectorResultsRequest(sessionUiKey(session.id, hostId), key);
+	}, [session?.id, hostId]);
 	const hasResults = resultWorkflow.data?.planningResults?.some((result) => result.references.length > 0) ?? false;
 	// Badge the Artifacts tab when an artifact was registered while Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
@@ -289,7 +293,7 @@ export const SessionInspector = memo(function SessionInspector({
 				ariaLabel={t("inspector.aria")}
 				artifactsView={
 					artifactSession ? (
-						<SessionArtifactsView active={isInspectorVisible} hostId={hostId} key={sessionUiKey(artifactSession.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={artifactSession} />
+						<SessionArtifactsView overviewRequest={resultsRequest} onOverviewRequestConsumed={consumeResultsRequest} active={isInspectorVisible} hostId={hostId} key={sessionUiKey(artifactSession.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={artifactSession} />
 					) : undefined
 				}
 				filesView={

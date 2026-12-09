@@ -1,3 +1,4 @@
+import { ChatTaskResults, TaskResultsProvider } from "./TaskResults";
 vi.mock("./TaskCostLimit", () => ({ TaskCostLimitEditor: () => null }));
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -77,6 +78,7 @@ vi.mock("../lib/preview-mode", () => ({
 }));
 
 vi.mock("../lib/api-client", () => ({
+  apiErrorCode: () => undefined,
   apiClient: {
     GET: getMock,
     PATCH: patchMock,
@@ -1968,6 +1970,48 @@ describe("SessionInspector Artifacts section", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Artifacts" }));
     expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("child.md")).toBeVisible();
+  });
+
+  it.each(["artifacts", "summary", "closed"])("returns from a retained child artifact to Results from %s without losing its draft", async (from) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("# Original child"));
+    const lead = session([], { artifactFiles: [] });
+    const child = session([], { id: "child", taskParentId: lead.id, artifactFiles: [artifact({ path: "child.md", kind: "markdown", registered: true, rawUrl: "http://ao-preview-artifact.child.localhost:3001/child.md?raw=true" })] });
+    const key = sessionUiKey(lead.id, "host-a");
+    useUiStore.getState().setInspectorView(key, "artifacts");
+    useUiStore.getState().setInspectorOpen(true);
+    function Task() {
+      const view = useUiStore(state => state.inspectorSessions[key]?.view);
+      const open = useUiStore(state => state.isInspectorOpen);
+      return <>
+        <TaskResultsProvider sessionId={lead.id} hostId="host-a"><ChatTaskResults hostId="host-a" /></TaskResultsProvider>
+        <button onClick={() => useUiStore.getState().setInspectorOpen(false)}>Close rail</button>
+        <SessionInspector session={lead} artifactSession={child} hostId="host-a" view={view} isInspectorVisible={open}
+          onViewChange={next => useUiStore.getState().setInspectorView(key, next)} artifactRequest={{ key: 1, path: "child.md" }} />
+      </>;
+    }
+    try {
+      renderWithQuery(<Task />, undefined, client => client.setQueryData(["task-results", "host-a", lead.id], {
+        taskId: lead.id, lifecycle: "open", planningResults: [{ id: "result", current: true, presentationOnly: true,
+          references: [{ kind: "response", reference: "answer", sessionId: child.id, caption: "Child findings" }],
+        }],
+      }));
+      await screen.findByRole("heading", { name: "Original child" });
+      await userEvent.click(screen.getByRole("button", { name: "child.md" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Edit file" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Markdown source" }), { target: { value: "# Unsaved child" } });
+      if (from === "summary") await userEvent.click(screen.getByRole("tab", { name: "Summary" }));
+      if (from === "closed") await userEvent.click(screen.getByRole("button", { name: "Close rail" }));
+      await userEvent.click(screen.getByRole("button", { name: "1 primary result View in inspector" }));
+      expect(await screen.findByRole("region", { name: "Task results" })).toBeVisible();
+      expect(useUiStore.getState().isInspectorOpen).toBe(true);
+      expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+      await userEvent.click(screen.getByRole("button", { name: "Show all files (1)" }));
+      await userEvent.click(screen.getByRole("button", { name: /^child.md/ }));
+      expect(await screen.findByRole("textbox", { name: "Markdown source" })).toHaveValue("# Unsaved child");
+      // A second click must work even after the first request was consumed.
+      await userEvent.click(screen.getByRole("button", { name: "1 primary result View in inspector" }));
+      expect(await screen.findByRole("region", { name: "Task results" })).toBeVisible();
+    } finally { fetch.mockRestore(); }
   });
 
   it.each(["cancel", "save"])("retains separate artifact edits across owner switches until %s", async (finish) => {
