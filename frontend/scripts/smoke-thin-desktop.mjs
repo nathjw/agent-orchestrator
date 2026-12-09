@@ -1,4 +1,5 @@
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
+import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
 import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timestamps-fixture.mjs";
 import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
@@ -404,6 +405,7 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
 let queueSubmissionGate;
 const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixture() : undefined;
 const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
+const bulkArchive = process.env.AO_THIN_SMOKE_BULK_ARCHIVE_ONLY === "1" ? bulkArchiveFixture() : undefined;
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
 	requests.push([req.method, path]);
@@ -422,6 +424,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (bulkArchive && await bulkArchive.handle(req,res,path,send)) return;
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
@@ -1081,7 +1084,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1209,6 +1212,10 @@ try {
     if(taskHold){
       await verifyTaskHold({page,expect,evidence,requests,baseline:process.env.AO_THIN_SMOKE_TASK_HOLD_BASELINE==="1"});
       assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task hold",evidence,sandbox:sandbox.enabled,errors}));return;
+    }
+    if(bulkArchive){
+      await verifyBulkArchive({page,expect,evidence,fixture:bulkArchive,baseline:process.env.AO_THIN_SMOKE_BULK_ARCHIVE_BASELINE==="1"});
+      assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"bulk archive",evidence,sandbox:sandbox.enabled,errors}));return;
     }
     if(taskPresentation){
       await verifyTaskPresentation({page,expect,evidence,fixture:taskPresentation,requests,baseline:process.env.AO_THIN_SMOKE_TASK_PRESENTATION_BASELINE==="1"});

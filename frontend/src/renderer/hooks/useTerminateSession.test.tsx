@@ -387,3 +387,20 @@ describe("durable workspace cleanup feedback", () => {
 		expect(result.current.project).toEqual([]);
 	});
 });
+
+
+it("rolls back only the failed task while preserving unrelated cache updates", async () => {
+	const queryClient = newQueryClient();
+	queryClient.setQueryData(workspaceQueryKey, [{ ...workspaces[0], sessions: [session, { ...session, id: "other" }] }]);
+	postMock.mockImplementation(async () => {
+		queryClient.setQueryData<WorkspaceSummary[]>(workspaceQueryKey, (rows) => rows?.map((workspace) => ({
+			...workspace, sessions: workspace.sessions.map((row) => row.id === "other" ? { ...row, title: "Updated during archive", isTerminated: true } : row),
+		})));
+		return { error: { message: "Task was reopened" } };
+	});
+	const { result } = renderHook(() => useTerminateSession(), { wrapper: wrapper(queryClient) });
+	await act(async () => { await result.current.mutateAsync(session).catch(() => {}); });
+	const rows = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryKey)![0].sessions;
+	expect(rows[0].isTerminated).toBeUndefined();
+	expect(rows[1]).toMatchObject({ title: "Updated during archive", isTerminated: true });
+});

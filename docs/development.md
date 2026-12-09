@@ -119,6 +119,25 @@ supporting file. Record exact failures and platform gaps. A successful build,
 fixture or visible artifact alone does not establish complete validation or task
 completion.
 
+## Bulk archive performance fixture
+
+In a separate checkout with its own `npm ci`, package the desktop, then run:
+
+```sh
+npm --prefix frontend run thin:package
+AO_THIN_SMOKE_BULK_ARCHIVE_ONLY=1 npm --prefix frontend run thin:smoke
+```
+
+The fixture uses 25 synthetic completed tasks, authenticated loopback HTTP/SSE,
+14 ms archive responses and 750 ms session-list reads. It records first-to-last
+archive response time, time through final reconciliation, session-list request
+counts, screenshots and video in the printed evidence directory. No production
+daemon, storage, agents or worktrees are used. For a base-revision comparison,
+copy only the fixture/runner scripts to the baseline checkout and also set
+`AO_THIN_SMOKE_BULK_ARCHIVE_BASELINE=1`; the same scenario then records the old
+request counts without enforcing the new bound. These are controlled client
+measurements, not a production-daemon performance benchmark.
+
 ## Generated contracts
 
 Run the npm commands in this section from the repository root.

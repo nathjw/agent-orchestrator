@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
+import { remoteSessionsQueryKey, remoteWorkspaceQueryKey } from "../../renderer/hooks/useWorkspaceQuery";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import type { WorkspaceSession, WorkspaceSummary } from "../../renderer/types/workspace";
 import { ArchiveCompletedTasks } from "./ArchiveCompletedTasks";
@@ -99,4 +99,99 @@ it("prevents duplicate submissions while a batch runs",async()=>{
  const {close}=setup(true,[task("one")]);await confirmArchive();
  expect(screen.getByRole("button",{name:/Archiving 0 of 1/})).toBeDisabled();expect(mocks.post).toHaveBeenCalledOnce();
  await act(async()=>finish());await waitFor(()=>expect(close).toHaveBeenCalledOnce());
+});
+
+
+it("finishes 25 archive requests before one final refresh and keeps optimistic successes", async () => {
+	const tasks = Array.from({ length: 25 }, (_, i) => task(`batch-${i}`));
+	const { cache, key, close } = setup(true, tasks);
+	cache.setQueryData(remoteSessionsQueryKey("host-b"), tasks);
+	cache.setQueryData(remoteWorkspaceQueryKey("host-a"), [{ ...workspace, hostId: "host-a", sessions: tasks.map((row) => ({ ...row, hostId: "host-a" })) }]);
+	let finishRefresh!: () => void;
+	const read = vi.fn(() => new Promise<WorkspaceSummary[]>((resolve) => {
+		finishRefresh = () => resolve([{ ...workspace, sessions: tasks.map((row) => ({ ...row, isTerminated: true })) }]);
+	}));
+	const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: Infinity });
+	const unsubscribe = observer.subscribe(() => {});
+	const invalidate = vi.spyOn(cache, "invalidateQueries");
+	mocks.post.mockImplementation(async () => {
+		expect(read).not.toHaveBeenCalled();
+		// A regular poll can land an old raw list during a longer batch.
+		if (mocks.post.mock.calls.length === 25) cache.setQueryData(remoteSessionsQueryKey("host-b"), tasks);
+		return { data: { ok: true } };
+	});
+	await confirmArchive();
+	await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(25));
+	await waitFor(() => expect(read).toHaveBeenCalledOnce());
+	expect(close).not.toHaveBeenCalled();
+	expect(invalidate).toHaveBeenCalledExactlyOnceWith({ queryKey: key });
+	expect(cache.getQueryData<WorkspaceSession[]>(remoteSessionsQueryKey("host-b"))?.every((row) => row.isTerminated)).toBe(true);
+	expect(cache.getQueryData<WorkspaceSummary[]>(remoteWorkspaceQueryKey("host-a"))?.[0].sessions.some((row) => row.isTerminated)).toBe(false);
+	await act(async () => finishRefresh());
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	unsubscribe();
+});
+
+it("reconciles failed and reopened tasks and retries only still-completed failures", async () => {
+	const tasks = [task("success"), task("retry"), task("reopened")];
+	const { cache, key, close } = setup(true, tasks);
+	let attempt = 0;
+	mocks.post.mockImplementation(async (_host, _path, options) => {
+		const id = options.params.path.sessionId;
+		return id === "success" || attempt > 0 ? { data: { ok: true } } : { error: { message: "Conflict" } };
+	});
+	const read = vi.fn(async () => [{ ...workspace, sessions: [
+		task("success", { isTerminated: true }), task("retry", { isTerminated: attempt > 0 }),
+		task("reopened", { taskLifecycle: "open" }), task("new-completed"),
+	] }]);
+	const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: Infinity });
+	const unsubscribe = observer.subscribe(() => {});
+	await confirmArchive();
+	await screen.findByText(/1 of 3 tasks archived/);
+	expect(read).toHaveBeenCalledOnce();
+	expect(cache.getQueryData<WorkspaceSummary[]>(key)?.[0].sessions.find((row) => row.id === "reopened")?.taskLifecycle).toBe("open");
+	attempt++;
+	await userEvent.click(screen.getByRole("button", { name: "Retry remaining tasks" }));
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(mocks.post.mock.calls.map(([, , options]) => options.params.path.sessionId)).toEqual(["reopened", "retry", "success", "retry"]);
+	expect(read).toHaveBeenCalledTimes(2);
+	unsubscribe();
+});
+
+it("does not archive a workspace belonging to another host", () => {
+	setup(true, [task("one")], { sidebar: [{ ...workspace, hostId: "host-a" }] });
+	expect(screen.getByRole("button", { name: "Archive all completed tasks" })).toBeDisabled();
+	expect(mocks.post).not.toHaveBeenCalled();
+});
+
+
+it("retains confirmed archives when final refresh fails and releases the batch for future attempts", async () => {
+	const { cache, key, close } = setup(true, [task("one")]);
+	cache.setQueryData(remoteSessionsQueryKey("host-b"), [task("one")]);
+	const read = vi.fn().mockRejectedValue(new Error("Disconnected"));
+	const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: Infinity });
+	const unsubscribe = observer.subscribe(() => {});
+	await confirmArchive();
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(read).toHaveBeenCalledOnce();
+	expect(cache.getQueryData<WorkspaceSummary[]>(key)?.[0].sessions[0].isTerminated).toBe(true);
+	expect(cache.getQueryData<WorkspaceSession[]>(remoteSessionsQueryKey("host-b"))?.[0].isTerminated).toBe(true);
+	const { workspaceRefreshDeferred } = await import("../../renderer/lib/workspace-refresh-batch");
+	expect(workspaceRefreshDeferred(cache, key)).toBe(false);
+	const { applyOptimisticSessionKills } = await import("../../renderer/hooks/optimistic-session-kills");
+	expect(applyOptimisticSessionKills([{ ...workspace, sessions: [task("one")] }])?.[0].sessions[0].isTerminated).toBeUndefined();
+	unsubscribe();
+});
+
+
+it("accepts a concurrent restore from the final authoritative refresh", async () => {
+	const { cache, key, close } = setup(true, [task("one")]);
+	const { applyOptimisticSessionKills } = await import("../../renderer/hooks/optimistic-session-kills");
+	const read = vi.fn(async () => applyOptimisticSessionKills([{ ...workspace, sessions: [task("one", { taskLifecycle: "open", isTerminated: false })] }])!);
+	const observer = new QueryObserver(cache, { queryKey: key, queryFn: read, staleTime: Infinity });
+	const unsubscribe = observer.subscribe(() => {});
+	await confirmArchive();
+	await waitFor(() => expect(close).toHaveBeenCalledOnce());
+	expect(cache.getQueryData<WorkspaceSummary[]>(key)?.[0].sessions[0]).toMatchObject({ taskLifecycle: "open", isTerminated: false });
+	unsubscribe();
 });
