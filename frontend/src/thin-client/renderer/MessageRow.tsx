@@ -112,7 +112,7 @@ export function MessageRow(props: MessageRowProps) {
 		: state === "queued" ? [["queued", delivery.queuedAt]]
 		: state === "processed" ? [["queued", delivery.queuedAt], ["processed", delivery.processedAt]] : [];
 	const Icon = ArrowUpRight;
-	return <TimelineRow id={props.id} at={props.createdAt}><article data-testid="message-row" aria-label={label} className="my-2 min-w-0 rounded-md border border-border bg-surface px-3 py-2 text-sm [overflow-wrap:anywhere]">
+	return <TimelineRow id={props.id} at={props.createdAt} important><article data-testid="message-row" aria-label={label} className="my-2 min-w-0 rounded-md border border-border bg-surface px-3 py-2 text-sm [overflow-wrap:anywhere]">
 		<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 			<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", !outgoing && "rotate-180")} />
 			<span>{direction}</span>

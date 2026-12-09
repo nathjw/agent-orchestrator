@@ -7,7 +7,7 @@
  * anything here but never send to the child: it answers to its parent, not to them.
  */
 
-import { TimelineRow } from "./TimelineTimestamp";
+import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
@@ -41,11 +41,11 @@ export function SubagentTranscript({
 		: undefined;
 
 	return (
-		<div className="flex min-w-0 flex-col gap-3">
-			{agent.prompt ? <TimelineRow at={agent.launch.createdAt}><SubagentPrompt prompt={agent.prompt} /></TimelineRow> : null}
+		<TimelineClockScope className="flex min-w-0 flex-col gap-3">
+			{agent.prompt ? <TimelineRow at={agent.launch.createdAt} important><SubagentPrompt prompt={agent.prompt} /></TimelineRow> : null}
 			{sections.map((section) =>
 				section.kind === "said" ? (
-					<TimelineRow key={section.key} at={agent.steps.find(step => step.id === section.key)?.createdAt}><ChatMarkdown text={section.text} /></TimelineRow>
+					<TimelineRow key={section.key} at={agent.steps.find(step => step.id === section.key)?.createdAt} important><ChatMarkdown text={section.text} /></TimelineRow>
 				) : (
 					<ActivityRun
 						key={section.key}
@@ -65,12 +65,12 @@ export function SubagentTranscript({
 				<p className="chat-timeline-inset whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
 			) : null}
 			{agent.report ? (
-				<TimelineRow at={agent.reportCreatedAt}><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
+				<TimelineRow at={agent.reportCreatedAt} important><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
 					<span className="text-caption text-muted-foreground/70">{t("chat.subagent.report")}</span>
 					<ChatMarkdown text={agent.report} />
 				</div></TimelineRow>
 			) : null}
-		</div>
+		</TimelineClockScope>
 	);
 }
 

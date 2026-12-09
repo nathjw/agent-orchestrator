@@ -4,7 +4,7 @@ import { afterEach, expect, it } from "vitest";
 import { ActivityRun } from "./ActivityRun";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
-import { TimelineTimestamp } from "./TimelineTimestamp";
+import { TimelineClockScope, TimelineRow, TimelineTimestamp } from "./TimelineTimestamp";
 import { ThinkingGroup } from "../../../thin-client/renderer/ThinkingGroup";
 import type { ConversationActivity } from "../../types/conversation";
 
@@ -67,4 +67,61 @@ it("keeps thinking group and per-thought times visible at the corresponding disc
  await userEvent.click(summary);
  expect(container.querySelector('[data-timestamp-row="2"] > time')).toBeVisible();
  expect(container.querySelector('[data-timestamp-row="2"] > time')).toHaveAttribute("datetime", second);
+});
+
+const moment = (seconds: number) => new Date(new Date(first).getTime() + seconds * 1000).toISOString();
+const stampFor = (container: HTMLElement, id: string) => container.querySelector(`[data-timestamp-row="${id}"] > .chat-timestamp`)!;
+
+it("shows clocks at 30-second intervals, always on important rows, and dates only at day boundaries", () => {
+ const { container } = render(<TimelineClockScope>
+  <TimelineRow id="0" at={moment(0)} important>Prompt</TimelineRow>
+  <TimelineRow id="10" at={moment(10)}>Tool</TimelineRow>
+  <TimelineRow id="29" at={moment(29)}>Thought</TimelineRow>
+  <TimelineRow id="30" at={moment(30)}>Next tool</TimelineRow>
+  <TimelineRow id="31" at={moment(31)} label="Sent">Response</TimelineRow>
+  <TimelineRow id="60" at={moment(60)}>Another tool</TimelineRow>
+  <TimelineRow id="61" at={moment(61)}>Interval</TimelineRow>
+  <TimelineRow id="tomorrow" at={moment(86400)}>Next day</TimelineRow>
+  <TimelineRow id="unknown">No recorded time</TimelineRow>
+ </TimelineClockScope>);
+ for (const id of ["0", "30", "31", "61", "tomorrow"]) expect(stampFor(container, id)).toHaveAttribute("data-clock-visible", "true");
+ for (const id of ["10", "29", "60", "unknown"]) expect(stampFor(container, id)).toHaveAttribute("data-clock-visible", "false");
+ for (const id of ["0", "tomorrow"]) expect(stampFor(container, id)).toHaveAttribute("data-date-visible", "true");
+ for (const id of ["10", "29", "30", "31", "60", "61", "unknown"]) expect(stampFor(container, id)).toHaveAttribute("data-date-visible", "false");
+ // Suppressed clocks still carry the exact time for hover, focus and accessibility.
+ expect(stampFor(container, "10")).toHaveAttribute("datetime", moment(10));
+ expect(stampFor(container, "10")).toHaveAttribute("title", stampFor(container, "10").getAttribute("aria-label"));
+});
+
+it("recalculates dates and cadence when hidden details open, close and earlier history is prepended", async () => {
+ const row = (earlier = false) => <TimelineClockScope>
+  {earlier && <TimelineRow id="earlier" at={moment(-10)}>Earlier</TimelineRow>}
+  <details><summary>Thoughts</summary><TimelineRow id="inside" at={moment(0)}>Hidden thought</TimelineRow></details>
+  <TimelineRow id="after" at={moment(10)}>After details</TimelineRow>
+ </TimelineClockScope>;
+ const view = render(row());
+ expect(stampFor(view.container, "after")).toHaveAttribute("data-date-visible", "true");
+ await userEvent.click(screen.getByText("Thoughts"));
+ await waitFor(() => expect(stampFor(view.container, "after")).toHaveAttribute("data-clock-visible", "false"));
+ expect(stampFor(view.container, "inside")).toHaveAttribute("data-date-visible", "true");
+ expect(stampFor(view.container, "after")).toHaveAttribute("data-date-visible", "false");
+ await userEvent.click(screen.getByText("Thoughts"));
+ await waitFor(() => expect(stampFor(view.container, "after")).toHaveAttribute("data-clock-visible", "true"));
+ view.rerender(row(true));
+ await waitFor(() => expect(stampFor(view.container, "after")).toHaveAttribute("data-date-visible", "false"));
+ expect(stampFor(view.container, "after")).toHaveAttribute("data-clock-visible", "false");
+});
+
+it("keeps nested transcripts independent and updates clocks when row times change", async () => {
+ const row = (at: string) => <TimelineClockScope>
+  <TimelineRow id="parent" at={moment(0)}>Parent</TimelineRow>
+  <TimelineClockScope><TimelineRow id="child" at={moment(5)}>Child</TimelineRow></TimelineClockScope>
+  <TimelineRow id="later" at={at}>Later</TimelineRow>
+ </TimelineClockScope>;
+ const view = render(row(moment(29)));
+ expect(stampFor(view.container, "parent")).toHaveAttribute("data-date-visible", "true");
+ expect(stampFor(view.container, "child")).toHaveAttribute("data-date-visible", "true");
+ expect(stampFor(view.container, "later")).toHaveAttribute("data-clock-visible", "false");
+ view.rerender(row(moment(30)));
+ await waitFor(() => expect(stampFor(view.container, "later")).toHaveAttribute("data-clock-visible", "true"));
 });

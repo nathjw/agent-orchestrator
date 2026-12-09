@@ -1104,7 +1104,7 @@ export function humanVisibleText(text: string): string {
 }
 
 export function HumanMessage(props: Parameters<typeof HumanMessageContent>[0]) {
-	return <TimelineRow at={props.message.createdAt} label="Recorded" id={props.message.id}><HumanMessageContent {...props} /></TimelineRow>;
+	return <TimelineRow at={props.message.createdAt} label="Recorded" important id={props.message.id}><HumanMessageContent {...props} /></TimelineRow>;
 }
 
 function HumanMessageContent({
@@ -1763,9 +1763,9 @@ export function ActivityRow({
 	else if (artifactRef) content = <ArtifactEventPresentation id={activity.id} artifact={artifactRef} />;
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
-	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt}>{content}</TimelineRow> : null;
+	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt} important={activity.activityKind !== "reasoning" && activity.activityKind !== "plan"}>{content}</TimelineRow> : null;
 	return (
-		<TimelineRow id={activity.id} at={activity.createdAt} enabled={!repeats?.length}>
+		<TimelineRow id={activity.id} at={activity.createdAt} important={activity.status === "failed"} enabled={!repeats?.length}>
 		<ActivityTransition value={`${activity.revision}:${activity.summary}:${activity.status}`} enter={entering}>
 			{content}
 		</ActivityTransition>

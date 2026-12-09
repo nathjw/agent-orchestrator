@@ -1,4 +1,4 @@
-import { TimelineRow } from "./TimelineTimestamp";
+import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
@@ -5517,6 +5517,7 @@ export function Timeline({
 	}
 
 	return (
+		<TimelineClockScope>
 		<ChatOpeningRef.Provider value={chatOpening}>
 		<OpenSubagentContext.Provider value={openSubagent}>
 		{subagentPanel?.container ? createPortal(
@@ -5875,6 +5876,7 @@ export function Timeline({
 		</ChatImageViewerScope>
 		</OpenSubagentContext.Provider>
 		</ChatOpeningRef.Provider>
+		</TimelineClockScope>
 	);
 }
 
@@ -6478,7 +6480,7 @@ function TimelineItem(props: Parameters<typeof TimelineItemContent>[0]) {
 		|| ((item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending"))) return null;
 	const content = <TimelineItemContent {...props} />;
 	return <>
-		{special ? <TimelineRow id={item.id} at={item.createdAt}>{content}</TimelineRow> : content}
+		{special ? <TimelineRow id={item.id} at={item.createdAt} important>{content}</TimelineRow> : content}
 		{reports?.length ? <WorkerUpdateRows updates={reports} /> : null}
 	</>;
 }

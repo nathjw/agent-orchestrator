@@ -564,7 +564,8 @@ describe("Chat message timestamps", () => {
 		for (const time of screen.getAllByLabelText(/^(Sent|Recorded) /)) {
 			expect(time).toBeVisible();
 			expect(time).toHaveAttribute("datetime", today);
-			expect(time).toHaveTextContent(/^\d{2}:\d{2}$/);
+			expect(time.lastElementChild).toHaveTextContent(/^\d{2}:\d{2}$/);
+			expect(time).toHaveAttribute("data-important", "true");
 		}
 	});
 

@@ -5749,10 +5749,10 @@ body.is-pane-dragging webview {
 
 /* A single, quiet clock column shared by transcript rows and disclosure headers. */
 .chat-timed-row {
-	--chat-clock-width: 4.75rem;
+	--chat-clock-width: 2.75rem;
 	display: grid;
 	grid-template-columns: var(--chat-clock-width) minmax(0, 1fr);
-	column-gap: 0.75rem;
+	column-gap: 0.5rem;
 	min-width: 0;
 }
 .chat-timestamp {
@@ -5764,11 +5764,16 @@ body.is-pane-dragging webview {
 	line-height: 1.25;
 	color: color-mix(in oklab, var(--muted-foreground) 75%, transparent);
 	white-space: nowrap;
-	transition: color 150ms ease-out;
+	transition: color 150ms ease-out, opacity 150ms ease-out;
 }
+.chat-timestamp-date { white-space: normal; text-align: end; }
+.chat-timestamp[data-date-visible="false"] > .chat-timestamp-date { display: none; }
+.chat-timestamp[data-clock-visible="false"] { opacity: 0; }
+.chat-timed-row:hover > .chat-timestamp,
+.chat-timed-row:focus-within > .chat-timestamp { opacity: 1; }
 .chat-timed-row:hover > .chat-timestamp,
 .chat-timed-row:focus-within > .chat-timestamp { color: var(--color-foreground); }
-.chat-timeline-inset { padding-inline-start: 5.5rem; }
+.chat-timeline-inset { padding-inline-start: 3.25rem; }
 @media (prefers-reduced-motion: reduce) {
 	.chat-timestamp { transition: none; }
 }
