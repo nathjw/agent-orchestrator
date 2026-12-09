@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +17,48 @@ import (
 
 //go:embed worker_policy.mjs
 var workerPolicyScript []byte
+
+// ErrStartupIntegrationUnavailable identifies a launch-time integration that
+// cannot be repaired by writing policy into an already-running provider.
+var ErrStartupIntegrationUnavailable = errors.New("DSH startup policy integration unavailable")
+
+// PolicyIntegrationVersion identifies the launch-time native policy reader.
+func PolicyIntegrationVersion() string {
+	sum := sha256.Sum256(workerPolicyScript)
+	return fmt.Sprintf("%x", sum[:])
+}
+
+// CheckPolicyIntegration is read-only. In particular, absence never authorizes
+// fabricating a policy reader for a process that was launched without one.
+func CheckPolicyIntegration(ctx context.Context, dataDir, sessionID, scope string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(policySelectionPath(dataDir, sessionID, scope))
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: policy selection missing", ErrStartupIntegrationUnavailable)
+	}
+	if err != nil {
+		return err
+	}
+	var selection map[string]string
+	if err := json.Unmarshal(raw, &selection); err != nil {
+		return err
+	}
+	if _, ok := selection["mode"]; !ok {
+		return errors.New("DSH policy selection is malformed")
+	}
+	// The original policy reader used this exact protocol without a version.
+	// Keep it compatible; versioned readers fence future script changes.
+	version := selection["integration"]
+	if version == "" {
+		version = "eb1093adb6c27d0349fef8db1dd79bb0f972d601da694e47796bb1c310e5e47d"
+	}
+	if version != PolicyIntegrationVersion() {
+		return fmt.Errorf("%w: policy integration changed", ErrStartupIntegrationUnavailable)
+	}
+	return nil
+}
 
 // WorkerSandboxMode deliberately excludes reviewer policy. Empty preserves DSH's
 // profile and saved choices. Approval remains ask: never means reject in DSH.
@@ -61,7 +104,7 @@ func WritePolicySelection(ctx context.Context, dataDir, sessionID, scope, mode s
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(map[string]string{"mode": mode})
+	raw, err := json.Marshal(map[string]string{"mode": mode, "integration": PolicyIntegrationVersion()})
 	if err != nil {
 		return err
 	}
@@ -72,7 +115,7 @@ func WritePolicySelection(ctx context.Context, dataDir, sessionID, scope, mode s
 // Their native process has no policy reader; staging a file would falsely
 // claim the next turn can apply its permission selection.
 func UpdatePolicySelection(ctx context.Context, dataDir, sessionID, scope, mode string) error {
-	if _, err := os.Stat(policySelectionPath(dataDir, sessionID, scope)); err != nil {
+	if err := CheckPolicyIntegration(ctx, dataDir, sessionID, scope); err != nil {
 		return fmt.Errorf("DSH native policy integration unavailable; reopen the provider after its current turn settles: %w", err)
 	}
 	return WritePolicySelection(ctx, dataDir, sessionID, scope, mode)

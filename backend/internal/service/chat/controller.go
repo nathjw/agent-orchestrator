@@ -240,9 +240,10 @@ type Controller struct {
 	// provider conversation at a time.
 	sendMu sync.Mutex
 	// A current-context copy fences dispatch, but Stop cancels it before waiting.
-	forkCancel context.CancelFunc
-	forkDone   chan struct{}
-	interrupts int
+	forkCancel    context.CancelFunc
+	startupCancel context.CancelFunc
+	forkDone      chan struct{}
+	interrupts    int
 	// configMu serializes live provider setting changes. Each response replaces
 	// the complete option catalog and updates durable next-turn settings, so
 	// concurrent writes could otherwise persist an older catalog last.
@@ -2076,7 +2077,11 @@ func (c *Controller) dispatch(
 	c.dispatchingTurnID = turnID
 	c.dispatchedApproval, c.hasDispatchedApproval = msg.Settings.Approval, true
 	c.mu.Unlock()
-	ref, err := c.conv.SendTurn(ctx, msg)
+	var ref ports.ChatTurnRef
+	err := c.prepareStartupIntegration(ctx, turnID, msg)
+	if err == nil {
+		ref, err = c.conv.SendTurn(ctx, msg)
+	}
 	if err != nil {
 		failFollowers("batch delivery to provider is uncertain: " + err.Error())
 		c.mu.Lock()
@@ -2770,6 +2775,9 @@ func (c *Controller) HandoffInterruptedTurn() string {
 func (c *Controller) Interrupt(ctx context.Context) error {
 	c.mu.Lock()
 	c.interrupts++
+	if c.startupCancel != nil {
+		c.startupCancel()
+	}
 	if c.forkCancel != nil {
 		c.forkCancel()
 	}
@@ -3055,6 +3063,9 @@ func (c *Controller) Rollback(ctx context.Context, turnID, filePlanID string) (i
 func (c *Controller) Close(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
+	if c.startupCancel != nil {
+		c.startupCancel()
+	}
 	c.mu.Unlock()
 	c.once.Do(func() {
 		if preserver, ok := c.conv.(ports.ChatProviderPreserver); ok && preserver.PreservesProviderOnClose() {
@@ -3082,6 +3093,9 @@ func (c *Controller) Terminate(ctx context.Context) error {
 	c.mu.Lock()
 	c.explicitClose = true
 	c.terminating = true
+	if c.startupCancel != nil {
+		c.startupCancel()
+	}
 	retiring := c.handoff == controllerHandoffRetire
 	if c.forkCancel != nil {
 		c.forkCancel()

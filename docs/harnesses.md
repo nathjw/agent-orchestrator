@@ -150,3 +150,27 @@ reactivation uses the same durable binding. The request guard applies to the
 transferred parent; native DSH subagents use their own authorization and model
 policy. Separately forked AO tasks are new native conversations and do not inherit
 this parent's strict-transfer guarantee.
+
+### DSH startup integration recovery
+
+An existing DSH Chat provider can outlive a daemon update. On continuation, Chat
+checks its startup policy integration before preparing a prompt. A missing
+policy-selection file or an incompatible integration fingerprint triggers bounded
+recovery: verify the settled native history against Chat's completed checkpoint,
+stop the captured provider without closing its native session, and resume that
+same conversation with the current integration and selected permissions. Compatible
+providers stay alive. Model-server errors, corrupt policy state and missing native
+history do not trigger this replacement.
+
+Recovery uses the ordinary dispatch, cancellation and execution barriers. The
+continuation stays behind ACP's durable prompt-binding boundary; recovery never
+replays a prompt or permits an empty-session fallback. A private recovery record
+under `agent-runtime/deepseek-harness` preserves the native identity, history digest,
+shutdown phase and launch reservations across daemon restarts. There is one shutdown
+attempt per captured provider and at most two launch reservations, including an
+interrupted launch. Reattachment to an existing replacement spends no launch, but
+its history must still match before sending. An uncertain shutdown or exhausted
+budget retains the task and reports the failed boundary; exhaustion names the
+recovery record for host-side inspection. Do not reset that record until provider
+shutdown and native history have been independently verified. A failed continuation
+is not automatically replayed after repair.
