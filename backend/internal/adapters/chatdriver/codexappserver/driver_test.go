@@ -164,6 +164,13 @@ func newTestDriver(t *testing.T) (*Driver, *scriptedServer) {
 			srv.mu.Lock()
 			srv.seen = append(srv.seen, f)
 			reply, known := srv.responses[f.Method]
+			if f.Method == "thread/read" && !known {
+				var params struct {
+					ThreadID string `json:"threadId"`
+				}
+				_ = json.Unmarshal(f.Params, &params)
+				reply, known = `{"thread":{"id":`+strconv.Quote(params.ThreadID)+`}}`, true
+			}
 			if sequence := srv.responseSequences[f.Method]; len(sequence) > 0 {
 				reply, known = sequence[0], true
 				srv.responseSequences[f.Method] = sequence[1:]

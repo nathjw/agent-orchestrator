@@ -52,6 +52,7 @@ type conversation struct {
 	historyParentID  string
 	providerScopeID  string
 	readOnly         bool
+	ephemeral        bool
 	disableNetwork   bool
 	cliMailbox       string
 	cliWritableRoots []string
@@ -409,6 +410,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		planMode = msg.Settings.Plan
 	}
 	planKnown := params["collaborationMode"] != nil
+	if err := c.applyDaybreak(ctx, params, msg.Settings.Model); err != nil {
+		return ports.ChatTurnRef{}, err
+	}
 
 	var resp struct {
 		Turn struct {

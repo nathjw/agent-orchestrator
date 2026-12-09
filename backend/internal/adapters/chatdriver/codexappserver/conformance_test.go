@@ -46,6 +46,7 @@ var driverMethods = []struct {
 
 	// Outbound: capabilities the driver advertises.
 	{codexproto.MethodModelList, &codexproto.ModelListParams{}},
+	{codexproto.MethodThreadMetadataUpdate, &codexproto.ThreadMetadataUpdateParams{}},
 	{codexproto.MethodThreadCompactStart, &codexproto.ThreadCompactStartParams{}},
 	// Takes no params; the generated table records Params: "".
 	{codexproto.MethodAccountRateLimitsRead, nil},

@@ -3008,7 +3008,13 @@ func (s *Service) SetConfigOption(
 		}
 	}
 	options = permissionConfigOptions(record.Harness, options)
-	settings, _ := settingsFromConfigOptions(previous, options)
+	settings := previous
+	// Codex's provider options own only thread preferences such as Daybreak.
+	// Its model and effort remain AO turn settings; an absent effort control
+	// must not clear the user's choice when a thread preference changes.
+	if record.Harness != domain.HarnessCodex || configID != "daybreak" {
+		settings, _ = settingsFromConfigOptions(previous, options)
+	}
 	if record.Harness == domain.HarnessClaudeCode {
 		// Provider-owned defaults stay implicit so future Claude defaults still apply.
 		if settings.Model == "default" {

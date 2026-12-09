@@ -320,6 +320,7 @@ export const ChatComposer = memo(function ChatComposer({
 	trayBand,
 	queuedDock,
 	onCompact,
+	daybreak,
 	compacting,
 	compactUnavailable,
 	compactBlocked,
@@ -451,6 +452,8 @@ export const ChatComposer = memo(function ChatComposer({
 	queuedDock?: ReactNode;
 	/** Run AO's built-in `/compact` command instead of sending it to the agent. */
 	onCompact?: () => void | Promise<unknown>;
+	/** Codex's persistent thread setting; commands never become agent prompts. */
+	daybreak?: { enabled: boolean; setEnabled: (enabled: boolean) => Promise<unknown> };
 	/** The provider is already compacting this conversation. */
 	compacting?: boolean;
 	/** A typed provider refusal from the last compaction attempt. */
@@ -748,7 +751,8 @@ export const ChatComposer = memo(function ChatComposer({
 	}, [fileAttachments.attachments, fileAttachments.preparing, holdAttachments, onHeldAttachmentsChange]);
 
 	const slashCommands = useMemo<ChatSkill[]>(() => {
-		const allowedSkills = skills.filter((skill) => !/^(new|clear)$/i.test(skill.name));
+		const allowedSkills = skills.filter((skill) => !/^(new|clear|daybreak)$/i.test(skill.name));
+		if (daybreak) allowedSkills.unshift({ name: "daybreak", displayName: "daybreak", description: "Turn Daybreak on or off for new Codex turns", source: "AO" });
 		if (!onCompact || compactUnavailable === "This agent cannot compact its history") return allowedSkills;
 		return [
 			{
@@ -759,7 +763,7 @@ export const ChatComposer = memo(function ChatComposer({
 			},
 			...allowedSkills.filter((skill) => skill.name !== "compact"),
 		];
-	}, [compactUnavailable, onCompact, skills]);
+	}, [compactUnavailable, daybreak, onCompact, skills]);
 
 	const suggestionsFor = useCallback((currentTrigger?: ComposerTrigger): Suggestion[] => {
 		if (!currentTrigger || (currentTrigger.key === dismissedKeyRef.current &&
@@ -1529,7 +1533,7 @@ export const ChatComposer = memo(function ChatComposer({
 		(snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab"): string | undefined => {
 			const currentTrigger = snapshot.trigger;
 			if (!currentTrigger) return undefined;
-			if (key === "Enter" && snapshot.text.trim() === "/compact" && onCompact) {
+			if (key === "Enter" && (snapshot.text.trim() === "/compact" && onCompact || /^\/daybreak(?:\s|$)/i.test(snapshot.text.trim()))) {
 				return undefined;
 			}
 			const matches = suggestionsFor(currentTrigger);
@@ -1638,6 +1642,34 @@ export const ChatComposer = memo(function ChatComposer({
 
 		if (/^\/(new|clear)(?:\s|$)/i.test(body)) {
 			setSendError("/new and /clear cannot be used in Chat. Use Reset orchestrator in the orchestrator menu for a fresh context.");
+			return;
+		}
+
+		if (/^\/daybreak(?:\s|$)/i.test(body)) {
+			if (recoveringDelivery || savingQueuedEdit) { setSendError("Run /daybreak directly in the composer, outside a queued message."); return; }
+			if (!daybreak) { setSendError("Daybreak settings are unavailable for this conversation. Use a supported Codex Chat session."); return; }
+			if (fileReferences.length || contextReferences.length || fileAttachments.getAttachments().length || fileAttachments.hasPendingReads() || visibleRetainedAttachments.length) {
+				setSendError("Remove attachments and annotations before running /daybreak."); return;
+			}
+			const match = /^\/daybreak(?:\s+(on|off|status))?$/i.exec(body);
+			if (!match) { setSendError("Use /daybreak, /daybreak on, /daybreak off, or /daybreak status."); return; }
+			if (draftScope && !mutationToken) return;
+			const action = match[1]?.toLowerCase();
+			const enabled = action === "status" ? daybreak.enabled : action === "on" ? true : action === "off" ? false : !daybreak.enabled;
+			const revision = composerRevision.current;
+			setSubmitting(true);
+			try {
+				if (action !== "status") await daybreak.setEnabled(enabled);
+				clearAcceptedDraft(revision, mutationToken);
+				submitAccepted.current = true;
+				setSteerOutcomeNotice(`Daybreak ${enabled ? "on" : "off"}. Applies to new turns.`);
+				setDismissedKey(null);
+				setHighlighted(0);
+			} catch (error) {
+				setSendError(apiErrorMessage(error, "Could not change Daybreak. Try again."));
+			} finally {
+				setSubmitting(false);
+			}
 			return;
 		}
 
@@ -2057,7 +2089,7 @@ export const ChatComposer = memo(function ChatComposer({
 			const liveTrigger = liveSnapshot?.trigger;
 			const liveSuggestions = suggestionsFor(liveTrigger);
 			if (liveSuggestions.length > 0) {
-				if (textRef.current.trim() === "/compact" && onCompact) {
+				if (textRef.current.trim() === "/compact" && onCompact || /^\/daybreak(?:\s|$)/i.test(textRef.current.trim())) {
 					void submit();
 					return true;
 				}

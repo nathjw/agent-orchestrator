@@ -120,19 +120,20 @@ func (d *Driver) Harness() domain.AgentHarness { return domain.HarnessCodex }
 // capabilities is what a Codex app-server of a supported version provides.
 func capabilities() ports.ChatCapabilities {
 	return ports.ChatCapabilities{
-		ports.ChatCapabilityStreaming:   true,
-		ports.ChatCapabilityTools:       true,
-		ports.ChatCapabilityApprovals:   true,
-		ports.ChatCapabilityInterrupt:   true,
-		ports.ChatCapabilityResume:      true,
-		ports.ChatCapabilityHistory:     true,
-		ports.ChatCapabilityUsage:       true,
-		ports.ChatCapabilityDiffs:       true,
-		ports.ChatCapabilityPlans:       true,
-		ports.ChatCapabilityPlanMode:    true,
-		ports.ChatCapabilityInteractive: true,
-		ports.ChatCapabilityElicitation: true,
-		ports.ChatCapabilityModels:      true,
+		ports.ChatCapabilityStreaming:     true,
+		ports.ChatCapabilityTools:         true,
+		ports.ChatCapabilityApprovals:     true,
+		ports.ChatCapabilityInterrupt:     true,
+		ports.ChatCapabilityResume:        true,
+		ports.ChatCapabilityHistory:       true,
+		ports.ChatCapabilityUsage:         true,
+		ports.ChatCapabilityDiffs:         true,
+		ports.ChatCapabilityPlans:         true,
+		ports.ChatCapabilityPlanMode:      true,
+		ports.ChatCapabilityInteractive:   true,
+		ports.ChatCapabilityElicitation:   true,
+		ports.ChatCapabilityModels:        true,
+		ports.ChatCapabilityConfigOptions: true,
 		// The account's quota position is both pushed (account/rateLimits/updated)
 		// and readable on demand (account/rateLimits/read), verified against a live
 		// account.
@@ -321,6 +322,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 		"sandbox":           sandbox,
 	}
 	if cfg.Ephemeral {
+		conv.ephemeral = true
 		params["ephemeral"] = true
 	}
 	if cfg.Model != "" {

@@ -153,6 +153,75 @@ func (c *backgroundConfigConversation) SetConfigOption(_ context.Context, id str
 	return c.options, c.setErr
 }
 
+// Codex exposes both interfaces, but its ephemeral threads have no config
+// options. Other thread preferences must not hide the model's effort catalog.
+type backgroundDualCatalogConversation struct {
+	*backgroundConfigConversation
+	modelReads int
+}
+
+func (c *backgroundDualCatalogConversation) ListModels(context.Context) ([]ports.ChatModel, error) {
+	c.modelReads++
+	return []ports.ChatModel{
+		{ID: "other-model", Efforts: []string{"none"}},
+		{ID: "selected-model", Default: true, Efforts: []string{"xhigh", "low", "high"}},
+	}, nil
+}
+
+func TestRunBackgroundTaskWithConfigAndModelCatalogs(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		options        []ports.ChatConfigOption
+		wantTurnEffort string
+		wantNative     string
+		wantModelReads int
+	}{
+		{name: "empty ephemeral catalog", wantTurnEffort: "low", wantModelReads: 1},
+		{
+			name: "unrelated Daybreak option", wantTurnEffort: "low", wantModelReads: 1,
+			options: []ports.ChatConfigOption{{ID: "daybreak", Category: "daybreak", Type: ports.ChatConfigOptionBoolean}},
+		},
+		{
+			name: "native effort takes precedence", wantNative: "OFF",
+			options: []ports.ChatConfigOption{{ID: "native-effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Current: ports.ChatConfigOptionValue{Select: "high"}, Choices: []ports.ChatConfigOptionChoice{{Value: "OFF"}, {Value: "high"}}}},
+		},
+		{
+			name: "unknown native effort remains provider owned",
+			options: []ports.ChatConfigOption{{ID: "native-effort", Category: "thought_level", Type: ports.ChatConfigOptionSelect,
+				Choices: []ports.ChatConfigOptionChoice{{Value: "adaptive"}}}},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			conversation := &backgroundDualCatalogConversation{backgroundConfigConversation: &backgroundConfigConversation{
+				backgroundTestConversation: &backgroundTestConversation{terminatingConversation: &terminatingConversation{fakeConversation: newFakeConversation()}},
+				options:                    tt.options,
+			}}
+			var started ports.ChatStartConfig
+			service := chatsvc.New(chatsvc.Options{
+				Drivers: fakeRegistry{driver: fakeDriver{conv: conversation, startCfg: &started}}, NewID: func() string { return "id" },
+			})
+			if _, err := service.RunBackgroundTask(context.Background(), domain.HarnessCodex,
+				ports.ChatStartConfig{Model: "selected-model", Effort: "xhigh"}, "Write a short title"); err != nil {
+				t.Fatal(err)
+			}
+			if !started.Ephemeral || started.Effort != "" {
+				t.Fatalf("background start = %#v", started)
+			}
+			messages := conversation.sentMessages()
+			if len(messages) != 1 || messages[0].Settings.Effort != tt.wantTurnEffort {
+				t.Fatalf("messages = %#v, want turn effort %q", messages, tt.wantTurnEffort)
+			}
+			if conversation.setValue.Select != tt.wantNative || conversation.modelReads != tt.wantModelReads {
+				t.Fatalf("native effort = %q, model reads = %d; want %q, %d", conversation.setValue.Select, conversation.modelReads, tt.wantNative, tt.wantModelReads)
+			}
+			if !conversation.terminated.Load() {
+				t.Fatal("background provider was not terminated")
+			}
+		})
+	}
+}
+
 func TestRunBackgroundTaskUsesAdvertisedNativeEffort(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
