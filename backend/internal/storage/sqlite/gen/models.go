@@ -1191,6 +1191,11 @@ type WorkQueueContinuation struct {
 	CreatedAt            time.Time
 }
 
+type WorkQueueDependency struct {
+	ItemID       string
+	DependencyID string
+}
+
 type WorkQueueDraftMutation struct {
 	ItemID         string
 	ProjectID      string

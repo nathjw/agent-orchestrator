@@ -191,6 +191,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersWorkQueueDraftEditResponse":                "WorkQueueDraftEditResponse",
 	"ControllersWorkQueueDraftDeleteResponse":              "WorkQueueDraftDeleteResponse",
 	"ControllersWorkQueueAgentDraftRequest":                "WorkQueueAgentDraftRequest",
+	"DomainWorkQueueDependency":                            "WorkQueueDependency",
 	"DomainWorkQueueItem":                                  "WorkQueueItem",
 	"DomainWorkQueueItemSummary":                           "WorkQueueItemSummary",
 	"DomainWorkQueueSettings":                              "WorkQueueSettings",

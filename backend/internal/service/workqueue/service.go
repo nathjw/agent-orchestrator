@@ -109,6 +109,7 @@ func (s *Service) Wake() {
 
 // ItemInput is an immutable create intent or a revision-fenced pending edit.
 type ItemInput struct {
+	DependencyIDs   []string                  `json:"dependencyIds,omitempty" maxItems:"1000"`
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
 	LaneID          string                    `json:"laneId"`
 	Title           string                    `json:"title,omitempty" maxLength:"120"`
@@ -154,7 +155,7 @@ func (s *Service) defaults(ctx context.Context, p domain.ProjectRecord) (domain.
 
 // View reads a bounded project queue screen and current launch defaults.
 func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQueueView, error) {
-	out := domain.WorkQueueView{CategorySupported: true, AutoMergeSupported: true, DraftSupported: true, AttachmentsSupported: true}
+	out := domain.WorkQueueView{DependenciesSupported: true, CategorySupported: true, AutoMergeSupported: true, DraftSupported: true, AttachmentsSupported: true}
 	p, err := s.project(ctx, id, false)
 	if err != nil {
 		return out, err
@@ -194,8 +195,8 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 }
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
-		MaxCostUSD: r.Settings.MaxCostUSD,
-		Reviewer:   r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
+		Dependencies: r.Dependencies, Dependents: r.Dependents, MaxCostUSD: r.Settings.MaxCostUSD,
+		Reviewer: r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
 		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
 		LeadSessionID: r.LeadSessionID, CancelRequested: r.CancelRequested, Revision: r.Revision, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt, StartedAt: r.StartedAt, CompletedAt: r.CompletedAt}
@@ -315,7 +316,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err != nil {
 		return out, err
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }
@@ -349,6 +350,9 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 			return r, invalid(err)
 		}
 		r.Category = *in.Category
+	}
+	if in.DependencyIDs != nil {
+		r.DependencyIDs = in.DependencyIDs
 	}
 	r.Title = strings.TrimSpace(in.Title)
 	if in.Draft != nil {
@@ -445,6 +449,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueDependency) {
+		return invalid(err)
+	}
 	if errors.Is(err, domain.ErrWorkQueueItemRetired) {
 		return apierr.Conflict("WORK_QUEUE_ITEM_RETIRED", "This work item ID was retired. Use a new request ID for a new proposal.", nil)
 	}

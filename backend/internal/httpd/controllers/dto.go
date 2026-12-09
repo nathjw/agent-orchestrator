@@ -4508,7 +4508,8 @@ type TaskUsageQuery struct {
 // WorkQueueResponse contains the bounded project queue screen.
 type WorkQueueResponse domain.WorkQueueView
 
-// WorkQueueItemRequest contains a pending brief and frozen launch settings.
+// WorkQueueItemRequest contains a pending brief, dependency IDs and frozen launch settings.
+// Omitted dependencyIds preserve links on edit; an empty array removes all links.
 type WorkQueueItemRequest workqueuesvc.ItemInput
 
 // WorkQueueAgentDraftRequest contains only the fields an agent may propose.

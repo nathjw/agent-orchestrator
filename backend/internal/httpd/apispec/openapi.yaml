@@ -28420,6 +28420,26 @@ components:
           maxLength: 255
           type: string
       type: object
+    WorkQueueDependency:
+      properties:
+        draft:
+          type: boolean
+        id:
+          type: string
+        laneId:
+          type: string
+        outcome:
+          type: string
+        state:
+          type: string
+        title:
+          type: string
+      required:
+      - id
+      - title
+      - laneId
+      - state
+      type: object
     WorkQueueDraftDeleteResponse:
       properties:
         deleted:
@@ -28532,6 +28552,18 @@ components:
         createdAt:
           format: date-time
           type: string
+        dependencies:
+          items:
+            $ref: '#/components/schemas/WorkQueueDependency'
+          type: array
+        dependencyIds:
+          items:
+            type: string
+          type: array
+        dependents:
+          items:
+            $ref: '#/components/schemas/WorkQueueDependency'
+          type: array
         draft:
           type: boolean
         error:
@@ -28625,6 +28657,11 @@ components:
         clientRequestId:
           maxLength: 64
           type: string
+        dependencyIds:
+          items:
+            type: string
+          maxItems: 1000
+          type: array
         draft:
           type:
           - "null"
@@ -28682,6 +28719,14 @@ components:
         createdAt:
           format: date-time
           type: string
+        dependencies:
+          items:
+            $ref: '#/components/schemas/WorkQueueDependency'
+          type: array
+        dependents:
+          items:
+            $ref: '#/components/schemas/WorkQueueDependency'
+          type: array
         draft:
           type: boolean
         error:
@@ -28893,6 +28938,8 @@ components:
           type: boolean
         defaults:
           $ref: '#/components/schemas/WorkQueueSettings'
+        dependenciesSupported:
+          type: boolean
         draftSupported:
           type: boolean
         hasMore:

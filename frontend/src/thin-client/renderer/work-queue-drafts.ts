@@ -7,6 +7,7 @@ export type WorkQueueDraft = {
 	title?: string;
 	category?: components["schemas"]["WorkQueueItem"]["category"];
 	isDraft?: boolean;
+	dependencyIds?: string[];
 	prompt: string;
 	attachments?: FileAttachment[];
 	laneId: string;

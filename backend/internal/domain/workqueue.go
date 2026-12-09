@@ -127,8 +127,24 @@ type WorkQueueAgent struct {
 	Name      string    `json:"name"`
 }
 
+// ErrWorkQueueDependency rejects invalid dependency graphs.
+var ErrWorkQueueDependency = errors.New("invalid work item dependencies")
+
+// WorkQueueDependency identifies related work even outside the bounded queue page.
+type WorkQueueDependency struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	LaneID  string `json:"laneId"`
+	State   string `json:"state"`
+	Outcome string `json:"outcome,omitempty"`
+	Draft   bool   `json:"draft,omitempty"`
+}
+
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
+	DependencyIDs    []string              `json:"dependencyIds,omitempty"`
+	Dependencies     []WorkQueueDependency `json:"dependencies,omitempty"`
+	Dependents       []WorkQueueDependency `json:"dependents,omitempty"`
 	RaisedByAgent    *WorkQueueAgent       `json:"raisedByAgent,omitempty"`
 	ID               string                `json:"id"`
 	CreationHash     string                `json:"-"`
@@ -171,47 +187,50 @@ type WorkQueueItem struct {
 
 // WorkQueueView is the bounded project screen snapshot.
 type WorkQueueView struct {
-	CategorySupported    bool                   `json:"categorySupported,omitempty"`
-	AttachmentsSupported bool                   `json:"attachmentsSupported,omitempty"`
-	DraftSupported       bool                   `json:"draftSupported,omitempty"`
-	AutoMergeSupported   bool                   `json:"autoMergeSupported"`
-	Queue                ProjectWorkQueue       `json:"queue"`
-	Lanes                []WorkQueueLane        `json:"lanes"`
-	Items                []WorkQueueItemSummary `json:"items"`
-	Defaults             WorkQueueSettings      `json:"defaults"`
-	HasMore              bool                   `json:"hasMore"`
+	DependenciesSupported bool                   `json:"dependenciesSupported,omitempty"`
+	CategorySupported     bool                   `json:"categorySupported,omitempty"`
+	AttachmentsSupported  bool                   `json:"attachmentsSupported,omitempty"`
+	DraftSupported        bool                   `json:"draftSupported,omitempty"`
+	AutoMergeSupported    bool                   `json:"autoMergeSupported"`
+	Queue                 ProjectWorkQueue       `json:"queue"`
+	Lanes                 []WorkQueueLane        `json:"lanes"`
+	Items                 []WorkQueueItemSummary `json:"items"`
+	Defaults              WorkQueueSettings      `json:"defaults"`
+	HasMore               bool                   `json:"hasMore"`
 }
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
-	TaskType        TaskType        `json:"taskType" enum:"implementation,planning,pr_review"`
-	TaskEligibility TaskEligibility `json:"taskEligibility"`
-	MaxCostUSD      *int64          `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	RaisedByAgent   *WorkQueueAgent `json:"raisedByAgent,omitempty"`
-	ID              string          `json:"id"`
-	ProjectID       ProjectID       `json:"projectId"`
-	LaneID          string          `json:"laneId"`
-	Position        int64           `json:"position"`
-	Title           string          `json:"title,omitempty" maxLength:"120"`
-	Category        string          `json:"category,omitempty" enum:"feature,bug,chore,other"`
-	Draft           bool            `json:"draft,omitempty"`
-	PromptPreview   string          `json:"promptPreview"`
-	Lead            RoleOverride    `json:"lead"`
-	TaskAgentCount  int             `json:"taskAgentCount"`
-	AutoReview      bool            `json:"autoReview"`
-	AutoMerge       bool            `json:"autoMerge,omitempty"`
-	Mode            SessionMode     `json:"mode" enum:"chat,tui"`
-	State           string          `json:"state" enum:"pending,in_progress,completed"`
-	Phase           string          `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
-	Outcome         string          `json:"outcome,omitempty" enum:"completed,cancelled"`
-	Error           string          `json:"error,omitempty"`
-	LeadSessionID   SessionID       `json:"leadSessionId,omitempty"`
-	CancelRequested bool            `json:"cancelRequested"`
-	Revision        int64           `json:"revision"`
-	CreatedAt       time.Time       `json:"createdAt"`
-	UpdatedAt       time.Time       `json:"updatedAt"`
-	StartedAt       *time.Time      `json:"startedAt,omitempty"`
-	CompletedAt     *time.Time      `json:"completedAt,omitempty"`
+	Dependencies    []WorkQueueDependency `json:"dependencies,omitempty"`
+	Dependents      []WorkQueueDependency `json:"dependents,omitempty"`
+	TaskType        TaskType              `json:"taskType" enum:"implementation,planning,pr_review"`
+	TaskEligibility TaskEligibility       `json:"taskEligibility"`
+	MaxCostUSD      *int64                `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	RaisedByAgent   *WorkQueueAgent       `json:"raisedByAgent,omitempty"`
+	ID              string                `json:"id"`
+	ProjectID       ProjectID             `json:"projectId"`
+	LaneID          string                `json:"laneId"`
+	Position        int64                 `json:"position"`
+	Title           string                `json:"title,omitempty" maxLength:"120"`
+	Category        string                `json:"category,omitempty" enum:"feature,bug,chore,other"`
+	Draft           bool                  `json:"draft,omitempty"`
+	PromptPreview   string                `json:"promptPreview"`
+	Lead            RoleOverride          `json:"lead"`
+	TaskAgentCount  int                   `json:"taskAgentCount"`
+	AutoReview      bool                  `json:"autoReview"`
+	AutoMerge       bool                  `json:"autoMerge,omitempty"`
+	Mode            SessionMode           `json:"mode" enum:"chat,tui"`
+	State           string                `json:"state" enum:"pending,in_progress,completed"`
+	Phase           string                `json:"phase" enum:"pending,starting,running,stopping,paused,blocked,completed"`
+	Outcome         string                `json:"outcome,omitempty" enum:"completed,cancelled"`
+	Error           string                `json:"error,omitempty"`
+	LeadSessionID   SessionID             `json:"leadSessionId,omitempty"`
+	CancelRequested bool                  `json:"cancelRequested"`
+	Revision        int64                 `json:"revision"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
+	StartedAt       *time.Time            `json:"startedAt,omitempty"`
+	CompletedAt     *time.Time            `json:"completedAt,omitempty"`
 
 	Reviewer            ReviewerConfig   `json:"reviewer"`
 	AdditionalReviewers []ReviewerConfig `json:"additionalReviewers,omitempty"`

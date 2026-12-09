@@ -194,6 +194,12 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 				return domain.ErrWorkQueueConflict
 			}
 			item, err = itemFromGen(old)
+			if err != nil {
+				return err
+			}
+			items := []domain.WorkQueueItem{item}
+			err = loadWorkQueueRelations(ctx, q, items)
+			item = items[0]
 			return err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -227,11 +233,20 @@ func (s *Store) CreateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		if err != nil {
 			return err
 		}
+		if err := replaceWorkQueueDependencies(ctx, q, item); err != nil {
+			return err
+		}
 		row, err := q.GetWorkQueueItem(ctx, item.ID)
 		if err != nil {
 			return err
 		}
 		item, err = itemFromGen(row)
+		if err != nil {
+			return err
+		}
+		items := []domain.WorkQueueItem{item}
+		err = loadWorkQueueRelations(ctx, q, items)
+		item = items[0]
 		return err
 	})
 	return item, err
@@ -247,7 +262,12 @@ func (s *Store) GetWorkQueueItem(ctx context.Context, id string) (domain.WorkQue
 		return domain.WorkQueueItem{}, false, err
 	}
 	item, err := itemFromGen(r)
-	return item, err == nil, err
+	if err != nil {
+		return item, false, err
+	}
+	items := []domain.WorkQueueItem{item}
+	err = loadWorkQueueRelations(ctx, s.qr, items)
+	return items[0], err == nil, err
 }
 
 // WorkQueueItemForSession resolves the lead or an additional shared-checkout agent.
@@ -261,7 +281,12 @@ func (s *Store) WorkQueueItemForSession(ctx context.Context, id domain.SessionID
 		return domain.WorkQueueItem{}, false, err
 	}
 	item, err := itemFromGen(r)
-	return item, err == nil, err
+	if err != nil {
+		return item, false, err
+	}
+	items := []domain.WorkQueueItem{item}
+	err = loadWorkQueueRelations(ctx, s.qr, items)
+	return items[0], err == nil, err
 }
 
 // ListWorkQueueItems returns a bounded project page, active/pending first.
@@ -270,7 +295,12 @@ func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID
 	if err != nil {
 		return nil, err
 	}
-	return queueItemsFromGen(rows)
+	items, err := queueItemsFromGen(rows)
+	if err != nil {
+		return nil, err
+	}
+	err = loadWorkQueueRelations(ctx, s.qr, items)
+	return items, err
 }
 
 // ListActiveAndFailedWorkQueueItems includes startup failures for notification
@@ -356,6 +386,9 @@ func (s *Store) editWorkQueueItem(ctx context.Context, item *domain.WorkQueueIte
 		}
 		n, err := q.EditPendingWorkQueueItem(ctx, gen.EditPendingWorkQueueItemParams{ID: item.ID, ProjectID: string(item.ProjectID), Revision: item.Revision, LaneID: item.LaneID, Position: item.Position, Title: item.Title, Category: item.Category, Draft: item.Draft, Prompt: item.Prompt, SettingsJson: string(data), AttachmentsJson: string(attachments), UpdatedAt: item.UpdatedAt})
 		if err := queueChanged(n, err); err != nil {
+			return err
+		}
+		if err := replaceWorkQueueDependencies(ctx, q, *item); err != nil {
 			return err
 		}
 		if actor != "" {

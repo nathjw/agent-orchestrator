@@ -175,6 +175,17 @@ restarts. These informational notices can arrive while ordinary queue callbacks 
 held; they do not release locks, lane pauses or other execution safeguards. Superseded
 undelivered notices are retired, and retries retain the original delivery identity.
 
+Work items can depend on any number of other items in the same project, including
+items in other lanes. Edit **Depends on** on a pending item; cards and saved details
+show both **Depends on** and **Required by**. Every dependency must have a successful
+completed queue outcome before the item can start. Draft, pending, active and
+cancelled dependencies keep it waiting. A lane skips dependency-blocked items and
+drafts to select its next eligible item, preserving the order of eligible work.
+Self-dependencies, duplicate links and cycles are rejected. Remove incoming links
+before deleting a referenced item. Dependencies remain attached when items move
+between lanes or into completed history. Admission checks current completion facts;
+work already admitted is not stopped if a prerequisite later begins follow-up work.
+
 Each lane can be paused from its options menu or with `ao work-queue lane pause <lane-id>` (`resume` releases it). A paused lane admits no new items or follow-up PR cycles, even after the project queue is stopped and started again. Already admitted work continues, and other lanes keep picking up work while the project queue is running.
 
 Completed and cancelled work lives in a system-owned Completed lane, opened from the Work queue footer. It accepts no new or draft items and does not count toward the editable lane limit. Completion history no longer prevents deleting an otherwise empty lane; the final execution lane is retained. Follow-up PR cycles return to their original lane and respect its pause and occupancy. If that lane has been removed, they wait for the first available unpaused execution lane.

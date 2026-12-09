@@ -398,6 +398,22 @@ const queueSettingsFixture={lead:{agent:"codex",agentConfig:{model:"fixture-mode
 if(deepseekQueue){queueSettingsFixture.autoReview=true;delete queueSettingsFixture.reviewer.agentConfig.permissions;}
 const queueFixture={categorySupported:true,attachmentsSupported:true,draftSupported:true,autoMergeSupported:true,queue:{projectId:"smoke-project",running:false,generation:0,revision:1,completionRule:"ready",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()},defaults:queueSettingsFixture,lanes:[{id:"queue-lane-a",projectId:"smoke-project",name:"Main lane",paused:false,position:1024,createdAt:new Date().toISOString()}],items:[],hasMore:false};
 const queueBriefs=new Map();
+const queueDependenciesFocus=process.env.AO_THIN_SMOKE_QUEUE_DEPENDENCIES_ONLY === "1";
+const queueDependenciesBaseline=process.env.AO_THIN_SMOKE_QUEUE_DEPENDENCIES_BASELINE === "1";
+if(queueDependenciesFocus){
+ queueFixture.dependenciesSupported=true;
+ queueFixture.lanes.push({id:"queue-lane-b",projectId:"smoke-project",name:"Foundation",paused:false,position:2048,createdAt:"2026-11-27T10:00:00Z"});
+ for(const [index,id,title,laneId] of [[0,"dependent","Build the dashboard","queue-lane-a"],[1,"ready","Fix the help text","queue-lane-a"],[2,"foundation","Add the reporting API","queue-lane-b"]]){
+  const item={id,projectId:"smoke-project",laneId,position:(index+1)*1024,title,category:"feature",prompt:`${title}. Preserve existing behavior.`,settings:queueSettingsFixture,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:"2026-11-27T10:00:00Z",updatedAt:"2026-11-27T10:00:00Z"};
+  queueBriefs.set(id,item);
+ }
+ const ref=item=>({id:item.id,title:item.title,laneId:item.laneId,state:item.state});
+ queueBriefs.get("dependent").dependencyIds=["foundation"];
+ queueBriefs.get("dependent").dependencies=[ref(queueBriefs.get("foundation"))];
+ queueBriefs.get("foundation").dependents=[ref(queueBriefs.get("dependent"))];
+ queueFixture.items=[...queueBriefs.values()].map(item=>({...item,promptPreview:item.prompt,lead:item.settings.lead,reviewer:item.settings.reviewer,taskAgentCount:0,autoReview:false,autoMerge:false,mode:item.settings.mode}));
+}
+
 if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  const settings={...queueSettingsFixture,maxCostUsd:50,autoReview:true,autoMerge:true};
  const item={id:"cost-card",projectId:"smoke-project",laneId:"queue-lane-a",position:1024,title:"Review the workspace",prompt:"Check the changes and report findings.",settings,state:"pending",phase:"pending",revision:1,cancelRequested:false,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};
@@ -1192,6 +1208,32 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if(queueDependenciesFocus){
+  await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
+  await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();
+  if(!queueDependenciesBaseline){
+   await expect(page.getByText("Waiting for dependencies",{exact:true})).toBeVisible();
+   await expect(page.getByText(/Add the reporting API \(Pending\)/)).toBeVisible();
+   await expect(page.getByText(/Build the dashboard \(Pending\)/)).toBeVisible();
+  }
+  await page.screenshot({path:join(evidence,`queue-dependencies-board-${queueDependenciesBaseline?"before":"after"}.png`)});
+  await page.getByRole("button",{name:/Build the dashboard Build the dashboard/}).click();
+  const editor=page.getByRole("dialog",{name:"Work item",exact:true});
+  await expect(editor).toBeVisible();
+  if(!queueDependenciesBaseline){
+   await expect(editor.getByText("Add the reporting API · Pending")).toBeVisible();
+   await editor.getByRole("combobox",{name:"Add dependency"}).selectOption("ready");
+   await expect(editor.getByText("Fix the help text · Pending")).toBeVisible();
+   await editor.getByRole("button",{name:"Remove dependency Fix the help text"}).click();
+  }
+  await page.screenshot({path:join(evidence,`queue-dependencies-editor-${queueDependenciesBaseline?"before":"after"}.png`)});
+  await editor.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:/Add the reporting API Add the reporting API/}).click();
+  await expect(page.getByRole("dialog",{name:"Work item",exact:true})).toBeVisible();
+  if(!queueDependenciesBaseline)await expect(page.getByRole("dialog").getByText(/Build the dashboard \(Pending\)/)).toBeVisible();
+  await page.screenshot({path:join(evidence,`queue-dependencies-reverse-${queueDependenciesBaseline?"before":"after"}.png`)});
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work queue dependencies",baseline:queueDependenciesBaseline,ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
+ }
  if(conversationTransfer){
   await page.evaluate(()=>{window.location.hash="/host/smoke-asb/session/smoke-session";});
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1200,900));

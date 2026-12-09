@@ -657,3 +657,41 @@ it("opens a planning proposal by its saved item id without submitting or executi
  expect(mocks.post).not.toHaveBeenCalled();expect(mocks.put).not.toHaveBeenCalled();
  view.unmount();cache.clear();
 });
+
+it("shows blocking dependencies and reverse relationships on cards",async()=>{
+ const dependency={id:"foundation",title:"Foundation",laneId:"b",state:"pending",draft:true};
+ data.dependenciesSupported=true;
+ data.items=[make("dependent",{dependencies:[dependency]}),make("foundation",{title:"Foundation",laneId:"b",draft:true,dependents:[{id:"dependent",title:"Feature",laneId:"a",state:"pending"}]})];
+ await setup();
+ expect(screen.getByText("Waiting for dependencies")).toBeVisible();
+ expect(screen.getByText(/Foundation \(Draft\)/)).toBeVisible();
+ expect(screen.getByText(/Feature \(Pending\)/)).toBeVisible();
+ expect(workQueuePhase(make("done-dependency",{dependencies:[{...dependency,draft:false,state:"completed",outcome:"completed"}]}),true)).toBe("Pending");
+ expect(workQueuePhase(make("cancelled-dependency",{dependencies:[{...dependency,draft:false,state:"completed",outcome:"cancelled"}]}),true)).toBe("Waiting for dependencies");
+});
+
+it("saves dependencies from another lane and keeps them in an unsent draft",async()=>{
+ data.dependenciesSupported=true;
+ data.items.push(make("cross-lane",{title:"Cross lane foundation",laneId:"b"}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const editor=within(screen.getByRole("dialog",{name:"New work item"}));
+ await user.selectOptions(editor.getByRole("combobox",{name:"Add dependency"}),"cross-lane");
+ expect(useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])].dependencyIds).toEqual(["cross-lane"]);
+ await user.type(editor.getByRole("textbox",{name:"Work item prompt"}),"Build on foundation");
+ await user.click(editor.getByRole("button",{name:"Add to queue"}));
+ expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items",expect.objectContaining({body:expect.objectContaining({dependencyIds:["cross-lane"]})}));
+});
+
+it("retains dependencies outside the queue page and explicitly removes them",async()=>{
+ data.dependenciesSupported=true;data.hasMore=true;
+ const saved={...make("first"),prompt:"Implement first",settings,dependencyIds:["old"],dependencies:[{id:"old",title:"Older prerequisite",laneId:"history",state:"completed",outcome:"completed"}],dependents:[{id:"next",title:"Next work",laneId:"b",state:"pending"}]};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/{itemId}")?{item:saved}:data}));
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const editor=within(screen.getByRole("dialog",{name:"Work item"}));
+ expect(editor.getByText(/Older prerequisite · Completed/)).toBeVisible();
+ expect(editor.getByText(/Next work \(Pending\)/)).toBeVisible();
+ expect(within(editor.getByRole("combobox",{name:"Add dependency"})).queryByRole("option",{name:/Implement first/})).not.toBeInTheDocument();
+ await user.click(editor.getByRole("button",{name:"Remove dependency Older prerequisite"}));
+ await user.click(editor.getByRole("button",{name:"Save changes"}));
+ expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({dependencyIds:[],revision:1})}));
+});
