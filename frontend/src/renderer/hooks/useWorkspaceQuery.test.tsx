@@ -51,6 +51,17 @@ beforeEach(() => {
 });
 
 describe("useWorkspaceQuery", () => {
+	it("keeps fork ancestry separate from task-agent ownership", async () => {
+		respondWith({
+			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },
+			sessions: { data: { sessions: [{ id: "fork", projectId: "p1", harness: "codex", status: "idle", forkSourceSessionId: "original", prs: [] }] } },
+		});
+		const { result } = renderHook(() => useRemoteHostWorkspacesQuery("test-host"), { wrapper });
+		await waitFor(() => expect(result.current.isSuccess).toBe(true));
+		expect(result.current.data?.[0].sessions[0].forkSourceSessionId).toBe("original");
+		expect(result.current.data?.[0].sessions[0].taskParentId).toBeUndefined();
+	});
+
 	it.each(["pending", "failed", "removed"])("keeps host workspace cleanup state %s", async (workspaceCleanup) => {
 		respondWith({
 			projects: { data: { projects: [{ id: "p1", name: "Project", path: "/tmp/project" }] } },

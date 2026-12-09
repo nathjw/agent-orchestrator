@@ -132,6 +132,8 @@ export type WorkspaceSession = {
 	taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
 	taskOperationId?: string;
 	taskParentId?: string;
+	/** Visual fork ancestry; does not confer task ownership. */
+	forkSourceSessionId?: string;
 	taskAgentLocked?: boolean;
 	taskAgentArchived?: boolean;
 	taskAgentStopPending?: boolean;

@@ -55,3 +55,24 @@ func TestSessionForkListAndNumbering(t *testing.T) {
 		t.Fatalf("direct forks=%+v err=%v", forks, err)
 	}
 }
+
+func TestListSessionForkSources(t *testing.T) {
+	s := sqlitetest.MustOpen(t)
+	ctx := t.Context()
+	for fork, source := range map[domain.SessionID]domain.SessionID{"fork": "original", "nested": "fork", "other": "original"} {
+		if err := s.RecordSessionFork(ctx, domain.SessionFork{ForkSessionID: fork, SourceSessionID: source, RootSessionID: "original", CreatedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListSessionForkSources(ctx, []domain.SessionID{"original", "fork", "nested"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["fork"] != "original" || got["nested"] != "fork" {
+		t.Fatalf("sources = %+v", got)
+	}
+	empty, err := s.ListSessionForkSources(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty = %+v, err = %v", empty, err)
+	}
+}

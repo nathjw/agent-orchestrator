@@ -25,10 +25,42 @@ export function projectSessionGroups(sessions: WorkspaceSession[]) {
 		onHold: tasks.filter((session) => session.taskLifecycle === "on_hold").sort(recent),
 	};
 }
+// Build within each visible lifecycle section. Hidden/missing originals never hide
+// their forks, and ancestry never changes a session's lifecycle or ownership.
+function ForkedSessions({ sessions, renderSession }: {
+	sessions: WorkspaceSession[];
+	renderSession: (session: WorkspaceSession, children?: ReactNode) => ReactNode;
+}) {
+	const ids = new Set(sessions.map((session) => session.id));
+	const children = new Map<string, WorkspaceSession[]>();
+	for (const session of sessions) {
+		const source = session.forkSourceSessionId;
+		if (source && source !== session.id && ids.has(source)) {
+			const siblings = children.get(source) ?? [];
+			siblings.push(session);
+			children.set(source, siblings);
+		}
+	}
+	const visited = new Set<string>();
+	const render = (session: WorkspaceSession): ReactNode => {
+		if (visited.has(session.id)) return null;
+		visited.add(session.id);
+		const forks = (children.get(session.id) ?? []).filter((fork) => !visited.has(fork.id));
+		return renderSession(session, forks.length > 0
+			? <ul className="ml-3 border-l border-sidebar-border pl-1">{forks.map(render)}</ul>
+			: undefined);
+	};
+	const roots = sessions.filter((session) => !session.forkSourceSessionId || session.forkSourceSessionId === session.id || !ids.has(session.forkSourceSessionId));
+	const rows = roots.map(render);
+	// Malformed cyclic ancestry must not make sessions disappear.
+	for (const session of sessions) if (!visited.has(session.id)) rows.push(render(session));
+	return <>{rows}</>;
+}
+
 export function ProjectSessions({ sessions, selectedId, searching, renderSession, artifactsItem, queueItem, completedActions }: {
 	artifactsItem?: ReactNode; queueItem?: ReactNode; sessions: WorkspaceSession[]; selectedId?: string; searching: boolean;
 	completedActions?: ReactNode;
-	renderSession: (session: WorkspaceSession) => ReactNode;
+	renderSession: (session: WorkspaceSession, children?: ReactNode) => ReactNode;
 }) {
 	const groups = projectSessionGroups(sessions);
 	const [expanded, setExpanded] = useState(false);
@@ -42,15 +74,15 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 	return <>
 		{queueItem}
 		{artifactsItem}
-		{groups.orchestrators.map(renderSession)}
-		{groups.active.map(renderSession)}
+		<ForkedSessions sessions={groups.orchestrators} renderSession={renderSession} />
+		<ForkedSessions sessions={groups.active} renderSession={renderSession} />
 		{groups.onHold.length > 0 && <SidebarMenuSubItem>
 			<button type="button" aria-expanded={holdVisible} onClick={() => setHoldExpanded(!holdExpanded)}
 				className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-sidebar-accent">
 				<ChevronRight aria-hidden="true" className={`size-3 ${holdVisible ? "rotate-90" : ""}`} />
 				On hold ({groups.onHold.length})
 			</button>
-			{holdVisible && <ul>{groups.onHold.map(renderSession)}</ul>}
+			{holdVisible && <ul><ForkedSessions sessions={groups.onHold} renderSession={renderSession} /></ul>}
 		</SidebarMenuSubItem>}
 		{groups.completed.length > 0 && <SidebarMenuSubItem>
 			<div className="flex items-center gap-0.5 pr-1">
@@ -61,7 +93,7 @@ export function ProjectSessions({ sessions, selectedId, searching, renderSession
 				</button>
 				{completedActions}
 			</div>
-			{visible && <ul>{groups.completed.map(renderSession)}</ul>}
+			{visible && <ul><ForkedSessions sessions={groups.completed} renderSession={renderSession} /></ul>}
 		</SidebarMenuSubItem>}
 	</>;
 }

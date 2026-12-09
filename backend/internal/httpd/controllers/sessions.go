@@ -2168,13 +2168,14 @@ func sessionView(r *http.Request, s domain.Session) SessionView {
 	s.TaskType = s.TaskType.WithDefault()
 	terminalGeneration := s.Metadata.RuntimeLaunchID
 	view := SessionView{
-		TaskEligibility:    s.TaskType.Eligibility(),
-		Session:            s,
-		TaskLifecycle:      s.TaskLifecycle,
-		TaskOperationID:    s.TaskOperationID,
-		Branch:             s.Metadata.Branch,
-		TerminalGeneration: terminalGeneration,
-		Model:              s.Metadata.Model,
+		ForkSourceSessionID: s.ForkSourceSessionID,
+		TaskEligibility:     s.TaskType.Eligibility(),
+		Session:             s,
+		TaskLifecycle:       s.TaskLifecycle,
+		TaskOperationID:     s.TaskOperationID,
+		Branch:              s.Metadata.Branch,
+		TerminalGeneration:  terminalGeneration,
+		Model:               s.Metadata.Model,
 		LastUserMessageAt: func() *time.Time {
 			if s.Metadata.LatestUserPromptAt.IsZero() {
 				return nil

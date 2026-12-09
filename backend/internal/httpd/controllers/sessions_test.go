@@ -4113,3 +4113,29 @@ func TestRemovedBrowserAndPreviewRoutes(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsAPIExposesForkAncestryWithoutTaskOwnership(t *testing.T) {
+	svc := newFakeSessionService()
+	session := svc.sessions["ao-1"]
+	session.ForkSourceSessionID = "original"
+	svc.sessions["ao-1"] = session
+	srv := newSessionTestServer(t, svc)
+	for _, path := range []string{"/api/v1/sessions?project=ao", "/api/v1/sessions/ao-1"} {
+		body, status, _ := doRequest(t, srv, "GET", path, "")
+		if status != http.StatusOK {
+			t.Fatalf("%s: %d: %s", path, status, body)
+		}
+		var response struct {
+			Session  map[string]any   `json:"session"`
+			Sessions []map[string]any `json:"sessions"`
+		}
+		mustJSON(t, body, &response)
+		got := response.Session
+		if len(response.Sessions) > 0 {
+			got = response.Sessions[0]
+		}
+		if got["forkSourceSessionId"] != "original" || got["taskParentId"] != nil {
+			t.Fatalf("ancestry: %+v", got)
+		}
+	}
+}

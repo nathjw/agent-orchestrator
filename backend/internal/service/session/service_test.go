@@ -56,6 +56,7 @@ func (f *fakeAgentReadiness) RecheckAgent(agentID string) {
 }
 
 type fakeStore struct {
+	forkSources         map[domain.SessionID]domain.SessionID
 	artifacts           map[domain.SessionID][]string
 	cleanupFacts        map[domain.SessionID]domain.SessionCleanupRecord
 	sessions            map[domain.SessionID]domain.SessionRecord
@@ -6033,5 +6034,44 @@ func TestDeleteExpiredDeletesSessionsArchivedLongEnough(t *testing.T) {
 	mgr.refuse["mer-old"] = errors.New("disk I/O error")
 	if err := svc.DeleteExpired(ctx, 30); err == nil || !strings.Contains(err.Error(), "mer-old") {
 		t.Fatalf("failed delete err = %v, want it reported", err)
+	}
+}
+
+func (f *fakeStore) ListSessionForkSources(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.SessionID, error) {
+	out := make(map[domain.SessionID]domain.SessionID)
+	for _, id := range ids {
+		if source := f.forkSources[id]; source != "" {
+			out[id] = source
+		}
+	}
+	return out, nil
+}
+
+func TestForkAncestryIsReadOnlyInListAndDetail(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["original"] = domain.SessionRecord{ID: "original", ProjectID: "p"}
+	st.sessions["fork"] = domain.SessionRecord{ID: "fork", ProjectID: "p"}
+	st.forkSources = map[domain.SessionID]domain.SessionID{"fork": "original"}
+	svc := &Service{store: st}
+	sessions, err := svc.List(t.Context(), ListFilter{ProjectID: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sessions) != 2 {
+		t.Fatalf("sessions = %+v", sessions)
+	}
+	for _, session := range sessions {
+		if session.ForkSourceSessionID != st.forkSources[session.ID] || session.TaskParentID != "" {
+			t.Fatalf("ancestry changed ownership or was lost: %+v", session)
+		}
+	}
+	// An archived or removed source doesn't erase the durable fork marker.
+	delete(st.sessions, "original")
+	fork, err := svc.Get(t.Context(), "fork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fork.ForkSourceSessionID != "original" || fork.TaskParentID != "" {
+		t.Fatalf("fork = %+v", fork)
 	}
 }
