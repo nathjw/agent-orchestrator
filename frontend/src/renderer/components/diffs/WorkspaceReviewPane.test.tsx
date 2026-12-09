@@ -1111,7 +1111,7 @@ describe("WorkspaceReviewPane", () => {
 		});
 		renderWithQuery(<WorkspaceReviewPane annotation={annotation()} target={reviewTarget(data)} filter="" onBrowseAll={vi.fn()} onOpenFile={onOpenFile} sessionId="sess-1" split={false} />);
 
-		expect(await screen.findByText("alpha/README.md")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Collapse alpha/README.md" })).toHaveTextContent("alpha/README.md");
 		expect(await screen.findByText("Unable to load this diff.")).toBeInTheDocument();
 		expect(screen.queryByText("Loading diff...")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Retry" }));

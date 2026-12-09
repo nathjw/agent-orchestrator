@@ -662,7 +662,7 @@ export function WorkspaceReviewPane({
 				const isViewed = viewed.has(file.path);
 				return (
 					<div className="bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
-						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40">
+						<div data-selection-toolbar-header="" className="review-file-header group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5">
 							<Pressable
 								aria-expanded={!collapsed}
 								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
@@ -671,7 +671,10 @@ export function WorkspaceReviewPane({
 							>
 								<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
 								<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
-								<span className="truncate" title={file.path}>{file.path}</span>
+								<span className="flex min-w-0 items-baseline" title={file.path}>
+									{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
+									<span className="max-w-full shrink-0 truncate font-semibold text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
+								</span>
 								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
 							{onOpenFile ? (
@@ -820,7 +823,7 @@ export function WorkspaceReviewPane({
 										    name + stats on the left, every action grouped on the right
 										    with "viewed" pinned to the far edge. */}
 										<PopoverAnchor asChild>
-											<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 cursor-pointer items-center gap-2 pl-4 pr-1.5 hover:bg-interactive-hover/40" onClick={() => toggleCollapsed(file)}>
+											<div data-selection-toolbar-header="" className="review-file-header group/file-header flex h-9 min-w-0 cursor-pointer items-center gap-2 pl-4 pr-1.5" onClick={() => toggleCollapsed(file)}>
 												<ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/file-header:text-foreground", !isCollapsed && "rotate-90")} />
 												<WorkspaceEntryIcon className="size-icon-xl" kind="file" name={file.path.split("/").pop() ?? file.path} />
 												<div className="flex min-w-0 shrink items-baseline gap-3">
@@ -831,7 +834,7 @@ export function WorkspaceReviewPane({
 														title={file.path}
 													>
 														{file.path.includes("/") ? <span className="min-w-0 truncate text-muted-foreground">{file.path.slice(0, file.path.lastIndexOf("/") + 1)}</span> : null}
-														<span className="max-w-full shrink-0 truncate text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
+														<span className="max-w-full shrink-0 truncate font-semibold text-foreground">{file.path.slice(file.path.lastIndexOf("/") + 1)}</span>
 													</Pressable>
 													<span className="flex shrink-0 items-baseline gap-2.5 text-xs tabular-nums">
 														<span className={cn("font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>

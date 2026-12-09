@@ -330,6 +330,20 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	background: var(--color-bg-primary);
 }
 
+/* Opaque file dividers remain distinct from code while Pierre pins them during
+   scrolling. Inset accents preserve the 36px header and virtualized geometry. */
+.review-file-header {
+	background: color-mix(in srgb, var(--background) 90%, var(--foreground) 10%);
+	box-shadow:
+		inset 3px 0 var(--primary),
+		inset 0 1px color-mix(in srgb, var(--foreground) 25%, transparent),
+		inset 0 -1px color-mix(in srgb, var(--foreground) 25%, transparent);
+}
+
+.review-file-header:hover {
+	background: color-mix(in srgb, var(--background) 86%, var(--foreground) 14%);
+}
+
 /* Full-viewport modal/sheet scrim — dim + blur everything behind pop panels. */
 @utility dialog-overlay {
 	position: fixed;
