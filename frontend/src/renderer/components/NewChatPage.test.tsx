@@ -141,12 +141,36 @@ describe("NewChatPage", () => {
 		const onCreated = vi.fn();
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
-		await expect(h.workspace!.onSend!("Review")).rejects.toThrow("Enter a name");
+		await act(async () => { await expect(h.workspace!.onSend!("Review")).rejects.toMatchObject({ code: "TASK_CREATE_FAILED" }); });
 		expect(h.launch).not.toHaveBeenCalled();
 		fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Next round" } });
 		fireEvent.click(screen.getByRole("button", { name: "Start empty" }));
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
 		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
+	});
+
+	it.each(["", "   "])("validates the agent name %j before delivery and clears the error after correction", async (name) => {
+		h.launch.mockResolvedValue("agent-2");
+		const onCreated = vi.fn();
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated, onCancel: vi.fn() }} /></QueryClientProvider>);
+		const input = screen.getByRole("textbox", { name: "Agent name" });
+		expect(input).toBeRequired();
+		expect(screen.queryByRole("alert")).toBeNull();
+		fireEvent.change(input, { target: { value: name } });
+		act(() => { expect(h.workspace!.validateSend!()).toBe(false); });
+		expect(input).toHaveFocus();
+		expect(input).toHaveAttribute("aria-invalid", "true");
+		expect(input).toHaveAccessibleDescription("Agent name is required. Enter a name to continue.");
+		expect(screen.getByRole("alert")).toHaveTextContent("Agent name is required.");
+		expect(h.launch).not.toHaveBeenCalled();
+		expect(window.localStorage.getItem("ao.newTask.pendingLaunch.v1")).toBeNull();
+		fireEvent.change(input, { target: { value: "Review" } });
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(input).toHaveAttribute("aria-invalid", "false");
+		act(() => { expect(h.workspace!.validateSend!()).toBe(true); });
+		await act(async () => { await h.workspace!.onSend!("Review cancellation"); });
+		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("agent-2"));
 	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {

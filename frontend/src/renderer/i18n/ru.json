@@ -4340,6 +4340,7 @@
 	"generalAgent.add": "Добавить агента",
 	"generalAgent.limit": "Можно добавить не более 100 агентов.",
 	"newChat.agentName": "Имя агента",
+	"newChat.agentNameRequired": "Имя агента обязательно. Введите имя, чтобы продолжить.",
 	"newChat.agentNamePlaceholder": "Вторая проверка, второй этап реализации…",
 	"newChat.startEmpty": "Начать без сообщения",
 	"notify.openWorkQueue": "Открыть очередь задач",

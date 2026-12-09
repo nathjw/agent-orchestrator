@@ -4238,6 +4238,7 @@
 	"generalAgent.add": "Adicionar agente",
 	"generalAgent.limit": "Você pode adicionar até 100 agentes.",
 	"newChat.agentName": "Nome do agente",
+	"newChat.agentNameRequired": "O nome do agente é obrigatório. Digite um nome para continuar.",
 	"newChat.agentNamePlaceholder": "Segunda revisão, rodada de implementação 2…",
 	"newChat.startEmpty": "Iniciar vazio",
 	"notify.openWorkQueue": "Abrir fila de trabalho",

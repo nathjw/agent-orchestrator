@@ -277,6 +277,7 @@ function useDockEntrance(shown: string | null): boolean {
 export const ChatComposer = memo(function ChatComposer({
 	focusRef,
 	onSend,
+	validateSend,
 	busy,
 	willQueue,
 	queuePlaceholder,
@@ -358,6 +359,8 @@ export const ChatComposer = memo(function ChatComposer({
 	fileReferences?: ChatFileReference[],
 		/** With text delivery, the message as typed, before its captures were inlined into `text`. */
 	) => void | Promise<unknown>;
+	/** Validate external form fields before reserving or clearing the draft. */
+	validateSend?: () => boolean;
 	settings?: ReactNode;
 	hideThinkingToggle?: boolean;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
@@ -1566,6 +1569,7 @@ export const ChatComposer = memo(function ChatComposer({
 			return submitInFlight.current;
 		}
 		if (typingLocked) return Promise.resolve();
+		if (validateSend && !validateSend()) return Promise.resolve();
 		setHeldSubmit(null);
 		heldDuringSubmit.current = null;
 		submitAccepted.current = false;
