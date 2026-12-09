@@ -27,7 +27,10 @@ func (c *Controller) prepareStartupIntegration(ctx context.Context, turnID strin
 			return err
 		}
 		c.mu.Lock()
-		blocked := c.explicitClose || c.terminating || c.interrupts > 0 || c.handoff != controllerHandoffNone || c.pendingTurnID != "" || c.compactionPending
+		// Interface drain deliberately dispatches already accepted queue rows.
+		// Match drainLockedWithLimit; all other handoffs still fence dispatch.
+		handoffBlocked := c.handoff != controllerHandoffNone && c.handoff != controllerHandoffInterfaceDrain
+		blocked := c.explicitClose || c.terminating || c.interrupts > 0 || handoffBlocked || c.pendingTurnID != "" || c.compactionPending
 		c.mu.Unlock()
 		if blocked {
 			return ErrControllerHandoff

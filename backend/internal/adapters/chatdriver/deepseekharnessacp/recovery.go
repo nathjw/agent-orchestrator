@@ -168,6 +168,10 @@ type dshConversation interface {
 // The outer stream and controller stay stable while an idle native provider is
 // replaced. All calls use the current provider; teardown cancels recovery first.
 type recoveryConversation struct {
+	// Serialize replacements independently of provider access: controller guards
+	// must run without mu because projection may read provider metadata while
+	// holding the controller's mutex. Only preparation replaces current.
+	prepareMu  sync.Mutex
 	mu         sync.RWMutex
 	current    dshConversation
 	cfg        ports.ChatResumeConfig
@@ -247,6 +251,8 @@ func (c *recoveryConversation) Events() <-chan ports.ChatEvent { return c.events
 // PrepareStartupIntegration is called only before an undispatched turn. A model
 // error never reaches this path as a recovery signal and no prompt is retried.
 func (c *recoveryConversation) PrepareStartupIntegration(ctx context.Context, settings ports.ChatTurnSettings, guard func(context.Context, []ports.ChatEvent) error) error {
+	c.prepareMu.Lock()
+	defer c.prepareMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	check := deepseekharness.CheckPolicyIntegration(ctx, c.cfg.DataDir, string(c.cfg.SessionID), c.cfg.ProviderScopeID)
@@ -272,10 +278,32 @@ func (c *recoveryConversation) PrepareStartupIntegration(ctx context.Context, se
 	c.cancel = cancel
 	c.cancelMu.Unlock()
 	defer func() { c.cancelMu.Lock(); c.cancel = nil; c.cancelMu.Unlock() }()
+	validate := func(history []ports.ChatEvent) error {
+		err := func() error {
+			c.mu.Unlock()
+			defer c.mu.Lock()
+			return guard(ctx, history)
+		}()
+		if err != nil {
+			return err
+		}
+		// Close can finish while the guard runs. Its cancellation and stop intent
+		// must win before recovery mutates state or launches another provider.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.cancelMu.Lock()
+		closed := c.closed
+		c.cancelMu.Unlock()
+		if closed {
+			return errors.New("DSH provider was stopped")
+		}
+		return nil
+	}
 	fail := func(err error) error {
 		return fmt.Errorf("DSH integration recovery stopped; native conversation retained. Stop the agent and inspect its provider/history before resuming: %w", err)
 	}
-	if err := guard(ctx, nil); err != nil {
+	if err := validate(nil); err != nil {
 		return err
 	}
 	host := c.current.ProviderHostIdentity()
@@ -295,7 +323,7 @@ func (c *recoveryConversation) PrepareStartupIntegration(ctx context.Context, se
 	if err != nil {
 		return fail(err)
 	}
-	if err := guard(ctx, history); err != nil {
+	if err := validate(history); err != nil {
 		return fail(err)
 	}
 	if pending {
@@ -339,7 +367,7 @@ func (c *recoveryConversation) PrepareStartupIntegration(ctx context.Context, se
 	if err := save("stopped"); err != nil {
 		return fail(err)
 	}
-	if err := guard(ctx, history); err != nil {
+	if err := validate(history); err != nil {
 		return err
 	}
 	cfg := c.cfg
@@ -383,7 +411,7 @@ func (c *recoveryConversation) PrepareStartupIntegration(ctx context.Context, se
 	if after != digest {
 		return fail(errors.New("native history changed during integration replacement"))
 	}
-	if err := guard(ctx, recovered); err != nil {
+	if err := validate(recovered); err != nil {
 		return err
 	}
 	if err := deepseekharness.CheckPolicyIntegration(ctx, cfg.DataDir, string(cfg.SessionID), cfg.ProviderScopeID); err != nil {

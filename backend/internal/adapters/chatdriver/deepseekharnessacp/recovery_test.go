@@ -3,6 +3,7 @@ package deepseekharnessacp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -452,5 +453,117 @@ func TestIntegrationRecoveryRetainsFailedNativeTurn(t *testing.T) {
 	}
 	if launches.Load() != 1 || fresh.history[len(fresh.history)-1].TurnState != domain.TurnStateFailed || old.sent.Load() != 0 || fresh.sent.Load() != 0 {
 		t.Fatal("recovery replayed or relabelled the failed model turn")
+	}
+}
+
+func (p *recoveryProvider) PreservesProviderOnClose() bool { return true }
+
+func TestIntegrationRecoveryDisconnectDoesNotDeadlockGuard(t *testing.T) {
+	c, old, _, launches := recoveryFixture(t)
+	// Reproduce Controller.projectUnit's disconnect lock order: it holds its
+	// mutex while asking the provider whether Close preserves the process.
+	var controllerMu sync.Mutex
+	projectionLocked := make(chan struct{})
+	projected := make(chan struct{})
+	abort := make(chan struct{})
+	var abortOnce sync.Once
+	defer abortOnce.Do(func() { close(abort) })
+	go func() {
+		controllerMu.Lock()
+		defer controllerMu.Unlock()
+		close(projectionLocked)
+		event := <-c.Events()
+		if !errors.Is(event.Err, ports.ErrChatRecoveryInconclusive) {
+			t.Error("expected disconnect event")
+		}
+		if !c.PreservesProviderOnClose() {
+			t.Error("disconnect lost provider preservation")
+		}
+		close(projected)
+	}()
+	<-projectionLocked
+	guardEntered := make(chan struct{})
+	prepared := make(chan error, 1)
+	go func() {
+		prepared <- c.PrepareStartupIntegration(t.Context(), recoverySettings(), func(context.Context, []ports.ChatEvent) error {
+			close(guardEntered)
+			// Waiting for projection before taking controllerMu makes the inversion
+			// deterministic. abort releases the old implementation on test failure.
+			select {
+			case <-projected:
+			case <-abort:
+				return ports.ErrChatRecoveryInconclusive
+			}
+			controllerMu.Lock()
+			defer controllerMu.Unlock()
+			return ports.ErrChatRecoveryInconclusive
+		})
+	}()
+	<-guardEntered
+	old.events <- ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerStopped, Err: ports.ErrChatRecoveryInconclusive}
+	select {
+	case err := <-prepared:
+		if !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+			t.Fatalf("disconnect guard: %v", err)
+		}
+	case <-time.After(time.Second):
+		abortOnce.Do(func() { close(abort) })
+		<-prepared
+		<-projected
+		t.Fatal("disconnect projection and preparation guard deadlocked")
+	}
+	stopped := make(chan error, 1)
+	go func() { stopped <- c.Terminate() }()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Stop blocked after concurrent disconnect")
+	}
+	if launches.Load() != 0 {
+		t.Fatal("disconnected provider launched a replacement")
+	}
+}
+
+func TestIntegrationRecoveryGuardAllowsStopAtEveryBoundary(t *testing.T) {
+	for stopAt := 1; stopAt <= 4; stopAt++ {
+		t.Run(fmt.Sprintf("guard-%d", stopAt), func(t *testing.T) {
+			c, old, fresh, launches := recoveryFixture(t)
+			calls := 0
+			err := c.PrepareStartupIntegration(t.Context(), recoverySettings(), func(context.Context, []ports.ChatEvent) error {
+				calls++
+				if calls != stopAt {
+					return nil
+				}
+				closed := make(chan error, 1)
+				go func() { closed <- c.Close() }()
+				select {
+				case err := <-closed:
+					if err != nil {
+						t.Error(err)
+					}
+				case <-time.After(time.Second):
+					return errors.New("provider lock blocked Close during guard")
+				}
+				// Deliberately ignore cancellation: preparation must recheck it after
+				// reacquiring the provider lock, before making another recovery mutation.
+				return nil
+			})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Stop at guard %d: %v", stopAt, err)
+			}
+			wantLaunches := int32(0)
+			if stopAt == 4 {
+				wantLaunches = 1
+				if fresh.stopped.Load() != 1 {
+					t.Fatal("cancelled replacement was not stopped")
+				}
+			}
+			if launches.Load() != wantLaunches || old.sent.Load() != 0 || fresh.sent.Load() != 0 {
+				t.Fatal("Stop allowed a later launch or prompt")
+			}
+		})
 	}
 }

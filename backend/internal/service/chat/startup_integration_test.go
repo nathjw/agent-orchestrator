@@ -198,3 +198,62 @@ func TestStartupIntegrationCancelledQueueDoesNotDispatch(t *testing.T) {
 		t.Fatal("cancelled prompt reached provider")
 	}
 }
+
+func TestStartupIntegrationCompatibleProviderDrainsHandoffQueue(t *testing.T) {
+	conv := &startupIntegrationConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, conv)
+	// A compatible DSH integration returns immediately; the service must still
+	// preserve the drain exception in its final pre-dispatch guard.
+	conv.prepare = func(context.Context, ports.ChatTurnSettings, func(context.Context, []ports.ChatEvent) error) error {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "accepted before switch"})
+	if err != nil || queued.State != domain.TurnStateQueued {
+		t.Fatalf("queue: %+v %v", queued, err)
+	}
+	if err := h.ctrl.ArmHandoff(ctx, domain.SessionInterfaceTransitionDrain); err != nil {
+		t.Fatal(err)
+	}
+	handoff := make(chan error, 1)
+	go func() { handoff <- h.ctrl.BeginHandoff(ctx, domain.SessionInterfaceTransitionDrain) }()
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: first.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	var drained domain.ConversationTurn
+	for {
+		drained, err = h.st.TurnByID(ctx, queued.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if drained.State != domain.TurnStateQueued && drained.ProviderTurnID != "" {
+			break
+		}
+		if drained.State == domain.TurnStateFailed {
+			t.Fatalf("compatible integration failed accepted drain: %s", drained.ErrorMessage)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("accepted queue did not drain")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if drained.State != domain.TurnStateRunning || len(conv.sentMessages()) != 2 || conv.calls.Load() != 2 {
+		t.Fatalf("drain=%+v sends=%d preparations=%d", drained, len(conv.sentMessages()), conv.calls.Load())
+	}
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "new input during handoff"}); !errors.Is(err, chatsvc.ErrControllerHandoff) {
+		t.Fatalf("handoff admitted new input: %v", err)
+	}
+	select {
+	case err := <-handoff:
+		t.Fatalf("handoff finished before accepted turn settled: %v", err)
+	default:
+	}
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: drained.ProviderTurnID, TurnState: domain.TurnStateCompleted})
+	if err := <-handoff; err != nil {
+		t.Fatal(err)
+	}
+}
