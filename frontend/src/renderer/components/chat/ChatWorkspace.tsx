@@ -507,6 +507,8 @@ export interface ChatWorkspaceProps {
 	 * chat" is hidden so a selection cannot be cleared from the draft unsent. */
 	excerptsEnabled?: boolean;
 	fileReferencesEnabled?: boolean;
+	/** Validate external form fields before the composer starts delivery. */
+	validateSend?: () => boolean;
 	onSend?: (
 		text: string,
 		attachments?: { mimeType: string; data: string }[],
@@ -860,6 +862,7 @@ function ChatWorkspaceContent({
 	excerptsEnabled = false,
 	fileReferencesEnabled = false,
 	onSend,
+	validateSend,
 	onDecide,
 	onResolveInput,
 	onInterrupt,
@@ -2398,6 +2401,7 @@ function ChatWorkspaceContent({
 										approval={composerApproval}
 										elicitation={composerElicitation}
 										onSend={handleComposerSend}
+										validateSend={validateSend}
 						fileReferencesEnabled={fileReferencesEnabled && Boolean(snapshot.supportsFileReferences)}
 						markdownAnnotationsEnabled={Boolean(snapshot.supportsMarkdownAnnotations)}
 										sentMessages={sentMessages}

@@ -99,6 +99,27 @@ const textFile = (name = "notes.txt") => new File(["hello"], name, { type: "text
 
 beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter" }));
 
+describe("external form validation", () => {
+	it.each(["button", "Enter"])("keeps the draft editable when %s submission fails validation", async (method) => {
+		const sessionId = `validation-${method}`;
+		const scope = { sessionId, incarnation: sessionId };
+		const validateSend = vi.fn().mockReturnValue(false);
+		const { onSend, field } = renderComposer({ draftSessionId: sessionId, validateSend });
+		await typeInComposer(field, "Review cancellation");
+		if (method === "button") await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		else await userEvent.keyboard("{Enter}");
+		expect(validateSend).toHaveBeenCalledOnce();
+		expect(onSend).not.toHaveBeenCalled();
+		expect(composerWireText(field)).toBe("Review cancellation");
+		expect(readChatSessionDraft(scope).composer.delivery).toBeUndefined();
+		expect(screen.queryByRole("alert")).toBeNull();
+		validateSend.mockReturnValue(true);
+		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend).toHaveBeenCalledWith("Review cancellation", undefined, expect.any(String));
+	});
+});
+
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
 		useUiStore.getState().setChatSendKeyMode("mod-enter");

@@ -4129,6 +4129,7 @@
 	"generalAgent.add": "エージェントを追加",
 	"generalAgent.limit": "最大 100 個のエージェントを追加できます。",
 	"newChat.agentName": "エージェント名",
+	"newChat.agentNameRequired": "エージェント名は必須です。名前を入力して続行してください。",
 	"newChat.agentNamePlaceholder": "2 回目のレビュー、実装ラウンド 2…",
 	"newChat.startEmpty": "空の状態で開始",
 	"notify.openWorkQueue": "作業キューを開く",

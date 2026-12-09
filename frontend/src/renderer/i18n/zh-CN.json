@@ -4111,6 +4111,7 @@
 	"generalAgent.add": "添加智能体",
 	"generalAgent.limit": "最多可添加 100 个智能体。",
 	"newChat.agentName": "智能体名称",
+	"newChat.agentNameRequired": "智能体名称为必填项。请输入名称以继续。",
 	"newChat.agentNamePlaceholder": "第二次审查、第二轮实现…",
 	"newChat.startEmpty": "空白启动",
 	"notify.openWorkQueue": "打开工作队列",

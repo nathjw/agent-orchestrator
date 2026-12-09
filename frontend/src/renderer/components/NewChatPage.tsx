@@ -4,7 +4,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Folder, Plus, StickyNote } from "@/components/app-icons";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
@@ -57,6 +57,15 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 	const draftId = `new-chat:${hostKey}`;
 	const draftScope = useMemo(() => newChatDraftScope(taskAgent ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
+	const [nameInvalid, setNameInvalid] = useState(false);
+	const nameInput = useRef<HTMLInputElement>(null);
+	const nameErrorId = useId();
+	const validateAgentName = () => {
+		const valid = !taskAgent || Boolean(agentName.trim());
+		setNameInvalid(!valid);
+		if (!valid) nameInput.current?.focus();
+		return valid;
+	};
 	const task = useTaskLaunch({ projectId, hostId, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
@@ -263,7 +272,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 	};
 
 	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
-		if (taskAgent && !agentName.trim()) throw Object.assign(new Error("Enter a name for this agent tab before starting."), { name: "TaskCreateError", code: "TASK_AGENT_NAME_REQUIRED" });
+		if (!validateAgentName()) throw Object.assign(new Error(t("newChat.agentNameRequired")), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
@@ -313,7 +322,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 	const sendFallback = async () => {
 		const text = readChatSessionDraft(draftScope).composer.text.trim();
 		// A second click before the page re-renders must not start it twice.
-		if (!text || fallbackInFlight.current || attachmentsPreparing) return;
+		if (!text || fallbackInFlight.current || attachmentsPreparing || !validateAgentName()) return;
 		fallbackInFlight.current = true;
 		const target = { ...targetRef.current };
 		fallbackRequest.current ??= crypto.randomUUID();
@@ -424,7 +433,24 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				welcomeHeading={report ? t("report.heading") : undefined}
 				welcomeFields={taskAgent ? <label className="mb-3 flex flex-col gap-1.5 text-sm">
 					<span className="text-muted-foreground">{t("newChat.agentName")}</span>
-					<input aria-label={t("newChat.agentName")} maxLength={100} value={agentName} disabled={frozen} onChange={(event) => setAgentName(event.target.value)} placeholder={t("newChat.agentNamePlaceholder")} className="rounded-lg border border-border bg-background px-3 py-2 outline-none focus:border-ring" />
+					<input
+						ref={nameInput}
+						aria-label={t("newChat.agentName")}
+						required
+						aria-invalid={nameInvalid}
+						aria-describedby={nameInvalid ? nameErrorId : undefined}
+						maxLength={100}
+						value={agentName}
+						disabled={frozen}
+						onChange={(event) => {
+							setAgentName(event.target.value);
+							if (event.target.value.trim()) setNameInvalid(false);
+						}}
+						onBlur={() => setNameInvalid(!agentName.trim())}
+						placeholder={t("newChat.agentNamePlaceholder")}
+						className={cn("rounded-lg border bg-background px-3 py-2 outline-none", nameInvalid ? "border-destructive focus:border-destructive" : "border-border focus:border-ring")}
+					/>
+					{nameInvalid ? <span id={nameErrorId} role="alert" className="text-xs text-destructive">{t("newChat.agentNameRequired")}</span> : null}
 				</label> : undefined}
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
@@ -446,6 +472,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 						{task.workflowControl ? <fieldset disabled={frozen} className="min-w-0 w-full space-y-3 px-2 pb-2"><TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />{task.reviewerControl}</fieldset> : null}
 					</div>
 				}
+				validateSend={taskAgent ? validateAgentName : undefined}
 				onSend={send}
 				busy={pending}
 				draftSettings={frozen ? (frozenSettings ? <LaunchSettingsBar {...frozenSettings} /> : null) : (
