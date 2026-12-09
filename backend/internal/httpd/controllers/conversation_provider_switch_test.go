@@ -252,3 +252,11 @@ func TestChatPermissionModesRouteListsEachAgentsModes(t *testing.T) {
 		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
 	}
 }
+
+func TestProviderSwitchPassesExplicitFullTransfer(t *testing.T) {
+	svc := &fakeConversationService{}
+	status, body := providerSwitchRouteRequest(t, svc, http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"deepseek-harness","idempotencyKey":"full-1","transferMode":"full","model":"[\"local\",\"deepseek-v4.1-flash\"]"}`)
+	if status != http.StatusOK || svc.switchRequest.TransferMode != "full" || svc.switchRequest.IdempotencyKey != "full-1" {
+		t.Fatalf("status=%d body=%s request=%+v", status, body, svc.switchRequest)
+	}
+}

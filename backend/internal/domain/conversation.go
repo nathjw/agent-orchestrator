@@ -243,6 +243,8 @@ type ConversationRecord struct {
 type ConversationBranchStrategy string
 
 const (
+	// ConversationBranchStrategyFullTransfer preserves a verified foreign native seed.
+	ConversationBranchStrategyFullTransfer ConversationBranchStrategy = "full_transfer"
 	// ConversationBranchStrategyNative preserves the provider's exact history.
 	ConversationBranchStrategyNative ConversationBranchStrategy = "native"
 	// ConversationBranchStrategyApproximateContext starts a fresh provider
@@ -262,6 +264,8 @@ func NormalizeConversationBranchStrategy(strategy ConversationBranchStrategy) Co
 
 // ConversationBranch is one durable provider-thread lineage node.
 type ConversationBranch struct {
+	// TransferManifest is daemon-owned provenance and native seed verification evidence.
+	TransferManifest       string    `json:"-"`
 	ID                     string    `json:"id"`
 	ConversationID         string    `json:"conversationId"`
 	SessionID              SessionID `json:"sessionId"`

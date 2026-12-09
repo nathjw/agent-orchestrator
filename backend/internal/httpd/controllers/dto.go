@@ -3202,6 +3202,7 @@ type ConversationExcerptReferenceRequest struct {
 // ProviderSwitchRequest switches an idle session to another provider. See
 // domain.ProviderSwitchRequest for what each field starts the target with.
 type ProviderSwitchRequest struct {
+	TransferMode      string `json:"transferMode,omitempty" enum:"full,summarized"`
 	TargetHarness     string `json:"targetHarness"`
 	IdempotencyKey    string `json:"idempotencyKey,omitempty"`
 	Model             string `json:"model,omitempty" maxLength:"200"`
@@ -3796,7 +3797,7 @@ type ConversationSnapshotResponse struct {
 // ConversationBranchMaterializationResponse describes the fidelity of the
 // active branch's provider context without exposing provider-owned identifiers.
 type ConversationBranchMaterializationResponse struct {
-	Strategy        string `json:"strategy" enum:"native,approximate_context"`
+	Strategy        string `json:"strategy" enum:"native,approximate_context,full_transfer"`
 	ReplayTruncated bool   `json:"replayTruncated"`
 }
 

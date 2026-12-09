@@ -25,6 +25,12 @@ import (
 //go:embed native_session.mjs
 var nativeSessionScript []byte
 
+//go:embed transfer_seed.mjs
+var transferSeedScript []byte
+
+//go:embed transfer_import.mjs
+var transferImportScript []byte
+
 // NativeSessionSnapshot is provider-owned data, consumed only by the two DSH
 // adapters. The helper reads through DSH's versioned persistence API and leases.
 type NativeSessionSnapshot struct {
@@ -160,6 +166,27 @@ func (p *Plugin) nativeSessionCommand(ctx context.Context, id, cwd, dataDir stri
 		}
 		entry = program.Target
 	}
+	if content, readErr := os.ReadFile(entry); readErr == nil && bytes.HasPrefix(content, []byte("#!/bin/sh")) {
+		// Supported fixed Node wrappers only; never execute shell text to discover
+		// an installation or guess a different package graph.
+		found := ""
+		for _, line := range strings.Split(string(content), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 4 && fields[0] == "exec" && (filepath.Base(fields[1]) == "node" || filepath.Base(fields[1]) == "nodejs") && fields[3] == `"$@"` && filepath.IsAbs(fields[2]) {
+				if found != "" {
+					return nil, errors.New("deepseek-harness: ambiguous Node wrapper")
+				}
+				found = fields[2]
+			}
+		}
+		if found == "" {
+			return nil, errors.New("deepseek-harness: unsupported native API wrapper")
+		}
+		entry, err = filepath.EvalSymlinks(found)
+		if err != nil {
+			return nil, err
+		}
+	}
 	node := resolveNodeRuntime(filepath.Dir(binary), exec.LookPath)
 	if node == "" {
 		return nil, errors.New("deepseek-harness: Node runtime required for native session API")
@@ -185,6 +212,11 @@ func (p *Plugin) nativeSessionCommand(ctx context.Context, id, cwd, dataDir stri
 	}
 	if err := hookutil.AtomicWriteFile(path, nativeSessionScript, 0o600); err != nil {
 		return nil, err
+	}
+	for name, script := range map[string][]byte{"transfer_seed.mjs": transferSeedScript, "transfer_import.mjs": transferImportScript} {
+		if err := hookutil.AtomicWriteFile(filepath.Join(filepath.Dir(path), name), script, 0o600); err != nil {
+			return nil, err
+		}
 	}
 	request["id"], request["cwd"], request["home"], request["binary"] = id, cwd, home, entry
 	input, err := json.Marshal(request)

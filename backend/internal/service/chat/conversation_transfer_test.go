@@ -1,0 +1,238 @@
+package chat_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+)
+
+type transferDriver struct {
+	fakeDriver
+	source                             ports.ConversationExport
+	seed                               ports.ConversationSeed
+	exportErr, importErr, preflightErr error
+	exports, imports                   int
+	changeSource                       bool
+}
+
+func (d *transferDriver) ExportConversation(context.Context, ports.ChatResumeConfig) (ports.ConversationExport, error) {
+	d.exports++
+	out := d.source
+	if d.changeSource && d.exports > 1 {
+		out.Digest = "changed"
+	}
+	return out, d.exportErr
+}
+func (d *transferDriver) PreflightConversationTransfer(context.Context, ports.ChatStartConfig) error {
+	return d.preflightErr
+}
+func (d *transferDriver) ImportConversation(_ context.Context, req ports.ConversationSeedRequest) (ports.ConversationSeed, error) {
+	d.imports++
+	if req.Export.Digest != d.source.Digest {
+		return ports.ConversationSeed{}, errors.New("wrong export")
+	}
+	return d.seed, d.importErr
+}
+
+func newTransferHarness(t *testing.T) (*harness, *transferDriver, *ports.ChatResumeConfig) {
+	t.Helper()
+	st := openStore(t)
+	record, _, err := st.GetSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Harness = domain.HarnessClaudeCode
+	if err = st.UpdateSession(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	source := newFakeConversation()
+	source.providerConversationID = "claude-native"
+	resume := &ports.ChatResumeConfig{}
+	driver := &transferDriver{fakeDriver: fakeDriver{conv: source, resumeCfg: resume}, source: ports.ConversationExport{Digest: "source-digest"}, seed: ports.ConversationSeed{NativeID: "dsh-seed", BundleDigest: strings.Repeat("a", 64), SourceDigest: "source-digest", Messages: 4, Events: 13}}
+	driver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		c := newFakeConversation()
+		c.setCapabilities(productionCaps())
+		c.providerConversationID = cfg.ProviderConversationID
+		return c, nil
+	}
+	svc := chatsvc.New(chatsvc.Options{NewID: uuid.NewString, Now: time.Now, Store: st, Reader: fullSnapshotReader(st), Sessions: st, Drivers: fakeRegistry{driver}, Log: slog.New(slog.DiscardHandler)})
+	ctrl, err := svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessClaudeCode, DataDir: t.TempDir(), WorkspacePath: t.TempDir(), Model: "claude-original", SystemPrompt: "current Orchestrator instructions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, _, err = st.GetSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Metadata.ProviderConversationID = source.ProviderConversationID()
+	record.Metadata.ControllerGeneration = ctrl.Generation()
+	if err = st.UpdateSession(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
+	return &harness{st: st, svc: svc, ctrl: ctrl, conv: source}, driver, resume
+}
+func strictTransferRequest() domain.ProviderSwitchRequest {
+	return domain.ProviderSwitchRequest{TargetHarness: domain.HarnessDeepSeek, TransferMode: "full", Model: `["local","deepseek-v4.1-flash"]`, IdempotencyKey: "transfer-one"}
+}
+
+func TestFullTransferResumesSeedAndPersistsBinding(t *testing.T) {
+	h, d, resume := newTransferHarness(t)
+	before, err := h.st.ConversationForSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest()); err != nil {
+		t.Fatal(err)
+	}
+	if resume.ProviderConversationID != "dsh-seed" || resume.Model != strictTransferRequest().Model || !resume.FullTransfer || resume.TransferDigest != d.seed.BundleDigest || resume.FreshIfMissing {
+		t.Fatalf("seed resume=%+v", resume)
+	}
+	if strings.Contains(resume.SystemPrompt, domain.HandoffNotePrefix) {
+		t.Fatal("summarized handoff contaminated full transfer")
+	}
+	if d.exports != 2 || d.imports != 1 {
+		t.Fatalf("exports=%d imports=%d", d.exports, d.imports)
+	}
+	after, err := h.st.LoadConversationSnapshot(t.Context(), before.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.ActiveBranch.Strategy != domain.ConversationBranchStrategyFullTransfer || after.ActiveBranch.ReplayTruncated || after.ActiveBranch.HandoffNote != "" {
+		t.Fatalf("branch=%+v", after.ActiveBranch)
+	}
+	if len(after.Messages) != 0 || len(after.Turns) != 0 {
+		t.Fatal("historical messages were duplicated")
+	}
+	record, _, err := h.st.GetSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.Harness != domain.HarnessDeepSeek || !strings.Contains(after.ActiveBranch.TransferManifest, d.seed.BundleDigest) {
+		t.Fatal("manifest ownership not committed")
+	}
+	if after.Conversation.Settings.Model != strictTransferRequest().Model {
+		t.Fatal("source model replaced selected target model")
+	}
+	// Stop/restart reads the binding from durable state, not the old switch pointer.
+	if err = h.svc.Stop(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessDeepSeek, ProviderConversationID: "dsh-seed", WorkspacePath: resume.WorkspacePath, DataDir: resume.DataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resume.FullTransfer || resume.TransferDigest != d.seed.BundleDigest || resume.FreshIfMissing {
+		t.Fatal("restart lost strict binding")
+	}
+}
+
+func TestFullTransferFailuresPreserveSource(t *testing.T) {
+	for _, failure := range []string{"preflight", "export", "changed", "import", "target"} {
+		t.Run(failure, func(t *testing.T) {
+			h, d, _ := newTransferHarness(t)
+			problem := errors.New("fixture refusal")
+			switch failure {
+			case "preflight":
+				d.preflightErr = problem
+			case "export":
+				d.exportErr = problem
+			case "changed":
+				d.changeSource = true
+			case "import":
+				d.importErr = problem
+			case "target":
+				d.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+					if cfg.FullTransfer {
+						return nil, problem
+					}
+					c := newFakeConversation()
+					c.providerConversationID = cfg.ProviderConversationID
+					return c, nil
+				}
+			}
+			before, err := h.st.ConversationForSession(t.Context(), testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest()); err == nil {
+				t.Fatal("failure accepted")
+			}
+			record, _, err := h.st.GetSession(t.Context(), testSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if record.Harness != domain.HarnessClaudeCode {
+				t.Fatal("failed transfer changed ownership")
+			}
+			after, err := h.st.ConversationForSession(t.Context(), testSession)
+			if err != nil || after.ActiveBranchID != before.ActiveBranchID {
+				t.Fatal("failed transfer published branch")
+			}
+			if _, err = h.svc.Controller(testSession); err != nil {
+				t.Fatal("source not restored", err)
+			}
+		})
+	}
+}
+
+func TestFullTransferAdmissionGatesDoNotExport(t *testing.T) {
+	for _, gate := range []string{"busy", "pending approval", "cancelled", "terminated", "missing model", "wrong target"} {
+		t.Run(gate, func(t *testing.T) {
+			h, d, _ := newTransferHarness(t)
+			ctx := t.Context()
+			request := strictTransferRequest()
+			switch gate {
+			case "busy":
+				if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "work", Origin: domain.MessageOriginHuman}); err != nil {
+					t.Fatal(err)
+				}
+			case "pending approval":
+				completeTurn(t, h, "completed input", "provider-turn-1")
+				conversation, err := h.st.ConversationForSession(ctx, testSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot, err := h.st.LoadConversationSnapshot(ctx, conversation.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = h.st.UpsertActivity(ctx, conversation.ID, snapshot.Turns[0].ID, domain.ConversationActivity{ID: "pending", ProviderItemID: "pending", Kind: domain.ActivityKindApproval, Status: domain.ActivityStatusPending, RequestID: "pending"}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			case "cancelled":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			case "terminated":
+				record, _, err := h.st.GetSession(ctx, testSession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				record.IsTerminated = gate == "terminated"
+				if err = h.st.UpdateSession(ctx, record); err != nil {
+					t.Fatal(err)
+				}
+			case "missing model":
+				request.Model = ""
+			case "wrong target":
+				request.TargetHarness = domain.HarnessCodex
+			}
+			if err := h.svc.SwitchProvider(ctx, testSession, request); err == nil {
+				t.Fatal("gate accepted")
+			}
+			if d.exports != 0 || d.imports != 0 {
+				t.Fatalf("gate touched native data: exports=%d imports=%d", d.exports, d.imports)
+			}
+		})
+	}
+}

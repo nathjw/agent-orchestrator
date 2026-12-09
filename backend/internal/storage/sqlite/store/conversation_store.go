@@ -550,6 +550,7 @@ func insertConversationBranchTx(
 		ProviderIdsScoped:      boolInt(branch.ProviderIDsScoped),
 		CreatedAt:              now,
 		HandoffNote:            branch.HandoffNote,
+		TransferManifest:       branch.TransferManifest,
 	}); err != nil {
 		return fmt.Errorf("insert conversation branch %s: %w", branch.ID, err)
 	}
@@ -5022,30 +5023,12 @@ func conversationBranchToDomain(row gen.SelectConversationBranchRow) domain.Conv
 		Active:                 row.Active,
 		CreatedAt:              row.CreatedAt,
 		HandoffNote:            row.HandoffNote,
+		TransferManifest:       row.TransferManifest,
 	}
 }
 
 func conversationBranchListToDomain(row gen.SelectConversationBranchesRow) domain.ConversationBranch {
-	return domain.ConversationBranch{
-		ID:                     row.ID,
-		ConversationID:         row.ConversationID,
-		SessionID:              domain.SessionID(row.SessionID.String),
-		ProviderConversationID: row.ProviderConversationID,
-		ParentBranchID:         row.ParentBranchID.String,
-		ForkAfterTurnID:        row.ForkAfterTurnID.String,
-		ReplacedTurnID:         row.ReplacedTurnID.String,
-		ReplacementTurnID:      row.ReplacementTurnID.String,
-		ForkAfterSequence:      row.ForkAfterSequence,
-		Strategy:               domain.NormalizeConversationBranchStrategy(domain.ConversationBranchStrategy(row.Strategy)),
-		ReplayCutoffSequence:   row.ReplayCutoffSequence,
-		ReplayTruncated:        row.ReplayTruncated != 0,
-		ProviderBindingID:      row.ProviderBindingID,
-		ProviderScopeID:        row.EffectiveProviderScopeID,
-		ProviderIDsScoped:      row.ProviderIdsScoped != 0,
-		Active:                 row.Active,
-		CreatedAt:              row.CreatedAt,
-		HandoffNote:            row.HandoffNote,
-	}
+	return conversationBranchToDomain(gen.SelectConversationBranchRow(row))
 }
 
 // decodeJSONColumn reads one of the conversation's latest-wins JSON columns.

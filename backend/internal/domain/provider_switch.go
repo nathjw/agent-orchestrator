@@ -21,6 +21,7 @@ const (
 
 // ProviderSwitchRequest is what a switch to another provider asks for.
 type ProviderSwitchRequest struct {
+	TransferMode   string
 	TargetHarness  AgentHarness
 	IdempotencyKey string
 	// Model and Effort are what the target starts on. Empty keeps its default.
@@ -44,10 +45,13 @@ type ProviderSwitchRequest struct {
 // is fenced before the target starts; Start uses this proof to reuse the same
 // AO conversation while creating a fresh provider branch.
 type ChatProviderSwitch struct {
-	ConversationID string
-	SourceBranchID string
-	SourceSequence int64
-	Bootstrap      string
+	FullTransfer     bool
+	TransferDigest   string
+	TransferManifest string
+	ConversationID   string
+	SourceBranchID   string
+	SourceSequence   int64
+	Bootstrap        string
 	// AutoCompactWindow is the Claude Code compaction window the target starts with.
 	AutoCompactWindow string
 }

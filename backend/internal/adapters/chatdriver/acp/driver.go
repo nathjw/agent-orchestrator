@@ -38,6 +38,8 @@ type Launch struct {
 // construct its process. It intentionally contains no install mechanism: binary
 // ownership stays with the existing agent plugin.
 type LaunchConfig struct {
+	TransferDigest  string
+	FullTransfer    bool
 	ReconnectOnly   bool
 	SessionID       domain.SessionID
 	DataDir         string
@@ -560,6 +562,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 		}
 	}
 	launchCfg := LaunchConfig{
+		FullTransfer: cfg.FullTransfer, TransferDigest: cfg.TransferDigest,
 		SessionID: cfg.SessionID, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath,
 		Env:   cfg.Env,
 		Model: cfg.Model, Permissions: cfg.Permissions, SystemPrompt: cfg.SystemPrompt,

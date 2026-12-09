@@ -1453,3 +1453,22 @@ describe("selection side-chat operation ownership", () => {
 		expect(sideMocks.show).not.toHaveBeenCalled();
 	});
 });
+
+
+describe("Claude to DSH transfer selection",()=>{
+ it("requires choosing full transfer and preserves the explicit summarized alternative",async()=>{
+  conversationState.snapshot={...snapshotFor(session.id),harness:"claude-code"};
+  render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session}/></Wrapper>);
+  await act(async()=>{sideMocks.agentSwitch?.onPendingChange({harness:"deepseek-harness",model:'["litellm","deepseek-v4.1-flash"]'});});
+  expect(screen.getByRole("radio",{name:"Summarized handoff"})).toBeChecked();
+  await userEvent.click(screen.getByRole("radio",{name:"Full retained history"}));
+  await act(async()=>{await sideMocks.workspaceSend?.("Continue",undefined,"transfer-message");});
+  expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({providerSwitch:expect.objectContaining({transferMode:"full",targetHarness:"deepseek-harness"})}));
+ });
+ it("does not offer full transfer for another source",async()=>{
+  conversationState.snapshot={...snapshotFor(session.id),harness:"codex"};
+  render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session}/></Wrapper>);
+  await act(async()=>{sideMocks.agentSwitch?.onPendingChange({harness:"deepseek-harness",model:"fixture-model"});});
+  expect(screen.queryByRole("radio",{name:"Full retained history"})).not.toBeInTheDocument();
+ });
+});

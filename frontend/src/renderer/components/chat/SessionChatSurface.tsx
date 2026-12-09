@@ -251,6 +251,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
+	const [transferMode, setTransferMode] = useState<"full" | "summarized">("summarized");
 	// The chat is the tab in front: not a file, terminal or reviewer tab.
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
 	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
@@ -293,6 +294,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		if (chosenSwitch && chosenSwitch.harness === currentHarness) setChosenSwitch(undefined);
 	}, [chosenSwitch, currentHarness]);
 	const pendingHarness = pendingSwitch?.harness;
+	const supportsFullTransfer = currentHarness === "claude-code" && pendingHarness === "deepseek-harness";
+	useEffect(() => { setTransferMode("summarized"); }, [currentHarness, pendingHarness]);
 	// The daemon's first-start chat check can take a second; run it now so the send does not wait.
 	useEffect(() => {
 		if (!pendingHarness) return;
@@ -786,7 +789,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					}
 					const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 					const effort = switchEffort(pendingSwitch);
-					const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
+					const switchRequest = { transferMode: supportsFullTransfer ? transferMode : undefined, targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode };
 					// The transcript draws the "Switched" line from this while the daemon works.
 					const switchDisplay = currentHarness
 						? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
@@ -835,7 +838,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						message={accountSwitch.error}
 						onDismiss={accountSwitch.clearError}
 					/>
-				) : undefined)}
+				) : supportsFullTransfer ? <fieldset className="px-3 py-2 text-sm" disabled={switchBlocked}>
+					<legend className="text-sm font-medium">Claude Code → DSH conversation</legend>
+					<label className="mr-4 inline-flex items-center gap-2"><input type="radio" name="conversation-transfer" value="full" checked={transferMode === "full"} onChange={() => setTransferMode("full")} />Full retained history</label>
+					<label className="inline-flex items-center gap-2"><input type="radio" name="conversation-transfer" value="summarized" checked={transferMode === "summarized"} onChange={() => setTransferMode("summarized")} />Summarized handoff</label>
+					<p className="mt-1 text-xs text-muted-foreground">Full transfer keeps supported text and completed tool results. Missing history, incompatible content or insufficient context prevents the switch. Automatic compaction remains off for this transferred conversation.</p>
+				</fieldset> : undefined)}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}

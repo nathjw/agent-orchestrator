@@ -1,0 +1,390 @@
+package claudecode
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// Resource bounds cause refusal, never a partial successful export.
+const transferSourceLimit = 256 << 20
+const transferRecordLimit = 32 << 20
+
+type transferRecord struct {
+	Type          string `json:"type"`
+	Subtype       string `json:"subtype"`
+	UUID          string `json:"uuid"`
+	Parent        string `json:"parentUuid"`
+	LogicalParent string `json:"logicalParentUuid"`
+	SessionID     string `json:"sessionId"`
+	CWD           string `json:"cwd"`
+	Timestamp     string `json:"timestamp"`
+	Sidechain     bool   `json:"isSidechain"`
+	Summary       bool   `json:"isCompactSummary"`
+	Omitted       bool   `json:"aoOmitted"`
+	Index         *int   `json:"apiBlockIndex"`
+	Message       struct {
+		ID         string          `json:"id"`
+		Role       string          `json:"role"`
+		Content    json.RawMessage `json:"content"`
+		StopReason string          `json:"stop_reason"`
+		Model      string          `json:"model"`
+	} `json:"message"`
+}
+
+func transferError(format string, args ...any) error {
+	return fmt.Errorf("Claude full transfer refused: "+format, args...)
+}
+
+// ExportConversation resolves only the bound account's native transcript. It
+// never edits the source or searches another account when history is missing.
+func (p *Plugin) ExportConversation(ctx context.Context, req ports.ConversationExportRequest) (ports.ConversationExport, error) {
+	var out ports.ConversationExport
+	if !filepath.IsAbs(req.ConfigDir) || !filepath.IsAbs(req.Workspace) {
+		return out, transferError("absolute account and workspace binding required")
+	}
+	path := req.TranscriptPath
+	if path == "" {
+		located, found, err := p.LocateTranscript(ctx, req.NativeSessionRef)
+		if err != nil {
+			return out, err
+		}
+		if !found {
+			return out, transferError("native transcript missing")
+		}
+		path = located
+	}
+	root, err := os.OpenRoot(req.ConfigDir)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = root.Close() }()
+	relative, err := filepath.Rel(req.ConfigDir, path)
+	if err != nil {
+		return out, err
+	}
+	f, err := root.Open(relative)
+	if err != nil {
+		return out, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return out, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > transferSourceLimit {
+		return out, transferError("source exceeds supported resource limit")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, transferSourceLimit+1))
+	if err != nil {
+		return out, err
+	}
+	if len(raw) > transferSourceLimit {
+		return out, transferError("source exceeds supported resource limit")
+	}
+	out, err = exportClaudeLineage(ctx, raw, req)
+	if err != nil {
+		return out, err
+	}
+	// Re-read the same inode: an append or rewrite during capture is not settled.
+	if _, err = f.Seek(0, io.SeekStart); err != nil {
+		return out, err
+	}
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(f, transferSourceLimit+1))
+	if err != nil {
+		return out, err
+	}
+	current, statErr := root.Stat(relative)
+	if statErr != nil || !os.SameFile(info, current) || n != int64(len(raw)) || hex.EncodeToString(hash.Sum(nil)) != out.Digest {
+		return ports.ConversationExport{}, transferError("source changed while exporting")
+	}
+	return out, nil
+}
+
+func exportClaudeLineage(ctx context.Context, raw []byte, req ports.ConversationExportRequest) (ports.ConversationExport, error) {
+	out := ports.ConversationExport{Version: 1, Harness: domain.HarnessClaudeCode, NativeID: req.NativeSessionID, Workspace: req.Workspace, AccountRoot: req.ConfigDir}
+	if len(raw) == 0 || raw[len(raw)-1] != '\n' || !utf8.Valid(raw) {
+		return out, transferError("empty, torn or non-UTF-8 source")
+	}
+	sum := sha256.Sum256(raw)
+	out.Digest = hex.EncodeToString(sum[:])
+	out.RawSource = bytes.Clone(raw)
+	nodes := map[string]transferRecord{}
+	records := map[string][]byte{}
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
+	scanner.Buffer(make([]byte, 64<<10), transferRecordLimit)
+	line := 0
+	for scanner.Scan() {
+		line++
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		var r transferRecord
+		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
+			return out, transferError("malformed record %d", line)
+		}
+		if r.Sidechain {
+			continue
+		} // Separate private subagent work is not parent context.
+		if r.Omitted {
+			return out, transferError("source contains omitted history")
+		}
+		switch r.Type {
+		case "user", "assistant", "system", "progress", "attachment":
+			if r.UUID == "" {
+				return out, transferError("record %d has no lineage identity", line)
+			}
+			if previous, ok := records[r.UUID]; ok {
+				if !bytes.Equal(previous, scanner.Bytes()) {
+					return out, transferError("conflicting duplicate record %s", r.UUID)
+				}
+				continue
+			}
+			nodes[r.UUID] = r
+			records[r.UUID] = bytes.Clone(scanner.Bytes())
+			out.Leaf = r.UUID
+		case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link":
+			// Native bookkeeping retained in raw provenance, never target instructions.
+		default:
+			return out, transferError("unsupported record type %q", r.Type)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return out, transferError("record read limit or malformed source: %v", err)
+	}
+	if out.Leaf == "" {
+		return out, transferError("no active lineage")
+	}
+	var lineage []transferRecord
+	seen := map[string]bool{}
+	for id := out.Leaf; id != ""; {
+		if seen[id] {
+			return out, transferError("lineage cycle at %s", id)
+		}
+		seen[id] = true
+		r, ok := nodes[id]
+		if !ok {
+			return out, transferError("missing ancestor %s", id)
+		}
+		lineage = append(lineage, r)
+		id = r.Parent
+		if id == "" {
+			id = r.LogicalParent
+		}
+		if r.Subtype == "compact_boundary" && id == "" {
+			return out, transferError("compaction ancestry is unavailable")
+		}
+	}
+	slices.Reverse(lineage)
+	own := false
+	var stop string
+	for _, r := range lineage {
+		if r.SessionID == req.NativeSessionID && r.CWD == req.Workspace {
+			own = true
+		}
+		if r.Summary && r.Parent == "" {
+			return out, transferError("compaction summary has no proven ancestry")
+		}
+		if r.Type == "system" && r.Subtype != "compact_boundary" && r.Subtype != "stop_hook_summary" && r.Subtype != "turn_duration" {
+			return out, transferError("unsupported system record %q", r.Subtype)
+		}
+		if r.Summary || r.Type == "system" || r.Type == "progress" {
+			out.Provenance = append(out.Provenance, r.UUID)
+			continue
+		}
+		if r.Type == "attachment" {
+			return out, transferError("unsupported attachment record %s", r.UUID)
+		}
+		if _, err := time.Parse(time.RFC3339Nano, r.Timestamp); err != nil {
+			return out, transferError("missing or invalid timestamp at %s", r.UUID)
+		}
+		if r.Message.Role != r.Type {
+			return out, transferError("message role mismatch at %s", r.UUID)
+		}
+		if r.UUID == out.Leaf && (r.SessionID != req.NativeSessionID || r.CWD != req.Workspace) {
+			return out, transferError("active leaf differs from selected task/account binding")
+		}
+		blocks, err := transferBlocks(r.Message.Content, r.Type)
+		if err != nil {
+			return out, err
+		}
+		id := r.UUID
+		if r.Type == "assistant" {
+			if r.Message.ID == "" {
+				return out, transferError("assistant identity missing")
+			}
+			id = r.Message.ID
+		}
+		n := len(out.Messages)
+		if n > 0 && r.Type == "assistant" && out.Messages[n-1].ID == id {
+			m := &out.Messages[n-1]
+			start := len(m.Blocks)
+			if r.Index != nil {
+				start = *r.Index
+			}
+			if start < 0 || start > len(m.Blocks) {
+				return out, transferError("missing assistant blocks at %s", r.UUID)
+			}
+			for i, b := range blocks {
+				at := start + i
+				if at < len(m.Blocks) {
+					a, _ := json.Marshal(m.Blocks[at])
+					c, _ := json.Marshal(b)
+					if !bytes.Equal(a, c) {
+						return out, transferError("conflicting assistant block at %s", r.UUID)
+					}
+				} else {
+					m.Blocks = append(m.Blocks, b)
+				}
+			}
+			m.RecordIDs = append(m.RecordIDs, r.UUID)
+		} else {
+			if r.Index != nil && *r.Index != 0 {
+				return out, transferError("assistant prefix missing at %s", r.UUID)
+			}
+			out.Messages = append(out.Messages, ports.TransferMessage{Model: r.Message.Model, ID: id, RecordIDs: []string{r.UUID}, Role: r.Type, Timestamp: r.Timestamp, Blocks: blocks})
+		}
+		stop = r.Message.StopReason
+	}
+	if !own {
+		return out, transferError("source is not bound to selected native session and workspace")
+	}
+	if len(out.Messages) == 0 || out.Messages[0].Role != "user" {
+		return out, transferError("conversation prefix missing")
+	}
+	if out.Messages[len(out.Messages)-1].Role != "assistant" || stop != "end_turn" {
+		return out, transferError("source has no settled final assistant response")
+	}
+	pending := map[string]bool{}
+	used := map[string]bool{}
+	for _, m := range out.Messages {
+		if m.Role == "assistant" && len(pending) > 0 {
+			return out, transferError("tool results missing before assistant response")
+		}
+		for _, b := range m.Blocks {
+			switch b.Type {
+			case "tool_use":
+				if used[b.ID] {
+					return out, transferError("duplicate tool call %s", b.ID)
+				}
+				pending[b.ID] = true
+				used[b.ID] = true
+			case "tool_result":
+				if !pending[b.ID] {
+					return out, transferError("unpaired tool result %s", b.ID)
+				}
+				delete(pending, b.ID)
+			}
+		}
+	}
+	if len(pending) > 0 {
+		return out, transferError("incomplete tool exchange")
+	}
+	return out, nil
+}
+
+func transferBlocks(raw json.RawMessage, role string) ([]ports.TransferBlock, error) {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		if role != "user" {
+			return nil, transferError("unsupported assistant content shape")
+		}
+		return []ports.TransferBlock{{Type: "text", Text: text}}, nil
+	}
+	var semantic []map[string]json.RawMessage
+	if json.Unmarshal(raw, &semantic) != nil {
+		return nil, transferError("unsupported content encoding")
+	}
+	for _, block := range semantic {
+		var kind string
+		_ = json.Unmarshal(block["type"], &kind)
+		allowed := map[string]bool{"type": true}
+		switch kind {
+		case "text":
+			allowed["text"] = true
+		case "tool_use":
+			for _, k := range []string{"id", "name", "input"} {
+				allowed[k] = true
+			}
+		case "tool_result":
+			for _, k := range []string{"tool_use_id", "content", "is_error"} {
+				allowed[k] = true
+			}
+		}
+		for key := range block {
+			if !allowed[key] {
+				return nil, transferError("unsupported %s block field %q", kind, key)
+			}
+		}
+	}
+	var blocks []timelineBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 {
+		return nil, transferError("missing message content")
+	}
+	out := make([]ports.TransferBlock, 0, len(blocks))
+	for _, b := range blocks {
+		v := ports.TransferBlock{Type: b.Type}
+		switch b.Type {
+		case "text":
+			v.Text = b.Text
+		case "tool_use":
+			if role != "assistant" || b.ID == "" || b.Name == "" || len(b.Input) == 0 {
+				return nil, transferError("invalid tool call")
+			}
+			var args map[string]json.RawMessage
+			if json.Unmarshal(b.Input, &args) != nil || args == nil {
+				return nil, transferError("tool arguments must be an object")
+			}
+			v.ID = b.ID
+			v.Name = b.Name
+			v.Input = bytes.Clone(b.Input)
+		case "tool_result":
+			if role != "user" || b.ToolUseID == "" {
+				return nil, transferError("invalid tool result")
+			}
+			if json.Unmarshal(b.Content, &v.Text) != nil {
+				parts, err := transferBlocks(b.Content, "user")
+				if err != nil {
+					return nil, err
+				}
+				for _, part := range parts {
+					if part.Type != "text" {
+						return nil, transferError("unsupported tool result block")
+					}
+					v.Content = append(v.Content, ports.TransferText{Type: "text", Text: part.Text})
+				}
+			}
+			if strings.Contains(v.Text, "<persisted-output>") {
+				return nil, transferError("external persisted tool output is unsupported")
+			}
+			for _, part := range v.Content {
+				if strings.Contains(part.Text, "<persisted-output>") {
+					return nil, transferError("external persisted tool output is unsupported")
+				}
+			}
+			v.ID = b.ToolUseID
+			v.IsError = b.IsError
+		default:
+			return nil, transferError("unsupported semantic block %q (including nonportable reasoning)", b.Type)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+var _ ports.AgentConversationExporter = (*Plugin)(nil)

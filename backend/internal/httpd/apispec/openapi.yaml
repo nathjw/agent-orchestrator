@@ -12064,7 +12064,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Switch an idle Chat session to another provider
+      summary: Switch an idle Chat session; Claude to DSH may explicitly preserve
+        full retained history
       tags:
       - conversations
   /api/v1/sessions/{sessionId}/renders:
@@ -19948,6 +19949,7 @@ components:
           enum:
           - native
           - approximate_context
+          - full_transfer
           type: string
       required:
       - strategy
@@ -24023,6 +24025,11 @@ components:
           - bypass-permissions
           type: string
         targetHarness:
+          type: string
+        transferMode:
+          enum:
+          - full
+          - summarized
           type: string
         ultracode:
           type: boolean

@@ -41,6 +41,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 	ctx, cancel := withoutClientCancel(r.Context())
 	defer cancel()
 	request := domain.ProviderSwitchRequest{
+		TransferMode:  req.TransferMode,
 		TargetHarness: domain.AgentHarness(req.TargetHarness), IdempotencyKey: req.IdempotencyKey,
 		Model:    capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Model))),
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),

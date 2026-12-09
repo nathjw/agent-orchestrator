@@ -3912,7 +3912,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch an idle Chat session to another provider */
+        /** Switch an idle Chat session; Claude to DSH may explicitly preserve full retained history */
         post: operations["switchSessionProvider"];
         delete?: never;
         options?: never;
@@ -6673,7 +6673,7 @@ export interface components {
         ConversationBranchMaterializationResponse: {
             replayTruncated: boolean;
             /** @enum {string} */
-            strategy: "native" | "approximate_context";
+            strategy: "native" | "approximate_context" | "full_transfer";
         };
         ConversationBranchPointResponse: {
             nextBranchId?: string;
@@ -8248,6 +8248,8 @@ export interface components {
             /** @enum {string} */
             permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             targetHarness: string;
+            /** @enum {string} */
+            transferMode?: "full" | "summarized";
             ultracode?: boolean;
         };
         ProviderSwitchResponse: {

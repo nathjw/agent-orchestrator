@@ -242,6 +242,7 @@ type ConversationBranch struct {
 	ProviderIdsScoped      int64
 	ReviewID               sql.NullString
 	HandoffNote            string
+	TransferManifest       string
 }
 
 type ConversationEditDelivery struct {

@@ -44,6 +44,9 @@ func TestTaskAgentLockDeniesDirectControllerDispatchAndPreservesReadableHistory(
 	if err := st.SetTaskAgentState(ctx, child.ID, true, false, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if err := svc.SwitchProvider(ctx, child.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessDeepSeek, TransferMode: "full", Model: `["local","fixture"]`, IdempotencyKey: "locked-transfer"}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+		t.Fatalf("full transfer bypassed task-agent lock: %v", err)
+	}
 	if _, err := svc.Send(ctx, child.ID, ports.ChatUserMessage{Text: "forbidden send"}); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
 		t.Fatalf("service send: %v", err)
 	}

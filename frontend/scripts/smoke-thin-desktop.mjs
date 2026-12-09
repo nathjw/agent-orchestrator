@@ -25,6 +25,8 @@ import { createHash } from "node:crypto";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
+const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
+const transferBaseline = process.env.AO_THIN_SMOKE_TRANSFER_BASELINE === "1";
 const deepseekReviewer = process.env.AO_THIN_SMOKE_DEEPSEEK_REVIEWER === "1";
 const deepseekQueue = process.env.AO_THIN_SMOKE_DEEPSEEK_QUEUE === "1";
 const deepseekQueueBaseline = process.env.AO_THIN_SMOKE_DEEPSEEK_QUEUE_BASELINE === "1";
@@ -327,8 +329,8 @@ let projectConfig = {
 };
 const readiness = {
 	agents: [
-        ...(deepseekReviewer ? [{id:"deepseek-harness",label:"DeepSeek",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
-        ...(reviewerAdditions ? [{id:"claude-code",label:"Claude Code",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
+        ...(deepseekReviewer || conversationTransfer ? [{id:"deepseek-harness",label:"DeepSeek",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
+        ...(reviewerAdditions || conversationTransfer ? [{id:"claude-code",label:"Claude Code",effectiveReadiness:"ready",installation:{state:"installed",freshness:"fresh"},authentication:{state:"authorized",freshness:"fresh"},usageCount:0}] : []),
 		{
 			id: "codex",
 			label: "Codex",
@@ -711,7 +713,7 @@ const server = createServer(async (req, res) => {
 		id: "smoke-session",
 		artifactFiles: artifactPresentationsFocus ? presentationFiles("smoke-session", nativeArtifactUrl) : artifactImagesFocus ? [{ ...libraryArtifact("smoke-session", "chart.svg"), kind: "file" }] : artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
-		harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
+		harness: showCostFixture || monitorPhase || conversationTransfer ? "claude-code" : "codex",
 		kind: pauseFocus || coordinationFocus || noticesFocus ? "orchestrator" : "worker",
 		mode: "chat",
 		status: "idle",
@@ -842,7 +844,7 @@ const server = createServer(async (req, res) => {
 			conversationId: "smoke-conversation",
 			goal: fixtureGoal,
 			sessionId: path.split("/")[4],
-			harness: showCostFixture || monitorPhase ? "claude-code" : "codex",
+			harness: showCostFixture || monitorPhase || conversationTransfer ? "claude-code" : "codex",
 			mode: "chat",
 			controller: showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "busy" : "ready",
 			latestSequence: monitorPhase ? (monitorPhase > 1 ? 30 : 29) : backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
@@ -1185,6 +1187,23 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if(conversationTransfer){
+  await page.evaluate(()=>{window.location.hash="/host/smoke-asb/session/smoke-session";});
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(1200,900));
+  await page.getByRole("button",{name:"Agent, model and reasoning effort for the next message",exact:true}).click();
+  await page.getByRole("menuitem",{name:/^Agent Claude Code$/}).hover();
+  await page.getByRole("menuitemradio",{name:"DeepSeek",exact:true}).click();
+  await page.keyboard.press("Escape");
+  if(!transferBaseline){
+   await expect(page.getByRole("radio",{name:"Summarized handoff",exact:true})).toBeChecked();
+   await page.screenshot({path:join(evidence,"transfer-summarized.png")});
+   await page.getByRole("radio",{name:"Full retained history",exact:true}).check();
+   await expect(page.getByText("Automatic compaction remains off",{exact:false})).toBeVisible();
+  }
+  await page.screenshot({path:join(evidence,`transfer-${transferBaseline?"before":"after"}.png`)});
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({scope:"Claude to DSH transfer choice",baseline:transferBaseline,evidence,sandbox:sandbox.enabled,errors}));return;
+ }
  if(deepseekQueue){
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
   await page.getByRole("button",{name:"Work item",exact:true}).click();
