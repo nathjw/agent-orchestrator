@@ -634,15 +634,14 @@ describe("AssistantMessage streaming", () => {
 		expect(screen.queryByRole("button", { name: "Copy message as markdown" })).not.toBeInTheDocument();
 	});
 
-	it("shows the message timestamp on hover", () => {
+	it("shows the message timestamp without hover or final-answer actions", () => {
 		render(
 			<AssistantMessage
 				message={message({ createdAt: new Date().toISOString(), text: "Timestamped answer", streaming: false })}
-				showCopy
 			/>,
 		);
 
-		expect(screen.getByLabelText(/^Sent \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent /)).toBeVisible();
 	});
 
 	it("labels yesterday and older messages by date", () => {
@@ -653,10 +652,11 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent /)).toHaveAttribute("datetime", yesterday);
+		expect(screen.getByLabelText(/^Sent /).children).toHaveLength(2);
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
-		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(/^Sent /)).toHaveAttribute("datetime", older);
+		expect(screen.getByLabelText(/^Sent /).children).toHaveLength(2);
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
@@ -813,7 +813,7 @@ describe("HumanMessage", () => {
 			expect(container.querySelector(".cursor-chat-human-message")).toBeNull();
 			expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
 			expect(screen.getByRole("button", { name: "Copy user message" })).toBeInTheDocument();
-			expect(screen.getByLabelText(/^Sent /)).toBeInTheDocument();
+			expect(screen.getByLabelText(/^Recorded /)).toBeInTheDocument();
 		});
 
 		it("shows every image and file at the one tile height", () => {

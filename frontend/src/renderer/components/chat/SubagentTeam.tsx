@@ -13,6 +13,7 @@
  * Reduced motion turns all of it into immediate state changes.
  */
 
+import { TimelineRow } from "./TimelineTimestamp";
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Square } from "@/components/app-icons";
@@ -33,11 +34,6 @@ import type { ConversationActivity } from "../../types/conversation";
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
-/**
- * How far the rows sit in under the header: one stacked mark's step (18px marks, 6px
- * overlap). The same for one child or fifteen, so the list keeps one left edge.
- */
-const ROW_INSET = 12;
 /**
  * Claude's default agent type. It says nothing a reader can act on, so a row names
  * only a specialized type, such as `Explore`, `Plan` or a project's own agent.
@@ -104,7 +100,7 @@ export function SubagentTeam({
 			transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
-			<button
+			<TimelineRow at={agents[0]?.launch.createdAt} label="Group started"><button
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
@@ -140,7 +136,7 @@ export function SubagentTeam({
 						open && "rotate-90",
 					)}
 				/>
-			</button>
+			</button></TimelineRow>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -154,7 +150,7 @@ export function SubagentTeam({
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
 						    live line tell a working child apart, so nothing changes shape as it ends. */}
-						<ul className="mt-1 flex min-w-0 flex-col" style={{ paddingLeft: ROW_INSET }}>
+						<ul className="mt-1 flex min-w-0 flex-col">
 							<AnimatePresence initial={false}>
 								{agents.map((agent) => {
 									const agentKey = `${teamKey}:agent:${agent.launch.id}`;
@@ -255,7 +251,7 @@ export function SubagentRowButton({
 	}) {
 	const elapsed = elapsedLabel(agent, now);
 	return (
-		<button
+		<TimelineRow at={agent.launch.createdAt} label="Started"><button
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
@@ -287,7 +283,7 @@ export function SubagentRowButton({
 					)}
 				/>
 			</span>
-		</button>
+		</button></TimelineRow>
 	);
 }
 
@@ -325,8 +321,8 @@ function InlineSubagentRow({
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
-						{/* Indented to the row's text: its padding, the mark, and the gap after it. */}
-						<div className="pb-2.5 pl-6">
+						{/* Expanded event clocks keep the same rail as the team header. */}
+						<div className="pb-2.5">
 							<SubagentTranscript
 								agent={agent}
 								disclosureKey={disclosureKey}

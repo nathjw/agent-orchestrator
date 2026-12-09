@@ -1,3 +1,4 @@
+import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
 import { structuredReportUpdates } from "./WorkerUpdates";
@@ -4441,7 +4442,7 @@ export function Timeline({
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
-		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped })
+		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped, planItems: snapshot.items })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt }
@@ -5520,6 +5521,7 @@ export function Timeline({
 	}
 
 	return (
+		<TimelineClockScope>
 		<ChatOpeningRef.Provider value={chatOpening}>
 		<OpenSubagentContext.Provider value={openSubagent}>
 		{subagentPanel?.container ? createPortal(
@@ -5878,6 +5880,7 @@ export function Timeline({
 		</ChatImageViewerScope>
 		</OpenSubagentContext.Provider>
 		</ChatOpeningRef.Provider>
+		</TimelineClockScope>
 	);
 }
 
@@ -6265,7 +6268,7 @@ const TurnGroup = memo(function TurnGroup({
 		}
 		if (updates.length > 0) return reportsLine(run.key, updates);
 		const namedTitle = isTaskTitleUpdate(item) ? renamedTitle(group.items) : undefined;
-		if (namedTitle) return <TaskNamedLine key={run.key} title={namedTitle} />;
+		if (namedTitle) return <TimelineRow key={run.key} at={item.createdAt}><TaskNamedLine title={namedTitle} /></TimelineRow>;
 		// Reports delivered with a human message or steer are not drawn: the message stands alone.
 		return renderRun(run);
 	};
@@ -6316,7 +6319,7 @@ const TurnGroup = memo(function TurnGroup({
 	const workedDurationMs = outcome?.durationMs !== undefined && outcome.durationMs > 0 ? outcome.durationMs : undefined;
 	// Keep spawned agents and their current status visible after the turn.
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
-	const spawnedLine = spawned.length > 0 ? <SpawnedAgents key="spawned" sessionIds={spawned} /> : null;
+	const spawnedLine = spawned.length > 0 ? <div key="spawned" className="chat-timeline-inset"><SpawnedAgents sessionIds={spawned} /></div> : null;
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => foldedRuns.flatMap(renderWorkerRun);
 	const showsWorked = Boolean(
@@ -6349,6 +6352,7 @@ const TurnGroup = memo(function TurnGroup({
 					data-turn-worked=""
 				>
 					<TurnWorkSummary
+						at={group.liveStartedAt}
 						durationMs={workedDurationMs}
 						open={Boolean(activityDisclosureOverrides[disclosureKey])}
 						onOpenChange={(open) => onActivityDisclosureChange(disclosureKey, open)}
@@ -6392,7 +6396,7 @@ const TurnGroup = memo(function TurnGroup({
 						// Kept in the DOM while it fades, but it never outlasts the turn.
 						data-turn-live-row=""
 					>
-						{workingRow}
+						<TimelineRow at={liveStep?.createdAt ?? group.liveStartedAt} label={liveStep ? "Recorded" : "Started"}>{workingRow}</TimelineRow>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -6401,18 +6405,18 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TurnPlan plan={group.plan} live={group.live} /> : null}
+			{group.plan ? <TimelineRow at={group.planCreatedAt}><TurnPlan plan={group.plan} live={group.live} /></TimelineRow> : null}
 			{/* Changed-files review is a settled result, not live activity. Keep it
 			    below the completed assistant response and its bottom action row. */}
 			{(group.diff || group.artifacts?.length) && group.outcome?.state === "completed" && copyableMessageId ? (
-				<TurnResults
+				<TimelineRow at={group.outcome.completedAt} label="Turn ended"><TurnResults
 					diff={group.diff}
 					reportedArtifacts={group.artifacts}
 					items={group.items}
 					onReview={onOpenFiles}
 					onOpenFile={onOpenFile}
 					onOpenArtifact={onOpenArtifact}
-				/>
+				/></TimelineRow>
 			) : null}
 			{group.live ? <TurnLiveStatus blocked={group.blocked} /> : null}
 			{/* No assistant prose to hang the undo on — still offer it so a tool-only
@@ -6420,6 +6424,7 @@ const TurnGroup = memo(function TurnGroup({
 			    it on its outcome's row instead. */}
 			{!copyableMessageId && !group.live && !endsWithOutcome && canRollback ? (
 				<TurnActions
+					className="chat-timeline-inset"
 					onRollback={() => onRollback(group.turnId as string)}
 					rollbackDisabled={rollbackDisabled}
 				/>
@@ -6438,7 +6443,7 @@ const TurnGroup = memo(function TurnGroup({
 					copyText={copyableMessage?.text}
 					onRollback={canRollback ? () => onRollback(group.turnId as string) : undefined}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={copyableMessage?.createdAt}
+					timestamp={group.outcome.completedAt}
 				/>
 			) : null}
 		</div>
@@ -6466,8 +6471,22 @@ function QueuedMessagesWithReports(props: Parameters<typeof QueuedMessageDock>[0
 }
 
 function TimelineItem(props: Parameters<typeof TimelineItemContent>[0]) {
- const reports = props.item.presentation?.embedded ? structuredReportUpdates(props.item) : undefined;
- return <><TimelineItemContent {...props} />{reports?.length ? <WorkerUpdateRows updates={reports} /> : null}</>;
+	const item = props.item;
+	const reports = item.presentation?.embedded ? structuredReportUpdates(item) : undefined;
+	// Ordinary messages, activities and structured reports own their clocks.
+	// These specialized markers need a clock around their existing content.
+	const special = !compactMessagePresentation(item) && (item.kind === "message"
+		? item.role !== "assistant" && (item.origin !== "human" || Boolean(item.continuation) || Boolean(relayedVia(item)))
+		: item.activityKind === "approval" || item.activityKind === "user_input" || isCompaction(item)
+			|| item.detail?.event === "provider_switch" || isSteer(item) || item.activityKind === "plan");
+	// Pending requests belong to the composer, not an empty timestamp row.
+	if (item.kind === "activity" && (item.detail?.event === "compaction.started"
+		|| ((item.activityKind === "approval" || item.activityKind === "user_input") && item.status === "pending"))) return null;
+	const content = <TimelineItemContent {...props} />;
+	return <>
+		{special ? <TimelineRow id={item.id} at={item.createdAt} important>{content}</TimelineRow> : content}
+		{reports?.length ? <WorkerUpdateRows updates={reports} /> : null}
+	</>;
 }
 
 function TimelineItemContent({
@@ -6787,6 +6806,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
+		a.planCreatedAt === b.planCreatedAt &&
 		sameSubagents(a.subagents, b.subagents) &&
 		a.items.length === b.items.length &&
 		// The items are already identity-stable by the time a group is compared, so a
@@ -6888,6 +6908,7 @@ type TimelineGroup = {
 		 * `not_run`: it ended before the agent started on it (ConversationTurn.notRun).
 		 */
 		state: "completed" | "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
+		completedAt?: string;
 		durationMs?: number;
 		error?: string;
 		usageLimit?: ConversationUsageLimit;
@@ -6899,6 +6920,8 @@ type TimelineGroup = {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, when it made one. */
 	plan?: ConversationPlan;
+	/** The latest retained plan event, before duplicate activity rows are filtered. */
+	planCreatedAt?: string;
 	/** The turn is still running, so its diff and plan can still change. */
 	live?: boolean;
 	liveStartedAt?: string;
@@ -7365,7 +7388,18 @@ function openingTurnSettled(snapshot: ConversationSnapshot, controllerStopped: b
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false }: { controllerStopped?: boolean } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, {
+	controllerStopped = false,
+	planItems = snapshot.items,
+}: { controllerStopped?: boolean; planItems?: readonly ConversationItem[] } = {}): TimelineGroup[] {
+	// The visible items omit plans already carried by their turn. Retain their
+	// actual event times separately; turn lifecycle clocks are not substitutes.
+	const latestPlans = new Map<string, ConversationActivity>();
+	for (const item of planItems) {
+		if (item.kind !== "activity" || item.activityKind !== "plan" || !item.turnId || item.detail?.superseded) continue;
+		const previous = latestPlans.get(item.turnId);
+		if (!previous || item.sequence > previous.sequence) latestPlans.set(item.turnId, item);
+	}
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -7438,6 +7472,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.artifacts = turn.artifacts;
 		// A later turn or run carries a newer copy of a list that spans turns.
 		group.plan = turn.plan?.steps.length && !turn.plan.superseded ? turn.plan : undefined;
+		group.planCreatedAt = group.plan ? latestPlans.get(group.turnId)?.createdAt : undefined;
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
 		group.liveStartedAt = turn.startedAt ?? turn.requestedAt;
@@ -7465,6 +7500,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.accountSwitched = group.items.some((item) => item.kind === "activity" && item.detail?.event === "account.switched");
 		group.outcome = {
 			state: turn.notRun ? "not_run" : turn.state,
+			completedAt: turn.completedAt,
 			usageLimit: turn.usageLimit,
 			// A turn that never started did no work to time: one refused, or a
 			// queued one a Stop or a switch ended before it was sent.
@@ -7602,6 +7638,7 @@ function splitAtSteers(group: TimelineGroup): TimelineGroup[] {
 			turnId: group.turnId,
 			anchor: first.sequence,
 			items,
+			liveStartedAt: Number.isFinite(startedAt) ? new Date(startedAt).toISOString() : undefined,
 			outcome: {
 				state: "completed" as const,
 				durationMs:

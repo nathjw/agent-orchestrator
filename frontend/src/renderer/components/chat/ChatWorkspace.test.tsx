@@ -544,7 +544,7 @@ describe("HumanMessage attachments", () => {
 });
 
 describe("Chat message timestamps", () => {
-	it("exposes user and assistant sent times as 24-hour hover labels", () => {
+	it("exposes user and assistant times in a visible 24-hour rail", () => {
 		const today = new Date().toISOString();
 		const user = { ...humanMessage("user message"), createdAt: today };
 		const assistant = {
@@ -561,7 +561,12 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getAllByLabelText(/^Sent \d{2}:\d{2}$/)).toHaveLength(2);
+		for (const time of screen.getAllByLabelText(/^(Sent|Recorded) /)) {
+			expect(time).toBeVisible();
+			expect(time).toHaveAttribute("datetime", today);
+			expect(time.lastElementChild).toHaveTextContent(/^\d{2}:\d{2}$/);
+			expect(time).toHaveAttribute("data-important", "true");
+		}
 	});
 
 	it("labels yesterday and older messages with calendar dates", () => {
@@ -591,8 +596,13 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		const times = screen.getAllByLabelText(/^Recorded /);
+		expect(times).toHaveLength(2);
+		for (const [index, time] of times.entries()) {
+			expect(time).toBeVisible();
+			expect(time).toHaveAttribute("datetime", messages[index]!.createdAt);
+			expect(time.children).toHaveLength(2);
+		}
 	});
 });
 
@@ -1456,6 +1466,37 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("search_issues")).toBeInTheDocument();
 	});
 
+	it("retains the plan event clock when its activity is filtered and later updates arrive", () => {
+		const turnId = "plan-clock";
+		const at = "2026-12-08T01:00:00Z";
+		const firstPlanAt = "2026-12-08T01:01:00Z";
+		const nextPlanAt = "2026-12-08T01:02:00Z";
+		const plan = { steps: [{ text: "Check timestamp provenance", status: "in_progress" as const }] };
+		const prompt: ConversationMessage = { ...humanMessage("Review the plan"), id: "plan-prompt", turnId, sequence: 1, createdAt: at };
+		const activity: ConversationActivity = {
+			kind: "activity", id: "plan-one", turnId, sequence: 2, revision: 0,
+			activityKind: "plan", status: "completed", summary: "Updated plan", detail: plan, createdAt: firstPlanAt,
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty, latestSequence: 2, controller: { state: "busy" },
+			turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at, plan }],
+			items: [prompt, activity],
+		};
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const planRow = () => screen.getByRole("region", { name: "Agent plan" }).closest("[data-timestamp-row]")!;
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(1);
+		expect(planRow().querySelector("time")).toHaveAttribute("datetime", firstPlanAt);
+
+		// The checklist is unchanged; only a newer hidden activity supplies a new clock.
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, latestSequence: 3, items: [prompt, activity, { ...activity, id: "plan-two", sequence: 3, createdAt: nextPlanAt }] }} />);
+		expect(planRow().querySelector("time")).toHaveAttribute("datetime", nextPlanAt);
+
+		// An older page without the plan event cannot borrow the prompt/turn clock.
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, items: [prompt] }} />);
+		expect(planRow().querySelector("time")).toBeNull();
+		expect(within(planRow() as HTMLElement).getByLabelText("Time unavailable")).toBeVisible();
+	});
+
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
 		const user = userEvent.setup();
 		const turnId = "live-turn-plan";
@@ -1876,6 +1917,8 @@ describe("ChatWorkspace timeline", () => {
 
 		// Read the transcript in document order: the work before the steer settles into
 		// its own Worked row, and the steer opens a fresh live turn for the reply.
+		const worked = screen.getByRole("button", { name: /Worked for/ });
+		expect(worked.closest("[data-timestamp-row]")?.querySelector("time")).toHaveAttribute("datetime", new Date(at).toISOString());
 		const text = screen.getByRole("log").textContent ?? "";
 		const positions = [
 			"Run the unit tests",

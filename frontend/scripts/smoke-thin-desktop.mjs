@@ -1,3 +1,4 @@
+import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timestamps-fixture.mjs";
 import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
 import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
@@ -204,10 +205,13 @@ const messageIntentsFocus = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_ONLY === "
 const messageIntentsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_INTENTS_BASELINE === "1";
 const messageRowsFocus = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_ONLY === "1";
 const messageRowsBaseline = process.env.AO_THIN_SMOKE_MESSAGE_ROWS_BASELINE === "1";
-const coordinationFocus = messageHistoryFocus || messageIntentsFocus || messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
+const chatTimestampsFocus = process.env.AO_THIN_SMOKE_CHAT_TIMESTAMPS_ONLY === "1";
+const chatTimestampsBaseline = process.env.AO_THIN_SMOKE_CHAT_TIMESTAMPS_BASELINE === "1";
+const coordinationFocus = chatTimestampsFocus || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || process.env.AO_THIN_SMOKE_COORDINATION_ONLY === "1";
 const coordinationBaseline = process.env.AO_THIN_SMOKE_COORDINATION_BASELINE === "1";
 let coordinationPhase = 0;
 function coordinationConversation() {
+ if (chatTimestampsFocus) return chatTimestampsConversation(coordinationPhase);
  if (messageHistoryFocus) return messageHistoryConversation(coordinationPhase);
  if (messageIntentsFocus) return messageIntentsConversation(coordinationPhase);
 	if (messageRowsFocus) return messageRowsConversation(coordinationPhase);
@@ -1075,7 +1079,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1836,6 +1840,13 @@ try {
 		assert.equal(requests.some(([method, path]) => method === "POST" && /\/conversation\/(messages|steer)$/.test(path)), false);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "Batched PR feedback", baseline: feedbackBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (chatTimestampsFocus) {
+		await verifyChatTimestamps({ page, app, expect, evidence, join, baseline: chatTimestampsBaseline, setPhase: phase => { coordinationPhase = phase; } });
+		assert.equal(requests.some(([method, path]) => method === "POST" && /\/conversation\/(messages|steer)$/.test(path)), false);
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "Chat timestamp rail", baseline: chatTimestampsBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
 		return;
 	}
 	if (messageHistoryFocus) {

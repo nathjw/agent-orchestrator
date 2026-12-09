@@ -51,6 +51,8 @@ export type Subagent = {
 	steps: ConversationActivity[];
 	state: SubagentState;
 	report?: string;
+	/** Exact handback event time, absent for reports only embedded in launch output. */
+	reportCreatedAt?: string;
 	/** Why a launch failed, as the provider said it. */
 	error?: string;
 	startedAt: number;
@@ -169,6 +171,7 @@ export function readSubagent(
 			...base,
 			state: "done",
 			report: stringOf(launchInput(handback).message),
+			reportCreatedAt: handback.createdAt,
 			endedAt: timeOf(handback.createdAt),
 		};
 	}

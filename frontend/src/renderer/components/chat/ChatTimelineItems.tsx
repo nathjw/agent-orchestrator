@@ -1,3 +1,4 @@
+import { TimelineRow } from "./TimelineTimestamp";
 import { ArtifactLinkMedia } from "./ArtifactLinkMedia";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { useUiStore } from "../../stores/ui-store";
@@ -196,17 +197,6 @@ import {
 	type TurnDiff,
 } from "../../types/conversation";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
-
-const timeFormatter = new Intl.DateTimeFormat(undefined, {
-	hour: "2-digit",
-	minute: "2-digit",
-	hourCycle: "h23",
-});
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
-	month: "short",
-	day: "numeric",
-	year: "numeric",
-});
 
 const ORIGIN_REPORT_COLLAPSE_AT = 600;
 const ORIGIN_REPORT_PREVIEW_LENGTH = 240;
@@ -645,7 +635,11 @@ const TURN_OUTCOME_COPY = {
  * like a short reply (mark, what happened, the provider's reason) so a stopped or
  * failed turn keeps the outline of every other turn.
  */
-export function TurnOutcome({
+export function TurnOutcome(props: Parameters<typeof TurnOutcomeContent>[0]) {
+	return <TimelineRow at={props.timestamp} label="Ended"><TurnOutcomeContent {...props} /></TimelineRow>;
+}
+
+function TurnOutcomeContent({
 	state,
 	error,
 	failureCode,
@@ -656,7 +650,6 @@ export function TurnOutcome({
 	copyText,
 	onRollback,
 	rollbackDisabled,
-	timestamp,
 }: {
 	state: "recovered" | "interrupted" | "failed" | "unknown" | "not_run";
 	error?: string;
@@ -686,7 +679,6 @@ export function TurnOutcome({
 					copyText={copyText}
 					onRollback={onRollback}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={timestamp}
 				/>
 			</div>
 		);
@@ -712,7 +704,6 @@ export function TurnOutcome({
 						copyText={copyText}
 						onRollback={onRollback}
 						rollbackDisabled={rollbackDisabled}
-						timestamp={timestamp}
 					/>
 				) : null}
 			</div>
@@ -762,7 +753,6 @@ export function TurnOutcome({
 				copyText={copyText}
 				onRollback={onRollback}
 				rollbackDisabled={rollbackDisabled}
-				timestamp={timestamp}
 			/>
 		</div>
 	);
@@ -853,13 +843,13 @@ interface TurnActionsProps {
 	onRollback?: () => void;
 	/** Keep rollback mounted but inert while another turn is active. */
 	rollbackDisabled?: boolean;
-	/** When the answer was written, revealed on hover of the enclosing `group/message`. */
+	/** Exact turn completion time, used by the outcome row. */
 	timestamp?: string;
 }
 
 /**
- * The row a turn closes on: retry, copy, roll back, then the time on hover. How
- * long the turn ran heads it instead, in "Worked for".
+ * The row a turn closes on: retry, copy and roll back. Recorded times live on
+ * the transcript rail; elapsed time remains in "Worked for".
  *
  * Every ending shares it — a finished answer, a tool-only turn, a stopped or failed
  * one — so the controls are always in the same place. The negative margin is on the
@@ -871,11 +861,9 @@ export function TurnActions({
 	copyText,
 	onRollback,
 	rollbackDisabled = false,
-	timestamp,
 	className,
 }: TurnActionsProps & { className?: string }) {
 	if (!retry && copyText === undefined && !onRollback) return null;
-	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
 			<div className="-ml-1.5 flex h-7 items-center gap-0.5" data-turn-actions="">
@@ -907,14 +895,6 @@ export function TurnActions({
 					</Tooltip>
 				) : null}
 				<TurnForkButton />
-				{time ? (
-					<span
-						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-150 ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
-						aria-label={`Sent ${time}`}
-					>
-						{time}
-					</span>
-				) : null}
 			</div>
 			{retry?.error ? (
 				<p role="alert" className="text-pretty text-xs leading-snug text-destructive">
@@ -1068,23 +1048,6 @@ export function LiveWorkingMark() {
 	return <ResponseSpinner />;
 }
 
-export function formatTime(iso: string): string {
-	const parsed = new Date(iso);
-	return Number.isNaN(parsed.getTime()) ? "" : timeFormatter.format(parsed);
-}
-
-function formatMessageTimestamp(iso: string, now = new Date()): string {
-	const parsed = new Date(iso);
-	if (Number.isNaN(parsed.getTime())) return "";
-
-	const messageDay = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
-	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-	const daysAgo = Math.round((today - messageDay) / 86_400_000);
-	if (daysAgo === 0) return timeFormatter.format(parsed);
-	if (daysAgo === 1) return `Yesterday · ${timeFormatter.format(parsed)}`;
-	return dateFormatter.format(parsed);
-}
-
 /* -------------------------------------------------------------------------- */
 /* messages                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -1094,14 +1057,6 @@ export function humanBubbleClass(queued?: boolean): string {
 	return cn(
 		"cursor-chat-human-message w-fit max-w-[90%] rounded-[10px] px-3 py-2.5 text-sm leading-[1.55]",
 		queued ? "border border-dashed border-border-strong bg-transparent text-muted-foreground" : "bg-raised text-foreground",
-	);
-}
-
-export function MessageTimestamp({ createdAt }: { createdAt: string }) {
-	return (
-		<span className="shrink-0 px-0.5 text-caption tabular-nums text-muted-foreground/75" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
-			{formatMessageTimestamp(createdAt)}
-		</span>
 	);
 }
 
@@ -1148,7 +1103,11 @@ export function humanVisibleText(text: string): string {
 	return text.slice(0, reportStart);
 }
 
-export function HumanMessage({
+export function HumanMessage(props: Parameters<typeof HumanMessageContent>[0]) {
+	return <TimelineRow at={props.message.createdAt} label="Recorded" important id={props.message.id}><HumanMessageContent {...props} /></TimelineRow>;
+}
+
+function HumanMessageContent({
 	message,
 	sessionId,
 	apiBaseUrl = getApiBaseUrl(),
@@ -1321,7 +1280,6 @@ export function HumanMessage({
 				<div className={actionRowClass}>
 					{status ? <div className="mr-1 flex items-center">{status}</div> : null}
 					<div className={cn("flex items-center gap-2", !status && "opacity-0 transition-opacity duration-150 ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none")}>
-						<MessageTimestamp createdAt={message.createdAt} />
 						{onEdit && onEditStart && message.turnId ? (
 							<Button
 								type="button"
@@ -1383,11 +1341,9 @@ export function OriginMessage({ message, sessionId, queued, apiBaseUrl = getApiB
 
 function AutomationMessageFrame({
 	label,
-	createdAt,
 	children,
 }: {
 	label: ReactNode;
-	createdAt: string;
 	children: ReactNode;
 }) {
 	return (
@@ -1395,7 +1351,6 @@ function AutomationMessageFrame({
 			<div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
 				<CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
 				<span className="min-w-0 truncate">{label}</span>
-				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatTime(createdAt)}</span>
 			</div>
 			{children}
 		</div>
@@ -1416,7 +1371,11 @@ function AutomationExpandButton({ expanded, onClick }: { expanded: boolean; onCl
 }
 
 /** The agent's prose. Streaming is represented by text arriving in place. */
-export function AssistantMessage({
+export function AssistantMessage(props: Parameters<typeof AssistantMessageContent>[0]) {
+	return <TimelineRow at={props.message.createdAt} label="Sent" id={props.message.id}><AssistantMessageContent {...props} /></TimelineRow>;
+}
+
+function AssistantMessageContent({
 	message,
 	showCopy = false,
 	live = false,
@@ -1458,13 +1417,12 @@ export function AssistantMessage({
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
 				// fragment the provider emitted while working. Copy and rollback stay
-				// visible; only the wall-clock time reveals on hover.
+				// visible; the recorded clock lives in the left rail.
 				<TurnActions
 					className="mt-1"
 					copyText={copyReady ? message.text : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
-					timestamp={message.createdAt}
 				/>
 			) : null}
 		</div>
@@ -1779,6 +1737,8 @@ export function ActivityRow({
 	// Task lifecycle receipts feed the background-command panel. The launch
 	// tool remains in the transcript; each event need not add another work row.
 	if (isBackgroundTaskEvent(activity)) return null;
+	if (activity.activityKind === "mcp_tool" && aoToolView(activity)?.hidden) return null;
+	if (activity.activityKind === "reasoning" && !(activity.detail?.text ?? activity.detail?.reason)) return null;
 	if (compactMessagePresentation(activity)) return <MessageItemRow item={activity} />;
 	if (activity.activityKind === "mcp_tool") content = <McpToolRow activity={activity} />;
 	else if (activity.activityKind === "auto_review") content = <AutoReviewRow activity={activity} />;
@@ -1803,11 +1763,13 @@ export function ActivityRow({
 	else if (artifactRef) content = <ArtifactEventPresentation id={activity.id} artifact={artifactRef} />;
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
-	if (!toolActivity) return content;
+	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt} important={activity.activityKind !== "reasoning" && activity.activityKind !== "plan"}>{content}</TimelineRow> : null;
 	return (
+		<TimelineRow id={activity.id} at={activity.createdAt} important={activity.status === "failed"} enabled={!repeats?.length}>
 		<ActivityTransition value={`${activity.revision}:${activity.summary}:${activity.status}`} enter={entering}>
 			{content}
 		</ActivityTransition>
+		</TimelineRow>
 	);
 }
 
@@ -1978,7 +1940,7 @@ function GenericActivityRow({
 						: "group/activity border-t border-border first:border-t-0",
 			)}
 		>
-			<Pressable
+			<TimelineRow at={repeats[0]?.createdAt} label="Group started" enabled={repeats.length > 0}><Pressable
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
 				aria-expanded={hasBody ? open : undefined}
@@ -2083,7 +2045,7 @@ function GenericActivityRow({
 						)}
 					/>
 				) : null}
-			</Pressable>
+			</Pressable></TimelineRow>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
@@ -2094,21 +2056,17 @@ function GenericActivityRow({
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden rounded-lg"
 					>
-						{repeats.length > 0 ? (
-							<div className="flex flex-col gap-1">
-								{/* The row itself is the last call's target; each earlier call's
-								    output is its own, so a reveal finds and marks that call. */}
-								{repeats.map((each) => (
-									<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
+						<div className="flex flex-col gap-1">
+							{/* Keep each call's output keyed across grouping changes, so a
+							    running repeat cannot replace selected text in an earlier call. */}
+							{[...repeats, activity].map((each) => (
+								<TimelineRow key={each.id} id={each.id} at={each.createdAt} enabled={repeats.length > 0}>
+									<div className="min-w-0" data-chat-activity-id={each.id !== activity.id ? each.id : undefined}>
 										<GenericActivityBody activity={each} />
 									</div>
-								))}
-								<GenericActivityBody activity={activity} />
-
-							</div>
-						) : (
-							<GenericActivityBody activity={activity} />
-						)}
+								</TimelineRow>
+							))}
+						</div>
 					</motion.div>
 				) : null}
 			</AnimatePresence>
@@ -2509,8 +2467,7 @@ function ActivityState({
 		);
 	}
 	// Everything else settled fine, which is the boring majority. A chevron on
-	// hover is the whole affordance; a duration or timestamp on every row builds a
-	// column of numbers nobody reads.
+	// hover reinforces the disclosure affordance.
 	if (hasBody && showDisclosure) {
 		return (
 			<ChevronRight
@@ -3579,7 +3536,6 @@ export function SteerMessage({
 			{automationSteer ? (
 				<AutomationMessageFrame
 					label={<>[from {senderHref ? <SessionLabelLink href={senderHref}>{senderLabel}</SessionLabelLink> : senderLabel}]</>}
-					createdAt={activity.createdAt}
 				>
 					{automationBody}
 				</AutomationMessageFrame>

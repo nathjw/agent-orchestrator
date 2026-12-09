@@ -66,14 +66,14 @@ describe("ChatWorkspace refused login", () => {
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();
 		// The status is the message's own: it leads one row under the bubble, with the
-		// time and the copy button after it, rather than a line the actions cover.
+		// copy button after it. The recorded time stays in the left rail.
 		const line = screen.getByTestId("login-status");
 		expect(line).toHaveTextContent("Queued");
 		expect(line.closest("[data-chat-message-id]")).toBeInTheDocument();
 		expect(line.closest("[data-turn-outcome]")).toBeNull();
 		const row = line.parentElement!.parentElement!;
 		expect(row).toContainElement(screen.getByRole("button", { name: "Copy user message" }));
-		expect(within(row).getByLabelText(/^Sent /)).toBeInTheDocument();
+		expect(within(line.closest("[data-timestamp-row]") as HTMLElement).getByLabelText(/^Recorded /)).toBeVisible();
 		// The CLI's advice means nothing here, so it is not shown at all, and the
 		// turn has no failure card, no retry row and no banner repeating the login.
 		expect(screen.queryByText(CLI_ADVICE)).toBeNull();

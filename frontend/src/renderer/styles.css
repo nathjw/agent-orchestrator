@@ -5746,3 +5746,37 @@ body.is-pane-dragging webview {
 		transition: none;
 	}
 }
+
+/* A single, quiet clock column shared by transcript rows and disclosure headers. */
+.chat-timed-row {
+	--chat-clock-width: 2.75rem;
+	display: grid;
+	grid-template-columns: var(--chat-clock-width) minmax(0, 1fr);
+	column-gap: 0.5rem;
+	min-width: 0;
+}
+.chat-timestamp {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	align-self: start;
+	padding-top: 0.25rem;
+	line-height: 1.25;
+	color: color-mix(in oklab, var(--muted-foreground) 75%, transparent);
+	white-space: nowrap;
+	transition: color 150ms ease-out, opacity 150ms ease-out;
+}
+.chat-timestamp-date { white-space: normal; text-align: end; }
+.chat-timestamp[data-date-visible="false"] > .chat-timestamp-date { display: none; }
+.chat-timestamp[data-clock-visible="false"] { opacity: 0; }
+.chat-timed-row:hover > .chat-timestamp,
+.chat-timed-row:focus-within > .chat-timestamp { opacity: 1; }
+.chat-timed-row:hover > .chat-timestamp,
+.chat-timed-row:focus-within > .chat-timestamp { color: var(--color-foreground); }
+.chat-timeline-inset { padding-inline-start: 3.25rem; }
+@media (prefers-reduced-motion: reduce) {
+	.chat-timestamp { transition: none; }
+}
+
+/* Deduplicated artifact presentations can legitimately render no content. */
+.chat-timed-row:has(> .chat-timed-content:empty) { display: none; }
