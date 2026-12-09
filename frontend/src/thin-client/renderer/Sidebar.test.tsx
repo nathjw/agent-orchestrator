@@ -226,7 +226,7 @@ it("puts board, work queue, artifacts and the orchestrator before status-ordered
 });
 
 it.each([
-	["Building", { kanbanColumn: "building", activity: { state: "active", lastActivityAt: "" } }, "bg-status-working"],
+	["Building", { kanbanColumn: "building" }, "bg-status-working"],
 	["Validating", { kanbanColumn: "validating" }, "bg-status-validating"],
 	["In review", { kanbanColumn: "needs_review", scmStatus: "pr_open" }, "bg-status-in-review"],
 	["Ready", { kanbanColumn: "ready", scmStatus: "mergeable" }, "bg-status-ready"],
@@ -239,7 +239,6 @@ it.each([
 	setup({ workspaces: [{ id: "p", name: "P", hostId: "b", path: "/p", sessions: [task] }], activeSessionId: task.id });
 	const dot = screen.getByRole("button", { name: title }).querySelector("[data-session-status]");
 	expect(dot).toHaveClass("rounded-full", color);
-	if (task.activity?.state === "active") expect(dot).toHaveClass("animate-status-pulse");
 });
 
 it.each(["completed", "on_hold"] as const)("reveals the selected %s task", (taskLifecycle) => {
@@ -589,4 +588,33 @@ it("does not lose sessions with cyclic or self-referencing ancestry", () => {
 		forkSession("a", "b"), forkSession("b", "a"), forkSession("self", "self"),
 	] }] });
 	for (const name of ["a", "b", "self"]) expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+});
+
+// The summary belongs to the host-qualified task, not the selected agent tab.
+it.each([false, true])("spins for a task agent with standalone=%s and stops when it idles", (standalone) => {
+	const props = setup();
+	const workspaces = props.workspaces.map((workspace) => ({
+		...workspace,
+		...(standalone ? { id: STANDALONE_WORKSPACE_ID, kind: "standalone" as const } : {}),
+		sessions: workspace.sessions.map((session) => ({ ...session, hasActiveTaskAgent: workspace.hostId === "a" })),
+	}));
+	props.rerender({ workspaces });
+	const spinner = (name: string) => screen.getByRole("button", { name }).querySelector("[data-session-spinner]");
+	expect(spinner("Agent A")).toBeInTheDocument();
+	expect(spinner("Agent B")).not.toBeInTheDocument();
+	fireEvent.click(screen.getByRole("button", { name: "Search" }));
+	fireEvent.change(screen.getByRole("textbox", { name: "Search projects and sessions" }), { target: { value: "Agent A" } });
+	expect(spinner("Agent A")).toBeInTheDocument();
+	props.rerender({ workspaces: workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...session, hasActiveTaskAgent: false })) })) });
+	expect(spinner("Agent A")).not.toBeInTheDocument();
+	expect(screen.getByRole("button", { name: "Agent A" }).querySelector("[data-session-status]")).toHaveClass("rounded-full");
+});
+
+it.each([
+	{ activity: { state: "active", lastActivityAt: "" } },
+	{ provisionState: "provisioning" },
+] satisfies Partial<WorkspaceSession>[])("spins for the lead’s own activity: %j", (extra) => {
+	const props = setup();
+	props.rerender({ workspaces: props.workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...session, ...extra })) })) });
+	expect(screen.getByRole("button", { name: "Agent A" }).querySelector("[data-session-spinner]")).toBeInTheDocument();
 });

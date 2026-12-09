@@ -4139,3 +4139,22 @@ func TestSessionsAPIExposesForkAncestryWithoutTaskOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsAPIExposesTaskAgentActivitySummary(t *testing.T) {
+	svc := newFakeSessionService()
+	session := svc.sessions["ao-1"]
+	session.HasActiveTaskAgent = true
+	svc.sessions["ao-1"] = session
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/sessions?project=ao", "")
+	if status != http.StatusOK {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	var response struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	mustJSON(t, body, &response)
+	if len(response.Sessions) != 1 || response.Sessions[0]["hasActiveTaskAgent"] != true {
+		t.Fatalf("missing summary: %s", body)
+	}
+}

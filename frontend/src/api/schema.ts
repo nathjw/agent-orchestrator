@@ -2587,7 +2587,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List sessions with display facts and fork ancestry */
+        /** List sessions with display facts, task-agent activity and fork ancestry */
         get: operations["listSessions"];
         put?: never;
         /** Spawn a new agent session */
@@ -6565,6 +6565,7 @@ export interface components {
             displayStatus: "Working" | "Blocked" | "Needs input" | "Exited" | "No signal" | "Interrupted" | "Idle" | "Fixing CI failures" | "Addressing comments" | "Review scheduled" | "Reviewing" | "Retrying review" | "Draft" | "Awaiting review" | "Review failed" | "Review cancelled" | "CI failing" | "Merge conflicts" | "Commented" | "Changes requested" | "Mergeable" | "Approved" | "Merged" | "Closed without merge" | "Terminated";
             forkSourceSessionId?: string;
             harness?: string;
+            hasActiveTaskAgent?: boolean;
             /** Format: date-time */
             hibernatedAt?: null | string;
             id: string;

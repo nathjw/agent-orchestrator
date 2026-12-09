@@ -183,6 +183,8 @@ const cloneCheckout = "/clones/pending-project";
 const cloneRemote = "https://example.test/pending-project.git";
 const globalSettingsFocus = process.env.AO_THIN_SMOKE_SETTINGS_ONLY === "1";
 const projectMenuFocus = process.env.AO_THIN_SMOKE_PROJECT_MENU_ONLY === "1";
+const taskActivityFocus = process.env.AO_THIN_SMOKE_TASK_ACTIVITY_ONLY === "1";
+const taskActivityBaseline = process.env.AO_THIN_SMOKE_TASK_ACTIVITY_BASELINE === "1";
 const sessionAgentsFocus = process.env.AO_THIN_SMOKE_SESSION_AGENTS_ONLY === "1";
 const sessionAgentsBaseline = process.env.AO_THIN_SMOKE_SESSION_AGENTS_BASELINE === "1";
 const goalFocus = process.env.AO_THIN_SMOKE_GOAL_ONLY === "1";
@@ -322,7 +324,12 @@ await new Promise((resolve) => rtcSentinel.bind(0, "127.0.0.1", resolve));
 let generalAgents = [{ name: "Cross check", harness: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } }];
 let defaultInterface = "chat";
 let projectArchived = false;
-const taskAgents = [];
+const taskAgents = taskActivityFocus ? [{
+	id: "smoke-extra-1", taskParentId: "smoke-session", projectId: "smoke-project",
+	harness: "codex", mode: "chat", kind: "task_agent", displayName: "Cross check",
+	status: "working", statusReadiness: "ready", activity: { state: "active" },
+	isTerminated: false, workspacePublished: true, createdAt: "2026-11-21T00:00:00Z", updatedAt: "2026-11-21T00:00:00Z",
+}] : [];
 const archivedSessionIds = new Set();
 let projectConfig = {
 	worker: { agent: "codex", agentConfig: { model: "fixture-model", effort: "low", permissions: "auto" } },
@@ -771,7 +778,7 @@ const server = createServer(async (req, res) => {
 					terminalHandleId: "smoke-pty",
 					displayName: "Smoke terminal",
 				},
-			].map((session) => ({ ...session, artifactFiles: ["smoke-session","smoke-standalone"].includes(session.id) ? session.artifactFiles : [], prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
+			].map((session) => ({ ...session, hasActiveTaskAgent: taskAgents.some(agent => agent.taskParentId === session.id && !agent.isTerminated && !agent.taskAgentArchived && agent.activity?.state === "active"), artifactFiles: ["smoke-session","smoke-standalone"].includes(session.id) ? session.artifactFiles : [], prs: session.id === "smoke-session" ? session.prs : [], isTerminated: archivedSessionIds.has(session.id) })),
 		});
 	if (path === "/api/v1/sessions/smoke-terminal")
 		return send({
@@ -1102,7 +1109,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1208,6 +1215,25 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if (taskActivityFocus) {
+  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+  const row = page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true });
+  const child = page.getByRole("tab", { name: "Cross check", exact: true });
+  await expect(child.getByLabel("Agent working")).toBeVisible();
+  await expect(row.locator("[data-session-spinner]")).toHaveCount(taskActivityBaseline ? 0 : 1);
+  await expect(page.getByRole("complementary").locator("[data-session-spinner]")).toHaveCount(taskActivityBaseline ? 0 : 1);
+  await page.screenshot({ path: join(evidence, `task-activity-${taskActivityBaseline ? "before" : "after"}.png`) });
+  if (!taskActivityBaseline) {
+   taskAgents[0].activity = { state: "idle" };
+   await expect(child.getByLabel("Agent working")).toHaveCount(0);
+   await expect(row.locator("[data-session-spinner]")).toHaveCount(0, { timeout: 25000 });
+   await expect(row.locator("[data-session-status]")).toHaveClass(/rounded-full/);
+   await page.screenshot({ path: join(evidence, "task-activity-idle.png") });
+  }
+  assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ scope: "Task agent sidebar activity", baseline: taskActivityBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+  return;
+ }
  if(queueDependenciesFocus){
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
   await expect(page.getByRole("heading",{name:/Work queue/})).toBeVisible();
@@ -3139,7 +3165,8 @@ try {
 		const nav = page.getByRole("complementary");
 		const rows = await artifactRow.evaluate(row => Array.from(row.closest("ul").querySelectorAll("button")).map(button => button.textContent));
 		assert.deepEqual(rows, ["Board", "Work queue", "Artifacts", "Orchestrator", "Smoke recently active", "Smoke pinned", "Smoke agent", "Smoke terminal", "Smoke validating", "Smoke in review", "Smoke ready", "Completed (1)"]);
-		for (const [label, color] of [["Smoke recently active", "bg-status-working"], ["Smoke validating", "bg-status-validating"], ["Smoke in review", "bg-status-in-review"], ["Smoke ready", "bg-status-ready"]]) {
+		await expect(nav.getByRole("button", { name: "Smoke recently active", exact: true }).locator("[data-session-spinner]")).toBeVisible();
+		for (const [label, color] of [["Smoke validating", "bg-status-validating"], ["Smoke in review", "bg-status-in-review"], ["Smoke ready", "bg-status-ready"]]) {
 			await expect(nav.getByRole("button", { name: label, exact: true }).locator("[data-session-status]")).toHaveClass(new RegExp(color));
 		}
 		await expect(nav.getByRole("button", { name: "Smoke merged", exact: true })).toHaveCount(0);

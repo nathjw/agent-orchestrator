@@ -692,6 +692,8 @@ func (r SessionRecord) ControllerOwner() SessionControllerOwner {
 // plus derived display facts. None of Status, SCMStatus, or KanbanColumn is
 // persisted.
 type Session struct {
+	// HasActiveTaskAgent is derived for session lists, never persisted.
+	HasActiveTaskAgent bool `json:"-"`
 	// ForkSourceSessionID is read-only ancestry, separate from task ownership.
 	ForkSourceSessionID SessionID `json:"-"`
 	NeedsResume         bool      `json:"needsResume"`
