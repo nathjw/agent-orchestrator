@@ -59,7 +59,11 @@ ORDER BY created_at,id;
 SELECT * FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id;
 
 -- name: ListWorkQueueFollowupOwners :many
-SELECT * FROM work_queue_items WHERE project_id=? AND id IN (SELECT item_id FROM work_queue_followup_owners) ORDER BY created_at,id;
+-- Correlate ownership to this project's items instead of building the ownership
+-- list for every project on each scheduler wake-up.
+SELECT * FROM work_queue_items WHERE project_id=?
+AND EXISTS (SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=work_queue_items.id)
+ORDER BY created_at,id;
 
 -- name: CancelCompletedWorkQueueFollowup :execrows
 UPDATE work_queue_items SET cancel_requested=TRUE,runtime_failures=0,revision=revision+1,updated_at=sqlc.arg(now)

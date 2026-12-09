@@ -130,12 +130,17 @@ func (q *Queries) BeginCoordinationWake(ctx context.Context, arg BeginCoordinati
 }
 
 const coordinationChatTurn = `-- name: CoordinationChatTurn :one
-WITH RECURSIVE delivered_turn(id, depth) AS (
-    SELECT t.id, 0 FROM conversation_turns t
-    WHERE ((?1 <> '' AND EXISTS (
-        SELECT 1 FROM conversation_messages m WHERE m.turn_id = t.id AND m.role = 'user'
-        AND m.client_message_id = ?1))
-        OR (?2 <> '' AND t.id = ?2)) AND
+WITH RECURSIVE candidate_turn(id) AS (
+    SELECT m.turn_id FROM conversation_messages m
+    WHERE m.role = 'user' AND m.client_message_id <> ''
+      AND m.client_message_id = ?1
+    UNION
+    SELECT t.id FROM conversation_turns t
+    WHERE ?2 <> '' AND t.id = ?2
+), delivered_turn(id, depth) AS (
+    SELECT t.id, 0 FROM candidate_turn candidate
+    JOIN conversation_turns t ON t.id = candidate.id
+    WHERE
         (t.handled_by_session_id = ?3 OR EXISTS(
             SELECT 1 FROM conversations c WHERE c.id = t.conversation_id AND
             (c.session_id = ?3 OR c.current_session_id = ?3)))
@@ -153,7 +158,7 @@ ORDER BY delivered_turn.depth DESC LIMIT 1
 `
 
 type CoordinationChatTurnParams struct {
-	ClientMessageID interface{}
+	ClientMessageID string
 	TurnID          interface{}
 	SessionID       domain.SessionID
 }
@@ -168,6 +173,8 @@ type CoordinationChatTurnRow struct {
 	ResultExcerpt interface{}
 }
 
+// Find the delivered IDs first. Testing a correlated EXISTS against every
+// historical turn makes even an idle receipt check scan the whole archive.
 func (q *Queries) CoordinationChatTurn(ctx context.Context, arg CoordinationChatTurnParams) (CoordinationChatTurnRow, error) {
 	row := q.db.QueryRowContext(ctx, coordinationChatTurn, arg.ClientMessageID, arg.TurnID, arg.SessionID)
 	var i CoordinationChatTurnRow
