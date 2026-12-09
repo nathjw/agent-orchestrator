@@ -102,3 +102,10 @@ Retries use the same operation identity and complete child. The native API
 atomically publishes the initial seed. A corrupt/incomplete or conflicting child
 is left untouched and refused; recovery never rewrites provider storage. Restart
 uses the durable branch manifest and cannot fall back to an empty DSH session.
+
+A failed switch away restores the transferred branch's complete policy, including
+its verified digest, model binding and refusal of empty-session fallback. Branch
+reactivation uses the same durable binding. The request guard applies to the
+transferred parent; native DSH subagents use their own authorization and model
+policy. Separately forked AO tasks are new native conversations and do not inherit
+this parent's strict-transfer guarantee.

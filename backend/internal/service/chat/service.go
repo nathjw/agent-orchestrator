@@ -878,23 +878,17 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 
 	var conv ports.ChatConversation
 	hostID := providerHostID(cfg)
-	fullTransfer := activeBranch.Strategy == domain.ConversationBranchStrategyFullTransfer
+	transferBranch := activeBranch
 	if cfg.ProviderSwitch != nil {
-		fullTransfer = cfg.ProviderSwitch.FullTransfer
+		transferBranch = domain.ConversationBranch{}
+		if cfg.ProviderSwitch.FullTransfer {
+			transferBranch.Strategy = domain.ConversationBranchStrategyFullTransfer
+			transferBranch.TransferManifest = cfg.ProviderSwitch.TransferManifest
+		}
 	}
-	transferDigest := ""
-	if fullTransfer {
-		if cfg.ProviderSwitch != nil {
-			transferDigest = cfg.ProviderSwitch.TransferDigest
-		} else {
-			var binding ports.ConversationSeed
-			if json.Unmarshal([]byte(activeBranch.TransferManifest), &binding) == nil && binding.NativeID == cfg.ProviderConversationID {
-				transferDigest = binding.BundleDigest
-			}
-		}
-		if len(transferDigest) != 64 {
-			return nil, fmt.Errorf("full transfer durable manifest binding missing")
-		}
+	policy, err := transferPolicyForBranch(transferBranch, cfg.ProviderConversationID, cfg.Model)
+	if err != nil {
+		return nil, err
 	}
 	freshIfMissing := cfg.FreshIfProviderConversationMissing
 	if cfg.ProviderConversationID != "" {
@@ -903,10 +897,10 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		// During a switch activeBranch still identifies the source. Its turns
 		// cannot prove that the newly seeded target received AO standing context.
 		unanswered := cfg.ProviderSwitch != nil || s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
-		freshIfMissing = (freshIfMissing || unanswered) && !fullTransfer
+		freshIfMissing = (freshIfMissing || unanswered) && !policy.full
 		conv, err = resume(ctx, ports.ChatResumeConfig{
-			FullTransfer:           fullTransfer,
-			TransferDigest:         transferDigest,
+			FullTransfer:           policy.full,
+			TransferDigest:         policy.digest,
 			SessionID:              hostID,
 			ProviderConversationID: cfg.ProviderConversationID,
 			FreshIfMissing:         freshIfMissing,
@@ -1129,9 +1123,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
-	if fullTransfer {
-		controller.fullTransferModel = cfg.Model
-	}
+	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 	}

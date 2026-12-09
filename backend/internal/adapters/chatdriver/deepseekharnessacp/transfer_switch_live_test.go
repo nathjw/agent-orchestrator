@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,13 +39,19 @@ func (s *settledTransferSource) ResolveRequest(context.Context, string, ports.Ch
 func (s *settledTransferSource) Events() <-chan ports.ChatEvent { return s.events }
 func (s *settledTransferSource) Close() error                   { s.once.Do(func() { close(s.events) }); return nil }
 
-type nativeTransferSourceDriver struct{ source *settledTransferSource }
+type nativeTransferSourceDriver struct {
+	source    *settledTransferSource
+	failStart *atomic.Bool
+}
 
 func (d nativeTransferSourceDriver) Harness() domain.AgentHarness { return domain.HarnessClaudeCode }
 func (d nativeTransferSourceDriver) Probe(context.Context) (ports.ChatCapabilities, error) {
 	return d.source.Capabilities(), nil
 }
 func (d nativeTransferSourceDriver) Start(context.Context, ports.ChatStartConfig) (ports.ChatConversation, error) {
+	if d.failStart != nil && d.failStart.Load() {
+		return nil, errors.New("fixture target startup failure")
+	}
 	return &settledTransferSource{id: d.source.id, events: make(chan ports.ChatEvent)}, nil
 }
 func (d nativeTransferSourceDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
@@ -86,7 +93,8 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 		row, err := st.LoadConversationSnapshot(ctx, id)
 		return chatsvc.ConversationRows{Conversation: row.Conversation, ActiveBranch: row.ActiveBranch, Turns: row.Turns, Messages: row.Messages, Activities: row.Activities}, err
 	})
-	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: reader, Drivers: nativeTransferRegistry{nativeTransferSourceDriver{source}, target}, NewID: uuid.NewString, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
+	var failSourceStart atomic.Bool
+	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: reader, Drivers: nativeTransferRegistry{nativeTransferSourceDriver{source: source, failStart: &failSourceStart}, target}, NewID: uuid.NewString, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
 	ctrl, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: "p", Harness: domain.HarnessClaudeCode, WorkspacePath: root, DataDir: root, Env: env, Model: "claude-original", SystemPrompt: "CURRENT_DSH_INSTRUCTIONS remain authoritative."})
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +192,12 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 		if _, _, err = svc.SwitchProviderAndSend(ctx, id, request, message); err != nil {
 			t.Fatalf("duplicate send retry: %v", err)
 		}
+		failSourceStart.Store(true)
+		recoveryErr := svc.SwitchProvider(ctx, id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "failed-switch-away"})
+		failSourceStart.Store(false)
+		if recoveryErr == nil {
+			t.Fatal("fixture target startup failure accepted")
+		}
 		active, err := svc.Controller(id)
 		if err != nil {
 			t.Fatal(err)
@@ -240,7 +254,7 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 		if err = svc.SwitchProvider(ctx, id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-away"}); err != nil {
 			t.Fatal("cannot switch away after cold resume", err)
 		}
-		t.Log("incompatible model refused before settings/provider mutation; cold DSH resume and switch away succeeded")
+		t.Log("failed switch restored strict DSH policy; incompatible model refused before settings/provider mutation; cold resume and switch away succeeded")
 		t.Log("real switch transaction committed one DSH branch and one new Chat turn, then one post-resume turn; duplicate send reused its receipt")
 		return answer
 	}

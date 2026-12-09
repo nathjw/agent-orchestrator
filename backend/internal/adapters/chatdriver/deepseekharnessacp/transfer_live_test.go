@@ -32,11 +32,15 @@ func (p transferTestPlugin) AuthStatus(context.Context) (ports.AgentAuthStatus, 
 }
 
 // Full installed ACP loop, synthetic source and local HTTP only. No production
-// session/profile, paid model, tool execution, or host daemon is involved.
-func TestInstalledTransferACPRequest(t *testing.T)      { testInstalledTransfer(t, false, 1047552) }
-func TestInstalledTransferSwitchRequest(t *testing.T)   { testInstalledTransfer(t, true, 1047552) }
-func TestInstalledTransferRefusesCapacity(t *testing.T) { testInstalledTransfer(t, true, 64) }
-func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
+// session/profile, paid model, or host daemon is involved. The subagent case
+// executes only native delegation against the disposable model fixture.
+func TestInstalledTransferACPRequest(t *testing.T)      { testInstalledTransfer(t, false, 1047552, false) }
+func TestInstalledTransferSwitchRequest(t *testing.T)   { testInstalledTransfer(t, true, 1047552, false) }
+func TestInstalledTransferRefusesCapacity(t *testing.T) { testInstalledTransfer(t, true, 64, false) }
+func TestInstalledTransferNativeSubagent(t *testing.T) {
+	testInstalledTransfer(t, false, 1047552, true)
+}
+func testInstalledTransfer(t *testing.T, throughService bool, capacity int, delegate bool) {
 	if os.Getenv("AO_TEST_DSH_NATIVE_TRANSFER") != "1" {
 		t.Skip("opt in installed DSH ACP contract")
 	}
@@ -86,11 +90,32 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 		}
 		modelID = liveModel
 	}
+	childDispatched := make(chan struct{})
+	var childOnce sync.Once
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		mu.Lock()
 		captured = append(captured, raw)
 		mu.Unlock()
+		if delegate {
+			if !bytes.Contains(raw, []byte(long)) {
+				if !bytes.Contains(raw, []byte("CHILD_DISPATCH_SENTINEL")) {
+					t.Error("unexpected non-parent inference")
+				}
+				childOnce.Do(func() { close(childDispatched) })
+			} else if !bytes.Contains(raw, []byte("new-delegation")) {
+				args, _ := json.Marshal(map[string]string{"description": "Check isolated child dispatch", "name": "transfer-child", "prompt": "CHILD_DISPATCH_SENTINEL: acknowledge without tools"})
+				chunk, _ := json.Marshal(map[string]any{"id": "delegate", "object": "chat.completion.chunk", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"index": 0, "id": "new-delegation", "type": "function", "function": map[string]any{"name": "subagent", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+				return
+			} else {
+				select {
+				case <-childDispatched:
+				case <-time.After(5 * time.Second):
+				}
+			}
+		}
 		if liveURL != "" {
 			upstream, err := http.NewRequestWithContext(r.Context(), http.MethodPost, liveURL+"/chat/completions", bytes.NewReader(raw))
 			if err != nil {
@@ -143,6 +168,9 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	followup := "NEW_FOLLOWUP_ONCE: Reply with a JSON object containing the values associated with early, middle, late and tool in the retained conversation. Do not use tools."
+	if delegate {
+		followup = "NEW_FOLLOWUP_ONCE: use the native subagent tool for an isolated acknowledgement, then finish."
+	}
 	var reply strings.Builder
 	if throughService {
 		reply.WriteString(transferThroughService(ctx, t, driver, exported, root, env, model, followup, capacity == 64))
@@ -204,7 +232,16 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 	if throughService {
 		wantRequests = 2
 	}
-	if len(captured) != wantRequests {
+	if delegate {
+		select {
+		case <-childDispatched:
+		default:
+			t.Fatal("native subagent never reached adapter dispatch")
+		}
+		if len(captured) < 3 {
+			t.Fatalf("expected parent, child and parent continuation, got %d", len(captured))
+		}
+	} else if len(captured) != wantRequests {
 		t.Fatalf("requests=%d, want %d", len(captured), wantRequests)
 	}
 	var body struct {
@@ -261,6 +298,20 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 	for i, position := range positions {
 		if position < 0 || (i > 0 && position <= positions[i-1]) {
 			t.Fatalf("wire role/tool ordering changed: %v", positions)
+		}
+	}
+	if delegate {
+		parentRequests := 0
+		for _, raw := range captured {
+			if bytes.Contains(raw, []byte(long)) {
+				parentRequests++
+				if !bytes.Contains(raw, []byte(tool)) {
+					t.Fatal("parent continuation lost imported result")
+				}
+			}
+		}
+		if parentRequests < 2 {
+			t.Fatal("parent did not continue after delegation")
 		}
 	}
 	if throughService {

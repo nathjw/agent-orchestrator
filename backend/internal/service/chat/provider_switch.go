@@ -145,6 +145,7 @@ func (s *Service) messageDelivered(ctx context.Context, id domain.SessionID, cli
 }
 
 func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest) error {
+	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
 	if request.TransferMode != "" && request.TransferMode != "summarized" && request.TransferMode != "full" {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "unknown conversation transfer mode"}
 	}
@@ -384,7 +385,6 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
 	}
 	if transfer != nil {
-		targetCfg.ProviderSwitch.TransferDigest = transfer.BundleDigest
 		raw, _ := json.Marshal(transfer)
 		targetCfg.ProviderSwitch.TransferManifest = string(raw)
 	}

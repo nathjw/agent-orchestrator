@@ -916,6 +916,10 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		// conversation handle to a different adapter/configuration owner.
 		return "", ErrBranchProviderMismatch
 	}
+	policy, err := transferPolicyForBranch(branch, branch.ProviderConversationID, cfg.Model)
+	if err != nil {
+		return "", err
+	}
 	if err := source.BeginIdleBranchHandoff(ctx); err != nil {
 		return "", err
 	}
@@ -950,6 +954,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		return "", err
 	}
 	provider, err := driver.Resume(operationCtx, ports.ChatResumeConfig{
+		FullTransfer: policy.full, TransferDigest: policy.digest,
 		SessionID: cfg.SessionID, ProviderConversationID: branch.ProviderConversationID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cfg.Model, Effort: cfg.Effort,
@@ -972,6 +977,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	conversation := source.conversation
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	policy.initializeController(replacement)
 	replacement.artifactDir = source.artifactDir
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
@@ -1059,12 +1065,20 @@ func (s *Service) restoreClosedSourceController(
 	// ones it was launched with: the user may have changed them since.
 	conversation := source.conversation
 	conversation.Settings = source.Settings()
+	model := cmp.Or(conversation.Settings.Model, cfg.Model)
+	policy, err := transferPolicyForBranch(branch, providerConversationID, model)
+	if err != nil {
+		return err
+	}
+	unanswered := s.branchUnanswered(recoveryCtx, id, conversation.ID, branch)
 	provider, err := driver.Resume(recoveryCtx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
 		// A branch whose agent never answered may have no native session to resume.
-		FreshIfMissing: s.branchUnanswered(recoveryCtx, id, conversation.ID, branch),
-		DataDir:        cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
-		Model: cmp.Or(conversation.Settings.Model, cfg.Model), Effort: conversation.Settings.ReasoningEffort,
+		FreshIfMissing: unanswered && !policy.full,
+		FullTransfer:   policy.full, TransferDigest: policy.digest,
+		HasPriorTurns: conversation.LatestSequence > 0 && !unanswered,
+		DataDir:       cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
+		Model: model, Effort: conversation.Settings.ReasoningEffort,
 		Permissions:           cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions),
 		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
@@ -1073,6 +1087,10 @@ func (s *Service) restoreClosedSourceController(
 	})
 	if err != nil {
 		return fmt.Errorf("resume source after failed native edit: %w", err)
+	}
+	if policy.full && provider.ProviderConversationID() != providerConversationID {
+		_ = provider.Close()
+		return errors.New("full transfer recovery changed native identity")
 	}
 	// A fresh start in place of the missing session has its own id, and the
 	// branch must name it before it can be activated.
@@ -1089,6 +1107,7 @@ func (s *Service) restoreClosedSourceController(
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	policy.initializeController(replacement)
 	replacement.artifactDir = source.artifactDir
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {

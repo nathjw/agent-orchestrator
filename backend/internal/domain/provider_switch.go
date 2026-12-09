@@ -46,7 +46,6 @@ type ProviderSwitchRequest struct {
 // AO conversation while creating a fresh provider branch.
 type ChatProviderSwitch struct {
 	FullTransfer     bool
-	TransferDigest   string
 	TransferManifest string
 	ConversationID   string
 	SourceBranchID   string

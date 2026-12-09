@@ -43,14 +43,20 @@ export async function apply(ctx, config) {
   const prepared=await ctx.llm.prepareCall({provider:route[0],model:route[1]});
   verifyRequest({...prepared.config,messages:seed.messages},seed.messages,route,prepared.context?.contextWindow,prepared.config.maxTokens);
   const ids=new Set(seed.messages.filter(m=>m.role==='assistant').flatMap(m=>m.content.filter(b=>b.type==='tool-call').map(b=>b.id)));
-  ctx.tools.guard(exec=>ids.has(exec.callId)?{reason:'Imported historical tool calls cannot execute',info:{code:'AO_TRANSFER_HISTORICAL_TOOL'}}:undefined);
-  ctx.on('llm/stream',(options,next)=>{
-    if(options.sessionId!==bundle.child) throw new Error('Full transfer guard refuses an unrelated model request');
+  ctx.tools.guard(exec=>exec.agent?.session.id===bundle.child && ids.has(exec.callId)?{reason:'Imported historical tool calls cannot execute',info:{code:'AO_TRANSFER_HISTORICAL_TOOL'}}:undefined);
+  ctx.on('llm/stream',createTransferRequestGuard(ctx,bundle.child,seed.messages,route));
+  ctx.provide('aoConversationTransfer',{ready:true});
+}
+
+// The LLM service is shared with native child agents. Their authorization and
+// model policy belong to DSH; this transfer binds only its parent session.
+export function createTransferRequestGuard(ctx, sessionId, messages, route) {
+  return (options,next)=>{
+    if(options.sessionId!==sessionId) return next();
     return (async function*(){
       const resolved=await ctx.llm.prepareCall({provider:options.provider,model:options.model,maxTokens:options.maxTokens,reasoningEffort:options.reasoningEffort},options.signal);
-      verifyRequest(options,seed.messages,route,resolved.context?.contextWindow,resolved.config.maxTokens);
+      verifyRequest(options,messages,route,resolved.context?.contextWindow,resolved.config.maxTokens);
       yield* next();
     })();
-  });
-  ctx.provide('aoConversationTransfer',{ready:true});
+  };
 }

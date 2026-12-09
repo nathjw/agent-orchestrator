@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
 type transferDriver struct {
@@ -282,5 +283,114 @@ func TestFullTransferRejectsModelChangeBeforeSaving(t *testing.T) {
 	}
 	if _, err = h.svc.SetTurnSettings(t.Context(), testSession, domain.ConversationSettings{Model: "claude-new"}); err != nil {
 		t.Fatal("transfer binding leaked into replacement provider", err)
+	}
+}
+
+func TestFullTransferFailedSwitchRestoresPolicy(t *testing.T) {
+	h, driver, resume := newTransferHarness(t)
+	if err := h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest()); err != nil {
+		t.Fatal(err)
+	}
+	driver.start = func(ports.ChatStartConfig) (ports.ChatConversation, error) {
+		return nil, errors.New("target startup failed")
+	}
+	if err := h.svc.SwitchProvider(t.Context(), testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "failed-away"}); err == nil {
+		t.Fatal("target failure accepted")
+	}
+	if !resume.FullTransfer || resume.TransferDigest != driver.seed.BundleDigest || resume.FreshIfMissing {
+		t.Fatalf("recovery lost transfer policy: %+v", resume)
+	}
+	ctrl, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := ctrl.Settings()
+	changed := selected
+	changed.Model = `["local","other"]`
+	if _, err = h.svc.SetTurnSettings(t.Context(), testSession, changed); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+		t.Fatal("recovered model binding missing", err)
+	}
+	if err = h.svc.Stop(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessDeepSeek, ProviderConversationID: "dsh-seed", WorkspacePath: resume.WorkspacePath, DataDir: resume.DataDir}); err != nil {
+		t.Fatal("cold resume failed", err)
+	}
+	if resume.Model != selected.Model || !resume.FullTransfer || resume.TransferDigest != driver.seed.BundleDigest || resume.FreshIfMissing {
+		t.Fatal("cold resume lost binding")
+	}
+}
+
+func TestFullTransferBranchActivationRestoresPolicy(t *testing.T) {
+	h, driver, resume := newTransferHarness(t)
+	ctx := t.Context()
+	target := newFakeConversation()
+	target.providerConversationID = "dsh-seed"
+	driver.resume = func(ports.ChatResumeConfig) (ports.ChatConversation, error) { return target, nil }
+	if err := h.svc.SwitchProvider(ctx, testSession, strictTransferRequest()); err != nil {
+		t.Fatal(err)
+	}
+	h.conv = target
+	replacedTurn := completeTurn(t, h, "continue on target", "target-turn")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Messages) == 2 })
+	driver.resume = func(cfg ports.ChatResumeConfig) (ports.ChatConversation, error) {
+		c := newFakeConversation()
+		c.providerConversationID = cfg.ProviderConversationID
+		return c, nil
+	}
+	conversation, err := h.st.ConversationForSession(ctx, testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := h.st.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.svc.Stop(ctx, testSession); err != nil {
+		t.Fatal(err)
+	}
+	sibling := original
+	sibling.ID = "native-sibling"
+	sibling.ParentBranchID = original.ID
+	sibling.ReplacedTurnID = replacedTurn
+	sibling.ProviderConversationID = "native-sibling-session"
+	sibling.ProviderScopeID = sibling.ID
+	sibling.Strategy = domain.ConversationBranchStrategyNative
+	sibling.TransferManifest = ""
+	if err = h.st.CreateAndActivateConversationBranch(ctx, testSession, sibling, "sibling-generation", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.Start(ctx, chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessDeepSeek, ProviderConversationID: sibling.ProviderConversationID, WorkspacePath: resume.WorkspacePath, DataDir: resume.DataDir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.ActivateBranch(ctx, testSession, original.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !resume.FullTransfer || resume.TransferDigest != driver.seed.BundleDigest || resume.FreshIfMissing {
+		t.Fatal("reactivation lost strict resume policy")
+	}
+	ctrl, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := ctrl.Settings()
+	changed.Model = "different"
+	if _, err = h.svc.SetTurnSettings(ctx, testSession, changed); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+		t.Fatal("reactivation lost model policy", err)
+	}
+}
+
+func TestFullTransferRetryNormalizesOperationKey(t *testing.T) {
+	h, driver, _ := newTransferHarness(t)
+	request := strictTransferRequest()
+	request.IdempotencyKey = " \t" + request.IdempotencyKey + "\n"
+	if err := h.svc.SwitchProvider(t.Context(), testSession, request); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest()); !errors.Is(err, domain.ErrProviderAlreadyActive) {
+		t.Fatal("canonical retry did not find committed transfer", err)
+	}
+	if driver.imports != 1 {
+		t.Fatal("retry imported twice")
 	}
 }
