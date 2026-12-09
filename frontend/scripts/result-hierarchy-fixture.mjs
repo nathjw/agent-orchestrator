@@ -189,7 +189,15 @@ export async function verifyHierarchy({ page, app, expect, evidence, baseline, r
 		await page.reload();
 		await expect(page.getByText(`Synthetic task ${mode}: review the main result and its evidence.`, { exact: true })).toBeVisible();
 		if (!baseline) {
+			const bar = page.getByRole("button", { name: /primary results? View in inspector/ });
+			await expect(bar).toBeVisible();
+			assert.ok((await bar.boundingBox()).height <= 40, "Chat results bar stays one slim row");
+			await page.screenshot({ path: join(evidence, `hierarchy-${mode}-bar.png`) });
+			await bar.focus();
+			await page.keyboard.press("Enter");
+			await expect(page.getByRole("tab", { name: "Artifacts", exact: true })).toHaveAttribute("aria-selected", "true");
 			const results = page.getByRole("region", { name: "Task results" });
+			await expect(results).toHaveCount(1);
 			await expect(results).toBeVisible();
 			if (mode === "129") {
 				await expect(page.locator("iframe")).toHaveCount(1);

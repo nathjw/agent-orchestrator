@@ -1,3 +1,4 @@
+import { useResultWorkflow } from "./TaskResults";
 import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskAutoMergeEditor } from "./TaskAutoMerge";
@@ -207,6 +208,8 @@ export const SessionInspector = memo(function SessionInspector({
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
+	const resultWorkflow = useResultWorkflow(session?.taskParentId || session?.id || "", session ? hostId : undefined);
+	const hasResults = resultWorkflow.data?.planningResults?.some((result) => result.references.length > 0) ?? false;
 	// Badge the Artifacts tab when an artifact was registered while Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
@@ -245,12 +248,11 @@ export const SessionInspector = memo(function SessionInspector({
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "files"
 		|| (entry.id === "subagents" && subagentsView !== undefined)
-		|| (entry.id === "artifacts" && ((artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		|| (entry.id === "artifacts" && ((artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending || hasResults)))
 		: VIEW_DEFS.filter((entry) =>  (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
-			// Artifacts shows whenever the session lists files, or while an artifact
-			// link waits for the list to refresh.
-			&& (entry.id !== "artifacts" || (artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending));
+			// Results may be saved responses or proposals without any artifact files.
+			&& (entry.id !== "artifacts" || (artifactSession?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending || hasResults));
 	const view: InspectorView = availableViewDefs.some((entry) => entry.id === requestedView) ? requestedView : "summary";
 	const sessionLoaded = session !== undefined;
 	// The chat reports its subagents just after it mounts, so on the way back to a

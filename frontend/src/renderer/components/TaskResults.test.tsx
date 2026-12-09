@@ -1,14 +1,16 @@
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { TaskResults } from "./TaskResults";
+import { ChatTaskResults, TaskResultsProvider, TaskResults } from "./TaskResults";
+import { useUiStore } from "../stores/ui-store";
+import { sessionUiKey } from "../lib/hosts";
 import { resultEntries, evidenceGroups } from "../../../../packages/shared/artifacts/results";
 import type { components } from "../../api/schema";
 import { resolveResourceReference, type ResourceReference } from "../lib/artifact-reference";
 import type { SessionArtifact } from "../types/workspace";
 const { referenceMock, versionMock } = vi.hoisted(() => ({ referenceMock: vi.fn(), versionMock: vi.fn() }));
 vi.mock("../lib/use-artifact-reference", () => ({ useArtifactReference: referenceMock }));
-vi.mock("../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: "https://preview.test" }) }));
+vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["host-a", "host-b"], useHostConnection: () => ({ baseUrl: "https://preview.test" }) }));
 vi.mock("../hooks/useArtifactVersions", () => ({
 	useArtifactVersion: versionMock,
 	useArtifactVersions: () => ({ data: [{ version: 1, createdAt: "2026-12-07T00:00:00Z" }] }),
@@ -162,5 +164,50 @@ describe("Saved result access", () => {
 		view.rerender(<QueryClientProvider client={new QueryClient()}><TaskResults task={value} hostId="host-a" /></QueryClientProvider>);
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Download Old report" })).not.toBeInTheDocument();
+	});
+});
+
+function mountChat(value: ReturnType<typeof task>, hostId: string | undefined = "host-a") {
+	const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+	client.setQueryData(["task-results", hostId, "owner"], value);
+	return render(<QueryClientProvider client={client}>
+		<TaskResultsProvider sessionId="owner" hostId={hostId}>
+			<ChatTaskResults hostId={hostId} />
+		</TaskResultsProvider>
+	</QueryClientProvider>);
+}
+describe("Chat results bar", () => {
+	it("counts distinct current primaries without mounting cards or evidence", () => {
+		const value = task(18);
+		value.planningResults!.push({ ...result(0), id: "new", references: [ref("comparison.html"), ref("plan.md")] });
+		mountChat(value);
+		expect(screen.getByRole("button", { name: "2 primary results View in inspector" })).toBeVisible();
+		expect(screen.queryByRole("region", { name: "Task results" })).not.toBeInTheDocument();
+		expect(screen.queryByText("Comparison")).not.toBeInTheDocument();
+		expect(referenceMock).not.toHaveBeenCalled();
+	});
+	it.each([false, true])("opens this host's task inspector from an open=%s rail", (open) => {
+		const key = sessionUiKey("owner", "host-b");
+		const otherKey = sessionUiKey("owner", "host-a");
+		useUiStore.getState().setInspectorView(key, "files");
+		useUiStore.getState().setInspectorView(otherKey, "summary");
+		useUiStore.getState().setInspectorOpen(open);
+		mountChat(task(0), "host-b");
+		fireEvent.click(screen.getByRole("button", { name: "1 primary result View in inspector" }));
+		expect(useUiStore.getState().isInspectorOpen).toBe(true);
+		expect(useUiStore.getState().inspectorSessions[key].view).toBe("artifacts");
+		expect(useUiStore.getState().inspectorSessions[otherKey].view).toBe("summary");
+	});
+	it("keeps history discoverable without claiming current primary results", () => {
+		const value = task(0);
+		value.planningResults![0].current = false;
+		mountChat(value);
+		expect(screen.getByRole("button", { name: "Result history (1) View in inspector" })).toBeVisible();
+	});
+	it("renders nothing without results", () => {
+		const value = task(0);
+		value.planningResults = [];
+		const { container } = mountChat(value);
+		expect(container).toBeEmptyDOMElement();
 	});
 });

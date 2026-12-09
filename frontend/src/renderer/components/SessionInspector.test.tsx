@@ -1939,6 +1939,19 @@ const artifact = (
 });
 
 describe("SessionInspector Artifacts section", () => {
+  it.each([false, true])("shows file-free task results in the inspector (orchestrator=%s)", (orchestrator) => {
+    renderWithQuery(<SessionInspector orchestrator={orchestrator} hostId="host-a" session={session([], { artifactFiles: [] })} view="artifacts" />, undefined, client => {
+      client.setQueryData(["task-results", "host-a", "sess-1"], {
+        taskId: "sess-1", lifecycle: "open", planningResults: [{
+          id: "response-result", current: true, presentationOnly: true,
+          references: [{ kind: "response", reference: "answer", sessionId: "sess-1", caption: "Saved findings" }],
+        }],
+      });
+    });
+    expect(screen.getByRole("tab", { name: "Artifacts" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("region", { name: "Task results" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Saved findings" })).toHaveAttribute("href", expect.stringContaining("/host/host-a/"));
+  });
   beforeEach(() => {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
