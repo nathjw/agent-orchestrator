@@ -88,12 +88,19 @@ UPDATE coordination_work_requests SET wake_state = 'accepted', wake_error = '',
 WHERE id = sqlc.arg(id) AND caller_session_id = sqlc.arg(caller_session_id) AND phase = 'finished' AND wake_state <> 'accepted' AND wake_suppressed = 0;
 
 -- name: CoordinationChatTurn :one
-WITH RECURSIVE delivered_turn(id, depth) AS (
-    SELECT t.id, 0 FROM conversation_turns t
-    WHERE ((sqlc.arg(client_message_id) <> '' AND EXISTS (
-        SELECT 1 FROM conversation_messages m WHERE m.turn_id = t.id AND m.role = 'user'
-        AND m.client_message_id = sqlc.arg(client_message_id)))
-        OR (sqlc.arg(turn_id) <> '' AND t.id = sqlc.arg(turn_id))) AND
+-- Find the delivered IDs first. Testing a correlated EXISTS against every
+-- historical turn makes even an idle receipt check scan the whole archive.
+WITH RECURSIVE candidate_turn(id) AS (
+    SELECT m.turn_id FROM conversation_messages m
+    WHERE m.role = 'user' AND m.client_message_id <> ''
+      AND m.client_message_id = sqlc.arg(client_message_id)
+    UNION
+    SELECT t.id FROM conversation_turns t
+    WHERE sqlc.arg(turn_id) <> '' AND t.id = sqlc.arg(turn_id)
+), delivered_turn(id, depth) AS (
+    SELECT t.id, 0 FROM candidate_turn candidate
+    JOIN conversation_turns t ON t.id = candidate.id
+    WHERE
         (t.handled_by_session_id = sqlc.arg(session_id) OR EXISTS(
             SELECT 1 FROM conversations c WHERE c.id = t.conversation_id AND
             (c.session_id = sqlc.arg(session_id) OR c.current_session_id = sqlc.arg(session_id))))
