@@ -17,6 +17,7 @@ const (
 	ReviewerOpenCodeV2 ReviewerHarness = "opencode-v2"
 	ReviewerKimi       ReviewerHarness = "kimi"
 	ReviewerGrok       ReviewerHarness = "grok"
+	ReviewerDeepSeek   ReviewerHarness = "deepseek-harness"
 )
 
 // AllReviewerHarnesses is the canonical set used to validate a configured
@@ -29,6 +30,7 @@ var AllReviewerHarnesses = []ReviewerHarness{
 	ReviewerOpenCodeV2,
 	ReviewerKimi,
 	ReviewerGrok,
+	ReviewerDeepSeek,
 }
 
 // IsKnown reports whether h is one of the supported reviewer harnesses.

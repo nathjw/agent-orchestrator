@@ -62,6 +62,22 @@ func (c *conversation) RequestPermission(
 	}
 	c.mu.Lock()
 	policy, mode := c.permissionFor, c.permissionMode
+	// DSH sends only the tool-call ID in permission requests, after draining its
+	// tool updates. Fill missing fields from that turn's correlated call; never
+	// replace metadata explicitly supplied by the permission request.
+	if c.harness == domain.HarnessDeepSeek {
+		if tool := c.tools[string(params.ToolCall.ToolCallId)]; tool != nil {
+			if params.ToolCall.Title == nil {
+				params.ToolCall.Title = acpsdk.Ptr(tool.title)
+			}
+			if params.ToolCall.Kind == nil {
+				params.ToolCall.Kind = acpsdk.Ptr(tool.kind)
+			}
+			if params.ToolCall.RawInput == nil {
+				params.ToolCall.RawInput = tool.rawInput
+			}
+		}
+	}
 	c.mu.Unlock()
 	if policy != nil {
 		if selected, handled := policy(mode, params); handled {

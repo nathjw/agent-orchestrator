@@ -183,8 +183,8 @@ function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disa
 	</>;
 }
 
-// Reviewer launch policy differs from worker/project defaults. Only these two
-// adapters apply explicit approvals in both Chat and Terminal; the others keep
+// Reviewer launch policy differs from worker/project defaults. These adapters
+// apply explicit approvals in their supported interfaces; the others keep
 // their fixed reviewer policy regardless of a saved override.
 function ReviewerPermissions({ harness, value, label, disabled, onChange }: {
 	harness: string;
@@ -194,7 +194,7 @@ function ReviewerPermissions({ harness, value, label, disabled, onChange }: {
 	onChange: (value: string) => void;
 }) {
 	const { t } = useTranslation();
-	if (harness !== "codex" && harness !== "opencode-v2") {
+	if (harness !== "codex" && harness !== "opencode-v2" && harness !== "deepseek-harness") {
 		return <span aria-label={label} title={t("reviewerSettings.fixedApprovalHint")} className="text-muted-foreground">{t("reviewerSettings.fixedApproval")}</span>;
 	}
 	return <SettingsOptionMenu

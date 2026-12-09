@@ -26283,6 +26283,7 @@ components:
           - kimi
           - opencode
           - opencode-v2
+          - deepseek-harness
           type: string
       type: object
     SetTaskAutoMergeRequest:
@@ -27713,6 +27714,7 @@ components:
           - kimi
           - opencode
           - opencode-v2
+          - deepseek-harness
           type: string
         interfaceMode:
           enum:

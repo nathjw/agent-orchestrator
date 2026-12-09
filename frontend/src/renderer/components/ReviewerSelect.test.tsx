@@ -7,6 +7,17 @@ import { useUiStore } from "../stores/ui-store";
 import { ReviewerSelect } from "./ReviewerSelect";
 
 describe("ReviewerSelect", () => {
+ it.each([true, false])("offers DeepSeek only when ready on the selected host (%s)", async (ready) => {
+  const onChange=vi.fn();
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+  render(<QueryClientProvider client={client}><ReviewerSelect ariaLabel="Reviewer" value="codex" defaultHarness="codex" hostId="remote-dsh" harnessOnly onChange={onChange} agents={[agentReadiness("deepseek-harness","DeepSeek",{authentication:ready?"authorized":"unauthorized"})]}/></QueryClientProvider>);
+  await userEvent.click(screen.getByRole("button",{name:"Reviewer"}));
+  if (ready) {
+   await userEvent.click(screen.getByRole("menuitem",{name:/DeepSeek/}));
+   expect(onChange).toHaveBeenCalledWith("deepseek-harness");
+  } else {expect(screen.queryByRole("menuitem",{name:/DeepSeek/})).not.toBeInTheDocument();}
+ });
+
 	it("hides unavailable reviewers and opens Harness from the menu while preserving its value", async () => {
 		const onChange = vi.fn();
 		useUiStore.setState({ settingsModal: null });

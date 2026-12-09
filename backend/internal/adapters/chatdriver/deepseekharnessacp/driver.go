@@ -33,6 +33,7 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		PromptFailureCode:        promptFailureCode,
 		SessionPreamble:          SessionPreamble,
 		PermissionPolicy:         permissionPolicy,
+		ReadOnly:                 reviewerReadOnly,
 		RequireAdvertisedOptions: true,
 		Capabilities:             ports.ChatCapabilities{ports.ChatCapabilityHistory: true},
 		NativeHistory: func(ctx context.Context, cfg acpdriver.LaunchConfig, id string) ([]ports.ChatEvent, error) {
@@ -91,6 +92,13 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		}
 		args = append(args, scope...)
 	}
+	if cfg.ReadOnly || cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
+		policy, err := reviewerSettings(ctx, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		args = append(args, policy...)
+	}
 	return args, nil, nil
 }
 
@@ -120,6 +128,9 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 // URI as something to look up rather than as instructions in testing.
 func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
 	standing := strings.TrimSpace(cfg.SystemPrompt)
+	if cfg.ReadOnly {
+		standing += "\nRead-only reviewer tools: read, read_image, glob, grep. Shell calls are filtered before execution. For Git inspection use the prefix `git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c diff.submodule=short ` followed by `status --short`, `rev-parse --verify HEAD`, or `diff|show|log --no-ext-diff --no-textconv` with literal revisions/paths and optional --stat, --name-only, --name-status, --oneline, or -U<n>. You may also use gh pr view/diff/checks with an explicit https://github.com/OWNER/REPO/pull/NUMBER URL. Reporting and status commands must follow the exact Orchestrator syntax and worker session ID. Other commands and tools are denied, including network clients and interpreters."
+	}
 	if standing == "" {
 		return nil
 	}

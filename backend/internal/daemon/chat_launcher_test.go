@@ -67,7 +67,7 @@ func (p *reviewerApprovalProbe) Start(_ context.Context, cfg ports.ChatStartConf
 }
 
 func TestReviewerLaunchApprovalCapabilitiesThroughDaemon(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessClaudeCode} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessClaudeCode, domain.HarnessDeepSeek} {
 		t.Run(string(harness), func(t *testing.T) {
 			for _, mode := range []ports.PermissionMode{"", ports.PermissionModeDefault, ports.PermissionModeAuto, ports.PermissionModeAcceptEdits, ports.PermissionModeBypassPermissions} {
 				t.Run(string(mode), func(t *testing.T) {

@@ -939,6 +939,11 @@ func TestReviewerApprovalSettingControlsReadOnlyLaunch(t *testing.T) {
 		{domain.HarnessCodex, ports.PermissionModeAcceptEdits, false},
 		{domain.HarnessCodex, ports.PermissionModeBypassPermissions, false},
 		{domain.HarnessClaudeCode, ports.PermissionModeBypassPermissions, true},
+		{domain.HarnessDeepSeek, "", true},
+		{domain.HarnessDeepSeek, ports.PermissionModeDefault, true},
+		{domain.HarnessDeepSeek, ports.PermissionModeAuto, false},
+		{domain.HarnessDeepSeek, ports.PermissionModeAcceptEdits, false},
+		{domain.HarnessDeepSeek, ports.PermissionModeBypassPermissions, false},
 	} {
 		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
 			st := openStore(t)
