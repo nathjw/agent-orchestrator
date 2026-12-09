@@ -1,3 +1,4 @@
+import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timestamps-fixture.mjs";
 import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
@@ -160,7 +161,7 @@ const orchestratorContextBaseline = process.env.AO_THIN_SMOKE_ORCHESTRATOR_CONTE
 let orchestratorReset = false;
 const reviewerInspectionFocus = process.env.AO_THIN_SMOKE_REVIEWER_INSPECTION_ONLY === "1";
 const reviewerInspectionBaseline = process.env.AO_THIN_SMOKE_REVIEWER_INSPECTION_BASELINE === "1";
-const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1" || reviewerInspectionFocus;
+const reviewWorkflowFocus = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_ONLY === "1" || reviewerInspectionFocus || reviewerCompactFocus;
 const reviewWorkflowBaseline = process.env.AO_THIN_SMOKE_REVIEW_WORKFLOW_BASELINE === "1";
 let reviewWorkflowSynthesis = false;
 const multiReviewFocus = process.env.AO_THIN_SMOKE_MULTI_REVIEW_ONLY === "1";
@@ -791,12 +792,13 @@ const server = createServer(async (req, res) => {
         return send(taskReviewerSettings);
     }
     if(reviewerSettingsFocus && reviewerSettingsRunning && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"",reviewerHarness:"opencode-v2",reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"},activeReviewers:[],runs:[],reviews:[{prUrl:"https://github.com/fixture/repo/pull/1",prNumber:1,targetSha:"fixture-sha",title:"Fixture change",status:"running",latestRun:{id:"running-review",reviewId:"smoke-review",sessionId:"smoke-session",harness:"opencode-v2",status:"running",verdict:"",body:"",createdAt:"2026-11-21T00:00:00Z"}}]});
+	if (serveReviewerCompact(req, path, send)) return;
 	if (reviewWorkflowFocus && path === "/api/v1/sessions/smoke-session/reviews") return send({reviewerHandleId:"", reviewerHarness:"opencode-v2", reviewerSurface:{mode:"chat",reviewId:"smoke-review",harness:"opencode-v2"}, reviews:[],runs:[],activeReviewers:["smoke-review","support-a","support-b"].map(reviewId=>({mode:"chat",reviewId,harness:"opencode-v2"}))});
 	if (reviewWorkflowFocus && /^\/api\/v1\/reviews\/[^/]+\/conversation$/.test(path)) {
 		const id = path.split("/")[4];
 		const primary = id === "smoke-review";
 		const text = primary ? (reviewWorkflowSynthesis ? "I received reports from both additional reviewers. I compared them with my independent draft, verified the changed lines, combined duplicate findings and rejected an unsupported claim. The overall review is ready to post." : "My independent draft is complete. I am waiting for the two additional reviewer reports before checking their findings and posting the overall review.") : `Independent report from ${id}: verified the exact PR head and checked the dispatch boundary. This report is internal evidence for the primary reviewer.`;
-		return send({...(reviewerInspectionFocus && primary ? {usage:{contextUsed:42000,contextWindow:200000}} : {}),conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:[],settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+		return send({...(reviewerInspectionFocus && primary ? {usage:{contextUsed:42000,contextWindow:200000}} : {}),conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:reviewerCompactActivities(id),settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
 	}
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
@@ -1079,7 +1081,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1345,6 +1347,10 @@ try {
 		await page.screenshot({ path: join(evidence, `pr-stacks-inspector-${prStacksBaseline ? "before" : "after"}.png`) });
 		assert.equal(errors.filter((error) => /Invalid hook call|TypeError|ReferenceError/.test(error)).length, 0, errors.join("\n"));
 		console.log("PR stack fixture evidence:", evidence);
+		return;
+	}
+	if (reviewerCompactFocus) {
+		await verifyReviewerCompact({ page, expect, evidence, requests, errors });
 		return;
 	}
 	if (reviewerInspectionFocus) {

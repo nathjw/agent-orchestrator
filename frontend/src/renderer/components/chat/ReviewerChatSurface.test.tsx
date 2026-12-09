@@ -10,7 +10,7 @@ import type { ChatModel, TurnSettings } from "../../types/conversation";
 import { useUiStore } from "../../stores/ui-store";
 import { ReviewerChatSurface } from "./ReviewerChatSurface";
 
-const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn() }));
+const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn(), compact: vi.fn() }));
 
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useReviewerConversation", () => ({
@@ -26,6 +26,9 @@ vi.mock("../../hooks/useReviewerConversation", () => ({
 	useReviewerConversationCommands: () => ({
 		chooseSettings: mocks.chooseSettings,
 		resumeAgent: mocks.resumeAgent,
+		compact: mocks.compact,
+		compacting: true,
+		compactUnavailable: "Stop the current turn before compacting",
 		busy: false,
 		error: undefined,
 		send: vi.fn(),
@@ -38,8 +41,9 @@ vi.mock("../../lib/use-session-link-navigation", () => ({
 	useSessionLinkNavigation: () => mocks.openSessionLink,
 }));
 vi.mock("./ChatWorkspace", () => ({
-	ChatWorkspace: ({ onOpenFile, inspectionSessionId, inspectionReviewId, remoteHostId, sessionTitle, onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { onOpenFile?: (path: string, line?: number) => void; inspectionSessionId?: string | null; inspectionReviewId?: string; remoteHostId?: string; sessionTitle?: string; onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
+	ChatWorkspace: ({ onCompact, compacting, compactUnavailable, onOpenFile, inspectionSessionId, inspectionReviewId, remoteHostId, sessionTitle, onOpenShell, openingShell, shellError, onResumeAgent, onSessionLinkOpen, draftOwner, models, onChooseSettings, approvalModes, annotationNavigationRequest, onAnnotationNavigationHandled }: { onCompact?: () => void; compacting?: boolean; compactUnavailable?: string; onOpenFile?: (path: string, line?: number) => void; inspectionSessionId?: string | null; inspectionReviewId?: string; remoteHostId?: string; sessionTitle?: string; onOpenShell?: () => void; openingShell?: boolean; shellError?: string; onResumeAgent?: () => void; onSessionLinkOpen?: (url: string) => void; draftOwner?: { sessionId: string }; models?: ChatModel[]; onChooseSettings?: (settings: TurnSettings) => void; approvalModes?: string[]; annotationNavigationRequest?: { id: string; messageId?: string }; onAnnotationNavigationHandled?: (id: string) => void }) => (
 		<>
+		<button type="button" onClick={onCompact} data-compacting={String(compacting)} data-unavailable={compactUnavailable}>Compact review</button>
 		<TooltipProvider><TurnChangedFiles diff={{ files: [{ path: "Dockerfile", status: "modified", additions: 1, deletions: 0 }] }} onOpenFile={onOpenFile} /></TooltipProvider>
 		<ContextMeter sessionId={inspectionSessionId ?? undefined} reviewId={inspectionReviewId} hostId={remoteHostId} sessionTitle={sessionTitle} />
 		<button type="button" data-message-id={annotationNavigationRequest?.messageId} onClick={() => annotationNavigationRequest && onAnnotationNavigationHandled?.(annotationNavigationRequest.id)}>Navigation request</button>
@@ -54,6 +58,15 @@ vi.mock("./ChatWorkspace", () => ({
 }));
 
 describe("ReviewerChatSurface", () => {
+	it("exposes review compaction and its status to the shared slash command", () => {
+		render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="review-1" />);
+		const compact = screen.getByRole("button", { name: "Compact review" });
+		expect(compact).toHaveAttribute("data-compacting", "true");
+		expect(compact).toHaveAttribute("data-unavailable", "Stop the current turn before compacting");
+		fireEvent.click(compact);
+		expect(mocks.compact).toHaveBeenCalledOnce();
+	});
+
 	it("opens a reviewer diff's extensionless file without cwd or catalog hints", async () => {
 		useUiStore.setState({ inspectorSessions: {} });
 		const workerSession = { id: "worker-files", hostId: "review-host" } as WorkspaceSession;

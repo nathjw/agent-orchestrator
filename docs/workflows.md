@@ -182,6 +182,11 @@ PR stacks retain branch/base relationships and head identity. Merge readiness is
 
 Additional adversarial reviewers inspect the same saved PR heads independently. The primary reviewer first produces its own draft, then reconciles supporting reports and publishes the final review. Failed, cancelled or stale members do not count as approval. Internal review is not provider branch-protection approval and never authorizes merging by itself.
 
+Type `/compact` in a reviewer chat to summarize its earlier history and reclaim
+context, just as in a task chat. This affects only the selected reviewer. Finish
+or stop its current turn first; providers without compaction support report that
+the command is unavailable. Progress and completion appear in the review chat.
+
 Review reports submitted through shell JSON encode apostrophes as `\u0027`,
 which JSON decoding restores to the original prose. The strict reviewer command
 policy remains enforced. Automatic permission denials are recorded separately
