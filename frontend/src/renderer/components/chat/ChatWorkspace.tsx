@@ -6396,11 +6396,11 @@ const TurnGroup = memo(function TurnGroup({
 						transition={{ duration: reducedMotion ? 0 : 0.12, ease: [0.22, 1, 0.36, 1] }}
 						// Under a reply, sit where that reply's action row will (its 4px
 						// gap, not the turn's 10px).
-						className={cn("overflow-hidden", tailIsReply && "-mt-1.5")}
+						className={cn("chat-timed-row overflow-hidden", tailIsReply && "-mt-1.5")}
 						// Kept in the DOM while it fades, but it never outlasts the turn.
 						data-turn-live-row=""
 					>
-						<TimelineRow at={liveStep?.createdAt ?? group.liveStartedAt} label={liveStep ? "Recorded" : "Started"}>{workingRow}</TimelineRow>
+						<div className="col-start-2 min-w-0">{workingRow}</div>
 					</motion.div>
 				) : null}
 			</AnimatePresence>

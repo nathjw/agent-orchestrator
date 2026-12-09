@@ -1578,6 +1578,8 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("button", { name: /^Read README\.md/ })).toBeInTheDocument();
 		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
 		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·\d/);
+		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+		expect(view.container.querySelector("[data-turn-live-row] .chat-timestamp")).toBeNull();
 
 		view.rerender(
 			<ChatWorkspace
