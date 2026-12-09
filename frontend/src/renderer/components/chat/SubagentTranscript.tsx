@@ -60,12 +60,12 @@ export function SubagentTranscript({
 			{working ? (
 				<TimelineRow at={currentStep?.createdAt ?? agent.launch.createdAt}><LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} /></TimelineRow>
 			) : null}
-			{empty ? <p className="text-caption text-muted-foreground/70">{t("chat.subagent.empty")}</p> : null}
+			{empty ? <p className="chat-timeline-inset text-caption text-muted-foreground/70">{t("chat.subagent.empty")}</p> : null}
 			{agent.error ? (
-				<p className="whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
+				<p className="chat-timeline-inset whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
 			) : null}
 			{agent.report ? (
-				<TimelineRow><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
+				<TimelineRow at={agent.reportCreatedAt}><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
 					<span className="text-caption text-muted-foreground/70">{t("chat.subagent.report")}</span>
 					<ChatMarkdown text={agent.report} />
 				</div></TimelineRow>

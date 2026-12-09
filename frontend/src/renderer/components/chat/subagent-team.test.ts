@@ -194,6 +194,7 @@ describe("readSubagent", () => {
 		);
 		expect(agent.state).toBe("done");
 		expect(agent.report).toBe("No placeholder text found.");
+		expect(agent.reportCreatedAt).toBe(at(9));
 		expect(agent.steps.map((item) => item.id)).toEqual(["a1"]);
 		expect(agent.endedAt! - agent.startedAt).toBe(9_000);
 	});
@@ -238,6 +239,7 @@ describe("readSubagent", () => {
 	it("treats a foreground launch that completed as done, with its result as the report", () => {
 		const sync = launch("a", { output: "Found three routes." });
 		expect(readSubagent(sync, [], false)).toMatchObject({ state: "done", report: "Found three routes." });
+		expect(readSubagent(sync, [step("last-step", "tool-a")], false).reportCreatedAt).toBeUndefined();
 	});
 
 	it("does not repeat a pointer to a hand-back as the report", () => {

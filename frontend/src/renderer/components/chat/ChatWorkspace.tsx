@@ -4438,7 +4438,7 @@ export function Timeline({
 		const dropped = new Set([...hiddenTurns, ...snapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
-		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped })
+		const groups = groupByTurn({ ...snapshot, items }, { controllerStopped, planItems: snapshot.items })
 			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt }
@@ -6399,7 +6399,7 @@ const TurnGroup = memo(function TurnGroup({
 			    itself off and a file list that grows both change while the reader
 			    watches, and at the end of a turn neither pushes anything the reader is
 			    already looking at. */}
-			{group.plan ? <TimelineRow at={group.items.findLast(item => item.kind === "activity" && item.activityKind === "plan")?.createdAt}><TurnPlan plan={group.plan} live={group.live} /></TimelineRow> : null}
+			{group.plan ? <TimelineRow at={group.planCreatedAt}><TurnPlan plan={group.plan} live={group.live} /></TimelineRow> : null}
 			{/* Changed-files review is a settled result, not live activity. Keep it
 			    below the completed assistant response and its bottom action row. */}
 			{(group.diff || group.artifacts?.length) && group.outcome?.state === "completed" && copyableMessageId ? (
@@ -6418,6 +6418,7 @@ const TurnGroup = memo(function TurnGroup({
 			    it on its outcome's row instead. */}
 			{!copyableMessageId && !group.live && !endsWithOutcome && canRollback ? (
 				<TurnActions
+					className="chat-timeline-inset"
 					onRollback={() => onRollback(group.turnId as string)}
 					rollbackDisabled={rollbackDisabled}
 				/>
@@ -6799,6 +6800,7 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.outcome, b.outcome) &&
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
+		a.planCreatedAt === b.planCreatedAt &&
 		sameSubagents(a.subagents, b.subagents) &&
 		a.items.length === b.items.length &&
 		// The items are already identity-stable by the time a group is compared, so a
@@ -6912,6 +6914,8 @@ type TimelineGroup = {
 	artifacts?: TurnArtifactChange[];
 	/** The agent's plan for this turn, when it made one. */
 	plan?: ConversationPlan;
+	/** The latest retained plan event, before duplicate activity rows are filtered. */
+	planCreatedAt?: string;
 	/** The turn is still running, so its diff and plan can still change. */
 	live?: boolean;
 	liveStartedAt?: string;
@@ -7378,7 +7382,18 @@ function openingTurnSettled(snapshot: ConversationSnapshot, controllerStopped: b
  * daemon refuses to roll back a turn it still holds open; the stopped banner's
  * Resume and Open shell are the way on.
  */
-function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false }: { controllerStopped?: boolean } = {}): TimelineGroup[] {
+function groupByTurn(snapshot: ConversationSnapshot, {
+	controllerStopped = false,
+	planItems = snapshot.items,
+}: { controllerStopped?: boolean; planItems?: readonly ConversationItem[] } = {}): TimelineGroup[] {
+	// The visible items omit plans already carried by their turn. Retain their
+	// actual event times separately; turn lifecycle clocks are not substitutes.
+	const latestPlans = new Map<string, ConversationActivity>();
+	for (const item of planItems) {
+		if (item.kind !== "activity" || item.activityKind !== "plan" || !item.turnId || item.detail?.superseded) continue;
+		const previous = latestPlans.get(item.turnId);
+		if (!previous || item.sequence > previous.sequence) latestPlans.set(item.turnId, item);
+	}
 	const byTurn = new Map(snapshot.turns.map((turn) => [turn.id, turn]));
 	const groups: TimelineGroup[] = [];
 	const groupForTurn = new Map<string, TimelineGroup>();
@@ -7451,6 +7466,7 @@ function groupByTurn(snapshot: ConversationSnapshot, { controllerStopped = false
 		group.artifacts = turn.artifacts;
 		// A later turn or run carries a newer copy of a list that spans turns.
 		group.plan = turn.plan?.steps.length && !turn.plan.superseded ? turn.plan : undefined;
+		group.planCreatedAt = group.plan ? latestPlans.get(group.turnId)?.createdAt : undefined;
 		const orphaned = controllerStopped && turn.state === "running";
 		group.live = turn.state === "running" && !orphaned;
 		group.liveStartedAt = turn.startedAt ?? turn.requestedAt;

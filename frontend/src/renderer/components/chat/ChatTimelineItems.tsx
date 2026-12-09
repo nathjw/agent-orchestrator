@@ -2056,21 +2056,17 @@ function GenericActivityRow({
 						transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
 						className="overflow-hidden rounded-lg"
 					>
-						{repeats.length > 0 ? (
-							<div className="flex flex-col gap-1">
-								{/* The row itself is the last call's target; each earlier call's
-								    output is its own, so a reveal finds and marks that call. */}
-								{repeats.map((each) => (
-									<TimelineRow key={each.id} id={each.id} at={each.createdAt}><div className="min-w-0" data-chat-activity-id={each.id}>
+						<div className="flex flex-col gap-1">
+							{/* Keep each call's output keyed across grouping changes, so a
+							    running repeat cannot replace selected text in an earlier call. */}
+							{[...repeats, activity].map((each) => (
+								<TimelineRow key={each.id} id={each.id} at={each.createdAt} enabled={repeats.length > 0}>
+									<div className="min-w-0" data-chat-activity-id={each.id !== activity.id ? each.id : undefined}>
 										<GenericActivityBody activity={each} />
-									</div></TimelineRow>
-								))}
-								<TimelineRow id={activity.id} at={activity.createdAt}><GenericActivityBody activity={activity} /></TimelineRow>
-
-							</div>
-						) : (
-							<GenericActivityBody activity={activity} />
-						)}
+									</div>
+								</TimelineRow>
+							))}
+						</div>
 					</motion.div>
 				) : null}
 			</AnimatePresence>

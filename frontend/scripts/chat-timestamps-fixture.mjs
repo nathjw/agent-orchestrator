@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 export function chatTimestampsConversation(phase = 0) {
  const at = n => `2026-12-08T01:${String(n).padStart(2, "0")}:00Z`;
  const turnId = "timestamp-turn";
+ const plan = { steps: [{ text: "Check recorded plan time", status: "in_progress" }] };
  const row = (id, sequence, activityKind, summary, detail = {}) => ({ id, turnId, sequence, revision: 0, activityKind, summary, detail, status: "completed", createdAt: at(sequence) });
  return {
   conversationId: "timestamp-conversation", sessionId: "smoke-session", harness: "codex", mode: "chat", controller: phase ? "busy" : "ready", latestSequence: 12, activeBranchId: "root",
-  turns: [{ id: turnId, state: phase ? "running" : "completed", requestedAt: at(0), startedAt: at(1), ...(!phase && { completedAt: at(12) }) }],
+  turns: [{ id: turnId, state: phase ? "running" : "completed", requestedAt: at(0), startedAt: at(1), ...(phase === 2 && { plan }), ...(!phase && { completedAt: at(12) }) }],
   messages: [
    { id: "timestamp-prompt", turnId, sequence: 1, role: "user", origin: "human", text: "Review the chat layout and check the tool output.", createdAt: at(0) },
    { id: "timestamp-progress", turnId, sequence: 4, role: "assistant", text: "I’m checking how the activity rows expand and collapse.", createdAt: at(4) },
@@ -20,6 +21,7 @@ export function chatTimestampsConversation(phase = 0) {
    row("tool-three", 7, "command", "Run checks", { command: "npm test", output: "All checks passed." }),
    row("compacted", 8, "system", "Compacted history", { event: "compaction", tokensReclaimed: 11018, tokensAfter: 4632, contextWindow: 258400 }),
    row("approval", 9, "approval", "Build permission", { command: "npm run build", decision: "allow_always" }),
+   ...(phase === 2 ? [row("plan-clock", 10, "plan", "Updated plan", plan)] : []),
    ...(phase ? [{ ...row("live-thought", 11, "reasoning", "Reasoning", { text: "Checking the final alignment." }), status: "running" }] : []),
   ],
   settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
@@ -76,4 +78,12 @@ export async function verifyChatTimestamps({ page, app, expect, evidence, join, 
  await expect(page.getByText("Checking the final alignment.")).not.toBeVisible();
  if (!baseline) await expect(page.locator('[data-timestamp-row="live-thought"] > time')).toBeVisible();
  await page.screenshot({ path: join(evidence, `live-${baseline ? "before" : "after"}.png`) });
+ if (!baseline) {
+  setPhase(2); await page.reload();
+  const plan = page.getByRole("region", { name: "Agent plan" });
+  await expect(plan).toHaveCount(1);
+  await expect.poll(() => plan.evaluate(el => el.closest("[data-timestamp-row]")?.querySelector("time")?.dateTime)).toBe("2026-12-08T01:10:00Z");
+  await plan.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidence, "retained-plan-time.png") });
+ }
 }

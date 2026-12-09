@@ -1465,6 +1465,37 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("search_issues")).toBeInTheDocument();
 	});
 
+	it("retains the plan event clock when its activity is filtered and later updates arrive", () => {
+		const turnId = "plan-clock";
+		const at = "2026-12-08T01:00:00Z";
+		const firstPlanAt = "2026-12-08T01:01:00Z";
+		const nextPlanAt = "2026-12-08T01:02:00Z";
+		const plan = { steps: [{ text: "Check timestamp provenance", status: "in_progress" as const }] };
+		const prompt: ConversationMessage = { ...humanMessage("Review the plan"), id: "plan-prompt", turnId, sequence: 1, createdAt: at };
+		const activity: ConversationActivity = {
+			kind: "activity", id: "plan-one", turnId, sequence: 2, revision: 0,
+			activityKind: "plan", status: "completed", summary: "Updated plan", detail: plan, createdAt: firstPlanAt,
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty, latestSequence: 2, controller: { state: "busy" },
+			turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at, plan }],
+			items: [prompt, activity],
+		};
+		const view = render(<ChatWorkspace snapshot={snapshot} />);
+		const planRow = () => screen.getByRole("region", { name: "Agent plan" }).closest("[data-timestamp-row]")!;
+		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(1);
+		expect(planRow().querySelector("time")).toHaveAttribute("datetime", firstPlanAt);
+
+		// The checklist is unchanged; only a newer hidden activity supplies a new clock.
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, latestSequence: 3, items: [prompt, activity, { ...activity, id: "plan-two", sequence: 3, createdAt: nextPlanAt }] }} />);
+		expect(planRow().querySelector("time")).toHaveAttribute("datetime", nextPlanAt);
+
+		// An older page without the plan event cannot borrow the prompt/turn clock.
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, items: [prompt] }} />);
+		expect(planRow().querySelector("time")).toBeNull();
+		expect(within(planRow() as HTMLElement).getByLabelText("Time unavailable")).toBeVisible();
+	});
+
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
 		const user = userEvent.setup();
 		const turnId = "live-turn-plan";

@@ -34,9 +34,13 @@ export function TimelineTimestamp({ at, label = "Recorded" }: { at?: string; lab
 /** Group headers get their own row; expanded children stay outside its content column. */
 export function TimelineRow({ at, label, id, children, enabled = true }: { at?: string; label?: TimestampLabel; id?: string; children: ReactNode; enabled?: boolean }) {
 	const owner = useContext(TimestampOwner);
-	if (!enabled || (id && owner === id)) return <>{children}</>;
-	return <div className="chat-timed-row" data-timestamp-row={id ?? ""}>
-		<TimelineTimestamp at={at} label={label} />
-		<div className="chat-timed-content min-w-0"><TimestampOwner.Provider value={id}>{children}</TimestampOwner.Provider></div>
+	const showClock = enabled && !(id && owner === id);
+	// A call can become a repeated-call group while its output is open. Keep
+	// these nodes mounted when its clock moves to the group's header/children.
+	return <div className={showClock ? "chat-timed-row" : "contents"} data-timestamp-row={showClock ? id ?? "" : undefined}>
+		{showClock ? <TimelineTimestamp at={at} label={label} /> : null}
+		<div className={showClock ? "chat-timed-content min-w-0" : "contents"}>
+			<TimestampOwner.Provider value={showClock ? id : owner}>{children}</TimestampOwner.Provider>
+		</div>
 	</div>;
 }
