@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
 func reviewConversationRequest(t *testing.T, client *http.Client, method, url, body string) (int, []byte) {
@@ -66,6 +67,11 @@ func TestReviewerConversationRoutesDispatchToReviewOwner(t *testing.T) {
 		t.Fatalf("input = status %d body %s, request = %q response = %#v", status, body, service.reviewRequestID, service.inputResponse)
 	}
 
+	status, body = reviewConversationRequest(t, server.Client(), http.MethodPost, base+"/compact", "")
+	if status != http.StatusAccepted || service.reviewOwner != domain.ReviewConversationOwner("review-1") || !bytes.Contains(body, []byte(`"tokensBefore":15650`)) {
+		t.Fatalf("compact = status %d body %s, owner = %#v", status, body, service.reviewOwner)
+	}
+
 	status, body = reviewConversationRequest(t, server.Client(), http.MethodPost, base+"/interrupt", "")
 	if status != http.StatusNoContent || !service.reviewInterrupted {
 		t.Fatalf("interrupt = status %d body %s, interrupted = %t", status, body, service.reviewInterrupted)
@@ -121,6 +127,7 @@ func TestReviewerConversationRoutesPreserveServiceErrorEnvelope(t *testing.T) {
 		{http.MethodPost, "/approvals/request-1/resolve", `{"decisionId":"allow-once"}`},
 		{http.MethodPost, "/inputs/request-1/resolve", `{"action":"cancel"}`},
 		{http.MethodPost, "/interrupt", ""},
+		{http.MethodPost, "/compact", ""},
 	} {
 		status, body := reviewConversationRequest(t, server.Client(), tc.method, base+tc.path, tc.body)
 		wantCode := "INTERNAL_ERROR"
@@ -133,5 +140,25 @@ func TestReviewerConversationRoutesPreserveServiceErrorEnvelope(t *testing.T) {
 		if status != http.StatusInternalServerError || !bytes.Contains(body, []byte(`"code":"`+wantCode+`"`)) || !bytes.Contains(body, []byte(`"requestId":"`)) {
 			t.Fatalf("%s %s = status %d body %s", tc.method, tc.path, status, body)
 		}
+	}
+}
+
+func TestReviewerCompactionRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code string
+	}{
+		{chatsvc.ErrCompactionWhileBusy, "CHAT_COMPACTION_BUSY"},
+		{chatsvc.ErrCompactionUnsupported, "CHAT_COMPACTION_UNSUPPORTED"},
+		{chatsvc.ErrNoController, "CHAT_CONTROLLER_NOT_READY"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			service := &fakeConversationService{reviewErr: tc.err}
+			server := conversationTestServer(t, service)
+			status, body := reviewConversationRequest(t, server.Client(), http.MethodPost, server.URL+"/api/v1/reviews/review-1/conversation/compact", "")
+			if status != http.StatusConflict || !bytes.Contains(body, []byte(`"code":"`+tc.code+`"`)) || !bytes.Contains(body, []byte(`"requestId":"`)) {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
 	}
 }

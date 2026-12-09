@@ -75,6 +75,7 @@ type reviewerConversationService interface {
 	ResolveForOwner(ctx context.Context, owner domain.ConversationOwner, requestID string, decision ports.ChatDecision) error
 	ResolveInputForOwner(ctx context.Context, owner domain.ConversationOwner, requestID string, response ports.ChatInputResponse) error
 	InterruptForOwner(ctx context.Context, owner domain.ConversationOwner) error
+	CompactForOwner(ctx context.Context, owner domain.ConversationOwner) (ports.ChatCompactionResult, error)
 }
 
 type chatViewService interface {
@@ -166,6 +167,23 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/reviews/{reviewId}/conversation/approvals/{requestId}/resolve", c.reviewResolve)
 	r.Post("/reviews/{reviewId}/conversation/inputs/{requestId}/resolve", c.reviewResolveInput)
 	r.Post("/reviews/{reviewId}/conversation/interrupt", c.reviewInterrupt)
+	r.Post("/reviews/{reviewId}/conversation/compact", c.reviewCompact)
+}
+
+func (c *ConversationsController) reviewCompact(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.reviewService(w, r)
+	if !ok {
+		return
+	}
+	result, err := svc.CompactForOwner(r.Context(), domain.ReviewConversationOwner(chi.URLParam(r, "reviewId")))
+	if err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, CompactConversationResponse{
+		TokensBefore: result.TokensBefore,
+		TokensAfter:  result.TokensAfter,
+	})
 }
 
 func (c *ConversationsController) setChatView(w http.ResponseWriter, r *http.Request) {

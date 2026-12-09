@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { components } from "../../api/schema";
-import { apiErrorMessage } from "../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { mergeConversationPages, toSnapshot, type ConversationSendInput } from "./useConversation";
 
@@ -146,8 +146,30 @@ export function useReviewerConversationCommands(reviewId: string | undefined, ho
 		},
 		onSettled: invalidate,
 	});
-	const error = [send.error, resolve.error, resolveInput.error, interrupt.error, chooseSettings.error].find(Boolean);
+	const compact = useMutation({
+		mutationFn: async ({ targetReviewId, targetHostId }: { targetReviewId: string; targetHostId?: string }) => {
+			const { data, error } = await clientForSessionHost(targetHostId).POST("/api/v1/reviews/{reviewId}/conversation/compact", {
+				params: { path: { reviewId: targetReviewId } },
+			});
+			if (error) throw error;
+			return data;
+		},
+		onSuccess: async (_data, { targetReviewId, targetHostId }) => {
+			await queryClient.invalidateQueries({ queryKey: reviewerConversationQueryKey(targetReviewId, targetHostId) });
+		},
+	});
+	const compactTargetsCurrentReview = compact.variables?.targetReviewId === reviewId && compact.variables?.targetHostId === hostId;
+	const compactError = compactTargetsCurrentReview ? compact.error : undefined;
+	const error = [send.error, resolve.error, resolveInput.error, interrupt.error, chooseSettings.error, compactError].find(Boolean);
 	return {
+		compact: () => {
+			if (reviewId) compact.mutate({ targetReviewId: reviewId, targetHostId: hostId });
+		},
+		compacting: compact.isPending && compactTargetsCurrentReview,
+		// Busy is transient: show its error, but allow retry once the turn settles.
+		compactUnavailable: apiErrorCode(compactError) === "CHAT_COMPACTION_UNSUPPORTED"
+			? "This agent cannot compact its history"
+			: undefined,
 		resumeAgent: (workerSessionId: string) => {
 			if (reviewId) resume.mutate({ workerSessionId, targetReviewId: reviewId, targetHostId: hostId });
 		},

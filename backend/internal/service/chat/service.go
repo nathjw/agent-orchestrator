@@ -3114,6 +3114,15 @@ func (s *Service) Compact(ctx context.Context, id domain.SessionID) (ports.ChatC
 	return controller.Compact(ctx)
 }
 
+// CompactForOwner reclaims context in the selected owner's live conversation.
+func (s *Service) CompactForOwner(ctx context.Context, owner domain.ConversationOwner) (ports.ChatCompactionResult, error) {
+	controller, err := s.ControllerForOwner(owner)
+	if err != nil {
+		return ports.ChatCompactionResult{}, err
+	}
+	return controller.Compact(ctx)
+}
+
 // ReloadMCPServers restarts the provider's tool servers for this session.
 //
 // The failure it addresses is not the agent's. An MCP server that fails to start

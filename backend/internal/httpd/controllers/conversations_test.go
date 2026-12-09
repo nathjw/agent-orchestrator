@@ -197,6 +197,11 @@ func (f *fakeConversationService) ResolveInputForOwner(_ context.Context, owner 
 	return f.reviewErr
 }
 
+func (f *fakeConversationService) CompactForOwner(_ context.Context, owner domain.ConversationOwner) (ports.ChatCompactionResult, error) {
+	f.reviewOwner = owner
+	return ports.ChatCompactionResult{TokensBefore: 15650}, f.reviewErr
+}
+
 func (f *fakeConversationService) InterruptForOwner(_ context.Context, owner domain.ConversationOwner) error {
 	f.reviewOwner, f.reviewInterrupted = owner, true
 	return f.reviewErr
