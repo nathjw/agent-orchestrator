@@ -58,6 +58,13 @@ const APPROVAL_COPY: Record<ApprovalMode, { label: string; description: string }
 	"bypass-permissions": { label: "Bypass permissions", description: "Never asks before acting" },
 };
 
+const DSH_APPROVAL_COPY: typeof APPROVAL_COPY = {
+	default: { label: "Use agent permissions", description: "Preserves DSH's native sandbox and approval settings" },
+	"accept-edits": { label: "Accept edits", description: "Allows workspace writes; approves file edits and asks about other approval requests" },
+	auto: { label: "Auto-approve", description: "Allows workspace writes and automatically approves native permission requests" },
+	"bypass-permissions": { label: "Bypass permissions", description: "Disables DSH filesystem confinement and automatically approves native permission requests" },
+};
+
 const APPROVAL_ORDER: ApprovalMode[] = [
 	"default",
 	"accept-edits",
@@ -224,6 +231,7 @@ export function TurnSettingsBar({
 	const effortLabel = selectedEffort === "default" ? undefined : selectedEffort;
 	const approvalCopy =
 		harness === "codex" ? CODEX_APPROVAL_COPY
+		: harness === "deepseek-harness" ? DSH_APPROVAL_COPY
 		: APPROVAL_COPY;
 	const approvalOrder = harness === "codex" ? CODEX_APPROVAL_ORDER : APPROVAL_ORDER;
 	const approvalLabel = approvalCopy[settings.approvalMode ?? "default"].label;
@@ -327,7 +335,7 @@ export function TurnSettingsBar({
 		?? settings.approvalMode ?? "default";
 	const pendingWanted = pending?.approvalMode ?? agentSwitch?.chatPermissionMode ?? chatMode;
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
-	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [APPROVAL_COPY, APPROVAL_ORDER] as const;
+	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [pending?.harness === "deepseek-harness" ? DSH_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const startsInNote = pendingMode !== pendingWanted
 		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
 		: undefined;

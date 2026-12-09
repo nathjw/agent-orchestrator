@@ -53,7 +53,7 @@ func TestLiveDeepSeekReviewerCommandBoundary(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(bin, "ao"), []byte(shim), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			cfg := acpdriver.LaunchConfig{DataDir: root, WorkspacePath: root, ReadOnly: true, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review", "AO_REVIEW_WORKER_SESSION_ID": "worker-1"}}
+			cfg := acpdriver.LaunchConfig{SessionID: "review", DataDir: root, WorkspacePath: root, ReadOnly: true, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review", "AO_REVIEW_WORKER_SESSION_ID": "worker-1"}}
 			argv, _, err := configure(t.Context(), cfg)
 			if err != nil {
 				t.Fatal(err)

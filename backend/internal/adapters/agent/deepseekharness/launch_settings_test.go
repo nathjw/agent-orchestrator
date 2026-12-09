@@ -64,13 +64,7 @@ func TestHeadlessLaunchAndRestoreCarrySelectedModelAndEffort(t *testing.T) {
 					t.Fatalf("patch permissions: %v, %v", info, err)
 				}
 			}
-			if len(cmd) < 8 || cmd[5] != "--patch" || !strings.HasPrefix(cmd[6], dataDir+string(filepath.Separator)) {
-				t.Fatalf("missing AO artifact scope patch: %#v", cmd)
-			}
-			if _, err := os.Stat(cmd[6]); err != nil {
-				t.Fatalf("artifact scope patch: %v", err)
-			}
-			if restore && !reflect.DeepEqual(cmd[7:], []string{"--session-id", "native-session", "continue"}) {
+			if restore && !reflect.DeepEqual(cmd[5:], []string{"--session-id", "native-session", "continue"}) {
 				t.Fatalf("restore arguments = %#v", cmd)
 			}
 		})

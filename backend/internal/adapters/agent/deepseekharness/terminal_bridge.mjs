@@ -51,7 +51,7 @@ incoming.on('line', line => {
       const options = m.params.options || [];
       let selected;
       const kind = m.params.toolCall?.kind;
-      if (config.permissions === 'auto' || config.permissions === 'bypass-permissions' || (config.permissions === 'accept-edits' && ['edit', 'delete', 'move'].includes(kind))) {
+      if (config.autoApproveKinds?.includes('*') || config.autoApproveKinds?.includes(kind)) {
         selected = options.find(o => o.kind === 'allow_once');
       } else {
         await hook('permission-request');

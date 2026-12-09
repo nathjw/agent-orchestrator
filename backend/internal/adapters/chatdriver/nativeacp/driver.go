@@ -48,6 +48,7 @@ type Config struct {
 	Configure         Configure
 	SessionMode       func(ports.PermissionMode) string
 	SessionOptions    func(ports.ChatTurnSettings) []acpdriver.SessionOption
+	PrepareTurnPolicy func(context.Context, acpdriver.LaunchConfig, ports.ChatTurnSettings) error
 	PromptFailureCode func(error) domain.ConversationFailureCode
 	// LaunchSessionOptions, RequireAdvertisedOptions, and
 	// CloseSessionBeforeReload: see acpdriver.Config.
@@ -174,6 +175,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		},
 		SessionMode:                  cfg.SessionMode,
 		SessionOptions:               cfg.SessionOptions,
+		PrepareTurnPolicy:            cfg.PrepareTurnPolicy,
 		PromptFailureCode:            cfg.PromptFailureCode,
 		LaunchSessionOptions:         cfg.LaunchSessionOptions,
 		RequireAdvertisedOptions:     cfg.RequireAdvertisedOptions,

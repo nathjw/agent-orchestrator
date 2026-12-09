@@ -39,6 +39,47 @@ sends `standard`. Missing access or an incompatible selected model returns an
 error rather than silently claiming Daybreak is active. Terminal sessions keep
 Codex's own `/daybreak` command. See [Codex's Daybreak integration guide](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli).
 
+### DeepSeek worker permissions
+
+DSH Chat and Terminal use the same policy for workers and shared-checkout task
+agents. The integration requires native session policy setters, writable-root
+registration and the pre-step hook (verified with DSH 0.2.2-rc.5).
+
+| Selection | Native filesystem mode | Approval requests |
+| --- | --- | --- |
+| Use agent settings | Preserves profile defaults and saved session choices | Preserves native policy; asks through Orchestrator when native policy is `ask` |
+| Accept edits | `workspace-write` | Automatically accepts edit/delete/move requests; asks about others |
+| Auto | `workspace-write` | Automatically accepts native one-shot requests |
+| Bypass Permissions | `danger-full-access` | Automatically accepts native one-shot requests |
+
+Explicit selections use native approval policy `ask`. DSH's `never` policy
+**rejects** approval requests; it is not an automatic allow setting. Auto can
+approve a later escalation, but an ordinary un-escalated operation still respects
+the workspace boundary. Bypass removes DSH filesystem confinement and permits
+writes with the host process's authority.
+
+Artifact and CLI-mailbox access is registered on the exact live native session.
+It does not replace the profile's sandbox configuration or grant access to other
+agents' directories. Under native read-only mode those grants remain read-only.
+On Windows, DSH's extra directory grants apply to file tools, not confined
+processes; native Windows verification is still required for that platform.
+
+Explicit selections override saved native read-only/approval choices through
+DSH's supported setters, without rewriting history files. Chat changes apply at
+the next turn boundary, including after provider reuse. Resume and Chat/Terminal
+handoff apply the current explicit choice. A provider process launched by the
+pre-fix adapter must be closed and resumed once after its active turn settles;
+new explicit turns refuse a missing policy integration rather than silently
+retaining its old sandbox. Use agent settings leaves the saved
+native choice intact, including a previous explicit full-access choice.
+
+For hosts intended to run unsandboxed DSH workers, select **Bypass Permissions**
+in each host's project worker settings and any overriding task-agent preset or
+task selection after installing a daemon containing this fix. A host already
+using Bypass needs the integration update, not another setting change. Reviewer
+and orchestrator settings are separate. Implementation verification does not
+change live defaults or deploy the daemon.
+
 DeepSeek reviewers use native ACP Chat, including supporting adversarial reviews.
 The default reviewer approval setting keeps DSH's file sandbox read-only and
 installs a native pre-execution tool guard before ACP starts. Only file inspection,
@@ -49,8 +90,8 @@ shell/network commands are denied even when DSH would not request approval.
 The installed DSH must support native tool guards; otherwise reviewer startup
 cannot become ready. Only canonical report/status commands can request wider
 sandbox access.
-Explicit Auto, Accept edits and Bypass settings use the same approval behavior
-and workspace sandbox as DeepSeek worker Chat. Model identifiers and effort
+Explicit reviewer Auto, Accept edits and Bypass retain their existing workspace
+sandbox and approval behavior. Worker Bypass does not widen reviewer authority. Model identifiers and effort
 values must come from the selected host's DSH catalog. Terminal reviewer launches
 are rejected; the worker Terminal bridge does not enforce the reviewer policy.
 

@@ -16,7 +16,7 @@ import (
 
 func TestReviewerLaunchPolicy(t *testing.T) {
 	for _, readOnly := range []bool{true, false} {
-		cfg := acpdriver.LaunchConfig{DataDir: t.TempDir(), ReadOnly: readOnly, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review", "AO_REVIEW_WORKER_SESSION_ID": "worker-1"}}
+		cfg := acpdriver.LaunchConfig{SessionID: "review", DataDir: t.TempDir(), ReadOnly: readOnly, Env: map[string]string{"AO_REVIEW_SESSION_ID": "review", "AO_REVIEW_WORKER_SESSION_ID": "worker-1"}}
 		args, _, err := configure(t.Context(), cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -54,7 +54,7 @@ func TestReviewerLaunchPolicy(t *testing.T) {
 			}
 		}
 		if readOnly {
-			if len(patches) != 10 || len(patches[8].Insert) != 1 || strings.Join(patches[9].Inject, ",") != "acpAppStartup,aoReviewerPolicy" {
+			if len(patches) != 10 || len(patches[8].Insert) != 1 || strings.Join(patches[9].Inject, ",") != "acpAppStartup,aoWorkerPolicy,aoReviewerPolicy" {
 				t.Fatalf("missing pre-execution guard or startup barrier: %s", raw)
 			}
 			guard := patches[8].Insert[0]

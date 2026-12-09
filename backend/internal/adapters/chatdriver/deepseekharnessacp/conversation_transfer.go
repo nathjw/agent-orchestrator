@@ -78,7 +78,7 @@ func transferSettings(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string
 		{"id": "tool-result-pruner", "disabled": true},
 		{"id": "image-offload", "disabled": true},
 		{"insert": []map[string]any{{"id": "ao-conversation-transfer", "name": script, "config": map[string]any{"bundle": path, "bundleDigest": hex.EncodeToString(sum[:])}}}},
-		{"id": "acp", "inject": []string{"acpAppStartup", "aoConversationTransfer"}},
+		{"id": "acp", "inject": []string{"acpAppStartup", "aoWorkerPolicy", "aoConversationTransfer"}},
 	}
 	data, err := json.Marshal(patch)
 	if err != nil {

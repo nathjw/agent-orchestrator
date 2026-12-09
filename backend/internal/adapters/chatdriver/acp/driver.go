@@ -98,6 +98,9 @@ type Config struct {
 	SessionModeForAgent func(acpsdk.InitializeResponse) func(ports.PermissionMode) string
 	// SessionOptions maps AO's per-turn choices onto ACP config option ids.
 	SessionOptions func(ports.ChatTurnSettings) []SessionOption
+	// PrepareTurnPolicy stages provider-native policy before a settled turn is
+	// admitted. It must not mutate an already-running provider turn.
+	PrepareTurnPolicy func(context.Context, LaunchConfig, ports.ChatTurnSettings) error
 	// LaunchSessionOptions returns config options whose value is fixed for the
 	// whole session and known only from the launch, such as a persona the agent
 	// lets AO select by id but not by launch flag. They are set once after
@@ -841,6 +844,11 @@ func (d *Driver) initialize(
 	conv.historyNotice = d.cfg.HistoryNotice
 	conv.plansSpanTurns = d.cfg.PlansSpanTurns
 	conv.requireAdvertised = d.cfg.RequireAdvertisedOptions
+	if d.cfg.PrepareTurnPolicy != nil {
+		conv.prepareTurnPolicy = func(ctx context.Context, settings ports.ChatTurnSettings) error {
+			return d.cfg.PrepareTurnPolicy(ctx, cfg, settings)
+		}
+	}
 	if d.cfg.ServedModel != nil {
 		servedModel := d.cfg.ServedModel
 		conv.servedModel = func(ctx context.Context, sessionID, selectedModel string) (string, string) {

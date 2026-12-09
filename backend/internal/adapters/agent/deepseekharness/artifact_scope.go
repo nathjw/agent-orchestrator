@@ -3,6 +3,7 @@ package deepseekharness
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,15 +11,76 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// ArtifactSettingsArgs grants only this AO session's artifact directory. DSH's
-// workspace-write policy otherwise rejects it even when AO accepts permissions.
-// The overlay is launch scoped; it never edits DSH_HOME or disables its sandbox.
-func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string, extraRoots ...string) ([]string, error) {
-	if dataDir == "" || sessionID == "" {
-		return nil, nil
+//go:embed worker_policy.mjs
+var workerPolicyScript []byte
+
+// WorkerSandboxMode deliberately excludes reviewer policy. Empty preserves DSH's
+// profile and saved choices. Approval remains ask: never means reject in DSH.
+func WorkerSandboxMode(mode ports.PermissionMode) string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAuto, ports.PermissionModeAcceptEdits:
+		return "workspace-write"
+	case ports.PermissionModeBypassPermissions:
+		return "danger-full-access"
+	default:
+		return ""
 	}
+}
+
+// AutoApprovalKinds is shared by the ACP Chat answerer and Terminal bridge.
+// A wildcard means allow the native one-shot request regardless of tool kind.
+func AutoApprovalKinds(mode ports.PermissionMode) []string {
+	switch ports.NormalizePermissionMode(mode) {
+	case ports.PermissionModeAuto, ports.PermissionModeBypassPermissions:
+		return []string{"*"}
+	case ports.PermissionModeAcceptEdits:
+		return []string{"edit", "delete", "move"}
+	default:
+		return nil
+	}
+}
+
+func policySelectionPath(dataDir, sessionID, scope string) string {
+	sum := sha256.Sum256([]byte(sessionID + "\x00" + scope))
+	return filepath.Join(dataDir, "agent-runtime", "deepseek-harness", fmt.Sprintf("policy-selection-%x.json", sum[:16]))
+}
+
+// WritePolicySelection changes only the next turn's choice. The native plugin
+// applies it once per turn, using supported setters on the exact live Session.
+func WritePolicySelection(ctx context.Context, dataDir, sessionID, scope, mode string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(dataDir) {
+		return fmt.Errorf("deepseek-harness: absolute AO data directory required")
+	}
+	path := policySelectionPath(dataDir, sessionID, scope)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(map[string]string{"mode": mode})
+	if err != nil {
+		return err
+	}
+	return hookutil.AtomicWriteFile(path, raw, 0o600)
+}
+
+// UpdatePolicySelection refuses providers launched before this integration.
+// Their native process has no policy reader; staging a file would falsely
+// claim the next turn can apply its permission selection.
+func UpdatePolicySelection(ctx context.Context, dataDir, sessionID, scope, mode string) error {
+	if _, err := os.Stat(policySelectionPath(dataDir, sessionID, scope)); err != nil {
+		return fmt.Errorf("DSH native policy integration unavailable; reopen the provider after its current turn settles: %w", err)
+	}
+	return WritePolicySelection(ctx, dataDir, sessionID, scope, mode)
+}
+
+// PolicySettingsArgs composes native mode selection and session-owned roots
+// without replacing sandbox-policy config (Cordis patches do not deep merge).
+func PolicySettingsArgs(ctx context.Context, dataDir, sessionID, scope, mode string, artifacts bool, extraRoots ...string) ([]string, error) {
 	if !filepath.IsAbs(dataDir) {
 		return nil, fmt.Errorf("deepseek-harness: absolute AO data directory required")
 	}
@@ -28,18 +90,21 @@ func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string, extraR
 	if filepath.Base(sessionID) != sessionID || strings.ContainsAny(sessionID, "/\\") || sessionID == "." || sessionID == ".." {
 		return nil, fmt.Errorf("deepseek-harness: invalid AO session id")
 	}
-	root := filepath.Join(dataDir, "artifacts", sessionID)
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, err
+	roots := []string{}
+	if artifacts {
+		root := filepath.Join(dataDir, "artifacts", sessionID)
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(root)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("deepseek-harness: artifact directory must not be a symlink")
+		}
+		roots = append(roots, root)
 	}
-	info, err := os.Lstat(root)
-	if err != nil {
-		return nil, err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("deepseek-harness: artifact directory must not be a symlink")
-	}
-	roots := []string{root}
 	for _, extra := range extraRoots {
 		if extra != "" {
 			if !filepath.IsAbs(extra) {
@@ -48,7 +113,18 @@ func ArtifactSettingsArgs(ctx context.Context, dataDir, sessionID string, extraR
 			roots = append(roots, extra)
 		}
 	}
-	overlay, err := json.Marshal([]map[string]any{{"id": "sandbox-policy", "config": map[string]any{"additionalWritableRoots": roots}}})
+	if err := WritePolicySelection(ctx, dataDir, sessionID, scope, mode); err != nil {
+		return nil, err
+	}
+	scriptSum := sha256.Sum256(workerPolicyScript)
+	script := filepath.Join(dataDir, "agent-runtime", "deepseek-harness", fmt.Sprintf("worker-policy-%x.mjs", scriptSum[:16]))
+	if err := hookutil.AtomicWriteFile(script, workerPolicyScript, 0o600); err != nil {
+		return nil, err
+	}
+	overlay, err := json.Marshal([]map[string]any{
+		{"insert": []map[string]any{{"id": "ao-worker-policy", "name": script, "config": map[string]any{"selection": policySelectionPath(dataDir, sessionID, scope), "additionalWritableRoots": roots}}}},
+		{"id": "acp", "inject": []string{"acpAppStartup", "aoWorkerPolicy"}},
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -54,11 +54,11 @@ func (p *Plugin) terminalCommand(ctx context.Context, cfg ports.LaunchConfig, na
 	if err != nil {
 		return nil, err
 	}
-	scope, err := ArtifactSettingsArgs(ctx, cfg.DataDir, cfg.SessionID, agentcli.Mailbox(cfg.Env))
+	scope, err := PolicySettingsArgs(ctx, cfg.DataDir, cfg.SessionID, "terminal", WorkerSandboxMode(cfg.Permissions), true, agentcli.Mailbox(cfg.Env))
 	if err != nil {
 		return nil, err
 	}
-	config := map[string]any{"argv": resolveWindowsShimArgv(append([]string{binary, "--profile", "acp"}, scope...), exec.LookPath), "ao": ao, "nativeID": nativeID, "model": cfg.Config.Model, "effort": cfg.Config.Effort, "permissions": ports.NormalizePermissionMode(cfg.Permissions), "prompt": cfg.Prompt, "standing": standing}
+	config := map[string]any{"argv": resolveWindowsShimArgv(append([]string{binary, "--profile", "acp"}, scope...), exec.LookPath), "ao": ao, "nativeID": nativeID, "model": cfg.Config.Model, "effort": cfg.Config.Effort, "permissions": ports.NormalizePermissionMode(cfg.Permissions), "autoApproveKinds": AutoApprovalKinds(cfg.Permissions), "prompt": cfg.Prompt, "standing": standing}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return nil, err
