@@ -236,3 +236,51 @@ func TestFullTransferAdmissionGatesDoNotExport(t *testing.T) {
 		})
 	}
 }
+
+func TestFullTransferRejectsModelChangeBeforeSaving(t *testing.T) {
+	h, driver, resume := newTransferHarness(t)
+	if err := h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest()); err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := h.svc.Controller(testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := ctrl.Settings()
+	for _, model := range []string{`["local","different"]`, ""} {
+		changed := selected
+		changed.Model = model
+		if _, err = h.svc.SetTurnSettings(t.Context(), testSession, changed); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+			t.Fatal("incompatible model was not refused", err)
+		}
+		if err = ctrl.SetSettings(t.Context(), changed); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+			t.Fatal("direct settings bypassed binding", err)
+		}
+		saved, readErr := h.st.ConversationForSession(t.Context(), testSession)
+		if readErr != nil || saved.Settings != selected || ctrl.Settings() != selected {
+			t.Fatal("refusal changed settings", readErr)
+		}
+	}
+	selected.ReasoningEffort = "high"
+	if _, err = h.svc.SetTurnSettings(t.Context(), testSession, selected); err != nil {
+		t.Fatal("same-route settings refused", err)
+	}
+	if err = h.svc.Stop(t.Context(), testSession); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.svc.Start(t.Context(), chatsvc.StartConfig{SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessDeepSeek, ProviderConversationID: "dsh-seed", WorkspacePath: resume.WorkspacePath, DataDir: resume.DataDir}); err != nil {
+		t.Fatal("cold resume failed", err)
+	}
+	if resume.Model != selected.Model {
+		t.Fatal("cold resume lost selected route")
+	}
+	replacement := newFakeConversation()
+	replacement.providerConversationID = "claude-replacement"
+	driver.conv = replacement
+	if err = h.svc.SwitchProvider(t.Context(), testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-away"}); err != nil {
+		t.Fatal("switch away failed", err)
+	}
+	if _, err = h.svc.SetTurnSettings(t.Context(), testSession, domain.ConversationSettings{Model: "claude-new"}); err != nil {
+		t.Fatal("transfer binding leaked into replacement provider", err)
+	}
+}

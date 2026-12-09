@@ -200,8 +200,12 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 		}
 		return
 	}
-	if len(captured) != 1 {
-		t.Fatalf("requests=%d, want one", len(captured))
+	wantRequests := 1
+	if throughService {
+		wantRequests = 2
+	}
+	if len(captured) != wantRequests {
+		t.Fatalf("requests=%d, want %d", len(captured), wantRequests)
 	}
 	var body struct {
 		Messages []struct {
@@ -220,7 +224,7 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 	if err = json.Unmarshal(captured[0], &body); err != nil {
 		t.Fatal(err)
 	}
-	foundLong, foundTool, foundFinal, foundFollowup, foundInstructions := false, false, false, 0, false
+	foundLong, foundTool, foundFinal, foundFollowup, foundInstructions := false, false, false, 0, 0
 	positions := []int{-1, -1, -1, -1, -1}
 	for i, m := range body.Messages {
 		var text string
@@ -249,14 +253,19 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 			}
 		}
 		foundFollowup += strings.Count(text, followup)
-		foundInstructions = foundInstructions || strings.Contains(text, "CURRENT_DSH_INSTRUCTIONS")
+		foundInstructions += strings.Count(text, "CURRENT_DSH_INSTRUCTIONS")
 	}
-	if !foundLong || !foundTool || !foundFinal || foundFollowup != 1 || !foundInstructions {
-		t.Fatalf("request preservation: long=%v tool=%v final=%v followup=%d instructions=%v", foundLong, foundTool, foundFinal, foundFollowup, foundInstructions)
+	if !foundLong || !foundTool || !foundFinal || foundFollowup != 1 || foundInstructions != 1 {
+		t.Fatalf("request preservation: long=%v tool=%v final=%v followup=%d instructions=%d", foundLong, foundTool, foundFinal, foundFollowup, foundInstructions)
 	}
 	for i, position := range positions {
 		if position < 0 || (i > 0 && position <= positions[i-1]) {
 			t.Fatalf("wire role/tool ordering changed: %v", positions)
+		}
+	}
+	if throughService {
+		if bytes.Count(captured[1], []byte("CURRENT_DSH_INSTRUCTIONS")) != 1 || bytes.Count(captured[1], []byte("SECOND_FOLLOWUP_ONCE")) != 1 || bytes.Count(captured[1], []byte("NEW_FOLLOWUP_ONCE")) != 1 {
+			t.Fatal("cold resume repeated standing instructions or follow-up")
 		}
 	}
 	if liveURL != "" {
@@ -268,5 +277,5 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int) {
 		t.Logf("configured local model %s recalled all four facts: %s", modelID, reply.String())
 	}
 	sum := sha256.Sum256(captured[0])
-	t.Logf("one ACP inference request; exact long text=%d bytes, tool result=%d bytes; request digest=%s", len(long), len(tool), hex.EncodeToString(sum[:]))
+	t.Logf("%d ACP inference requests; exact long text=%d bytes, tool result=%d bytes; first request digest=%s", len(captured), len(long), len(tool), hex.EncodeToString(sum[:]))
 }

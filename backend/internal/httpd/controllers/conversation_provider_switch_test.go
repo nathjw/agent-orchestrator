@@ -260,3 +260,16 @@ func TestProviderSwitchPassesExplicitFullTransfer(t *testing.T) {
 		t.Fatalf("status=%d body=%s request=%+v", status, body, svc.switchRequest)
 	}
 }
+
+type transferModelRefusalService struct{ fakeConversationService }
+
+func (s *transferModelRefusalService) SetTurnSettings(context.Context, domain.SessionID, domain.ConversationSettings) (domain.ConversationSettings, error) {
+	return domain.ConversationSettings{}, chatsvc.ErrFullTransferModelFixed
+}
+
+func TestFullTransferModelSelectionHasValidationEnvelope(t *testing.T) {
+	response := serveConversations(&transferModelRefusalService{}, httptest.NewRequest(http.MethodPatch, "/sessions/p1-1/conversation/settings", bytes.NewBufferString(`{"model":"different"}`)))
+	if response.Code != http.StatusBadRequest || !bytes.Contains(response.Body.Bytes(), []byte("CHAT_TRANSFER_MODEL_FIXED")) {
+		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}

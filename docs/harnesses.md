@@ -92,6 +92,9 @@ Automatic compaction and tool-result pruning stay disabled for this transferred
 conversation. The guard continues checking later requests: if a manual edit,
 compaction or model change loses the imported prefix, it refuses dispatch. This
 initial strict mode does not automatically transition to a compacted conversation.
+Incompatible model selections are refused before changing saved settings or the
+running provider. Cold resume keeps the verified route, and switching to another
+provider remains available.
 A successful archive import alone does not prove model-visible context; the
 request guard enforces that distinction on every continuation.
 

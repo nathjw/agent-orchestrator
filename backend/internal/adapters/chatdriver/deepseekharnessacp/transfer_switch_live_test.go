@@ -45,7 +45,7 @@ func (d nativeTransferSourceDriver) Probe(context.Context) (ports.ChatCapabiliti
 	return d.source.Capabilities(), nil
 }
 func (d nativeTransferSourceDriver) Start(context.Context, ports.ChatStartConfig) (ports.ChatConversation, error) {
-	return d.source, nil
+	return &settledTransferSource{id: d.source.id, events: make(chan ports.ChatEvent)}, nil
 }
 func (d nativeTransferSourceDriver) Resume(context.Context, ports.ChatResumeConfig) (ports.ChatConversation, error) {
 	return &settledTransferSource{id: d.source.id, events: make(chan ports.ChatEvent)}, nil
@@ -106,6 +106,24 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 		defer cancel()
 		_ = persistenthost.Shutdown(stop, root, string(id))
 	}()
+	// A real transfer normally follows completed AO turns. Seed the durable
+	// source projection as well as the native transcript to exercise that path.
+	sourceConversation, err := st.ConversationForSession(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.AppendUserMessage(ctx, sourceConversation.ID, id, ctrl.Generation(), domain.ConversationMessage{ID: "source-user", Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: exported.Messages[0].Blocks[0].Text}, "source-turn", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.BindTurnToProvider(ctx, "source-turn", "source-native-turn", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SettleAssistantMessage(ctx, sourceConversation.ID, "source-assistant", "source-native-turn", "final historical response", "source-assistant", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err = st.SettleTurnByID(ctx, "source-turn", domain.TurnStateCompleted, "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	request := domain.ProviderSwitchRequest{TargetHarness: domain.HarnessDeepSeek, TransferMode: "full", Model: model, IdempotencyKey: "first-followup"}
 	message := ports.ChatUserMessage{Text: followup, Origin: domain.MessageOriginHuman, ClientMessageID: "first-followup"}
 	turn, switched, err := svc.SwitchProviderAndSend(ctx, id, request, message)
@@ -154,19 +172,76 @@ func transferThroughService(ctx context.Context, t *testing.T, target ports.Chat
 		if snapshot.ActiveBranch.Strategy != domain.ConversationBranchStrategyFullTransfer || snapshot.ActiveBranch.TransferManifest == "" {
 			t.Fatal("strict transfer manifest missing")
 		}
-		if len(snapshot.Turns) != 1 || len(snapshot.Messages) != 2 {
+		if len(snapshot.Turns) != 2 || len(snapshot.Messages) != 4 {
 			t.Fatalf("old Chat history duplicated: turns=%d messages=%d", len(snapshot.Turns), len(snapshot.Messages))
 		}
 		answer := ""
 		for _, m := range snapshot.Messages {
-			if m.Role == domain.MessageRoleAssistant {
+			if m.Role == domain.MessageRoleAssistant && m.TurnID == turn.ID {
 				answer = m.Text
 			}
 		}
 		if _, _, err = svc.SwitchProviderAndSend(ctx, id, request, message); err != nil {
 			t.Fatalf("duplicate send retry: %v", err)
 		}
-		t.Log("real switch transaction committed one DSH branch and one new Chat turn; duplicate send reused its receipt")
+		active, err := svc.Controller(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		selected := active.Settings()
+		changed := selected
+		changed.Model = `["fixture-local","different-model"]`
+		if _, err = svc.SetTurnSettings(ctx, id, changed); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+			t.Fatal("model selection did not refuse before save", err)
+		}
+		if _, err = svc.SetConfigOption(ctx, id, "model", ports.ChatConfigOptionValue{Select: changed.Model}); !errors.Is(err, chatsvc.ErrFullTransferModelFixed) {
+			t.Fatal("native model option did not refuse before apply", err)
+		}
+		if err = svc.Stop(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if err = persistenthost.Shutdown(ctx, root, string(id)); err != nil {
+			t.Fatal(err)
+		}
+		owner, _, err := st.GetSession(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cold, err := svc.Start(ctx, chatsvc.StartConfig{SessionID: id, ProjectID: "p", Harness: domain.HarnessDeepSeek, ProviderConversationID: owner.Metadata.ProviderConversationID, WorkspacePath: root, DataDir: root, Env: env, SystemPrompt: "CURRENT_DSH_INSTRUCTIONS remain authoritative."})
+		if err != nil {
+			t.Fatal("cold native resume after refused model selection", err)
+		}
+		if cold.Settings().Model != selected.Model {
+			t.Fatal("cold resume changed the verified route")
+		}
+		second, err := svc.Send(ctx, id, ports.ChatUserMessage{Text: "SECOND_FOLLOWUP_ONCE: acknowledge without tools", Origin: domain.MessageOriginHuman, ClientMessageID: "second-followup"})
+		if err != nil {
+			t.Fatal("send after cold resume", err)
+		}
+		for finished := false; !finished; {
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-ticker.C:
+			}
+			rows, readErr := st.LoadConversationSnapshot(ctx, conversation.ID)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			for _, saved := range rows.Turns {
+				if saved.ID == second.ID && saved.State == domain.TurnStateCompleted {
+					finished = true
+				}
+			}
+			if finished && (len(rows.Turns) != 3 || len(rows.Messages) != 6) {
+				t.Fatalf("cold resume duplicated history: turns=%d messages=%d", len(rows.Turns), len(rows.Messages))
+			}
+		}
+		if err = svc.SwitchProvider(ctx, id, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "switch-away"}); err != nil {
+			t.Fatal("cannot switch away after cold resume", err)
+		}
+		t.Log("incompatible model refused before settings/provider mutation; cold DSH resume and switch away succeeded")
+		t.Log("real switch transaction committed one DSH branch and one new Chat turn, then one post-resume turn; duplicate send reused its receipt")
 		return answer
 	}
 }

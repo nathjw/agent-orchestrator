@@ -900,7 +900,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	if cfg.ProviderConversationID != "" {
 		// A target that has not answered yet still needs its standing context, though
 		// the source's turns come before it.
-		unanswered := s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
+		// During a switch activeBranch still identifies the source. Its turns
+		// cannot prove that the newly seeded target received AO standing context.
+		unanswered := cfg.ProviderSwitch != nil || s.branchUnanswered(ctx, cfg.SessionID, conversation.ID, activeBranch)
 		freshIfMissing = (freshIfMissing || unanswered) && !fullTransfer
 		conv, err = resume(ctx, ports.ChatResumeConfig{
 			FullTransfer:           fullTransfer,
@@ -1127,6 +1129,9 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	if fullTransfer {
+		controller.fullTransferModel = cfg.Model
+	}
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)
 	}
@@ -3025,6 +3030,11 @@ func (s *Service) SetConfigOption(
 	controller.configMu.Lock()
 	defer controller.configMu.Unlock()
 	previous := controller.Settings()
+	// DSH's validated native contract names its route option "model". Refuse
+	// before mutating the provider as well as before saving AO settings.
+	if controller.fullTransferModel != "" && configID == "model" && value.Select != controller.fullTransferModel {
+		return nil, ErrFullTransferModelFixed
+	}
 	options, err := configurer.SetConfigOption(ctx, configID, value)
 	if err != nil {
 		return nil, err
