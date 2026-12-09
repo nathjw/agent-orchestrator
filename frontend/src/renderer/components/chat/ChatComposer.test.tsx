@@ -2074,6 +2074,58 @@ describe("steering", () => {
 /* ---- slash commands ------------------------------------------------------ */
 
 describe("slash commands", () => {
+	it.each([
+		["/daybreak", false, true], ["/daybreak", true, false],
+		["/daybreak on", false, true], ["/daybreak off", true, false],
+	] as const)("applies %s from %s without sending a prompt", async (command, enabled, expected) => {
+		const setEnabled = vi.fn().mockResolvedValue(undefined);
+		const { onSend, field } = renderComposer({ daybreak: { enabled, setEnabled } });
+		await typeInComposer(field, command);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(setEnabled).toHaveBeenCalledWith(expected));
+		await waitFor(() => expect(screen.getByText(`Daybreak ${expected ? "on" : "off"}. Applies to new turns.`)).toBeVisible());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field.textContent).toBe("");
+	});
+
+	it("reports Daybreak status without a write or agent turn", async () => {
+		const setEnabled = vi.fn();
+		const { onSend, field } = renderComposer({ daybreak: { enabled: true, setEnabled } });
+		await typeInComposer(field, "/daybreak status");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByText("Daybreak on. Applies to new turns.")).toBeVisible());
+		expect(setEnabled).not.toHaveBeenCalled();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("keeps the Daybreak command on provider refusal", async () => {
+		const setEnabled = vi.fn().mockRejectedValue(new Error("Daybreak access is unavailable"));
+		const { onSend, field } = renderComposer({ daybreak: { enabled: false, setEnabled } });
+		await typeInComposer(field, "/daybreak on");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByText("Daybreak access is unavailable")).toBeVisible());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(field.textContent).toContain("/daybreak on");
+	});
+
+	it("rejects Daybreak when no provider option is available", async () => {
+		const { onSend, field } = renderComposer();
+		await typeInComposer(field, "/daybreak");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByText(/Daybreak settings are unavailable/)).toBeVisible());
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("does not interpret prose after /daybreak as a setting or a prompt", async () => {
+		const setEnabled = vi.fn();
+		const { onSend, field } = renderComposer({ daybreak: { enabled: false, setEnabled } });
+		await typeInComposer(field, "/daybreak on and review this");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByText(/Use \/daybreak, \/daybreak on/)).toBeVisible());
+		expect(onSend).not.toHaveBeenCalled();
+		expect(setEnabled).not.toHaveBeenCalled();
+	});
+
 	it.each(["/new", "/clear", "/NEW session"])("blocks manually typed %s without clearing the draft", async (command) => {
 		const { onSend, field } = renderComposer();
 		await typeInComposer(field, command);

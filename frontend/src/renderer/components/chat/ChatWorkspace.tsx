@@ -2493,6 +2493,10 @@ function ChatWorkspaceContent({
 										steerPending={steerPending}
 										steerRefusal={steerRefusal}
 										onCompact={newWorkDisabled || snapshot.controller.state === "hibernated" ? undefined : onCompact}
+										daybreak={!newWorkDisabled && !settingsLocked && !configOptionPending && onChooseConfigOption && configOptions?.some((option) => option.id === "daybreak" && option.type === "boolean") ? {
+											enabled: Boolean(configOptions.find((option) => option.id === "daybreak")?.currentBoolean),
+											setEnabled: async (enabled) => onChooseConfigOption("daybreak", { enabled }),
+										} : undefined}
 										compacting={compacting}
 										compactUnavailable={compactUnavailable}
 										compactBlocked={Boolean(durableTurn)}
