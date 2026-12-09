@@ -21,3 +21,11 @@ SELECT d.dependency_id AS owner_id, 'dependent' AS direction, i.id, i.title, i.l
 FROM work_queue_dependencies d JOIN work_queue_items i ON i.id=d.item_id
 WHERE d.dependency_id IN (SELECT value FROM json_each(sqlc.arg(item_ids)))
 ORDER BY owner_id,direction,id;
+
+-- name: WorkQueueDeletionBlockedByDependents :one
+SELECT EXISTS(
+ SELECT 1 FROM work_queue_items i
+ WHERE i.id=sqlc.arg(id) AND i.project_id=sqlc.arg(project_id)
+  AND i.state='pending' AND i.revision=sqlc.arg(revision)
+  AND EXISTS(SELECT 1 FROM work_queue_dependencies d WHERE d.dependency_id=i.id)
+);

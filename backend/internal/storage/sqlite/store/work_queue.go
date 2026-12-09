@@ -427,8 +427,7 @@ func (s *Store) DeleteWorkQueueDraft(ctx context.Context, project domain.Project
 		if err := authorizeDraftActor(ctx, q, project, actor); err != nil {
 			return err
 		}
-		n, err := q.DeletePendingWorkQueueItem(ctx, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision})
-		if err := queueChanged(n, err); err != nil {
+		if err := deletePendingWorkQueueItem(ctx, q, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision}); err != nil {
 			return err
 		}
 		return q.RecordWorkQueueDraftMutation(ctx, gen.RecordWorkQueueDraftMutationParams{ItemID: id, ProjectID: string(project), Revision: revision, Action: "delete", ActorSessionID: string(actor), CreatedAt: now})
@@ -439,8 +438,9 @@ func (s *Store) DeleteWorkQueueDraft(ctx context.Context, project domain.Project
 func (s *Store) DeleteWorkQueueItem(ctx context.Context, project domain.ProjectID, id string, revision int64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	n, err := s.qw.DeletePendingWorkQueueItem(ctx, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision})
-	return queueChanged(n, err)
+	return s.inTx(ctx, "delete pending queue item", func(q *gen.Queries) error {
+		return deletePendingWorkQueueItem(ctx, q, gen.DeletePendingWorkQueueItemParams{ID: id, ProjectID: string(project), Revision: revision})
+	})
 }
 
 // ClaimWorkQueueItem atomically reserves a lane and the project's startup slot.

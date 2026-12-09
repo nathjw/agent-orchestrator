@@ -86,6 +86,28 @@ func (q *Queries) ListWorkQueueRelations(ctx context.Context, itemIds interface{
 	return items, nil
 }
 
+const workQueueDeletionBlockedByDependents = `-- name: WorkQueueDeletionBlockedByDependents :one
+SELECT EXISTS(
+ SELECT 1 FROM work_queue_items i
+ WHERE i.id=?1 AND i.project_id=?2
+  AND i.state='pending' AND i.revision=?3
+  AND EXISTS(SELECT 1 FROM work_queue_dependencies d WHERE d.dependency_id=i.id)
+)
+`
+
+type WorkQueueDeletionBlockedByDependentsParams struct {
+	ID        string
+	ProjectID string
+	Revision  int64
+}
+
+func (q *Queries) WorkQueueDeletionBlockedByDependents(ctx context.Context, arg WorkQueueDeletionBlockedByDependentsParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, workQueueDeletionBlockedByDependents, arg.ID, arg.ProjectID, arg.Revision)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const workQueueDependencyReaches = `-- name: WorkQueueDependencyReaches :one
 WITH RECURSIVE reachable(id) AS (
  SELECT id FROM work_queue_items WHERE id=?2

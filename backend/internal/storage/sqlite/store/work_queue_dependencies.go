@@ -85,3 +85,21 @@ func loadWorkQueueRelations(ctx context.Context, q *gen.Queries, items []domain.
 	}
 	return nil
 }
+
+// deletePendingWorkQueueItem keeps the atomic SQL guard and classifies a refused
+// deletion in the same transaction. Scope, state and revision conflicts take
+// precedence over dependency restrictions; agent callers authorize before this.
+func deletePendingWorkQueueItem(ctx context.Context, q *gen.Queries, params gen.DeletePendingWorkQueueItemParams) error {
+	n, err := q.DeletePendingWorkQueueItem(ctx, params)
+	if err != nil || n != 0 {
+		return queueChanged(n, err)
+	}
+	referenced, err := q.WorkQueueDeletionBlockedByDependents(ctx, gen.WorkQueueDeletionBlockedByDependentsParams(params))
+	if err != nil {
+		return err
+	}
+	if referenced {
+		return domain.ErrWorkQueueItemRequired
+	}
+	return domain.ErrWorkQueueConflict
+}

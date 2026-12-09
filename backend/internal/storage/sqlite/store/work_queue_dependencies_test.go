@@ -116,7 +116,7 @@ func TestWorkQueueDependenciesValidationAndRelations(t *testing.T) {
 			t.Fatalf("list missing relations: %+v", item)
 		}
 	}
-	if err := s.DeleteWorkQueueItem(t.Context(), p, "b", b.Revision); !errors.Is(err, domain.ErrWorkQueueConflict) {
+	if err := s.DeleteWorkQueueItem(t.Context(), p, "b", b.Revision); !errors.Is(err, domain.ErrWorkQueueItemRequired) {
 		t.Fatalf("deleted referenced item: %v", err)
 	}
 	setDependencies(t, s, "a")
@@ -182,5 +182,38 @@ func TestWorkQueueDependenciesConcurrentOpposingEdges(t *testing.T) {
 	}
 	if accepted != 1 {
 		t.Fatalf("accepted %d opposing edges", accepted)
+	}
+}
+
+func TestWorkQueueDependencyDeletionConflictPrecedence(t *testing.T) {
+	for _, state := range []string{"pending", "in_progress", "completed"} {
+		t.Run(state, func(t *testing.T) {
+			s, p := queueFixture(t)
+			item := queueItem(t, s, p, "prerequisite", "lane-a")
+			queueItem(t, s, p, "dependent", "lane-a")
+			setDependencies(t, s, "dependent", item.ID)
+			if state != "pending" {
+				item.State = state
+				item.Phase = "running"
+				if state == "completed" {
+					item.Phase = "completed"
+					item.Outcome = "completed"
+					now := time.Now()
+					item.CompletedAt = &now
+				}
+				updateQueueItem(t, s, item)
+				item = readQueueItem(t, s, item.ID)
+			}
+			if err := s.DeleteWorkQueueItem(t.Context(), "another-project", item.ID, item.Revision); !errors.Is(err, domain.ErrWorkQueueConflict) {
+				t.Fatalf("wrong project exposed dependency: %v", err)
+			}
+			want := domain.ErrWorkQueueConflict
+			if state == "pending" {
+				want = domain.ErrWorkQueueItemRequired
+			}
+			if err := s.DeleteWorkQueueItem(t.Context(), p, item.ID, item.Revision); !errors.Is(err, want) {
+				t.Fatalf("state %s: got %v, want %v", state, err, want)
+			}
+		})
 	}
 }

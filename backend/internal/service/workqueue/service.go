@@ -449,6 +449,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrWorkQueueItemRequired) {
+		return apierr.Conflict("WORK_QUEUE_ITEM_REQUIRED", "This work item is required by other work items. Remove their dependency links before deleting it.", nil)
+	}
 	if errors.Is(err, domain.ErrWorkQueueDependency) {
 		return invalid(err)
 	}

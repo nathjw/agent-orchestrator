@@ -130,6 +130,9 @@ type WorkQueueAgent struct {
 // ErrWorkQueueDependency rejects invalid dependency graphs.
 var ErrWorkQueueDependency = errors.New("invalid work item dependencies")
 
+// ErrWorkQueueItemRequired prevents deleting an item referenced by other work.
+var ErrWorkQueueItemRequired = errors.New("work item is required by other work items")
+
 // WorkQueueDependency identifies related work even outside the bounded queue page.
 type WorkQueueDependency struct {
 	ID      string `json:"id"`
