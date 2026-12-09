@@ -42,7 +42,7 @@ import type { SessionGitActionKind } from "../../stores/session-git-action-store
 import { Pressable } from "../ui/pressable";
 import type { ConversationActivity, ConversationMessage } from "../../types/conversation";
 import { ChatMarkdown, FileReference, SessionLabelLink } from "./ChatMarkdown";
-import { formatTime, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
+import { humanBubbleClass, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
 
 export type PullRequestRef = { number: number; title?: string; url?: string };
@@ -328,18 +328,18 @@ type PullRequestAutomation = Extract<Automation, { pr: PullRequestRef }>;
 export function AutomationMessage({ message, queued, fallback }: { message: ConversationMessage; queued?: boolean; fallback: ReactNode }) {
 	const automation = automationOf(message);
 	if (!automation) return <>{fallback}</>;
-	if (automation.kind === "reviewFeedback") return <ReviewFeedbackEvents automation={automation} createdAt={message.createdAt} />;
+	if (automation.kind === "reviewFeedback") return <ReviewFeedbackEvents automation={automation} />;
 	if (automation.kind === "notice") return <NoticeLine notice={automation.notice} />;
-	if ("pr" in automation) return <PullRequestEvent automation={automation} createdAt={message.createdAt} />;
+	if ("pr" in automation) return <PullRequestEvent automation={automation} />;
 	return (
-		<YourAction queued={queued} createdAt={message.createdAt}>
+		<YourAction queued={queued}>
 			<UserActionBody action={automation} />
 		</YourAction>
 	);
 }
 
-function ReviewFeedbackEvents({ automation, createdAt }: { automation: Extract<Automation, { kind: "reviewFeedback" }>; createdAt: string }) {
-	return <div className="flex min-w-0 flex-col gap-3">{automation.events.map((event, index) => <PullRequestEvent key={index} automation={event} createdAt={createdAt} />)}</div>;
+function ReviewFeedbackEvents({ automation }: { automation: Extract<Automation, { kind: "reviewFeedback" }> }) {
+	return <div className="flex min-w-0 flex-col gap-3">{automation.events.map((event, index) => <PullRequestEvent key={index} automation={event} />)}</div>;
 }
 
 /** Automated feedback can arrive during a turn; human and agent steers keep their own attribution. */
@@ -347,7 +347,7 @@ export function SteeredReviewFeedback({ activity, fallback }: { activity: Conver
 	const detail = activity.detail;
 	const automation = detail?.origin === "automation" && !detail.senderSessionId && !detail.senderDisplayName
 		? readReviewFeedback((detail.text ?? "").trim()) : null;
-	return automation ? <ReviewFeedbackEvents automation={automation} createdAt={activity.createdAt} /> : <>{fallback}</>;
+	return automation ? <ReviewFeedbackEvents automation={automation} /> : <>{fallback}</>;
 }
 
 /** The Browser annotations a steer carried, or null for any other steer. */
@@ -374,16 +374,13 @@ export function SteeredBrowserFeedback({ annotations }: { annotations: ParsedBro
 	);
 }
 
-/** Something the user did through AO, drawn as the user's own message: queued until sent, with its time on hover. */
-function YourAction({ queued, createdAt, children }: { queued?: boolean; createdAt: string; children: ReactNode }) {
+/** Something the user did through AO, drawn as the user's own message: queued until sent. Its timeline row owns the recorded time. */
+function YourAction({ queued, children }: { queued?: boolean; children: ReactNode }) {
 	return (
 		<div className="group/message flex flex-col items-end gap-1" data-testid="your-action">
 			{/* Themes draw sent and queued differently; light theme tells them apart in CSS. */}
 			<div data-queued={queued ? "" : undefined} className={cn(humanBubbleClass(queued), "min-w-0")}>
 				{children}
-			</div>
-			<div className="mt-1 flex h-7 items-center opacity-0 transition-opacity duration-150 ease-out group-hover/message:opacity-100 motion-reduce:transition-none">
-				<MessageTimestamp createdAt={createdAt} />
 			</div>
 			{queued ? <QueuedNote /> : null}
 		</div>
@@ -542,7 +539,7 @@ function ForgeLink({ url, className, children }: { url?: string; className?: str
 const GITHUB_HTML = GITHUB_HTML_REHYPE_NO_IMAGES;
 
 /** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
-function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAutomation; createdAt: string }) {
+function PullRequestEvent({ automation }: { automation: PullRequestAutomation }) {
 	const { t, i18n } = useTranslation();
 	const { pr } = automation;
 	const components = {
@@ -611,7 +608,6 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 					{heading}
 					{pr.title ? <span className="ml-1.5">{pr.title}</span> : null}
 				</span>
-				<span className="ml-auto shrink-0 tabular-nums">{formatTime(createdAt)}</span>
 			</div>
 			{detail ? <div className="flex min-w-0 flex-col gap-3 pb-1">{detail}</div> : null}
 		</div>

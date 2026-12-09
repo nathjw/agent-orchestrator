@@ -52,7 +52,8 @@ it("never substitutes creation time for a missing receipt, and legacy missing st
 	render(<><MessageRow id="outgoing" text="Check focus" createdAt={queuedAt} presentation={p} /><MessageRow id="old" text="Old message" /></>);
 	expect(screen.getByText("Time unavailable")).toBeVisible();
 	expect(screen.getByRole("article", { name: "From Unknown agent · Delivery unknown" })).toBeVisible();
-	expect(document.querySelector("time")).toBeNull();
+	expect(document.querySelector("article time")).toBeNull();
+	expect(screen.getByLabelText(/^Recorded /)).toHaveAttribute("datetime", queuedAt);
 });
 
 it("propagates legacy queue state through OriginMessage", () => {

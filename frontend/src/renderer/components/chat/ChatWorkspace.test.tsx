@@ -544,7 +544,7 @@ describe("HumanMessage attachments", () => {
 });
 
 describe("Chat message timestamps", () => {
-	it("exposes user and assistant sent times as 24-hour hover labels", () => {
+	it("exposes user and assistant times in a visible 24-hour rail", () => {
 		const today = new Date().toISOString();
 		const user = { ...humanMessage("user message"), createdAt: today };
 		const assistant = {
@@ -561,7 +561,11 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getAllByLabelText(/^Sent \d{2}:\d{2}$/)).toHaveLength(2);
+		for (const time of screen.getAllByLabelText(/^(Sent|Recorded) /)) {
+			expect(time).toBeVisible();
+			expect(time).toHaveAttribute("datetime", today);
+			expect(time).toHaveTextContent(/^\d{2}:\d{2}$/);
+		}
 	});
 
 	it("labels yesterday and older messages with calendar dates", () => {
@@ -591,8 +595,13 @@ describe("Chat message timestamps", () => {
 			</>,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		const times = screen.getAllByLabelText(/^Recorded /);
+		expect(times).toHaveLength(2);
+		for (const [index, time] of times.entries()) {
+			expect(time).toBeVisible();
+			expect(time).toHaveAttribute("datetime", messages[index]!.createdAt);
+			expect(time.children).toHaveLength(2);
+		}
 	});
 });
 
@@ -1876,6 +1885,8 @@ describe("ChatWorkspace timeline", () => {
 
 		// Read the transcript in document order: the work before the steer settles into
 		// its own Worked row, and the steer opens a fresh live turn for the reply.
+		const worked = screen.getByRole("button", { name: /Worked for/ });
+		expect(worked.closest("[data-timestamp-row]")?.querySelector("time")).toHaveAttribute("datetime", new Date(at).toISOString());
 		const text = screen.getByRole("log").textContent ?? "";
 		const positions = [
 			"Run the unit tests",

@@ -14,6 +14,7 @@
  * Only a call that failed shows without being asked for, under the line that folds it.
  */
 
+import { TimelineRow } from "./TimelineTimestamp";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronRight, Loader2 } from "@/components/app-icons";
@@ -98,6 +99,7 @@ export function ActivityRun({
 			transition={{ duration: reducedMotion ? 0 : 0.2, ease: [0.22, 1, 0.36, 1] }}
 			className="flex flex-col"
 		>
+			<TimelineRow at={activities[0]?.createdAt} label="Group started">
 			<Pressable
 				onClick={() => updateOverride(disclosureKey ?? "", !open)}
 				aria-expanded={open}
@@ -145,6 +147,7 @@ export function ActivityRun({
 					)}
 				/>
 			</Pressable>
+			</TimelineRow>
 
 			<AnimatePresence initial={false}>
 				{open ? (
@@ -319,6 +322,7 @@ function ActivitySubgroup({
 
 	return (
 		<div className="activity-subgroup">
+			<TimelineRow at={activities[0]?.createdAt} label="Group started">
 			<Pressable
 				onClick={() => updateOverride(!open)}
 				aria-expanded={open}
@@ -331,6 +335,7 @@ function ActivitySubgroup({
 				</span>
 				<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
 			</Pressable>
+			</TimelineRow>
 			<AnimatePresence initial={false}>
 				{open ? (
 					<motion.div
@@ -458,6 +463,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 	const running = nodes.some(nodeRunning);
 	return (
 		<div className="mb-2 overflow-hidden bg-background/40">
+			<TimelineRow at={nodes[0]?.activity.createdAt} label="Group started">
 			<Pressable
 				onClick={() => setOpen(!open)}
 				aria-label={`Subagent ${count} ${count === 1 ? "step" : "steps"}`}
@@ -469,6 +475,7 @@ function NestedAgentRun({ nodes }: { nodes: ActivityNode[] }) {
 				{running ? <Loader2 aria-hidden="true" className="size-3 animate-spin" /> : null}
 				<ChevronRight aria-hidden="true" className={cn("size-3 transition-transform", open && "rotate-90")} />
 			</Pressable>
+			</TimelineRow>
 			<AnimatePresence initial={false}>
 				{open ? (
 					<motion.div

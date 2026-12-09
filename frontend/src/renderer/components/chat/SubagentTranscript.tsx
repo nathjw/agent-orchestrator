@@ -7,6 +7,7 @@
  * anything here but never send to the child: it answers to its parent, not to them.
  */
 
+import { TimelineRow } from "./TimelineTimestamp";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
@@ -41,10 +42,10 @@ export function SubagentTranscript({
 
 	return (
 		<div className="flex min-w-0 flex-col gap-3">
-			{agent.prompt ? <SubagentPrompt prompt={agent.prompt} /> : null}
+			{agent.prompt ? <TimelineRow at={agent.launch.createdAt}><SubagentPrompt prompt={agent.prompt} /></TimelineRow> : null}
 			{sections.map((section) =>
 				section.kind === "said" ? (
-					<ChatMarkdown key={section.key} text={section.text} />
+					<TimelineRow key={section.key} at={agent.steps.find(step => step.id === section.key)?.createdAt}><ChatMarkdown text={section.text} /></TimelineRow>
 				) : (
 					<ActivityRun
 						key={section.key}
@@ -57,17 +58,17 @@ export function SubagentTranscript({
 			)}
 			{/* At the live edge, after the work, the way a turn's own live row follows its work down. */}
 			{working ? (
-				<LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} />
+				<TimelineRow at={currentStep?.createdAt ?? agent.launch.createdAt}><LiveResponseStatus startedAt={agent.launch.createdAt} task={currentStep ? liveTaskLabel(currentStep) : undefined} /></TimelineRow>
 			) : null}
 			{empty ? <p className="text-caption text-muted-foreground/70">{t("chat.subagent.empty")}</p> : null}
 			{agent.error ? (
 				<p className="whitespace-pre-wrap text-sm leading-relaxed text-destructive">{agent.error}</p>
 			) : null}
 			{agent.report ? (
-				<div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
+				<TimelineRow><div className="flex min-w-0 flex-col gap-1 border-t border-border/60 pt-3">
 					<span className="text-caption text-muted-foreground/70">{t("chat.subagent.report")}</span>
 					<ChatMarkdown text={agent.report} />
-				</div>
+				</div></TimelineRow>
 			) : null}
 		</div>
 	);
