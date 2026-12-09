@@ -165,6 +165,8 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 		"Summarize validation in the report note",
 		"not external publishing authorization",
 		"Reporting does not present artifacts.",
+		"Use this command only when the user or an explicitly delegated task asks for a report",
+		"Artifact creation does not require an Orchestrator report",
 	} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("report guidance missing %q", want)
