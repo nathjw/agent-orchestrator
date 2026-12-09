@@ -19,10 +19,10 @@ func TestWorkQueueWorkflowInstructionsLimitReports(t *testing.T) {
 			t.Errorf("autoMerge=%v: corrective payload is %d bytes, exceeds 4096", autoMerge, size)
 		}
 		for _, want := range []string{
-			"Keep progress here",
-			"no free-form/checkpoint reports or Orchestrator updates",
-			"Register artifacts now",
-			"attach to reports for missing input, blockers or completion only",
+			"Keep progress, blockers and completion here",
+			"Send Orchestrator reports only when explicitly requested",
+			"do not send unsolicited updates",
+			"Register requested artifacts and return their links here",
 		} {
 			if !strings.Contains(prompt, want) {
 				t.Errorf("autoMerge=%v: missing %q", autoMerge, want)
