@@ -303,3 +303,29 @@ func TestQueueRaiseRestrictsFieldsAndUsesTransportCaller(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestWorkQueueHTTPDependencyEditsPreserveOmissionAndClear(t *testing.T) {
+	f := &queueHTTPFake{}
+	r := chi.NewRouter()
+	(&WorkQueueController{Svc: f}).Register(r)
+	for _, tc := range []struct {
+		body    string
+		count   int
+		omitted bool
+	}{
+		{`{"prompt":"Build","laneId":"lane","revision":1}`, 0, true},
+		{`{"prompt":"Build","laneId":"lane","revision":1,"dependencyIds":[]}`, 0, false},
+		{`{"prompt":"Build","laneId":"lane","revision":1,"dependencyIds":["a","b"]}`, 2, false},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/items/item", strings.NewReader(tc.body)))
+		if w.Code != 200 || len(f.input.DependencyIDs) != tc.count || (f.input.DependencyIDs == nil) != tc.omitted {
+			t.Fatalf("dependency intent lost: %s %d %+v", tc.body, w.Code, f.input)
+		}
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/projects/p/work-queue/items/item", strings.NewReader(`{"prompt":"Build","laneId":"lane","dependencyIds":"a"}`)))
+	if w.Code != 400 {
+		t.Fatalf("malformed dependencies accepted: %d", w.Code)
+	}
+}

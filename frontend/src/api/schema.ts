@@ -9959,6 +9959,14 @@ export interface components {
             name?: string;
             path?: string;
         };
+        WorkQueueDependency: {
+            draft?: boolean;
+            id: string;
+            laneId: string;
+            outcome?: string;
+            state: string;
+            title: string;
+        };
         WorkQueueDraftDeleteResponse: {
             deleted: boolean;
             id: string;
@@ -9996,6 +10004,9 @@ export interface components {
             completedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            dependencies?: components["schemas"]["WorkQueueDependency"][];
+            dependencyIds?: string[];
+            dependents?: components["schemas"]["WorkQueueDependency"][];
             draft?: boolean;
             error?: string;
             id: string;
@@ -10027,6 +10038,7 @@ export interface components {
             /** @enum {null|string} */
             category?: "feature" | "bug" | "chore" | "other" | null;
             clientRequestId?: string;
+            dependencyIds?: string[];
             draft?: null | boolean;
             laneId: string;
             prompt: string;
@@ -10050,6 +10062,8 @@ export interface components {
             completedAt?: null | string;
             /** Format: date-time */
             createdAt: string;
+            dependencies?: components["schemas"]["WorkQueueDependency"][];
+            dependents?: components["schemas"]["WorkQueueDependency"][];
             draft?: boolean;
             error?: string;
             id: string;
@@ -10127,6 +10141,7 @@ export interface components {
             autoMergeSupported: boolean;
             categorySupported?: boolean;
             defaults: components["schemas"]["WorkQueueSettings"];
+            dependenciesSupported?: boolean;
             draftSupported?: boolean;
             hasMore: boolean;
             items: components["schemas"]["WorkQueueItemSummary"][];
