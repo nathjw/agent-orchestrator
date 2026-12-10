@@ -20,7 +20,7 @@ func (w *Workspace) resolveGeneratedBranch(ctx context.Context, repos []string, 
 	}
 	refsByRepo := make(map[string]map[string]string, len(repos))
 	for _, repo := range repos {
-		refs, err := w.generatedBranchConflictRefs(ctx, repo)
+		refs, err := w.branchConflictRefs(ctx, repo, true)
 		if err != nil {
 			return "", err
 		}
@@ -52,16 +52,21 @@ func (w *Workspace) resolveGeneratedBranch(ctx context.Context, repos []string, 
 	return "", fmt.Errorf("%w: generated branch namespace is blocked by local or remote branch %q in %q; choose a different project session prefix", ports.ErrWorkspaceBranchInvalid, conflictRef, conflictRepo)
 }
 
-// generatedBranchConflictRefs maps complete branch names to their local or
+// branchConflictRefs maps complete branch names to their local or
 // remote-tracking refs. Match whole names, not suffixes: origin/release/dev must
 // not block dev/task. Symbolic remote HEAD aliases are not published branches.
-func (w *Workspace) generatedBranchConflictRefs(ctx context.Context, repo string) (map[string]string, error) {
-	remoteOutput, err := w.run(ctx, w.binary, "-C", repo, "remote")
-	if err != nil {
-		return nil, fmt.Errorf("gitworktree: list remotes: %w", err)
+func (w *Workspace) branchConflictRefs(ctx context.Context, repo string, includeRemotes bool) (map[string]string, error) {
+	args := []string{"-C", repo, "for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads"}
+	var remotes []string
+	if includeRemotes {
+		remoteOutput, err := w.run(ctx, w.binary, "-C", repo, "remote")
+		if err != nil {
+			return nil, fmt.Errorf("gitworktree: list remotes: %w", err)
+		}
+		remotes = strings.Fields(string(remoteOutput))
+		args = append(args, "refs/remotes")
 	}
-	remotes := strings.Fields(string(remoteOutput))
-	output, err := w.run(ctx, w.binary, "-C", repo, "for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")
+	output, err := w.run(ctx, w.binary, args...)
 	if err != nil {
 		return nil, fmt.Errorf("gitworktree: list branch namespace conflicts: %w", err)
 	}
