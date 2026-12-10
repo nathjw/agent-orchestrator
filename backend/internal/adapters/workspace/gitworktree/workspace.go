@@ -1978,16 +1978,16 @@ func (w *Workspace) workspaceProjectBranchFree(ctx context.Context, repos []work
 }
 
 func (w *Workspace) branchNameTaken(ctx context.Context, repo, branch string, includeRemotes bool) (bool, error) {
-	exists, err := w.refExists(ctx, repo, "refs/heads/"+branch)
-	if err != nil || exists || !includeRemotes {
-		return exists, err
-	}
-	out, err := w.run(ctx, w.binary, "-C", repo, "for-each-ref", "--format=%(refname)", "refs/remotes")
+	refs, err := w.branchConflictRefs(ctx, repo, includeRemotes)
 	if err != nil {
-		return false, fmt.Errorf("gitworktree: list remote branches: %w", err)
+		return false, err
 	}
-	for _, ref := range strings.Fields(string(out)) {
-		if strings.HasSuffix(ref, "/"+branch) {
+	// An existing descendant also occupies the name: Git cannot create
+	// ao/code-3 while ao/code-3/import exists, even when the ref is packed.
+	// Ancestor conflicts use resolveGeneratedBranch's namespace fallback;
+	// suffixing this candidate cannot resolve an occupied ancestor.
+	for existing := range refs {
+		if existing == branch || strings.HasPrefix(existing, branch+"/") {
 			return true, nil
 		}
 	}
