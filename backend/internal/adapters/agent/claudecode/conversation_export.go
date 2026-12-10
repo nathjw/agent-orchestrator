@@ -26,18 +26,19 @@ const transferSourceLimit = 256 << 20
 const transferRecordLimit = 32 << 20
 
 type transferRecord struct {
-	Type          string `json:"type"`
-	Subtype       string `json:"subtype"`
-	UUID          string `json:"uuid"`
-	Parent        string `json:"parentUuid"`
-	LogicalParent string `json:"logicalParentUuid"`
-	SessionID     string `json:"sessionId"`
-	CWD           string `json:"cwd"`
-	Timestamp     string `json:"timestamp"`
-	Sidechain     bool   `json:"isSidechain"`
-	Summary       bool   `json:"isCompactSummary"`
-	Omitted       bool   `json:"aoOmitted"`
-	Index         *int   `json:"apiBlockIndex"`
+	Type          string          `json:"type"`
+	Subtype       string          `json:"subtype"`
+	UUID          string          `json:"uuid"`
+	Parent        string          `json:"parentUuid"`
+	LogicalParent string          `json:"logicalParentUuid"`
+	SessionID     string          `json:"sessionId"`
+	CWD           string          `json:"cwd"`
+	Timestamp     string          `json:"timestamp"`
+	Sidechain     bool            `json:"isSidechain"`
+	Summary       bool            `json:"isCompactSummary"`
+	Omitted       bool            `json:"aoOmitted"`
+	Index         *int            `json:"apiBlockIndex"`
+	Attachment    json.RawMessage `json:"attachment"`
 	Message       struct {
 		ID         string          `json:"id"`
 		Role       string          `json:"role"`
@@ -217,7 +218,7 @@ func exportClaudeLineageChecked(ctx context.Context, raw []byte, req ports.Conve
 			continue
 		}
 		if r.Type == "attachment" {
-			return out, transferError("unsupported attachment record %s", r.UUID)
+			return out, fmt.Errorf("%w at record %s", transferAttachmentError(r.Attachment), r.UUID)
 		}
 		if _, err := time.Parse(time.RFC3339Nano, r.Timestamp); err != nil {
 			return out, transferError("missing or invalid timestamp at %s", r.UUID)
@@ -317,7 +318,7 @@ func transferLineageRecord(kind string) bool {
 
 func transferBookkeepingRecord(kind string) bool {
 	switch kind {
-	case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner", "atis-latch":
+	case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner", "atis-latch", "tools-used", "cost-state":
 		return true
 	}
 	return false
@@ -360,8 +361,17 @@ func transferContentBlocks(raw json.RawMessage, role string, textOnly bool) ([]p
 		case "text":
 			allowed["text"] = true
 		case "tool_use":
-			for _, k := range []string{"id", "name", "input"} {
+			for _, k := range []string{"id", "name", "input", "caller"} {
 				allowed[k] = true
+			}
+			// Direct caller metadata adds no execution semantics. Server-tool
+			// callers and future extensions need an explicit portable mapping.
+			if caller, present := fields["caller"]; present {
+				var direct map[string]json.RawMessage
+				var callerType string
+				if json.Unmarshal(caller, &direct) != nil || len(direct) != 1 || json.Unmarshal(direct["type"], &callerType) != nil || callerType != "direct" {
+					failures = append(failures, transferError("unsupported tool_use caller (only direct calls are portable)"))
+				}
 			}
 		case "tool_result":
 			for _, k := range []string{"tool_use_id", "content", "is_error"} {

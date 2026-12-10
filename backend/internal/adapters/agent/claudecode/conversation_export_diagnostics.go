@@ -74,7 +74,7 @@ func scanClaudeTransferFailures(ctx context.Context, raw []byte) string {
 				add(transferError("unsupported system record %q", r.Subtype), line)
 			}
 		case "attachment":
-			add(transferError("unsupported attachment record"), line)
+			add(transferAttachmentError(r.Attachment), line)
 		default:
 			if !transferLineageRecord(r.Type) && !transferBookkeepingRecord(r.Type) {
 				add(transferError("unsupported record type %q", r.Type), line)
@@ -97,4 +97,14 @@ func scanClaudeTransferFailures(ctx context.Context, raw []byte) string {
 
 func transferSystemSubtype(subtype string) bool {
 	return subtype == "compact_boundary" || subtype == "stop_hook_summary" || subtype == "turn_duration"
+}
+
+func transferAttachmentError(raw json.RawMessage) error {
+	var attachment struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &attachment) != nil || attachment.Type == "" {
+		return transferError("unsupported attachment record (missing or invalid subtype)")
+	}
+	return transferError("unsupported attachment record %q", attachment.Type)
 }

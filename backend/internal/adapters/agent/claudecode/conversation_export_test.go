@@ -44,7 +44,7 @@ func TestConversationExportPreservesBookkeeping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// These native rows have no message, timestamp, cwd or lineage UUID.
+	// Native bookkeeping is not a lineage node, even when it carries a UUID.
 	for _, bookkeeping := range []struct {
 		name    string
 		initial string
@@ -52,6 +52,8 @@ func TestConversationExportPreservesBookkeeping(t *testing.T) {
 	}{
 		{"session-owner", `{"type":"session-owner","accountUuid":"account-one","organizationUuid":"org-one","sessionId":"native"}`, `{"type":"session-owner","accountUuid":"account-two","organizationUuid":"org-one","sessionId":"native"}`},
 		{"atis-latch", `{"type":"atis-latch","atis":"fixture-one","sessionId":"native"}`, `{"type":"atis-latch","atis":"fixture-two","sessionId":"native"}`},
+		{"tools-used", `{"type":"tools-used","tools":["Read"],"sessionId":"native"}`, `{"type":"tools-used","tools":["Read","Bash"],"sessionId":"native","uuid":"inventory"}`},
+		{"cost-state", `{"type":"cost-state","sessionId":"native","totalCostUSD":1,"modelUsage":{}}`, `{"type":"cost-state","sessionId":"native","totalCostUSD":2,"totalAPIDuration":100,"modelUsage":{"claude":{"inputTokens":100,"outputTokens":50}}}`},
 	} {
 		owner := []byte(bookkeeping.initial + "\n")
 		updatedOwner := []byte(bookkeeping.updated + "\n")
@@ -308,5 +310,74 @@ func TestConversationExportPreservesToolResultTextBlocks(t *testing.T) {
 	want := ports.TransferBlock{Type: "tool_result", ID: "tool", IsError: true, Content: []ports.TransferText{{Type: "text", Text: "first"}, {Type: "text", Text: "second"}}}
 	if len(out.Messages) != 4 || !reflect.DeepEqual(out.Messages[2].Blocks, []ports.TransferBlock{want}) {
 		t.Fatalf("tool result changed: %+v", out.Messages)
+	}
+}
+
+func TestConversationExportDirectToolCaller(t *testing.T) {
+	call := map[string]any{"type": "tool_use", "id": "tool", "name": "Read", "input": map[string]any{"path": "fixture.txt"}}
+	records := []map[string]any{
+		transferMsg("u", "", "user", "question", ""),
+		transferMsg("call", "u", "assistant", []map[string]any{call}, "tool_use"),
+		transferMsg("result", "call", "user", []map[string]any{{"type": "tool_result", "tool_use_id": "tool", "content": "file contents"}}, ""),
+		transferMsg("final", "result", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"),
+	}
+	want, err := exportFixture(transferFixture(t, records...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call["caller"] = map[string]any{"type": "direct"}
+	raw := transferFixture(t, records...)
+	out, err := exportFixture(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out.Messages, want.Messages) || out.Leaf != want.Leaf {
+		t.Fatal("direct caller changed historical tool exchange")
+	}
+	sum := sha256.Sum256(raw)
+	if !bytes.Equal(out.RawSource, raw) || out.Digest != hex.EncodeToString(sum[:]) || out.Digest == want.Digest {
+		t.Fatal("caller metadata was not retained in raw provenance")
+	}
+	for _, tc := range []struct {
+		name   string
+		caller any
+	}{
+		{"server tool", map[string]any{"type": "code_execution_20250825", "tool_id": "private-server-id"}},
+		{"direct extension", map[string]any{"type": "direct", "extra": "private-field"}},
+		{"unknown type", map[string]any{"type": "private-unknown"}},
+		{"missing type", map[string]any{}},
+		{"null", nil},
+		{"string", "private-string"},
+		{"array", []any{map[string]any{"type": "direct"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call["caller"] = tc.caller
+			_, err := exportFixture(transferFixture(t, records...))
+			if err == nil || !strings.Contains(err.Error(), "unsupported tool_use caller") || strings.Contains(err.Error(), "private-") {
+				t.Fatalf("unsupported caller not safely refused: %v", err)
+			}
+		})
+	}
+}
+
+func TestConversationExportAttachmentDiagnosticsNameSubtypes(t *testing.T) {
+	records := []map[string]any{
+		transferMsg("u", "", "user", "question", ""),
+		{"type": "attachment", "uuid": "context", "parentUuid": "u", "attachment": map[string]any{"type": "hook_additional_context", "content": "private-hook"}},
+		{"type": "attachment", "uuid": "file", "parentUuid": "context", "attachment": map[string]any{"type": "file", "content": "private-file"}},
+		transferMsg("final", "file", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"),
+	}
+	_, err := exportFixture(transferFixture(t, records...))
+	for _, want := range []string{
+		`unsupported attachment record "hook_additional_context" at record context`,
+		`unsupported attachment record "hook_additional_context" (first record 2; 1 occurrence(s))`,
+		`unsupported attachment record "file" (first record 3; 1 occurrence(s))`,
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q from %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "private-") {
+		t.Fatalf("attachment payload disclosed: %v", err)
 	}
 }

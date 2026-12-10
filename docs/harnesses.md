@@ -128,8 +128,13 @@ counts and the first record location without including message or tool payloads.
 Malformed rows do not stop this diagnostic scan; cancellation or a record-size
 limit explicitly marks it incomplete. The original refusal remains authoritative:
 scan findings from inactive branches do not change successful-transfer admission.
-Claude's `atis-latch` session bookkeeping is retained in raw provenance without
-becoming target instructions or changing the active conversation lineage.
+Claude's `atis-latch`, `tools-used` and `cost-state` bookkeeping is retained in
+raw provenance without becoming target instructions, changing the active lineage
+or charging old usage to the destination. Tool calls with the exact
+`caller: {"type":"direct"}` metadata are portable; that metadata remains in raw
+provenance. Server-tool callers and caller extensions still refuse transfer.
+Attachment refusals identify the native attachment subtype where available;
+attachments and Claude thinking blocks still require a verified portable mapping.
 
 DSH's current instructions and tools remain authoritative. Before dispatch, a
 strict guard verifies the imported messages exactly and checks the configured
