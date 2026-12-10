@@ -18,7 +18,7 @@ import { useSideChatsAvailable } from "../../lib/side-chats";
  * preview and live data here.
  */
 
-import { AlertTriangle, Loader2 } from "@/components/app-icons";
+import { AlertTriangle, ArrowRightLeft, Loader2 } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useChatPermissionModes } from "../../hooks/useChatPermissionModes";
@@ -838,12 +838,33 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 						message={accountSwitch.error}
 						onDismiss={accountSwitch.clearError}
 					/>
-				) : supportsFullTransfer ? <fieldset className="px-3 py-2 text-sm" disabled={switchBlocked}>
-					<legend className="text-sm font-medium">Claude Code → DSH conversation</legend>
-					<label className="mr-4 inline-flex items-center gap-2"><input type="radio" name="conversation-transfer" value="full" checked={transferMode === "full"} onChange={() => setTransferMode("full")} />Full retained history</label>
-					<label className="inline-flex items-center gap-2"><input type="radio" name="conversation-transfer" value="summarized" checked={transferMode === "summarized"} onChange={() => setTransferMode("summarized")} />Summarized handoff</label>
-					<p className="mt-1 text-xs text-muted-foreground">Full transfer keeps supported text and completed tool results. Missing history, incompatible content or insufficient context prevents the switch. Automatic compaction remains off for this transferred conversation.</p>
-				</fieldset> : undefined)}
+				) : supportsFullTransfer ? (
+					<div className="mb-2 rounded-xl border border-border-strong bg-card p-3 shadow-sm">
+						<fieldset className="min-w-0 text-sm disabled:opacity-60" disabled={switchBlocked}>
+							<legend className="mb-3 flex items-center gap-2.5">
+								<span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent" aria-hidden="true">
+									<ArrowRightLeft className="size-4" />
+								</span>
+								<span>
+									<span className="block font-semibold text-foreground">Switch agent</span>
+									<span className="block text-xs text-muted-foreground">Claude Code → DSH conversation</span>
+								</span>
+							</legend>
+							<div className="flex flex-wrap gap-2">
+								{([
+									["full", "Full retained history"],
+									["summarized", "Summarized handoff"],
+								] as const).map(([value, label]) => (
+									<label key={value} className="flex flex-1 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium transition-colors hover:bg-accent has-checked:border-ring has-checked:bg-accent has-focus-visible:ring-2 has-focus-visible:ring-ring/60 has-disabled:cursor-not-allowed">
+										<input type="radio" name="conversation-transfer" value={value} checked={transferMode === value} onChange={() => setTransferMode(value)} className="size-3.5 shrink-0 accent-ring" />
+										{label}
+									</label>
+								))}
+							</div>
+							<p className="mt-3 text-xs leading-relaxed text-muted-foreground">Full transfer keeps supported text and completed tool results. Missing history, incompatible content or insufficient context prevents the switch. Automatic compaction remains off for this transferred conversation.</p>
+						</fieldset>
+					</div>
+				) : undefined)}
 				onDecide={commands.resolve}
 				onResolveInput={commands.resolveInput}
 				onInterrupt={commands.interrupt}
