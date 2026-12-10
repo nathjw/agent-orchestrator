@@ -897,7 +897,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
 		}));
-	}, [setActiveShellTerminal, uiSessionId]);
+	}, [setActiveShellTerminal, uiSessionId, taskAgents.clear]);
 	// "Ask in chat" from a file tab brings the session's Chat surface forward.
 	useEffect(() => subscribeChatReveal(uiSessionId, selectSessionTerminal), [selectSessionTerminal, uiSessionId]);
 	const selectReviewerTerminal = useCallback((target: ReviewerTerminalTarget) => {
@@ -910,7 +910,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
 		}));
-	}, [sessionId, setActiveShellTerminal, uiSessionId]);
+	}, [sessionId, setActiveShellTerminal, uiSessionId, taskAgents.clear]);
 	const selectReviewerChat = useCallback((reviewId: string) => {
 		taskAgents.clear();
 		deactivatePRTab(uiSessionId);
@@ -921,7 +921,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, null),
 		}));
-	}, [setActiveShellTerminal, uiSessionId]);
+	}, [setActiveShellTerminal, uiSessionId, taskAgents.clear]);
 	// Reveal the requested transcript before it scrolls to the palette hit.
 	const chatFocusRequest = useUiStore((state) => {
 		const request = state.chatMessageFocusRequest;
@@ -1002,7 +1002,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			...current,
 			[uiSessionId]: activateSessionFile(current[uiSessionId] ?? EMPTY_SESSION_FILE_TABS, path),
 		}));
-	}, [setActiveShellTerminal, uiSessionId]);
+	}, [setActiveShellTerminal, uiSessionId, taskAgents.clear]);
 	// Closed file tabs, newest last, so ⌘⇧T can bring them back.
 	const closedFilePathsRef = useRef<Record<string, string[]>>({});
 	const closeCenterFile = useCallback((path: string) => {
