@@ -121,6 +121,16 @@ summarized provider switches cannot establish a complete original lineage.
 Claude remains active or is restored when preparation fails; no summary is
 silently substituted. Resolve the reason or explicitly select summarized handoff.
 
+After an export refusal, the error also reports a compatibility scan of all
+readable non-sidechain source records, including inactive branches. It groups
+unsupported record types, system subtypes, content blocks and fields, and reports
+counts and the first record location without including message or tool payloads.
+Malformed rows do not stop this diagnostic scan; cancellation or a record-size
+limit explicitly marks it incomplete. The original refusal remains authoritative:
+scan findings from inactive branches do not change successful-transfer admission.
+Claude's `atis-latch` session bookkeeping is retained in raw provenance without
+becoming target instructions or changing the active conversation lineage.
+
 DSH's current instructions and tools remain authoritative. Before dispatch, a
 strict guard verifies the imported messages exactly and checks the configured
 route's advertised context window against a conservative UTF-8 byte estimate of
