@@ -57,7 +57,11 @@ import { LOCAL_HOST, sessionUiKey } from "../../renderer/lib/hosts";
 import { useResolvedTheme, useUiStore } from "../../renderer/stores/ui-store";
 import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
+import { createSessionTabState } from "../../renderer/lib/session-tab-state";
 import type { WorkspaceSession } from "../../renderer/types/workspace";
+
+const useSelectedAgent = createSessionTabState<string | undefined>(undefined);
+const useArchivedAgents = createSessionTabState(false);
 
 type Agent = components["schemas"]["ControllersSessionView"];
 type AgentAction =
@@ -109,16 +113,25 @@ export function useTaskAgents(
 				!session.taskParentId &&
 				session.kind === "worker",
 		);
-	const [selected, setSelected] = useState<string>();
-	const [showArchived, setShowArchived] = useState(false);
+	const selectionKey = sessionUiKey(session?.id ?? "", hostId);
+	const [selected, setSelected] = useSelectedAgent(selectionKey);
+	const [showArchived, setShowArchived] = useArchivedAgents(selectionKey);
 	const [rename, setRename] = useState<{ id: string; name: string }>();
 	const renameInput = useRef<HTMLInputElement>(null);
 	const forkRequests = useRef(new Map<string, string>());
-	const clear = useCallback(() => setSelected(undefined), []);
+	const clear = useCallback(() => setSelected(undefined), [setSelected]);
+	const previousLink = useRef({ selectionKey, initialAgentId });
 	useEffect(() => {
-		setSelected(initialAgentId);
-		setShowArchived(Boolean(initialAgentId));
-	}, [session?.id, hostId, initialAgentId]);
+		const previous = previousLink.current;
+		previousLink.current = { selectionKey, initialAgentId };
+		if (!session) return;
+		if (initialAgentId) {
+			setSelected(initialAgentId);
+			setShowArchived(true);
+		} else if (previous.selectionKey === selectionKey && previous.initialAgentId) {
+			clear();
+		}
+	}, [selectionKey, Boolean(session), initialAgentId, setSelected, setShowArchived, clear]);
 	const query = useQuery({
 		queryKey: keyFor(hostId, session?.id ?? ""),
 		enabled,
@@ -149,8 +162,13 @@ export function useTaskAgents(
 	const select = useCallback((id: string) => {
 		setSelected(id);
 		if (agents?.some((agent) => agent.id === id && agent.taskAgentArchived)) setShowArchived(true);
-	}, [agents]);
+	}, [agents, setSelected, setShowArchived]);
 	const selectedAgent = agents?.find((agent) => agent.id === selected);
+	useEffect(() => {
+		if (!selected || selected === "new" || !query.isSuccess || query.isFetching) return;
+		if (!selectedAgent) clear();
+		else if (selectedAgent.taskAgentArchived) setShowArchived(true);
+	}, [selected, selectedAgent, query.isSuccess, query.isFetching, clear, setShowArchived]);
 	const sessions = useMemo(
 		() => session ? (agents ?? []).map((agent) => workspaceAgent(agent, session, hostId)) : [],
 		[agents, session, hostId],
@@ -266,7 +284,7 @@ export function useTaskAgents(
 			setSelected(id);
 			void query.refetch();
 		},
-		[query.refetch],
+		[query.refetch, setSelected],
 	);
 	const tabs = (
 		agents?.filter((agent) => !agent.taskAgentArchived || showArchived) ?? []

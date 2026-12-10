@@ -1840,6 +1840,39 @@ describe("SessionView", () => {
 		expect(await screen.findByTestId("session-file-workspace")).toHaveAttribute("data-request-key", requestKey);
 	});
 
+	it("restores a file tab and its request after the session route remounts", async () => {
+		workerSession("sess-1").mode = "chat";
+		act(() => useUiStore.getState().setInspectorOpen(true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		const requestKey = (await screen.findByTestId("session-file-workspace")).getAttribute("data-request-key");
+		view.unmount();
+		const other = render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
+		other.unmount();
+		render(<SessionView sessionId="sess-1" />);
+		expect(await screen.findByTestId("session-file-workspace")).toHaveAttribute("data-request-key", requestKey);
+	});
+
+	it("restores a shell after remounting, waits for its list, and falls back after it closes", async () => {
+		shellTerminalsState.data = [{ handleId: "kept-shell", sessionId: "sess-1", title: "kept shell", workingDir: "/p", createdAt: "now" }];
+		useUiStore.setState({ activeShellTerminalHandleId: "kept-shell" });
+		const view = render(<SessionView sessionId="sess-1" />);
+		expect(screen.getByTestId("terminal-target")).toHaveTextContent("shell");
+		view.unmount();
+		useUiStore.setState({ activeShellTerminalHandleId: null });
+		shellTerminalsState.loaded = false;
+		const returned = render(<SessionView sessionId="sess-1" />);
+		expect(screen.getByTestId("terminal-target")).toHaveTextContent("shell");
+		shellTerminalsState.loaded = true;
+		returned.rerender(<SessionView sessionId="sess-1" />);
+		expect(screen.getByTestId("terminal-target")).toHaveTextContent("shell");
+		shellTerminalsState.data = [];
+		returned.rerender(<SessionView sessionId="sess-1" />);
+		expect(screen.getByTestId("terminal-target")).toHaveTextContent("worker");
+	});
+
 	it("does not replay a consumed chat line request after session navigation", async () => {
 		workerSession("sess-1").mode = "chat";
 		workerSession("sess-2").mode = "chat";
@@ -1852,6 +1885,9 @@ describe("SessionView", () => {
 		view.rerender(<SessionView sessionId="sess-2" />);
 		view.rerender(<SessionView sessionId="sess-1" />);
 
+		expect(await screen.findByTestId("session-file-workspace")).not.toHaveAttribute("data-line");
+		view.unmount();
+		render(<SessionView sessionId="sess-1" />);
 		expect(await screen.findByTestId("session-file-workspace")).not.toHaveAttribute("data-line");
 	});
 
@@ -3546,6 +3582,22 @@ describe("SessionView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "send review feedback" }));
 		expect(screen.queryByTestId("reviewer-chat-surface")).not.toBeInTheDocument();
 		expect(screen.getByTestId("chat-surface")).toBeInTheDocument();
+	});
+
+	it("restores reviewer Chat after a route remount and remembers a later lead selection", async () => {
+		const worker = workerSession("sess-1");
+		worker.mode = "chat";
+		worker.prs = [{ url: "https://github.com/acme/repo/pull/7", number: 7, state: "open", ci: "passing", review: "none", mergeability: "mergeable", reviewComments: false, updatedAt: "2026-06-15T00:00:00Z" }];
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open reviewer chat" }));
+		expect(screen.getByTestId("reviewer-chat-surface")).toHaveTextContent("review-1");
+		view.unmount();
+		const returned = render(<SessionView sessionId="sess-1" />);
+		expect(await screen.findByTestId("reviewer-chat-surface")).toHaveTextContent("review-1");
+		fireEvent.click(screen.getByRole("button", { name: "send review feedback" }));
+		returned.unmount();
+		render(<SessionView sessionId="sess-1" />);
+		expect(screen.queryByTestId("reviewer-chat-surface")).not.toBeInTheDocument();
 	});
 
 	it("keeps reviewer Chat selected when its controller is replaced", async () => {

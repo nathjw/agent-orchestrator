@@ -126,13 +126,16 @@ let supported = true;
 function View({
 	session = parent,
 	hostId = "asb",
+	initialAgentId,
 }: {
 	session?: WorkspaceSession;
 	hostId?: string;
+	initialAgentId?: string;
 }) {
-	const task = useTaskAgents(session, hostId);
+	const task = useTaskAgents(session, hostId, initialAgentId);
 	return (
 		<div>
+			<button onClick={task.clear}>Lead</button>
 			{task.action}
 			<div role="tablist">
 				{task.tabs.map((tab) => (
@@ -390,4 +393,47 @@ it("proxies artifact URLs through the selected agent's remote host", async () =>
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
 	expect(mocks.previewUrl).toHaveBeenCalledWith("asb", "extra-2", "http://daemon/report.md");
 	expect(mocks.fileActions.mock.lastCall![0].session.artifactFiles[0]).toMatchObject({ rawUrl: "http://proxy/asb/extra-2/report.md", inlineUrl: undefined });
+});
+
+
+it("remembers an agent across remounts without sharing selection between tasks or hosts", async () => {
+	let view = setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	expect(screen.getByRole("tab", { name: "Cross-check" })).toHaveAttribute("aria-selected", "true");
+	view.unmount();
+	view = setup({ ...parent, id: "task-2" });
+	expect(await screen.findByRole("tab", { name: "Cross-check" })).toHaveAttribute("aria-selected", "false");
+	view.unmount();
+	view = setup(parent, "other-host");
+	expect(await screen.findByRole("tab", { name: "Cross-check" })).toHaveAttribute("aria-selected", "false");
+	view.unmount();
+	view = setup();
+	expect(await screen.findByRole("tab", { name: "Cross-check" })).toHaveAttribute("aria-selected", "true");
+	fireEvent.click(screen.getByRole("button", { name: "Lead" }));
+	view.unmount();
+	setup();
+	expect(await screen.findByRole("tab", { name: "Cross-check" })).toHaveAttribute("aria-selected", "false");
+});
+
+it("lets explicit agent links override memory and retains archived history", async () => {
+	const view = setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	view.unmount();
+	agents.push({ ...agents[0], id: "extra-3", displayName: "Archived check", taskAgentArchived: true });
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const linked = render(<QueryClientProvider client={client}><View initialAgentId="extra-3" /></QueryClientProvider>);
+	expect(await screen.findByRole("tab", { name: "Archived check (archived)" })).toHaveAttribute("aria-selected", "true");
+	linked.unmount();
+	setup();
+	expect(await screen.findByRole("tab", { name: "Archived check (archived)" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("falls back to the lead when the remembered agent no longer exists", async () => {
+	const view = setup();
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	view.unmount();
+	agents = [{ ...agents[0], id: "replacement", displayName: "Replacement" }];
+	setup();
+	await screen.findByRole("tab", { name: "Replacement" });
+	await waitFor(() => expect(screen.queryByTestId("task-agent-surface")).not.toBeInTheDocument());
 });

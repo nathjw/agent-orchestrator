@@ -1082,6 +1082,32 @@ function fileNavigationHost(text: string, childOnly = false) {
 	return { fileReads, resolutions };
 }
 
+it("returns from an agent to the lead after the session initially loads without data", async () => {
+	fileNavigationHost("Child conversation", true);
+	const fetchFixture = vi.mocked(globalThis.fetch).getMockImplementation()!;
+	let releaseSession!: () => void;
+	const sessionReady = new Promise<void>(resolve => { releaseSession = resolve; });
+	let sessionRequested = false;
+	vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = input instanceof Request ? input : new Request(input, init);
+		if (new URL(request.url).pathname.endsWith("/sessions")) {
+			sessionRequested = true;
+			await sessionReady;
+		}
+		return fetchFixture(input, init);
+	}));
+	await connectHost("http://box-a:3001");
+	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+	await waitFor(() => expect(sessionRequested).toBe(true));
+	expect(screen.queryByRole("tab", { name: "Child agent" })).not.toBeInTheDocument();
+	await act(async () => { releaseSession(); });
+	await userEvent.click(await screen.findByRole("tab", { name: "Child agent" }));
+	expect(await screen.findByTestId("task-agent-surface")).toBeVisible();
+	await userEvent.click(screen.getByRole("tab", { name: /^Parent task ·/ }));
+	await waitFor(() => expect(screen.queryByTestId("task-agent-surface")).not.toBeInTheDocument());
+	expect(screen.getByRole("tab", { name: /^Parent task ·/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it.each(["docs/report.md", "/checkout/docs/report.md"])("opens active task-agent chat file %s in the parent's Files inspector", async (path) => {
 
 	try {
