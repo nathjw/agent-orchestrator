@@ -108,7 +108,7 @@ func (c *conversation) SetConfigOption(ctx context.Context, id string, value por
 	}
 	var saved *bool
 	if response.Thread.ID != c.threadID || json.Unmarshal(response.Thread.Enabled, &saved) != nil || saved == nil || *saved != *value.Boolean {
-		return nil, fmt.Errorf("Codex did not confirm the requested Daybreak setting")
+		return nil, fmt.Errorf("requested Daybreak setting was not confirmed by Codex")
 	}
 	return daybreakOption(*saved), nil
 }
@@ -163,7 +163,7 @@ func (c *conversation) daybreakPrograms(ctx context.Context) (map[string][]strin
 			return programs, nil
 		}
 		if seen[cursor] {
-			return nil, fmt.Errorf("Codex model catalog repeated a page cursor")
+			return nil, fmt.Errorf("model catalog from Codex repeated a page cursor")
 		}
 		seen[cursor] = true
 	}
@@ -190,7 +190,7 @@ func (c *conversation) applyDaybreak(ctx context.Context, params map[string]any,
 	model = cmp.Or(model, state.model, c.threadModel)
 	program := daybreakProgram(programs[model])
 	if program == "" {
-		return fmt.Errorf("Daybreak access is not available for model %q; turn Daybreak off or select a supported model", model)
+		return fmt.Errorf("requested Daybreak access is not available for model %q; turn Daybreak off or select a supported model", model)
 	}
 	params["cyberAccessProgram"] = program
 	return nil

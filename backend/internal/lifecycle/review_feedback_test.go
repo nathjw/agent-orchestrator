@@ -66,7 +66,7 @@ func (m *feedbackRecorder) SteerFeedback(ctx context.Context, id domain.SessionI
 	if m.fail {
 		return errors.New("receipt read temporarily unavailable")
 	}
-	return m.fakeMessenger.Send(ctx, id, msg)
+	return m.Send(ctx, id, msg)
 }
 
 func TestReviewBatchWaitsForPanelAndSurvivesRetry(t *testing.T) {

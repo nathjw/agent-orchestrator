@@ -380,7 +380,7 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 			}
 			runs, err := store.ListReviewRunsBySession(ctx, pr.SessionID)
 			if err != nil {
-				return fmt.Errorf("%w: cannot read review rounds: %v", reviewcore.ErrFeedbackOutstanding, err)
+				return fmt.Errorf("%w: cannot read review rounds: %w", reviewcore.ErrFeedbackOutstanding, err)
 			}
 			return checkReviewFeedback(ctx, scmProvider, pr, runs...)
 		},

@@ -455,3 +455,26 @@ func TestDirectAutoMergeMergedObservationRespectsPolicyAndTrackedPRs(t *testing.
 		})
 	}
 }
+
+// A final guard failure remains pending and retryable without reaching the provider.
+func TestDirectAutoMergeFinalGuardPreservesPendingReason(t *testing.T) {
+	svc, st, _, merger := directFixture()
+	st.pr.HeadSHA = "new-head"
+	_, _, err := svc.reconcileTask(t.Context(), st.policy)
+	if !errors.Is(err, prsvc.ErrPRHeadChanged) {
+		t.Fatalf("final guard error lost: %v", err)
+	}
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st.state != "pending" || st.reason != prsvc.ErrPRHeadChanged.Error() || merger.calls != 0 {
+		t.Fatalf("state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
+	}
+	st.pr.HeadSHA = "head"
+	if err := svc.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st.state != "merged" || merger.calls != 1 {
+		t.Fatalf("retry: state=%q reason=%q merges=%d", st.state, st.reason, merger.calls)
+	}
+}

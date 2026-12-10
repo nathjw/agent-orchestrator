@@ -12,6 +12,7 @@ import (
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 )
 
+// TaskMergeStore persists direct-task merge policy and reconciliation observations.
 type TaskMergeStore interface {
 	TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
 	SetTaskAutoMerge(context.Context, domain.SessionID, bool, int64) (domain.TaskAutoMerge, error)
@@ -20,7 +21,13 @@ type TaskMergeStore interface {
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 }
 
-var errTaskMergeHeld = errors.New("Auto Merge blocked")
+// taskMergePendingError carries a final guard failure back to reconciliation.
+// It is a pending status reason, not a failed attempt to persist an observation.
+type taskMergePendingError struct{ error }
+
+func (e taskMergePendingError) Unwrap() error { return e.error }
+
+var errTaskMergeHeld = errors.New("auto merge blocked")
 
 // TaskMergeService owns only direct-task policies. Queue ownership is resolved
 // again at the mutation boundary, including completed queue follow-up cycles.
@@ -29,6 +36,7 @@ type TaskMergeService struct {
 	Runtime SessionRuntime
 }
 
+// Start reconciles direct-task merge policies until cancellation and signals when stopped.
 func (s *TaskMergeService) Start(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
@@ -48,6 +56,8 @@ func (s *TaskMergeService) Start(ctx context.Context) <-chan struct{} {
 	}()
 	return done
 }
+
+// Reconcile evaluates each enabled policy and persists its current merge status.
 func (s *TaskMergeService) Reconcile(ctx context.Context) error {
 	policies, err := s.Store.ListTaskAutoMerge(ctx)
 	if err != nil {
@@ -57,6 +67,10 @@ func (s *TaskMergeService) Reconcile(ctx context.Context) error {
 		state, reason, err := s.reconcileTask(ctx, p)
 		if err != nil {
 			state, reason = "blocked", err.Error()
+			var pending taskMergePendingError
+			if errors.As(err, &pending) {
+				state = "pending"
+			}
 		}
 		if e := s.Store.ObserveTaskAutoMerge(ctx, p, state, reason); e != nil {
 			return e
@@ -110,7 +124,7 @@ func (s *TaskMergeService) executionReady(ctx context.Context, p domain.TaskAuto
 		CooperativePauseActive(context.Context, domain.SessionID) (bool, error)
 	})
 	if !ok {
-		return domain.SessionRecord{}, errors.New("Checkpoint pause guard is unavailable")
+		return domain.SessionRecord{}, errors.New("checkpoint pause guard is unavailable")
 	}
 	for _, id := range ids {
 		held, err := pauseStore.CooperativePauseActive(ctx, id)
@@ -145,7 +159,7 @@ func (s *TaskMergeService) memberReady(ctx context.Context, rec domain.SessionRe
 		return err
 	}
 	if current.ID != rec.ID || current.StatusReadiness != "ready" {
-		return fmt.Errorf("Waiting for runtime ownership verification for %s", rec.ID)
+		return fmt.Errorf("waiting for runtime ownership verification for %s", rec.ID)
 	}
 	return mergeMemberActivity(current.SessionRecord)
 }
@@ -156,14 +170,14 @@ func mergeMemberActivity(rec domain.SessionRecord) error {
 		return fmt.Errorf("%w: agent %s is stopped, locked, archived or held; resume it before merging", errTaskMergeHeld, rec.ID)
 	}
 	if rec.Metadata.ConversationCheckpointUnsettled || rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked || rec.Activity.State == domain.ActivityWaitingInput {
-		return fmt.Errorf("Waiting for agent %s to settle", rec.ID)
+		return fmt.Errorf("waiting for agent %s to settle", rec.ID)
 	}
 	return nil
 }
 
 func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge) (domain.Session, error) {
 	if s.Runtime.FeedbackReady == nil {
-		return domain.Session{}, errors.New("Complete review feedback guard is unavailable")
+		return domain.Session{}, errors.New("complete review feedback guard is unavailable")
 	}
 	rec, err := s.executionReady(ctx, p)
 	if err != nil {
@@ -180,19 +194,19 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 			return task, e
 		}
 		if len(task.PRs) == 0 {
-			return task, errors.New("Waiting for a tracked PR")
+			return task, errors.New("waiting for a tracked PR")
 		}
 		if task.DisplayStatus != "" {
-			return task, fmt.Errorf("Waiting for merge guards: %s", task.DisplayStatus)
+			return task, fmt.Errorf("waiting for merge guards: %s", task.DisplayStatus)
 		}
-		return task, errors.New("Waiting for settled task work, current-head review and passing checks")
+		return task, errors.New("waiting for settled task work, current-head review and passing checks")
 	}
 	task, err := s.Runtime.Sessions.Get(ctx, rec.ID)
 	if err != nil {
 		return task, err
 	}
 	if task.StatusReadiness != "" && task.StatusReadiness != "ready" {
-		return task, errors.New("Waiting for runtime ownership verification")
+		return task, errors.New("waiting for runtime ownership verification")
 	}
 	if _, err := s.executionReady(ctx, p); err != nil {
 		return task, err
@@ -203,7 +217,7 @@ func (s *TaskMergeService) permitted(ctx context.Context, p domain.TaskAutoMerge
 		return task, err
 	}
 	if !current.Enabled || current.Owner != "task" || current.Revision != p.Revision {
-		return task, errors.New("Auto Merge was disabled or its policy owner changed")
+		return task, errors.New("auto merge was disabled or its policy owner changed")
 	}
 	return task, nil
 }
@@ -236,7 +250,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 		return "merged", "All tracked PRs merged; future attached PRs remain opted in", nil
 	}
 	if s.Runtime.Merger == nil {
-		return "", "", errors.New("Auto Merge is unavailable on this host")
+		return "", "", errors.New("auto merge is unavailable on this host")
 	}
 	reason := "Waiting for provider requirements and stack ordering"
 	for _, pr := range task.PRs {
@@ -257,7 +271,7 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 			return ctx.Err()
 		}
 		if err := guard(ctx); err != nil {
-			return "pending", err.Error(), nil
+			return "", "", taskMergePendingError{err}
 		}
 		_, err := s.Runtime.Merger.Merge(ctx, prsvc.MergeRequest{PRID: strconv.Itoa(pr.Number), PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA, AllowNoChecks: true, BeforeMerge: guard})
 		if err != nil {

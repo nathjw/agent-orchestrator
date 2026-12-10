@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 )
 
+// TaskAutoMergeStore reads effective policy and updates task-owned opt-in.
 type TaskAutoMergeStore interface {
 	TaskAutoMerge(context.Context, domain.SessionID) (domain.TaskAutoMerge, error)
 	SetTaskAutoMerge(context.Context, domain.SessionID, bool, int64) (domain.TaskAutoMerge, error)

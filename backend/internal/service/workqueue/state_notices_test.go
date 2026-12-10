@@ -191,7 +191,7 @@ func TestQueueStateNoticesDeliverWhileOrdinaryWorkHeld(t *testing.T) {
 }
 
 func TestQueueStateNoticeSupersessionAndRecovery(t *testing.T) {
-	s, st, r, c, delivery, _ := stateNoticeFixture(t)
+	s, st, r, _, delivery, _ := stateNoticeFixture(t)
 	start(t, s)
 	r.failPublish = true
 	if err := s.reconcileStateNotice(t.Context(), "p"); err == nil {
@@ -200,7 +200,7 @@ func TestQueueStateNoticeSupersessionAndRecovery(t *testing.T) {
 	first := currentStateNotice(t, st)
 	// Rebuild the service as recovery would, retaining only durable state.
 	s = New(s.d)
-	c = coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
+	c := coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: s.HoldWork, QueueNoticeGate: s.QueueNoticeGate})
 	r.notice.Coordination = c
 	r.failPublish = false
 	if err := s.reconcileStateNotice(t.Context(), "p"); err != nil {

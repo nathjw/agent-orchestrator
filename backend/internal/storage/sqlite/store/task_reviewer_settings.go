@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+// GetTaskReviewerSettings reads the saved task roster and its primary inheritance flag.
 func (s *Store) GetTaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, bool, error) {
 	encoded, err := s.qr.GetTaskReviewerSettings(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -28,8 +29,9 @@ func (s *Store) GetTaskReviewerSettings(ctx context.Context, id domain.SessionID
 	return stored.TaskReviewerSettings, err == nil, err
 }
 
-// Preferences and waiting-panel skip decisions commit together. No runtime is
-// changed here; the engine advances the durable barrier on its regular sweep.
+// SaveTaskReviewerSettings commits preferences and waiting-panel skip decisions
+// together. No runtime is changed here; the engine advances the durable barrier
+// on its regular sweep.
 func (s *Store) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings, snapshots map[string]string, skipped []string) error {
 	encoded, err := json.Marshal(settings)
 	if err != nil {

@@ -921,7 +921,7 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 				}
 			}
 			if err != nil {
-				return domain.ReviewRun{}, fmt.Errorf("%w: cannot verify review %s for %s: %v; correct the ID or retry validation before resubmitting this running run", ErrInvalid, githubReviewID, run.PRURL, err)
+				return domain.ReviewRun{}, fmt.Errorf("%w: cannot verify review %s for %s: %w; correct the ID or retry validation before resubmitting this running run", ErrInvalid, githubReviewID, run.PRURL, err)
 			}
 		}
 		session, found, err := s.store.GetSession(ctx, workerID)
@@ -1025,10 +1025,12 @@ func (s *Service) ReconcileReviewPanels(ctx context.Context) error {
 	return errors.Join(s.reconcileRequestedReviews(ctx), s.engine.ReconcileReviewPanels(ctx))
 }
 
+// TaskReviewerSettings returns the task's effective reviewer roster.
 func (s *Service) TaskReviewerSettings(ctx context.Context, id domain.SessionID) (domain.TaskReviewerSettings, error) {
 	return s.engine.TaskReviewerSettings(ctx, id)
 }
 
+// SaveTaskReviewerSettings validates and saves the task-local reviewer roster.
 func (s *Service) SaveTaskReviewerSettings(ctx context.Context, id domain.SessionID, settings domain.TaskReviewerSettings) (domain.TaskReviewerSettings, error) {
 	return s.engine.SaveTaskReviewerSettings(ctx, id, settings)
 }

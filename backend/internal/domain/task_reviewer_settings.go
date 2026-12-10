@@ -9,6 +9,7 @@ type TaskReviewerSettings struct {
 	Reviewers          []TaskReviewer `json:"reviewers"`
 }
 
+// TaskReviewer identifies a reviewer and its task-local launch settings.
 type TaskReviewer struct {
 	ID          string          `json:"id"`
 	Harness     ReviewerHarness `json:"harness"`

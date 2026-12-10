@@ -46,11 +46,13 @@ var ErrReviewFeedbackDeliveryBlocked = errors.New("review feedback delivery requ
 // ReviewFeedbackItem excludes moving display anchors from delivery identity.
 type ReviewFeedbackItem struct{ Kind, ID, ThreadID, ReviewID, Body string }
 
+// Key hashes the feedback identity and body for content-aware acceptance.
 func (i ReviewFeedbackItem) Key() string {
 	raw, _ := json.Marshal(i)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
+// Identity hashes the stable feedback fields without its editable body.
 func (i ReviewFeedbackItem) Identity() string {
 	i.Body = ""
 	return i.Key()
@@ -64,6 +66,7 @@ type ReviewFeedbackDeliveryState struct {
 	Pending  map[string]ReviewFeedbackBatch `json:"pending,omitempty"`
 }
 
+// Blocker returns the first saved delivery blocker for the supplied feedback identities.
 func (s ReviewFeedbackDeliveryState) Blocker(items []ReviewFeedbackItem) string {
 	for _, item := range items {
 		if reason := s.Blocked[item.Identity()]; reason != "" {
@@ -136,6 +139,7 @@ type ReviewFeedbackBatch struct {
 	Items     []ReviewFeedbackItem `json:"items"`
 }
 
+// ReviewFeedbackOverlaps reports whether two batches share a feedback identity.
 func ReviewFeedbackOverlaps(a, b []ReviewFeedbackItem) bool {
 	ids := make(map[string]bool, len(a))
 	for _, i := range a {

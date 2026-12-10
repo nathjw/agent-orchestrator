@@ -207,6 +207,7 @@ func (m *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	return p.FetchReviewThreads(ctx, ref)
 }
 
+// FetchCompleteReviewThreads delegates to the matching provider, using its complete snapshot capability when available.
 func (m *Provider) FetchCompleteReviewThreads(ctx context.Context, ref ports.SCMPRRef) (ports.SCMReviewObservation, error) {
 	p, err := m.resolve(ref.Repo.Provider)
 	if err != nil {
@@ -218,6 +219,7 @@ func (m *Provider) FetchCompleteReviewThreads(ctx context.Context, ref ports.SCM
 	return p.FetchReviewThreads(ctx, ref)
 }
 
+// HasPublishedReview verifies publication through the matching provider when supported.
 func (m *Provider) HasPublishedReview(ctx context.Context, ref ports.SCMPRRef, id string) (bool, error) {
 	p, err := m.resolve(ref.Repo.Provider)
 	if err != nil {
