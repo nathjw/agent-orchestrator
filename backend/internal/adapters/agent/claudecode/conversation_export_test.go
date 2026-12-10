@@ -36,7 +36,7 @@ func exportFixture(raw []byte) (ports.ConversationExport, error) {
 	return exportClaudeLineage(context.Background(), raw, ports.ConversationExportRequest{NativeSessionRef: ports.NativeSessionRef{NativeSessionID: "native", ConfigDir: "/account"}, Workspace: "/workspace"})
 }
 
-func TestConversationExportPreservesSessionOwnerAsBookkeeping(t *testing.T) {
+func TestConversationExportPreservesBookkeeping(t *testing.T) {
 	user := transferFixture(t, transferMsg("u", "", "user", "question", ""))
 	assistant := transferFixture(t, transferMsg("a", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"))
 	conversation := append(bytes.Clone(user), assistant...)
@@ -44,32 +44,41 @@ func TestConversationExportPreservesSessionOwnerAsBookkeeping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Native ownership rows have no message, timestamp, cwd or lineage UUID.
-	owner := []byte(`{"type":"session-owner","accountUuid":"account-one","organizationUuid":"org-one","sessionId":"native"}` + "\n")
-	updatedOwner := []byte(`{"type":"session-owner","accountUuid":"account-two","organizationUuid":"org-one","sessionId":"native"}` + "\n")
-	for _, tc := range []struct {
-		name  string
-		parts [][]byte
+	// These native rows have no message, timestamp, cwd or lineage UUID.
+	for _, bookkeeping := range []struct {
+		name    string
+		initial string
+		updated string
 	}{
-		{"before", [][]byte{owner, conversation}},
-		{"between", [][]byte{user, owner, assistant}},
-		{"after", [][]byte{conversation, owner}},
-		{"repeated", [][]byte{owner, user, owner, assistant, updatedOwner}},
+		{"session-owner", `{"type":"session-owner","accountUuid":"account-one","organizationUuid":"org-one","sessionId":"native"}`, `{"type":"session-owner","accountUuid":"account-two","organizationUuid":"org-one","sessionId":"native"}`},
+		{"atis-latch", `{"type":"atis-latch","atis":"fixture-one","sessionId":"native"}`, `{"type":"atis-latch","atis":"fixture-two","sessionId":"native"}`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			raw := bytes.Join(tc.parts, nil)
-			out, err := exportFixture(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(out.Messages, want.Messages) || out.Leaf != want.Leaf || !reflect.DeepEqual(out.Provenance, want.Provenance) {
-				t.Fatal("ownership bookkeeping changed the exported conversation or active lineage")
-			}
-			sum := sha256.Sum256(raw)
-			if !bytes.Equal(out.RawSource, raw) || out.Digest != hex.EncodeToString(sum[:]) || out.Digest == want.Digest {
-				t.Fatal("ownership bookkeeping was not retained in raw provenance and its digest")
-			}
-		})
+		owner := []byte(bookkeeping.initial + "\n")
+		updatedOwner := []byte(bookkeeping.updated + "\n")
+		for _, tc := range []struct {
+			name  string
+			parts [][]byte
+		}{
+			{"before", [][]byte{owner, conversation}},
+			{"between", [][]byte{user, owner, assistant}},
+			{"after", [][]byte{conversation, owner}},
+			{"repeated", [][]byte{owner, user, owner, assistant, updatedOwner}},
+		} {
+			t.Run(bookkeeping.name+"/"+tc.name, func(t *testing.T) {
+				raw := bytes.Join(tc.parts, nil)
+				out, err := exportFixture(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(out.Messages, want.Messages) || out.Leaf != want.Leaf || !reflect.DeepEqual(out.Provenance, want.Provenance) {
+					t.Fatal("native bookkeeping changed the exported conversation or active lineage")
+				}
+				sum := sha256.Sum256(raw)
+				if !bytes.Equal(out.RawSource, raw) || out.Digest != hex.EncodeToString(sum[:]) || out.Digest == want.Digest {
+					t.Fatal("native bookkeeping was not retained in raw provenance and its digest")
+				}
+			})
+		}
 	}
 }
 
@@ -182,5 +191,122 @@ func TestConversationExportCompactionRequiresRetainedAncestry(t *testing.T) {
 				t.Fatalf("retained ancestry changed: %+v %v", out, err)
 			}
 		})
+	}
+}
+
+func TestConversationExportReportsAllUnsupportedContent(t *testing.T) {
+	records := []map[string]any{
+		{"type": "future-record"},
+		transferMsg("u", "", "user", []map[string]any{
+			{"type": "image", "source": "private-image"},
+			{"type": "tool_result", "tool_use_id": "tool", "content": []map[string]any{
+				{"type": "text", "text": "<persisted-output>private-path</persisted-output>"},
+				{"type": "audio", "data": "private-audio"},
+				{"type": "tool_use", "id": "nested", "name": "Read", "input": map[string]any{}},
+			}},
+		}, ""),
+		transferMsg("a", "u", "assistant", []map[string]any{
+			{"type": "thinking", "thinking": "private-reasoning"},
+			{"type": "text", "text": "private-message", "z_extra": "private-field", "a_extra": "private-field"},
+			{"type": "tool_use", "id": "tool", "name": "Read", "input": "private-argument"},
+		}, "end_turn"),
+		{"type": "system", "subtype": "future-system", "uuid": "s", "parentUuid": "a"},
+		{"type": "attachment", "uuid": "attachment", "parentUuid": "s"},
+		{"type": "future-record"},
+		{"type": "private-sidechain", "isSidechain": true},
+	}
+	raw := transferFixture(t, records...)
+	_, err := exportFixture(raw)
+	if err == nil {
+		t.Fatal("unsupported source accepted")
+	}
+	for _, want := range []string{
+		`unsupported record type "future-record" (first record 1; 2 occurrence(s))`,
+		`unsupported semantic block "image"`,
+		`unsupported semantic block "thinking"`,
+		`unsupported semantic block "audio"`,
+		`unsupported tool result block "tool_use"`,
+		`unsupported text block field "a_extra"`,
+		`unsupported text block field "z_extra"`,
+		`tool arguments must be an object`,
+		`external persisted tool output is unsupported`,
+		`unsupported system record "future-system"`,
+		`unsupported attachment record`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q from %v", want, err)
+		}
+	}
+	if strings.Contains(err.Error(), "private-") {
+		t.Fatalf("diagnostics disclosed source payload or sidechain: %v", err)
+	}
+	// Map iteration must not change diagnostic ordering.
+	for range 5 {
+		_, repeated := exportFixture(raw)
+		if repeated.Error() != err.Error() {
+			t.Fatal("diagnostics are not deterministic")
+		}
+	}
+}
+
+func TestConversationExportFailureScanContinuesAfterMalformedRecord(t *testing.T) {
+	raw := []byte("{invalid\n" + `{"type":"first-unknown"}` + "\n{invalid\n" + `{"type":"last-unknown"}` + "\n")
+	_, err := exportFixture(raw)
+	for _, want := range []string{"malformed record 1", "malformed record (first record 1; 2 occurrence(s))", `"first-unknown"`, `"last-unknown"`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q from %v", want, err)
+		}
+	}
+}
+
+func TestConversationExportSuccessfulLineageIgnoresInactiveUnsupportedContent(t *testing.T) {
+	raw := transferFixture(t,
+		transferMsg("u", "", "user", "question", ""),
+		transferMsg("inactive", "u", "assistant", []map[string]any{{"type": "thinking", "thinking": "private"}}, "end_turn"),
+		transferMsg("active", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"),
+		map[string]any{"type": "unknown-sidechain", "isSidechain": true},
+	)
+	out, err := exportFixture(raw)
+	if err != nil || len(out.Messages) != 2 || out.Leaf != "active" {
+		t.Fatalf("diagnostic scan changed successful admission: leaf=%s err=%v", out.Leaf, err)
+	}
+	// Once any refusal occurs, the scan includes inactive parent branches too.
+	_, err = exportFixture(append(raw, []byte(`{"type":"future-record"}`+"\n")...))
+	if err == nil || !strings.Contains(err.Error(), `unsupported semantic block "thinking"`) {
+		t.Fatalf("failure scan missed inactive source content: %v", err)
+	}
+}
+
+func TestConversationExportScanReportsIncomplete(t *testing.T) {
+	t.Run("record limit", func(t *testing.T) {
+		raw := []byte(`{"type":"before-limit"}` + "\n" + strings.Repeat("x", transferRecordLimit) + "\n" + `{"type":"after-limit"}` + "\n")
+		got := scanClaudeTransferFailures(context.Background(), raw)
+		if !strings.Contains(got, "before-limit") || !strings.Contains(got, "Scan incomplete: record read limit reached") || strings.Contains(got, "after-limit") {
+			t.Fatalf("incorrect partial scan: %s", got)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		got := scanClaudeTransferFailures(ctx, []byte("{}\n"))
+		if !strings.Contains(got, "Scan incomplete: cancelled") {
+			t.Fatalf("incorrect cancelled scan: %s", got)
+		}
+	})
+}
+
+func TestConversationExportPreservesToolResultTextBlocks(t *testing.T) {
+	out, err := exportFixture(transferFixture(t,
+		transferMsg("u", "", "user", "question", ""),
+		transferMsg("call", "u", "assistant", []map[string]any{{"type": "tool_use", "id": "tool", "name": "Read", "input": map[string]any{"path": "fixture.txt"}}}, "tool_use"),
+		transferMsg("result", "call", "user", []map[string]any{{"type": "tool_result", "tool_use_id": "tool", "is_error": true, "content": []map[string]any{{"type": "text", "text": "first"}, {"type": "text", "text": "second"}}}}, ""),
+		transferMsg("final", "result", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ports.TransferBlock{Type: "tool_result", ID: "tool", IsError: true, Content: []ports.TransferText{{Type: "text", Text: "first"}, {Type: "text", Text: "second"}}}
+	if len(out.Messages) != 4 || !reflect.DeepEqual(out.Messages[2].Blocks, []ports.TransferBlock{want}) {
+		t.Fatalf("tool result changed: %+v", out.Messages)
 	}
 }

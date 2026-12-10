@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -117,6 +118,14 @@ func (p *Plugin) ExportConversation(ctx context.Context, req ports.ConversationE
 }
 
 func exportClaudeLineage(ctx context.Context, raw []byte, req ports.ConversationExportRequest) (ports.ConversationExport, error) {
+	out, err := exportClaudeLineageChecked(ctx, raw, req)
+	if err != nil && ctx.Err() == nil {
+		err = fmt.Errorf("%w\n%s", err, scanClaudeTransferFailures(ctx, raw))
+	}
+	return out, err
+}
+
+func exportClaudeLineageChecked(ctx context.Context, raw []byte, req ports.ConversationExportRequest) (ports.ConversationExport, error) {
 	out := ports.ConversationExport{Version: 1, Harness: domain.HarnessClaudeCode, NativeID: req.NativeSessionID, Workspace: req.Workspace, AccountRoot: req.ConfigDir}
 	if len(raw) == 0 || raw[len(raw)-1] != '\n' || !utf8.Valid(raw) {
 		return out, transferError("empty, torn or non-UTF-8 source")
@@ -144,8 +153,8 @@ func exportClaudeLineage(ctx context.Context, raw []byte, req ports.Conversation
 		if r.Omitted {
 			return out, transferError("source contains omitted history")
 		}
-		switch r.Type {
-		case "user", "assistant", "system", "progress", "attachment":
+		switch {
+		case transferLineageRecord(r.Type):
 			if r.UUID == "" {
 				return out, transferError("record %d has no lineage identity", line)
 			}
@@ -158,7 +167,7 @@ func exportClaudeLineage(ctx context.Context, raw []byte, req ports.Conversation
 			nodes[r.UUID] = r
 			records[r.UUID] = bytes.Clone(scanner.Bytes())
 			out.Leaf = r.UUID
-		case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner":
+		case transferBookkeepingRecord(r.Type):
 			// Native bookkeeping retained in raw provenance, never target instructions.
 		default:
 			return out, transferError("unsupported record type %q", r.Type)
@@ -200,7 +209,7 @@ func exportClaudeLineage(ctx context.Context, raw []byte, req ports.Conversation
 		if r.Summary && r.Parent == "" {
 			return out, transferError("compaction summary has no proven ancestry")
 		}
-		if r.Type == "system" && r.Subtype != "compact_boundary" && r.Subtype != "stop_hook_summary" && r.Subtype != "turn_duration" {
+		if r.Type == "system" && !transferSystemSubtype(r.Subtype) {
 			return out, transferError("unsupported system record %q", r.Subtype)
 		}
 		if r.Summary || r.Type == "system" || r.Type == "progress" {
@@ -298,7 +307,27 @@ func exportClaudeLineage(ctx context.Context, raw []byte, req ports.Conversation
 	return out, nil
 }
 
+func transferLineageRecord(kind string) bool {
+	switch kind {
+	case "user", "assistant", "system", "progress", "attachment":
+		return true
+	}
+	return false
+}
+
+func transferBookkeepingRecord(kind string) bool {
+	switch kind {
+	case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner", "atis-latch":
+		return true
+	}
+	return false
+}
+
 func transferBlocks(raw json.RawMessage, role string) ([]ports.TransferBlock, error) {
+	return transferContentBlocks(raw, role, false)
+}
+
+func transferContentBlocks(raw json.RawMessage, role string, textOnly bool) ([]ports.TransferBlock, error) {
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
 		if role != "user" {
@@ -306,13 +335,26 @@ func transferBlocks(raw json.RawMessage, role string) ([]ports.TransferBlock, er
 		}
 		return []ports.TransferBlock{{Type: "text", Text: text}}, nil
 	}
-	var semantic []map[string]json.RawMessage
+	var semantic []json.RawMessage
 	if json.Unmarshal(raw, &semantic) != nil {
 		return nil, transferError("unsupported content encoding")
 	}
-	for _, block := range semantic {
+	if len(semantic) == 0 {
+		return nil, transferError("missing message content")
+	}
+	var failures []error
+	out := make([]ports.TransferBlock, 0, len(semantic))
+	for _, rawBlock := range semantic {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(rawBlock, &fields) != nil || fields == nil {
+			failures = append(failures, transferError("unsupported content block encoding"))
+			continue
+		}
 		var kind string
-		_ = json.Unmarshal(block["type"], &kind)
+		_ = json.Unmarshal(fields["type"], &kind)
+		if textOnly && kind != "text" {
+			failures = append(failures, transferError("unsupported tool result block %q", kind))
+		}
 		allowed := map[string]bool{"type": true}
 		switch kind {
 		case "text":
@@ -325,66 +367,81 @@ func transferBlocks(raw json.RawMessage, role string) ([]ports.TransferBlock, er
 			for _, k := range []string{"tool_use_id", "content", "is_error"} {
 				allowed[k] = true
 			}
-		}
-		for key := range block {
-			if !allowed[key] {
-				return nil, transferError("unsupported %s block field %q", kind, key)
-			}
-		}
-	}
-	var blocks []timelineBlock
-	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 {
-		return nil, transferError("missing message content")
-	}
-	out := make([]ports.TransferBlock, 0, len(blocks))
-	for _, b := range blocks {
-		v := ports.TransferBlock{Type: b.Type}
-		switch b.Type {
-		case "text":
-			v.Text = b.Text
-		case "tool_use":
-			if role != "assistant" || b.ID == "" || b.Name == "" || len(b.Input) == 0 {
-				return nil, transferError("invalid tool call")
-			}
-			var args map[string]json.RawMessage
-			if json.Unmarshal(b.Input, &args) != nil || args == nil {
-				return nil, transferError("tool arguments must be an object")
-			}
-			v.ID = b.ID
-			v.Name = b.Name
-			v.Input = bytes.Clone(b.Input)
-		case "tool_result":
-			if role != "user" || b.ToolUseID == "" {
-				return nil, transferError("invalid tool result")
-			}
-			if json.Unmarshal(b.Content, &v.Text) != nil {
-				parts, err := transferBlocks(b.Content, "user")
-				if err != nil {
-					return nil, err
-				}
-				for _, part := range parts {
-					if part.Type != "text" {
-						return nil, transferError("unsupported tool result block")
-					}
-					v.Content = append(v.Content, ports.TransferText{Type: "text", Text: part.Text})
-				}
-			}
-			if strings.Contains(v.Text, "<persisted-output>") {
-				return nil, transferError("external persisted tool output is unsupported")
-			}
-			for _, part := range v.Content {
-				if strings.Contains(part.Text, "<persisted-output>") {
-					return nil, transferError("external persisted tool output is unsupported")
-				}
-			}
-			v.ID = b.ToolUseID
-			v.IsError = b.IsError
 		default:
-			return nil, transferError("unsupported semantic block %q (including nonportable reasoning)", b.Type)
+			failures = append(failures, transferError("unsupported semantic block %q (including nonportable reasoning)", kind))
+			continue
 		}
-		out = append(out, v)
+		var unknown []string
+		for key := range fields {
+			if !allowed[key] {
+				unknown = append(unknown, key)
+			}
+		}
+		slices.Sort(unknown)
+		for _, key := range unknown {
+			failures = append(failures, transferError("unsupported %s block field %q", kind, key))
+		}
+		var block timelineBlock
+		if json.Unmarshal(rawBlock, &block) != nil {
+			failures = append(failures, transferError("invalid %s block encoding", kind))
+			continue
+		}
+		if textOnly && strings.Contains(block.Text, "<persisted-output>") {
+			failures = append(failures, transferError("external persisted tool output is unsupported"))
+		}
+		converted, err := transferBlock(block, role)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		out = append(out, converted)
+	}
+	if err := errors.Join(failures...); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+func transferBlock(b timelineBlock, role string) (ports.TransferBlock, error) {
+	v := ports.TransferBlock{Type: b.Type}
+	switch b.Type {
+	case "text":
+		v.Text = b.Text
+	case "tool_use":
+		if role != "assistant" || b.ID == "" || b.Name == "" || len(b.Input) == 0 {
+			return v, transferError("invalid tool call")
+		}
+		var args map[string]json.RawMessage
+		if json.Unmarshal(b.Input, &args) != nil || args == nil {
+			return v, transferError("tool arguments must be an object")
+		}
+		v.ID = b.ID
+		v.Name = b.Name
+		v.Input = bytes.Clone(b.Input)
+	case "tool_result":
+		var failures []error
+		if role != "user" || b.ToolUseID == "" {
+			failures = append(failures, transferError("invalid tool result"))
+		}
+		if json.Unmarshal(b.Content, &v.Text) != nil {
+			parts, err := transferContentBlocks(b.Content, "user", true)
+			if err != nil {
+				failures = append(failures, err)
+			}
+			for _, part := range parts {
+				v.Content = append(v.Content, ports.TransferText{Type: "text", Text: part.Text})
+			}
+		}
+		if strings.Contains(v.Text, "<persisted-output>") {
+			failures = append(failures, transferError("external persisted tool output is unsupported"))
+		}
+		if err := errors.Join(failures...); err != nil {
+			return v, err
+		}
+		v.ID = b.ToolUseID
+		v.IsError = b.IsError
+	}
+	return v, nil
 }
 
 var _ ports.AgentConversationExporter = (*Plugin)(nil)
