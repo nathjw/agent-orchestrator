@@ -129,7 +129,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 		{"changes requested", func(s *readySessions, st *progressStore) {
 			s.task.Mode = domain.SessionModeChat
 			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
-			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
+			st.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{Review: domain.ReviewChangesRequest}}
 		}, "needs_attention"},
 		{"merge conflicts", func(s *readySessions, _ *progressStore) {
@@ -153,7 +153,7 @@ func TestProgressRequiresDurableCompletionAndSettledOwnership(t *testing.T) {
 		{"review requests changes", func(s *readySessions, st *progressStore) {
 			s.task.Mode = domain.SessionModeChat
 			st.latest = domain.ConversationTurn{ID: "turn-1", State: domain.TurnStateCompleted}
-			st.readyStore.runtimeStore = eligibleFeedbackStore(nil)
+			st.runtimeStore = eligibleFeedbackStore(nil)
 			s.task.PRs = []domain.PRFacts{{}}
 			s.task.AutoReviewEnabled = true
 			st.reviews = []domain.CurrentHeadReviewRun{{Status: domain.ReviewRunComplete, Verdict: domain.VerdictChangesRequested}}

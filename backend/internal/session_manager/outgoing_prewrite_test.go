@@ -29,7 +29,7 @@ func (s *outgoingPrewriteFailureStore) ReserveNativeOutgoing(ctx context.Context
 			return "", err
 		}
 		rec.Metadata.RuntimeLaunchID = "launch-2"
-		return state, s.Store.UpdateSession(ctx, rec)
+		return state, s.UpdateSession(ctx, rec)
 	}
 	if err == nil && state == "" && s.failure != nil {
 		s.failNextRead = true
@@ -85,7 +85,7 @@ func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if failure == ErrOperationInProgress {
+				if errors.Is(failure, ErrOperationInProgress) {
 					if rec.Metadata.RuntimeLaunchID != "launch-2" {
 						t.Fatalf("write reached wrong launch: %+v", rec.Metadata)
 					}
@@ -99,7 +99,7 @@ func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
 					t.Fatalf("receipt: %v %v", applied, err)
 				}
 			}}
-			manager := New(Deps{Store: &outgoingPrewriteFailureStore{Store: st, failure: failure, relaunch: failure == ErrOperationInProgress}, Messenger: messenger})
+			manager := New(Deps{Store: &outgoingPrewriteFailureStore{Store: st, failure: failure, relaunch: errors.Is(failure, ErrOperationInProgress)}, Messenger: messenger})
 			for _, key := range []string{"first", "second"} {
 				if err := manager.send(ctx, recipient.ID, key+" instruction", key, ports.MessageDeliveryOptions{SenderSessionID: string(sender.ID)}); err != nil {
 					t.Fatal(err)
@@ -125,7 +125,7 @@ func TestTransitionDrainRetriesKnownPrewriteFailure(t *testing.T) {
 					if err := json.Unmarshal(a.Detail, &d); err != nil {
 						t.Fatal(err)
 					}
-					if failure == ErrOperationInProgress && d.State != "pending" {
+					if errors.Is(failure, ErrOperationInProgress) && d.State != "pending" {
 						wantLaunch := "launch"
 						if d.State == "sent" {
 							wantLaunch = "launch-2"

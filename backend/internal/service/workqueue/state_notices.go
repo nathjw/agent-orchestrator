@@ -21,7 +21,11 @@ const (
 
 func (s *Service) noticeLock(project domain.ProjectID) *sync.Mutex {
 	lock, _ := s.noticeLocks.LoadOrStore(project, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	mutex, ok := lock.(*sync.Mutex)
+	if !ok {
+		panic("work queue notice lock has unexpected type")
+	}
+	return mutex
 }
 
 func matchesStateNotice(w domain.CoordinationWork, notice domain.WorkQueueStateNotice) bool {
@@ -215,23 +219,25 @@ func (s *Service) stateNoticeMessage(ctx context.Context, notice domain.WorkQueu
 		}
 		tasks = append(tasks, title)
 	}
-	context := "none"
+	taskContext := "none"
 	if len(tasks) > 0 {
-		context = strings.Join(tasks, "; ")
+		taskContext = strings.Join(tasks, "; ")
 	}
 	state, fact := "stopping", "Shutdown is not yet confirmed; queue work must not continue."
-	if notice.Stage == noticeSettled {
+	switch notice.Stage {
+	case noticeSettled:
 		state, fact = "stopped", "Their work is stopped; no queue work will or should continue."
-	} else if notice.Stage == noticeStopFailed {
+	case noticeStopFailed:
 		state, fact = "stop not confirmed", "Shutdown failed for some queue-owned work; it may still be running. No queue work should continue. A person must resolve the shutdown failure."
 	}
-	return fmt.Sprintf("NO ACTION NEEDED — Work queue %s. Project: %s. Affected queue-owned tasks/sessions and associated agents: %s. %s Do not message, restart or resume them. You will be notified when the queue resumes.", state, label, context, fact), nil
+	return fmt.Sprintf("NO ACTION NEEDED — Work queue %s. Project: %s. Affected queue-owned tasks/sessions and associated agents: %s. %s Do not message, restart or resume them. You will be notified when the queue resumes.", state, label, taskContext, fact), nil
 }
 
 func compactNoticeName(name string) string {
 	return domain.BoundCoordinationText(strings.Join(strings.Fields(name), " "), 60)
 }
 
+// NotifyQueueState tracks an informational queue notice with its durable delivery identity.
 func (r SessionRuntime) NotifyQueueState(ctx context.Context, notice domain.WorkQueueStateNotice) error {
 	metadata := domain.NewMessageMetadata(domain.MessageSourceQueue, domain.CoordinationWorkDeliveryID(notice.RequestID), domain.MessagePurpose{Intent: domain.MessageIntentProgress}, domain.DaemonMessageIdentity())
 	reason := "The work queue is stopping. Shutdown is not yet confirmed; queue work must not continue."

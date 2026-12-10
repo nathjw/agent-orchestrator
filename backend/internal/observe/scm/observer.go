@@ -782,7 +782,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 					// so neither that decision nor unchanged PR metadata will
 					// schedule the fetch. Retry through the normal refresh path,
 					// retaining provider cooldowns and complete-snapshot gates.
-					o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, key, true)
+					o.cacheMarkTrue(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, key)
 				}
 				o.logger.Error("scm observer: lifecycle notification failed", "session", subj.session.ID, "pr", firstNonEmpty(prepared.PR.URL, prepared.PR.HTMLURL, local.URL), "err", err)
 				markRepoRefreshFailed(subj.repo)
@@ -1847,7 +1847,7 @@ func (o *Observer) refreshReviews(ctx context.Context, subjects map[string]*subj
 		o.logProviderRequest("fetch_review_threads", repoFullName(s.repo), started, err)
 		if err != nil {
 			o.logger.Error("scm observer: review refresh failed", "pr", s.known.URL, "err", err)
-			o.cacheSetBool(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey, true)
+			o.cacheMarkTrue(o.Cache.ReviewRefreshFailed, &o.Cache.reviewFailedOrder, pkey)
 			if hasObs {
 				obs.Review.Decision = string(s.known.Review)
 				obs.Review.Threads = nil
@@ -2453,7 +2453,7 @@ func scrubLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// cacheSetString / cacheSetTime / cacheSetBool are thin wrappers around the
+// cacheSetString / cacheSetTime / cacheMarkTrue are thin wrappers around the
 // generic observe.CacheSet helper, kept on Observer so callers don't need to
 // thread o.Cache.max through every invocation. The single shared
 // implementation lives in the observe package.
@@ -2465,8 +2465,8 @@ func (o *Observer) cacheSetTime(m map[string]time.Time, order *[]string, key str
 	observe.CacheSet(m, order, o.Cache.max, key, value)
 }
 
-func (o *Observer) cacheSetBool(m map[string]bool, order *[]string, key string, value bool) {
-	observe.CacheSet(m, order, o.Cache.max, key, value)
+func (o *Observer) cacheMarkTrue(m map[string]bool, order *[]string, key string) {
+	observe.CacheSet(m, order, o.Cache.max, key, true)
 }
 
 func cacheDelete[V any](m map[string]V, order *[]string, key string) {

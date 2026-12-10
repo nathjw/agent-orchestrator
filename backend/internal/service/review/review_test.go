@@ -1001,13 +1001,18 @@ func TestPanelSubmissionGuards(t *testing.T) {
 func acceptTestPublication(context.Context, domain.ReviewRun, string) error { return nil }
 
 func TestSubmitKeepsUnverifiedResultRunning(t *testing.T) {
+	providerErr := errors.New("provider unavailable")
 	for _, unavailable := range []bool{false, true} {
 		st := &fakeStore{ok: true, run: domain.ReviewRun{ID: "run", SessionID: "worker", PRURL: "pr", Status: domain.ReviewRunRunning}}
 		svc := New(nil, st)
 		if !unavailable {
-			svc.publicationVerifier = func(context.Context, domain.ReviewRun, string) error { return errors.New("provider unavailable") }
+			svc.publicationVerifier = func(context.Context, domain.ReviewRun, string) error { return providerErr }
 		}
-		if _, err := svc.Submit(t.Context(), "worker", "run", domain.VerdictChangesRequested, "fix", "123"); !errors.Is(err, ErrInvalid) || st.updateCalls != 0 || st.run.Status != domain.ReviewRunRunning {
+		_, err := svc.Submit(t.Context(), "worker", "run", domain.VerdictChangesRequested, "fix", "123")
+		if !unavailable && !errors.Is(err, providerErr) {
+			t.Fatalf("provider error was lost: %v", err)
+		}
+		if !errors.Is(err, ErrInvalid) || st.updateCalls != 0 || st.run.Status != domain.ReviewRunRunning {
 			t.Fatalf("unverified result became immutable: %+v %v", st.run, err)
 		}
 	}

@@ -213,11 +213,11 @@ func findMarkdownBlocks(md goldmark.Markdown, input []byte, user bool) []string 
 func findLiteralLinkLabel(link *ast.Link, input []byte) (string, bool) {
 	var label strings.Builder
 	for child := link.FirstChild(); child != nil; child = child.NextSibling() {
-		text, ok := child.(*ast.Text)
-		if !ok || text.SoftLineBreak() || text.HardLineBreak() {
+		textNode, ok := child.(*ast.Text)
+		if !ok || textNode.SoftLineBreak() || textNode.HardLineBreak() {
 			return "", false
 		}
-		label.Write(text.Segment.Value(input))
+		label.Write(textNode.Segment.Value(input))
 	}
 	value := unescapeFindText(label.String())
 	destination := unescapeFindText(string(link.Destination))

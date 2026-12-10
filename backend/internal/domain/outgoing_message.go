@@ -26,6 +26,7 @@ type OutgoingMessageDetail struct {
 	Diagnostic      string           `json:"diagnostic,omitempty"`
 }
 
+// OutgoingDeliveryActivityID identifies a delivery activity without collisions across recipients.
 func OutgoingDeliveryActivityID(target SessionID, deliveryID string) string {
 	// Length-prefix the target so opaque IDs cannot collide across recipients.
 	return "ao-outgoing:delivery:" + strconv.Itoa(utf8.RuneCountInString(string(target))) + ":" + string(target) + ":" + deliveryID

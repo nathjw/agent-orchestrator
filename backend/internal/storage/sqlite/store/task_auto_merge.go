@@ -50,6 +50,7 @@ func (s *Store) TaskAutoMerge(ctx context.Context, id domain.SessionID) (domain.
 	return autoMergeFromRow(row), err
 }
 
+// SetTaskAutoMerge updates root-task opt-in after checking queue ownership and revision.
 func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabled bool, revision int64) (domain.TaskAutoMerge, error) {
 	return taskCostWrite(ctx, s, id, func(ctx context.Context, q *gen.Queries) (domain.TaskAutoMerge, error) {
 		rec, err := q.GetSession(ctx, id)
@@ -88,6 +89,8 @@ func (s *Store) SetTaskAutoMerge(ctx context.Context, id domain.SessionID, enabl
 		return autoMergeFromRow(row), err
 	})
 }
+
+// ListTaskAutoMerge returns enabled direct-task policies for reconciliation.
 func (s *Store) ListTaskAutoMerge(ctx context.Context) ([]domain.TaskAutoMerge, error) {
 	rows, err := s.qr.ListTaskAutoMerge(ctx)
 	out := make([]domain.TaskAutoMerge, 0, len(rows))
@@ -96,11 +99,15 @@ func (s *Store) ListTaskAutoMerge(ctx context.Context) ([]domain.TaskAutoMerge, 
 	}
 	return out, err
 }
+
+// ObserveTaskAutoMerge saves bounded status text only for the observed policy revision.
 func (s *Store) ObserveTaskAutoMerge(ctx context.Context, p domain.TaskAutoMerge, state, reason string) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.ObserveTaskAutoMerge(ctx, gen.ObserveTaskAutoMergeParams{TaskID: string(p.TaskID), Revision: p.Revision, State: state, Reason: domain.BoundCoordinationText(reason, 1000)})
 }
+
+// ListTaskAutoMergeWork returns coordination work relevant to the task's merge barriers.
 func (s *Store) ListTaskAutoMergeWork(ctx context.Context, id domain.SessionID) ([]domain.CoordinationWork, error) {
 	rows, err := s.qr.ListTaskAutoMergeWork(ctx, id)
 	return coordinationRows(rows), err

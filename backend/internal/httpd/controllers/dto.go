@@ -4698,6 +4698,8 @@ type SetHarnessCostSettingRequest struct {
 
 // TaskAutoMergeResponse reports daemon-owned policy, never provider auto-merge.
 type TaskAutoMergeResponse = domain.TaskAutoMerge
+
+// SetTaskAutoMergeRequest changes opt-in using the current policy revision.
 type SetTaskAutoMergeRequest struct {
 	Enabled  bool  `json:"enabled"`
 	Revision int64 `json:"revision" minimum:"0"`

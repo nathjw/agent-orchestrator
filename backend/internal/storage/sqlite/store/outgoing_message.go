@@ -55,7 +55,7 @@ func (s *Store) ReserveNativeOutgoing(ctx context.Context, target domain.Session
 		old, err := q.OutgoingActivityByID(ctx, id)
 		if err == nil {
 			var d domain.OutgoingMessageDetail
-			if err = json.Unmarshal([]byte(old.DetailJson), &d); err != nil {
+			if err := json.Unmarshal([]byte(old.DetailJson), &d); err != nil {
 				return err
 			}
 			if !sameOutgoingRequest(d, text, metadata) {
@@ -105,6 +105,7 @@ func (s *Store) ReserveNativeOutgoing(ctx context.Context, target domain.Session
 	return state, err
 }
 
+// FailNativeOutgoing records a failed or unconfirmed native attempt without inventing acceptance.
 func (s *Store) FailNativeOutgoing(ctx context.Context, target domain.SessionID, deliveryID, state, diagnostic string, at time.Time) error {
 	if state != "failed" && state != "unconfirmed" {
 		return fmt.Errorf("invalid outgoing attempt state %q", state)
