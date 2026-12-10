@@ -1,3 +1,4 @@
+import { createSessionTabState } from "../lib/session-tab-state";
 import { TaskTypeBadge } from "./TaskTypeBadge";
 import { useTaskAgents } from "../../thin-client/renderer/TaskAgents";
 import { LinkedWorktreeReview } from "../../thin-client/renderer/LinkedWorktreeReview";
@@ -150,6 +151,15 @@ import {
 } from "../lib/inspector-width";
 
 type CenterFileOpenRequest = { path?: string; source?: FileOpenOptions["source"]; sourceSessionId?: string; annotationRange?: FileOpenOptions["annotationRange"]; previousPath?: string; commitSha?: string; editing: boolean; key: number; line?: number; mode: FileViewMode; scope?: FileOpenOptions["scope"] };
+
+const useTerminalTab = createSessionTabState<TerminalTarget>({ kind: "worker" });
+const useReviewerTab = createSessionTabState<string | null>(null);
+const useFileTabs = createSessionTabState<Record<string, SessionFileTabState>>({});
+const useCenterFileRequests = createSessionTabState<Record<string, Record<string, CenterFileOpenRequest>>>({});
+const useConsumedEditingRequests = createSessionTabState<ReadonlySet<string>>(new Set());
+const useConsumedLineRequests = createSessionTabState<ReadonlySet<string>>(new Set());
+const useAuxiliaryTabOrder = createSessionTabState<Record<string, string[]>>({});
+
 const EMPTY_AUXILIARY_TAB_ORDER: string[] = [];
 // Centre-file open requests take keys from this process-wide counter, not a
 // per-mount one: the display mode remembered for a request (ui-store) outlives a
@@ -378,13 +388,13 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	const workspaceResizeTimerRef = useRef<number | null>(null);
 	const [inspectorSettledClosed, setInspectorSettledClosed] = useState(!isInspectorOpen);
 	const inspectorPanelVisible = isInspectorOpen || !inspectorSettledClosed;
-	const [terminalTarget, setTerminalTarget] = useState<TerminalTarget>({ kind: "worker" });
-	const [reviewerChatId, setReviewerChatId] = useState<string | null>(null);
+	const [terminalTarget, setTerminalTarget] = useTerminalTab(uiSessionId);
+	const [reviewerChatId, setReviewerChatId] = useReviewerTab(uiSessionId);
 	const [filesPoppedOut, setFilesPoppedOut] = useState(false);
 	const filesPreview = useFilesPreview(uiSessionId);
 	const [filesSplit, setFilesSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
-	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
+	const [fileTabsBySession, setFileTabsBySession] = useFileTabs();
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
 	// PRs opened from the inspector's card, as tabs beside the chat and file tabs.
 	// They belong to the PR view, a Developer mode preview: off, none show.
@@ -406,12 +416,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	}, [prTabs.open, sessionPRUrls, uiSessionId]);
 	const [dirtyFilesBySession, setDirtyFilesBySession] = useState<Record<string, Record<string, true>>>({});
 	const dirtyFiles = dirtyFilesBySession[uiSessionId] ?? {};
-	const [centerFileRequestsBySession, setCenterFileRequestsBySession] = useState<
-		Record<string, Record<string, CenterFileOpenRequest>>
-	>({});
-	const consumedCenterEditingRequestsRef = useRef(new Set<string>());
-	const consumedCenterLineRequestsRef = useRef(new Set<string>());
-	const [auxiliaryTabOrderBySession, setAuxiliaryTabOrderBySession] = useState<Record<string, string[]>>({});
+	const [centerFileRequestsBySession, setCenterFileRequestsBySession] = useCenterFileRequests();
+	const [consumedEditingRequests, setConsumedEditingRequests] = useConsumedEditingRequests();
+	const [consumedLineRequests, setConsumedLineRequests] = useConsumedLineRequests();
+	const [auxiliaryTabOrderBySession, setAuxiliaryTabOrderBySession] = useAuxiliaryTabOrder();
 	const auxiliaryTabOrder = auxiliaryTabOrderBySession[uiSessionId] ?? EMPTY_AUXILIARY_TAB_ORDER;
 	const setAuxiliaryTabOrder = useCallback(
 		(nextOrder: string[]) => {
@@ -444,13 +452,11 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		[uiSessionId],
 	);
 	// One SessionView serves every local session, so session-scoped UI state must
-	// reset on a switch. Reset during render, not in an effect: children must never
-	// mount (or fetch) against the previous session's reviewer, popout, or dialog.
-	const [stateSessionId, setStateSessionId] = useState(sessionId);
-	if (stateSessionId !== sessionId) {
-		setStateSessionId(sessionId);
-		setTerminalTarget({ kind: "worker" });
-		setReviewerChatId(null);
+	// keep transient popouts separate. Tab selections are read by host/session key.
+	// Reset during render so children cannot mount the previous session's popout.
+	const [stateSessionId, setStateSessionId] = useState(uiSessionId);
+	if (stateSessionId !== uiSessionId) {
+		setStateSessionId(uiSessionId);
 		setFilesPoppedOut(false);
 	}
 	const stopTerminalLiveResize = useCallback(() => {
@@ -968,10 +974,10 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	);
 
 	const markCenterFileEditingConsumed = useCallback((path: string, requestKey: number) => {
-		consumedCenterEditingRequestsRef.current.add(`${uiSessionId}:${path}:${requestKey}`);
+		setConsumedEditingRequests(current => new Set([...current, `${uiSessionId}:${path}:${requestKey}`]));
 	}, [uiSessionId]);
 	const markCenterFileLineConsumed = useCallback((path: string, requestKey: number) => {
-		consumedCenterLineRequestsRef.current.add(`${uiSessionId}:${path}:${requestKey}`);
+		setConsumedLineRequests(current => new Set([...current, `${uiSessionId}:${path}:${requestKey}`]));
 	}, [uiSessionId]);
 	const setCenterFileDirty = useCallback((path: string, dirty: boolean) => {
 		setDirtyFilesBySession((current) => {
@@ -1046,12 +1052,13 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 	// elsewhere — fall back to the session's own pane rather than render a tab
 	// that isn't shown here.
 	useEffect(() => {
+		if (!shellListKnown) return;
 		setTerminalTarget((current) =>
 			current.kind === "shell" && !shellTerminals.some((s) => s.handleId === current.handleId)
 				? { kind: "worker" }
 				: current,
 		);
-	}, [shellTerminals]);
+	}, [shellTerminals, shellListKnown, setTerminalTarget]);
 	// Reviewer selection belongs to the tab, not its replaceable controller.
 	// Keep it through switch teardown, then follow the replacement surface.
 	useEffect(() => {
@@ -2473,8 +2480,8 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 														previousPath={request?.previousPath}
 														annotation={fileAnnotation}
 														commitSha={request?.commitSha}
-														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
-														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
+														initialEditing={Boolean(request?.editing && !consumedEditingRequests.has(token))}
+														initialLine={request?.line != null && !consumedLineRequests.has(token) ? request.line : undefined}
 														initialMode={request?.mode ?? "file"}
 														initialRequestKey={request?.key ?? 0}
 														onDirtyChange={setCenterFileDirty}
