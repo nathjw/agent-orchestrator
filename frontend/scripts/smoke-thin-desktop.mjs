@@ -1313,13 +1313,14 @@ try {
   await page.getByRole("menuitem",{name:/^Agent Claude Code$/}).hover();
   await page.getByRole("menuitemradio",{name:"DeepSeek",exact:true}).click();
   await page.keyboard.press("Escape");
-  if(!transferBaseline){
-   await expect(page.getByRole("radio",{name:"Summarized handoff",exact:true})).toBeChecked();
-   await page.screenshot({path:join(evidence,"transfer-summarized.png")});
-   await page.getByRole("radio",{name:"Full retained history",exact:true}).check();
-   await expect(page.getByText("Automatic compaction remains off",{exact:false})).toBeVisible();
-  }
+  const defaultTransfer = transferBaseline ? "Summarized handoff" : "Full retained history";
+  await expect(page.getByRole("radio",{name:defaultTransfer,exact:true})).toBeChecked();
   await page.screenshot({path:join(evidence,`transfer-${transferBaseline?"before":"after"}.png`)});
+  if(!transferBaseline){
+   await page.getByRole("radio",{name:"Summarized handoff",exact:true}).check();
+   await expect(page.getByText("Automatic compaction remains off",{exact:false})).toBeVisible();
+   await page.screenshot({path:join(evidence,"transfer-summarized.png")});
+  }
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({scope:"Claude to DSH transfer choice",baseline:transferBaseline,evidence,sandbox:sandbox.enabled,errors}));return;
  }
