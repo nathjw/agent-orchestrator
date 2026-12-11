@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -60,9 +61,6 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		if err := domain.ValidateWorkQueuePrompt(in.Description); err != nil {
 			return usageError{err}
 		}
-		if strings.TrimSpace(in.Title) == "" {
-			return usageError{fmt.Errorf("provide --title with a non-blank work item title")}
-		}
 		if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 			return usageError{err}
 		}
@@ -76,6 +74,11 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		in.Attachments = files
 		var out any
 		if err := c.postSetupJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/work-queue/raise", in, &out); err != nil {
+			// The daemon must check exact retries before rejecting a new blank title.
+			var apiErr apiResponseError
+			if strings.TrimSpace(in.Title) == "" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.ErrorBody.Code == "INVALID_WORK_QUEUE" {
+				return usageError{err}
+			}
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
