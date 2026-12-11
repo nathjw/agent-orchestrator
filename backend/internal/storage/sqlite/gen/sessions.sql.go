@@ -191,6 +191,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
@@ -279,6 +280,7 @@ type GetSessionRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	UseMemories                      bool
 	TaskType                         string
 	TaskLifecycle                    string
 	TaskOperationID                  string
@@ -369,6 +371,7 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.TaskAgentStopPending,
 		&i.TaskAgentTerminalOutput,
 		&i.TaskAgentTerminalGeneration,
+		&i.UseMemories,
 		&i.TaskType,
 		&i.TaskLifecycle,
 		&i.TaskOperationID,
@@ -397,6 +400,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
@@ -485,6 +489,7 @@ type GetSessionByAutomationRunIDRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	UseMemories                      bool
 	TaskType                         string
 	TaskLifecycle                    string
 	TaskOperationID                  string
@@ -575,6 +580,7 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.TaskAgentStopPending,
 		&i.TaskAgentTerminalOutput,
 		&i.TaskAgentTerminalGeneration,
+		&i.UseMemories,
 		&i.TaskType,
 		&i.TaskLifecycle,
 		&i.TaskOperationID,
@@ -596,7 +602,7 @@ func (q *Queries) GetSessionNumFloor(ctx context.Context, idPrefix string) (int6
 
 const insertSession = `-- name: InsertSession :exec
 INSERT INTO sessions (
-    task_type, id, project_id, num, issue_id, kind, harness, reviewer_harness, reviewer_agent_config, auto_review_enabled, display_name,
+    use_memories, task_type, id, project_id, num, issue_id, kind, harness, reviewer_harness, reviewer_agent_config, auto_review_enabled, display_name,
     activity_state, activity_last_at, first_signal_at, is_terminated,
     branch, workspace_path, workspace_repo_path, diff_base_sha, diff_base_ref, runtime_handle_id,
     runtime_launch_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
@@ -612,7 +618,7 @@ INSERT INTO sessions (
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit, task_parent_id
 ) VALUES (
-    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?,    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -623,6 +629,7 @@ INSERT INTO sessions (
 `
 
 type InsertSessionParams struct {
+	UseMemories                      bool
 	TaskType                         string
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID
@@ -692,6 +699,7 @@ type InsertSessionParams struct {
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
 	_, err := q.db.ExecContext(ctx, insertSession,
+		arg.UseMemories,
 		arg.TaskType,
 		arg.ID,
 		arg.ProjectID,
@@ -781,6 +789,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
@@ -869,6 +878,7 @@ type ListAllSessionsRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	UseMemories                      bool
 	TaskType                         string
 	TaskLifecycle                    string
 	TaskOperationID                  string
@@ -965,6 +975,7 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.TaskAgentStopPending,
 			&i.TaskAgentTerminalOutput,
 			&i.TaskAgentTerminalGeneration,
+			&i.UseMemories,
 			&i.TaskType,
 			&i.TaskLifecycle,
 			&i.TaskOperationID,
@@ -1092,6 +1103,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
+    sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
@@ -1180,6 +1192,7 @@ type ListSessionsByProjectRow struct {
 	TaskAgentStopPending             bool
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
+	UseMemories                      bool
 	TaskType                         string
 	TaskLifecycle                    string
 	TaskOperationID                  string
@@ -1276,6 +1289,7 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.TaskAgentStopPending,
 			&i.TaskAgentTerminalOutput,
 			&i.TaskAgentTerminalGeneration,
+			&i.UseMemories,
 			&i.TaskType,
 			&i.TaskLifecycle,
 			&i.TaskOperationID,
@@ -1373,35 +1387,37 @@ func (q *Queries) NextStandaloneSessionNum(ctx context.Context) (int64, error) {
 
 const promoteTaskPreparation = `-- name: PromoteTaskPreparation :execrows
 UPDATE sessions SET
-    task_type = ?1,
-    terminate_on_pr_merge = ?2,
-    issue_id = ?3,
-    kind = ?4,
-    harness = ?5,
-    auto_review_enabled = ?6,
-    display_name = ?7,
-    display_name_explicit = ?8,
-    activity_state = ?9,
-    activity_last_at = ?10,
+    use_memories = ?1,
+    task_type = ?2,
+    terminate_on_pr_merge = ?3,
+    issue_id = ?4,
+    kind = ?5,
+    harness = ?6,
+    auto_review_enabled = ?7,
+    display_name = ?8,
+    display_name_explicit = ?9,
+    activity_state = ?10,
+    activity_last_at = ?11,
     is_terminated = 0,
-    session_mode = ?11,
-    model = ?12,
-    effort = ?13,
-    session_permissions = ?14,
-    requested_output = ?15,
-    created_at = ?16,
-    updated_at = ?17,
-    auto_inject_review = ?18,
-    auto_inject_ci = ?19,
-    provision_state = ?20,
+    session_mode = ?12,
+    model = ?13,
+    effort = ?14,
+    session_permissions = ?15,
+    requested_output = ?16,
+    created_at = ?17,
+    updated_at = ?18,
+    auto_inject_review = ?19,
+    auto_inject_ci = ?20,
+    provision_state = ?21,
     provision_error = '',
-    client_request_id = ?21,
-    client_request_hash = ?22,
+    client_request_id = ?22,
+    client_request_hash = ?23,
     is_task_preparation = 0
-WHERE id = ?23 AND is_task_preparation = 1
+WHERE id = ?24 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
+	UseMemories         bool
 	TaskType            string
 	TerminateOnPRMerge  bool
 	IssueID             domain.IssueID
@@ -1431,6 +1447,7 @@ type PromoteTaskPreparationParams struct {
 // published concurrently by speculative worktree creation.
 func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPreparationParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, promoteTaskPreparation,
+		arg.UseMemories,
 		arg.TaskType,
 		arg.TerminateOnPRMerge,
 		arg.IssueID,

@@ -89,6 +89,7 @@ type AppSetting struct {
 	AccountHandoff       bool
 	LimitHistory         bool
 	GeneralAgents        string
+	MemoryDirectory      string
 }
 
 type ArtifactOperation struct {
@@ -901,6 +902,7 @@ type Session struct {
 	TaskAgentTerminalOutput          string
 	TaskAgentTerminalGeneration      string
 	TaskType                         string
+	UseMemories                      bool
 }
 
 type SessionAgentAccount struct {

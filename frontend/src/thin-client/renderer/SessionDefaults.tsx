@@ -1,3 +1,4 @@
+import { HostMemoryDirectory } from "../../renderer/components/MemoryOptIn";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ProjectSettingsEditor } from "../../renderer/components/ProjectSettingsEditor";
@@ -39,6 +40,7 @@ export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, sav
 				onChange={(value) => interfaceSetting.update(value as "chat" | "tui")} />
 		</SettingsRow>
 		{interfaceSetting.error && <p role="alert" className="text-sm text-error">{interfaceSetting.error}</p>}
+		<HostMemoryDirectory key={hostId} hostId={hostId} connected={connected} />
 		<ProjectSettingsEditor initialValues={initial} section="agents" rolesToEdit={["worker"]}
 			capabilities={{ workflow: false, sessionPrefix: false, intake: false, reviewer: false, requiredAgents: false }}
 			details={[]} modelHostId={hostId} disabled={!connected} onSaveState={onSaveState}

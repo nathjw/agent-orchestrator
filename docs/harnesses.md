@@ -189,3 +189,22 @@ budget retains the task and reports the failed boundary; exhaustion names the
 recovery record for host-side inspection. Do not reset that record until provider
 shutdown and native history have been independently verified. A failed continuation
 is not automatically replayed after repair.
+
+### Shared file memories
+
+For harnesses other than Claude Code, **Use memories** is an explicit choice in
+New task, general/ad-hoc sessions, and work queue items. Configure an existing
+absolute **Memory folder on this host** in that host's Session defaults. Project
+settings can override that folder on the same host; clearing the override
+inherits the host folder. No folder is assumed. Without one, the opt-in is disabled
+and its info popup explains where to configure it. Claude Code retains its native
+memory support without an extra injected index.
+
+The daemon saves the opt-in with the task or queued assignment, resolves the
+folder on its own host, and includes memory guidance and `MEMORY.md` in standing
+context at launch and restore. Individual memory files are read by the agent
+when relevant, using its ordinary tool permissions. A missing index is allowed
+for a new collection; the loader creates no files. An unreadable, non-regular,
+non-UTF-8 or over-256-KiB index fails startup with an explicit error. The folder
+path is a host/project setting, never a per-session path. Updating it affects
+subsequent prompt construction, including restored opted-in sessions.

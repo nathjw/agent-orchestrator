@@ -23,7 +23,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		return settingssvc.Snapshot{}, err
 	}
 	return settingssvc.Snapshot{
-		GeneralAgents:        row.GeneralAgents,
+		MemoryDirectory: row.MemoryDirectory, GeneralAgents: row.GeneralAgents,
 		DefaultSessionMode:   row.DefaultSessionMode,
 		HarnessDefaults:      row.HarnessDefaults,
 		SessionRetentionDays: row.SessionRetentionDays,
@@ -54,4 +54,8 @@ func (s settingsStore) SetAccountHandoff(ctx context.Context, enabled bool, now 
 
 func (s settingsStore) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness, value domain.HarnessDefault, now time.Time) error {
 	return s.store.SetHarnessDefault(ctx, agent, value, now)
+}
+
+func (s settingsStore) SetMemoryDirectory(ctx context.Context, directory string, now time.Time) error {
+	return s.store.SetMemoryDirectory(ctx, directory, now)
 }

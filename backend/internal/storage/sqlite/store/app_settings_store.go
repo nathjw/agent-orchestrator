@@ -18,6 +18,7 @@ import (
 // AppSettings is the durable preference set. Field-compatible with
 // service/settings.Snapshot, which the daemon wiring adapts.
 type AppSettings struct {
+	MemoryDirectory string
 	GeneralAgents   []domain.AgentPreset
 	HarnessDefaults map[string]domain.HarnessDefault
 	// DefaultSessionMode is the interface a new session gets when the spawn does
@@ -47,7 +48,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		return AppSettings{}, fmt.Errorf("read general agents: %w", err)
 	}
 	return AppSettings{
-		GeneralAgents:   generalAgents,
+		MemoryDirectory: row.MemoryDirectory, GeneralAgents: generalAgents,
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
 		// one does not must still resolve to something dispatchable.
@@ -132,4 +133,11 @@ func (s *Store) SetHarnessDefault(ctx context.Context, agent domain.AgentHarness
 		return err
 	}
 	return s.qw.SetHarnessDefault(ctx, gen.SetHarnessDefaultParams{HarnessPath: path, Config: string(data), UpdatedAt: now})
+}
+
+// SetMemoryDirectory persists the host folder without changing other settings.
+func (s *Store) SetMemoryDirectory(ctx context.Context, directory string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetMemoryDirectory(ctx, gen.SetMemoryDirectoryParams{MemoryDirectory: directory, UpdatedAt: now})
 }

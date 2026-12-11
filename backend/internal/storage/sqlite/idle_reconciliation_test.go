@@ -281,7 +281,8 @@ func TestIdleReconciliationIndexesUpgradeAndRollback(t *testing.T) {
 		forkCount(t, db, `SELECT COUNT(*) FROM work_queue_followup_owners WHERE item_id='item'`, 1)
 	}
 	check()
-	if err := goose.Down(db, "migrations"); err != nil {
+	// Roll back the index migration even when newer migrations have been added.
+	if err := goose.DownTo(db, "migrations", 20261209062016261); err != nil {
 		t.Fatal(err)
 	}
 	check()

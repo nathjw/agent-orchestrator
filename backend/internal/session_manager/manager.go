@@ -1159,6 +1159,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
+	if _, err := m.sessionMemoryPrompt(ctx, project.Config, "", &promptTaskPolicy{UseMemories: cfg.UseMemories, Harness: cfg.Harness}); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	releaseHarness, err := m.beginHarnessUse(cfg.Harness)
 	if err != nil {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w", err)
@@ -6319,6 +6322,7 @@ func normalizeWorkspacePath(p string) string {
 
 func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now time.Time) domain.SessionRecord {
 	rec := domain.SessionRecord{
+		UseMemories:          cfg.UseMemories,
 		InitialReviewPR:      cfg.InitialReviewPR,
 		InitialReviewPublish: cfg.Review != nil && cfg.Review.Publish,
 		TaskType:             cfg.TaskType.WithDefault(),
@@ -6598,7 +6602,7 @@ func (m *Manager) buildSpawnTexts(ctx context.Context, cfg ports.SpawnConfig, se
 	// A prepared task's row is promoted after prompt construction. Use the
 	// launch settings, including queue overrides, rather than that older row.
 	record := seedRecord(cfg, project.Config, m.clock())
-	policy := promptTaskPolicy{TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
+	policy := promptTaskPolicy{UseMemories: cfg.UseMemories, Harness: cfg.Harness, TaskType: record.TaskType, AutoReviewEnabled: record.AutoReviewEnabled}
 	systemPrompt, err = m.buildSystemPromptWithTaskPolicy(ctx, cfg.Kind, cfg.ProjectID, sessionID, cfg.RequestedOutput, &policy)
 	if err != nil {
 		return "", "", err
@@ -6762,6 +6766,13 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
+	}
+	memoryPrompt, err := m.sessionMemoryPrompt(ctx, project.Config, sessionID, policy)
+	if err != nil {
+		return "", err
+	}
+	if memoryPrompt != "" {
+		cfg.AdditionalSections = append(cfg.AdditionalSections, memoryPrompt)
 	}
 	cfg.TimeZone = userTimeZone(ctx, m.dataDir)
 	return buildSystemPromptText(cfg), nil

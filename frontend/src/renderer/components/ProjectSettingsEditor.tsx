@@ -15,6 +15,7 @@ import { AdditionalReviewersEditor } from "../../thin-client/renderer/Additional
 import type { components } from "../../api/schema";
 
 export type ProjectSettingsDraft = {
+ memoryDirectory?: string;
  additionalReviewers?: components["schemas"]["WorkQueueSettings"]["reviewer"][];
 	generalAgents?: AgentPreset[];
 	displayName: string;
@@ -54,6 +55,7 @@ export type ProjectAgentPickerProps = {
 	onChange: (agent: string) => void;
 };
 type Capabilities = {
+ memoryDirectory?: boolean;
 	workflow: boolean;
 	sessionPrefix: boolean;
 	intake: boolean;
@@ -202,7 +204,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{capabilities.workersRequestReview && <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />}
 					</ProjectSettingsSection>
 				</>}
-				{generalExtra}
+				{capabilities.memoryDirectory && <ProjectSettingsSection title={t("memories.title")} grouped>
+ <ProjectSettingsInputRow id="memoryDirectory" label={t("memories.folder")} editLabel={t("memories.edit")} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder={t("memories.inherit")} onChange={(memoryDirectory)=>patch({memoryDirectory})} />
+ <p className="px-4 pb-3 text-xs text-muted-foreground">{t("memories.projectHelp")}</p>
+ </ProjectSettingsSection>}
+ {generalExtra}
 			</> : <>
 				{visibleRoles.map((role) => {
 					const fields = roleFields[role];
