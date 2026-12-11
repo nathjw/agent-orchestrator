@@ -402,7 +402,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	fireEvent.pointerUp(window, { pointerId: 1, clientX: 900 });
 	expect(inspector.style.getPropertyValue("--ao-inspector-w")).toBe(`${initialWidth + 100}px`);
 	await screen.findByRole("combobox", { name: "Message the agent" });
-	expect(screen.getByText("Box A")).toBeInTheDocument();
+	expect(screen.queryByText("Box A")).not.toBeInTheDocument();
 	expect(screen.getByRole("link", { name: "Open PR #42" })).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
 	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();

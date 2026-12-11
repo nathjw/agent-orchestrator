@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ChevronDown, Code2, LayoutDashboard, Play, Plus } from "@/components/app-icons";
+import { ChevronDown, Code2, Play, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -24,7 +24,6 @@ import {
 	useTerminateSession,
 	useTerminateSessionState,
 } from "../hooks/useTerminateSession";
-import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { noDragStyle, PageTopbarActions } from "./PageTopbar";
@@ -35,11 +34,7 @@ import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { CueRunMenu } from "./chat/CueRunMenu";
 
-// The action cluster a session's tab strip hosts: open-in-editor, cues, and
-// the orchestrator / board / new-task launchers. The page frame itself is
-// SessionTabsTopbar (PageTopbar.tsx); this renders only the actions, so it has
-// no frame of its own. Orchestrators open the Kanban board and workers open
-// their orchestrator. The thin client also keeps Board available to project tasks.
+// Session controls hosted by the tab strip; project navigation lives in the sidebar.
 type SessionTopbarRoute = { hostId?: string; projectId?: string; sessionId?: string };
 type SessionTopbarActionsProps = {
 	sessionAction?: ReactNode;
@@ -84,64 +79,28 @@ export function SessionTopbarActions({
 		hostId,
 	});
 	const { isSpawning, isProjectRestarting, isProvisioning, openNewTask, openOrchestrator } = projectActions;
-	const orchestratorReply = useOrchestratorReplyState({
+	// The board still shows unread replies. Keep observing and acknowledging
+	// them when this session is viewed, even without a header navigation button.
+	useOrchestratorReplyState({
 		projectId: supportsProjectActions ? projectId : undefined,
 		hostId,
 		orchestrator: supportsProjectActions ? orchestrator : undefined,
-		viewing: isOrchestrator,
+		viewing: Boolean(session && isOrchestrator),
 	});
-	// ⌘⇧O / Ctrl+Shift+G does what the Orchestrator button does for the
-	// project in scope: open, resume, or spawn. The board registers the same
-	// shortcut, but a session page and the board are never mounted together,
-	// so it fires once. No-op without a project (root board).
+	// Keep the project orchestrator shortcut available from a session.
 	useSessionShortcut("open-orchestrator", () => {
 		if (!supportsProjectActions || startingOrchestrator) return;
 		openOrchestrator();
 	});
 	useSessionMenuAvailable("open-orchestrator", !isOrchestrator && supportsProjectActions && !isSpawning && !isProjectRestarting && !isProvisioning);
-	const orchestratorTooltip = isProjectRestarting ? t("shell.restarting") : isSpawning
-		? t("shell.spawning") : orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestrator");
-	const orchestratorTooltipShortcut = !isProjectRestarting && !isSpawning && orchestrator ? "open-orchestrator" : undefined;
-
-	const showBoard = isOrchestrator || (Boolean(session && projectId) && supportsProjectActions);
-	const openBoard = () => {
-		void navigate(projectId ? projectNavigateTarget(projectId, hostId) : { to: "/" });
-	};
 	const archiveTarget = !isOrchestrator && session && canArchiveWorkerSession(session) ? session : undefined;
 
-	// Reading order, left to right. Workers: Orchestrator (quiet, labeled), then
-	// the editor and cue icons; no emphasized action, the session is the focus.
-	// Orchestrators: the utility icons, Board, then New task, the one emphasized
-	// action. Archive lives in the inspector's Summary and the sidebar menu;
-	// here only its ⌘⇧A shortcut stays.
 	return (
 		<PageTopbarActions
 			data-compact-actions={compactActions ? "true" : "false"}
 			data-testid="workspace-topbar-actions"
 		>
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
-			{/* A worker's way back to its orchestrator leads the row. */}
-			{!isOrchestrator && supportsProjectActions ? (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<span className="inline-flex" style={noDragStyle}>
-							<Button type="button" size="sm"
-								aria-label={orchestratorReplyLabel(t("shell.openOrchestrator"), orchestratorReply, t)}
-								data-priority="secondary"
-								disabled={isSpawning || isProjectRestarting || isProvisioning}
-								onClick={() => {
-									void openOrchestrator();
-								}}
-								variant="quiet"
-							>
-								<OrchestratorReplyIcon className="size-icon-md" reply={orchestratorReply} surface="topbar" />
-								<span data-compact-label>{t("shell.orchestrator")}</span>
-							</Button>
-						</span>
-					</TooltipTrigger>
-					<TooltipContent shortcut={orchestratorTooltipShortcut} side="bottom">{orchestratorReplyLabel(orchestratorTooltip, orchestratorReply, t)}</TooltipContent>
-				</Tooltip>
-			) : null}
 			{sessionAction ? (
 				<div className="inline-flex shrink-0 items-center" style={noDragStyle}>
 					{sessionAction}
@@ -211,46 +170,26 @@ export function SessionTopbarActions({
 					}}
 				/>
 			) : null}
-			{showBoard ? (
-				<>
-					<Tooltip>
-						<TooltipTrigger asChild>
+			{isOrchestrator ? (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<span className="inline-flex" style={noDragStyle}>
 							<Button type="button" size="sm"
-								aria-label={t("shell.board")}
-								data-priority="secondary"
-								disabled={startingOrchestrator}
-								onClick={openBoard}
-								style={noDragStyle}
-								variant="quiet"
+								aria-label={t("shell.newTask")}
+								data-priority="primary"
+								disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
+								onClick={() => {
+									openNewTask();
+								}}
+								variant="primary"
 							>
-								<LayoutDashboard className="size-icon-md" aria-hidden="true" />
-								<span data-compact-label>{t("shell.board")}</span>
+								<Plus className="size-icon-md" aria-hidden="true" />
+								<span data-compact-label>{t("newTask.task")}</span>
 							</Button>
-						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("shell.board")}</TooltipContent>
-					</Tooltip>
-					{isOrchestrator ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<span className="inline-flex" style={noDragStyle}>
-									<Button type="button" size="sm"
-										aria-label={t("shell.newTask")}
-										data-priority="primary"
-										disabled={startingOrchestrator || isProjectRestarting || isProvisioning}
-										onClick={() => {
-											openNewTask();
-										}}
-										variant="primary"
-									>
-										<Plus className="size-icon-md" aria-hidden="true" />
-										<span data-compact-label>{t("newTask.task")}</span>
-									</Button>
-								</span>
-							</TooltipTrigger>
-							<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
-						</Tooltip>
-					) : null}
-				</>
+						</span>
+					</TooltipTrigger>
+					<TooltipContent shortcut="new-session" side="bottom">{t("shell.newTask")}</TooltipContent>
+				</Tooltip>
 			) : null}
 			{/* Separates the session's actions from the inspector and global
 			    controls that follow in the same row. */}
