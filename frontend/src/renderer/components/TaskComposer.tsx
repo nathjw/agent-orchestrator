@@ -2,6 +2,7 @@ import { WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { TaskWorkflowFields } from "./TaskWorkflowFields";
 import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from "../hooks/useTaskTypes";
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
+import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -68,6 +69,7 @@ type Project = components["schemas"]["Project"];
 type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
 type CreateTaskInput = WorkflowDraft & {
+ useMemories?: boolean;
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	clientRequestId?: string;
@@ -154,6 +156,7 @@ export type TaskLaunchOptions = {
 
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = WorkflowDraft & {
+ useMemories?: boolean;
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	agent?: string;
@@ -185,10 +188,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
  const eligibility = types.data?.find(option=>option.type===type)?.eligibility;
  const [reviewerValid,setReviewerValid] = useState(true);
  const [autoMerge, setAutoMerge] = useState(false);
+ const [useMemories,setUseMemories] = useState(false);
 	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
 	const [costValid, setCostValid] = useState(true);
 	useEffect(() => {
 		setMaxCostUsd(null);
+ setUseMemories(false);
 		setAutoMerge(false);
  setWorkflow({});
 		setCostValid(true);
@@ -257,7 +262,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 					body: {
 						clientRequestId: input.clientRequestId,
  ...workflowFields(input),
-						autoMerge: input.autoMerge ?? false,
+						useMemories: input.useMemories ?? false,
+ autoMerge: input.autoMerge ?? false,
 						...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 						projectId: input.projectId,
 						brief: input.brief,
@@ -309,7 +315,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 				body: {
 					clientRequestId: input.clientRequestId,
  ...workflowFields(input),
-					autoMerge: input.autoMerge ?? false,
+					useMemories: input.useMemories ?? false,
+ autoMerge: input.autoMerge ?? false,
 					...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
 					...(taskParentId ? { taskParentId, displayNameExplicit: true } : {}),
 					kind: "worker",
@@ -408,6 +415,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		: configuredProjectAgent || readyFallbackAgent;
 	const availableAgents = agentCatalog?.agents;
 	const selectedAgent = agent || defaultWorkerAgent;
+ const memoryDirectory = projectQuery.data?.config?.memoryDirectory || settings?.memoryDirectory;
+ const memoriesAvailable = Boolean(memoryDirectory) && selectedAgent !== "claude-code";
+ useEffect(()=>{if(!memoriesAvailable)setUseMemories(false);},[memoriesAvailable]);
  const defaultReviewer = projectQuery.data?.config?.reviewers?.[0] ?? {
   harness: WORKER_DEFAULT_REVIEWERS[selectedAgent as keyof typeof WORKER_DEFAULT_REVIEWERS] ?? "claude-code",
  };
@@ -707,6 +717,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
    if (!taskParentId && launchWorkflow.taskType && (!types.data?.some(option=>option.type===launchWorkflow.taskType) || !workflowValid(launchWorkflow))) throw new Error("Choose a supported task type and enter a target PR for review.");
    if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
    const request: CreateTaskInput = {
+ useMemories: replay ? replay.useMemories ?? false : useMemories && memoriesAvailable,
     ...(taskParentId ? {} : launchWorkflow),
 				...(taskParentId ? {} : { autoMerge: launchWorkflow.taskType ? false : replay ? replay.autoMerge ?? false : autoMerge, maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
 				projectId,
@@ -929,6 +940,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
     reviewer:update(current.review?.reviewer ?? defaultReviewer),
    }}))}
   /> : undefined,
+  memories: taskParentId ? undefined : {value:useMemories,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
   autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
@@ -936,6 +948,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
  ...workflowFields(requestedWorkflow),
+ useMemories: useMemories && memoriesAvailable,
  autoMerge: type === "implementation" && autoMerge,
 			maxCostUsd: maxCostUsd ?? undefined,
 			agent: selectedAgent || undefined,
@@ -964,7 +977,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		submitMode,
 		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
-		isDirty: type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: useMemories || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1115,6 +1128,7 @@ export function TaskComposer({
 			/>
 		</div> : null}
 		{task.workflowControl ? <div className="px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
+		{task.memories ? <div className="px-3 py-2"><MemoryOptIn {...task.memories} /></div> : null}
 		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
 		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView

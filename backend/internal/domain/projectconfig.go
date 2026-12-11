@@ -19,6 +19,8 @@ import (
 // are intentionally absent and land in
 // focused follow-up PRs alongside the code that reads them.
 type ProjectConfig struct {
+	// MemoryDirectory overrides this host’s memory directory; empty inherits it.
+	MemoryDirectory string `json:"memoryDirectory,omitempty"`
 	// CanonicalRepoURL explicitly trusts one upstream repository for PR claims.
 	// Numeric PR references use this repository when set; checkout/push stays on origin.
 	CanonicalRepoURL string `json:"canonicalRepoURL,omitempty"`
@@ -222,6 +224,9 @@ func (c ProjectConfig) IsZero() bool {
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than surfacing at spawn.
 func (c ProjectConfig) Validate() error {
+	if c.MemoryDirectory != "" && (!filepath.IsAbs(c.MemoryDirectory) || strings.ContainsAny(c.MemoryDirectory, "\x00\r\n")) {
+		return fmt.Errorf("memoryDirectory must be an absolute path on this host")
+	}
 	if c.WorkQueueDefaults != nil {
 		if err := c.WorkQueueDefaults.Validate(); err != nil {
 			return fmt.Errorf("work item defaults: %w", err)

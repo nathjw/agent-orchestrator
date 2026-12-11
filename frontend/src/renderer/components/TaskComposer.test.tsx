@@ -161,6 +161,24 @@ afterEach(() => {
 });
 
 describe("TaskComposer", () => {
+ it.each(["project-a", "__standalone__"])("keeps memory opt-in in the %s launch request", async projectId => {
+  h.agentCatalog = {agents:[agentReadiness("codex","Codex")]};
+  h.remoteGet.mockImplementation(async (path:string)=>{
+   if(path.includes("/models"))return {data:{agent:"codex",selectionMode:"text",models:[],allowCustom:true}};
+   if(path==="/api/v1/settings")return {data:{defaultSessionMode:"chat",chatHarnesses:["codex"],memoryDirectory:"/host/memories"}};
+   return {data:{status:"ok",project:{id:projectId,config:{worker:{agent:"codex"},memoryDirectory:"/project/memories"}}}};
+  });
+  h.remotePost.mockImplementation(async(path:string)=>path==="/api/v1/sessions"?{data:{session:{id:"memory-task"}}}:path==="/api/v1/orchestrators/delegate"?{data:{workerId:"memory-task"}}:{data:{}});
+  const created=vi.fn();render(<Wrap><TaskComposer hostId="box-a" projectId={projectId} onCreated={created}/></Wrap>);
+  const memories=screen.getByRole("checkbox",{name:"Use memories"});
+  await waitFor(()=>expect(memories).toBeEnabled());expect(memories).not.toBeChecked();
+  fireEvent.click(memories);
+  fireEvent.change(task(),{target:{value:"Use relevant memories"}});
+  await waitFor(()=>expect(startTask()).toBeEnabled());fireEvent.click(startTask());
+  await waitFor(()=>expect(created).toHaveBeenCalledWith("memory-task"));
+  expect(h.remotePost).toHaveBeenCalledWith(projectId==="__standalone__"?"/api/v1/sessions":"/api/v1/orchestrators/delegate",expect.objectContaining({body:expect.objectContaining({useMemories:true})}));
+ });
+
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {
 		let delegates = 0;
 		h.post.mockImplementation(async (path: string) => {

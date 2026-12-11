@@ -15,6 +15,7 @@ import (
 
 // SettingsService is the controller-facing preferences contract.
 type SettingsService interface {
+	SetMemoryDirectory(context.Context, string) (settingssvc.Snapshot, error)
 	SetGeneralAgents(context.Context, []domain.AgentPreset) (settingssvc.Snapshot, error)
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode) (settingssvc.Snapshot, error)
@@ -38,6 +39,7 @@ type SettingsController struct {
 // Register mounts the settings routes.
 func (c *SettingsController) Register(r chi.Router) {
 	r.Get("/settings", c.get)
+	r.Patch("/settings/memory-directory", c.setMemoryDirectory)
 	r.Put("/settings/general-agents", c.setGeneralAgents)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
 	r.Patch("/settings/chat-hibernation", c.setChatHibernation)
@@ -185,6 +187,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	}
 	offering := c.Svc.Offering()
 	return SettingsResponse{
+		MemoryDirectory:            snapshot.MemoryDirectory,
 		WorkQueueDefaultsSupported: true,
 		GeneralAgents:              nonNilGeneralAgents(snapshot.GeneralAgents),
 		DefaultSessionMode:         string(snapshot.DefaultSessionMode),
@@ -227,6 +230,27 @@ func (c *SettingsController) setHarnessDefault(w http.ResponseWriter, r *http.Re
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "HARNESS_DEFAULT_INVALID", err.Error(), nil)
 		return
 	}
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setMemoryDirectory(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/memory-directory")
+		return
+	}
+	var req UpdateMemoryDirectoryRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.MemoryDirectory == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "MEMORY_DIRECTORY_REQUIRED", "memoryDirectory is required; use an empty string to clear it", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetMemoryDirectory(r.Context(), *req.MemoryDirectory)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

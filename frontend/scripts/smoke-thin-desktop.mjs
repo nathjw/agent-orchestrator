@@ -1,3 +1,4 @@
+import { verifyMemories } from "./memory-fixture.mjs";
 import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
@@ -26,6 +27,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+const memoryFocus = process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
+let memoryDirectory = "";
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
@@ -634,6 +637,7 @@ const server = createServer(async (req, res) => {
 			source: "fixture",
 			stale: false,
 		});
+	if (memoryFocus && path === "/api/v1/settings/memory-directory" && req.method === "PATCH") { memoryDirectory=(await readBody(req)).memoryDirectory; return send({memoryDirectory}); }
 	if (path === "/api/v1/settings/general-agents" && req.method === "PUT") {
 		generalAgents = (await readBody(req)).generalAgents;
 		return send({ generalAgents, defaultSessionMode: defaultInterface });
@@ -911,6 +915,7 @@ const server = createServer(async (req, res) => {
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
 		return send({
+ memoryDirectory,
 			generalAgents,
 			workQueueDefaultsSupported: true,
 			defaultSessionMode: defaultInterface,
@@ -1223,6 +1228,7 @@ try {
   await verifyInspection();
   return;
  }
+ if(memoryFocus){await verifyMemories({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_MEMORIES_BASELINE==="1",projectConfig:()=>projectConfig,queueBriefs,launches});assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"memories",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;}
  if (workItemEditorFocus) {
   await verifyWorkItemEditor({page,app,expect,evidence,queueFixture,queueBriefs,baseline:process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_BASELINE === "1"});
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work item editor",ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;

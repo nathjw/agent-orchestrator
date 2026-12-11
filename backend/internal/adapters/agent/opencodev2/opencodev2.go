@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agentbase"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -94,7 +95,7 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if dataDir == "" {
 		dataDir = cfg.Session.DataDir
 	}
-	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, DataDir: dataDir, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
+	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, DataDir: dataDir, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile, Env: cfg.Env}, nativeID)
 	return cmd, err == nil, err
 }
 
@@ -123,7 +124,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 		model, _, _ = strings.Cut(model, "#")
 		model += "#" + effort
 	}
-	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, model, cfg.Permissions)
+	content, err := prepareConfigContent(configContentEnv(cfg.Env), cfg.SessionID, prompt, model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}
@@ -228,6 +229,9 @@ func prepareConfigContent(existing, sessionID, prompt, model string, mode ports.
 	if err != nil {
 		return "", err
 	}
+	if err := agentlaunch.ValidateConfigEnv("OPENCODE_CONFIG_CONTENT", string(data)); err != nil {
+		return "", err
+	}
 	return string(data), nil
 }
 
@@ -279,6 +283,9 @@ func PrepareACPConfigContent(existing, systemPrompt string, _ ports.PermissionMo
 	data, err := json.Marshal(config)
 	if err != nil {
 		return "", fmt.Errorf("opencode-v2: encode ACP agent config: %w", err)
+	}
+	if err := agentlaunch.ValidateConfigEnv("OPENCODE_CONFIG_CONTENT", string(data)); err != nil {
+		return "", err
 	}
 	return string(data), nil
 }

@@ -284,7 +284,7 @@ function WorkQueueEditor({items,dependenciesSupported,hasMore,draft,onDraftChang
     <aside aria-label="Execution settings" className="min-w-0 space-y-5">
      <div><h3 className="text-sm font-medium">Execution settings</h3><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{readOnly?"The configuration used for this work item.":"Saved with this item. Changes here apply only to this work."}</p></div>
      <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
-      <WorkItemSettingsFields showWorkflow={false} settings={settings} setSettings={setSettings} hostId={hostId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
+      <WorkItemSettingsFields projectId={projectId} showWorkflow={false} settings={settings} setSettings={setSettings} hostId={hostId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
      </fieldset>
     </aside>
    </div>

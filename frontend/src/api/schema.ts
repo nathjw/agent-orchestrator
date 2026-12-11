@@ -4791,6 +4791,22 @@ export interface paths {
         patch: operations["updateHarnessDefault"];
         trace?: never;
     };
+    "/api/v1/settings/memory-directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateMemoryDirectory"];
+        trace?: never;
+    };
     "/api/v1/settings/session-interface": {
         parameters: {
             query?: never;
@@ -6623,6 +6639,7 @@ export interface components {
             terminateOnPrMerge: boolean;
             /** Format: date-time */
             updatedAt: string;
+            useMemories?: boolean;
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -7262,6 +7279,7 @@ export interface components {
             taskPreparation?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
+            useMemories?: boolean;
         };
         DelegateTaskResponse: {
             ok: boolean;
@@ -8183,6 +8201,7 @@ export interface components {
                 [key: string]: string;
             };
             generalAgents?: null | components["schemas"]["AgentPreset"][];
+            memoryDirectory?: string;
             orchestrator?: components["schemas"]["RoleOverride"];
             orchestratorRules?: string;
             orchestratorRulesFile?: string;
@@ -9177,6 +9196,7 @@ export interface components {
             harnessDefaults?: {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
+            memoryDirectory: string;
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             trackerIntakeEnabled: boolean;
@@ -9414,6 +9434,7 @@ export interface components {
             taskType?: "implementation" | "planning" | "pr_review";
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
+            useMemories?: boolean;
         };
         SpawnSessionResponse: {
             promptBytes: number;
@@ -9786,6 +9807,9 @@ export interface components {
         };
         UpdateHarnessDefaultRequest: {
             disabledModels: null | string[];
+        };
+        UpdateMemoryDirectoryRequest: {
+            memoryDirectory: null | string;
         };
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
@@ -10196,6 +10220,7 @@ export interface components {
             taskAgents: components["schemas"]["AgentPreset"][];
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
+            useMemories?: boolean;
         };
         WorkQueueStateResponse: {
             queue: components["schemas"]["ProjectWorkQueue"];
@@ -28472,6 +28497,57 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updateMemoryDirectory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemoryDirectoryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

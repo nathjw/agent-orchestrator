@@ -189,3 +189,33 @@ budget retains the task and reports the failed boundary; exhaustion names the
 recovery record for host-side inspection. Do not reset that record until provider
 shutdown and native history have been independently verified. A failed continuation
 is not automatically replayed after repair.
+
+### Shared file memories
+
+For harnesses other than Claude Code, **Use memories** is an explicit choice in
+New task, general/ad-hoc sessions, and work queue items. Configure an existing
+absolute **Memory folder on this host** in that host's Session defaults. Project
+settings can override that folder on the same host; clearing the override
+inherits the host folder. No folder is assumed. Without one, the opt-in is disabled
+and its info popup explains where to configure it. Claude Code retains its native
+memory support without an extra injected index.
+
+The daemon saves the opt-in with the task or queued assignment, resolves the
+folder on its own host, and includes memory guidance and `MEMORY.md` in standing
+context at launch and restore. Individual memory files are read by the agent
+when relevant, using its ordinary tool permissions. A missing index is allowed
+for a new collection; the loader creates no files. An unreadable, non-regular,
+non-UTF-8 or over-256-KiB index fails startup with an explicit error. The folder
+path is a host/project setting, never a per-session path. Updating it affects
+subsequent prompt construction, including restored opted-in sessions.
+
+OpenCode Chat uses a private prompt file shared by its permission modes, keeping
+the full index out of its environment. OpenCode 2 Chat and OpenCode 2 Terminal
+carry their standing context in a JSON environment entry. Opted-in tasks also validate that complete
+encoded configuration before creation (with a 4 KiB source-text reserve for
+session-specific context). These transports refuse configurations above 128 KiB,
+including the environment key and terminator; escaping, existing configuration
+all count. OpenCode Chat also checks its remaining inline configuration. Their usable memory-index size
+can therefore be smaller than 256 KiB. Shorten the index or standing instructions
+when this explicit transport error appears. Launch and restore recheck the actual
+encoded configuration, including an index changed since admission.

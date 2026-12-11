@@ -414,6 +414,7 @@ type SessionMetadata struct {
 // facts: identity, agent harness, activity_state, is_terminated, and operational
 // metadata. The user-facing Status is derived from these facts plus PR facts.
 type SessionRecord struct {
+	UseMemories bool `json:"useMemories,omitempty"`
 	// InitialReviewPR is a verified creation-only snapshot, atomically saved with the task.
 	InitialReviewBrief   string       `json:"-"`
 	InitialReviewPR      *PullRequest `json:"-"`

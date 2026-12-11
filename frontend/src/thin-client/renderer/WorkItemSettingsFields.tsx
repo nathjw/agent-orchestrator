@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { useSettings } from "../../renderer/hooks/useSettings";
+import { clientForHost } from "../../renderer/lib/host-clients";
+import { MemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
 import { ChevronRight } from "../../renderer/components/app-icons";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
@@ -16,9 +20,12 @@ import { ProjectRolePermissions } from "../../renderer/components/settings/Proje
 export type WorkItemSettings = components["schemas"]["WorkQueueSettings"];
 type Settings = WorkItemSettings;
 
-export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange,showWorkflow=true}: {
- showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
+export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange,showWorkflow=true,projectId}: {
+ projectId?:string; showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
 }) {
+ const {settings:hostSettings}=useSettings(hostId);
+ const project=useQuery({queryKey:["project",hostId,projectId],enabled:Boolean(projectId),queryFn:async()=>{const {data,error}=await clientForHost(hostId).GET("/api/v1/projects/{id}",{params:{path:{id:projectId!}}});if(error)throw error;if(data?.status!=="ok" || "resolveError" in data.project)throw new Error("Could not load project settings");return data.project;}});
+ const memoryDirectory=projectId && !project.data ? undefined : project.data?.config?.memoryDirectory || hostSettings?.memoryDirectory;
  const types=useTaskTypes(hostId);
  const type=settings.taskType??"implementation";
  const eligibility=types.data?.find(option=>option.type===type)?.eligibility;
@@ -36,9 +43,10 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSup
  <SettingsSection title="Lead agent" grouped>
   <div className="settings-content-row"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
    const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
-   return {...current,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
+   return {...current,useMemories:lead.harness==="claude-code"?false:current.useMemories,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
   })}/></div>
   <label className="settings-content-row flex items-center justify-between gap-3 text-sm">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label>
+  <div className="settings-content-row"><MemoryOptIn value={Boolean(settings.useMemories)} onChange={value=>patch({useMemories:value})} harness={settings.lead.agent??""} directory={memoryDirectory}/></div>
   <div className="settings-content-row"><TaskCostLimitField value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/></div>
  </SettingsSection>
  <details className="group rounded-xl border border-border/60">
