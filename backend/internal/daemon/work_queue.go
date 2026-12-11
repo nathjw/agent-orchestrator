@@ -30,6 +30,6 @@ func workQueueDefaults(settings *settingssvc.Service, fallback domain.AgentHarne
 		} else {
 			_, reviewer.AgentConfig = p.Config.DefaultWorkerReviewer()
 		}
-		return domain.WorkQueueSettings{Lead: domain.RoleOverride{Harness: harness, AgentConfig: lead}, TaskAgents: presets, Reviewer: reviewer, AdditionalReviewers: p.Config.AdditionalReviewers, AutoReview: p.Config.AutoReview, Mode: domain.NormalizeSessionMode(global.DefaultSessionMode)}, nil
+		return domain.WorkQueueSettings{UseMemories: harness != domain.HarnessClaudeCode && (p.Config.MemoryDirectory != "" || global.MemoryDirectory != ""), Lead: domain.RoleOverride{Harness: harness, AgentConfig: lead}, TaskAgents: presets, Reviewer: reviewer, AdditionalReviewers: p.Config.AdditionalReviewers, AutoReview: p.Config.AutoReview, Mode: domain.NormalizeSessionMode(global.DefaultSessionMode)}, nil
 	}
 }

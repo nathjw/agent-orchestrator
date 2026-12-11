@@ -1428,6 +1428,24 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("Ran lint")).not.toBeInTheDocument();
 	});
 
+	it("keeps memory reads visible outside a settled turn's work fold", () => {
+        const turnId = "memory-read-turn", at = "2026-08-11T10:01:00Z";
+        const snapshot: ConversationSnapshot = {
+            ...chatFixtureEmpty, latestSequence: 4,
+            turns: [{id:turnId,state:"completed",requestedAt:at,startedAt:at,completedAt:"2026-08-11T10:01:30Z"}],
+            items: [
+                {kind:"message",id:"prompt",turnId,sequence:1,revision:0,role:"user",origin:"human",text:"Read my preferences",streaming:false,createdAt:at},
+                {kind:"activity",id:"routine",turnId,sequence:2,revision:0,activityKind:"command",status:"completed",summary:"build",detail:{command:"go build ./..."},createdAt:at},
+                {kind:"activity",id:"memory",turnId,sequence:3,revision:0,activityKind:"command",status:"completed",summary:"read",detail:{command:"cat /memories/preferences.md"},memoryRead:{paths:["/memories/preferences.md"],sessionId:chatFixtureEmpty.sessionId},createdAt:at},
+                {kind:"message",id:"reply",turnId,sequence:4,revision:0,role:"assistant",origin:"provider",text:"Preferences read",streaming:false,createdAt:at},
+            ],
+        };
+        render(<ChatWorkspace snapshot={snapshot} />);
+        expect(screen.getByRole("button", {name:/Worked for/})).toHaveAttribute("aria-expanded","false");
+        expect(screen.getByRole("button", {name:"Read memory preferences.md"})).toBeVisible();
+        expect(screen.queryByText("Built project")).not.toBeInTheDocument();
+    });
+
 	it("keeps a failed call in view after the turn settles and folds its work", () => {
 		const turnId = "settled-turn-failure";
 		const at = "2026-08-11T10:01:00Z";

@@ -149,16 +149,16 @@ export function InspectionContent({
 						<FileJson2 className="size-3.5" />
 						Raw JSON
 					</Button>
+					<Button size="sm" variant={!showRaw ? "secondary" : "quiet"} aria-pressed={!showRaw} onClick={() => setShowRaw(false)}>
+						<FileText className="size-3.5" />
+						Parsed text
+					</Button>
 					{!showRaw ? (
 						<label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
 							<input type="checkbox" className="size-3.5 accent-primary" aria-label="Render Markdown" checked={renderMarkdown} onChange={(event) => setRenderMarkdown(event.target.checked)} />
 							Markdown
 						</label>
 					) : null}
-					<Button size="sm" variant={!showRaw ? "secondary" : "quiet"} aria-pressed={!showRaw} onClick={() => setShowRaw(false)}>
-						<FileText className="size-3.5" />
-						Parsed text
-					</Button>
 				</div>
 				<span className="text-[11px] text-muted-foreground">{showRaw ? nativeLabel : inspectionType(kind).label}</span>
 			</div>

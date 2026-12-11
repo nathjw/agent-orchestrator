@@ -188,12 +188,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
  const eligibility = types.data?.find(option=>option.type===type)?.eligibility;
  const [reviewerValid,setReviewerValid] = useState(true);
  const [autoMerge, setAutoMerge] = useState(false);
- const [useMemories,setUseMemories] = useState(false);
+ const [useMemories,setUseMemories] = useState(true);
 	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
 	const [costValid, setCostValid] = useState(true);
 	useEffect(() => {
 		setMaxCostUsd(null);
- setUseMemories(false);
+ setUseMemories(true);
 		setAutoMerge(false);
  setWorkflow({});
 		setCostValid(true);
@@ -416,8 +416,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const availableAgents = agentCatalog?.agents;
 	const selectedAgent = agent || defaultWorkerAgent;
  const memoryDirectory = projectQuery.data?.config?.memoryDirectory || settings?.memoryDirectory;
- const memoriesAvailable = Boolean(memoryDirectory) && selectedAgent !== "claude-code";
- useEffect(()=>{if(!memoriesAvailable)setUseMemories(false);},[memoriesAvailable]);
+ const memoriesAvailable = !taskParentId && Boolean(memoryDirectory) && selectedAgent !== "claude-code";
  const defaultReviewer = projectQuery.data?.config?.reviewers?.[0] ?? {
   harness: WORKER_DEFAULT_REVIEWERS[selectedAgent as keyof typeof WORKER_DEFAULT_REVIEWERS] ?? "claude-code",
  };
@@ -940,7 +939,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
     reviewer:update(current.review?.reviewer ?? defaultReviewer),
    }}))}
   /> : undefined,
-  memories: taskParentId ? undefined : {value:useMemories,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
+  memories: taskParentId ? undefined : {value:useMemories && memoriesAvailable,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
   autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
@@ -977,7 +976,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		submitMode,
 		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
-		isDirty: useMemories || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {

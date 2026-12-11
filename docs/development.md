@@ -232,6 +232,13 @@ outside the repository. The topic and request status remain visible in Chat;
 the normal disclosure shows the command, content revision and output. Shell
 parsing recognizes direct commands and standard wrappers, not arbitrary scripts.
 
+For memory-read rows, use a separate desktop checkout with its own dependencies,
+package it, then run `AO_THIN_SMOKE_MEMORY_READS_ONLY=1 npm --prefix frontend run thin:smoke`.
+The disposable authenticated fixture checks completed, running, failed and missing-file
+states, verifies that file content loads only on expansion, and captures the full
+saved file beyond the tool's selected lines. For a base-revision comparison, copy
+only the fixture scripts and set `AO_THIN_SMOKE_MEMORY_READS_BASELINE=1` as well.
+
 For prompt guidance settings, use a separate desktop checkout and its own `npm ci`.
 After `npm --prefix frontend run thin:package`, run
 `AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY=1 npm --prefix frontend run thin:smoke`.

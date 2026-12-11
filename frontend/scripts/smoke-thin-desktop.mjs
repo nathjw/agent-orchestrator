@@ -1,4 +1,5 @@
 import { promptGuidanceDefaults, verifyPromptGuidance } from "./prompt-guidance-fixture.mjs";
+import { memoryReadFocus, memoryReadConversation, serveMemoryReadFixture, verifyMemoryReads } from "./memory-read-fixture.mjs";
 import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
 import { verifyMemories } from "./memory-fixture.mjs";
 import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
@@ -31,10 +32,11 @@ import { createHash } from "node:crypto";
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
 const promptGuidanceFocus = process.env.AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY === "1";
 let promptGuidance = {};
-const memoryFocus = process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
-let memoryDirectory = "";
 const evidence = process.env.AO_THIN_SMOKE_EVIDENCE_DIR || await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 await mkdir(evidence, { recursive: true });
+const memoryDefaultsFocus = process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_ONLY === "1";
+const memoryFocus = memoryDefaultsFocus || process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
+let memoryDirectory = memoryDefaultsFocus ? "/host/memories" : "";
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
 const transferBaseline = process.env.AO_THIN_SMOKE_TRANSFER_BASELINE === "1";
@@ -100,10 +102,11 @@ function queuedMessagesConversation() {
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
-const noticesFocus = guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
+const noticesFocus = memoryReadFocus || guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
-	if (guideReadFocus) return guideReadConversation();
+	if (memoryReadFocus) return memoryReadConversation();
+ if (guideReadFocus) return guideReadConversation();
 	const turnId = "notices-turn";
 	const createdAt = "2026-11-28T00:00:00Z";
 	const row = (id, sequence, activityKind, status, summary, detail) => ({ id, sequence, turnId, activityKind, status, summary, detail, revision: 0, createdAt });
@@ -459,6 +462,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (memoryReadFocus && serveMemoryReadFixture(path,send)) return;
 	if (bulkArchive && await bulkArchive.handle(req,res,path,send)) return;
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
@@ -482,7 +486,7 @@ const server = createServer(async (req, res) => {
 	}
  if(path==="/api/v1/projects/smoke-project/work-queue"){
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
-  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??queueFixture.defaults});
+  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??{...queueFixture.defaults,...(memoryFocus?{useMemories:process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_BASELINE!=="1"&&Boolean(projectConfig.memoryDirectory||memoryDirectory)}:{})}});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/lanes/")&&path.endsWith("/paused")&&req.method==="PUT"){
   const body=await readBody(req);assert.equal(typeof body.paused,"boolean");
@@ -1891,6 +1895,12 @@ try {
 		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (memoryReadFocus) {
+		await verifyMemoryReads({app,page,expect,evidence});
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"memory read requests",ok:true,osSandbox:sandbox.enabled,evidence}));
 		return;
 	}
 	if (guideReadFocus) {
@@ -3656,7 +3666,7 @@ try {
    await expect(toggle).not.toBeChecked();
    const checkboxBox=await toggle.locator("..").boundingBox();
    const parsedBox=await inspector.getByRole("button",{name:"Parsed text",exact:true}).boundingBox();
-   assert.ok(parsedBox.x>=checkboxBox.x+checkboxBox.width&&parsedBox.x-checkboxBox.x-checkboxBox.width<=8,"Markdown checkbox must sit immediately before Parsed text");
+   assert.ok(checkboxBox.x>=parsedBox.x+parsedBox.width&&checkboxBox.x-parsedBox.x-parsedBox.width<=8,"Markdown checkbox must sit immediately after Parsed text");
    await toggle.focus();await page.keyboard.press("Space");
    await expect(toggle).toBeChecked();
    await expect(inspector.getByRole("heading",{name:"Workspace instructions",exact:true})).toBeVisible();

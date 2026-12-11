@@ -515,6 +515,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationSearchHitResponse":            "ConversationSearchHitResponse",
 	"ControllersConversationSearchResponse":               "ConversationSearchResponse",
 	"ControllersWorkspaceResolveQuery":                    "WorkspaceResolveQuery",
+	"ControllersSessionMemoryContextResponse":             "SessionMemoryContextResponse",
+	"ControllersMemoryFileResponse":                       "MemoryFileResponse",
 	"ControllersWorkspacePathResolutionResponse":          "WorkspacePathResolutionResponse",
 	"ControllersLinkedWorkspaceFilesResponse":             "LinkedWorkspaceFilesResponse",
 	"ControllersWorkspaceTreeQuery":                       "WorkspaceTreeQuery",
@@ -3446,6 +3448,18 @@ func sessionOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/memory-context", id: "getSessionMemoryContext", tag: "sessions",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.SessionMemoryContextResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/memory-file", id: "getSessionMemoryFile", tag: "sessions",
+			summary:    "Read current UTF-8 memory file content (at most 1 MiB) beneath the configured memory directory",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.MemoryFileQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.MemoryFileResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusUnprocessableEntity, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/workspace/resolve", id: "resolveSessionWorkspacePath", tag: "sessions",

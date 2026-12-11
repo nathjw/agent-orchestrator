@@ -11,6 +11,11 @@ defaults for the next launch. Without configured defaults, the form uses a fixed
 harness priority and the harness's reported model default, regardless of recent
 usage. Switching projects, hosts or parent tasks resets draft overrides.
 
+New sessions and work items enable memories by default when a host or project
+memory folder is configured. You can turn memories off before creating the work.
+Saved work item defaults and existing items retain their memory choice. Claude
+Code continues to use its own memory support.
+
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
 ## On hold

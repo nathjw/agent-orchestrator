@@ -1,3 +1,5 @@
+import { QueryClientContext } from "@tanstack/react-query";
+import { useMemoryReads } from "./useMemoryReads";
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
@@ -736,6 +738,7 @@ function OfflineRemoteTerminal() {
  */
 export function ChatWorkspace(props: ChatWorkspaceProps) {
 	const { snapshot, session, draftOwner, uiSessionId = draftOwner?.sessionId ?? snapshot.sessionId } = props;
+	const connectedMemory = Boolean(useContext(QueryClientContext) && (props.remoteHostId ?? session?.hostId) && (!props.inspectionReviewId || props.inspectionSessionId));
 	const draftScope = useMemo<ChatDraftScope>(
 		() => draftOwner ?? ({
 			sessionId: uiSessionId,
@@ -787,8 +790,9 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 	}
 
 	const draftPersistenceAvailable = activation.state === "active";
+	const Content = connectedMemory ? MemoryChatWorkspaceContent : ChatWorkspaceContent;
 	return (
-		<ChatWorkspaceContent
+		<Content
 			key={scopeKey}
 			{...props}
 			draftScope={draftScope}
@@ -797,6 +801,19 @@ export function ChatWorkspace(props: ChatWorkspaceProps) {
 		/>
 	);
 }
+
+function MemoryChatWorkspaceContent(props: ChatWorkspaceContentProps) {
+	// Reviewer conversations inherit the worker’s folder, but have their own cwd.
+	const memorySessionId = props.inspectionReviewId ? props.inspectionSessionId ?? "" : props.snapshot.sessionId;
+	const snapshot = useMemoryReads(props.snapshot, props.remoteHostId ?? props.session?.hostId, memorySessionId, !props.inspectionReviewId);
+	return <ChatWorkspaceContent {...props} snapshot={snapshot} />;
+}
+
+type ChatWorkspaceContentProps = ChatWorkspaceProps & {
+	draftScope: ChatDraftScope;
+	draftPersistenceAvailable: boolean;
+	onRetryDraftPersistence?: () => void;
+};
 
 function ChatWorkspaceContent({
 	onAddToSideChat,
@@ -949,11 +966,7 @@ function ChatWorkspaceContent({
 	draftScope,
 	draftPersistenceAvailable,
 	onRetryDraftPersistence,
-}: ChatWorkspaceProps & {
-	draftScope: ChatDraftScope;
-	draftPersistenceAvailable: boolean;
-	onRetryDraftPersistence?: () => void;
-}) {
+}: ChatWorkspaceContentProps) {
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
 	const activeRemoteHostId = remoteHostId ?? session?.hostId;
@@ -2830,7 +2843,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 		if (isShownAORender(item)) return false;
 		// Reading Orchestrator's own guides or `ao --help` is how the agent learns the
 		// tool, not work on the user's task.
-		if (isOrchestratorPlumbing(item)) return false;
+		if (!item.memoryRead && isOrchestratorPlumbing(item)) return false;
 		// Claude emits both a tool call and an elicitation for the same question.
 		// The pending form already presents it above the composer.
 		if (
@@ -7666,7 +7679,7 @@ function isNoticeRun(run: TimelineRun): boolean {
 /** State changes and consequential outcomes must survive both thin-client work folds. */
 function isPersistentNoticeItem(item: ConversationItem): boolean {
 	if (item.kind !== "activity") return false;
-	return item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
+	return Boolean(item.memoryRead?.paths.length) || item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
 			activityCommandStep(item).action !== undefined ||
 			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"

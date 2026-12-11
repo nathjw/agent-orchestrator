@@ -1,0 +1,54 @@
+import { useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { BookOpen, ChevronRight } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { clientForHost } from "../../lib/host-clients";
+import { apiErrorMessage } from "../../lib/api-client";
+import type { ConversationActivity } from "../../types/conversation";
+import { cn } from "../../lib/utils";
+
+export function MemoryReadRow({ activity, hostId, children }: { activity: ConversationActivity; hostId?: string; children: ReactNode }) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const read = activity.memoryRead!;
+	const state = activity.status === "running" || activity.status === "pending" ? "reading"
+		: activity.status === "failed" ? "failed" : activity.status === "cancelled" ? "cancelled"
+		: activity.status === "recovered" ? "attempted" : "read";
+	return <div data-testid="memory-read-row" className="min-w-0 py-1">
+		<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-2 rounded-sm text-left text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+			<BookOpen aria-hidden="true" className="size-3 shrink-0 text-accent-strong" />
+			<span className="shrink-0">{t(`chat.memory.${state}`)}</span>{" "}
+			<span className="truncate text-foreground" title={read.paths.join("\n")}>{read.paths.map(path => path.split("/").at(-1)).join(", ")}</span>
+			<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
+		</button>
+		{open && <div className="mt-2 space-y-3 border-l border-border pl-4">
+			<p className="text-xs text-muted-foreground">{t("chat.memory.current")}</p>
+			{read.paths.map(path => <SavedMemoryFile key={path} hostId={hostId} sessionId={read.sessionId} path={path} />)}
+			<details className="text-xs text-muted-foreground"><summary className="cursor-pointer">{t("chat.memory.tool")}</summary>{children}</details>
+		</div>}
+	</div>;
+}
+
+function SavedMemoryFile({ hostId, sessionId, path }: { hostId?: string; sessionId: string; path: string }) {
+	const { t } = useTranslation();
+	const query = useQuery({
+		queryKey: ["memory-file", hostId, sessionId, path],
+		enabled: Boolean(hostId),
+		retry: false,
+		gcTime: 0,
+		queryFn: async ({ signal }) => {
+			const { data, error } = await clientForHost(hostId!).GET("/api/v1/sessions/{sessionId}/memory-file", {
+				params: { path: { sessionId }, query: { path } }, signal,
+			});
+			if (error) throw error;
+			return data;
+		},
+	});
+	return <section aria-label={path} className="min-w-0 space-y-2">
+		<div className="break-all font-mono text-xs text-muted-foreground">{path}</div>
+		{!hostId ? <p role="status">{t("chat.memory.unavailable")}</p>
+			: query.isError ? <div role="alert" className="text-xs text-error">{apiErrorMessage(query.error)} <button type="button" className="underline" onClick={() => void query.refetch()}>{t("chat.memory.retry")}</button></div>
+			: query.isPending ? <p role="status" className="text-xs text-muted-foreground">{t("chat.memory.loading")}</p>
+			: <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/30 p-3 font-mono text-xs text-foreground">{query.data?.content || t("chat.memory.empty")}</pre>}
+	</section>;
+}
