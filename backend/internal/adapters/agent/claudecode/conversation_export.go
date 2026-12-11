@@ -139,14 +139,20 @@ func exportClaudeLineageChecked(ctx context.Context, raw []byte, req ports.Conve
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64<<10), transferRecordLimit)
 	line := 0
+	offset := 0
 	for scanner.Scan() {
 		line++
+		// ScanLines strips CR in CRLF files; find the original byte boundary.
+		offset += bytes.IndexByte(raw[offset:], '\n') + 1
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		var r transferRecord
 		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
 			return out, transferError("malformed record %d", line)
+		}
+		if !transferBookkeepingRecord(r.Type) || r.Omitted {
+			out.HistoryBytes = offset
 		}
 		if r.Sidechain {
 			continue

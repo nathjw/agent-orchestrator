@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,8 @@ import (
 type transferDriver struct {
 	fakeDriver
 	source                             ports.ConversationExport
+	settledSource                      *ports.ConversationExport
+	imported                           ports.ConversationExport
 	seed                               ports.ConversationSeed
 	exportErr, importErr, preflightErr error
 	exports, imports                   int
@@ -28,6 +31,9 @@ type transferDriver struct {
 func (d *transferDriver) ExportConversation(context.Context, ports.ChatResumeConfig) (ports.ConversationExport, error) {
 	d.exports++
 	out := d.source
+	if d.settledSource != nil && d.exports > 1 {
+		out = *d.settledSource
+	}
 	if d.changeSource && d.exports > 1 {
 		out.Digest = "changed"
 	}
@@ -38,7 +44,12 @@ func (d *transferDriver) PreflightConversationTransfer(context.Context, ports.Ch
 }
 func (d *transferDriver) ImportConversation(_ context.Context, req ports.ConversationSeedRequest) (ports.ConversationSeed, error) {
 	d.imports++
-	if req.Export.Digest != d.source.Digest {
+	d.imported = req.Export
+	want := d.source
+	if d.settledSource != nil {
+		want = *d.settledSource
+	}
+	if !reflect.DeepEqual(req.Export, want) {
 		return ports.ConversationSeed{}, errors.New("wrong export")
 	}
 	return d.seed, d.importErr
@@ -392,5 +403,47 @@ func TestFullTransferRetryNormalizesOperationKey(t *testing.T) {
 	}
 	if driver.imports != 1 {
 		t.Fatal("retry imported twice")
+	}
+}
+
+func TestFullTransferSettledBookkeeping(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		raw                               string
+		capturedBoundary, settledBoundary int
+		allowed                           bool
+	}{
+		{"append bookkeeping", "history\ncost-state\n", 8, 8, true},
+		{"append history", "history\nnew-history\n", 8, 20, false},
+		{"rewrite prefix", "changed\ncost-state\n", 8, 8, false},
+		{"removed prefix", "history", 8, 8, false},
+		{"missing proof", "history\ncost-state\n", 0, 0, false},
+		{"invalid boundary", "history\ncost-state\n", 99, 99, false},
+		{"different boundary", "history\ncost-state\n", 8, 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, d, _ := newTransferHarness(t)
+			d.source.RawSource = []byte("history\n")
+			d.source.HistoryBytes = tc.capturedBoundary
+			settled := d.source
+			settled.Digest = "settled-digest"
+			settled.RawSource = []byte(tc.raw)
+			settled.HistoryBytes = tc.settledBoundary
+			d.settledSource = &settled
+			err := h.svc.SwitchProvider(t.Context(), testSession, strictTransferRequest())
+			if tc.allowed {
+				if err != nil || d.imports != 1 || !reflect.DeepEqual(d.imported, settled) {
+					t.Fatalf("complete settled snapshot was not imported: %v", err)
+				}
+			} else {
+				if err == nil || !strings.Contains(err.Error(), "source changed after capture") || d.imports != 0 {
+					t.Fatalf("unproven source mutation accepted: %v", err)
+				}
+				record, _, readErr := h.st.GetSession(t.Context(), testSession)
+				if readErr != nil || record.Harness != domain.HarnessClaudeCode {
+					t.Fatal("source not restored", readErr)
+				}
+			}
+		})
 	}
 }

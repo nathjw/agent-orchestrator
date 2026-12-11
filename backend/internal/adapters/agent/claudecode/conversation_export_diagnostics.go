@@ -113,7 +113,8 @@ func transferAttachmentError(raw json.RawMessage) error {
 	switch attachment.Type {
 	case "environment", "model", "deferred_tools_delta", "agent_listing_delta",
 		"mcp_instructions_delta", "skill_listing", "auto_mode", "instructions",
-		"session_context", "date", "credential_org", "prompt_snapshot":
+		"session_context", "date", "credential_org", "prompt_snapshot",
+		"remote_session_change", "deferred_tools_record":
 		return nil
 	}
 	return transferError("unsupported attachment record %q", attachment.Type)

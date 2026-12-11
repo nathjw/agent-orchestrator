@@ -59,7 +59,7 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 	tool := "tool-QUARTZ " + strings.Repeat("completed result ", 1500)
 	var source []byte
 	contextParent := ""
-	for _, kind := range []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot"} {
+	for _, kind := range []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot", "remote_session_change", "deferred_tools_record"} {
 		raw, _ := json.Marshal(map[string]any{"type": "attachment", "uuid": kind, "parentUuid": contextParent, "sessionId": nativeID, "cwd": root, "attachment": map[string]any{"type": kind, "content": "SOURCE_CONTEXT_ONLY"}})
 		source = append(source, raw...)
 		source = append(source, '\n')

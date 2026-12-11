@@ -383,7 +383,7 @@ func TestConversationExportAttachmentDiagnosticsNameSubtypes(t *testing.T) {
 }
 
 func TestConversationExportContextAttachmentsAndThinking(t *testing.T) {
-	kinds := []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot"}
+	kinds := []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot", "remote_session_change", "deferred_tools_record"}
 	var records []map[string]any
 	parent := ""
 	for _, kind := range kinds {
@@ -483,6 +483,38 @@ func TestConversationExportThinkingValidation(t *testing.T) {
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private") {
 				t.Fatalf("want safe refusal %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestConversationExportHistoryByteBoundary(t *testing.T) {
+	history := transferFixture(t, transferMsg("u", "", "user", "question", ""), transferMsg("a", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"))
+	bookkeeping := []byte("{\"type\":\"last-prompt\",\"lastPrompt\":\"question\"}\n{\"type\":\"cost-state\",\"totalCostUSD\":1}\n")
+	for _, crlf := range []bool{false, true} {
+		t.Run(map[bool]string{false: "LF", true: "CRLF"}[crlf], func(t *testing.T) {
+			prefix := bytes.Clone(history)
+			if crlf {
+				prefix = bytes.ReplaceAll(prefix, []byte("\n"), []byte("\r\n"))
+			}
+			before, err := exportFixture(prefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := exportFixture(append(bytes.Clone(prefix), bookkeeping...))
+			if err != nil || before.HistoryBytes != len(prefix) || after.HistoryBytes != before.HistoryBytes || before.Digest == after.Digest {
+				t.Fatalf("bookkeeping changed history boundary: before=%d after=%d err=%v", before.HistoryBytes, after.HistoryBytes, err)
+			}
+			for _, tail := range []map[string]any{
+				transferMsg("new", "a", "assistant", []map[string]any{{"type": "text", "text": "new reply"}}, "end_turn"),
+				{"type": "attachment", "uuid": "new", "parentUuid": "a", "attachment": map[string]any{"type": "model"}},
+				{"type": "assistant", "isSidechain": true},
+			} {
+				raw := append(bytes.Clone(after.RawSource), transferFixture(t, tail)...)
+				changed, err := exportFixture(raw)
+				if err != nil || changed.HistoryBytes != len(raw) {
+					t.Fatalf("non-bookkeeping append did not advance boundary: %v", err)
+				}
 			}
 		})
 	}
