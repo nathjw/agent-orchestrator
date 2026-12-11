@@ -6233,9 +6233,8 @@ const TurnGroup = memo(function TurnGroup({
 				: undefined}
 		/>
 	);
-	// One flat keyed list rather than a slot per section, so a run keeps its element
-	// when the turn settles: the final answer leaving the worked runs, or a notice
-	// moving out from among them, does not remount it or drop the reader's selection.
+	// One flat keyed list keeps visible runs mounted when the turn settles or work
+	// expands, preserving open details and the reader's selection.
 	// Orchestrator chat: whatever a worker sent (a message, a mid-turn steer, a
 	// report batch, or reports folded into the user's message) draws as rows, and
 	// AO's task-naming prompt as the name it produced.
@@ -6249,11 +6248,11 @@ const TurnGroup = memo(function TurnGroup({
 	// Set when a reports line was drawn under a message or steer, so the prompt's action row knows it is taken.
 	let drewReportsUnder = false;
 	// Compact adjacent thoughts, never across a message, tool, or live thought.
-	// Build from the original order before notices are lifted out of folded work.
+	// Build from the original order, including boundaries that remain visible.
 	const thoughtGroups = new Map<TimelineRun, TimelineRun[]>();
 	{
 		let adjacent: TimelineRun[] | undefined;
-		for (const run of workedRuns) {
+		for (const run of runs.slice(leadingHumanCount)) {
 			const item = run.items[0];
 			if (run.kind === "single" && item?.kind === "activity" && item.activityKind === "reasoning" && item.status !== "running") {
 				adjacent ??= [];
@@ -6338,7 +6337,6 @@ const TurnGroup = memo(function TurnGroup({
 	const spawned = workerUpdates && outcome ? spawnedSessionIds(group.items) : [];
 	const spawnedLine = spawned.length > 0 ? <div key="spawned" className="chat-timeline-inset"><SpawnedAgents sessionIds={spawned} /></div> : null;
 	const hasFoldedWork = foldedRuns.length > 0;
-	const foldedWork = (): ReactNode[] => foldedRuns.flatMap(renderWorkerRun);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
 		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
@@ -6371,24 +6369,26 @@ const TurnGroup = memo(function TurnGroup({
 					<TurnWorkSummary
 						at={group.liveStartedAt}
 						durationMs={workedDurationMs}
+						hasWork={hasFoldedWork}
 						open={Boolean(activityDisclosureOverrides[disclosureKey])}
 						onOpenChange={(open) => onActivityDisclosureChange(disclosureKey, open)}
-					>
-						{hasFoldedWork ? foldedWork() : undefined}
-					</TurnWorkSummary>
+					/>
 				</motion.div>
 			) : null}
 		</AnimatePresence>,
 	);
-	// While the agent works, its steps draw in the conversation itself as they arrive,
-	// with no scroll box of their own. They go straight into the turn's flat list, so
-	// a step keeps its element as later ones land under it and an image the reader
-	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
-	if (!outcome) body.push(...workedRuns.flatMap(renderWorkerRun));
-	// Settled steers still carry the reports they delivered.
-	if (outcome) body.push(...noticeRuns.flatMap(renderWorkerRun));
-	if (spawnedLine) body.push(spawnedLine);
-	if (finalRun) body.push(renderRun(finalRun));
+	// A single keyed list keeps persistent rows mounted through settle and disclosure
+	// changes. Opening Worked reveals hidden steps at their original positions;
+	// notices and the final reply never move into a separate section.
+	for (const run of runs.slice(leadingHumanCount)) {
+		if (run === finalRun) {
+			if (spawnedLine) body.push(spawnedLine);
+			body.push(renderRun(run));
+		} else if (!outcome || noticeRuns.includes(run) || (activityDisclosureOverrides[disclosureKey] && foldedRuns.includes(run))) {
+			body.push(...[renderWorkerRun(run)].flat());
+		}
+	}
+	if (spawnedLine && !finalRun) body.push(spawnedLine);
 	return (
 		<TurnArtifactPresentations items={presentationItems} turnKey={group.key} retain={retainArtifactTurn}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn

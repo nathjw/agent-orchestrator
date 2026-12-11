@@ -90,7 +90,8 @@ it("folds completed thinking into the turn's work history", async () => {
 	await userEvent.click(await screen.findByRole("button", { name: /Worked for/ }));
 	await userEvent.click(await screen.findByText("Thought", { exact: true }));
 	expect(screen.getByText("Local model thinking text")).toBeVisible();
-	expect(screen.getByText("Local model thinking text").closest("[data-turn-worked]")).not.toBeNull();
+	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+	expect(screen.queryByText("Local model thinking text")).not.toBeInTheDocument();
 });
 
 it("groups only adjacent thinking, retaining its position among messages and tool calls", async () => {
@@ -111,7 +112,7 @@ it("groups only adjacent thinking, retaining its position among messages and too
 	const { container } = renderChat(<ChatWorkspace snapshot={value} />);
 	expect(screen.queryByText(/thinking responses/)).not.toBeInTheDocument();
 	await userEvent.click(await screen.findByRole("button", { name: /Worked for/ }));
-	const work = container.querySelector("[data-turn-worked]")!;
+	const work = container;
 	const groups = within(work as HTMLElement).getAllByText("2 thinking responses").map((summary) => summary.closest("details")!);
 	expect(groups).toHaveLength(2);
 	const progress = screen.getByText("Checking the implementation");

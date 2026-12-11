@@ -169,7 +169,7 @@ it("still folds successful subagent reports with routine work", async () => {
 	renderChat(<ChatWorkspace snapshot={snapshot([launch])} />);
 	expect(screen.queryByTestId("subagent-team")).not.toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
-	expect(screen.getByTestId("subagent-team").closest("[data-turn-worked]")).not.toBeNull();
+	await waitFor(() => expect(screen.getByTestId("subagent-team")).toBeVisible());
 });
 
 it.each(["outgoing", "progress"] as const)("keeps a turnless %s row between the preceding and subsequent output", kind => {
@@ -258,4 +258,71 @@ it("keeps AO requests visible beside a collapsed memory read", () => {
 	renderChat(<ChatWorkspace snapshot={snapshot([event])} />);
 	expect(screen.getByTestId("memory-read-row").querySelector("button")).toHaveAttribute("aria-expanded", "false");
 	expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
+});
+
+it.each([
+	["AO command", { activityKind: "command", detail: { command: "ao session ls", output: "Session list output" } }],
+	["memory read", { activityKind: "command", detail: { command: "cat /memories/MEMORY.md" }, memoryRead: { sessionId: "fixture", paths: ["/memories/MEMORY.md"] } }],
+	["compaction", { detail: { event: "compaction" } }],
+	["approval", { activityKind: "approval", status: "resolved", detail: { command: "npm run build", decision: "allow_once" } }],
+	["failed command", { activityKind: "command", status: "failed", detail: { command: "npm run build", exitCode: 2 } }],
+	["AO action", { activityKind: "ao_action", detail: { action: "pull_request.created", prNumber: 12, prTitle: "Timeline", href: "https://github.com/fixture/repo/pull/12" } }],
+	["warning", { detail: { event: "context.reset" } }],
+] satisfies [string, Partial<ConversationActivity>][])("interleaves %s with work on expansion without remounting it", async (_label, overrides) => {
+	const user = userEvent.setup();
+	const data = snapshot([activity(overrides)]);
+	const view = renderChat(<ChatWorkspace snapshot={data} />);
+	const row = () => {
+		if (_label === "memory read") return screen.getByTestId("memory-read-row");
+		if (_label === "compaction") return screen.getByText("The conversation history was compacted");
+		if (_label === "approval") return screen.getByText("Approved");
+		if (_label === "AO action") return screen.getByRole("button", { name: /Created a pull request/ });
+		return view.container.querySelector('[data-chat-activity-id="notice"]')!;
+	};
+	const persistent = row();
+	expect(persistent).not.toBeNull();
+	const worked = screen.getByRole("button", { name: /Worked for/ });
+	await user.click(worked);
+	const before = view.container.querySelector('[data-chat-activity-id="routine-before"]')!;
+	const after = view.container.querySelector('[data-chat-activity-id="routine-after"]')!;
+	expect(before).not.toBeNull();
+	expect(after).not.toBeNull();
+	expect(before.compareDocumentPosition(persistent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(persistent.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(after.compareDocumentPosition(screen.getByText("The task is complete.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	expect(row()).toBe(persistent);
+	await user.click(worked);
+	expect(row()).toBe(persistent);
+	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+});
+
+it("preserves an open AO row and keyboard focus while toggling chronological work", async () => {
+	const user = userEvent.setup();
+	const event = activity({ activityKind: "command", detail: { command: "ao session ls", output: "Session list output" } });
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([event], "running")} />);
+	const row = view.container.querySelector('[data-chat-activity-id="notice"]')!;
+	await user.click(row.querySelector("button")!);
+	await screen.findByText("Session list output");
+	view.rerender(<ChatWorkspace snapshot={snapshot([event])} />);
+	expect(view.container.querySelector('[data-chat-activity-id="notice"]')).toBe(row);
+	const worked = await screen.findByRole("button", { name: /Worked for/ });
+	worked.focus();
+	for (const key of ["{Enter}", " "]) {
+		await user.keyboard(key);
+		expect(worked).toHaveFocus();
+		expect(screen.getByText("Session list output")).toBeVisible();
+		expect(view.container.querySelector('[data-chat-activity-id="notice"]')).toBe(row);
+	}
+	expect(worked).toHaveAttribute("aria-expanded", "false");
+});
+
+it("keeps notices recorded after the final answer after it in either disclosure state", async () => {
+	const data = snapshot([]);
+	data.items.push(activity({ id: "post-answer", sequence: 22, summary: "Post-answer warning", detail: { event: "context.reset" } }));
+	data.latestSequence = 22;
+	renderChat(<ChatWorkspace snapshot={data} />);
+	const assertOrder = () => expect(screen.getByText("The task is complete.").compareDocumentPosition(screen.getByText("Post-answer warning")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	assertOrder();
+	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
+	assertOrder();
 });
