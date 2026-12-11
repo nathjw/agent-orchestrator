@@ -251,7 +251,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	// Choosing another agent only records the choice; the switch runs with the next message.
 	const providerSwitch = useProviderSwitchCommand(session.id, hostId);
 	const [chosenSwitch, setChosenSwitch] = useState<PendingAgentSwitch>();
-	const [transferMode, setTransferMode] = useState<"full" | "summarized">("summarized");
+	const [transferMode, setTransferMode] = useState<"full" | "summarized">("full");
 	// The chat is the tab in front: not a file, terminal or reviewer tab.
 	const chatInFront = !workspaceFileActive && !workspaceActiveTabKey && !reviewerTarget && !reviewerChatSelected && !shellTarget;
 	// Sending is the switch, so a pick is dropped once another tab comes forward: a message
@@ -295,7 +295,9 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	}, [chosenSwitch, currentHarness]);
 	const pendingHarness = pendingSwitch?.harness;
 	const supportsFullTransfer = currentHarness === "claude-code" && pendingHarness === "deepseek-harness";
-	useEffect(() => { setTransferMode("summarized"); }, [currentHarness, pendingHarness]);
+	// A Claude Code → DSH pick starts on full retained history; the abbreviated
+	// handoff stays an explicit alternative.
+	useEffect(() => { setTransferMode("full"); }, [currentHarness, pendingHarness]);
 	// The daemon's first-start chat check can take a second; run it now so the send does not wait.
 	useEffect(() => {
 		if (!pendingHarness) return;

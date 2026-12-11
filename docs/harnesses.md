@@ -98,9 +98,9 @@ are rejected; the worker Terminal bridge does not enforce the reviewer policy.
 ### Full Claude Chat → DeepSeek Chat transfer
 
 In an idle Claude Code Chat, choose DeepSeek and an explicit configured model in
-its composer, then select **Full retained history** before sending the next
-message. **Summarized handoff** remains the default and is a separate, abbreviated
-alternative. Full transfer currently supports Chat only, in this one direction.
+its composer. **Full retained history** is selected by default; choose
+**Summarized handoff** for a separate, abbreviated alternative. Full transfer
+currently supports Chat only, in this one direction.
 It keeps the task, checkout, branch, PR ownership and existing Chat timeline.
 
 Full transfer reads the bound Claude account's native active lineage, including
