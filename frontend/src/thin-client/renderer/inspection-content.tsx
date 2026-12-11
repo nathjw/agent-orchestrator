@@ -120,7 +120,7 @@ export function InspectionContent({
 		<section className="mt-4" key={label}>
 			<h3 className="mb-2 text-xs font-medium text-muted-foreground">{label}</h3>
 			{renderMarkdown && prose ? (
-				<div className="markdown-body ao-markdown min-w-0 select-text break-words" style={{ padding: 0, maxWidth: "none", backgroundColor: "transparent", fontSize: 14 }}>
+				<div className="markdown-body ao-markdown min-w-0 select-text break-words [&_ul]:list-disc [&_ol]:list-decimal" style={{ padding: 0, maxWidth: "none", backgroundColor: "transparent", fontSize: 14 }}>
 					<Markdown remarkPlugins={markdownPlugins} components={markdownComponents}>{value}</Markdown>
 				</div>
 			) : (

@@ -3630,6 +3630,7 @@ try {
    await expect(toggle).toHaveAttribute("aria-pressed","true");
    await expect(inspector.getByRole("heading",{name:"Workspace instructions",exact:true})).toBeVisible();
    await expect(inspector.getByRole("table")).toContainText("Confirmed");
+   await expect(inspector.locator(".markdown-body ul")).toHaveCSS("list-style-type","disc");
    await expect(inspector.locator("pre code")).toContainText("git status --short");
    await page.screenshot({path:join(evidence,`${view}-markdown.png`)});
    await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
