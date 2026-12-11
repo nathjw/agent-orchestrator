@@ -740,3 +740,24 @@ func TestReviewListDefaultsToCallingSession(t *testing.T) {
 		t.Fatalf("path = %q, want the calling session", capture.path)
 	}
 }
+
+func TestReviewTriggerMemoryOverride(t *testing.T) {
+	for _, choice := range []string{"true", "false"} {
+		t.Run(choice, func(t *testing.T) {
+			cfg := setReviewEnv(t)
+			srv, capture := reviewServer(t, http.StatusCreated, `{"created":true}`)
+			writeRunFileFor(t, cfg, srv)
+			_, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--use-memories="+choice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body triggerReviewRequest
+			if err := json.Unmarshal([]byte(capture.body), &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.AgentConfig == nil || body.AgentConfig.UseMemories == nil || *body.AgentConfig.UseMemories != (choice == "true") {
+				t.Fatalf("memory override lost: %s", capture.body)
+			}
+		})
+	}
+}

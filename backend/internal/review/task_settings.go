@@ -127,7 +127,7 @@ func (e *Engine) SaveTaskReviewerSettings(ctx context.Context, id domain.Session
 						continue
 					}
 					for _, member := range current.Reviewers[1:] {
-						if !used[member.ID] && member.Harness == row.Harness && member.AgentConfig == row.AgentConfig {
+						if !used[member.ID] && member.Harness == row.Harness && member.AgentConfig.Equal(row.AgentConfig) {
 							snapshot.MemberSettings[row.ID], used[member.ID] = member.ID, true
 							break
 						}

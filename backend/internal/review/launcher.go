@@ -72,6 +72,7 @@ type Launcher interface {
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
 	ReviewGuidance    string
+	MemoryPrompt      string
 	ReviewBrief       string
 	Independent       bool
 	InternalOnly      bool
@@ -170,6 +171,7 @@ type reviewerRuntime interface {
 // would branch off the default branch and so would not contain the PR changes).
 type agentLauncher struct {
 	guidance   func(context.Context, domain.ProjectID) (string, error)
+	memories   func(context.Context, domain.ProjectID) (string, error)
 	agentCLI   *agentcli.Broker
 	reviewers  ports.ReviewerResolver
 	runtime    reviewerRuntime
@@ -200,6 +202,11 @@ func WithPromptGuidance(resolve func(context.Context, domain.ProjectID) (string,
 	return func(l *agentLauncher) { l.guidance = resolve }
 }
 
+// WithMemories resolves shared file memories on the daemon host.
+func WithMemories(resolve func(context.Context, domain.ProjectID) (string, error)) LauncherOption {
+	return func(l *agentLauncher) { l.memories = resolve }
+}
+
 func (l *agentLauncher) withGuidance(ctx context.Context, spec LaunchSpec) (LaunchSpec, error) {
 	if l.guidance != nil {
 		text, err := l.guidance(ctx, spec.ProjectID)
@@ -207,6 +214,17 @@ func (l *agentLauncher) withGuidance(ctx context.Context, spec LaunchSpec) (Laun
 			return spec, fmt.Errorf("read review guidance: %w", err)
 		}
 		spec.ReviewGuidance = text
+	}
+	spec.MemoryPrompt = ""
+	if spec.Harness != domain.ReviewerClaudeCode && spec.AgentConfig.UseMemories != nil && *spec.AgentConfig.UseMemories {
+		if l.memories == nil {
+			return spec, fmt.Errorf("review memory resolver unavailable")
+		}
+		text, err := l.memories(ctx, spec.ProjectID)
+		if err != nil {
+			return spec, fmt.Errorf("read review memories: %w", err)
+		}
+		spec.MemoryPrompt = text
 	}
 	return spec, nil
 }

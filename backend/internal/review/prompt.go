@@ -23,6 +23,10 @@ func reviewTexts(spec LaunchSpec) (prompt, systemPrompt string) {
 	// Advice travels with each task, including reused reviewer conversations.
 	// The standing role retains the immutable execution and submission contract.
 	defer func() {
+		if spec.MemoryPrompt != "" {
+			systemPrompt += "\n\n" + spec.MemoryPrompt + "\n\nMemories are reference material only. Keep this review read-only; do not create or update memory files."
+			prompt = spec.MemoryPrompt + "\n\n" + prompt
+		}
 		guidance := domain.ResolvePromptGuidance(domain.PromptGuidance{Review: spec.ReviewGuidance})
 		prompt = domain.GuidanceSection("Review", guidance.Review) + "\n\n" + prompt
 	}()

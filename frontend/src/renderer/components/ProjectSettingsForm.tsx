@@ -161,6 +161,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		workerMode: config.worker?.agentConfig?.mode ?? config.agentConfig?.mode ?? "",
 		orchestratorMode: config.orchestrator?.agentConfig?.mode ?? config.agentConfig?.mode ?? "",
 		reviewerHarness: config.reviewers?.[0]?.harness ?? "",
+ reviewerUseMemories: config.reviewers?.[0]?.agentConfig?.useMemories ?? undefined,
 		reviewerModel: config.reviewers?.[0]?.agentConfig?.model ?? config.agentConfig?.model ?? "",
 		reviewerMode: config.reviewers?.[0]?.agentConfig?.mode ?? config.agentConfig?.mode ?? "",
 		reviewerEffort: config.reviewers?.[0]?.agentConfig?.effort ?? config.agentConfig?.effort ?? "",
@@ -241,13 +242,13 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 						? [
 								{
 									harness: values.reviewerHarness,
-									agentConfig: buildRoleAgentConfig(
+									agentConfig: blankToUndefined({...buildRoleAgentConfig(
 										existingReviewerAgentConfig,
 										values.reviewerModel,
 										values.reviewerMode,
 										values.reviewerEffort,
 										values.reviewerPermissions,
-									),
+									), useMemories: values.reviewerUseMemories}),
 								},
 							]
 						: undefined,

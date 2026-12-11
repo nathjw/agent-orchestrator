@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { TaskReviewerSettings, taskReviewerSettingsKey } from "./TaskReviewerSettings";
 
 const { get, put, clients } = vi.hoisted(() => ({get: vi.fn(), put: vi.fn(), clients: vi.fn()}));
-vi.mock("../lib/host-clients", () => ({clientForSessionHost: clients}));
+vi.mock("../lib/host-clients", () => ({clientForSessionHost: clients, clientForHost: clients}));
 vi.mock("../hooks/useAgentReadinessQuery", () => ({useAgentReadinessQuery: () => ({data:{agents:[]}})}));
 vi.mock("./ReviewerPicker", () => ({ReviewerPicker: (props: {ariaLabel:string; value:string; model:string; disabled:boolean; onAgentChange:(harness:string)=>void; onConfigChange:(config:{model:string; effort:string})=>void}) => <div>
   <button aria-label={props.ariaLabel} disabled={props.disabled} onClick={() => props.onAgentChange("deepseek-harness")}>{props.value} {props.model}</button>
@@ -18,7 +18,7 @@ const roster = () => ({reviewers:[
 beforeEach(() => {
   get.mockReset(); put.mockReset(); clients.mockReset();
   clients.mockReturnValue({GET:get,PUT:put});
-  get.mockResolvedValue({data:roster()});
+  get.mockImplementation(async (path: string) => path === "/api/v1/settings" ? {data:{memoryDirectory:"/host/memories"}} : path === "/api/v1/sessions/{sessionId}" ? {data:{session:{projectId:"project"}}} : path === "/api/v1/projects/{id}" ? {data:{status:"ok",project:{id:"project",config:{memoryDirectory:"/project/memories"}}}} : {data:roster()});
   put.mockImplementation(async (_path, options) => ({data:options.body}));
 });
 function show(hostId = "host-a") {
@@ -181,4 +181,17 @@ it.each(["claude-code", "copilot", "grok", "kimi", "opencode"])("does not offer 
   await userEvent.click(screen.getByRole("button",{name:"Add reviewer"}));
   await screen.findByRole("button",{name:"Supporting reviewer 2 harness and model"});
   expect(put.mock.lastCall?.[1].body.reviewers[2].agentConfig).toEqual({});
+});
+
+it("defaults reviewers off and saves primary and supporting memory choices independently", async () => {
+ show();
+ await screen.findByRole("button",{name:"Main reviewer harness and model"});
+ const toggles=screen.getAllByRole("checkbox",{name:"Use memories"});
+ await waitFor(()=>expect(toggles[0]).toBeEnabled());
+ expect(toggles[0]).not.toBeChecked();expect(toggles[1]).not.toBeChecked();
+ await userEvent.click(toggles[1]);
+ await waitFor(()=>expect(put.mock.lastCall?.[1].body.reviewers[1].agentConfig.useMemories).toBe(true));
+ expect(put.mock.lastCall?.[1].body.reviewers[0].agentConfig.useMemories).toBeUndefined();
+ await userEvent.click(screen.getAllByRole("checkbox",{name:"Use memories"})[1]);
+ await waitFor(()=>expect(put.mock.lastCall?.[1].body.reviewers[1].agentConfig.useMemories).toBe(false));
 });

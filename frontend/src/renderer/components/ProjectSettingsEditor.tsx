@@ -12,6 +12,7 @@ import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 import { GeneralAgentPresetsEditor, type AgentPreset, generalAgentPresetsError } from "./GeneralAgentPresetsEditor";
 
+import { ConfigMemoryOptIn } from "./MemoryOptIn";
 import { AdditionalReviewersEditor } from "../../thin-client/renderer/AdditionalReviewersEditor";
 import type { components } from "../../api/schema";
 
@@ -38,6 +39,7 @@ export type ProjectSettingsDraft = {
 	workerPermissions: string;
 	orchestratorPermissions: string;
 	reviewerPermissions: string;
+ reviewerUseMemories?: boolean;
 	autoReview: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
@@ -249,11 +251,18 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
 						</div></div></ProjectSettingsRow>
 						<ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={updatePermissions} /></div></ProjectSettingsRow>
+						{role === "reviewer" && <ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({
+							...current,
+							...(!current.reviewerHarness && agent
+								? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
+								: {}),
+							reviewerUseMemories,
+						}))} /></ProjectSettingsRow>}
 					</ProjectSettingsSection>;
 				})}
-				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
+				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
  {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
- {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
+ {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
 			</>}

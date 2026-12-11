@@ -159,3 +159,9 @@ it("refuses to copy a work-item template to a daemon without support",async()=>{
 it("omits the unused reviewer extension for older hosts", () => {
  expect(defaultsConfig(emptyProjectDefaults)).not.toHaveProperty("additionalReviewers");
 });
+
+it.each([true, false])("preserves reviewer memory defaults for a host (%s)", useMemories => {
+ const draft={...emptyProjectDefaults,reviewerHarness:"codex",reviewerUseMemories:useMemories};
+ saveProjectDefaults("memory-host",draft);
+ expect(defaultsConfig(readProjectDefaults("memory-host")!).reviewers?.[0]?.agentConfig?.useMemories).toBe(useMemories);
+});

@@ -23,6 +23,7 @@ import (
 const maxDisplayNameLen = 100
 
 type spawnOptions struct {
+	useMemories     bool
 	taskType        string
 	preset          string
 	permission      string
@@ -51,6 +52,7 @@ type spawnOptions struct {
 // spawnRequest mirrors the daemon's SpawnSessionRequest body for
 // POST /api/v1/sessions. The CLI keeps its own copy so it need not import httpd.
 type spawnRequest struct {
+	UseMemories         *bool  `json:"useMemories,omitempty"`
 	TaskType            string `json:"taskType,omitempty"`
 	ApprovalMode        string `json:"approvalMode,omitempty"`
 	EffortOverride      bool   `json:"effortOverride,omitempty"`
@@ -191,6 +193,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				opts.project = project.ID
 			}
 
+			var memories *bool
 			if opts.preset != "" {
 				list, err := ctx.loadAgentPresets(cmd.Context(), opts.project)
 				if err != nil {
@@ -200,6 +203,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 				if err != nil {
 					return err
 				}
+				memories = preset.UseMemories
 				opts.harness, opts.model, opts.effort, opts.permission = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
 			}
 			harness, err := resolveSpawnHarness(opts.harness, opts.kind, project)
@@ -232,7 +236,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 					return err
 				}
 			}
+			if cmd.Flags().Changed("use-memories") {
+				memories = &opts.useMemories
+			}
 			req := spawnRequest{
+				UseMemories:         memories,
 				ApprovalMode:        opts.permission,
 				EffortOverride:      opts.preset != "" || cmd.Flags().Changed("effort"),
 				ProjectID:           opts.project,
@@ -319,6 +327,7 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 		return pflag.NormalizedName(name)
 	})
 	f.StringVar(&opts.project, "project", "", "Project id to spawn the session in (default: AO_PROJECT_ID or the current registered repo)")
+	f.BoolVar(&opts.useMemories, "use-memories", false, "Use shared memories (--use-memories=false disables)")
 	f.StringVar(&opts.preset, "preset", "", "Named General agent settings from this project (host defaults for standalone)")
 	f.StringVar(&opts.permission, "permissions", "", "auto, default, accept-edits or bypass-permissions (cannot combine with --preset)")
 	f.BoolVar(&opts.standalone, "standalone", false, "Spawn a projectless worker in an Orchestrator-managed plain directory (requires --agent or --preset)")

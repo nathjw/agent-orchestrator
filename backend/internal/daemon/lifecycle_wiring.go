@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/memory"
 	activityobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/activity"
 	artifactsobserver "github.com/aoagents/agent-orchestrator/backend/internal/observe/artifacts"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/reaper"
@@ -408,6 +409,29 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 					project = record.Config.PromptGuidance
 				}
 				return domain.ResolvePromptGuidance(host.PromptGuidance, project).Review, nil
+			}),
+			reviewcore.WithMemories(func(ctx context.Context, id domain.ProjectID) (string, error) {
+				host, err := store.GetAppSettings(ctx)
+				if err != nil {
+					return "", err
+				}
+				directory := host.MemoryDirectory
+				if id != "" {
+					project, found, err := store.GetProject(ctx, string(id))
+					if err != nil {
+						return "", err
+					}
+					if !found {
+						return "", fmt.Errorf("review project %s not found", id)
+					}
+					if project.Config.MemoryDirectory != "" {
+						directory = project.Config.MemoryDirectory
+					}
+				}
+				if directory == "" {
+					return "", fmt.Errorf("configure a memory directory for this host or project before using memories")
+				}
+				return memory.Prompt(ctx, directory)
 			}),
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentCLITransport(cliTransport),

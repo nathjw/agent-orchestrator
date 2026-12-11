@@ -416,7 +416,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const availableAgents = agentCatalog?.agents;
 	const selectedAgent = agent || defaultWorkerAgent;
  const memoryDirectory = projectQuery.data?.config?.memoryDirectory || settings?.memoryDirectory;
- const memoriesAvailable = !taskParentId && Boolean(memoryDirectory) && selectedAgent !== "claude-code";
+ const memoriesAvailable = Boolean(memoryDirectory) && selectedAgent !== "claude-code";
  const defaultReviewer = projectQuery.data?.config?.reviewers?.[0] ?? {
   harness: WORKER_DEFAULT_REVIEWERS[selectedAgent as keyof typeof WORKER_DEFAULT_REVIEWERS] ?? "claude-code",
  };
@@ -932,14 +932,14 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	return {
 		workflowControl: taskParentId ? undefined : {value:workflow, hostId, allowReview:!isStandalone, onChange:(value:WorkflowDraft)=>{setWorkflow(value);setAutoMerge(false);setError(undefined);}},
   reviewerControl: type === "pr_review" ? <QueueRole
-   compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""}
+   compact role="reviewer" label="Requested reviewer" hostId={hostId ?? ""} memoryDirectory={memoryDirectory}
    value={requestedReviewer} onValidityChange={setReviewerValid}
    onChange={update=>setWorkflow(current=>({...current, review:{
     pr:"", publish:true, autoArchiveOnMerge:true, ...current.review,
     reviewer:update(current.review?.reviewer ?? defaultReviewer),
    }}))}
   /> : undefined,
-  memories: taskParentId ? undefined : {value:useMemories && memoriesAvailable,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
+  memories: {value:useMemories && memoriesAvailable,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
   autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,

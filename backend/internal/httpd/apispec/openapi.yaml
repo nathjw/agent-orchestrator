@@ -7798,7 +7798,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Spawn a new agent session
+      summary: Spawn a session with optional memories (task agents default on when
+        configured)
       tags:
       - sessions
   /api/v1/sessions/{sessionId}:
@@ -17343,6 +17344,11 @@ components:
           type: string
         permissions:
           type: string
+        useMemories:
+          description: Reviewer shared memory opt-in; defaults off.
+          type:
+          - "null"
+          - boolean
       type: object
     AgentInfo:
       properties:
@@ -17717,6 +17723,10 @@ components:
           type: string
         name:
           type: string
+        useMemories:
+          type:
+          - "null"
+          - boolean
       required:
       - name
       - harness
@@ -21585,6 +21595,12 @@ components:
           type: string
         trackerProvider:
           type: string
+        useMemories:
+          description: Use shared file memories. Task agents default on when configured;
+            explicit false opts out.
+          type:
+          - "null"
+          - boolean
       required:
       - displayName
       type: object
@@ -27633,7 +27649,11 @@ components:
           - gitlab
           type: string
         useMemories:
-          type: boolean
+          description: Use shared file memories. Task agents default on when a memory
+            folder is configured; other sessions default off.
+          type:
+          - "null"
+          - boolean
       type: object
     SpawnSessionResponse:
       properties:

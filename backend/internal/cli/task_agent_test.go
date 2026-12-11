@@ -148,3 +148,66 @@ func TestTaskAgentCLIUsageAndDaemonErrors(t *testing.T) {
 		t.Fatalf("daemon error lost: %v", err)
 	}
 }
+
+func TestTaskAgentMemoryFlags(t *testing.T) {
+	for _, choice := range []string{"", "true", "false"} {
+		for _, notify := range []string{"none", "on-completion"} {
+			t.Run(choice+notify, func(t *testing.T) {
+				cfg := setConfigEnv(t)
+				t.Setenv("AO_SESSION_ID", "caller")
+				var got *bool
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/api/v1/sessions/parent":
+						_, _ = io.WriteString(w, `{"session":{"id":"parent","projectId":"project"}}`)
+					case "/api/v1/sessions", "/api/v1/work-requests":
+						var req spawnRequest
+						if notify == "on-completion" {
+							var work workAPIRequest
+							if err := json.NewDecoder(r.Body).Decode(&work); err != nil {
+								t.Error(err)
+							}
+							if err := json.Unmarshal(work.Spawn, &req); err != nil {
+								t.Error(err)
+							}
+						} else {
+							if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+								t.Error(err)
+							}
+						}
+						got = req.UseMemories
+						if notify == "on-completion" {
+							_, _ = io.WriteString(w, `{"request":{"id":"create-memory","targetSessionId":"extra","phase":"running"}}`)
+						} else {
+							_, _ = io.WriteString(w, `{"session":{"id":"extra","status":"idle"}}`)
+						}
+					case "/api/v1/sessions/extra":
+						_, _ = io.WriteString(w, `{"session":{"id":"extra","status":"idle"}}`)
+					default:
+						t.Errorf("unexpected route %s", r.URL.Path)
+					}
+				}))
+				defer srv.Close()
+				writeRunFileFor(t, cfg, srv)
+				args := []string{"task-agent", "create", "parent", "--name", "Helper", "--prompt", "Inspect", "--notify", notify}
+				if choice != "" {
+					args = append(args, "--use-memories="+choice)
+				}
+				if notify == "on-completion" {
+					args = append(args, "--request-id", "create-memory")
+				}
+				if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...); err != nil {
+					t.Fatal(err)
+				}
+				if choice == "" {
+					if got != nil {
+						t.Fatal("omission lost")
+					}
+				} else if got == nil || *got != (choice == "true") {
+					t.Fatalf("choice %s lost: %v", choice, got)
+				}
+			})
+		}
+	}
+}

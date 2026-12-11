@@ -451,7 +451,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		harness = override
 		if override == resolvedHarness {
 			config = mergeReviewerAgentConfig(resolvedConfig, overrideConfig)
-			hasConfigOverride = config != resolvedConfig
+			hasConfigOverride = !config.Equal(resolvedConfig)
 		} else if !overrideConfig.IsZero() {
 			config = mergeReviewerAgentConfig(domain.AgentConfig{}, overrideConfig)
 		} else {
@@ -459,7 +459,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	} else if !overrideConfig.IsZero() {
 		config = mergeReviewerAgentConfig(config, overrideConfig)
-		hasConfigOverride = config != resolvedConfig
+		hasConfigOverride = !config.Equal(resolvedConfig)
 	}
 	for _, run := range runs {
 		if run.ParentRunID == "" && run.PanelSnapshot != "" && run.Status == domain.ReviewRunRunning && (harness != run.Harness || hasConfigOverride || opts.InterfaceMode != "") {
@@ -508,7 +508,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	hadRunningReviewer := reviewRunsContainRunningForHarness(runs, harness)
-	if hasTaskSettings && hasReview && !hadRunningReviewer && reviewRow.AgentConfig != config {
+	// Compare with the running context, not only the defaults: returning to a
+	// default after a one-off override must also replace the idle reviewer.
+	if hasReview && !hadRunningReviewer && !reviewRow.AgentConfig.Equal(config) {
 		hasConfigOverride = true
 	}
 
@@ -1079,7 +1081,7 @@ func (e *Engine) SwitchReviewer(
 	if err := e.destroyOtherReviewerHandles(ctx, workerID, selected, reviewRows); err != nil {
 		return SessionReviews{}, err
 	}
-	if previousSelected == selected && previousConfig != selectedConfig {
+	if previousSelected == selected && !previousConfig.Equal(selectedConfig) {
 		if err := e.resetReviewerRuntimeLocked(ctx, workerID, selected); err != nil {
 			return SessionReviews{}, err
 		}
@@ -2326,6 +2328,9 @@ func (e *Engine) defaultReviewerSelection(
 }
 
 func mergeReviewerAgentConfig(base, override domain.AgentConfig) domain.AgentConfig {
+	if override.UseMemories != nil {
+		base.UseMemories = override.UseMemories
+	}
 	if override.Model != "" {
 		base.Model = override.Model
 	}

@@ -28,6 +28,7 @@ export const emptyProjectDefaults: ProjectSettingsDraft = {
 	workerPermissions: "",
 	orchestratorPermissions: "",
 	reviewerPermissions: "",
+ reviewerUseMemories: false,
 	autoReview: false,
 	workersRequestReview: false,
 	intakeEnabled: false,
@@ -63,6 +64,7 @@ export function saveProjectDefaults(hostId: string, draft: ProjectSettingsDraft)
 
 export function defaultsConfig(draft: ProjectSettingsDraft): ProjectConfig {
 	const tuning = (role: "worker" | "orchestrator" | "reviewer"): AgentConfig => ({
+ ...(role === "reviewer" && draft.reviewerUseMemories !== undefined ? {useMemories: draft.reviewerUseMemories} : {}),
 		...(draft[`${role}Model`] ? { model: draft[`${role}Model`] } : {}),
 		...(draft[`${role}Mode`] ? { mode: draft[`${role}Mode`] } : {}),
 		...(draft[`${role}Effort`] ? { effort: draft[`${role}Effort`] } : {}),

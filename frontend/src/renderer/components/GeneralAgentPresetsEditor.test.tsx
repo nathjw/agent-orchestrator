@@ -1,9 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { GeneralAgentPresetsEditor, generalAgentPresetsError, type AgentPreset } from "./GeneralAgentPresetsEditor";
 
+vi.mock("../hooks/useSettings", () => ({useSettings: () => ({settings:{memoryDirectory:"/host/memories"}})}));
 vi.mock("../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] }, isFetching: false }) }));
 vi.mock("./CreateProjectAgentSheet", () => ({ RequiredAgentField: ({ value, label, onChange }: { value: string; label: string; onChange: (v: string) => void }) => <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">Choose</option><option value="opencode-v2">OpenCode 2</option><option value="claude-code">Claude Code</option></select> }));
 vi.mock("./settings/ProjectAgentRoleControls", () => ({ AgentModelField: ({ model, onModelChange, onModeChange, onEffortChange }: { model: string; onModelChange: (v: string) => void; onModeChange: (v: string) => void; onEffortChange: (v: string) => void }) => <><button type="button" onClick={() => { onModelChange("local/deepseek"); onModeChange(""); }}>Select model {model}</button><button type="button" onClick={() => onEffortChange("max")}>Max effort</button></> }));
@@ -17,7 +19,7 @@ function setup(scope: "global" | "project", initial: AgentPreset[] | undefined) 
 		const [value, setValue] = useState(initial);
 		return <><GeneralAgentPresetsEditor value={value} inherited={inherited} scope={scope} hostId="box-a" onChange={setValue} onValidityChange={validity} /><output aria-label="Saved presets">{JSON.stringify(value) ?? "inherit"}</output></>;
 	}
-	render(<Host />);
+	render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><Host /></QueryClientProvider>);
 	return { validity, saved: () => screen.getByLabelText("Saved presets").textContent! };
 }
 
@@ -71,4 +73,16 @@ it("shows one local name error after editing instead of duplicate section errors
  fireEvent.change(screen.getByLabelText("General agent 2 name"),{target:{value:"Claude"}});
  await waitFor(()=>expect(validity).toHaveBeenLastCalledWith(true));
  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+});
+
+it("defaults preset memories on and preserves explicit opt-out through other edits", async () => {
+ const {saved}=setup("global",[inherited[0]]);
+ const toggle=screen.getByRole("checkbox",{name:"Use memories"});
+ expect(toggle).toBeChecked();
+ await userEvent.click(toggle);
+ expect(JSON.parse(saved())[0].useMemories).toBe(false);
+ await userEvent.click(screen.getByRole("button",{name:"Max effort"}));
+ expect(JSON.parse(saved())[0].useMemories).toBe(false);
+ await userEvent.click(toggle);
+ expect(JSON.parse(saved())[0].useMemories).toBe(true);
 });

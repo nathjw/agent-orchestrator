@@ -7,6 +7,7 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { apiErrorMessage } from "../lib/api-client";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
+import { ConfigMemoryOptIn } from "./MemoryOptIn";
 import { ReviewerPicker } from "./ReviewerPicker";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
@@ -58,6 +59,16 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 			void client.invalidateQueries({ queryKey: sessionReviewsQueryKey(sessionId, hostId) });
 		},
 	});
+	const session = useQuery({
+		queryKey: ["review-memory-project", hostId, sessionId],
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
+				params: { path: { sessionId } },
+			});
+			if (error) throw error;
+			return data;
+		},
+	});
 	const settings = query.data;
 	const patch = (index: number, change: Partial<Settings["reviewers"][number]>) => {
 		if (!settings || save.isPending) return;
@@ -104,6 +115,7 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 						approvalLabel={index === 0 ? t("reviewerSettings.primaryApproval") : t("reviewerSettings.supportingApproval", { number: index })}
 						agents={agents.data?.agents}
 						hostId={hostId}
+						projectId={session.data?.session?.projectId}
 						disabled={save.isPending}
 						onChange={(change) => patch(index, change)}
 					/>
@@ -118,6 +130,7 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 						approvalLabel={t("reviewerSettings.newApproval")}
 						agents={agents.data?.agents}
 						hostId={hostId}
+						projectId={session.data?.session?.projectId}
 						disabled={save.isPending}
 						onChange={(change) => setDraft({ ...draft, ...change })}
 					/>
@@ -141,10 +154,11 @@ export function TaskReviewerSettings({ sessionId, hostId }: {
 	);
 }
 
-function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disabled, onChange }: {
+function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, projectId, disabled, onChange }: {
 	reviewer: Reviewer;
 	label: string;
 	approvalLabel: string;
+	projectId?: string;
 	agents?: components["schemas"]["AgentReadinessSnapshot"][];
 	hostId?: string;
 	disabled: boolean;
@@ -152,6 +166,7 @@ function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disa
 }) {
 	const { t } = useTranslation();
 	return <>
+		<ConfigMemoryOptIn hostId={hostId} projectId={projectId} harness={reviewer.harness} value={reviewer.agentConfig?.useMemories} disabled={disabled} onChange={useMemories => onChange({agentConfig: {...reviewer.agentConfig, useMemories}})} />
 		<ReviewerPicker
 			ariaLabel={label}
 			allowInherit={false}
@@ -163,7 +178,7 @@ function ReviewerControls({ reviewer, label, approvalLabel, agents, hostId, disa
 			mode={reviewer.agentConfig?.mode ?? ""}
 			effort={reviewer.agentConfig?.effort ?? ""}
 			disabled={disabled}
-			onAgentChange={(harness) => onChange({ harness, agentConfig: {} })}
+			onAgentChange={(harness) => onChange({ harness, agentConfig: {useMemories: reviewer.agentConfig?.useMemories} })}
 			onConfigChange={(config) => onChange({
 				agentConfig: { ...reviewer.agentConfig, model: "", mode: "", effort: "", ...config },
 			})}

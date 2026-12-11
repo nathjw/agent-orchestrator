@@ -10,6 +10,7 @@ import { Plus, Trash2 } from "./app-icons";
 import { formatEffortLabel } from "./settings/EffortPicker";
 import { AgentModelField } from "./settings/ProjectAgentRoleControls";
 import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
+import { ConfigMemoryOptIn } from "./MemoryOptIn";
 import { Button } from "./ui/button";
 
 export type AgentPreset = components["schemas"]["AgentPreset"];
@@ -32,13 +33,14 @@ export function generalAgentPresetsError(presets: AgentPreset[]): string | undef
 }
 
 /** Shares the project's catalog/effort/permission controls and save lifecycle. */
-export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId, onChange, onValidityChange, title = "General agents", description = "Agents you can ask for by name." }: {
+export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId, memoryDirectory, onChange, onValidityChange, title = "General agents", description = "Agents you can ask for by name." }: {
 	title?: string;
  description?: string;
  value: AgentPreset[] | undefined;
 	inherited?: AgentPreset[];
 	scope: "global" | "project";
 	hostId?: string;
+ memoryDirectory?: string;
 	onChange: Dispatch<SetStateAction<AgentPreset[] | undefined>>;
 	onValidityChange: (valid: boolean) => void;
 }) {
@@ -92,6 +94,7 @@ export function GeneralAgentPresetsEditor({ value, inherited = [], scope, hostId
 						})} />
 				</div></div></ProjectSettingsRow>
 				<ProjectSettingsRow label="Approval"><ProjectRolePermissions role="worker" label={`General agent ${index + 1} approval`} agent={preset.harness} value={preset.agentConfig.permissions ?? "auto"} onChange={(permissions) => patchConfig(index, { permissions })} /></ProjectSettingsRow>
+				<ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={hostId} directory={memoryDirectory} harness={preset.harness} value={preset.useMemories} defaultEnabled onChange={useMemories => patch(index, {useMemories})} /></ProjectSettingsRow>
 			</div>)}
 			{presets.length === 0 && <p className="px-(--settings-row-inset) text-sm text-settings-muted">{scope === "project" ? "No agents for this project." : "No agents yet."}</p>}
 			<div className="px-(--settings-row-inset)"><Button type="button" size="sm" variant="quiet" disabled={presets.length >= 100} onClick={() => onChange([...presets, { name: "", harness: "", agentConfig: { permissions: "auto" } }])}><Plus aria-hidden="true" />{t("generalAgent.add")}</Button></div>

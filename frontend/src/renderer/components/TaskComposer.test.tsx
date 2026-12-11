@@ -214,8 +214,8 @@ describe("TaskComposer", () => {
   act(() => launch.switchAgent("codex"));
   expect(launch.memories?.value).toBe(true);
   view.rerender(<Wrap queryClient={cache}><Launcher projectId="project-b" parent="parent"/></Wrap>);
-  expect(launch.memories).toBeUndefined();
-  expect(launch.launchSnapshot().useMemories).toBe(false);
+  expect(launch.memories?.value).toBe(true);
+  expect(launch.launchSnapshot().useMemories).toBe(true);
  });
 
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {

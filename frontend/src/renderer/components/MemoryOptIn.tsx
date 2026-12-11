@@ -1,13 +1,13 @@
 import { MemoryManagerButton } from "./MemoryManager";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Button } from "./ui/button";
 import { useSettings } from "../hooks/useSettings";
-import { clientForHost } from "../lib/host-clients";
+import { clientForHost, clientForSessionHost } from "../lib/host-clients";
 import { apiErrorMessage } from "../lib/api-client";
 
 export function MemoryOptIn({ value, onChange, directory, harness, disabled }: {
@@ -71,4 +71,31 @@ export function HostMemoryDirectory({ hostId, connected }: { hostId: string; con
 		<MemoryManagerButton hostId={hostId} disabled={!connected || !settings?.memoryDirectory} />
 		{save.error && <p role="alert" className="text-sm text-error">{apiErrorMessage(save.error)}</p>}
 	</section>;
+}
+
+/** Resolves memory availability on the selected daemon, including project overrides. */
+export function ConfigMemoryOptIn({ hostId, projectId, directory, defaultEnabled = false, ...props }: {
+	hostId?: string;
+	projectId?: string;
+	directory?: string;
+	defaultEnabled?: boolean;
+	value?: boolean | null;
+	onChange: (value: boolean) => void;
+	harness: string;
+	disabled?: boolean;
+}) {
+	const { settings } = useSettings(hostId);
+	const project = useQuery({
+		queryKey: ["project", hostId, projectId],
+		enabled: Boolean(projectId),
+		queryFn: async () => {
+			const { data, error } = await clientForSessionHost(hostId).GET("/api/v1/projects/{id}", {
+				params: { path: { id: projectId! } },
+			});
+			if (error) throw error;
+			return data?.status === "ok" && !("resolveError" in data.project) ? data.project : undefined;
+		},
+	});
+	const resolved = directory || project.data?.config?.memoryDirectory || settings?.memoryDirectory;
+	return <MemoryOptIn {...props} directory={resolved} value={props.value ?? (defaultEnabled && Boolean(resolved))} />;
 }

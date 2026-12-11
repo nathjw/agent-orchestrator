@@ -203,3 +203,8 @@ ao review trigger mer-3 --agent codex --model gpt-5.5
 # Add a second opinion on the same commit while the first reviewer runs
 ao review trigger --agent claude-code --rerun
 ```
+
+Reviewers default to shared memories off. An authorized `ao review trigger` can
+pass `--use-memories` or `--use-memories=false` to override the configured reviewer
+choice for that pass. This does not change review permissions or authorize writes
+to memory files; Claude Code keeps its native memory behavior.
