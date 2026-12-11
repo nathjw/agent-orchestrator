@@ -230,6 +230,8 @@ it("shows accepted outgoing communication outside work folds and replaces only t
 	renderChat(<ChatWorkspace snapshot={snapshot([message(), tool, outgoing(), other], "completed")} />);
 	const row = screen.getByRole("article", { name: "To Task lead · Sent" }); expect(row).toBeVisible();
 	expect(screen.queryByText("Messaged session")).toBeNull();
+	expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
+	expect(screen.getByRole("list", { name: "Orchestrator commands" })).toHaveTextContent("ao send --session recipient --request-id request-1");
 	await userEvent.click(within(row).getByText("Diagnostics"));
 	expect(within(row).getAllByText(/--request-id request-1/).length).toBeGreaterThan(0);
 	expect(screen.getByRole("button", { name: /Worked/ })).toBeVisible();

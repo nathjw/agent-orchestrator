@@ -78,6 +78,7 @@ import {
 } from "@tanstack/react-virtual";
 import { isShownAORender } from "../../lib/mcp-tool";
 import { activityCommandStep, isOrchestratorPlumbing } from "./activity-step";
+import { activityOrchestratorCommands } from "./orchestrator-commands";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
 import { annotationBody, annotationTextMatches, annotationReferenceRange, annotationDiagramBlock, highlightChatAnnotation, revealFoldedRange } from "../../lib/chat-annotation-navigation";
@@ -2841,9 +2842,8 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			&& !isSubagentLaunch(item)) return false;
 		// The page an html_render call shows is its own row right after it.
 		if (isShownAORender(item)) return false;
-		// Reading Orchestrator's own guides or `ao --help` is how the agent learns the
-		// tool, not work on the user's task.
-		if (!item.memoryRead && isOrchestratorPlumbing(item)) return false;
+		// Installed reference-file reads stay quiet; explicit AO requests remain visible.
+		if (!item.memoryRead && activityOrchestratorCommands(item).length === 0 && isOrchestratorPlumbing(item)) return false;
 		// Claude emits both a tool call and an elicitation for the same question.
 		// The pending form already presents it above the composer.
 		if (
@@ -7681,7 +7681,7 @@ function isPersistentNoticeItem(item: ConversationItem): boolean {
 	if (item.kind !== "activity") return false;
 	return Boolean(item.memoryRead?.paths.length) || item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
-			activityCommandStep(item).action !== undefined ||
+			activityOrchestratorCommands(item).length > 0 || activityCommandStep(item).action !== undefined ||
 			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"
 		)
 	);

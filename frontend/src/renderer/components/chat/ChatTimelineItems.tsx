@@ -1,3 +1,4 @@
+import { OrchestratorCommands } from "./OrchestratorCommands";
 import { MemoryReadRow } from "./MemoryReadRow";
 import { TimelineRow } from "./TimelineTimestamp";
 import { ArtifactLinkMedia } from "./ArtifactLinkMedia";
@@ -1766,6 +1767,7 @@ export function ActivityRow({
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
 	if (activity.memoryRead?.paths.length) content = <MemoryReadRow activity={activity} hostId={memoryHostId}>{content}</MemoryReadRow>;
+	content = <>{content}<OrchestratorCommands activity={activity} /></>;
 
 	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt} important={activity.activityKind !== "reasoning" && activity.activityKind !== "plan"}>{content}</TimelineRow> : null;
 	return (

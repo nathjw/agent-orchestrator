@@ -85,6 +85,7 @@
 		"@xterm/addon-web-links": "0.13.0-beta.333",
 		"@xterm/addon-webgl": "0.20.0-beta.332",
 		"@xterm/xterm": "6.1.0-beta.339",
+		"acorn": "^8.19.0",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"cmdk": "^1.1.1",
