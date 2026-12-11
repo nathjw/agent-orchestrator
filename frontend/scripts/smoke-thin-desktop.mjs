@@ -3656,7 +3656,7 @@ try {
    await expect(toggle).not.toBeChecked();
    const checkboxBox=await toggle.locator("..").boundingBox();
    const parsedBox=await inspector.getByRole("button",{name:"Parsed text",exact:true}).boundingBox();
-   assert.ok(parsedBox.x>=checkboxBox.x+checkboxBox.width&&parsedBox.x-checkboxBox.x-checkboxBox.width<=8,"Markdown checkbox must sit immediately before Parsed text");
+   assert.ok(checkboxBox.x>=parsedBox.x+parsedBox.width&&checkboxBox.x-parsedBox.x-parsedBox.width<=8,"Markdown checkbox must sit immediately after Parsed text");
    await toggle.focus();await page.keyboard.press("Space");
    await expect(toggle).toBeChecked();
    await expect(inspector.getByRole("heading",{name:"Workspace instructions",exact:true})).toBeVisible();
