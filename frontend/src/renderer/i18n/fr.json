@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Commandes Orchestrator",
+	"chat.aoCommands.requestStatus": "Commandes demandées ; l’état ci-dessus concerne l’ensemble de l’appel d’outil",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "Markdown brut",
 	"chat.memory.read": "Mémoire lue",
 	"chat.memory.reading": "Lecture de la mémoire",

@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Comandos de Orchestrator",
+	"chat.aoCommands.requestStatus": "Comandos solicitados; el estado de arriba se aplica a toda la llamada a la herramienta",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "Markdown sin formato",
 	"chat.memory.read": "Memoria leída",
 	"chat.memory.reading": "Leyendo memoria",
