@@ -224,6 +224,14 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 	limit := 4096
 	if input.Operation == "spawn" {
 		limit = 102400
+		// The queue accepts a 100 KiB human brief, then adds its saved workflow
+		// and attachment references. Reserve bounded space for that daemon-owned
+		// context without increasing the public spawn/message limits.
+		if m := input.ProducerMetadata; m != nil && m.SourceKind == domain.MessageSourceQueue &&
+			m.Intent == domain.MessageIntentTaskStartRequest && m.WorkItemID != "" &&
+			input.RequestID == domain.WorkQueueLeadRequestID(m.WorkItemID) {
+			limit += 4096
+		}
 	}
 	if strings.TrimSpace(input.Message) == "" || len(input.Message) > limit {
 		return domain.CoordinationWork{}, apierr.Invalid("WORK_PROMPT_REQUIRED", "Completion notifications require a nonempty prompt within the command's size limit; use --notify none for an empty agent", nil)

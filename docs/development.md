@@ -232,6 +232,10 @@ Run `go test ./internal/session_manager -run TestAssembledPromptBudgets -v` from
 The test bounds Orchestrator-owned text, excluding arbitrary project rules. The
 spawn/restore tests cover resolved policy and specialized workflows. Guide tests
 cover installed/API content parity and workflow details moved out of prompts.
+Queue launch tests also require the saved workflow in the durable initial task
+message, where approval checks can recognize publishing authority. Keep this
+coverage even though the standing prompt contains the same policy; replay must
+preserve already accepted messages and request hashes.
 
 For the visible guide-request row, use a separate desktop checkout with its own
 `npm ci`, then `npm --prefix frontend run thin:package` and
