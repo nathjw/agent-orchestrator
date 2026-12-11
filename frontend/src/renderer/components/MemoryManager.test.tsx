@@ -31,8 +31,8 @@ beforeEach(() => {
  mocks.post.mockResolvedValue({});
 });
 afterEach(() => vi.restoreAllMocks());
-function setup(projectId?: string) {
- const close = vi.fn(); const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+function setup(projectId?: string, cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })) {
+ const close = vi.fn();
  const view = render(<QueryClientProvider client={cache}><MemoryEditor target={{ hostId: "host-a", projectId }} close={close} /></QueryClientProvider>);
  return { close, cache, ...view };
 }
@@ -92,11 +92,20 @@ it("creates only after Save and deletes only after confirmation", async () => {
  await userEvent.click(screen.getByRole("button", { name: "Delete memory" }));
  await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/v1/memories/delete", { body: expect.objectContaining({ path: "new.md", revision: "version-2" }) }));
 });
-it("keeps inherited host memories read-only at project scope", async () => {
- setup("project-a"); await openIndex();
- expect(screen.getByRole("button", { name: "New memory" })).toBeDisabled();
- expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toHaveAttribute("readonly");
- expect(screen.getByText(/Manage it from the host/)).toBeVisible();
+it("opens inherited project memories at host scope", async () => {
+ setup("project-a"); fireEvent.change(await openIndex(), { target: { value: "shared fact" } });
+ expect(screen.getByRole("dialog", { name: "Host memories" })).toBeVisible();
+ expect(screen.getByText(/You are editing host memories/)).toBeVisible();
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/memories/file", { body: expect.objectContaining({ projectId: undefined, directory: "/memories", content: "shared fact" }) }));
+});
+it("rechecks a cached host collection before opening a project's new folder", async () => {
+ const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: Infinity } } });
+ cache.setQueryData(["memories", "host-a", "project-a"], { ...mocks.root });
+ mocks.root = { ...mocks.root, scope: "project", directory: "/new-project-memories" };
+ setup("project-a", cache); await openIndex();
+ expect(screen.getByRole("dialog", { name: "Project memories" })).toBeVisible();
+ expect(mocks.get).toHaveBeenCalledWith("/api/v1/memories/file", { params: { query: { projectId: "project-a", directory: "/new-project-memories", path: "MEMORY.md" } } });
 });
 it("uses a distinct project root for edits and explicit Git sync", async () => {
  mocks.root = { ...mocks.root, scope: "project", directory: "/project-memories", repository: true };

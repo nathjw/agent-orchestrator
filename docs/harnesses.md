@@ -254,6 +254,9 @@ and its Markdown files. A project with a distinct configured memory folder has
 its own **Project memories** action in project settings. Inherited folders and
 folders that resolve to the host's folder are edited at host level. Claude Code's
 native memory storage is not discovered or changed by this feature.
+You can also choose **Manage memories** from a host or project's **…** menu.
+The project shortcut opens its distinct collection or the shared host collection
+with a host-scope notice when it inherits the host folder.
 
 The editor uses the available window for raw Markdown and a rendered preview.
 Drag the file-list divider or focus it and use the arrow keys to resize the list;

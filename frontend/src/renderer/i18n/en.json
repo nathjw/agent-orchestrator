@@ -4266,7 +4266,7 @@
 	"memories.manager.disconnected": "Host disconnected. Your draft is kept here until you reconnect.",
 	"memories.manager.loading": "Loading memories…",
 	"memories.manager.rootChanged": "The configured memory folder changed. Copy your draft, then reopen the editor.",
-	"memories.manager.hostScope": "This collection is shared with the host. Manage it from the host’s Session defaults.",
+	"memories.manager.hostScope": "This project uses the host’s memory folder. You are editing host memories, shared with other projects that use this folder.",
 	"memories.manager.privateRepo": "Memories are important. We recommend a private Git repository for your personal memories. Make this folder the repository root and configure an upstream branch to enable backup and sync.",
 	"memories.manager.automaticSync": "Saved Markdown files are committed, pulled and pushed every 5 minutes while the daemon runs.",
 	"memories.manager.sync": "Commit & sync now",

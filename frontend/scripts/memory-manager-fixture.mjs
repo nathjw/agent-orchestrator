@@ -37,6 +37,7 @@ export function memoryManagerFixture() {
 }
 
 export async function verifyMemoryManager({ page, app, expect, evidence, openHostPanel, closeSettings, fixture, projectConfig }) {
+ const baseline = process.env.AO_THIN_SMOKE_MEMORY_LAYOUT_BASELINE === "1";
  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1600, 1100));
  await openHostPanel("Session defaults");
  await page.getByRole("button", { name: "Manage memories", exact: true }).click();
@@ -66,6 +67,25 @@ export async function verifyMemoryManager({ page, app, expect, evidence, openHos
  await expect.poll(() => fixture.writes.length).toBe(3);
  await editor.getByRole("button", { name: "Close", exact: true }).click();
  await page.getByRole("button", { name: "Back to sessions", exact: true }).click();
+ await page.getByRole("button", { name: "Host settings for ASB smoke", exact: true }).click();
+ await page.screenshot({ path: join(evidence, "memory-host-menu.png") });
+ if (baseline) { await page.keyboard.press("Escape"); await expect(page.getByRole("menu")).toHaveCount(0); }
+ else {
+  await page.getByRole("menuitem", { name: "Manage memories", exact: true }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await editor.getByRole("button", { name: "Close", exact: true }).click();
+ }
+ await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+ await page.screenshot({ path: join(evidence, "memory-project-menu.png") });
+ if (baseline) { await page.keyboard.press("Escape"); await expect(page.getByRole("menu")).toHaveCount(0); }
+ else {
+  await page.getByRole("menuitem", { name: "Manage memories", exact: true }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(editor.getByText(/You are editing host memories/)).toBeVisible();
+  await editor.getByRole("button", { name: "Close", exact: true }).click();
+ }
  await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
  await page.getByRole("menuitem", { name: "Project settings", exact: true }).click();
  await page.getByRole("button", { name: "Edit memory folder", exact: true }).click();
@@ -88,6 +108,13 @@ export async function verifyMemoryManager({ page, app, expect, evidence, openHos
  await page.evaluate(theme => { if (theme) document.documentElement.setAttribute("data-theme", theme); else document.documentElement.removeAttribute("data-theme"); }, theme);
  await projectEditor.getByRole("button", { name: "Close", exact: true }).click();
  await closeSettings();
+ if (!baseline) {
+  await page.getByRole("button", { name: "Actions for Smoke project on ASB smoke", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Manage memories", exact: true }).click();
+  await expect(projectEditor).toBeVisible();
+  await expect(projectEditor.getByText("/project/memories", { exact: true })).toBeVisible();
+  await projectEditor.getByRole("button", { name: "Close", exact: true }).click();
+ }
 }
 
 async function verifyMemoryLayout({ page, app, editor, markdown, expect, evidence }) {

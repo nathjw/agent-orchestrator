@@ -42,7 +42,7 @@ export function MemoryManager() {
  return target ? <MemoryEditor key={`${target.hostId}/${target.projectId ?? ""}`} target={target} close={close} /> : null;
 }
 
-export function MemoryEditor({ target: { hostId, projectId }, close }: { target: MemoryEditorTarget; close: () => void }) {
+export function MemoryEditor({ target: { hostId, projectId: requestedProjectId }, close }: { target: MemoryEditorTarget; close: () => void }) {
  const { t } = useTranslation();
  const { baseUrl } = useHostConnection(hostId);
  const connected = Boolean(baseUrl);
@@ -61,15 +61,21 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
  const [confirmation, setConfirmation] = useState<{ text: string; delete?: boolean; accept: () => void; cancel?: () => void } | null>(null);
  const dirty = creating || (file !== null && draft !== file.content);
  const collection = useQuery({
-  queryKey: ["memories", hostId, projectId ?? ""], enabled: connected,
+  queryKey: ["memories", hostId, requestedProjectId ?? ""], enabled: connected,
   queryFn: async () => {
-   const { data, error } = await clientForHost(hostId).GET("/api/v1/memories", { params: { query: { projectId } } });
+   const { data, error } = await clientForHost(hostId).GET("/api/v1/memories", { params: { query: { projectId: requestedProjectId } } });
    if (error) throw error;
    return data;
   },
+  refetchOnMount: "always",
   refetchInterval: 30_000,
  });
- const root = collection.data;
+ // A menu can reopen immediately after settings changed. Do not expose a
+ // cached collection for editing until this opening confirms its current root.
+ const root = collection.isFetchedAfterMount ? collection.data : undefined;
+ // Inherited and physically shared folders are managed at host scope, even
+ // when opened from a project's menu. The daemon decides physical identity.
+ const projectId = root?.scope === "host" ? undefined : requestedProjectId;
  // Capture the root with the opened file: changing settings cannot redirect Save.
  const [openedDirectory, setOpenedDirectory] = useState("");
  const rootChanged = Boolean(openedDirectory && root && openedDirectory !== root.directory);
@@ -166,9 +172,9 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
      {collection.error && <p role="alert" className="pb-3 text-error">{apiErrorMessage(collection.error)}</p>}
      {error && <p role="alert" className="pb-3 text-error">{error}</p>}
      {rootChanged && <p role="alert" className="pb-3 text-error">{t("memories.manager.rootChanged")}</p>}
-     {projectId && root?.scope === "host" && <p className="pb-3 text-muted-foreground">{t("memories.manager.hostScope")}</p>}
+     {requestedProjectId && root?.scope === "host" && <p className="pb-3 text-muted-foreground">{t("memories.manager.hostScope")}</p>}
     </div>
-    {collection.isLoading ? <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="size-4 animate-spin" />{t("memories.manager.loading")}</div> : root?.directory ? <>
+    {collection.isLoading || (!collection.isFetchedAfterMount && collection.isFetching) ? <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="size-4 animate-spin" />{t("memories.manager.loading")}</div> : root?.directory ? <>
      <ResizablePanelGroup className="min-h-0 flex-1 border-y border-border" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
       <ResizablePanel id="memory-files" defaultSize="30%" minSize="20%" maxSize="60%">
       <nav aria-label={t("memories.manager.files")} className="flex h-full min-w-0 flex-col bg-muted/30">

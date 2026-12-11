@@ -1,4 +1,5 @@
 import { MemoryManager } from "../../renderer/components/MemoryManager";
+import { useMemoryEditorStore } from "../../renderer/stores/memory-editor-store";
 import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
 import { ThinNotifications } from "./NotificationNavigation";
@@ -319,6 +320,7 @@ export function ThinShell() {
  onArtifacts={(projectId,target)=>afterDefaultsSaved(()=>{setPanel(null);closeSettings();setSelectedHost(target);thinRouter.history.push(projectId===STANDALONE_WORKSPACE_ID?`/host/${encodeURIComponent(target)}/artifacts`:`/host/${encodeURIComponent(target)}/project/${encodeURIComponent(projectId)}/artifacts`);})}
 					onNewSession={newSession}
 					onProjectSettings={(projectId, target) => useUiStore.getState().openProjectSettings(projectId, target)}
+					onMemories={(hostId, projectId) => useMemoryEditorStore.getState().open({ hostId, projectId })}
 					onArchiveProject={(projectId, target) => afterDefaultsSaved(() => setArchiveTarget({ projectId, hostId: target }))}
 					onSessionArchive={(projectId, target) => afterDefaultsSaved(() => useUiStore.getState().openArchive({ projectId, hostId: target }))}
 					onArchiveCompleted={(projectId, target) => afterDefaultsSaved(() => setArchiveCompletedTarget({ projectId, hostId: target }))}

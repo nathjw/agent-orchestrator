@@ -53,6 +53,7 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onSession: vi.fn(),
 		onNewSession: vi.fn(),
 		onProjectSettings: vi.fn(),
+		onMemories: vi.fn(),
 		onArchiveProject: vi.fn(),
 		onSessionArchive: vi.fn(),
 		onArchiveCompleted: vi.fn(),
@@ -182,7 +183,7 @@ it.each([
 	fireEvent.keyDown(screen.getByRole("button", { name: "Host settings for Host A" }), { key: "Enter" });
 	const menu = await screen.findByRole("menu");
 	expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-		"New project", "Project defaults", "Work item defaults", "Session defaults", "Archive", "Harnesses",
+		"New project", "Project defaults", "Work item defaults", "Session defaults", "Manage memories", "Archive", "Harnesses",
 	]);
 	fireEvent.click(within(menu).getByRole("menuitem", { name: label }));
 	expect(props.onPanel).toHaveBeenCalledWith(panel, "a");
@@ -196,6 +197,26 @@ it("keeps a collapsed offline host's settings menu available", async () => {
 	fireEvent.click(await screen.findByRole("menuitem", { name: "Harnesses" }));
 	expect(props.onPanel).toHaveBeenCalledWith("harnesses", "b");
 	expect(screen.getByRole("button", { name: "Toggle Host B" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each([
+	["Host settings for Host A", undefined],
+	["Actions for Project A on Host A", "shared-id"],
+])("opens memories from %s on that host", async (trigger, projectId) => {
+	const props = setup();
+	fireEvent.keyDown(screen.getByRole("button", { name: trigger }), { key: "Enter" });
+	fireEvent.click(await screen.findByRole("menuitem", { name: "Manage memories" }));
+	if (projectId) expect(props.onMemories).toHaveBeenCalledWith("a", projectId);
+	else expect(props.onMemories).toHaveBeenCalledWith("a");
+});
+
+it.each(["Host settings for Host B", "Actions for Project B on Host B"])("disables memory management for offline %s", async trigger => {
+	const props = setup({ hosts: [{ hostId: "b", label: "Host B", url: "https://b.test", status: "offline" }] });
+	fireEvent.keyDown(screen.getByRole("button", { name: trigger }), { key: "Enter" });
+	const action = await screen.findByRole("menuitem", { name: "Manage memories" });
+	expect(action).toHaveAttribute("aria-disabled", "true");
+	fireEvent.click(action);
+	expect(props.onMemories).not.toHaveBeenCalled();
 });
 
 it("puts board, work queue, artifacts and the orchestrator before status-ordered tasks and collapses completed work", () => {
