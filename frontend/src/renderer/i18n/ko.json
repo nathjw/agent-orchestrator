@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Orchestrator 명령",
+	"chat.aoCommands.requestStatus": "요청된 명령입니다. 위 상태는 전체 도구 호출에 적용됩니다",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "원본 Markdown",
 	"chat.memory.read": "메모리 읽음",
 	"chat.memory.reading": "메모리 읽는 중",

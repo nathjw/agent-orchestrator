@@ -6,7 +6,6 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
@@ -88,8 +87,8 @@ describe("orchestrator worker updates", () => {
 		};
 		renderOrchestrator([automation("t1", 1, "Check current usage."), spawn, reply("t1", 1, "Worker started."), action], vi.fn(), workspaces);
 
-		// The agents a turn spawned fold with its work.
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		// AO requests and the agents they spawned remain visible.
+		expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
 		const group = screen.getByRole("button", { name: "Spawned 1 agent" });
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 		expect(group).toHaveAttribute("aria-expanded", "true");
@@ -161,7 +160,7 @@ describe("orchestrator worker updates", () => {
 			detail: { action: "session.spawned", operationId: "proj-289", targetSessionId: "proj-289" },
 		};
 		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, reply("t1", 1, "Started."), action]);
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
 		expect(screen.getByRole("button", { name: "Spawned 1 agent" })).toBeInTheDocument();
 		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
 	});
@@ -190,7 +189,7 @@ describe("orchestrator worker updates", () => {
 			detail: { command: "ao spawn --project proj", output: 'spawned session proj-288 "Audit" (idle)' },
 		};
 		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, reply("t1", 1, "Started.")], vi.fn(), workspaces);
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
+		expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
 		const line = screen.getByText(label).parentElement;
 		expect(line?.querySelector(".animate-spin") !== null).toBe(spinning);
 	});
@@ -222,7 +221,7 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByText("Checked its logs.")).toBeInTheDocument();
 		expect(screen.getByText("Should it load over the tunnel?")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
+		expect(screen.getByRole("list", { name: "Orchestrator commands" })).toHaveTextContent("ao session logs proj-286");
 	});
 
 	it("draws an older worker message that names its sender only in its prefix as a row titled by the sender ID", () => {

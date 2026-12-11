@@ -1,4 +1,7 @@
 {
+ "chat.aoCommands.label": "Orchestrator commands",
+ "chat.aoCommands.requestStatus": "Requested commands; the status above applies to the whole tool call",
+ "chat.aoCommands.badge": "AO",
  "chat.memory.raw": "Raw Markdown",
  "chat.memory.read": "Read memory",
  "chat.memory.reading": "Reading memory",

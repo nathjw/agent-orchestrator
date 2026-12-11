@@ -247,6 +247,18 @@ outside the repository. The topic and request status remain visible in Chat;
 the normal disclosure shows the command, content revision and output. Shell
 parsing recognizes direct commands and standard wrappers, not arbitrary scripts.
 
+For visible AO command requests, run the same isolated desktop fixture with
+`AO_THIN_SMOKE_AO_COMMANDS_ONLY=1`; add `AO_THIN_SMOKE_GUIDES_BASELINE=1` for
+base captures. It covers guide calls in mixed chains and multiple shell calls
+inside `functions.exec`, including repeated commands, running/failed states and
+expanded output. Every detected invocation stays outside the work folds. These
+are static command requests, not per-command execution results: a conditional
+branch might not run, and a loop may execute more than once. The status belongs
+to the enclosing tool call. Detection reads known tool inputs, shell chains,
+pipelines, wrappers, inline shells and command substitutions, plus literal shell
+arguments in composite JavaScript. It does not evaluate dynamic JavaScript,
+resolve shell aliases/variables or inspect external script files.
+
 For memory-read rows, use a separate desktop checkout with its own dependencies,
 package it, then run `AO_THIN_SMOKE_MEMORY_READS_ONLY=1 npm --prefix frontend run thin:smoke`.
 The disposable authenticated fixture checks completed, running, failed and missing-file

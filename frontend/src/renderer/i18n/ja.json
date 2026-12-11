@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Orchestrator コマンド",
+	"chat.aoCommands.requestStatus": "要求されたコマンド。上のステータスはツール呼び出し全体に適用されます",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "Markdown ソース",
 	"chat.memory.read": "メモリを読み取りました",
 	"chat.memory.reading": "メモリを読み取り中",

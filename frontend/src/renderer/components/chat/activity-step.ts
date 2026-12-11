@@ -1036,6 +1036,97 @@ function mainSegment(command: string): Segment | undefined {
 	return workSegment(commandSegments(command));
 }
 
+/** Every explicit AO invocation, including pipeline stages and nested shells.
+ * These are requests in source order, not proof that each branch executed.
+ */
+export function orchestratorShellCommands(command: string, depth = 0): string[] {
+	if (depth > 8 || command.length > 262144) return [];
+	const commands: string[] = [];
+	for (const line of logicalLines(command)) {
+		let words: Word[] = [];
+		const flush = () => {
+			const segment = toSegment(words);
+			const invocation = segment?.binary === "ao" ? words.slice(words.findIndex(word => word.text === segment.binaryPath) + 1) : [];
+			// The outer shell expands these spans before passing its script argument
+			// to the inner shell. Mask just those occurrences during recursion, then
+			// restore their source spelling in displayed requests. Never deduplicate
+			// by text: two identical substitutions are still two written calls.
+			let prefix = "__ao_expansion_";
+			while (line.includes(prefix)) prefix = `_${prefix}`;
+			const expanded = new Map<string, string>();
+			const innerWords = words.map(word => {
+				const raw = word.raw ?? "";
+				const spans = shellSubstitutions(raw);
+				let masked = "", offset = 0;
+				for (const span of spans) {
+					commands.push(...orchestratorShellCommands(span.source, depth + 1));
+					const marker = `${prefix}${expanded.size}__`;
+					expanded.set(marker, raw.slice(span.start, span.end));
+					masked += raw.slice(offset, span.start) + marker;
+					offset = span.end;
+				}
+				if (spans.length === 0) return word;
+				masked += raw.slice(offset);
+				return { ...word, raw: masked, text: unquote(masked) };
+			});
+			words = [];
+			if (!segment) return;
+			if (segment.binary === "ao") {
+				commands.push(["ao", ...invocation.map(word => word.raw ?? word.text)].join(" "));
+			} else if (SHELLS.has(segment.binary)) {
+				const args = toSegment(innerWords)?.args ?? [];
+				const flag = args.findIndex(arg => /^-[a-z]*c[a-z]*$/.test(arg));
+				if (flag >= 0 && args[flag + 1]) {
+					for (let request of orchestratorShellCommands(args[flag + 1]!, depth + 1)) {
+						for (const [marker, source] of expanded) request = request.replaceAll(marker, source);
+						commands.push(request);
+					}
+				}
+			}
+		};
+		for (const word of tokenize(line)) {
+			if (word.operator) flush();
+			else words.push(word);
+		}
+		flush();
+	}
+	return commands;
+}
+
+/** Only executable substitutions, never the same bytes inside single quotes. */
+function shellSubstitutions(raw: string): { source: string; start: number; end: number }[] {
+	const sources: { source: string; start: number; end: number }[] = [];
+	let quote = "";
+	for (let i = 0; i < raw.length; i += 1) {
+		const char = raw[i];
+		if (quote === "'") {
+			if (char === "'") quote = "";
+			continue;
+		}
+		if (char === "\\") { i += 1; continue; }
+		if (char === "'" && !quote) { quote = "'"; continue; }
+		if (char === '"') { quote = quote ? "" : '"'; continue; }
+		if (char !== "$" || raw[i + 1] !== "(") continue;
+		let end = i + 2, nesting = 1, innerQuote = "";
+		for (; end < raw.length; end += 1) {
+			const inner = raw[end];
+			if (innerQuote) {
+				if (inner === innerQuote) innerQuote = "";
+				else if (inner === "\\" && innerQuote !== "'") end += 1;
+			} else if (inner === "\\") end += 1;
+			else if (inner === "'" || inner === '"') innerQuote = inner;
+			else if (inner === "(") nesting += 1;
+			else if (inner === ")" && --nesting === 0) break;
+		}
+		if (nesting === 0) {
+			// Arithmetic expansion is not a shell command.
+			if (raw[i + 2] !== "(") sources.push({ source: raw.slice(i + 2, end), start: i, end: end + 1 });
+			i = end;
+		}
+	}
+	return sources;
+}
+
 /**
  * The segment that names a chain. `git add . && git commit && git push` pushed,
  * and `rm -rf dist && npm run build` built, so the last segment that changes or
@@ -1096,7 +1187,7 @@ function logicalLines(command: string): string[] {
 		quote = scanned.quote;
 		heredoc = HEREDOC_START.exec(scanned.text)?.[1];
 		const text = scanned.text.trimEnd();
-		if (quote) line += `${scanned.text} `;
+		if (quote) line += `${scanned.text}\n`;
 		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;
 		else if (/(?:&&|\|)$/.test(text)) line += `${text} `;
 		else {
@@ -1129,7 +1220,7 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 	return { text, quote };
 }
 
-type Word = { text: string; operator?: boolean; quoted?: boolean };
+type Word = { text: string; raw?: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
 
@@ -1138,10 +1229,10 @@ function tokenize(line: string): Word[] {
 	// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
 	// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
 	// background".
-	for (const raw of line.match(/&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g) ?? []) {
+	for (const raw of line.match(/&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|\\.|[^\s|;&()"'\\])+/g) ?? []) {
 		if (OPERATORS.has(raw)) words.push({ text: raw, operator: true });
 		// A word that opens with a quote is literal text: `">"` is a pattern, not a redirect.
-		else words.push({ text: unquote(raw), quoted: /^["']/.test(raw) });
+		else words.push({ text: unquote(raw), raw, quoted: /^["']/.test(raw) });
 	}
 	return words;
 }
@@ -1182,6 +1273,7 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 	let index = 0;
 	while (index < words.length) {
 		const word = words[index]!;
+		const wrapper = binaryName(word);
 		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) {
 			index += 1;
 			continue;
@@ -1191,12 +1283,12 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 			index += 1;
 			continue;
 		}
-		if (word === "command" && words[index + 1] && !words[index + 1]!.startsWith("-")) {
-			index += 1;
+		if (wrapper === "command" && words[index + 1] && (words[index + 1] === "--" || !words[index + 1]!.startsWith("-"))) {
+			index += words[index + 1] === "--" ? 2 : 1;
 			continue;
 		}
-		if (WRAPPERS.has(word)) {
-			const valueFlags = WRAPPER_VALUE_FLAGS[word];
+		if (WRAPPERS.has(wrapper)) {
+			const valueFlags = WRAPPER_VALUE_FLAGS[wrapper];
 			index += 1;
 			// `env -i FOO=1 cmd`, `timeout -s KILL 30 cmd`, `sudo -u postgres psql`: skip the
 			// wrapper's own flags, the values they take, and a duration.

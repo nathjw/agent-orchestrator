@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Orchestrator-Befehle",
+	"chat.aoCommands.requestStatus": "Angeforderte Befehle; der Status oben gilt für den gesamten Werkzeugaufruf",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "Markdown-Quelltext",
 	"chat.memory.read": "Erinnerung gelesen",
 	"chat.memory.reading": "Erinnerung wird gelesen",

@@ -113,7 +113,7 @@ it.each([
 	expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
 	expect(view.container.querySelector('[data-chat-activity-id="routine-after"]')).toBeNull();
 	await userEvent.click(message);
-	await waitFor(() => expect(screen.getByText(command)).toBeVisible());
+	await waitFor(() => expect(screen.getByText(command, { selector: "pre" })).toBeVisible());
 	expect(screen.getByText("Message delivered to cross-check")).toBeVisible();
 	await userEvent.click(worked);
 	expect(screen.getAllByRole("button", { name: /Messaged session cross-check/ })).toHaveLength(1);
@@ -121,9 +121,7 @@ it.each([
 });
 
 it.each([
-	"ao send --help",
 	"echo 'ao send --session cross-check --message hello'",
-	"ao session get cross-check --transcript 50 --json",
 ] as const)("still folds routine commands that do not send a session message: %s", (command) => {
 	const { container } = renderChat(<ChatWorkspace snapshot={snapshot([activity({ activityKind: "command", detail: { command } })])} />);
 	expect(container.querySelector('[data-chat-activity-id="notice"]')).toBeNull();
@@ -219,6 +217,45 @@ it.each(["coordination", "artifacts"])("keeps guide %s visible with its result a
  expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
  await userEvent.click(row);
  await waitFor(() => expect(screen.getByText("Guide procedure and revision")).toBeVisible());
- expect(screen.getByText(command)).toBeVisible();
+ expect(screen.getByText(command, { selector: "pre" })).toBeVisible();
  expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+});
+
+
+it.each([
+	"ao send --help",
+	"ao session get cross-check --transcript 50 --json",
+	"cat README.md && ao guide review --json && git status",
+	"bash -lc 'git status\nao guide review'",
+	"printf input | ao render --stdin",
+])("keeps AO use visible outside both work folds: %s", async command => {
+	const event = activity({ activityKind: "command", detail: { command, output: "call output" } });
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([event], "running")} />);
+	expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
+	view.rerender(<ChatWorkspace snapshot={snapshot([event])} />);
+	expect(await screen.findByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+	const list = screen.getByRole("list", { name: "Orchestrator commands" });
+	expect(list).toBeVisible();
+	expect(list.closest("[data-turn-worked]")).toBeNull();
+	const row = view.container.querySelector('[data-chat-activity-id="notice"]')!;
+	await userEvent.click(row.querySelector("button")!);
+	await waitFor(() => expect(screen.getByText("call output")).toBeVisible());
+});
+
+it("shows every composite tool request, retaining duplicates and one output disclosure", async () => {
+	const event = activity({ activityKind: "mcp_tool", detail: { toolName: "functions.exec", input: 'await tools.exec_command({cmd: "ao guide review --json; ao session ls; ao session ls"})', result: "combined output" } });
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([event])} />);
+	const list = screen.getByRole("list", { name: "Orchestrator commands" });
+	expect(list).toBeVisible();
+	expect(list.querySelectorAll("li")).toHaveLength(3);
+	expect(list.closest("[data-turn-worked]")).toBeNull();
+	await userEvent.click(view.container.querySelector('[data-chat-activity-id="notice"] button')!);
+	await waitFor(() => expect(screen.getByText("combined output")).toBeVisible());
+});
+
+it("keeps AO requests visible beside a collapsed memory read", () => {
+	const event = activity({ activityKind: "command", detail: { command: "cat /memories/MEMORY.md; ao guide review --json" }, memoryRead: { sessionId: "fixture", paths: ["/memories/MEMORY.md"] } });
+	renderChat(<ChatWorkspace snapshot={snapshot([event])} />);
+	expect(screen.getByTestId("memory-read-row").querySelector("button")).toHaveAttribute("aria-expanded", "false");
+	expect(screen.getByRole("list", { name: "Orchestrator commands" })).toBeVisible();
 });

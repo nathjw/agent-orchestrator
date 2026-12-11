@@ -1,4 +1,7 @@
 {
+	"chat.aoCommands.label": "Orchestrator 命令",
+	"chat.aoCommands.requestStatus": "请求的命令；上方状态适用于整个工具调用",
+	"chat.aoCommands.badge": "AO",
 	"chat.memory.raw": "原始 Markdown",
 	"chat.memory.read": "已读取记忆",
 	"chat.memory.reading": "正在读取记忆",
