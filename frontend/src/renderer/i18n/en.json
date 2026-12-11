@@ -4283,6 +4283,8 @@
 	"memories.manager.keepEditing": "Keep editing",
 	"memories.manager.discard": "Discard changes",
 	"memories.manager.files": "Memory files",
+	"memories.manager.wrapNames": "Show full file names",
+	"memories.manager.resizeSidebar": "Resize memory file list",
 	"memories.manager.filename": "Memory filename",
 	"memories.manager.filenameExample": "memory-name.md",
 	"memories.manager.previewLabel": "Markdown preview",

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MemoryEditor } from "./MemoryManager";
 
 const mocks = vi.hoisted(() => ({
@@ -18,12 +18,19 @@ vi.mock("./MarkdownEditor", () => ({ MarkdownEditor: ({ value, onChange, readOnl
 vi.mock("./markdown/MarkdownExternalLink", () => ({ MarkdownExternalLink: ({ children }: { children: React.ReactNode }) => <span>{children}</span> }));
 
 beforeEach(() => {
+ // JSDOM places every element at (0, 0); keep the resize hit area away from
+ // synthetic button clicks. Actual drag/keyboard resizing is covered in Electron.
+ const rect = HTMLElement.prototype.getBoundingClientRect;
+ vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+  return this.dataset.slot === "resizable-handle" ? new DOMRect(400, 0, 1, 600) : rect.call(this);
+ });
  vi.clearAllMocks(); mocks.connected = true;
  mocks.root = { directory: "/memories", scope: "host", files: ["MEMORY.md", "fact.md"], repository: false, syncError: "", lastSync: "" };
  mocks.get.mockImplementation(async (path, options) => path === "/api/v1/memories" ? { data: { ...mocks.root } } : { data: { path: options.params.query.path, content: "# Original", revision: "version-1" } });
  mocks.put.mockImplementation(async (_path, { body }) => ({ data: { path: body.path, content: body.content, revision: "version-2" } }));
  mocks.post.mockResolvedValue({});
 });
+afterEach(() => vi.restoreAllMocks());
 function setup(projectId?: string) {
  const close = vi.fn(); const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
  const view = render(<QueryClientProvider client={cache}><MemoryEditor target={{ hostId: "host-a", projectId }} close={close} /></QueryClientProvider>);

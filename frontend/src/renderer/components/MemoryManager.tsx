@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { useDefaultLayout } from "react-resizable-panels";
 import type { components } from "../../api/schema";
 import { clientForHost, labelForHost } from "../lib/host-clients";
 import { apiErrorMessage } from "../lib/api-client";
@@ -11,13 +12,14 @@ import { useHostConnection } from "../hooks/useHostConnection";
 import { useMemoryEditorStore, type MemoryEditorTarget } from "../stores/memory-editor-store";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { BookOpen, GitBranch, Plus, RefreshCw, Search, Trash2, Info, Save, Loader2 } from "./app-icons";
+import { BookOpen, GitBranch, Plus, RefreshCw, Search, Trash2, Info, Save, Loader2, WrapText } from "./app-icons";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 import { Pressable } from "./ui/pressable";
 import { CloseButton } from "./ui/close-button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { cn } from "../lib/utils";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, settingsDialogContentClass, settingsDialogHeaderClass, settingsDialogFooterClass } from "./ui/dialog";
@@ -49,6 +51,8 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
  const [name, setName] = useState("");
  const [creating, setCreating] = useState(false);
  const [search, setSearch] = useState("");
+ const [wrapNames, setWrapNames] = useState(false);
+ const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "memory-editor-layout", onlySaveAfterUserInteractions: true });
  const [editorVersion, setEditorVersion] = useState(0);
  const [operation, setOperation] = useState<"load" | "save" | "delete" | "sync">("load");
  const [preview, setPreview] = useState(false);
@@ -137,7 +141,7 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
  return <>
   <Dialog open onOpenChange={open => { if (!open) guard(close); }}>
    <DialogContent
-    className={cn(settingsDialogContentClass, "h-[85svh] w-[min(72rem,calc(100vw-var(--space-8)))]")}
+    className={cn(settingsDialogContentClass, "h-[calc(100svh-var(--space-4))] max-h-[calc(100svh-var(--space-4))] w-[calc(100vw-var(--space-4))]")}
     showCloseButton={false}
     onInteractOutside={event => event.preventDefault()}
     onKeyDownCapture={event => {
@@ -165,22 +169,26 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
      {projectId && root?.scope === "host" && <p className="pb-3 text-muted-foreground">{t("memories.manager.hostScope")}</p>}
     </div>
     {collection.isLoading ? <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="size-4 animate-spin" />{t("memories.manager.loading")}</div> : root?.directory ? <>
-     <div className="flex min-h-0 flex-1 border-y border-border">
-      <nav aria-label={t("memories.manager.files")} className="flex w-48 shrink-0 flex-col bg-muted/30 sm:w-56">
+     <ResizablePanelGroup className="min-h-0 flex-1 border-y border-border" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged}>
+      <ResizablePanel id="memory-files" defaultSize="30%" minSize="20%" maxSize="60%">
+      <nav aria-label={t("memories.manager.files")} className="flex h-full min-w-0 flex-col bg-muted/30">
        <div className="space-y-3 border-b border-border p-3">
         <Button variant="secondary" className="w-full" disabled={!canWrite} onClick={() => create()}><Plus aria-hidden="true" />{t("memories.manager.new")}</Button>
-        <div className="relative"><Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input className="h-control-form pl-8 text-xs" aria-label={t("memories.manager.search")} placeholder={t("memories.manager.search")} value={search} onChange={event => setSearch(event.target.value)} /></div>
+        <div className="flex items-center gap-2"><div className="relative min-w-0 flex-1"><Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" /><Input className="h-control-form pl-8 text-xs" aria-label={t("memories.manager.search")} placeholder={t("memories.manager.search")} value={search} onChange={event => setSearch(event.target.value)} /></div><Button variant="quiet" size="icon" aria-label={t("memories.manager.wrapNames")} title={t("memories.manager.wrapNames")} aria-pressed={wrapNames} onClick={() => setWrapNames(value => !value)}><WrapText aria-hidden="true" /></Button></div>
        </div>
        <div className="settings-thin-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto p-2">
         {!root.files.includes("MEMORY.md") && <Button variant="quiet" className="w-full justify-start" disabled={!canWrite} onClick={() => create("MEMORY.md")}><BookOpen aria-hidden="true" />{t("memories.manager.createIndex")}</Button>}
         {filteredFiles.map(path => <Pressable key={path} aria-current={file?.path === path ? "page" : undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm disabled:opacity-50")} disabled={busy || !connected} title={path} onClick={() => guard(() => void load(path))}>
          <NavRowHighlight active={file?.path === path} disabled={busy || !connected} />
-         <span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2"><WorkspaceEntryIcon kind="file" name={path} /><span className="truncate">{path === "MEMORY.md" ? t("memories.manager.indexTitle") : path}</span>{file?.path === path && dirty && <span aria-hidden="true" className="ml-auto size-1.5 shrink-0 rounded-full bg-foreground" />}</span>
+         <span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2"><WorkspaceEntryIcon kind="file" name={path} /><span className={cn("min-w-0 text-left", wrapNames ? "whitespace-normal break-all" : "truncate")}>{path === "MEMORY.md" ? t("memories.manager.indexTitle") : path}</span>{file?.path === path && dirty && <span aria-hidden="true" className="ml-auto size-1.5 shrink-0 rounded-full bg-foreground" />}</span>
         </Pressable>)}
         {filteredFiles.length === 0 && search && <p className="px-2.5 py-4 text-xs text-muted-foreground">{t("memories.manager.noMatches")}</p>}
        </div>
       </nav>
-      <div className="flex min-w-0 flex-1 flex-col border-l border-border bg-background">
+      </ResizablePanel>
+      <ResizableHandle withHandle aria-label={t("memories.manager.resizeSidebar")} className="focus-visible:ring-2 focus-visible:ring-ring focus-visible:z-10" />
+      <ResizablePanel id="memory-document" minSize="40%">
+      <div className="flex h-full min-w-0 flex-col bg-background">
        {file || creating ? <>
         <div className="flex min-h-12 items-center gap-3 px-4 py-3">
          <WorkspaceEntryIcon kind="file" name={name || "memory.md"} />
@@ -201,7 +209,7 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
          <TabsContent value="raw" forceMount hidden={preview} className="min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden">
           <MarkdownEditor key={editorVersion} filePath={file?.path ?? "memory.md"} ariaLabel={t("memories.manager.markdown")} value={draft} onChange={setDraft} readOnly={!editable || busy || rootChanged} />
          </TabsContent>
-         <TabsContent value="preview" className="settings-thin-scrollbar min-h-0 flex-1 overflow-auto bg-(--document-canvas)">
+         <TabsContent value="preview" data-markdown-full-width="true" className="settings-thin-scrollbar min-h-0 flex-1 overflow-auto bg-(--document-canvas)">
           <div className="markdown-body ao-markdown min-h-full" aria-label={t("memories.manager.previewLabel")}><Markdown remarkPlugins={[remarkGfm]} components={{
            img: ({ alt }) => <span>{alt ?? t("memories.manager.image")}</span>,
            a: ({ href, children }) => {
@@ -215,7 +223,8 @@ export function MemoryEditor({ target: { hostId, projectId }, close }: { target:
         <p className="border-t border-border px-4 py-2 text-xs leading-relaxed text-muted-foreground">{t("memories.manager.indexHelp")}</p>
        </> : <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground"><BookOpen aria-hidden="true" className="size-8 opacity-60" /><p className="max-w-xs text-sm leading-relaxed">{t("memories.manager.select")}</p></div>}
       </div>
-     </div>
+      </ResizablePanel>
+     </ResizablePanelGroup>
      <div className={cn(settingsDialogFooterClass, "items-center justify-start gap-3 border-t-0 py-3")}>
       {root.repository ? <>
        <GitBranch aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />

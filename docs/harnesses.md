@@ -255,7 +255,10 @@ its own **Project memories** action in project settings. Inherited folders and
 folders that resolve to the host's folder are edited at host level. Claude Code's
 native memory storage is not discovered or changed by this feature.
 
-The editor offers raw Markdown and a rendered preview. **Save** explicitly writes
+The editor uses the available window for raw Markdown and a rendered preview.
+Drag the file-list divider or focus it and use the arrow keys to resize the list;
+its width is remembered. **Show full file names** wraps long paths.
+**Save** explicitly writes
 a file; typing never writes to disk. New files and deletions do not automatically
 rewrite the index. Update `MEMORY.md` links explicitly. File switching, closing,
 navigation and desktop close/reload warn about unsaved edits. Disconnection keeps
