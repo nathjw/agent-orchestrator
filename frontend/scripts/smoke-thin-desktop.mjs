@@ -1219,7 +1219,7 @@ try {
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
  if (inspectionFocus) {
-  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
+  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
   await verifyInspection();
   return;
  }
