@@ -735,7 +735,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Set an origin remote for the child repositories marked below before importing this workspace.")).toBeInTheDocument();
 		expect(screen.getByText("app")).toBeInTheDocument();
 		expect(screen.getByText("Setup required")).toBeInTheDocument();
-		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+		expect(screen.getByRole("checkbox", { name: "Include app" })).toBeDisabled();
 		expect(screen.queryByRole("textbox", { name: "Origin remote URL" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
 		expect(apiMocks.POST).toHaveBeenCalledTimes(1);
@@ -1301,6 +1301,37 @@ describe("CreateProjectFlow project import validation", () => {
 		});
 	});
 
+	it("lets users select workspace repositories and prevents an empty selection", async () => {
+		const user = userEvent.setup();
+		const onCreateProject = vi.fn(async () => undefined);
+		apiMocks.POST.mockResolvedValueOnce({ data: {
+			...projectValidation("/repo/project", {
+				root: { isRepo: false, hasCommit: false, hasOrigin: false, needsGitInit: true },
+				childRepos: ["app", "api", "docs"].map((name) => ({
+					repoPath: `/repo/project/${name}`, isRepo: true, hasCommit: true, hasOrigin: name !== "docs",
+					isEmptyFolder: false, needsGitInit: false, requiredActions: name === "docs" ? ["set_remote"] : [], blockingErrors: [],
+				})),
+			}), importKind: "workspace",
+		} });
+		renderChooseFlow({ onCreateProject });
+		await openSource(user, "Open a workspace");
+		expect(screen.getByRole("checkbox", { name: "Include app" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Include api" })).toBeChecked();
+		expect(screen.getByRole("checkbox", { name: "Include docs" })).toBeDisabled();
+		expect(screen.getByRole("checkbox", { name: "Include docs" })).not.toBeChecked();
+		await user.click(screen.getByRole("button", { name: "Clear selection" }));
+		expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+		expect(screen.getByText("Select at least one repository to continue.")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Select all" }));
+		await user.click(screen.getByRole("checkbox", { name: "Include api" }));
+		expect(screen.getByText("1 of 2 repositories selected")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Continue" }));
+		await user.click(await screen.findByRole("button", { name: "Submit agents" }));
+		await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith(expect.objectContaining({
+			path: "/repo/project", asWorkspace: true, workspaceRepoNames: ["app"],
+		})));
+	});
+
 	it("registers a validated workspace without a client-side branch override", async () => {
 		const user = userEvent.setup();
 		const onCreateProject = vi.fn(async () => undefined);
@@ -1327,6 +1358,7 @@ describe("CreateProjectFlow project import validation", () => {
 			expect(onCreateProject).toHaveBeenCalledWith({
 				path: "/repo/project",
 				asWorkspace: true,
+				workspaceRepoNames: ["app"],
 				workerAgent: "codex",
 				orchestratorAgent: "codex",
 			}),

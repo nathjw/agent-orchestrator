@@ -29,13 +29,36 @@ var workspaceRootIgnoreDenylist = []string{
 	"temp/",
 }
 
-func prepareWorkspaceProject(ctx context.Context, parent string, projectID domain.ProjectID, registeredAt time.Time) ([]domain.WorkspaceRepoRecord, error) {
+func prepareWorkspaceProject(ctx context.Context, parent string, projectID domain.ProjectID, registeredAt time.Time, selectedNames []string) ([]domain.WorkspaceRepoRecord, error) {
 	if err := validateWorkspaceParent(ctx, parent); err != nil {
 		return nil, err
 	}
 	children, err := detectWorkspaceChildren(ctx, parent, projectID, registeredAt)
 	if err != nil {
 		return nil, err
+	}
+	// Ignore every discovered child in the parent, including those excluded from
+	// registration, so git add cannot capture an unselected repository.
+	allChildren := children
+	if selectedNames != nil {
+		if len(selectedNames) == 0 {
+			return nil, apierr.Invalid("WORKSPACE_SELECTION_INVALID", "Select at least one ready repository for the workspace", nil)
+		}
+		byName := make(map[string]domain.WorkspaceRepoRecord, len(children))
+		for _, child := range children {
+			byName[child.Name] = child
+		}
+		children = nil
+		seen := make(map[string]bool, len(selectedNames))
+		for _, name := range selectedNames {
+			child, ok := byName[name]
+			if !ok || seen[name] || child.GitStatus != domain.GitStatusReady {
+				return nil, apierr.Invalid("WORKSPACE_SELECTION_INVALID", "Selected repositories must be distinct, ready direct children of the workspace", map[string]any{"name": name})
+			}
+			seen[name] = true
+			children = append(children, child)
+		}
+		sort.Slice(children, func(i, j int) bool { return children[i].Name < children[j].Name })
 	}
 	if len(children) == 0 {
 		return nil, apierr.Invalid("WORKSPACE_REPOS_REQUIRED", "Workspace project must contain at least one direct child git repository", map[string]any{
@@ -57,11 +80,11 @@ func prepareWorkspaceProject(ctx context.Context, parent string, projectID domai
 		})
 	}
 	if isGitRepo(parent) {
-		if err := adoptWorkspaceParent(ctx, parent, children); err != nil {
+		if err := adoptWorkspaceParent(ctx, parent, allChildren); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := initWorkspaceParent(ctx, parent, children); err != nil {
+		if err := initWorkspaceParent(ctx, parent, allChildren); err != nil {
 			return nil, err
 		}
 	}

@@ -1824,7 +1824,7 @@ export interface paths {
         /** List all registered projects (active + degraded) */
         get: operations["listProjects"];
         put?: never;
-        /** Register a new project from a git repository path */
+        /** Register a project or workspace with optional child repository selection */
         post: operations["addProject"];
         delete?: never;
         options?: never;
@@ -5548,6 +5548,8 @@ export interface components {
             name?: null | string;
             path: string;
             projectId?: null | string;
+            /** @description Direct child repository names to include in a workspace. Omit to include all discovered children; an explicit selection must contain at least one ready repository. */
+            workspaceRepoNames?: string[];
         };
         AgentAccountActivity: {
             currentStreakDays?: null | number;

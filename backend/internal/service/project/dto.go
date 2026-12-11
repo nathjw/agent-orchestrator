@@ -16,6 +16,7 @@ type AddInput struct {
 	Name               *string               `json:"name,omitempty"`
 	Config             *domain.ProjectConfig `json:"config,omitempty"`
 	AsWorkspace        bool                  `json:"asWorkspace,omitempty"`
+	WorkspaceRepoNames []string              `json:"workspaceRepoNames,omitempty" description:"Direct child repository names to include in a workspace. Omit to include all discovered children; an explicit selection must contain at least one ready repository."`
 	ClonePreparationID string                `json:"clonePreparationId,omitempty"`
 }
 

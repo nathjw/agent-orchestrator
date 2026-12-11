@@ -360,8 +360,11 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		Kind:         domain.ProjectKindSingleRepo,
 		Config:       projectConfig,
 	}
+	if in.WorkspaceRepoNames != nil && !in.AsWorkspace {
+		return Project{}, apierr.Invalid("WORKSPACE_SELECTION_INVALID", "Repository selection requires a workspace project", nil)
+	}
 	if in.AsWorkspace {
-		repos, err := prepareWorkspaceProject(ctx, path, domain.ProjectID(row.ID), registeredAt)
+		repos, err := prepareWorkspaceProject(ctx, path, domain.ProjectID(row.ID), registeredAt, in.WorkspaceRepoNames)
 		if err != nil {
 			return Project{}, err
 		}

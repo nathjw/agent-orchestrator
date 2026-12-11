@@ -2935,7 +2935,7 @@ func projectOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/projects", id: "addProject", tag: "projects",
-			summary: "Register a new project from a git repository path",
+			summary: "Register a project or workspace with optional child repository selection",
 			reqBody: projectsvc.AddInput{},
 			resps: []respUnit{
 				{http.StatusCreated, controllers.ProjectResponse{}},

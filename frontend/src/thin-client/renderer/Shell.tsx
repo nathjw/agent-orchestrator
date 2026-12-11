@@ -227,6 +227,7 @@ export function ThinShell() {
 			body: {
 				path: input.path,
 				asWorkspace: input.asWorkspace || undefined,
+				workspaceRepoNames: input.workspaceRepoNames,
 				clonePreparationId: input.clonePreparationId,
 				config,
 			},

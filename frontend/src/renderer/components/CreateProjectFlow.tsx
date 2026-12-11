@@ -53,6 +53,7 @@ type ProjectAgents = CreateProjectSetup & {
 export type CreateProjectInput = {
 	path: string;
 	asWorkspace?: boolean;
+	workspaceRepoNames?: string[];
 	clonePreparationId?: string;
 } & ProjectAgents;
 
@@ -127,6 +128,7 @@ export function CreateProjectFlow({
 	const [selectedKind, setSelectedKind] = useState<ProjectKind>("single_repo");
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
 	const [validationScan, setValidationScan] = useState<{ path: string } | null>(null);
+	const [workspaceRepoNames, setWorkspaceRepoNames] = useState<string[]>([]);
 	const [projectValidation, setProjectValidation] = useState<ImportValidationResult | null>(null);
 	const projectImportStep = activeView === "blocked" || activeView === "prepare_git" ? activeView : null;
 	const [projectPrepEvents, setProjectPrepEvents] = useState<GitPreparationEvent[]>([]);
@@ -175,6 +177,7 @@ export function CreateProjectFlow({
 	const resetProjectImportState = () => {
 		setCloneRegistrationFailed(false);
 		setProjectValidation(null);
+		setWorkspaceRepoNames([]);
 		setProjectImportStep(null);
 		setProjectPrepEvents([]);
 		setProjectApprovedActions([]);
@@ -303,6 +306,7 @@ export function CreateProjectFlow({
 			if (path && kind === "workspace") {
 				try {
 					const validation = await validateImportFolder(path, "workspace", hostId);
+					setWorkspaceRepoNames(workspaceImportRepos(validation).filter(isSelectableWorkspaceRepo).map((repo) => repo.name));
 					setValidationScan({ path: validation.root.repoPath });
 					setProjectValidation(validation);
 					setProjectPrepEvents([]);
@@ -390,6 +394,7 @@ export function CreateProjectFlow({
 		await onCreateProject({
 			path: selectedPath,
 			asWorkspace: selectedKind === "workspace",
+			...(selectedKind === "workspace" ? { workspaceRepoNames } : {}),
 			...selection,
 		});
 			setSelectedPath(null);
@@ -633,6 +638,8 @@ export function CreateProjectFlow({
 				/>
 			) : null}
 			<CreateProjectFolderDialog
+				selectedRepoNames={workspaceRepoNames}
+				onRepoSelectionChange={setWorkspaceRepoNames}
 				disabled={isBusy}
 				error={error}
 				kind={selectedKind}
@@ -647,6 +654,7 @@ export function CreateProjectFlow({
 				onContinue={() => {
 					if (!validationScan) return;
 					if (selectedKind === "workspace") {
+						if (workspaceRepoNames.length === 0) return;
 						setFolderPickerOpen(false);
 						setModePickerOpen(false);
 						setSelectedPath(validationScan.path);
@@ -1309,6 +1317,8 @@ function ProjectImportDialog({
 }
 
 function CreateProjectFolderDialog({
+	selectedRepoNames,
+	onRepoSelectionChange,
 	disabled,
 	error,
 	kind,
@@ -1323,6 +1333,8 @@ function CreateProjectFolderDialog({
 	isPreparingGit,
 	shake,
 }: {
+	selectedRepoNames: string[];
+	onRepoSelectionChange: (names: string[]) => void;
 	disabled: boolean;
 	error: string | null;
 	kind: ProjectKind;
@@ -1349,7 +1361,7 @@ function CreateProjectFolderDialog({
 	const workspaceHasReadyRepo = displayRepos.some((repo) => repo.isRepo && repo.requiredActions.length === 0 && repo.status !== "error" && repo.blockingErrors.length === 0);
 	const workspaceReposNeedSetup = workspaceExcludedRepos.length > 0 && !workspaceHasReadyRepo;
 	const workspaceReposExcluded = workspaceExcludedRepos.length > 0 && workspaceHasReadyRepo;
-	const workspaceSetupReady = !isWorkspace || (!workspaceHasNoChildGitRepos && !workspaceReposNeedSetup);
+	const workspaceSetupReady = !isWorkspace || (!workspaceHasNoChildGitRepos && !workspaceReposNeedSetup && selectedRepoNames.length > 0);
 	const failedRepos =
 		displayRepos.filter(
 			(repo) =>
@@ -1428,7 +1440,7 @@ function CreateProjectFolderDialog({
 								{workspaceReposNeedSetup && !error ? <p className="text-[13px] leading-5 text-destructive">{t("createProject.workspaceRemoteSetupRequired")}</p> : null}
 								{workspaceReposExcluded && !error ? <p className="text-[13px] leading-5 text-[var(--color-text-import-muted)]">{t("createProject.workspaceReposExcluded", { count: workspaceExcludedRepos.length })}</p> : null}
 
-							{workspaceRootIsProject || workspaceHasNoChildGitRepos ? null : isWorkspace ? <WorkspaceImportRepoList excludeUnready={workspaceReposExcluded} repos={displayRepos} /> : displayRepos.length > 0 ? <div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
+							{workspaceRootIsProject || workspaceHasNoChildGitRepos ? null : isWorkspace ? <WorkspaceImportRepoList disabled={disabled} selectedNames={selectedRepoNames} onSelectionChange={onRepoSelectionChange} excludeUnready={workspaceReposExcluded} repos={displayRepos} /> : displayRepos.length > 0 ? <div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
 								{displayRepos.map((repo) => <ImportRepoRow key={repo.path} repo={repo} />)}
 							</div> : null}
 
@@ -1466,11 +1478,12 @@ function CreateProjectFolderDialog({
 	);
 }
 
-function ImportRepoRow({ excluded = false, failed = false, repo }: { excluded?: boolean; failed?: boolean; repo: DisplayImportRepo }) {
+function ImportRepoRow({ excluded = false, failed = false, repo, selection }: { excluded?: boolean; failed?: boolean; repo: DisplayImportRepo; selection?: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void } }) {
 	const { t } = useTranslation();
 	const needsSetup = repo.requiredActions.length > 0;
 	return (
 		<div className="flex shrink-0 items-center gap-2.5 py-1.5 px-3">
+			{selection ? <Checkbox aria-label={t("createProject.includeRepo", { name: repo.name })} checked={selection.checked} disabled={selection.disabled} onCheckedChange={(checked) => selection.onChange(checked === true)} /> : null}
 			<div className="flex size-4 shrink-0 items-center justify-center">
 				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
@@ -1490,10 +1503,36 @@ function workspaceSetupLabel(repo: DisplayImportRepo): string {
 	return "Git setup needed";
 }
 
-function WorkspaceImportRepoList({ excludeUnready, repos }: { excludeUnready: boolean; repos: DisplayImportRepo[] }) {
+function isSelectableWorkspaceRepo(repo: DisplayImportRepo): boolean {
+	return repo.isRepo && repo.hasRemote && repo.requiredActions.length === 0 && repo.blockingErrors.length === 0;
+}
+
+function WorkspaceImportRepoList({ disabled, excludeUnready, repos, selectedNames, onSelectionChange }: {
+	disabled: boolean;
+	excludeUnready: boolean;
+	repos: DisplayImportRepo[];
+	selectedNames: string[];
+	onSelectionChange: (names: string[]) => void;
+}) {
+	const { t } = useTranslation();
 	const orderedRepos = [...repos].sort((left, right) => (Number(right.requiredActions.length > 0) - Number(left.requiredActions.length > 0)) || left.name.localeCompare(right.name));
-	return <div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
-		{orderedRepos.map((repo) => <ImportRepoRow excluded={excludeUnready && repo.requiredActions.length > 0} key={repo.path} repo={repo} />)}
+	const selectableNames = repos.filter(isSelectableWorkspaceRepo).map((repo) => repo.name);
+	return <div className="space-y-2">
+		<div className="flex items-center justify-between gap-2 text-[13px] text-[var(--color-text-import-muted)]">
+			<span>{t("createProject.reposSelected", { count: selectedNames.length, total: selectableNames.length })}</span>
+			<div className="flex gap-2">
+				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === selectableNames.length} onClick={() => onSelectionChange(selectableNames)}>{t("createProject.selectAllRepos")}</Button>
+				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === 0} onClick={() => onSelectionChange([])}>{t("createProject.clearRepoSelection")}</Button>
+			</div>
+		</div>
+		<div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
+			{orderedRepos.map((repo) => <ImportRepoRow excluded={excludeUnready && repo.requiredActions.length > 0} key={repo.path} repo={repo} selection={{
+				checked: selectedNames.includes(repo.name),
+				disabled: disabled || !isSelectableWorkspaceRepo(repo),
+				onChange: (checked) => onSelectionChange(checked ? [...selectedNames, repo.name] : selectedNames.filter((name) => name !== repo.name)),
+			}} />)}
+		</div>
+		{selectedNames.length === 0 && selectableNames.length > 0 ? <p className="text-[13px] text-[var(--color-text-import-muted)]">{t("createProject.selectAtLeastOneRepo")}</p> : null}
 	</div>;
 }
 
