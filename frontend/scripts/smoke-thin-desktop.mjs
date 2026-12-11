@@ -2617,7 +2617,7 @@ try {
 		await page.getByRole("link", { name: "Read TLDR report", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "TLDR synthesis", exact: true })).toBeVisible();
 		await page.getByRole("button", { name: "Maximize", exact: true }).click();
-		const documentBody = page.locator(".ao-artifact-prose .markdown-body");
+		const documentBody = page.locator(".markdown-body.ao-markdown");
 		await expect(page.getByRole("img", { name: "Evidence", exact: true })).toBeVisible();
 		const width = () => documentBody.evaluate(element => ({ width: element.getBoundingClientRect().width, maxWidth: getComputedStyle(element).maxWidth }));
 		const full = await width();
@@ -4181,7 +4181,7 @@ try {
  await expect(crumbs.getByRole("link",{name:"View transcript for Smoke agent",exact:true})).toHaveAttribute("href","#/host/smoke-asb/project/smoke-project/session/smoke-session");
  await page.getByRole("button",{name:/^tldr-synthesis\.md/}).first().click();
  await expect(page.getByRole("heading",{name:"TLDR synthesis",exact:true})).toBeVisible();
- const artifactType=await page.locator(".ao-artifact-prose .markdown-body").evaluate(element=>({body:getComputedStyle(element).fontSize,h1:getComputedStyle(element.querySelector("h1")).fontSize}));
+ const artifactType=await page.locator(".markdown-body.ao-markdown").evaluate(element=>({body:getComputedStyle(element).fontSize,h1:getComputedStyle(element.querySelector("h1")).fontSize}));
  assert.deepEqual(artifactType,{body:"14px",h1:"20px"});
  await page.screenshot({path:join(evidence,"artifact-chat-typography.png")});
  await expect(crumbs).toHaveCount(1);
