@@ -116,6 +116,7 @@ it.each(["Lead", "Reviewer"])("can queue immediately after changing the %s harne
 
 it("saves two additional reviewers on the same harness with independent models", async () => {
  const { user, dialog } = await editor();
+ await user.click(dialog.getByText("Additional reviewers", {exact:true}));
  for (const number of [1, 2]) {
   await user.click(dialog.getByRole("button", {name: "Add adversarial reviewer"}));
   await user.selectOptions(dialog.getByLabelText(`Additional reviewer ${number} harness`), "opencode-v2");
@@ -135,8 +136,15 @@ it("saves two additional reviewers on the same harness with independent models",
 
 it("blocks an incomplete additional reviewer and permits removing it", async () => {
  const { user, dialog } = await editor();
+ const disclosure=dialog.getByText("Additional reviewers",{exact:true}).closest("summary")!;
+ expect(disclosure.parentElement).not.toHaveAttribute("open");
+ await user.click(disclosure);
  await user.click(dialog.getByRole("button", {name: "Add adversarial reviewer"}));
  expect(dialog.getByRole("button", {name: "Add to queue"})).toBeDisabled();
+ await user.click(disclosure);
+ expect(disclosure.parentElement).not.toHaveAttribute("open");
+ expect(dialog.getByRole("button", {name: "Add to queue"})).toBeDisabled();
+ await user.click(disclosure);
  await user.click(dialog.getByRole("button", {name: "Remove additional reviewer 1"}));
  await waitFor(() => expect(dialog.getByRole("button", {name: "Add to queue"})).toBeEnabled());
  await user.click(dialog.getByRole("button", {name: "Add to queue"}));

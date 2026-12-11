@@ -1,3 +1,4 @@
+import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
 import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timestamps-fixture.mjs";
@@ -1054,8 +1055,10 @@ if (queueCompletedFocus) {
   queueFixture.items.push({...item,promptPreview:item.prompt,lead:item.settings.lead,taskAgentCount:0,autoReview:false,autoMerge:false,mode:item.settings.mode});
  }
 }
+const workItemEditorFocus = process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_ONLY === "1";
 const queueFocus = process.env.AO_THIN_SMOKE_QUEUE_ONLY === "1";
-if(queueFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
+if(workItemEditorFocus)queueFixture.dependenciesSupported=true;
+if(queueFocus||workItemEditorFocus)Object.assign(queueSettingsFixture,{autoReview:true,autoMerge:true});
 const queueDraftFocus = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_ONLY === "1";
 const queueDraftBaseline = process.env.AO_THIN_SMOKE_QUEUE_DRAFTS_BASELINE === "1";
 const inspectionFocus = process.env.AO_THIN_SMOKE_INSPECTION_ONLY === "1";
@@ -1109,7 +1112,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1215,6 +1218,10 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if (workItemEditorFocus) {
+  await verifyWorkItemEditor({page,app,expect,evidence,queueFixture,queueBriefs,baseline:process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_BASELINE === "1"});
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work item editor",ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
+ }
  if (taskActivityFocus) {
   await page.evaluate(() => { window.location.hash = "/host/smoke-asb/session/smoke-session"; });
   const row = page.getByRole("complementary").getByRole("button", { name: "Smoke agent", exact: true });
@@ -2811,6 +2818,8 @@ try {
    await expect(editor.getByRole("button",{name:"Add adversarial reviewer",exact:true})).toHaveCount(0);
    await page.screenshot({path:join(evidence,"multi-review-before.png")});
   } else {
+   const additionalReviewers=editor.locator("summary").filter({hasText:"Additional reviewers"});
+   if(await additionalReviewers.count())await additionalReviewers.click();
    for (const number of [1,2]) {
     await editor.getByRole("button",{name:"Add adversarial reviewer",exact:true}).click();
     await editor.getByRole("button",{name:`Additional reviewer ${number} harness`,exact:true}).click();
