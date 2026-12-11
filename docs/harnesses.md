@@ -219,3 +219,15 @@ all count. OpenCode Chat also checks its remaining inline configuration. Their u
 can therefore be smaller than 256 KiB. Shorten the index or standing instructions
 when this explicit transport error appears. Launch and restore recheck the actual
 encoded configuration, including an index changed since admission.
+
+Chat recognizes explicit file reads beneath the current project/host memory folder
+for every harness, including sessions without **Use memories**. These reads stay
+visible outside folded routine work. Expand **Read memory** to load the complete
+current saved UTF-8 file from that session's host; the file may have changed since
+the tool call. The original call/output remains available in the same disclosure.
+Missing or unreadable files show an error and retry; files over 1 MiB are refused
+rather than truncated. Loading is confined to the configured directory, including
+symlink checks. Changing the folder changes which historical calls are recognized.
+Detection covers native read tools/ACP read locations and literal common shell
+reads with standard wrappers; it does not interpret arbitrary programs, variable
+expansion, globs or implicit provider memory injection.

@@ -164,6 +164,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
 		sessions: &controllers.SessionsController{
 			Svc:              deps.Sessions,
+			MemorySettings:   deps.Settings,
 			Insights:         deps.SessionInsights,
 			AutoMerge:        deps.TaskAutoMerge,
 			Budgets:          deps.TaskBudgets,

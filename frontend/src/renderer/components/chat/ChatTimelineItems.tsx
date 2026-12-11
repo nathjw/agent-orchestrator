@@ -1,3 +1,4 @@
+import { MemoryReadRow } from "./MemoryReadRow";
 import { TimelineRow } from "./TimelineTimestamp";
 import { ArtifactLinkMedia } from "./ArtifactLinkMedia";
 import { LOCAL_HOST } from "../../lib/hosts";
@@ -1722,6 +1723,7 @@ export function ActivityRow({
 	// A call already in the chat when it opened, or scrolled back into view, is
 	// drawn in place; only a call that arrives fades in.
 	const entering = useChatEntrance(`row:${activity.id}`, activity.sequence);
+	const memoryHostId = useContext(ChatHostId);
 	const toolActivity =
 		activity.activityKind === "command" ||
 		activity.activityKind === "file_change" ||
@@ -1762,6 +1764,8 @@ export function ActivityRow({
 	else if (renderRef) content = <RenderEventPresentation id={activity.id} render={renderRef} />;
 	else if (artifactRef) content = <ArtifactEventPresentation id={activity.id} artifact={artifactRef} />;
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
+
+	if (activity.memoryRead?.paths.length) content = <MemoryReadRow activity={activity} hostId={memoryHostId}>{content}</MemoryReadRow>;
 
 	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt} important={activity.activityKind !== "reasoning" && activity.activityKind !== "plan"}>{content}</TimelineRow> : null;
 	return (

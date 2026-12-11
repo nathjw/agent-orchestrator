@@ -1,0 +1,76 @@
+import { render, renderHook, screen, fireEvent, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { useState, type ReactNode } from "react";
+import { MemoryReadRow } from "./MemoryReadRow";
+import { useMemoryReads } from "./useMemoryReads";
+import { chatFixtureEmpty } from "../../lib/chat-fixture";
+import type { ConversationActivity } from "../../types/conversation";
+
+const get = vi.hoisted(() => vi.fn());
+vi.mock("../../lib/host-clients", () => ({ clientForHost: (host: string) => ({ GET: (path: string, options: unknown) => get(host, path, options) }) }));
+const activity: ConversationActivity = { kind: "activity", id: "read", sequence: 2, revision: 1, activityKind: "command", status: "completed", summary: "cat", createdAt: "", detail: {command: "cat /memories/user.md"}, memoryRead: { paths: ["/memories/user.md"], sessionId: "task" } };
+function wrapper({ children }: { children: ReactNode }) {
+ const [client] = useState(() => new QueryClient({ defaultOptions: { queries: {retry:false} } }));
+ return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+}
+beforeEach(() => get.mockReset());
+it("loads the full saved file only on expansion and retains tool output", async () => {
+ get.mockResolvedValue({ data: { path: "/memories/user.md", content: "Saved full memory\n<script>unsafe()</script>" } });
+ render(<MemoryReadRow activity={activity} hostId="source-host"><p>Original partial output</p></MemoryReadRow>, { wrapper });
+ expect(get).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button", { name: "Read memory user.md" }));
+ expect(await screen.findByText(/Saved full memory/)).toBeVisible();
+ expect(document.querySelector("script")).toBeNull();
+ expect(get).toHaveBeenCalledWith("source-host", "/api/v1/sessions/{sessionId}/memory-file", expect.objectContaining({ params: {path:{sessionId:"task"}, query:{path:"/memories/user.md"}} }));
+ expect(screen.getByText(/Current saved file/)).toBeVisible();
+ expect(screen.getByText("Tool call and output")).toBeVisible();
+});
+it("reports unavailable files and supports retry", async () => {
+ get.mockResolvedValueOnce({error:{message:"Memory file is unavailable"}}).mockResolvedValue({data:{content:"Restored memory"}});
+ render(<MemoryReadRow activity={activity} hostId="host">tool</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Memory file is unavailable");
+ fireEvent.click(screen.getByRole("button",{name:"Retry"}));
+ expect(await screen.findByText("Restored memory")).toBeVisible();
+});
+it.each([["running","Reading memory"],["failed","Memory read failed"],["cancelled","Memory read cancelled"],["recovered","Memory read attempted"]] as const)("labels %s reads truthfully", (status,label) => {
+ render(<MemoryReadRow activity={{...activity,status}} hostId="host">tool</MemoryReadRow>,{wrapper});
+ expect(screen.getByRole("button",{name:`${label} user.md`})).toHaveAttribute("aria-expanded","false");
+ expect(get).not.toHaveBeenCalled();
+});
+it("loads configuration independently of opt-in and reclassifies when the host changes",async()=>{
+ get.mockImplementation(async(host:string)=>({data:{directory:host==="host-a"?"/memories":"/other",workspacePath:"/workspace"}}));
+ const raw={...activity,memoryRead:undefined};
+ const snapshot={...chatFixtureEmpty,sessionId:"task",items:[raw]};
+ const client=new QueryClient({defaultOptions:{queries:{retry:false}}});
+ const {result,rerender}=renderHook(({host})=>useMemoryReads(snapshot,host),{initialProps:{host:"host-a"},wrapper:({children})=><QueryClientProvider client={client}>{children}</QueryClientProvider>});
+ await waitFor(()=>expect(result.current.items[0]).toMatchObject({memoryRead:{paths:["/memories/user.md"],sessionId:"task"}}));
+ expect(raw.memoryRead).toBeUndefined();
+ expect(get.mock.calls.every(call=>call[1].endsWith("/memory-context"))).toBe(true);
+ rerender({host:"host-b"});
+ await waitFor(()=>expect(result.current.items[0]).not.toHaveProperty("memoryRead",expect.anything()));
+});
+
+it("shows loading and prevents a previous host's delayed file response from appearing", async () => {
+ let finishOld: ((value: unknown) => void) | undefined;
+ get.mockImplementation((host: string) => host === "old-host" ? new Promise(resolve => {finishOld=resolve;}) : Promise.resolve({data:{content:"New host memory"}}));
+ const {rerender}=render(<MemoryReadRow activity={activity} hostId="old-host">tool</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
+ expect(screen.getByRole("status")).toHaveTextContent("Loading memory");
+ rerender(<MemoryReadRow activity={activity} hostId="new-host">tool</MemoryReadRow>);
+ expect(await screen.findByText("New host memory")).toBeVisible();
+ finishOld?.({data:{content:"Old host memory"}});
+ await waitFor(()=>expect(screen.queryByText("Old host memory")).not.toBeInTheDocument());
+});
+
+it("uses the owning worker's memory folder for review conversations without guessing the review cwd",async()=>{
+ get.mockResolvedValue({data:{directory:"/memories",workspacePath:"/memories"}});
+ const absolute={...activity,memoryRead:undefined};
+ const relative={...absolute,id:"relative",detail:{command:"cat user.md"}};
+ const snapshot={...chatFixtureEmpty,sessionId:"review:one",items:[absolute,relative]};
+ const {result}=renderHook(()=>useMemoryReads(snapshot,"host","worker",false),{wrapper});
+ await waitFor(()=>expect(result.current.items[0]).toMatchObject({memoryRead:{sessionId:"worker",paths:["/memories/user.md"]}}));
+ expect(result.current.items[1]).toBe(relative);
+ expect(get).toHaveBeenCalledWith("host","/api/v1/sessions/{sessionId}/memory-context",expect.objectContaining({params:{path:{sessionId:"worker"}}}));
+});

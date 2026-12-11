@@ -1,5 +1,54 @@
 import type { ConversationActivity } from "../../types/conversation";
 import { mcpToolName } from "../../lib/mcp-tool";
+import { isMemoryPath, memoryAbsolutePath } from "./memory-path";
+
+/** Literal file reads only: never infer a read from output, a title, or a path in prose. */
+export function activityMemoryFiles(activity: ConversationActivity, directory: string, workspace: string): string[] {
+	if (!directory || (activity.activityKind !== "command" && activity.activityKind !== "mcp_tool")) return [];
+	const detail = activity.detail;
+	if (!detail) return [];
+	const input = isRecord(detail.input) ? detail.input : isRecord(detail.arguments) ? detail.arguments : {};
+	const cwd = [detail.cwd, input.workdir, input.cwd].find((value): value is string => typeof value === "string" && value.length > 0) ?? workspace;
+	const files: string[] = [];
+	const add = (path: unknown, base: string) => {
+		if (typeof path !== "string") return;
+		const absolute = memoryAbsolutePath(path, base);
+		if (absolute && isMemoryPath(absolute, directory) && !files.includes(absolute)) files.push(absolute);
+	};
+	if (detail.command) {
+		memoryShellReads(detail.command, cwd, add);
+	} else if (!mcpToolName(activity).server) {
+		const name = (detail.providerToolName ?? detail.toolName ?? "").toLowerCase();
+		if (detail.toolKind === "read" || ["read", "read_file", "readfile", "read_text_file", "read_many_files", "read_multiple_files"].includes(name)) {
+			add(input.file_path ?? input.filePath ?? input.path ?? input.absolute_path, cwd);
+			if (Array.isArray(input.paths)) input.paths.forEach((path) => add(path, cwd));
+			if (detail.toolKind === "read" && Array.isArray(detail.locations)) detail.locations.forEach(location => add(location?.path, cwd));
+		}
+	}
+	return files;
+}
+
+function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd: string) => void, depth = 0): void {
+	if (depth > 2) return;
+	// Do not carry a guessed directory through subshells or alternative branches.
+	const trackDirectory = !tokenize(command).some(word => word.operator && ["(", ")", "||"].includes(word.text));
+	let base = trackDirectory ? cwd : "";
+	for (const line of logicalLines(command)) {
+		for (const words of splitSegments(tokenize(line))) {
+			const segment = toSegment(words);
+			if (!segment) continue;
+			if (segment.binary === "cd") {
+				base = trackDirectory ? memoryAbsolutePath(positionals(segment.args)[0] ?? "", base) ?? "" : "";
+			} else if (SHELLS.has(segment.binary)) {
+				const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+				if (inline) memoryShellReads(inline, base, add, depth + 1);
+			} else if (isPlainRead(segment) && segment.binary !== "wc" && segment.binary !== "jq" && !segment.args.some(arg => ["--help", "--version"].includes(arg))) {
+				// sed is restricted to line-range prints; arbitrary sed programs can write.
+				for (const path of guideReadOperands(segment)) add(path, base);
+			}
+		}
+	}
+}
 
 /**
  * How a shell command or an agent's built-in tool reads in the chat: what it did,

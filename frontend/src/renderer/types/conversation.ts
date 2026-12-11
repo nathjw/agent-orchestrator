@@ -420,6 +420,8 @@ export interface FileChangeDetail {
  * rather than print as the tool's actual answer.
  */
 export interface McpToolDetail {
+	/** ACP file locations, used only when the provider categorizes this as a read. */
+	locations?: { path: string; line?: number }[];
 	server?: string;
 	toolName?: string;
 	/** The provider's grouping when the tool is namespaced rather than server-scoped. */
@@ -697,6 +699,8 @@ export function activityPlan(activity: ConversationActivity): ConversationPlan |
 }
 
 export interface ConversationActivity {
+	/** Renderer-derived file reads under the current host/project memory folder. */
+	memoryRead?: { paths: string[]; sessionId: string };
 	/** Thin timeline only: correlated tool rows retained in message Details. */
 	messageTools?: ConversationActivity[];
 	presentation?: components["schemas"]["MessagePresentation"];
