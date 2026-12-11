@@ -295,3 +295,12 @@ launch controls using disposable HTTP data. It starts no agents. Copy the fixtur
 and smoke runner to the base checkout and add `AO_THIN_SMOKE_AGENT_MEMORIES_BASELINE=1`
 for matching before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session's
 artifact directory to retain the screenshots; Electron sandboxing stays enabled.
+
+For compaction controls, package a separate checkout and run
+`AO_THIN_SMOKE_DSH_COMPACTION_ONLY=1 npm --prefix frontend run thin:smoke`.
+The fixture checks capability gating, typed refusals, draft retention, and that
+unsupported commands never reach the host. Copy its fixture and smoke runner to
+the base checkout and set `AO_THIN_SMOKE_DSH_COMPACTION_BASELINE=1` for comparable
+before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory.
+The fixture uses synthetic HTTP responses; real DSH/model validation is the
+separate opt-in check documented in [Harnesses](harnesses.md#manual-dsh-compaction).

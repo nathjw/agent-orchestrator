@@ -286,3 +286,29 @@ other dirty files, unfinished Git operations and divergent histories stop sync
 with a visible explanation. Resolve these on the host and retry. Authentication
 and network failures are retried on the next cycle. Sync status and the last
 successful sync since daemon startup appear in the editor.
+
+### Manual DSH compaction
+
+Ordinary DSH Chat workers expose `/compact` through AO's launch adapter. It calls
+DSH's native idle-session `compactNow` API, retains the selected model route,
+and reports success only after DSH persists the summary. Cancellation reaches
+the native maintenance operation; summary failures and insufficient history
+are reported without claiming a successful compaction. This integration is
+verified with DSH 0.2.2-rc.5 and DeepSeek V4.1 Flash.
+
+The composer offers the command only when the live provider advertises it.
+Existing providers must be exited and resumed once to load the launch adapter.
+Strict full-history transfers and reviewer providers retain their existing
+compaction policy and do not gain this command.
+
+For an isolated real-model check, set `AO_TEST_DSH_COMPACTION=1`,
+`AO_DSH_COMPACTION_URL` to the configured OpenAI-compatible gateway's `/v1` URL,
+and `LITELLM_API_KEY` in the test environment, then run from `backend`:
+
+```sh
+go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveDSHManualCompaction$' -v -count=1
+```
+
+The test explicitly selects `deepseek-v4.1-flash` for chat and summarization,
+uses scratch DSH/AO state, checks token reduction and the durable summary's model,
+and verifies recall after a cold resume. It never uses the host's default model.
