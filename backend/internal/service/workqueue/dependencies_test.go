@@ -16,11 +16,11 @@ func TestDependenciesCreateEditSummaryAndAdmission(t *testing.T) {
 		t.Fatal("missing capability")
 	}
 	draft := true
-	prerequisite, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "prerequisite", LaneID: v.Lanes[0].ID, Prompt: "First", Draft: &draft})
+	prerequisite, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "prerequisite", LaneID: v.Lanes[0].ID, Prompt: "First", Draft: &draft})
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := ItemInput{ClientRequestID: "dependent", LaneID: v.Lanes[0].ID, Prompt: "Then", DependencyIDs: []string{prerequisite.ID}}
+	in := ItemInput{Title: "Dependent work", ClientRequestID: "dependent", LaneID: v.Lanes[0].ID, Prompt: "Then", DependencyIDs: []string{prerequisite.ID}}
 	item, err := s.Create(t.Context(), "p", in)
 	if err != nil || len(item.Dependencies) != 1 {
 		t.Fatalf("create: %+v %v", item, err)
@@ -67,7 +67,7 @@ func TestDependencyBlockedDeletionHasActionableEnvelope(t *testing.T) {
 			ctx := draftContext(t, actor.ID)
 			lane := view(t, s).Lanes[0].ID
 			draft := agent
-			item, err := s.Create(ctx, "p", ItemInput{ClientRequestID: "prerequisite", LaneID: lane, Prompt: "Prerequisite", Draft: &draft})
+			item, err := s.Create(ctx, "p", ItemInput{Title: "Test work", ClientRequestID: "prerequisite", LaneID: lane, Prompt: "Prerequisite", Draft: &draft})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -76,7 +76,7 @@ func TestDependencyBlockedDeletionHasActionableEnvelope(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dependent, err := s.Create(ctx, "p", ItemInput{ClientRequestID: "dependent", LaneID: lane, Prompt: "Consumer", DependencyIDs: []string{item.ID}})
+			dependent, err := s.Create(ctx, "p", ItemInput{Title: "Dependent work", ClientRequestID: "dependent", LaneID: lane, Prompt: "Consumer", DependencyIDs: []string{item.ID}})
 			if err != nil {
 				t.Fatal(err)
 			}

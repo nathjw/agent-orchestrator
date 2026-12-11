@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -73,12 +74,17 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		in.Attachments = files
 		var out any
 		if err := c.postSetupJSON(cmd.Context(), "projects/"+url.PathEscape(id)+"/work-queue/raise", in, &out); err != nil {
+			// The daemon must check exact retries before rejecting a new blank title.
+			var apiErr apiResponseError
+			if strings.TrimSpace(in.Title) == "" && errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusBadRequest && apiErr.ErrorBody.Code == "INVALID_WORK_QUEUE" {
+				return usageError{err}
+			}
 			return err
 		}
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
 	cmd.Flags().StringVar(&in.ClientRequestID, "request-id", "", "Stable create identity; reuse only for an exact retry (required)")
-	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (up to 120 characters)")
+	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (required, up to 120 characters)")
 	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")
 	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read the description from this UTF-8 file (up to 100 KiB)")
 	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")

@@ -79,7 +79,7 @@ func TestQueueAttachmentCleanupAfterReplacementRemovalAndDeletion(t *testing.T) 
 	root := t.TempDir()
 	s.d.Attachments = attachmentstore.New(root)
 	files := attachmentBytes("old.txt", "old")
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "cleanup", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "cleanup", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestQueueAttachmentCleanupAfterFailedMutations(t *testing.T) {
 			root := t.TempDir()
 			s.d.Attachments = attachmentstore.New(root)
 			files := attachmentBytes("first.txt", "first")
-			input := ItemInput{ClientRequestID: "failed", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files}
+			input := ItemInput{Title: "Test work", ClientRequestID: "failed", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files}
 			if failure == "create" {
 				s.d.Store = attachmentMutationStore{Store: st, createErr: errors.New("database write failed")}
 			}
@@ -162,7 +162,7 @@ func TestQueueAttachmentCleanupKeepsFilesAfterClaimWins(t *testing.T) {
 	root := t.TempDir()
 	s.d.Attachments = attachmentstore.New(root)
 	files := attachmentBytes("claimed.txt", "claimed")
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "claimed", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "claimed", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestQueueAttachmentCleanupSerializesConcurrentReattachment(t *testing.T) {
 	root := t.TempDir()
 	s.d.Attachments = attachmentstore.New(root)
 	files := attachmentBytes("old.txt", "old")
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "concurrent", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "concurrent", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestQueueAttachmentCleanupRetriesWithoutRiskingUnverifiedReferences(t *test
 	root := t.TempDir()
 	s.d.Attachments = attachmentstore.New(root)
 	files := attachmentBytes("old.txt", "old")
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "retry-cleanup", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "retry-cleanup", LaneID: view(t, s).Lanes[0].ID, Prompt: "Use files", Attachments: &files})
 	if err != nil {
 		t.Fatal(err)
 	}

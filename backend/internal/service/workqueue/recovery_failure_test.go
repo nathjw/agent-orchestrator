@@ -72,7 +72,7 @@ func recoveryFailureFixture(t *testing.T, operation string, failures int64) (*Se
 	s.d.Notifications = notify.New(notify.Deps{Store: st})
 	settings := settingsFixture()
 	settings.AutoMerge = operation == "merge"
-	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "recovery-budget", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement the saved assignment", Settings: &settings})
+	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "recovery-budget", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement the saved assignment", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}

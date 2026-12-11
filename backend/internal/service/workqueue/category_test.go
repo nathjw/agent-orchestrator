@@ -15,7 +15,7 @@ func TestCategoriesAreSavedValidatedAndRevisionFenced(t *testing.T) {
 	}
 	for _, category := range []string{"feature", "bug", "chore", "other"} {
 		t.Run(category, func(t *testing.T) {
-			in := ItemInput{ClientRequestID: category, LaneID: v.Lanes[0].ID, Prompt: "Categorized brief", Category: &category}
+			in := ItemInput{Title: "Test work", ClientRequestID: category, LaneID: v.Lanes[0].ID, Prompt: "Categorized brief", Category: &category}
 			item, err := s.Create(t.Context(), "p", in)
 			if err != nil || item.Category != category {
 				t.Fatal("create", item, err)
@@ -45,14 +45,14 @@ func TestCategoriesAreSavedValidatedAndRevisionFenced(t *testing.T) {
 			}
 			in.Category = &category
 			if category != "other" {
-				if _, err = s.Create(t.Context(), "p", ItemInput{ClientRequestID: category, LaneID: in.LaneID, Prompt: in.Prompt, Category: &other}); err == nil {
+				if _, err = s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: category, LaneID: in.LaneID, Prompt: in.Prompt, Category: &other}); err == nil {
 					t.Fatal("changed create intent accepted")
 				}
 			}
 		})
 	}
 	for _, category := range []string{"", "Feature", "custom", "bug ", "feature,bug"} {
-		in := ItemInput{ClientRequestID: "invalid", LaneID: v.Lanes[0].ID, Prompt: "Invalid category", Category: &category}
+		in := ItemInput{Title: "Test work", ClientRequestID: "invalid", LaneID: v.Lanes[0].ID, Prompt: "Invalid category", Category: &category}
 		var apiError *apierr.Error
 		if _, err := s.Create(t.Context(), "p", in); !errors.As(err, &apiError) || apiError.Code != "INVALID_WORK_QUEUE" {
 			t.Fatal("invalid create", category, err)
@@ -80,7 +80,7 @@ func TestOtherCategoryCreateRetainsLegacyRetryIdentity(t *testing.T) {
 	for _, explicitFirst := range []bool{true, false} {
 		s, _, _ := fixture(t)
 		other := "other"
-		in := ItemInput{ClientRequestID: "legacy", LaneID: view(t, s).Lanes[0].ID, Prompt: "Legacy brief"}
+		in := ItemInput{Title: "Retry work", ClientRequestID: "legacy", LaneID: view(t, s).Lanes[0].ID, Prompt: "Legacy brief"}
 		if explicitFirst {
 			in.Category = &other
 		}

@@ -81,7 +81,7 @@ func TestWorkQueuePublicResumeWaitsForCapturedOwnerRestoration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{ClientRequestID: "resume-fence", Prompt: "Retained task", LaneID: queue.Lanes[0].ID}); err != nil {
+	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{Title: "Retained task", ClientRequestID: "resume-fence", Prompt: "Retained task", LaneID: queue.Lanes[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	setRunning := func(running bool) {

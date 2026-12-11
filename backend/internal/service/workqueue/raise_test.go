@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func TestRaiseRejectsInvalidActorsAndCrossAgentRetries(t *testing.T) {
 	locked := queueActor(t, st, domain.SessionRecord{ProjectID: "p", TaskParentID: actor.ID, TaskAgentLocked: true})
 	archived := queueActor(t, st, domain.SessionRecord{ProjectID: "p", TaskParentID: actor.ID, TaskAgentArchived: true})
 	stopped := queueActor(t, st, domain.SessionRecord{ProjectID: "p", IsTerminated: true})
-	in := AgentDraftInput{ClientRequestID: "proposal", Description: "A proposal"}
+	in := AgentDraftInput{Title: "Test proposal", ClientRequestID: "proposal", Description: "A proposal"}
 	for _, id := range []domain.SessionID{"", "missing", standalone.ID, locked.ID, archived.ID, stopped.ID} {
 		if _, err := s.Raise(t.Context(), "p", id, in); err == nil {
 			t.Fatalf("accepted actor %q", id)
@@ -119,7 +120,7 @@ func TestRaisedDraftRetainsAttachmentsAndOriginAfterSourceDeletion(t *testing.T)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p", DisplayName: "Research agent"})
 	content := []byte("Supporting evidence")
 	files := []AttachmentInput{{Name: "evidence.txt", MimeType: "text/plain", Data: base64.StdEncoding.EncodeToString(content), Content: content, Ext: ".txt"}}
-	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "with-evidence", Description: "Repair reconnect", Attachments: &files})
+	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "with-evidence", Description: "Repair reconnect", Attachments: &files})
 	if err != nil || len(item.Attachments) != 1 {
 		t.Fatal(item, err)
 	}
@@ -147,7 +148,7 @@ func TestRaisedDraftRetainsAttachmentsAndOriginAfterSourceDeletion(t *testing.T)
 func TestRaiseRetryKeepsOriginalDefaultLaneAfterHumanMove(t *testing.T) {
 	s, st, _ := fixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	in := AgentDraftInput{ClientRequestID: "default-lane", Description: "Proposal"}
+	in := AgentDraftInput{Title: "Test proposal", ClientRequestID: "default-lane", Description: "Proposal"}
 	item, err := s.Raise(t.Context(), "p", actor.ID, in)
 	if err != nil {
 		t.Fatal(err)
@@ -165,5 +166,16 @@ func TestRaiseRetryKeepsOriginalDefaultLaneAfterHumanMove(t *testing.T) {
 	retry, err := s.Raise(t.Context(), "p", actor.ID, in)
 	if err != nil || retry.ID != item.ID || retry.LaneID != lane.ID {
 		t.Fatal("retry changed human edit", retry, err)
+	}
+}
+
+func TestRaiseRequiresTitle(t *testing.T) {
+	s, st, _ := fixture(t)
+	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
+	for _, title := range []string{"", "   "} {
+		_, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "blank-title", Title: title, Description: "A proposal"})
+		if err == nil || !strings.Contains(err.Error(), "enter a work item title") {
+			t.Fatalf("expected required title error, got %v", err)
+		}
 	}
 }

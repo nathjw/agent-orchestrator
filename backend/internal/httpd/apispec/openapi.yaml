@@ -5051,7 +5051,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/WorkQueueItemRequest'
+              $ref: '#/components/schemas/WorkQueueCreateItemRequest'
         required: true
       responses:
         "201":
@@ -28386,9 +28386,11 @@ components:
           type: string
         title:
           maxLength: 120
+          minLength: 1
           type: string
       required:
       - clientRequestId
+      - title
       - description
       type: object
     WorkQueueAttachment:
@@ -28421,6 +28423,55 @@ components:
         path:
           maxLength: 255
           type: string
+      type: object
+    WorkQueueCreateItemRequest:
+      properties:
+        attachments:
+          items:
+            $ref: '#/components/schemas/WorkQueueAttachmentInput'
+          maxItems: 8
+          type:
+          - "null"
+          - array
+        category:
+          enum:
+          - feature
+          - bug
+          - chore
+          - other
+          type:
+          - "null"
+          - string
+        clientRequestId:
+          maxLength: 64
+          type: string
+        dependencyIds:
+          items:
+            type: string
+          maxItems: 1000
+          type: array
+        draft:
+          type:
+          - "null"
+          - boolean
+        laneId:
+          type: string
+        prompt:
+          maxLength: 102400
+          type: string
+        revision:
+          format: int64
+          type: integer
+        settings:
+          $ref: '#/components/schemas/WorkQueueSettings'
+        title:
+          maxLength: 120
+          minLength: 1
+          type: string
+      required:
+      - laneId
+      - prompt
+      - title
       type: object
     WorkQueueDependency:
       properties:

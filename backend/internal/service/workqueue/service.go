@@ -276,6 +276,9 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 		}
 		return old, s.pruneAttachments(ctx, project, id)
 	}
+	if strings.TrimSpace(in.Title) == "" {
+		return out, invalid(fmt.Errorf("enter a work item title"))
+	}
 	if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 		return out, invalid(err)
 	}

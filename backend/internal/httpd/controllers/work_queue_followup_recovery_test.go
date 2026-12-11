@@ -49,7 +49,7 @@ func TestWorkQueueHTTPCompletedFollowupCancellationRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{ClientRequestID: "public-followup-recovery", Prompt: "Retain successful delivery", LaneID: queue.Lanes[0].ID}); err != nil {
+	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{Title: "Retained task", ClientRequestID: "public-followup-recovery", Prompt: "Retain successful delivery", LaneID: queue.Lanes[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetRunning(t.Context(), "p", queue.Queue.Revision, true); err != nil {

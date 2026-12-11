@@ -85,7 +85,7 @@ it("keeps saved lead and automation details when the daemon omits reviewer metad
  expect(card.queryByText(/sonnet/)).not.toBeInTheDocument();
 });
 it("creates a saved prompt with explicit frozen settings and a stable retry ID",async()=>{
- const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=screen.getByRole("dialog",{name:"New work item"});expect(within(dialog).getByRole("button",{name:"Add to queue"})).toBeDisabled();await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(within(dialog).getByRole("textbox",{name:"Work item prompt"}),"Fix cancellation");mocks.post.mockResolvedValueOnce({error:{message:"The queue changed. Refresh and try again."}});await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));await within(dialog).findByText("The queue changed. Refresh and try again.");await user.click(within(dialog).getByRole("button",{name:"Add to queue"}));expect(mocks.post).toHaveBeenCalledTimes(2);const first=mocks.post.mock.calls[0][1].body;expect(first).toMatchObject({prompt:"Fix cancellation",laneId:"a",settings:{...settings,autoMerge:true},clientRequestId:expect.any(String)});expect(mocks.post.mock.calls[1][1].body.clientRequestId).toBe(first.clientRequestId);
 });
 it("provides a clear upgrade message when the connected daemon lacks queues",async()=>{mocks.get.mockResolvedValue({error:{message:"not implemented"},response:{status:501}});const cache=new QueryClient({defaultOptions:{queries:{retry:false}}});render(<QueryClientProvider client={cache}><WorkQueue hostId="old" projectId="p"/></QueryClientProvider>);expect(await screen.findByRole("alert")).toHaveTextContent("Update this host’s daemon to use work queues.");});
 
@@ -99,14 +99,14 @@ it("uses explicit project defaults when automatic review and merge are off",asyn
  expect(dialog.getByRole("checkbox",{name:"Automatic review"})).not.toBeChecked();
  const option=dialog.getByRole("checkbox",{name:"Auto merge"});expect(option).not.toBeChecked();
  expect(dialog.getByText("Squash merge when ready. Keep this lane occupied until all PRs are merged.")).toBeVisible();
- await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.settings).toMatchObject({...settings,autoReview:false,autoMerge:false});
  expect(data.defaults).toEqual({...settings,autoReview:false,autoMerge:false});
 });
 it("allows both automatic defaults to be disabled for a new item",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
  await user.click(dialog.getByRole("checkbox",{name:"Automatic review"}));await user.click(dialog.getByRole("checkbox",{name:"Auto merge"}));
- await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement with manual review and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement with manual review and merge");await user.click(dialog.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.settings).toEqual({...settings,autoReview:false,autoMerge:false});
 });
 it("keeps Auto merge unavailable on an older daemon",async()=>{
@@ -177,7 +177,7 @@ it.each(["Cancel","Close work item","Escape"])("discards a draft through %s, inc
 
 it("retains the retry ID after a failed submission and navigation",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Retry this exact item");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Retry this exact item");
  mocks.post.mockResolvedValueOnce({error:{message:"Try again"}});
  await user.click(screen.getByRole("button",{name:"Add to queue"}));await screen.findByText("Try again");
  const first=mocks.post.mock.calls[0][1].body;
@@ -191,6 +191,7 @@ it.each(["success","failure"])("locks the restored draft until its pending submi
  let finish!:(value:unknown)=>void;
  mocks.post.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Save while away");
  await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Save while away");
  await user.click(screen.getByRole("button",{name:"Add to queue"}));
  const submitted=mocks.post.mock.calls[0][1].body;
@@ -241,7 +242,7 @@ it("shows a title above the full prompt preview while keeping untitled cards rea
  expect(within(card).getByRole("button",{name:"Work item options: Cancel safely"})).toBeVisible();
  expect(screen.getByRole("button",{name:"Implement untitled"})).toBeVisible();
 });
-it("saves an optional trimmed title independently of the prompt",async()=>{
+it("saves a required trimmed title independently of the prompt",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
  const title=dialog.getByRole("textbox",{name:"Work item title"});expect(title).toHaveAttribute("maxlength","120");
@@ -281,7 +282,7 @@ it("labels saved drafts separately from runnable pending items",async()=>{
 it("saves a Draft after navigation and retains its flag and identity on retry",async()=>{
  data.draftSupported=true;
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan before starting");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan before starting");
  await user.click(screen.getByRole("checkbox",{name:"Draft"}));
  cleanup();await setup();
  expect(screen.getByRole("checkbox",{name:"Draft"})).toBeChecked();
@@ -337,7 +338,7 @@ it("requires a supporting daemon to save Draft and omits the flag for older host
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  expect(screen.getByRole("checkbox",{name:"Draft"})).toBeDisabled();
  expect(screen.getByText("Update this host’s daemon to save draft items.")).toBeVisible();
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Normal pending work");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Normal pending work");
  await user.click(screen.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.draft).toBeUndefined();
 });
@@ -345,7 +346,7 @@ it("requires a supporting daemon to save Draft and omits the flag for older host
 it("picks, removes and saves attachment bytes with their original names",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
- await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Use the attached specification");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Use the attached specification");
  await user.upload(dialog.getByLabelText("Work item attachments"),[new File(["spec"],"brief.txt",{type:"text/plain"}),new File(["ignore"],"remove.txt",{type:"text/plain"})]);
  await waitFor(()=>expect(dialog.getByRole("button",{name:"Remove brief.txt"})).toBeVisible());
  await user.click(await dialog.findByRole("button",{name:"Remove remove.txt"}));
@@ -383,7 +384,7 @@ it("disables attachments on older hosts and blocks unsupported SVG files",async(
 
 it("does not silently drop files when an older host is opened with an unsent attachment draft",async()=>{
  data.attachmentsSupported=false;
- useWorkQueueDraftStore.getState().setDraft(JSON.stringify(["host","p"]),{requestId:"capability-draft",prompt:"Keep the attached context",laneId:"a",settings,attachments:[{id:"file",name:"spec.txt",mimeType:"text/plain",bytes:4,data:"c3BlYw=="}]});
+ useWorkQueueDraftStore.getState().setDraft(JSON.stringify(["host","p"]),{requestId:"capability-draft",title:"Keep context",prompt:"Keep the attached context",laneId:"a",settings,attachments:[{id:"file",name:"spec.txt",mimeType:"text/plain",bytes:4,data:"c3BlYw=="}]});
  const user=await setup();
  const save=screen.getByRole("button",{name:"Add to queue"});expect(save).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
  await user.click(screen.getByRole("button",{name:"Remove spec.txt"}));expect(save).toBeEnabled();
@@ -397,7 +398,7 @@ it("offers exactly four categories and retains the selection across navigation a
  expect(within(select).getAllByRole("option").map(option=>option.textContent)).toEqual(["Feature","Bug","Chore","Other"]);
  expect(select).toHaveValue("other");
  await user.selectOptions(select,"feature");
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Categorize saved work");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Categorize saved work");
  cleanup();await setup();
  expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("feature");
  mocks.post.mockResolvedValueOnce({error:{message:"Try again"}});
@@ -438,7 +439,7 @@ it("omits category when an older host does not support it",async()=>{
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  expect(screen.getByRole("combobox",{name:"Work item category"})).toBeDisabled();
  expect(screen.getByText("Update this host’s daemon to set work item categories.")).toBeVisible();
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Legacy work");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Legacy work");
  await user.click(screen.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post.mock.calls[0][1].body.category).toBeUndefined();
 });
@@ -446,7 +447,7 @@ it("retains an unsent category if host support disappears and blocks silent loss
  data.categorySupported=true;
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  await user.selectOptions(screen.getByRole("combobox",{name:"Work item category"}),"bug");
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep my category");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep my category");
  cleanup();data.categorySupported=false;await setup();
  expect(screen.getByRole("combobox",{name:"Work item category"})).toHaveValue("bug");
  expect(screen.getByRole("button",{name:"Add to queue"})).toBeDisabled();expect(mocks.post).not.toHaveBeenCalled();
@@ -494,7 +495,7 @@ it("keeps a submitting work item open when Back is pressed",async()=>{
  mocks.post.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
  const {navigation,back}=backFixture();const user=await setup("host","p",navigation);
  await user.click(screen.getByRole("button",{name:"Work item"}));
- await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep this submission");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Keep this submission");
  await user.click(screen.getByRole("button",{name:"Add to queue"}));
  back();expect(screen.getByRole("dialog",{name:"New work item"})).toBeVisible();
  await act(async()=>{finish({data:{item:{}}});});
@@ -682,7 +683,7 @@ it("saves dependencies from another lane and keeps them in an unsent draft",asyn
  await user.click(disclosure);
  expect(disclosure).toHaveTextContent("1 required");
  expect(useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])].dependencyIds).toEqual(["cross-lane"]);
- await user.type(editor.getByRole("textbox",{name:"Work item prompt"}),"Build on foundation");
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"Test work");await user.type(editor.getByRole("textbox",{name:"Work item prompt"}),"Build on foundation");
  await user.click(editor.getByRole("button",{name:"Add to queue"}));
  expect(mocks.post).toHaveBeenCalledWith("/api/v1/projects/{projectId}/work-queue/items",expect.objectContaining({body:expect.objectContaining({dependencyIds:["cross-lane"]})}));
 });
@@ -700,4 +701,22 @@ it("retains dependencies outside the queue page and explicitly removes them",asy
  await user.click(editor.getByRole("button",{name:"Remove dependency Older prerequisite"}));
  await user.click(editor.getByRole("button",{name:"Save changes"}));
  expect(mocks.put).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({dependencyIds:[],revision:1})}));
+});
+
+ it.each([false,true])("requires a non-blank title for a new item (draft: %s)",async(isDraft)=>{
+ data.draftSupported=true;
+ const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
+ const dialog=within(screen.getByRole("dialog",{name:"New work item"}));
+ if(isDraft)await user.click(dialog.getByRole("checkbox",{name:"Draft"}));
+ const title=dialog.getByRole("textbox",{name:"Work item title"});
+ expect(title).toBeRequired();
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"}),"Implement the change");
+ const save=dialog.getByRole("button",{name:isDraft?"Save draft":"Add to queue"});
+ expect(save).toBeDisabled();
+ await user.type(title,"   ");expect(save).toBeDisabled();
+ await user.click(save);expect(mocks.post).not.toHaveBeenCalled();
+ await user.type(title,"Named work");expect(save).toBeEnabled();
+ await user.clear(title);expect(save).toBeDisabled();
+ await user.type(title,"  Named work  ");await user.click(save);
+ expect(mocks.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({title:"Named work",draft:isDraft})}));
 });

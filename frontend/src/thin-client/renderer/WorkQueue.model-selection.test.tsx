@@ -62,6 +62,7 @@ async function editor() {
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name: "Work item" }));
 	const dialog = within(screen.getByRole("dialog", { name: "New work item" }));
+	await user.type(dialog.getByRole("textbox", { name: "Work item title" }), "Fix regression");
 	await user.type(dialog.getByRole("textbox", { name: "Work item prompt" }), "Fix the regression");
 	await waitFor(() => expect(dialog.getByRole("button", { name: "Lead model" })).toBeEnabled());
 	return { user, dialog };

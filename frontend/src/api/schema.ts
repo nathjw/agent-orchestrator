@@ -9945,7 +9945,7 @@ export interface components {
             clientRequestId: string;
             description: string;
             laneId?: string;
-            title?: string;
+            title: string;
         };
         WorkQueueAttachment: {
             /** Format: int64 */
@@ -9959,6 +9959,20 @@ export interface components {
             mimeType?: string;
             name?: string;
             path?: string;
+        };
+        WorkQueueCreateItemRequest: {
+            attachments?: null | components["schemas"]["WorkQueueAttachmentInput"][];
+            /** @enum {null|string} */
+            category?: "feature" | "bug" | "chore" | "other" | null;
+            clientRequestId?: string;
+            dependencyIds?: string[];
+            draft?: null | boolean;
+            laneId: string;
+            prompt: string;
+            /** Format: int64 */
+            revision?: number;
+            settings?: components["schemas"]["WorkQueueSettings"];
+            title: string;
         };
         WorkQueueDependency: {
             draft?: boolean;
@@ -17016,7 +17030,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["WorkQueueItemRequest"];
+                "application/json": components["schemas"]["WorkQueueCreateItemRequest"];
             };
         };
         responses: {

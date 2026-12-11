@@ -146,6 +146,8 @@ A pause is a persisted request to a named lead, not termination or a task lock. 
 
 ## Queues and reviews
 
+New work queue items, including drafts, require a non-blank title of at most 120 characters. Existing untitled items remain editable.
+
 Work queue items snapshot their execution settings at admission. Draft proposals need human approval before execution. Stop/resume and failure recovery must preserve saved ownership and attempt identity. Do not turn a proposal into executable work by bypassing that approval. Authorized project agents can read, partially edit and delete unadmitted planning drafts using explicit revisions, including drafts from earlier sessions. Omitted attachments are preserved; use stable saved references for file changes. Conflicts require reviewing the latest state, and a repeated deletion reports not found. See the [draft command reference](../backend/internal/skillassets/using-ao/commands/work-queue.md).
 
 The daemon launches admitted work directly through its durable coordination request,

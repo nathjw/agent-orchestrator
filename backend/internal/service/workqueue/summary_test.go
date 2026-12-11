@@ -13,7 +13,7 @@ func TestQueueSummaryUsesSavedReviewers(t *testing.T) {
 	settings.AutoReview = true
 	settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "opus", Effort: "high"}}
 	settings.AdditionalReviewers = []domain.ReviewerConfig{{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "gpt-review", Effort: "max"}}}
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "reviewers", Prompt: "Review saved settings", LaneID: view(t, s).Lanes[0].ID, Settings: &settings})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "reviewers", Prompt: "Review saved settings", LaneID: view(t, s).Lanes[0].ID, Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}

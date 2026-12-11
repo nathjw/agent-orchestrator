@@ -26,7 +26,7 @@ func TestWorkQueueRaiseValidation(t *testing.T) {
 		{"--request-id", "proposal", "--description", "Proposal", "--draft=false"},
 		{"--request-id", "proposal", "--description", "Proposal", "--description-file", "/unused"},
 	} {
-		_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue", "raise"}, args...)...)
+		_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue", "raise", "--title", "Proposal"}, args...)...)
 		if ExitCode(err) != 2 {
 			t.Fatal(args, err)
 		}
@@ -96,5 +96,75 @@ func TestWorkQueueRaiseUploadsAllowedFieldsAndPreservesErrors(t *testing.T) {
 	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 	if err == nil || !strings.Contains(err.Error(), "WORK_QUEUE_AGENT_REQUIRED") || !strings.Contains(err.Error(), "raise-test") {
 		t.Fatal("lost error envelope", err)
+	}
+}
+
+func TestWorkQueueRaiseBlankTitleDefersToDaemon(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		code     string
+		wantExit int
+	}{
+		{"saved untitled retry", http.StatusCreated, "", 0},
+		{"new blank title", http.StatusBadRequest, "INVALID_WORK_QUEUE", 2},
+		{"changed retry", http.StatusConflict, "WORK_QUEUE_CHANGED", 1},
+		{"forbidden", http.StatusForbidden, "WORK_QUEUE_AGENT_REQUIRED", 1},
+		{"other bad request", http.StatusBadRequest, "INVALID_JSON", 1},
+		{"server failure", http.StatusInternalServerError, "INVALID_WORK_QUEUE", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := setConfigEnv(t)
+			t.Setenv("AO_SESSION_ID", "agent")
+			t.Setenv("AO_PROJECT_ID", "p")
+			t.Setenv("AO_SHELL_TERMINAL", "")
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/projects/p/work-queue/raise" || r.Header.Get(caller.Header) != "agent" {
+					t.Errorf("wrong route or attribution: %s %s", r.Method, r.URL.Path)
+				}
+				var body map[string]json.RawMessage
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				if calls < 2 {
+					if _, ok := body["title"]; ok {
+						t.Error("empty title must remain omitted for exact retries")
+					}
+				} else if string(body["title"]) != `"   "` {
+					t.Errorf("whitespace title rewritten: %s", body["title"])
+				}
+				if string(body["clientRequestId"]) != `"proposal"` || string(body["description"]) != `"Proposal"` {
+					t.Errorf("retry intent changed: %v", body)
+				}
+				calls++
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				if tc.wantExit == 0 {
+					_, _ = io.WriteString(w, `{"item":{"id":"wq-proposal","title":"","draft":true}}`)
+				} else {
+					_ = json.NewEncoder(w).Encode(map[string]string{"code": tc.code, "message": "enter a work item title", "requestId": "raise-title-test"})
+				}
+			}))
+			defer server.Close()
+			writeRunFileFor(t, cfg, server)
+			for _, titleArgs := range [][]string{nil, {"--title", ""}, {"--title", "   "}} {
+				args := append([]string{"work-queue", "raise", "--request-id", "proposal", "--description", "Proposal"}, titleArgs...)
+				out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
+				if ExitCode(err) != tc.wantExit {
+					t.Fatalf("exit = %d, want %d: %v", ExitCode(err), tc.wantExit, err)
+				}
+				if tc.wantExit == 0 {
+					if !strings.Contains(out, `"id": "wq-proposal"`) {
+						t.Fatalf("saved retry response lost: %s", out)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), tc.code) || !strings.Contains(err.Error(), "raise-title-test") {
+					t.Fatalf("daemon error envelope lost: %v", err)
+				}
+			}
+			if calls != 3 {
+				t.Fatalf("daemon calls = %d, want 3", calls)
+			}
+		})
 	}
 }
