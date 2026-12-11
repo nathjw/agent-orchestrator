@@ -327,6 +327,7 @@ func (a *API) Register(root chi.Router) {
 			a.panes.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
+			(&controllers.GuidesController{}).Register(r)
 			a.endpoints.Register(r)
 			a.systemInstall.Register(r)
 			a.agentAuth.Register(r)

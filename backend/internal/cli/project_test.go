@@ -223,9 +223,9 @@ func TestProjectConfigFlagsListsEveryFieldFlag(t *testing.T) {
 
 // storedProjectConfig carries fields set in the desktop app that no
 // set-config flag manages (effort, preRemove, workersRequestReview).
-const storedProjectConfig = `{"sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
+const storedProjectConfig = `{"memoryDirectory":"/scratch/memories","sessionPrefix":"old","env":{"KEEP":"1"},"preRemove":["make clean"],` +
 	`"agentConfig":{"model":"m1","effort":"high"},"worker":{"agent":"codex","agentConfig":{"effort":"medium"}},` +
-	`"workQueueDefaults":{"lead":{"agent":"codex","agentConfig":{"model":"queue-model","permissions":"auto"}},"taskAgents":[],"reviewer":{"harness":"codex"},"autoReview":false,"autoMerge":true,"mode":"tui"},"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
+	`"workQueueDefaults":{"useMemories":true,"lead":{"agent":"codex","agentConfig":{"model":"queue-model","permissions":"auto"}},"taskAgents":[],"reviewer":{"harness":"codex"},"autoReview":false,"autoMerge":true,"mode":"tui"},"reviewers":[{"harness":"claude-code","agentConfig":{"effort":"max"}}],"workersRequestReview":true}`
 
 type projectConfigCapture struct {
 	requests []string

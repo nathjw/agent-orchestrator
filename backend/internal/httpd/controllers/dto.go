@@ -4728,6 +4728,30 @@ type TaskTypesResponse struct {
 	Types []domain.TaskTypeOption `json:"types"`
 }
 
+// GuideSummary describes one allowlisted, static topic shipped with the daemon.
+type GuideSummary struct {
+	Topic    string `json:"topic"`
+	Title    string `json:"title"`
+	When     string `json:"when"`
+	Revision string `json:"revision" description:"SHA-256 of the guide content"`
+}
+
+// GuideListResponse is the bounded topic catalog without guide bodies.
+type GuideListResponse struct {
+	Guides []GuideSummary `json:"guides"`
+}
+
+// GuideResponse includes one guide body and its content revision.
+type GuideResponse struct {
+	GuideSummary
+	Content string `json:"content" description:"Markdown procedure; does not grant execution or publishing authority"`
+}
+
+// GuideTopicParam selects an exact catalog key.
+type GuideTopicParam struct {
+	Topic string `path:"topic" description:"Allowlisted topic from the guide catalog"`
+}
+
 // UpdateMemoryDirectoryRequest chooses or clears the host memory folder.
 type UpdateMemoryDirectoryRequest struct {
 	MemoryDirectory *string `json:"memoryDirectory"`

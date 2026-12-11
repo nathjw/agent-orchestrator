@@ -410,3 +410,16 @@ describe("activityToolStep", () => {
 		expect(isExploratoryTool(commandActivity({ summary: "cat a.ts", detail: { command: "cat a.ts" } }))).toBe(false);
 	});
 });
+
+
+describe("Orchestrator topic guides", () => {
+ it.each(["ao guide coordination", "cd /work && env AO_PROJECT_ID=p /opt/ao guide coordination --json", "command ao guide coordination"])("names a guide request: %s", (command) => {
+  expect(describeCommandStep(command)).toMatchObject({action: "guide.read", done: "Read Orchestrator guide", live: "Reading Orchestrator guide", target: "coordination", icon: "read"});
+ });
+ it("names the catalog without claiming a topic was read", () => {
+  expect(describeCommandStep("ao guide")).toMatchObject({ action: "guide.read", done: "Listed Orchestrator guides" });
+ });
+ it.each(["ao guide --help", "echo 'ao guide coordination'", "cat README.md", "ao guide coordination && rm file"])("does not mislabel other work as a guide read: %s", (command) => {
+  expect(describeCommandStep(command).action).not.toBe("guide.read");
+ });
+});

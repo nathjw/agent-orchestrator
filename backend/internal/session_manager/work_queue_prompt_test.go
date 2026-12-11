@@ -69,7 +69,7 @@ func TestQueueSupervisorGetsActionableToolGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ao work-queue inspect", "ao artifact read", "ao work-queue message", "Every message subscribes", "Do not poll", "Never diagnose or delegate diagnosis", "persistent application failures require human intervention"} {
+	for _, want := range []string{"ao guide queue", "existing lead", "Respect Stop/cancel", "bounded retries"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatal("missing supervision guidance", want)
 		}
@@ -187,12 +187,12 @@ func TestQueueSpawnAttachmentsDoNotStartAnEarlyChatTurn(t *testing.T) {
 func TestProjectAgentsDiscoverDraftProposalCommand(t *testing.T) {
 	for _, role := range []sessionPromptRole{sessionPromptRoleWorker, sessionPromptRoleOrchestrator, sessionPromptRoleTaskAgent} {
 		text := buildSystemPromptText(systemPromptConfig{Role: role, Project: promptProject{ID: "p"}})
-		if !strings.Contains(text, "ao work-queue raise") || !strings.Contains(text, "only a person may approve") {
+		if !strings.Contains(text, "ao guide queue") || !strings.Contains(text, "Only a person approves execution") {
 			t.Fatal(role, "missing proposal guidance")
 		}
 	}
 	text := buildSystemPromptText(systemPromptConfig{Role: sessionPromptRoleWorker, Standalone: true})
-	if strings.Contains(text, "ao work-queue raise") {
+	if strings.Contains(text, "ao guide queue") {
 		t.Fatal("standalone offered project proposals")
 	}
 }

@@ -461,6 +461,11 @@ func TestLANManagerServesIdentityProbeWithoutAPassword(t *testing.T) {
 	if code := get("/api/v1/sessions"); code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated GET /api/v1/sessions got %d, want 401", code)
 	}
+	for _, path := range []string{"/api/v1/guides", "/api/v1/guides/review"} {
+		if code := get(path); code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated GET %s got %d, want 401", path, code)
+		}
+	}
 }
 
 // lanFakeAgentCatalog is a controllers.AgentCatalog that records whether the

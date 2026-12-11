@@ -38,7 +38,7 @@ export type StepIcon =
 
 export interface CommandStep {
 	/** Consequential actions that the thin timeline keeps outside routine work. */
-	action?: "session.send";
+	action?: "session.send" | "guide.read";
 	/** Past tense, for a finished row: "Read", "Searched for". */
 	done: string;
 	/** Present tense, for a running row and the live line: "Reading", "Searching for". */
@@ -702,6 +702,10 @@ function aoStep(args: string[]): CommandStep {
 	const [area, action] = values;
 	const page = (value: string | undefined) => (value ? (/^[a-z]+:\/\//i.test(value) ? { target: value } : fileTarget(value)) : {});
 	switch (area) {
+		case "guide":
+			return action
+				? { action: "guide.read", done: "Read Orchestrator guide", live: "Reading Orchestrator guide", target: action, icon: "read" }
+				: { action: "guide.read", done: "Listed Orchestrator guides", live: "Listing Orchestrator guides", icon: "read" };
 		case "render":
 			return { done: "Rendered a preview", live: "Rendering a preview", icon: "web" };
 		case "artifact":
@@ -738,7 +742,7 @@ function aoObserves(args: string[]): boolean {
 	if (args.includes("--help") || args.includes("-h")) return true;
 	const [area, action] = positionals(args, AO_VALUE_FLAGS);
 	if (area === "session" || area === "review" || area === "artifact") return action === "ls" || action === "list" || action === "get";
-	return area === "project" || area === "help";
+	return area === "project" || area === "help" || area === "guide";
 }
 
 function packageManagerStep(binary: string, args: string[]): CommandStep | undefined {
@@ -941,7 +945,7 @@ export function commandIntent(command: string): { program?: string; writes: bool
 	if (conditionalFileLookup(command)) return { program: "find", writes: false };
 	const segment = mainSegment(command);
 	if (!segment) return { writes: false };
-	const writes = segment.writeTarget ? WRITERS.has(segment.binary) : segment.binary === "sed" && sedInPlace(segment.args);
+	const writes = segment.writeTarget ? (WRITERS.has(segment.binary) || (segment.binary === "ao" && segment.args[0] === "guide")) : segment.binary === "sed" && sedInPlace(segment.args);
 	return { program: segment.binary, writes };
 }
 
@@ -1122,6 +1126,10 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 		}
 		// `if grep -q …; then`, `do cat "$f"`: shell grammar in front of the program.
 		if (SHELL_KEYWORDS.has(word)) {
+			index += 1;
+			continue;
+		}
+		if (word === "command" && words[index + 1] && !words[index + 1]!.startsWith("-")) {
 			index += 1;
 			continue;
 		}

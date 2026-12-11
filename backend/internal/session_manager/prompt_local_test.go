@@ -50,9 +50,9 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 					}
 				}
 				for _, wanted := range []string{
-					"## Using the ao CLI", "Standing-instruction confidentiality",
-					"## Deliverables and reporting", "ao render /tmp/page.html", "at most 1000 characters", "ao artifact list --session", "ao report list",
-					"--steer", "cannot correct that turn", "do not silently queue a time-sensitive correction", "--notify independently controls",
+					"## On-demand guides", "Standing-instruction confidentiality",
+					"## Deliverables", "ao guide rendering", "ao guide artifacts", "ao guide TOPIC",
+					"callbacks are automatic", "never poll, sleep or start a waiter", "Respect explicit stop, lock, archive and pause",
 					filepath.ToSlash(m.artifactDir("mer-7")),
 					filepath.ToSlash(filepath.Join(m.dataDir, "skills", "using-ao", "SKILL.md")),
 				} {
@@ -64,7 +64,7 @@ func TestLocalProfileSpawnContextOmitsUnsupportedDesktopSections(t *testing.T) {
 				if artifactProject == "" {
 					artifactProject = "__standalone__"
 				}
-				wantLink := "[Report](ao://sessions/" + artifactProject + "/mer-7/artifacts/report.md)"
+				wantLink := "ao://sessions/" + artifactProject + "/mer-7/artifacts/"
 				if !strings.Contains(systemPrompt, wantLink) {
 					t.Errorf("missing fully resolved, session-owned artifact link %q", wantLink)
 				}
@@ -107,7 +107,7 @@ func TestLocalWorkerReportsAreOptInOnSpawnAndRestore(t *testing.T) {
 					t.Fatal(err)
 				}
 				for _, text := range []string{spawned, restored} {
-					for _, want := range []string{"Session-to-orchestrator reports are opt-in", "only when the user or an explicitly delegated task requests it", "--notify on-completion", "ao report list"} {
+					for _, want := range []string{"use ao report only when explicitly requested", "Completion callbacks are automatic", "ao guide TOPIC", "reporting"} {
 						if !strings.Contains(text, want) {
 							t.Errorf("missing reporting contract %q", want)
 						}
@@ -138,12 +138,12 @@ func TestLocalTaskAgentLeadIsExplicitOnSpawnAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, prompt := range []string{spawned, restored} {
-		if !strings.Contains(prompt, "ao send --session mer-lead") || !strings.Contains(prompt, "Do not use ao report") {
+		if !strings.Contains(prompt, "Task lead: mer-lead") || !strings.Contains(prompt, "No routine pings or ao report") {
 			t.Fatalf("missing explicit lead/report guidance: %s", prompt)
 		}
-		sections := strings.SplitN(prompt, "## Deliverables and reporting", 2)
+		sections := strings.SplitN(prompt, "## Deliverables", 2)
 		if len(sections) != 2 || !strings.Contains(sections[1], filepath.ToSlash(m.artifactDir("mer-extra"))) ||
-			!strings.Contains(sections[1], "[Report](ao://sessions/mer/mer-extra/artifacts/report.md)") ||
+			!strings.Contains(sections[1], "ao://sessions/mer/mer-extra/artifacts/") ||
 			strings.Contains(sections[1], filepath.ToSlash(m.artifactDir("mer-lead"))) {
 			t.Fatalf("task agent artifact instructions must use its own root and link: %s", prompt)
 		}

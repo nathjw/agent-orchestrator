@@ -165,7 +165,7 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 		review.Reviewer = &settings.Reviewer
 		settings.Review = &review
 	}
-	prompt := i.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(i)
+	prompt := i.Prompt // Saved queue authority is supplied once, in the standing prompt.
 	if len(i.Attachments) > 0 {
 		prompt += "\n\nAttached files (read these files in the workspace for context):"
 		for index, a := range i.Attachments {

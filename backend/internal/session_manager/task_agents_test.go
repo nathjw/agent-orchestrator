@@ -336,7 +336,7 @@ func TestTaskAgentForkCopiesConversationIntoSiblingWithoutTouchingCheckout(t *te
 func TestTaskAgentCoordinationIsDiscoverableToLeadAndOrchestrator(t *testing.T) {
 	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {
 		prompt := taskAgentCoordinationPrompt(kind, "mer-lead")
-		for _, command := range []string{"ao task-agent list", "ao task-agent create", "ao session get AGENT_ID --transcript", "ao send --session AGENT_ID", "do not unlock"} {
+		for _, command := range []string{"ao guide task-agents", "independent conversations", "lead owns"} {
 			if !strings.Contains(prompt, command) {
 				t.Fatalf("%s instructions omit %q", kind, command)
 			}

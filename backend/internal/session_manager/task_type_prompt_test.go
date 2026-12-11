@@ -61,14 +61,14 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 				}
 				assertSpecializedPrompt := func(stage, prompt string) {
 					t.Helper()
-					if tc.typ == domain.TaskPRReview && !strings.Contains(prompt, "ao review trigger") {
+					if tc.typ == domain.TaskPRReview && !strings.Contains(prompt, "ao guide review") {
 						t.Errorf("%s lost explicit review request instructions", stage)
 					}
 					if tc.typ == domain.TaskPlanning {
 						if strings.Contains(prompt, "ao review trigger") {
 							t.Errorf("%s includes review instructions for planning", stage)
 						}
-						for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "No output preference means choose a suitable format; delivery is still required", "ao report --done do not deliver results", "outputReady: true"} {
+						for _, want := range []string{"ao guide planning", "Draft proposals require human approval before execution", "explicitly deliver final results", "ao report --done do not deliver results", "outputReady: true"} {
 							if !strings.Contains(prompt, want) {
 								t.Errorf("%s lost %s", stage, want)
 							}
@@ -80,7 +80,7 @@ func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
 					if !strings.Contains(prompt, tc.heading) {
 						t.Errorf("%s lost saved workflow instructions", stage)
 					}
-					for _, unwanted := range []string{"## Native Review", "This project asks workers to request it", "## Daemon Auto Merge"} {
+					for _, unwanted := range []string{"## Native review", "Review policy:", "Complete the assigned implementation task", "## PR branches"} {
 						if strings.Contains(prompt, unwanted) {
 							t.Errorf("%s includes ineligible instructions %q", stage, unwanted)
 						}

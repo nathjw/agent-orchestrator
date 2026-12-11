@@ -62,6 +62,7 @@ func Build() ([]byte, error) {
 		*(&openapi31.Server{URL: "http://127.0.0.1:3001"}).WithDescription("Local daemon (loopback only)"),
 	}
 	r.Spec.Tags = []openapi31.Tag{
+		*(&openapi31.Tag{Name: "guides"}).WithDescription("Versioned, focused workflow guidance"),
 		*(&openapi31.Tag{Name: "agents"}).WithDescription(
 			"Supported and locally runnable agent adapters"),
 		*(&openapi31.Tag{Name: "projects"}).WithDescription(
@@ -733,6 +734,10 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	// httpd/controllers: mobile wire envelopes
 	"ControllersMobileStatusResponse":             "MobileStatusResponse",
 	"MobilebridgeEndpoint":                        "MobileEndpoint",
+	"ControllersGuideSummary":                     "GuideSummary",
+	"ControllersGuideListResponse":                "GuideListResponse",
+	"ControllersGuideResponse":                    "GuideResponse",
+	"ControllersGuideTopicParam":                  "GuideTopicParam",
 	"ControllersIdentityResponse":                 "IdentityResponse",
 	"ControllersEndpointsResponse":                "EndpointsResponse",
 	"ControllersLinkPreviewQuery":                 "LinkPreviewQuery",
@@ -877,6 +882,7 @@ func operations() []operation {
 	ops = append(ops, cueOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, identityOperations()...)
+	ops = append(ops, guideOperations()...)
 	ops = append(ops, endpointsOperations()...)
 	ops = append(ops, linkPreviewOperations()...)
 	ops = append(ops, sessionSearchOperations()...)
@@ -4139,4 +4145,14 @@ func cooperativePauseOperations() []operation {
 		result = append(result, operation{method: http.MethodPost, path: "/api/v1/work-pauses/{pauseId}/" + action, id: action + "CooperativePause", tag: "coordination", summary: action + " a correlated checkpoint pause", pathParams: []any{controllers.CooperativePauseIDParam{}}, reqBody: controllers.CooperativePauseAction{}, resps: responses})
 	}
 	return result
+}
+
+func guideOperations() []operation {
+	return []operation{
+		{method: http.MethodGet, path: "/api/v1/guides", id: "listGuides", tag: "guides", summary: "List focused Orchestrator guide topics",
+			resps: []respUnit{{http.StatusOK, controllers.GuideListResponse{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
+		{method: http.MethodGet, path: "/api/v1/guides/{topic}", id: "getGuide", tag: "guides", summary: "Read one allowlisted Orchestrator guide",
+			pathParams: []any{controllers.GuideTopicParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.GuideResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}}},
+	}
 }

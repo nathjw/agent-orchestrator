@@ -1882,7 +1882,7 @@ func TestInterfaceTransitionTUIToChatRebuildsOrchestratorStandingContext(t *test
 	if settled.Phase != domain.SessionInterfaceTransitionCompleted {
 		t.Fatalf("phase = %s, error = %s", settled.Phase, settled.ErrorDetail)
 	}
-	if !strings.Contains(chat.start.SystemPrompt, "human-facing orchestrator") {
+	if !strings.Contains(chat.start.SystemPrompt, "## Orchestrator role") {
 		t.Fatalf("Chat target did not receive orchestrator standing context: %q", chat.start.SystemPrompt)
 	}
 }

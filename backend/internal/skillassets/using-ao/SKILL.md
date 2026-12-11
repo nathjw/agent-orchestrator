@@ -17,6 +17,7 @@ health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 
 | Command | What it does | When to use | Details |
 |---|---|---|---|
+| `guide` | Read a focused workflow guide | Before an unfamiliar workflow; no topic lists the catalog | [commands/guide.md](commands/guide.md) |
 | `spawn` | Spawn a project worker, orchestrator, or projectless standalone worker | Starting a new task or issue | [commands/spawn.md](commands/spawn.md) |
 | `session` | Manage agent sessions (list, kill, rename, restore, history, etc.) | Inspecting or controlling running/terminated sessions, or reading the full conversation after taking over from another agent | [commands/session.md](commands/session.md) |
 | `task-agent` | List, create, name, lock or archive independent agents sharing a task checkout | Coordinating extra implementation or review tabs at the user's request | [commands/task-agent.md](commands/task-agent.md) |
@@ -46,6 +47,15 @@ health; use `ao session ls --project "$AO_PROJECT_ID"` to find current workers.
 | `completion` | Generate shell completion scripts | Setting up tab completion | - |
 
 Choose prose, files or deliberate previews using the [result decision table](commands/artifact.md#choose-the-result). Resource limits and the retained thin-client layout are in [render](commands/render.md). Reports do not present artifacts.
+
+## Focused guides
+
+Use `ao guide TOPIC` before an unfamiliar workflow. `ao guide` lists topic names
+and when to read them; `--json` includes a content revision. Read only the relevant
+topic, not all guides at startup. The daemon serves the same content installed in
+`guides/TOPIC.md`; read that file if the command is unavailable. Guides explain
+procedure and never grant publishing or execution authority. Re-read after a
+policy/version change or an error indicating changed behavior.
 
 ## Agent communication
 

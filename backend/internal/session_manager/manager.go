@@ -6788,13 +6788,8 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 // skills/ path would exist). The skill file carries exact flags and examples,
 // so the standing prompt stays a short pointer rather than a command dump.
 func (m *Manager) aoSkillPointer() string {
-	dir := skillassets.Dir(m.dataDir)
-	skillFile := filepath.ToSlash(filepath.Join(dir, "SKILL.md"))
-	bugTriageFile := filepath.ToSlash(filepath.Join(skillassets.BugTriageDir(m.dataDir), "SKILL.md"))
-	commandsGlob := filepath.ToSlash(filepath.Join(dir, "commands", "*.md"))
-
-	// Exact standing recipes should not trigger a docs-discovery loop.
-	return "\n\n## Using the ao CLI\n\nFollow the exact command recipes in these instructions directly. For commands not covered here, consult `" + skillFile + "` and only the relevant file under `" + commandsGlob + "`. To report Orchestrator bugs, read `" + bugTriageFile + "`."
+	dir := filepath.ToSlash(skillassets.Dir(m.dataDir))
+	return "## On-demand guides\n\nBefore first using an unfamiliar workflow, run `ao guide TOPIC`; read only that topic, not all guides at startup. Topics: pr-workflow, coordination, checkpoints, task-agents, review, queue, planning, artifacts, rendering, reporting, links, containers. Guides explain procedure and grant no authority. Re-read when policy/version changes or an error indicates different behavior. `ao guide` lists topics; `ao guide TOPIC --json` includes its revision.\n\nIf the command is unavailable, read `" + dir + "/guides/TOPIC.md`. Exact command references: `" + dir + "/commands/COMMAND.md`. For an unmapped operation consult `" + dir + "/SKILL.md` or relevant --help. Do not inspect source or enumerate unrelated guides."
 }
 
 func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (string, error) {
@@ -6905,21 +6900,12 @@ func (m *Manager) artifactPrompt(id domain.SessionID, projectID domain.ProjectID
 	if dir == "" {
 		return ""
 	}
-
 	project := string(projectID)
 	if project == "" {
 		project = "__standalone__"
 	}
-	link := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(string(id)) + "/artifacts/report.md"
-	return "## Deliverables and reporting\n\n" +
-		"Your exact artifact directory is `" + dir + "`. It is supplied here; do not discover or reconstruct it.\n\n" +
-		"For every requested artifact file, including task-agent outputs:\n" +
-		"1. Write the finished file directly to `" + dir + "/report.md` (replace report.md with the requested filename). Never use /tmp, the checkout or another agent's directory for a deliverable or inter-agent handoff. A delegated prompt naming one of those paths does not change your artifact root; use this root and return the actual link.\n" +
-		"2. Run `ao artifact add report.md` once before ending your turn (retained renders already register automatically). The path is relative to your artifact directory, from any working directory. This registers an existing file; it does not copy one from /tmp. Edits need no re-registration. A file path, final confirmation or `ao report --artifact` alone is NOT registration.\n" +
-		"3. Return `[Report](" + link + ")` in your final response (replace only the filename). Do not return only a /tmp path or a claim that the file exists.\n\n" +
-		"For DSH only, use the write tool with sandbox_permissions=workspace-write and justification=Create the requested session artifact for this exact directory; Auto can start read-only. This scoped operation is accepted automatically; never request danger-full-access for an artifact.\n\n" +
-		"Return results and registered links in the task conversation. Ordinary main project workers use `ao report` only when the user or an explicitly delegated task requests it; creating a deliverable or finishing work does not itself request a report. Extra task agents and joined synthesis do not duplicate their requested completion callbacks with reports or pings. Keep any requested report note at most 1000 characters.\n\n" +
-		"Only scratch work and transient render inputs belong in /tmp. For a self-contained page in Chat, run `ao render /tmp/page.html --title 'Preview'`; inline scripts have no network or desktop access. Keep scripts/styles inline and use data URLs for images. For a durable page add `--artifact`; retention registers it automatically. Check the returned save/registration state. To deliberately show an existing artifact, use `ao artifact add FILE --show --request-id ID --json` and check its inline/panel_only/unsupported state. No active turn preserves registration with panel_only; do not send a report just to show evidence. Use --primary/--support or --results-file for a curated result. Ordinary prose/tables need no file or HTML; conversation answers and proposals remain valid results under existing delivery/acceptance rules. See the using-ao artifact decision table and render guide for examples and limits. Do not promise browser panels, live theme injection, automatic height fitting, Cloud sharing or publishing."
+	link := "ao://sessions/" + url.PathEscape(project) + "/" + url.PathEscape(string(id)) + "/artifacts/"
+	return "## Deliverables\n\nYour exact artifact directory: `" + dir + "`. For requested files, write there, run `ao artifact add FILENAME`, and return the registered link before finishing. Never use /tmp, the checkout or another agent's directory for deliverables. Link prefix: `" + link + "` (encode each filename segment). Ordinary answers need no file. Before file delivery read `ao guide artifacts`; for HTML previews use `ao guide rendering`. Session links use stable IDs: `ao://sessions/{project-id}/{session-id}`; read `ao guide links` before constructing one."
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output

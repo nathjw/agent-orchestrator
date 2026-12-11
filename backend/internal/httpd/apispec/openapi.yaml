@@ -3387,6 +3387,58 @@ paths:
       summary: Report the GitHub username used by the daemon SCM provider
       tags:
       - github
+  /api/v1/guides:
+    get:
+      operationId: listGuides
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuideListResponse'
+          description: OK
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: List focused Orchestrator guide topics
+      tags:
+      - guides
+  /api/v1/guides/{topic}:
+    get:
+      operationId: getGuide
+      parameters:
+      - description: Allowlisted topic from the guide catalog
+        in: path
+        name: topic
+        required: true
+        schema:
+          description: Allowlisted topic from the guide catalog
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuideResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Read one allowlisted Orchestrator guide
+      tags:
+      - guides
   /api/v1/identity:
     get:
       operationId: getIdentity
@@ -22207,6 +22259,54 @@ components:
       - repoPath
       - approvedActions
       type: object
+    GuideListResponse:
+      properties:
+        guides:
+          items:
+            $ref: '#/components/schemas/GuideSummary'
+          type: array
+      required:
+      - guides
+      type: object
+    GuideResponse:
+      properties:
+        content:
+          description: Markdown procedure; does not grant execution or publishing
+            authority
+          type: string
+        revision:
+          description: SHA-256 of the guide content
+          type: string
+        title:
+          type: string
+        topic:
+          type: string
+        when:
+          type: string
+      required:
+      - topic
+      - title
+      - when
+      - revision
+      - content
+      type: object
+    GuideSummary:
+      properties:
+        revision:
+          description: SHA-256 of the guide content
+          type: string
+        title:
+          type: string
+        topic:
+          type: string
+        when:
+          type: string
+      required:
+      - topic
+      - title
+      - when
+      - revision
+      type: object
     HarnessCostSetting:
       properties:
         countsTowardsLimit:
@@ -29916,6 +30016,8 @@ components:
       - rangeMode
       type: object
 tags:
+- description: Versioned, focused workflow guidance
+  name: guides
 - description: Supported and locally runnable agent adapters
   name: agents
 - description: Project registry, configuration, and lifecycle administration

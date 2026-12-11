@@ -28,3 +28,9 @@ describe("commandCategory", () => {
 		expect(commandCategory("Searched the web for latest Node.js")).toBe("search");
 	});
 });
+
+
+it("classifies guide reads as reading, without hiding writes", () => {
+ expect(commandCategory("ao guide coordination")).toBe("read");
+ expect(commandCategory("ao guide coordination > guide.md")).toBe("run");
+});
