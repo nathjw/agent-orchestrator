@@ -1516,6 +1516,36 @@ describe("ProjectSettingsForm", () => {
 		);
 	});
 
+	it("preserves inherited reviewer model and effort when enabling memories", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/agents/readiness") return agentCatalogResponse;
+			if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "codex", selectionMode: "catalog", models: [
+				{ id: "default-model", label: "Default model", isDefault: true },
+				{ id: "custom-model", label: "Custom model", efforts: ["low", "high"] },
+			] } };
+			return { data: { status: "ok", project: {
+				id: "proj-1", name: "Project One", kind: "single_repo", path: "/repo/project-one", repo: "",
+				config: {
+					memoryDirectory: "/memories",
+					worker: { agent: "codex", agentConfig: { model: "custom-model", effort: "high" } },
+					orchestrator: { agent: "claude-code" },
+				},
+			} } };
+		});
+
+		renderSettings("proj-1", undefined, "agents");
+		await waitFor(() => expect(screen.getByRole("button", { name: "Reviewer model" })).toHaveTextContent("Custom model"));
+		expect(screen.getByRole("button", { name: "Reviewer Effort" })).toHaveTextContent("High");
+		const memories = await screen.findByRole("checkbox", { name: "Use memories" });
+		expect(memories).not.toBeChecked();
+		await userEvent.click(memories);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		expect(putMock.mock.calls[0][1].body.config.reviewers).toEqual([
+			{ harness: "codex", agentConfig: { model: "custom-model", effort: "high", useMemories: true } },
+		]);
+	});
+
 	it("clears the final supporting reviewer without sending an empty extension", async () => {
 
 		try {

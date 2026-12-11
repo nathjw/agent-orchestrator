@@ -251,7 +251,13 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
 						</div></div></ProjectSettingsRow>
 						<ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={updatePermissions} /></div></ProjectSettingsRow>
-						{role === "reviewer" && <ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({...current, reviewerHarness: current.reviewerHarness || agent, reviewerUseMemories}))} /></ProjectSettingsRow>}
+						{role === "reviewer" && <ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({
+							...current,
+							...(!current.reviewerHarness && agent
+								? { reviewerHarness: agent, ...(agent === current.workerAgent ? { reviewerModel: current.workerModel, reviewerEffort: current.workerEffort } : {}) }
+								: {}),
+							reviewerUseMemories,
+						}))} /></ProjectSettingsRow>}
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}

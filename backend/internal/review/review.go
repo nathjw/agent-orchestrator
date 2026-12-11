@@ -508,7 +508,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 	hadRunningReviewer := reviewRunsContainRunningForHarness(runs, harness)
-	if hasTaskSettings && hasReview && !hadRunningReviewer && !reviewRow.AgentConfig.Equal(config) {
+	// Compare with the running context, not only the defaults: returning to a
+	// default after a one-off override must also replace the idle reviewer.
+	if hasReview && !hadRunningReviewer && !reviewRow.AgentConfig.Equal(config) {
 		hasConfigOverride = true
 	}
 

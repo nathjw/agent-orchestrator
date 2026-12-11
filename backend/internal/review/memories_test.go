@@ -152,3 +152,48 @@ func TestReviewerMemoryRosterPersistenceAndFrozenPanel(t *testing.T) {
 		t.Fatal("panel did not launch both roles")
 	}
 }
+
+func TestReviewerMemoryOptOutReplacesPreviousLaunchWithoutTaskSettings(t *testing.T) {
+	ctx := t.Context()
+	store := &fakeStore{}
+	worker := liveWorker()
+	enabled, disabled := true, false
+	projects := fakeProjects{cfg: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{
+		Harness:     domain.ReviewerCodex,
+		AgentConfig: domain.AgentConfig{UseMemories: &disabled},
+	}}}}
+	launcher := &fakeLauncher{handle: "memory-on", agentSessionID: "memory-session"}
+	eng := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), projects, launcher)
+	if _, saved, err := eng.savedTaskReviewerSettings(ctx, worker.ID); err != nil || saved {
+		t.Fatalf("expected no saved task settings: saved=%v err=%v", saved, err)
+	}
+	first, err := trigger(ctx, eng, worker.ID, "", domain.AgentConfig{UseMemories: &enabled})
+	if err != nil || !first.Created {
+		t.Fatalf("first trigger: %+v %v", first, err)
+	}
+	if launcher.spawnCount != 1 || launcher.gotSpec.AgentConfig.UseMemories == nil || !*launcher.gotSpec.AgentConfig.UseMemories {
+		t.Fatal("first pass did not launch with memories")
+	}
+	if _, err := store.UpdateReviewRunResult(ctx, first.Run.ID, domain.ReviewRunComplete, domain.VerdictApproved, "approved", "", false); err != nil {
+		t.Fatal(err)
+	}
+	eng.prs = prAt("sha2")
+	launcher.handle, launcher.agentSessionID, launcher.launchID = "memory-off", "", ""
+	second, err := trigger(ctx, eng, worker.ID, "", domain.AgentConfig{UseMemories: &disabled})
+	if err != nil || !second.Created {
+		t.Fatalf("second trigger: %+v %v", second, err)
+	}
+	if launcher.spawnCount != 2 || launcher.notified || launcher.restored {
+		t.Fatalf("opt-out reused the opted-in runtime: spawns=%d notified=%v restored=%v", launcher.spawnCount, launcher.notified, launcher.restored)
+	}
+	if launcher.gotSpec.AgentConfig.UseMemories == nil || *launcher.gotSpec.AgentConfig.UseMemories || launcher.gotSpec.AgentSessionID != "" {
+		t.Fatalf("opt-out resumed old memory context: %+v", launcher.gotSpec)
+	}
+	if !launcher.destroyed || launcher.destroyedHandle != "memory-on" {
+		t.Fatal("old opted-in runtime was not destroyed")
+	}
+	row, found, err := store.GetReviewBySessionAndHarness(ctx, worker.ID, domain.ReviewerCodex)
+	if err != nil || !found || row.AgentConfig.UseMemories == nil || *row.AgentConfig.UseMemories || row.ReviewerHandleID != "memory-off" || row.AgentSessionID != "" {
+		t.Fatalf("saved launch retained opted-in runtime: %+v %v", row, err)
+	}
+}
