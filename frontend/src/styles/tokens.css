@@ -494,10 +494,10 @@
 	--size-settings-inline-input-height: 28px;
 	--size-settings-row-value-max: 20rem;
 	--size-settings-row-value-max-percent: 55%;
-	--size-settings-dialog: 575px;
-	--size-settings-dialog-wide: 920px;
-	--size-settings-dialog-height: 680px;
-	--size-settings-dialog-max-h: 680px;
+	--size-settings-dialog: clamp(36rem, 65vw, 64rem);
+	--size-settings-dialog-wide: min(90vw, calc(100vw - var(--space-8)));
+	--size-settings-dialog-height: min(90svh, calc(100svh - var(--space-8)));
+	--size-settings-dialog-max-h: 90svh;
 	--color-border-settings-dialog: var(--color-border-overlay);
 	--color-border-settings-dialog-header: var(--border);
 	--color-bg-settings-input: var(--input);
