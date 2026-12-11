@@ -289,6 +289,62 @@ func TestSyncAlreadyStagedDeletion(t *testing.T) {
 		})
 	}
 }
+func TestSyncStagedRename(t *testing.T) {
+	for _, scenario := range []struct{ from, to string }{
+		{"old.md", "new.md"},
+		{"old.txt", "new.md"},
+		{"old.md", "new.txt"},
+	} {
+		t.Run(scenario.from+" to "+scenario.to, func(t *testing.T) {
+			svc, _, dir, peer := repoFixture(t)
+			write(t, dir, scenario.from, "retained fact")
+			runGit(t, dir, "add", scenario.from)
+			runGit(t, dir, "commit", "-m", "seed rename source")
+			runGit(t, dir, "push")
+			runGit(t, peer, "pull", "--ff-only")
+			runGit(t, dir, "config", "diff.renames", "true")
+			runGit(t, dir, "mv", scenario.from, scenario.to)
+			if got := runGit(t, dir, "diff", "--cached", "--name-status"); got != "R100\t"+scenario.from+"\t"+scenario.to {
+				t.Fatalf("expected staged rename, got %q", got)
+			}
+			before := runGit(t, dir, "rev-parse", "HEAD")
+			indexBefore := runGit(t, dir, "write-tree")
+			err := svc.Sync(t.Context(), "", dir)
+			if scenario.from == "old.txt" || scenario.to == "new.txt" {
+				if err == nil || !strings.Contains(err.Error(), "unrelated files are staged") {
+					t.Fatalf("expected unrelated-path refusal, got %v", err)
+				}
+				if runGit(t, dir, "rev-parse", "HEAD") != before || runGit(t, dir, "write-tree") != indexBefore {
+					t.Fatal("refused rename changed local commit or index")
+				}
+				runGit(t, peer, "pull", "--ff-only")
+				if runGit(t, peer, "rev-parse", "HEAD") != before {
+					t.Fatal("refused rename changed remote history")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := runGit(t, dir, "status", "--porcelain"); got != "" {
+				t.Fatalf("sync left changes: %s", got)
+			}
+			if runGit(t, dir, "rev-parse", "HEAD^") != before {
+				t.Fatal("rename was not committed in a single commit")
+			}
+			runGit(t, peer, "pull", "--ff-only")
+			if runGit(t, peer, "rev-parse", "HEAD") != runGit(t, dir, "rev-parse", "HEAD") {
+				t.Fatal("rename was not pushed")
+			}
+			if _, err := os.Stat(filepath.Join(peer, scenario.from)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rename source still exists remotely: %v", err)
+			}
+			if got := runGit(t, peer, "show", "HEAD:"+scenario.to); got != "retained fact" {
+				t.Fatalf("rename destination lost content: %q", got)
+			}
+		})
+	}
+}
 func TestSyncPreservesUnrelatedChangesAndDivergentHistory(t *testing.T) {
 	svc, _, dir, peer := repoFixture(t)
 	write(t, dir, "secret.txt", "do not commit")

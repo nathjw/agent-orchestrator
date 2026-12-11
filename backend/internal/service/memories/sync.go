@@ -119,7 +119,9 @@ func syncRepository(ctx context.Context, root *os.Root, directory string) error 
 		return errors.New("set a remote upstream branch on this host before syncing memories")
 	}
 	// Never include unrelated staged files. Only Markdown paths are eligible.
-	staged, err := git(ctx, directory, "diff", "--cached", "--name-only", "-z")
+	// Enumerate renames as deletion/addition pairs so both paths are validated
+	// and included in the commit, regardless of the repository's rename settings.
+	staged, err := git(ctx, directory, "diff", "--no-renames", "--cached", "--name-only", "-z")
 	if err != nil {
 		return err
 	}
@@ -134,7 +136,7 @@ func syncRepository(ctx context.Context, root *os.Root, directory string) error 
 			changed[name] = false
 		}
 	}
-	for _, args := range [][]string{{"diff", "--name-only", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+	for _, args := range [][]string{{"diff", "--no-renames", "--name-only", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
 		output, err := git(ctx, directory, args...)
 		if err != nil {
 			return err
@@ -163,7 +165,7 @@ func syncRepository(ctx context.Context, root *os.Root, directory string) error 
 				return err
 			}
 		}
-		staged, err = git(ctx, directory, "diff", "--cached", "--name-only", "-z")
+		staged, err = git(ctx, directory, "diff", "--no-renames", "--cached", "--name-only", "-z")
 		if err != nil {
 			return err
 		}
