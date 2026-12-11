@@ -1,4 +1,5 @@
 {
+	"chat.memory.raw": "原始 Markdown",
 	"chat.memory.read": "已读取记忆",
 	"chat.memory.reading": "正在读取记忆",
 	"chat.memory.failed": "记忆读取失败",

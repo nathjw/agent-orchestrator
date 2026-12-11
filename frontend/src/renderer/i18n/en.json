@@ -1,4 +1,5 @@
 {
+ "chat.memory.raw": "Raw Markdown",
  "chat.memory.read": "Read memory",
  "chat.memory.reading": "Reading memory",
  "chat.memory.failed": "Memory read failed",

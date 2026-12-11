@@ -6,6 +6,9 @@ import { clientForHost } from "../../lib/host-clients";
 import { apiErrorMessage } from "../../lib/api-client";
 import type { ConversationActivity } from "../../types/conversation";
 import { cn } from "../../lib/utils";
+import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
+import { Button } from "../ui/button";
+import { ChatMarkdown } from "./ChatMarkdown";
 
 export function MemoryReadRow({ activity, hostId, children }: { activity: ConversationActivity; hostId?: string; children: ReactNode }) {
 	const { t } = useTranslation();
@@ -31,6 +34,7 @@ export function MemoryReadRow({ activity, hostId, children }: { activity: Conver
 
 function SavedMemoryFile({ hostId, sessionId, path }: { hostId?: string; sessionId: string; path: string }) {
 	const { t } = useTranslation();
+	const [raw, setRaw] = useState(false);
 	const query = useQuery({
 		queryKey: ["memory-file", hostId, sessionId, path],
 		enabled: Boolean(hostId),
@@ -45,10 +49,16 @@ function SavedMemoryFile({ hostId, sessionId, path }: { hostId?: string; session
 		},
 	});
 	return <section aria-label={path} className="min-w-0 space-y-2">
-		<div className="break-all font-mono text-xs text-muted-foreground">{path}</div>
+		<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="min-w-0 break-all font-mono text-xs text-muted-foreground">{path}</div>
+			{hostId && query.isSuccess && <Button variant="quiet" size="xs" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("chat.memory.raw")}</Button>}
+		</div>
 		{!hostId ? <p role="status">{t("chat.memory.unavailable")}</p>
 			: query.isError ? <div role="alert" className="text-xs text-error">{apiErrorMessage(query.error)} <button type="button" className="underline" onClick={() => void query.refetch()}>{t("chat.memory.retry")}</button></div>
 			: query.isPending ? <p role="status" className="text-xs text-muted-foreground">{t("chat.memory.loading")}</p>
-			: <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/30 p-3 font-mono text-xs text-foreground">{query.data?.content || t("chat.memory.empty")}</pre>}
+			: <div className="max-h-96 overflow-auto break-words rounded-md bg-muted/30 p-3">
+				{raw ? <pre className="whitespace-pre-wrap font-mono text-xs text-foreground">{query.data?.content || t("chat.memory.empty")}</pre>
+					: <ChatMarkdown text={stripMarkdownFrontmatter(query.data?.content ?? "") || t("chat.memory.empty")} safeOrigin />}
+			</div>}
 	</section>;
 }

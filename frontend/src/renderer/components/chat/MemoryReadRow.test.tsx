@@ -1,4 +1,4 @@
-import { render, renderHook, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, renderHook, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { useState, type ReactNode } from "react";
@@ -91,4 +91,63 @@ it.each(["native-envelope", "acp-replay"])("detects a DSH %s read on its source 
  fireEvent.click(row);
  expect(await screen.findByText("Full saved DSH memory")).toBeVisible();
  expect(get).toHaveBeenCalledWith("dsh-host","/api/v1/sessions/{sessionId}/memory-file",expect.objectContaining({params:{path:{sessionId:"dsh-task"},query:{path}}}));
+});
+
+const markdownMemory = '---\r\nname: preferences\r\nmetadata:\r\n  type: feedback\r\n---\r\n\r\n# Saved preferences\r\n\r\nUse **plain words** and `focused tests`.\r\n\r\n- Keep changes scoped\r\n- Report results\r\n';
+
+it("renders Markdown by default and toggles the exact source including metadata without refetching", async () => {
+ get.mockResolvedValue({data:{content:markdownMemory}});
+ render(<MemoryReadRow activity={activity} hostId="host">Original tool output</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
+ expect(await screen.findByRole("heading",{name:"Saved preferences"})).toBeVisible();
+ expect(screen.getByText("plain words").tagName).toBe("STRONG");
+ expect(screen.getByText("focused tests").tagName).toBe("CODE");
+ expect(screen.getAllByRole("listitem")).toHaveLength(2);
+ expect(screen.queryByText(/metadata:/)).not.toBeInTheDocument();
+ const toggle=screen.getByRole("button",{name:"Raw Markdown"});
+ expect(toggle).toHaveAttribute("aria-pressed","false");
+ fireEvent.click(toggle);
+ expect(toggle).toHaveAttribute("aria-pressed","true");
+ expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+ expect(screen.getByRole("region",{name:"/memories/user.md"}).querySelector("pre")?.textContent).toBe(markdownMemory);
+ fireEvent.click(toggle);
+ expect(screen.getByRole("heading",{name:"Saved preferences"})).toBeVisible();
+ expect(toggle).toHaveAttribute("aria-pressed","false");
+ expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("keeps raw mode independent for each file and opens in rendered mode again", async () => {
+ get.mockResolvedValue({data:{content:"# Memory body"}});
+ render(<MemoryReadRow activity={{...activity,memoryRead:{sessionId:"task",paths:["/memories/user.md","/memories/project.md"]}}} hostId="host">tool</MemoryReadRow>,{wrapper});
+ const disclosure=screen.getByRole("button",{name:"Read memory user.md, project.md"});
+ fireEvent.click(disclosure);
+ const user=within(screen.getByRole("region",{name:"/memories/user.md"}));
+ const project=within(screen.getByRole("region",{name:"/memories/project.md"}));
+ fireEvent.click(await user.findByRole("button",{name:"Raw Markdown"}));
+ expect(user.queryByRole("heading")).not.toBeInTheDocument();
+ expect(await project.findByRole("heading",{name:"Memory body"})).toBeVisible();
+ fireEvent.click(disclosure);
+ fireEvent.click(disclosure);
+ expect(await screen.findAllByRole("heading",{name:"Memory body"})).toHaveLength(2);
+ expect(screen.getAllByRole("button",{name:"Raw Markdown"}).every(button=>button.getAttribute("aria-pressed")==="false")).toBe(true);
+});
+
+it("keeps active HTML inert in rendered and raw modes", async () => {
+ const content='# Safe memory\n\n<script>unsafe()</script>\n\n<img src=x onerror="unsafe()">\n\n[unsafe](javascript:unsafe())';
+ get.mockResolvedValue({data:{content}});
+ const {container}=render(<MemoryReadRow activity={activity} hostId="host">tool</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
+ expect(await screen.findByRole("heading",{name:"Safe memory"})).toBeVisible();
+ expect(container.querySelector('script, img, [onerror], a[href^="javascript:"]')).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"Raw Markdown"}));
+ expect(container.querySelector("pre")?.textContent).toBe(content);
+ expect(container.querySelector('script, img, [onerror]')).toBeNull();
+});
+
+
+it("preserves leading indentation in Markdown code blocks", async () => {
+ get.mockResolvedValue({data:{content:"    **literal code**\n"}});
+ render(<MemoryReadRow activity={activity} hostId="host">tool</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
+ await waitFor(()=>expect(screen.getByRole("region",{name:"/memories/user.md"}).querySelector("pre code")).toHaveTextContent("**literal code**"));
 });

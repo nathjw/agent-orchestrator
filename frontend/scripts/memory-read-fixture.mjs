@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 export const memoryReadFocus = process.env.AO_THIN_SMOKE_MEMORY_READS_ONLY === "1";
 const dsh = process.env.AO_THIN_SMOKE_MEMORY_READS_DSH === "1";
 const baseline = process.env.AO_THIN_SMOKE_MEMORY_READS_BASELINE === "1";
+const markdownBaseline = process.env.AO_THIN_SMOKE_MEMORY_MARKDOWN_BASELINE === "1";
+const side = baseline || markdownBaseline ? "before" : "after";
+const memoryContent = "---\nname: user-preferences\ndescription: Keep changes focused and communication clear\nmetadata:\n  type: feedback\n---\n\n# User preferences\n\nPrefer **focused tests** before broader checks.\n\n- Keep changes scoped to the requested behavior.\n- Use `plain words` when explaining changes.\n\n## Communication\nExplain what changed and show the actual validation results.\nThis section comes from the full saved file, beyond the tool’s selected lines.";
 let phase = "completed";
 let fileReads = 0;
 export function memoryReadConversation() {
@@ -30,7 +33,7 @@ export function serveMemoryReadFixture(path,send) {
  if(path.endsWith("/memory-file")){
   fileReads++;
   if(phase==="unavailable")send({error:{code:"MEMORY_FILE_NOT_FOUND",message:"Memory file is unavailable in the configured memory folder"}},404);
-  else setTimeout(() => send({path:"/fixture/memories/user-preferences.md",content:"# User preferences\n\nPrefer focused tests before broader checks.\nKeep changes scoped to the requested behavior.\n\n## Communication\nExplain what changed and show the actual validation results.\nThis section comes from the full saved file, beyond the tool’s selected lines."}), 1500);
+  else setTimeout(() => send({path:"/fixture/memories/user-preferences.md",content:memoryContent}), 1500);
   return true;
  }
  return false;
@@ -47,7 +50,7 @@ export async function verifyMemoryReads({app,page,expect,evidence}) {
    await expect(row.getByRole("button").first()).toContainText(state==="running"?"Reading memory":state==="failed"?"Memory read failed":"Read memory");
    assert.equal(fileReads,0,"file contents fetched before expansion");
   }
-  await page.screenshot({path:join(evidence,`memory-read-${baseline?"before":"after"}-${state}.png`)});
+  await page.screenshot({path:join(evidence,`memory-read-${side}-${state}.png`)});
   if(state==="completed"||state==="unavailable"){
    if(baseline){
     await page.getByRole("button",{name:/Worked for/}).click();
@@ -58,13 +61,27 @@ export async function verifyMemoryReads({app,page,expect,evidence}) {
     await row.getByRole("button").first().click();
     if(state==="completed"){
      await expect(row.getByRole("status")).toBeVisible();
-     await page.screenshot({path:join(evidence,"memory-read-after-loading.png")});
+     await page.screenshot({path:join(evidence,`memory-read-${side}-loading.png`)});
     }
     if(state==="unavailable")await expect(row.getByRole("alert")).toBeVisible();
     else await expect(row.getByText(/This section comes from the full saved file/)).toBeVisible();
     assert.ok(fileReads>0);
    }
-   await page.screenshot({path:join(evidence,`memory-read-${baseline?"before":"after"}-${state}-expanded.png`)});
+   await page.screenshot({path:join(evidence,`memory-read-${side}-${state}-expanded.png`)});
+   if(state==="completed"&&!baseline&&!markdownBaseline){
+    await expect(row.getByRole("heading",{name:"User preferences"})).toBeVisible();
+    await expect(row.getByText("focused tests",{exact:true})).toBeVisible();
+    await expect(row.getByText(/metadata:/)).toHaveCount(0);
+    const toggle=row.getByRole("button",{name:"Raw Markdown"});
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await expect(toggle).toHaveAttribute("aria-pressed","true");
+    await expect(row.locator("pre")).toHaveText(memoryContent);
+    await page.screenshot({path:join(evidence,"memory-read-after-raw.png")});
+    await page.keyboard.press("Space");
+    await expect(row.getByRole("heading",{name:"User preferences"})).toBeVisible();
+    assert.equal(fileReads,1,"view toggle refetched the saved file");
+   }
   }
  }
 }
