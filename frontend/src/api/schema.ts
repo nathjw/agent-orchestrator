@@ -4841,6 +4841,23 @@ export interface paths {
         patch: operations["updateMemoryDirectory"];
         trace?: never;
     };
+    "/api/v1/settings/prompt-guidance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace host prompt guidance overrides */
+        put: operations["updatePromptGuidance"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/settings/session-interface": {
         parameters: {
             query?: never;
@@ -8260,6 +8277,7 @@ export interface components {
             orchestratorRulesFile?: string;
             postCreate?: string[];
             preRemove?: string[];
+            promptGuidance?: components["schemas"]["PromptGuidance"];
             reviewers?: components["schemas"]["DomainReviewerConfig"][];
             sessionPrefix?: string;
             symlinks?: string[];
@@ -8310,6 +8328,11 @@ export interface components {
             activityId: string;
             providerTurnId: string;
             sourceTurnId: string;
+        };
+        PromptGuidance: {
+            implementation?: string;
+            planning?: string;
+            review?: string;
         };
         ProviderKey: {
             agents: string[];
@@ -9250,6 +9273,8 @@ export interface components {
                 [key: string]: components["schemas"]["HarnessDefault"];
             };
             memoryDirectory: string;
+            promptGuidance: components["schemas"]["PromptGuidance"];
+            promptGuidanceDefaults: components["schemas"]["PromptGuidance"];
             /** @description Days an archived session whose worktree is released is kept before the daemon deletes it permanently; 0 keeps it. */
             sessionRetentionDays: number;
             trackerIntakeEnabled: boolean;
@@ -9867,6 +9892,9 @@ export interface components {
         UpdateProjectSettingsInput: {
             config: components["schemas"]["ProjectConfig"];
             displayName: string;
+        };
+        UpdatePromptGuidanceRequest: {
+            promptGuidance: null | components["schemas"]["PromptGuidance"];
         };
         UpdateSessionInterfaceRequest: {
             /** @enum {string} */
@@ -28657,6 +28685,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateMemoryDirectoryRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    updatePromptGuidance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePromptGuidanceRequest"];
             };
         };
         responses: {

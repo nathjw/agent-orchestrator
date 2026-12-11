@@ -84,4 +84,4 @@ type PlanningResult struct {
 }
 
 // PlanningWorkflowInstructions applies on launch, restore and queue continuation.
-const PlanningWorkflowInstructions = "Produce the requested plan, exploration or draft proposals, with decisions, dependencies, verification and risks. A PR is not required; implementation/publication need explicit authority. Output preference does not change tools or permissions. Before completion read `ao guide planning`: explicitly deliver final results and verify outputReady: true. Artifact registration and ao report --done do not deliver results. Leave acceptance to the human; do not self-accept unless authorized. Draft proposals require human approval before execution."
+const PlanningWorkflowInstructions = "A PR is not required; implementation/publication need explicit authority. Output preference does not change tools or permissions. Before completion read `ao guide planning`: explicitly deliver final results and verify outputReady: true. Artifact registration and ao report --done do not deliver results. Leave acceptance to the human; do not self-accept unless authorized. Draft proposals require human approval before execution."

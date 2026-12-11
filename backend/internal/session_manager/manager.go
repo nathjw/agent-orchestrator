@@ -6647,6 +6647,17 @@ func (m *Manager) buildSystemPromptWithTaskPolicy(ctx context.Context, kind doma
 		cfg.AutoReviewEnabled = policy.AutoReviewEnabled
 	}
 
+	var hostGuidance domain.PromptGuidance
+	if provider, ok := m.defaults.(interface {
+		PromptGuidance(context.Context) (domain.PromptGuidance, error)
+	}); ok {
+		hostGuidance, err = provider.PromptGuidance(ctx)
+		if err != nil {
+			return "", fmt.Errorf("read prompt guidance: %w", err)
+		}
+	}
+	cfg.Guidance = domain.ResolvePromptGuidance(hostGuidance, project.Config.PromptGuidance)
+
 	switch kind {
 	case domain.KindOrchestrator:
 		rules, err := buildProjectRules(projectRulesConfig{

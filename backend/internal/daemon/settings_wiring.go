@@ -23,6 +23,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		return settingssvc.Snapshot{}, err
 	}
 	return settingssvc.Snapshot{
+		PromptGuidance:  row.PromptGuidance,
 		MemoryDirectory: row.MemoryDirectory, GeneralAgents: row.GeneralAgents,
 		DefaultSessionMode:   row.DefaultSessionMode,
 		HarnessDefaults:      row.HarnessDefaults,
@@ -58,4 +59,8 @@ func (s settingsStore) SetHarnessDefault(ctx context.Context, agent domain.Agent
 
 func (s settingsStore) SetMemoryDirectory(ctx context.Context, directory string, now time.Time) error {
 	return s.store.SetMemoryDirectory(ctx, directory, now)
+}
+
+func (s settingsStore) SetPromptGuidance(ctx context.Context, guidance domain.PromptGuidance, now time.Time) error {
+	return s.store.SetPromptGuidance(ctx, guidance, now)
 }

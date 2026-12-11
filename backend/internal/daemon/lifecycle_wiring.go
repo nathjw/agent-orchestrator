@@ -391,6 +391,24 @@ func startSession(ctx context.Context, cfg config.Config, runtime runtimeselect.
 		PRs:        store,
 		Projects:   store,
 		Launcher: reviewcore.NewLauncher(reviewers, runtime, cfg.DataDir,
+			reviewcore.WithPromptGuidance(func(ctx context.Context, id domain.ProjectID) (string, error) {
+				host, err := store.GetAppSettings(ctx)
+				if err != nil {
+					return "", err
+				}
+				var project domain.PromptGuidance
+				if id != "" {
+					record, found, err := store.GetProject(ctx, string(id))
+					if err != nil {
+						return "", err
+					}
+					if !found {
+						return "", fmt.Errorf("review project %s not found", id)
+					}
+					project = record.Config.PromptGuidance
+				}
+				return domain.ResolvePromptGuidance(host.PromptGuidance, project).Review, nil
+			}),
 			reviewcore.WithRunFilePath(cfg.RunFilePath),
 			reviewcore.WithAgentCLITransport(cliTransport),
 			reviewcore.WithAgentAuth(reviewerAgentAuth{readiness: agentReadiness}),

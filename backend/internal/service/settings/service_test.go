@@ -146,3 +146,7 @@ func TestMemoryDirectoryRequiresExplicitHostFolder(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func (*hibernationSettingsStore) SetPromptGuidance(context.Context, domain.PromptGuidance, time.Time) error {
+	return nil
+}

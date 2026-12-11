@@ -1,3 +1,4 @@
+import { PromptGuidanceEditor, promptGuidanceError, type PromptGuidance } from "./PromptGuidanceEditor";
 import { useMutation } from "@tanstack/react-query";
 import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { Pencil } from "@/components/app-icons";
@@ -15,6 +16,7 @@ import { AdditionalReviewersEditor } from "../../thin-client/renderer/Additional
 import type { components } from "../../api/schema";
 
 export type ProjectSettingsDraft = {
+	promptGuidance?: PromptGuidance;
  memoryDirectory?: string;
  additionalReviewers?: components["schemas"]["WorkQueueSettings"]["reviewer"][];
 	generalAgents?: AgentPreset[];
@@ -78,7 +80,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, rolesToEdit, generalAgentPresets }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -102,6 +104,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	disabled?: boolean;
 	/** A defaults editor can expose a single role without creating a project. */
 	rolesToEdit?: readonly ProjectSettingsRole[];
+	promptGuidance?: { scope: "host" | "project"; inherited: PromptGuidance };
 	generalAgentPresets?: { scope: "global" | "project"; inherited?: AgentPreset[] };
 }) {
 	const { t } = useTranslation();
@@ -136,6 +139,10 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const visibleRoles = rolesToEdit ?? (capabilities.reviewer ? roles : roles.slice(0, 2));
 	const nameLimit = MAX_PROJECT_DISPLAY_NAME_LEN;
 	const validate = () => {
+		if (promptGuidance) {
+			const problem = promptGuidanceError(draft.promptGuidance);
+			if (problem) return t("guidance.invalid", { label: t(`guidance.${problem}`) });
+		}
  if (capabilities.additionalReviewers && !additionalValid) return "Choose valid settings for every additional reviewer.";
 		if (capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent)) return t("settings.project.agentsRequired");
 		if (!draft.displayName.trim()) return t("settings.project.nameRequired");
@@ -242,6 +249,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 					</ProjectSettingsSection>;
 				})}
 				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
+ {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
  {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}

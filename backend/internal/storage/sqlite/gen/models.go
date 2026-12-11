@@ -90,6 +90,7 @@ type AppSetting struct {
 	LimitHistory         bool
 	GeneralAgents        string
 	MemoryDirectory      string
+	PromptGuidance       string
 }
 
 type ArtifactOperation struct {

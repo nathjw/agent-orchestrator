@@ -247,6 +247,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"PortsChatFileReferenceLine":                           "ChatFileReferenceLine",
 	"DomainHarnessDefault":                                 "HarnessDefault",
 	"DomainAgentPreset":                                    "AgentPreset",
+	"ControllersUpdatePromptGuidanceRequest":               "UpdatePromptGuidanceRequest",
+	"DomainPromptGuidance":                                 "PromptGuidance",
 	"ControllersUpdateGeneralAgentsRequest":                "UpdateGeneralAgentsRequest",
 	"ControllersUpdateHarnessDefaultRequest":               "UpdateHarnessDefaultRequest",
 	"ControllersSettingsResponse":                          "SettingsResponse",
@@ -1279,6 +1281,12 @@ func shellTerminalOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/settings/prompt-guidance", id: "updatePromptGuidance", tag: "settings",
+			reqBody: controllers.UpdatePromptGuidanceRequest{},
+			summary: "Replace host prompt guidance overrides",
+			resps:   []respUnit{{http.StatusOK, controllers.SettingsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodPut, path: "/api/v1/settings/general-agents", id: "updateGeneralAgents", tag: "settings",

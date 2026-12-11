@@ -231,3 +231,12 @@ and also set `AO_THIN_SMOKE_GUIDES_BASELINE=1`. Retain the printed evidence file
 outside the repository. The topic and request status remain visible in Chat;
 the normal disclosure shows the command, content revision and output. Shell
 parsing recognizes direct commands and standard wrappers, not arbitrary scripts.
+
+For prompt guidance settings, use a separate desktop checkout and its own `npm ci`.
+After `npm --prefix frontend run thin:package`, run
+`AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY=1 npm --prefix frontend run thin:smoke`.
+The fixture verifies host persistence, project inheritance, overrides and reset
+without launching agents. Copy the two guidance/smoke fixture scripts to the PR
+base checkout and add `AO_THIN_SMOKE_PROMPT_GUIDANCE_BASELINE=1` for before captures.
+Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory to retain the
+screenshots there. Both runs keep Electron sandboxing enabled and use scratch data.
