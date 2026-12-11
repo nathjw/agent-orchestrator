@@ -59,12 +59,12 @@ export function WorkItemDefaults({hostId,hostLabel,projectId,onSaveState}: {
  };
  return <div className="settings-dialog-body mx-auto flex w-full max-w-5xl flex-col gap-5 p-6">
   <div><h1 className="text-xl font-semibold">Work item defaults</h1><p className="mt-2 text-sm text-muted-foreground">{projectId?"Initial settings for new work items in this project. Saved items and open drafts keep their settings.":`Copied into new projects created from this desktop on ${hostLabel??hostId}. Existing projects keep their defaults.`}</p></div>
-  {!connected?<p role="alert">Connect to this host to edit defaults.</p>:!settings?<p>Loading host settings…</p>:!settings.workQueueDefaultsSupported?<p role="alert">Update this host’s daemon to save work item defaults.</p>:query.error?<p role="alert">{query.error.message}</p>:query.data?<DefaultsForm key={`${hostId}/${projectId??"host"}`} initial={query.data} hostId={hostId} save={save} onSaveState={onSaveState}/>:<p>Loading work item defaults…</p>}
+  {!connected?<p role="alert">Connect to this host to edit defaults.</p>:!settings?<p>Loading host settings…</p>:!settings.workQueueDefaultsSupported?<p role="alert">Update this host’s daemon to save work item defaults.</p>:query.error?<p role="alert">{query.error.message}</p>:query.data?<DefaultsForm projectId={projectId} key={`${hostId}/${projectId??"host"}`} initial={query.data} hostId={hostId} save={save} onSaveState={onSaveState}/>:<p>Loading work item defaults…</p>}
  </div>;
 }
 
-function DefaultsForm({initial,hostId,save,onSaveState}: {
- initial:WorkItemSettings;hostId:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
+function DefaultsForm({initial,hostId,projectId,save,onSaveState}: {
+ initial:WorkItemSettings;hostId:string;projectId?:string;save:(value:WorkItemSettings)=>Promise<WorkItemSettings>;onSaveState:(state:ProjectSettingsSaveState)=>void;
 }) {
  const [draft,setDraft]=useState(()=>structuredClone(initial));
  const [saved,setSaved]=useState(()=>JSON.stringify(initial));
@@ -89,7 +89,7 @@ function DefaultsForm({initial,hostId,save,onSaveState}: {
   catch(cause){setError(cause instanceof Error?cause.message:"Could not save work item defaults.");}
   finally{setSaving(false);}
  }}>
-  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75"><WorkItemSettingsFields settings={draft} setSettings={setDraft} hostId={hostId} autoMergeSupported onValidityChange={setValid}/></fieldset>
+  <fieldset disabled={saving} className="space-y-5 disabled:opacity-75"><WorkItemSettingsFields projectId={projectId} settings={draft} setSettings={setDraft} hostId={hostId} autoMergeSupported onValidityChange={setValid}/></fieldset>
   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   <div className="flex items-center justify-end gap-3">{!dirty&&!saving&&!error&&<span role="status" className="text-sm text-muted-foreground">Saved</span>}<Button type="submit" disabled={saving||!valid||!dirty}>{saving?"Saving…":"Save defaults"}</Button></div>
  </form>;

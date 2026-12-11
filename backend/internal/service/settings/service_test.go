@@ -107,3 +107,42 @@ func TestSessionRetentionDays(t *testing.T) {
 func (*hibernationSettingsStore) SetGeneralAgents(context.Context, []domain.AgentPreset, time.Time) error {
 	return nil
 }
+
+func (*hibernationSettingsStore) SetMemoryDirectory(context.Context, string, time.Time) error {
+	return nil
+}
+
+type memorySettingsStore struct {
+	hibernationSettingsStore
+	directory string
+}
+
+func (s *memorySettingsStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{MemoryDirectory: s.directory}, nil
+}
+func (s *memorySettingsStore) SetMemoryDirectory(_ context.Context, directory string, _ time.Time) error {
+	s.directory = directory
+	return nil
+}
+func TestMemoryDirectoryRequiresExplicitHostFolder(t *testing.T) {
+	st := &memorySettingsStore{}
+	svc := New(st, nil, Offering{}, nil)
+	ctx := t.Context()
+	if dir, err := svc.MemoryDirectory(ctx); err != nil || dir != "" {
+		t.Fatal("unexpected default", dir, err)
+	}
+	for _, path := range []string{"relative", "/missing-memory-directory-for-test"} {
+		if _, err := svc.SetMemoryDirectory(ctx, path); err == nil {
+			t.Fatal("accepted invalid folder", path)
+		}
+	}
+	dir := t.TempDir()
+	got, err := svc.SetMemoryDirectory(ctx, dir)
+	if err != nil || got.MemoryDirectory != dir {
+		t.Fatal(got, err)
+	}
+	got, err = svc.SetMemoryDirectory(ctx, "")
+	if err != nil || got.MemoryDirectory != "" {
+		t.Fatal(got, err)
+	}
+}

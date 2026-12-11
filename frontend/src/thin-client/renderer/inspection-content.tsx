@@ -1,6 +1,18 @@
 import { useState } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import "github-markdown-css/github-markdown.css";
+import "../../renderer/components/markdown/markdown-file.css";
 import { ArrowDown, ArrowUp, Bot, Brain, FileJson2, FileText, Settings2, User, Users, Wrench } from "../../renderer/components/app-icons";
 import { Button } from "../../renderer/components/ui/button";
+
+// Inspection is a read-only view of captured content, without resource loading
+// or navigation inferred from provider text. Raw HTML remains escaped.
+const markdownComponents: Components = {
+	a: ({ children }) => <>{children}</>,
+	img: ({ alt }) => <span>{alt}</span>,
+};
+const markdownPlugins = [remarkGfm];
 
 const types = {
 	request: { label: "Request", icon: User, group: "requests" },
@@ -90,6 +102,7 @@ export function InspectionContent({
 	defaultRaw?: boolean;
 }) {
 	const [showRaw, setShowRaw] = useState(defaultRaw);
+	const [renderMarkdown, setRenderMarkdown] = useState(false);
 	const record = object(raw),
 		state = object(record.state),
 		functionRecord = object(record.function);
@@ -103,10 +116,16 @@ export function InspectionContent({
 		record.arguments ??
 		functionRecord.arguments;
 	const call = ["tool_call", "subagent", "command", "mcp_tool", "tool"].includes(kind);
-	const section = (label: string, value: string) => (
+	const section = (label: string, value: string, prose = true) => (
 		<section className="mt-4" key={label}>
 			<h3 className="mb-2 text-xs font-medium text-muted-foreground">{label}</h3>
-			<pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-6">{value}</pre>
+			{renderMarkdown && prose ? (
+				<div className="markdown-body ao-markdown min-w-0 select-text break-words [&_ul]:list-disc [&_ol]:list-decimal" style={{ padding: 0, maxWidth: "none", backgroundColor: "transparent", fontSize: 14 }}>
+					<Markdown remarkPlugins={markdownPlugins} components={markdownComponents}>{value}</Markdown>
+				</div>
+			) : (
+				<pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-6">{value}</pre>
+			)}
 		</section>
 	);
 	const inputText = pretty(input);
@@ -125,11 +144,17 @@ export function InspectionContent({
 	return (
 		<div className="mt-4 min-w-0">
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-				<div role="group" aria-label="Record format" className="flex gap-1">
+				<div role="group" aria-label="Record format" className="flex flex-wrap items-center gap-1">
 					<Button size="sm" variant={showRaw ? "secondary" : "quiet"} aria-pressed={showRaw} onClick={() => setShowRaw(true)}>
 						<FileJson2 className="size-3.5" />
 						Raw JSON
 					</Button>
+					{!showRaw ? (
+						<label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
+							<input type="checkbox" className="size-3.5 accent-primary" aria-label="Render Markdown" checked={renderMarkdown} onChange={(event) => setRenderMarkdown(event.target.checked)} />
+							Markdown
+						</label>
+					) : null}
 					<Button size="sm" variant={!showRaw ? "secondary" : "quiet"} aria-pressed={!showRaw} onClick={() => setShowRaw(false)}>
 						<FileText className="size-3.5" />
 						Parsed text
@@ -150,17 +175,17 @@ export function InspectionContent({
 			) : kind === "tool_definition" ? (
 				<>
 					{typeof definition.description === "string" ? section("Description", definition.description) : null}
-					{section("Input schema", pretty(definition.input_schema ?? definition.parameters ?? definition.inputSchema ?? raw ?? text))}
+					{section("Input schema", pretty(definition.input_schema ?? definition.parameters ?? definition.inputSchema ?? raw ?? text), false)}
 				</>
 			) : call ? (
 				<>
-					{inputText ? section("Input", inputText) : text ? section("Input", text) : null}
+					{inputText ? section("Input", inputText, false) : text ? section("Input", text, false) : null}
 					{output ? section("Result", output) : null}
 				</>
 			) : text ? (
 				section(kind === "tool_result" ? "Result" : inspectionType(kind).label, text)
 			) : raw ? (
-				section("Details", pretty(raw))
+				section("Details", pretty(raw), false)
 			) : (
 				<p className="mt-4 text-xs text-muted-foreground">No recorded content for this item.</p>
 			)}

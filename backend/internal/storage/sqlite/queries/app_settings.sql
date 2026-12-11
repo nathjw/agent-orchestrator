@@ -33,3 +33,6 @@ WHERE id = 1;
 
 -- name: SetAccountHandoff :exec
 UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetMemoryDirectory :exec
+UPDATE app_settings SET memory_directory = ?, updated_at = ? WHERE id = 1;

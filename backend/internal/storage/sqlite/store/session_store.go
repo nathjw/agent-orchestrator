@@ -398,6 +398,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		activity := normalActivity(rec.Activity, rec.UpdatedAt)
 		rows, err := q.PromoteTaskPreparation(ctx, gen.PromoteTaskPreparationParams{
 			TerminateOnPRMerge:  rec.TerminateOnPRMerge,
+			UseMemories:         rec.UseMemories,
 			TaskType:            string(rec.TaskType.WithDefault()),
 			IssueID:             rec.IssueID,
 			Kind:                rec.Kind,
@@ -1420,6 +1421,7 @@ func mapListAllSessionsRows(rows []gen.ListAllSessionsRow) []domain.SessionRecor
 
 func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 	return domain.SessionRecord{
+		UseMemories:                 row.UseMemories,
 		TaskType:                    domain.TaskType(row.TaskType),
 		TaskLifecycle:               domain.TaskLifecycle(row.TaskLifecycle),
 		TaskCostLimitReached:        row.TaskCostLimitReached != 0,
@@ -1554,6 +1556,7 @@ func listAllSessionsRowToRecord(row gen.ListAllSessionsRow) domain.SessionRecord
 func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams {
 	activity := normalActivity(rec.Activity, rec.CreatedAt)
 	return gen.InsertSessionParams{
+		UseMemories:                      rec.UseMemories,
 		TaskType:                         string(rec.TaskType.WithDefault()),
 		ImportSource:                     marshalImportSource(rec.Metadata.ImportSource),
 		ID:                               rec.ID,

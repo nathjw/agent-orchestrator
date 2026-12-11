@@ -756,6 +756,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
+	UseMemories        bool                 `json:"useMemories,omitempty"`
 	Review             *domain.ReviewLaunch `json:"review,omitempty"`
 	TaskType           domain.TaskType      `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	AutoMerge          bool                 `json:"autoMerge,omitempty"`
@@ -1478,6 +1479,7 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
+	UseMemories     bool                   `json:"useMemories,omitempty"`
 	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 	Review          *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType        domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -4042,6 +4044,7 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
+	MemoryDirectory string `json:"memoryDirectory"`
 	// WorkQueueDefaultsSupported advertises project work-item default persistence.
 	WorkQueueDefaultsSupported bool `json:"workQueueDefaultsSupported,omitempty"`
 	// GeneralAgents are named host defaults; projects may override this list.
@@ -4744,4 +4747,9 @@ type GuideResponse struct {
 
 type GuideTopicParam struct {
 	Topic string `path:"topic" description:"Allowlisted topic from the guide catalog"`
+}
+
+// UpdateMemoryDirectoryRequest chooses or clears the host memory folder.
+type UpdateMemoryDirectoryRequest struct {
+	MemoryDirectory *string `json:"memoryDirectory"`
 }

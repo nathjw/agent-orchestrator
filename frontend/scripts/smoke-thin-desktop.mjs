@@ -1,4 +1,5 @@
 import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
+import { verifyMemories } from "./memory-fixture.mjs";
 import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
@@ -27,6 +28,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+const memoryFocus = process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
+let memoryDirectory = "";
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
@@ -376,7 +379,7 @@ const readBody = async (req) => {
 const inspectionEpoch = Date.now() - 34 * 60 * 1000;
 const inspectionTime = (seconds) => new Date(inspectionEpoch + seconds * 1000).toISOString();
 const inspectionBase = {status:"completed", truncated:false};
-const inspectionSystem="Native system instructions for the workspace.";
+const inspectionSystem="## Workspace instructions\n\nReview the **changed files** before editing.\n\n- Preserve existing behavior.\n- Run focused tests.\n\n| Check | Status |\n| --- | --- |\n| Scope | Confirmed |\n\n```sh\ngit status --short\n```";
 const inspectionTool={name:"Read",description:"Read a file",input_schema:{type:"object",properties:{file_path:{type:"string"}}}};
 const inspectionThinking={type:"thinking",thinking:"Compare input and results."};
 const inspectionCall={type:"tool_use",id:"inspect-call",name:"shell",input:{command:"git status"}};
@@ -636,6 +639,7 @@ const server = createServer(async (req, res) => {
 			source: "fixture",
 			stale: false,
 		});
+	if (memoryFocus && path === "/api/v1/settings/memory-directory" && req.method === "PATCH") { memoryDirectory=(await readBody(req)).memoryDirectory; return send({memoryDirectory}); }
 	if (path === "/api/v1/settings/general-agents" && req.method === "PUT") {
 		generalAgents = (await readBody(req)).generalAgents;
 		return send({ generalAgents, defaultSessionMode: defaultInterface });
@@ -913,6 +917,7 @@ const server = createServer(async (req, res) => {
 	if (path.endsWith("/conversation/messages")) return send({ state: "accepted", turnId: "smoke-turn" }, 202);
 	if (path === "/api/v1/settings")
 		return send({
+ memoryDirectory,
 			generalAgents,
 			workQueueDefaultsSupported: true,
 			defaultSessionMode: defaultInterface,
@@ -1220,6 +1225,12 @@ try {
 	await page.getByRole("button", { name: "Add host", exact: true }).click();
 	await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 	await closeSettings();
+ if (inspectionFocus) {
+  await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });
+  await verifyInspection();
+  return;
+ }
+ if(memoryFocus){await verifyMemories({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_MEMORIES_BASELINE==="1",projectConfig:()=>projectConfig,queueBriefs,launches});assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"memories",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;}
  if (workItemEditorFocus) {
   await verifyWorkItemEditor({page,app,expect,evidence,queueFixture,queueBriefs,baseline:process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_BASELINE === "1"});
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"work item editor",ok:true,osSandbox:sandbox.enabled,noAgentStarted:true,evidence,errors}));return;
@@ -3626,16 +3637,41 @@ try {
   await page.getByRole("button",{name:/Implement cancellation without losing task history/}).click();const completedEditor=page.getByRole("dialog",{name:"Work item",exact:true});await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveAttribute("readonly","");await expect(completedEditor.getByRole("textbox",{name:"Work item title"})).toHaveValue("Safe queue cancellation");
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"project work queue",titleSavedAndRestored:true,lanePauseResume:true,lanePauseSurvivesReloadAndQueueRestart:true,ok:true,osSandbox:sandbox.enabled,lanes:true,promptAndSavedSettings:true,draftRestoredAfterNavigation:true,submissionLockedAfterNavigation:true,submittedDraftCleared:true,startStop:true,reload:true,mainAreaEditor:true,autoMergeSavedAndRestored:true,mergedLabel:true,noAgentStarted:true,evidence,errors}));return;
  }
- if (inspectionFocus) {
+ async function verifyInspection() {
+  const markdownBaseline = process.env.AO_THIN_SMOKE_INSPECTION_MARKDOWN_BASELINE === "1";
+  const verifyInspectionMarkdown = async (inspector, view) => {
+   await page.screenshot({path:join(evidence,`${view}-plain.png`)});
+   if (markdownBaseline) return;
+   const toggle=inspector.getByRole("checkbox",{name:"Render Markdown",exact:true});
+   await expect(toggle).not.toBeChecked();
+   const checkboxBox=await toggle.locator("..").boundingBox();
+   const parsedBox=await inspector.getByRole("button",{name:"Parsed text",exact:true}).boundingBox();
+   assert.ok(parsedBox.x>=checkboxBox.x+checkboxBox.width&&parsedBox.x-checkboxBox.x-checkboxBox.width<=8,"Markdown checkbox must sit immediately before Parsed text");
+   await toggle.focus();await page.keyboard.press("Space");
+   await expect(toggle).toBeChecked();
+   await expect(inspector.getByRole("heading",{name:"Workspace instructions",exact:true})).toBeVisible();
+   await expect(inspector.getByRole("table")).toContainText("Confirmed");
+   await expect(inspector.locator(".markdown-body ul")).toHaveCSS("list-style-type","disc");
+   await expect(inspector.locator("pre code")).toContainText("git status --short");
+   await page.screenshot({path:join(evidence,`${view}-markdown.png`)});
+   await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
+   await expect(toggle).toHaveCount(0);
+   await expect(inspector.locator("pre")).toContainText("Workspace instructions");
+   await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
+   await expect(toggle).toBeChecked();
+   await toggle.click();
+   await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
+  };
   await page.getByRole("button",{name:"Inspect context",exact:true}).click();
   const inspector=page.getByRole("region",{name:"Session inspection"});
   await expect(inspector.getByRole("heading",{name:"Context allocation"})).toBeVisible();
   await expect(inspector.getByText(/156,000 of 1,000,000 tokens/)).toBeVisible();
   await expect(inspector.getByRole("button",{name:"Raw JSON",exact:true})).toHaveAttribute("aria-pressed","true");
   await inspector.getByRole("button",{name:"System & context (1)",exact:true}).click();
-  await expect(inspector.locator("pre")).toContainText(inspectionSystem);
+  await expect(inspector.locator("pre")).toContainText("Workspace instructions");
   await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
   await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
+  await verifyInspectionMarkdown(inspector,"context");
   await inspector.getByRole("button",{name:"Tool definitions (1)",exact:true}).click();
   await expect(inspector.getByRole("heading",{name:"Input schema",exact:true})).toBeVisible();
   await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();
@@ -3657,6 +3693,7 @@ try {
   await inspector.getByRole("button",{name:"Expand Model request",exact:true}).click();
   await inspector.getByRole("button",{name:"System prompt",exact:true}).click();
   await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
+  await verifyInspectionMarkdown(inspector,"timeline");
   await inspector.getByRole("button",{name:"Thinking",exact:true}).click();
   await expect(inspector.getByText(inspectionThinking.thinking,{exact:true})).toBeVisible();
   await inspector.getByRole("button",{name:"Raw JSON",exact:true}).click();

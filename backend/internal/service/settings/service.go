@@ -18,11 +18,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/memory"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // Store is the durable preference surface.
 type Store interface {
+	SetMemoryDirectory(context.Context, string, time.Time) error
 	SetGeneralAgents(context.Context, []domain.AgentPreset, time.Time) error
 	GetAppSettings(ctx context.Context) (Snapshot, error)
 	SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error
@@ -33,6 +35,7 @@ type Store interface {
 
 // Snapshot is the current preference set.
 type Snapshot struct {
+	MemoryDirectory        string
 	GeneralAgents          []domain.AgentPreset
 	HarnessDefaults        map[string]domain.HarnessDefault
 	DefaultSessionMode     domain.SessionMode
@@ -250,6 +253,26 @@ func (s *Service) SetHarnessDefault(ctx context.Context, agent domain.AgentHarne
 	}
 	value.DisabledModels = disabled
 	if err := s.store.SetHarnessDefault(ctx, agent, value, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// MemoryDirectory returns the host preference without substituting a default.
+func (s *Service) MemoryDirectory(ctx context.Context) (string, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return snapshot.MemoryDirectory, err
+}
+
+// SetMemoryDirectory saves an explicit host folder, or clears the preference.
+func (s *Service) SetMemoryDirectory(ctx context.Context, directory string) (Snapshot, error) {
+	directory = strings.TrimSpace(directory)
+	if directory != "" {
+		if err := memory.ValidateDirectory(directory); err != nil {
+			return Snapshot{}, apierr.Invalid("MEMORY_DIRECTORY_INVALID", err.Error(), nil)
+		}
+	}
+	if err := s.store.SetMemoryDirectory(ctx, directory, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

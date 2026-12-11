@@ -267,6 +267,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			item.Settings.MaxCostUSD = &limit
 			item.Settings.TaskType = domain.TaskPlanning
 			item.Settings.RequestedOutput = "work_proposals"
+			item.Settings.UseMemories = true
 			item.Settings.AutoReview = false
 			item.Settings.AutoMerge = false
 			work, err := rt.Launch(t.Context(), item)
@@ -277,7 +278,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			if err := json.Unmarshal([]byte(work.PayloadJSON), &input); err != nil {
 				t.Fatal(err)
 			}
-			if input.Spawn == nil || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
+			if input.Spawn == nil || !input.Spawn.UseMemories || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
 			}
 			if strings.Contains(input.Spawn.Prompt, domain.PlanningWorkflowInstructions) {

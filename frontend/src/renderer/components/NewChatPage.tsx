@@ -1,3 +1,4 @@
+import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
@@ -465,6 +466,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
  <div className="flex flex-wrap items-center gap-2">
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
+						{task.memories ? <MemoryOptIn {...task.memories} disabled={frozen} /> : null}
 						{task.autoMerge ? <TaskAutoMergeField {...task.autoMerge} compact disabled={frozen} /> : null}
 						{task.costLimit ? <TaskCostLimitField {...task.costLimit} compact disabled={frozen} /> : null}
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
