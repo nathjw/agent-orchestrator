@@ -1,4 +1,5 @@
 {
+	"chat.memory.raw": "Markdown-Quelltext",
 	"chat.memory.read": "Erinnerung gelesen",
 	"chat.memory.reading": "Erinnerung wird gelesen",
 	"chat.memory.failed": "Lesen der Erinnerung fehlgeschlagen",

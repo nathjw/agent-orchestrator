@@ -1129,7 +1129,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.

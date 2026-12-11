@@ -1,4 +1,5 @@
 {
+	"chat.memory.raw": "원본 Markdown",
 	"chat.memory.read": "메모리 읽음",
 	"chat.memory.reading": "메모리 읽는 중",
 	"chat.memory.failed": "메모리 읽기 실패",

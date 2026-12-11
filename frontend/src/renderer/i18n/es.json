@@ -1,4 +1,5 @@
 {
+	"chat.memory.raw": "Markdown sin formato",
 	"chat.memory.read": "Memoria leída",
 	"chat.memory.reading": "Leyendo memoria",
 	"chat.memory.failed": "Error al leer la memoria",
