@@ -3,6 +3,7 @@ package deepseekharnessacp
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -17,7 +18,7 @@ func TestConfigureBootsTheACPProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(args) != 6 || !reflect.DeepEqual(args[:3], []string{"--profile", "acp", "--patch"}) {
+	if len(args) != 8 || !reflect.DeepEqual(args[:3], []string{"--profile", "acp", "--patch"}) {
 		t.Fatalf("args = %#v", args)
 	}
 	// The profile owns the model route and credentials, so AO adds no overlay.
@@ -135,16 +136,13 @@ func TestPermissionPolicyAnswersOnceForAutoAndEdits(t *testing.T) {
 	}
 }
 
-func TestSessionPreambleCarriesStandingInstructions(t *testing.T) {
-	blocks := SessionPreamble(acpdriver.LaunchConfig{SystemPrompt: "follow AO rules"})
-	if len(blocks) != 1 {
-		t.Fatalf("blocks = %#v, want one text block", blocks)
+func TestStandingInstructionsPreserveReviewerGuidance(t *testing.T) {
+	if got := standingInstructions(acpdriver.LaunchConfig{SystemPrompt: "  follow AO rules  "}); got != "follow AO rules" {
+		t.Fatal(got)
 	}
-}
-
-func TestSessionPreambleOmitWhenEmpty(t *testing.T) {
-	if got := SessionPreamble(acpdriver.LaunchConfig{}); got != nil {
-		t.Fatalf("blocks = %#v, want nil", got)
+	got := standingInstructions(acpdriver.LaunchConfig{SystemPrompt: "review this", ReadOnly: true})
+	if !strings.HasPrefix(got, "review this\nRead-only reviewer tools:") {
+		t.Fatal("missing reviewer guidance")
 	}
 }
 

@@ -22,9 +22,10 @@ var workerPolicyScript []byte
 // cannot be repaired by writing policy into an already-running provider.
 var ErrStartupIntegrationUnavailable = errors.New("DSH startup policy integration unavailable")
 
-// PolicyIntegrationVersion identifies the launch-time native policy reader.
+// PolicyIntegrationVersion identifies the launch-time native policy and standing
+// instructions integrations. Old providers must be resumed with both installed.
 func PolicyIntegrationVersion() string {
-	sum := sha256.Sum256(workerPolicyScript)
+	sum := sha256.Sum256(append(append([]byte(nil), workerPolicyScript...), instructionsScript...))
 	return fmt.Sprintf("%x", sum[:])
 }
 
@@ -48,12 +49,8 @@ func CheckPolicyIntegration(ctx context.Context, dataDir, sessionID, scope strin
 	if _, ok := selection["mode"]; !ok {
 		return errors.New("DSH policy selection is malformed")
 	}
-	// The original policy reader used this exact protocol without a version.
-	// Keep it compatible; versioned readers fence future script changes.
+	// Unversioned readers predate native standing-instruction delivery too.
 	version := selection["integration"]
-	if version == "" {
-		version = "eb1093adb6c27d0349fef8db1dd79bb0f972d601da694e47796bb1c310e5e47d"
-	}
 	if version != PolicyIntegrationVersion() {
 		return fmt.Errorf("%w: policy integration changed", ErrStartupIntegrationUnavailable)
 	}

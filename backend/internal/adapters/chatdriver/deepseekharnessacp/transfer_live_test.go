@@ -113,6 +113,9 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 				if !bytes.Contains(raw, []byte("CHILD_DISPATCH_SENTINEL")) {
 					t.Error("unexpected non-parent inference")
 				}
+				if bytes.Contains(raw, []byte("CURRENT_DSH_INSTRUCTIONS")) {
+					t.Error("AO root instructions leaked into native subagent")
+				}
 				childOnce.Do(func() { close(childDispatched) })
 			} else if !bytes.Contains(raw, []byte("new-delegation")) {
 				args, _ := json.Marshal(map[string]string{"description": "Check isolated child dispatch", "name": "transfer-child", "prompt": "CHILD_DISPATCH_SENTINEL: acknowledge without tools"})

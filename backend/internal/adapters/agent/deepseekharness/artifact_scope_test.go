@@ -14,7 +14,7 @@ func TestPolicyIntegrationClassification(t *testing.T) {
 	}{
 		{"missing", "", true, true},
 		{"current", `{"mode":"workspace-write","integration":"` + PolicyIntegrationVersion() + `"}`, false, false},
-		{"compatible legacy", `{"mode":"workspace-write"}`, false, false},
+		{"legacy lacks native instructions", `{"mode":"workspace-write"}`, true, true},
 		{"stale version", `{"mode":"workspace-write","integration":"old"}`, true, true},
 		{"malformed", `{`, false, true},
 		{"other missing state", `{"something":"else"}`, false, true},
