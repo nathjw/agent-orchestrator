@@ -387,7 +387,7 @@ export function CreateCueDialog({ projectId, open, onOpenChange, onClosed }: {
 	const [busy, setBusy] = useState(false);
 	return (
 		<Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
-			<DialogContent showCloseButton={false} aria-describedby={undefined} className={`${settingsDialogContentClass} w-[min(32rem,calc(100vw-2rem))] max-w-none`}
+			<DialogContent showCloseButton={false} aria-describedby={undefined} className={settingsDialogContentClass}
 				onCloseAutoFocus={(event) => {
 					if (!onClosed) return;
 					event.preventDefault();
