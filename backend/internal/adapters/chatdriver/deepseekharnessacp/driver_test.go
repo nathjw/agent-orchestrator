@@ -17,7 +17,7 @@ func TestConfigureBootsTheACPProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(args) != 4 || !reflect.DeepEqual(args[:3], []string{"--profile", "acp", "--patch"}) {
+	if len(args) != 6 || !reflect.DeepEqual(args[:3], []string{"--profile", "acp", "--patch"}) {
 		t.Fatalf("args = %#v", args)
 	}
 	// The profile owns the model route and credentials, so AO adds no overlay.

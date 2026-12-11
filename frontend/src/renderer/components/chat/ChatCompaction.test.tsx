@@ -55,6 +55,7 @@ function snapshot(
 		harness: "codex",
 		mode: "chat",
 		controller: { state: "ready" },
+		capabilities: ["compaction"],
 		turns,
 		items,
 		latestSequence: items.length,
@@ -164,6 +165,29 @@ describe("compaction progress", () => {
 });
 
 describe("the compact control", () => {
+	it.each([{ capabilities: [] }, { capabilities: undefined }])("does not advertise compaction without a capability ($capabilities)", async ({ capabilities }) => {
+		const onCompact = vi.fn();
+		const onSend = vi.fn();
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid], [], { capabilities })} onCompact={onCompact} onSend={onSend} />);
+		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "/");
+		expect(screen.queryByRole("option", { name: /compact/i })).not.toBeInTheDocument();
+		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "compact");
+		await userEvent.setup().keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("This agent cannot compact its history"));
+		expect(onCompact).not.toHaveBeenCalled();
+		expect(onSend).not.toHaveBeenCalled();
+	});
+
+	it("shows the actual compaction refusal and keeps the draft", async () => {
+		const onCompact = vi.fn().mockRejectedValue({ code: "CHAT_COMPACTION_BUSY", message: "finish or stop the current turn before compacting" });
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid])} onCompact={onCompact} />);
+		const field = screen.getByLabelText("Message the agent");
+		await typeInLexicalEditor(field, "/compact");
+		await userEvent.setup().keyboard("{Enter}");
+		await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("finish or stop the current turn before compacting"));
+		expect(field).toHaveTextContent("/compact");
+	});
+
 	// Compaction lives on `/compact` rather than a toolbar button: the composer
 	// tools stay for attach/settings, and compact is an AO slash command.
 	it("is offered in the slash menu, not the message tools", async () => {

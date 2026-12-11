@@ -2517,7 +2517,7 @@ function ChatWorkspaceContent({
 											setEnabled: async (enabled) => onChooseConfigOption("daybreak", { enabled }),
 										} : undefined}
 										compacting={compacting}
-										compactUnavailable={compactUnavailable}
+										compactUnavailable={!can(snapshot, "compaction") ? "This agent cannot compact its history" : compactUnavailable}
 										compactBlocked={Boolean(durableTurn)}
 										draftSessionId={draftPersistenceAvailable && !queueEdit ? draftScope.sessionId : undefined}
 										draftSessionIncarnation={draftPersistenceAvailable ? draftScope.incarnation : undefined}

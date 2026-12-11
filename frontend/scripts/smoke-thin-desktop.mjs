@@ -1,3 +1,4 @@
+import { dshCompactionFocus, serveDSHCompaction, verifyDSHCompaction } from "./dsh-compaction-fixture.mjs";
 import { chatTimelineFocus, chatTimelineConversation, verifyChatTimeline } from "./chat-timeline-fixture.mjs";
 import { memoryManagerFixture, verifyMemoryManager } from "./memory-manager-fixture.mjs";
 import { verifyAgentMemories } from "./agent-memory-fixture.mjs";
@@ -469,6 +470,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (serveDSHCompaction(req, path, send)) return;
 	if ((memoryReadFocus || chatTimelineFocus) && serveMemoryReadFixture(path,send)) return;
 	if (bulkArchive && await bulkArchive.handle(req,res,path,send)) return;
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
@@ -850,7 +852,7 @@ const server = createServer(async (req, res) => {
 		const id = path.split("/")[4];
 		const primary = id === "smoke-review";
 		const text = primary ? (reviewWorkflowSynthesis ? "I received reports from both additional reviewers. I compared them with my independent draft, verified the changed lines, combined duplicate findings and rejected an unsupported claim. The overall review is ready to post." : "My independent draft is complete. I am waiting for the two additional reviewer reports before checking their findings and posting the overall review.") : `Independent report from ${id}: verified the exact PR head and checked the dispatch boundary. This report is internal evidence for the primary reviewer.`;
-		return send({...(reviewerInspectionFocus && primary ? {usage:{contextUsed:42000,contextWindow:200000}} : {}),conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],activities:reviewerCompactActivities(id),settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
+		return send({...(reviewerInspectionFocus && primary ? {usage:{contextUsed:42000,contextWindow:200000}} : {}),conversationId:`conversation-${id}`,sessionId:id,harness:"opencode-v2",mode:"chat",controller:"ready",latestSequence:2,activeBranchId:"root",turns:[],messages:[{id:`prompt-${id}`,role:"user",origin:"daemon",text:primary?"Review independently, then synthesize the panel reports before publishing.":"Independently inspect this PR and submit an internal report.",sequence:1},{id:`answer-${id}`,role:"assistant",text,sequence:2}],capabilities:["compaction"],activities:reviewerCompactActivities(id),settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"}});
 	}
 	if (path === "/api/v1/sessions/smoke-session/reviews") return send({ reviewerHandleId: "", reviewerHarness: "opencode-v2", reviews: [], runs: [], ...(showReviewerFixture ? { reviewerSurface: { mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }, activeReviewers: [{ mode: "chat", reviewId: "smoke-review", harness: "opencode-v2" }] } : { activeReviewers: [] }) });
 	if (path === "/api/v1/reviews/smoke-review/conversation") return send({
@@ -1137,7 +1139,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: chatTimelineFocus || memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: dshCompactionFocus || chatTimelineFocus || memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1905,6 +1907,12 @@ try {
 		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (dshCompactionFocus) {
+		await verifyDSHCompaction({ app, page, expect, evidence, requests, base: `http://127.0.0.1:${server.address().port}` });
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({ scope: "DSH compaction controls", ok: true, osSandbox: sandbox.enabled, evidence }));
 		return;
 	}
 	if (chatTimelineFocus) {

@@ -756,7 +756,8 @@ export const ChatComposer = memo(function ChatComposer({
 	const slashCommands = useMemo<ChatSkill[]>(() => {
 		const allowedSkills = skills.filter((skill) => !/^(new|clear|daybreak)$/i.test(skill.name));
 		if (daybreak) allowedSkills.unshift({ name: "daybreak", displayName: "daybreak", description: "Turn Daybreak on or off for new Codex turns", source: "AO" });
-		if (!onCompact || compactUnavailable === "This agent cannot compact its history") return allowedSkills;
+		if (compactUnavailable === "This agent cannot compact its history") return allowedSkills.filter((skill) => skill.name !== "compact");
+		if (!onCompact) return allowedSkills;
 		return [
 			{
 				name: "compact",
@@ -1701,8 +1702,8 @@ export const ChatComposer = memo(function ChatComposer({
 				submitAccepted.current = true;
 				setDismissedKey(null);
 				setHighlighted(0);
-			} catch {
-				setSendError("Conversation history could not be compacted. Try again.");
+			} catch (error) {
+				setSendError(apiErrorMessage(error, "Conversation history could not be compacted. Try again."));
 			} finally {
 				if (draftScope && mutationToken && !mutationFinished) {
 					cancelChatComposerMutation(draftScope, mutationToken);
