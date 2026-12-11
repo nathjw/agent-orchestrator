@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown } from "@codemirror/lang-markdown";
 import { indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
 import { searchKeymap } from "@codemirror/search";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { Bold, Heading1, Heading2, Heading3, Heading4, Heading5, Image, Italic, Link, List, ListChecks, ListOrdered, MoreHorizontal, Pilcrow, Quote, Strikethrough } from "@/components/app-icons";
 import { useCallback, useEffect, useRef } from "react";
@@ -27,8 +27,9 @@ const editorTheme = EditorView.theme({
 	".cm-selectionBackground, ::selection": { backgroundColor: "var(--color-interactive-active) !important" },
 }, { dark: false });
 
-export function MarkdownEditor({ value, onChange, filePath }: { value: string; onChange: (value: string) => void; filePath: string }) {
+export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ariaLabel }: { value: string; onChange: (value: string) => void; filePath: string; readOnly?: boolean; ariaLabel?: string }) {
 	const { t } = useTranslation();
+	const editable = useRef(new Compartment());
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
 	const onChangeRef = useRef(onChange);
@@ -44,6 +45,8 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 			doc: value,
 			extensions: [
 				EditorState.lineSeparator.of(lineSeparator),
+				editable.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
+				EditorView.contentAttributes.of(ariaLabel ? { "aria-label": ariaLabel } : {}),
 				lineNumbers(),
 				indentUnit.of("  "),
 				markdown(),
@@ -74,6 +77,10 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 	}, [filePath]);
 
 	useEffect(() => {
+		viewRef.current?.dispatch({ effects: editable.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
+	}, [readOnly]);
+
+	useEffect(() => {
 		const view = viewRef.current;
 		if (!view || userEditedRef.current || view.state.sliceDoc() === value) return;
 		applyingExternalValueRef.current = true;
@@ -83,7 +90,7 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 
 	const dispatchText = useCallback((insert: string, from: number, to: number, selection?: { anchor: number; head: number }) => {
 		const view = viewRef.current;
-		if (!view) return;
+		if (!view || view.state.facet(EditorState.readOnly)) return;
 		view.dispatch({ changes: { from, to, insert }, selection });
 		view.focus();
 	}, []);
@@ -120,10 +127,10 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 		dispatchText(text, from, to, { anchor: from + 2, head: from + 10 });
 	}, [dispatchText]);
 	const action = (label: string, icon: React.ReactNode, onClick: () => void) => (
-		<Button aria-label={label} onMouseDown={(event) => event.preventDefault()} onClick={onClick} size="icon-sm" type="button" variant="quiet">{icon}</Button>
+		<Button disabled={readOnly} aria-label={label} onMouseDown={(event) => event.preventDefault()} onClick={onClick} size="icon-sm" type="button" variant="quiet">{icon}</Button>
 	);
 	return (
-		<div className="flex h-full min-h-64 flex-col">
+		<div className="flex h-full min-h-0 flex-col">
 			<div aria-label={t("markdownEditor.toolbarLabel")} className="flex min-h-9 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-background px-2 py-1" role="toolbar">
 				{action(t("markdownEditor.paragraph"), <Pilcrow />, () => setBlockPrefix(""))}
 				{action(t("markdownEditor.heading", { level: 1 }), <Heading1 />, () => setBlockPrefix("# "))}
@@ -151,7 +158,7 @@ export function MarkdownEditor({ value, onChange, filePath }: { value: string; o
 					</DropdownMenuContent>
 				</DropdownMenu>
 			</div>
-			<div aria-label={t("markdownEditor.edit", { filePath })} className="min-h-0 flex-1 overflow-hidden" ref={containerRef} role="textbox" />
+			<div aria-label={ariaLabel ? undefined : t("markdownEditor.edit", { filePath })} className="min-h-0 flex-1 overflow-hidden" ref={containerRef} role={ariaLabel ? undefined : "textbox"} />
 		</div>
 	);
 }

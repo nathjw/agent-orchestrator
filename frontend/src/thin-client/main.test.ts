@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
 		handlers: new Map<string, (...args: any[]) => unknown>(),
 		external: vi.fn(),
 		saveDialog: vi.fn(),
+confirmLeave: vi.fn(),
 		saveArtifact: vi.fn(),
 		requestFilter: vi.fn(),
 		permissions: vi.fn(),
@@ -46,7 +47,7 @@ vi.mock("electron", () => ({
 		isFocused = () => true;
 	},
 	clipboard: { writeText: vi.fn() },
-	dialog: { showSaveDialog: mocks.saveDialog },
+	dialog: { showSaveDialog: mocks.saveDialog, showMessageBoxSync: mocks.confirmLeave },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
 	Menu: { buildFromTemplate: (items: unknown) => { mocks.menuTemplate(items); return { popup: mocks.popup }; }, setApplicationMenu: vi.fn() },
 	protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
@@ -217,4 +218,22 @@ it("rejects unsafe paths before opening a dialog and serializes native save oper
 	await expect(run()).rejects.toThrow("already in progress");
 	finish({ canceled: true });
 	await expect(first).resolves.toEqual({ status: "cancelled" });
+});
+
+
+it("honors the renderer unsaved-change guard before closing or reloading", async () => {
+ directory = await mkdtemp(join(tmpdir(), "ao-thin-main-"));
+ vi.stubEnv("AO_DATA_DIR", directory);
+ vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+ await import("./main");
+ await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+ const listener = mocks.webContents.on.mock.calls.find(([name]) => name === "will-prevent-unload")?.[1];
+ expect(listener).toBeTypeOf("function");
+ const event = { preventDefault: vi.fn() };
+ mocks.confirmLeave.mockReturnValue(0);
+ listener(event);
+ expect(event.preventDefault).not.toHaveBeenCalled();
+ mocks.confirmLeave.mockReturnValue(1);
+ listener(event);
+ expect(event.preventDefault).toHaveBeenCalledOnce();
 });

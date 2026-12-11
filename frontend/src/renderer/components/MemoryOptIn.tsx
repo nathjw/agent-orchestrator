@@ -1,3 +1,4 @@
+import { MemoryManagerButton } from "./MemoryManager";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -67,6 +68,7 @@ export function HostMemoryDirectory({ hostId, connected }: { hostId: string; con
 			/>
 			<Button variant="secondary" disabled={!connected || !settings || draft === undefined || save.isPending} onClick={() => save.mutate()}>{t("files.saveFile")}</Button>
 		</div>
+		<MemoryManagerButton hostId={hostId} disabled={!connected || !settings?.memoryDirectory} />
 		{save.error && <p role="alert" className="text-sm text-error">{apiErrorMessage(save.error)}</p>}
 	</section>;
 }

@@ -1,0 +1,102 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { MemoryEditor } from "./MemoryManager";
+
+const mocks = vi.hoisted(() => ({
+ get: vi.fn(), put: vi.fn(), post: vi.fn(), connected: true,
+ blocker: undefined as undefined | { disabled: boolean; enableBeforeUnload: boolean; shouldBlockFn: () => Promise<boolean> | boolean },
+ root: { directory: "/memories", scope: "host", files: ["MEMORY.md", "fact.md"], repository: false, syncError: "", lastSync: "" },
+}));
+vi.mock("../lib/host-clients", () => ({ clientForHost: (host: string) => {
+ expect(host).toBe("host-a"); return { GET: mocks.get, PUT: mocks.put, POST: mocks.post };
+}, labelForHost: () => "Host A" }));
+vi.mock("../hooks/useHostConnection", () => ({ useHostConnection: () => ({ baseUrl: mocks.connected ? "http://host-a" : undefined }) }));
+vi.mock("@tanstack/react-router", () => ({ useBlocker: (options: typeof mocks.blocker) => { mocks.blocker = options; } }));
+vi.mock("./MarkdownEditor", () => ({ MarkdownEditor: ({ value, onChange, readOnly, ariaLabel }: { value: string; onChange: (value: string) => void; readOnly: boolean; ariaLabel: string }) => <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={event => onChange(event.target.value)} /> }));
+vi.mock("./markdown/MarkdownExternalLink", () => ({ MarkdownExternalLink: ({ children }: { children: React.ReactNode }) => <span>{children}</span> }));
+
+beforeEach(() => {
+ vi.clearAllMocks(); mocks.connected = true;
+ mocks.root = { directory: "/memories", scope: "host", files: ["MEMORY.md", "fact.md"], repository: false, syncError: "", lastSync: "" };
+ mocks.get.mockImplementation(async (path, options) => path === "/api/v1/memories" ? { data: { ...mocks.root } } : { data: { path: options.params.query.path, content: "# Original", revision: "version-1" } });
+ mocks.put.mockImplementation(async (_path, { body }) => ({ data: { path: body.path, content: body.content, revision: "version-2" } }));
+ mocks.post.mockResolvedValue({});
+});
+function setup(projectId?: string) {
+ const close = vi.fn(); const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+ const view = render(<QueryClientProvider client={cache}><MemoryEditor target={{ hostId: "host-a", projectId }} close={close} /></QueryClientProvider>);
+ return { close, cache, ...view };
+}
+async function openIndex() { await userEvent.click(await screen.findByRole("button", { name: "MEMORY.md · Index" })); return screen.findByRole("textbox", { name: "Memory Markdown" }); }
+
+it("reads the host index, previews draft Markdown and writes only on Save", async () => {
+ setup(); const editor = await openIndex();
+ expect(screen.getByText(/recommend a private Git repository/)).toBeVisible();
+ fireEvent.change(editor, { target: { value: "# Draft" } });
+ expect(mocks.put).not.toHaveBeenCalled();
+ expect(mocks.blocker?.enableBeforeUnload).toBe(true);
+ await userEvent.click(screen.getByRole("tab", { name: "Preview" }));
+ expect(screen.getByRole("heading", { name: "Draft" })).toBeVisible();
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/memories/file", { body: { directory: "/memories", path: "MEMORY.md", content: "# Draft", revision: "version-1", projectId: undefined } }));
+ await waitFor(() => expect(mocks.blocker?.enableBeforeUnload).toBe(false));
+});
+it("guards file switching, dialog close and route navigation without losing edits", async () => {
+ const { close } = setup(); fireEvent.change(await openIndex(), { target: { value: "unsaved" } });
+ await userEvent.click(screen.getByRole("button", { name: "fact.md" }));
+ expect(screen.getByText("Discard unsaved memory changes?")).toBeVisible();
+ await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+ expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toHaveValue("unsaved");
+ await userEvent.click(screen.getByRole("button", { name: "Close" }));
+ expect(close).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+ let decision: Promise<boolean> | boolean = false;
+ act(() => { decision = mocks.blocker!.shouldBlockFn(); });
+ await userEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+ expect(await decision).toBe(true);
+ expect(close).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button", { name: "fact.md" }));
+ await userEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+ await waitFor(() => expect(screen.getByRole("heading", { name: "fact.md" })).toBeVisible());
+});
+it("preserves a rejected save and disconnected draft", async () => {
+ const { rerender, cache, close } = setup(); fireEvent.change(await openIndex(), { target: { value: "my draft" } });
+ mocks.put.mockResolvedValue({ error: { message: "File changed on disk" } });
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ expect(await screen.findByText("File changed on disk")).toBeVisible();
+ expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toHaveValue("my draft");
+ mocks.connected = false;
+ rerender(<QueryClientProvider client={cache}><MemoryEditor target={{ hostId: "host-a" }} close={close} /></QueryClientProvider>);
+ expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toHaveValue("my draft");
+ expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+ expect(mocks.blocker?.enableBeforeUnload).toBe(true);
+});
+it("creates only after Save and deletes only after confirmation", async () => {
+ setup(); await userEvent.click(await screen.findByRole("button", { name: "New memory" }));
+ await userEvent.type(screen.getByRole("textbox", { name: "Memory filename" }), "new.md");
+ fireEvent.change(screen.getByRole("textbox", { name: "Memory Markdown" }), { target: { value: "fact" } });
+ expect(mocks.put).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/memories/file", { body: expect.objectContaining({ path: "new.md", revision: "", content: "fact" }) }));
+ await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+ expect(mocks.post).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button", { name: "Delete memory" }));
+ await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/v1/memories/delete", { body: expect.objectContaining({ path: "new.md", revision: "version-2" }) }));
+});
+it("keeps inherited host memories read-only at project scope", async () => {
+ setup("project-a"); await openIndex();
+ expect(screen.getByRole("button", { name: "New memory" })).toBeDisabled();
+ expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toHaveAttribute("readonly");
+ expect(screen.getByText(/Manage it from the host/)).toBeVisible();
+});
+it("uses a distinct project root for edits and explicit Git sync", async () => {
+ mocks.root = { ...mocks.root, scope: "project", directory: "/project-memories", repository: true };
+ setup("project-a"); fireEvent.change(await openIndex(), { target: { value: "project fact" } });
+ expect(screen.getByRole("button", { name: "Commit & sync now" })).toBeDisabled();
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(screen.getByRole("button", { name: "Commit & sync now" })).toBeEnabled());
+ await userEvent.click(screen.getByRole("button", { name: "Commit & sync now" }));
+ await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/v1/memories/sync", { body: { projectId: "project-a", directory: "/project-memories" } }));
+});

@@ -1,3 +1,4 @@
+import { MemoryManagerButton } from "./MemoryManager";
 import { resolvePromptGuidance } from "./PromptGuidanceEditor";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -335,6 +336,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		modelHostId={hostId}
 		promptGuidance={settings?.promptGuidanceDefaults ? { scope: "project", inherited: resolvePromptGuidance(settings.promptGuidanceDefaults, settings.promptGuidance) } : undefined}
 		generalAgentPresets={settings?.generalAgents !== undefined ? { scope: "project", inherited: settings.generalAgents } : undefined}
+		memoryActions={hostId && project.config?.memoryDirectory && project.config.memoryDirectory !== settings?.memoryDirectory ? <MemoryManagerButton hostId={hostId} projectId={projectId} disabled={!hostConnected} /> : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
 				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>

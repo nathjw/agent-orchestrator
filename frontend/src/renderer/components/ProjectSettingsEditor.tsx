@@ -80,7 +80,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -100,6 +100,8 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	saveUnchanged?: boolean;
 	/** Read-only sections appended to the General page. */
 	generalExtra?: ReactNode;
+	/** Management actions for the saved memory collection. */
+	memoryActions?: ReactNode;
 	/** Pauses autosave and submit, e.g. while the owning host is offline. */
 	disabled?: boolean;
 	/** A defaults editor can expose a single role without creating a project. */
@@ -214,6 +216,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				{capabilities.memoryDirectory && <ProjectSettingsSection title={t("memories.title")} grouped>
  <ProjectSettingsInputRow id="memoryDirectory" label={t("memories.folder")} editLabel={t("memories.edit")} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder={t("memories.inherit")} onChange={(memoryDirectory)=>patch({memoryDirectory})} />
  <p className="px-4 pb-3 text-xs text-muted-foreground">{t("memories.projectHelp")}</p>
+ {memoryActions && <div className="px-4 pb-3">{memoryActions}</div>}
  </ProjectSettingsSection>}
  {generalExtra}
 			</> : <>

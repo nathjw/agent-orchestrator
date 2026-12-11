@@ -119,6 +119,17 @@ supporting file. Record exact failures and platform gaps. A successful build,
 fixture or visible artifact alone does not establish complete validation or task
 completion.
 
+## Memory management fixture
+
+In a separate checkout with its own `npm ci`, run `npm --prefix frontend run
+thin:package`, then `AO_THIN_SMOKE_MEMORY_MANAGER_ONLY=1 npm --prefix frontend run
+thin:smoke`. The authenticated fixture checks host and project collections,
+explicit save, Markdown preview, unsaved file-switch protection, creation,
+deletion and manual sync. It uses synthetic memories and scratch desktop state,
+asserts Electron sandboxing, and prints the screenshot directory. Backend tests
+in `internal/service/memories` separately exercise temporary local Git remotes,
+automatic push/pull, scope resolution and stale-write refusal.
+
 ## Bulk archive performance fixture
 
 In a separate checkout with its own `npm ci`, package the desktop, then run:
