@@ -11315,6 +11315,93 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/memory-context:
+    get:
+      operationId: getSessionMemoryContext
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionMemoryContextResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/memory-file:
+    get:
+      operationId: getSessionMemoryFile
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Absolute file path beneath the session's configured memory directory.
+        in: query
+        name: path
+        required: true
+        schema:
+          description: Absolute file path beneath the session's configured memory
+            directory.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unprocessable Entity
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read current UTF-8 memory file content (at most 1 MiB) beneath the
+        configured memory directory
+      tags:
+      - sessions
   /api/v1/sessions/{sessionId}/merge-policy:
     patch:
       operationId: setSessionMergePolicy
@@ -23096,6 +23183,16 @@ components:
       required:
       - status
       type: object
+    MemoryFileResponse:
+      properties:
+        content:
+          type: string
+        path:
+          type: string
+      required:
+      - path
+      - content
+      type: object
     MemoryPressureResponse:
       properties:
         pressureRaw:
@@ -25422,6 +25519,16 @@ components:
       required:
       - supported
       - targetMode
+      type: object
+    SessionMemoryContextResponse:
+      properties:
+        directory:
+          type: string
+        workspacePath:
+          type: string
+      required:
+      - directory
+      - workspacePath
       type: object
     SessionMemoryProcessResponse:
       properties:

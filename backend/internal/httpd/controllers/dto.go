@@ -4756,3 +4756,21 @@ type GuideTopicParam struct {
 type UpdateMemoryDirectoryRequest struct {
 	MemoryDirectory *string `json:"memoryDirectory"`
 }
+
+// SessionMemoryContextResponse resolves the current configured memory folder,
+// independently of whether memory injection is enabled for this session.
+type SessionMemoryContextResponse struct {
+	Directory     string `json:"directory"`
+	WorkspacePath string `json:"workspacePath"`
+}
+
+// MemoryFileQuery identifies a saved file beneath the configured memory folder.
+type MemoryFileQuery struct {
+	Path string `query:"path" required:"true" description:"Absolute file path beneath the session's configured memory directory."`
+}
+
+// MemoryFileResponse contains current saved bytes, not a historical tool result.
+type MemoryFileResponse struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}

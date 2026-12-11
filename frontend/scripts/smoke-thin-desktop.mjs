@@ -1,3 +1,4 @@
+import { memoryReadFocus, memoryReadConversation, serveMemoryReadFixture, verifyMemoryReads } from "./memory-read-fixture.mjs";
 import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
 import { verifyMemories } from "./memory-fixture.mjs";
 import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
@@ -97,10 +98,11 @@ function queuedMessagesConversation() {
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
-const noticesFocus = guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
+const noticesFocus = memoryReadFocus || guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
-	if (guideReadFocus) return guideReadConversation();
+	if (memoryReadFocus) return memoryReadConversation();
+ if (guideReadFocus) return guideReadConversation();
 	const turnId = "notices-turn";
 	const createdAt = "2026-11-28T00:00:00Z";
 	const row = (id, sequence, activityKind, status, summary, detail) => ({ id, sequence, turnId, activityKind, status, summary, detail, revision: 0, createdAt });
@@ -456,6 +458,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
+	if (memoryReadFocus && serveMemoryReadFixture(path,send)) return;
 	if (bulkArchive && await bulkArchive.handle(req,res,path,send)) return;
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
@@ -1882,6 +1885,12 @@ try {
 		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (memoryReadFocus) {
+		await verifyMemoryReads({app,page,expect,evidence});
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"memory read requests",ok:true,osSandbox:sandbox.enabled,evidence}));
 		return;
 	}
 	if (guideReadFocus) {
