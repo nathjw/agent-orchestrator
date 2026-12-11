@@ -29,6 +29,31 @@ describe("Orchestrator command requests", () => {
 	});
 
 	it.each([
+		["bash -lc 'git status\nao guide review'", ["ao guide review"]],
+		['bash -lc "git status\nao guide review"', ["ao guide review"]],
+		["bash -lc 'ao guide review\nao session ls'", ["ao guide review", "ao session ls"]],
+		['bash -lc "ao guide review\nao session ls"', ["ao guide review", "ao session ls"]],
+		['bash -lc "echo $(ao session ls)"', ["ao session ls"]],
+		["bash -lc 'echo $(ao session ls)'", ["ao session ls"]],
+		['bash -lc "echo \\$(ao session ls)"', ["ao session ls"]],
+		['bash -lc "echo $(ao session ls); echo $(ao session ls)"', ["ao session ls", "ao session ls"]],
+		['bash -lc "echo $(ao session ls); ao session ls"', ["ao session ls", "ao session ls"]],
+		['bash -lc "echo $(ao session ls); echo \\$(ao session ls)"', ["ao session ls", "ao session ls"]],
+		["bash -lc 'bash -lc \"echo $(ao session ls)\"'", ["ao session ls"]],
+		['bash -lc "ao send --message __ao_expansion_0__$(ao guide review)"', ["ao guide review", "ao send --message __ao_expansion_0__$(ao guide review)"]],
+		['bash -lc "ao send --message $(ao guide review)"', ["ao guide review", "ao send --message $(ao guide review)"]],
+	])("preserves inline-shell invocation boundaries: %s", (command, expected) => {
+		expect(activityOrchestratorCommands(activity({ command }))).toEqual(expected);
+	});
+
+	it("preserves multiline inline shells inside composite tool calls", () => {
+		const command = "bash -lc 'git status\nao guide review\nao session ls'";
+		const input = `await tools.exec_command({cmd: ${JSON.stringify(command)}});`;
+		expect(activityOrchestratorCommands(activity({ toolName: "functions.exec", input }, "mcp_tool")))
+			.toEqual(["ao guide review", "ao session ls"]);
+	});
+
+	it.each([
 		{ providerToolName: "Bash", input: { command: "ao guide review --json" } },
 		{ toolName: "functions.exec_command", arguments: JSON.stringify({ cmd: "ao guide review --json" }) },
 		{ input: { type: "tool-call", name: "bash", arguments: JSON.stringify({ command: "ao guide review --json" }) } },

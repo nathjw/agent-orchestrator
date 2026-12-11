@@ -226,6 +226,7 @@ it.each([
 	"ao send --help",
 	"ao session get cross-check --transcript 50 --json",
 	"cat README.md && ao guide review --json && git status",
+	"bash -lc 'git status\nao guide review'",
 	"printf input | ao render --stdin",
 ])("keeps AO use visible outside both work folds: %s", async command => {
 	const event = activity({ activityKind: "command", detail: { command, output: "call output" } });

@@ -1047,16 +1047,41 @@ export function orchestratorShellCommands(command: string, depth = 0): string[] 
 		const flush = () => {
 			const segment = toSegment(words);
 			const invocation = segment?.binary === "ao" ? words.slice(words.findIndex(word => word.text === segment.binaryPath) + 1) : [];
-			for (const word of words) {
-				for (const source of shellSubstitutions(word.raw ?? "")) commands.push(...orchestratorShellCommands(source, depth + 1));
-			}
+			// The outer shell expands these spans before passing its script argument
+			// to the inner shell. Mask just those occurrences during recursion, then
+			// restore their source spelling in displayed requests. Never deduplicate
+			// by text: two identical substitutions are still two written calls.
+			let prefix = "__ao_expansion_";
+			while (line.includes(prefix)) prefix = `_${prefix}`;
+			const expanded = new Map<string, string>();
+			const innerWords = words.map(word => {
+				const raw = word.raw ?? "";
+				const spans = shellSubstitutions(raw);
+				let masked = "", offset = 0;
+				for (const span of spans) {
+					commands.push(...orchestratorShellCommands(span.source, depth + 1));
+					const marker = `${prefix}${expanded.size}__`;
+					expanded.set(marker, raw.slice(span.start, span.end));
+					masked += raw.slice(offset, span.start) + marker;
+					offset = span.end;
+				}
+				if (spans.length === 0) return word;
+				masked += raw.slice(offset);
+				return { ...word, raw: masked, text: unquote(masked) };
+			});
 			words = [];
 			if (!segment) return;
 			if (segment.binary === "ao") {
 				commands.push(["ao", ...invocation.map(word => word.raw ?? word.text)].join(" "));
 			} else if (SHELLS.has(segment.binary)) {
-				const flag = segment.args.findIndex(arg => /^-[a-z]*c[a-z]*$/.test(arg));
-				if (flag >= 0 && segment.args[flag + 1]) commands.push(...orchestratorShellCommands(segment.args[flag + 1]!, depth + 1));
+				const args = toSegment(innerWords)?.args ?? [];
+				const flag = args.findIndex(arg => /^-[a-z]*c[a-z]*$/.test(arg));
+				if (flag >= 0 && args[flag + 1]) {
+					for (let request of orchestratorShellCommands(args[flag + 1]!, depth + 1)) {
+						for (const [marker, source] of expanded) request = request.replaceAll(marker, source);
+						commands.push(request);
+					}
+				}
 			}
 		};
 		for (const word of tokenize(line)) {
@@ -1069,8 +1094,8 @@ export function orchestratorShellCommands(command: string, depth = 0): string[] 
 }
 
 /** Only executable substitutions, never the same bytes inside single quotes. */
-function shellSubstitutions(raw: string): string[] {
-	const sources: string[] = [];
+function shellSubstitutions(raw: string): { source: string; start: number; end: number }[] {
+	const sources: { source: string; start: number; end: number }[] = [];
 	let quote = "";
 	for (let i = 0; i < raw.length; i += 1) {
 		const char = raw[i];
@@ -1095,7 +1120,7 @@ function shellSubstitutions(raw: string): string[] {
 		}
 		if (nesting === 0) {
 			// Arithmetic expansion is not a shell command.
-			if (raw[i + 2] !== "(") sources.push(raw.slice(i + 2, end));
+			if (raw[i + 2] !== "(") sources.push({ source: raw.slice(i + 2, end), start: i, end: end + 1 });
 			i = end;
 		}
 	}
@@ -1162,7 +1187,7 @@ function logicalLines(command: string): string[] {
 		quote = scanned.quote;
 		heredoc = HEREDOC_START.exec(scanned.text)?.[1];
 		const text = scanned.text.trimEnd();
-		if (quote) line += `${scanned.text} `;
+		if (quote) line += `${scanned.text}\n`;
 		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;
 		else if (/(?:&&|\|)$/.test(text)) line += `${text} `;
 		else {
