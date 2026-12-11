@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { ChevronDown, Code2, Play, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
 import {
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
@@ -78,6 +79,14 @@ export function SessionTopbarActions({
 		hostId,
 	});
 	const { isSpawning, isProjectRestarting, isProvisioning, openNewTask, openOrchestrator } = projectActions;
+	// The board still shows unread replies. Keep observing and acknowledging
+	// them when this session is viewed, even without a header navigation button.
+	useOrchestratorReplyState({
+		projectId: supportsProjectActions ? projectId : undefined,
+		hostId,
+		orchestrator: supportsProjectActions ? orchestrator : undefined,
+		viewing: Boolean(session && isOrchestrator),
+	});
 	// Keep the project orchestrator shortcut available from a session.
 	useSessionShortcut("open-orchestrator", () => {
 		if (!supportsProjectActions || startingOrchestrator) return;

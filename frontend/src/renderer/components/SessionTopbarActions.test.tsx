@@ -12,6 +12,7 @@ import {
 } from "../types/workspace";
 import { SessionArchiveShortcut, SessionTopbarActions } from "./SessionTopbarActions";
 import { TooltipProvider } from "./ui/tooltip";
+import { orchestratorReplyKey, useOrchestratorReplyStore } from "../stores/orchestrator-reply-store";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -171,6 +172,7 @@ function renderTopbarSessions(
 function BoardActionsHarness({ workspace }: { workspace: WorkspaceSummary }) {
 	const actions = useProjectOrchestratorAction({
 		projectId: workspace.id,
+		hostId: workspace.hostId,
 		project: workspace,
 		orchestrator: workspace.sessions.find((candidate) => candidate.kind === "orchestrator"),
 	});
@@ -180,6 +182,7 @@ function BoardActionsHarness({ workspace }: { workspace: WorkspaceSummary }) {
 function renderBoardActions(sessions: WorkspaceSession[]) {
 	const workspace: WorkspaceSummary = {
 		id: sessions[0].workspaceId,
+		hostId: paramsMock.hostId,
 		name: sessions[0].workspaceName,
 		path: "/repo/my-app",
 		orchestratorAgent: "claude-code",
@@ -189,13 +192,15 @@ function renderBoardActions(sessions: WorkspaceSession[]) {
 	useWorkspaceQueryMock.mockReturnValue({ data: [workspace], isError: false, isLoading: false, isSuccess: true });
 	const queryClient = new QueryClient();
 	queryClient.setQueryData(["workspaces"], [workspace]);
-	return render(
+	const board = () => (
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
 				<BoardActionsHarness workspace={workspace} />
 			</TooltipProvider>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+	const result = render(board());
+	return { ...result, rerenderBoard: () => result.rerender(board()) };
 }
 
 function renderKill(session: WorkspaceSession = worker, orchestratorId?: string) {
@@ -237,6 +242,8 @@ async function clickKillDialogConfirm() {
 
 afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => {
+	window.localStorage.removeItem("ao.orchestrator.replies");
+	useOrchestratorReplyStore.setState({ replyAt: {}, seenAt: {} });
 	locationMock.pathname = "/";
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
@@ -418,6 +425,37 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		const button = screen.getByRole("button", { name: `Orchestrator, ${label}` });
 		const indicator = button.querySelector("span.size-dot-sm");
 		expect(indicator).toBeNull();
+	});
+
+	it.each([undefined, "box-a"])("acknowledges a board reply after visiting its orchestrator on host %s", (hostId) => {
+		paramsMock.hostId = hostId;
+		const replying: WorkspaceSession = {
+			...orchestrator,
+			activity: { state: "active", lastActivityAt: "2026-06-10T00:00:00Z" },
+		} satisfies WorkspaceSession;
+		const board = renderBoardActions([replying]);
+		replying.activity = { state: "idle", lastActivityAt: "2026-06-10T00:00:05Z" };
+		board.rerenderBoard();
+		expect(screen.getByRole("button", { name: /Orchestrator.*new reply/i })).toBeInTheDocument();
+		expect(board.container.querySelector('[data-orchestrator-reply="unread"]')).not.toBeNull();
+		board.unmount();
+
+		const key = orchestratorReplyKey(orchestrator.workspaceId, hostId);
+		const otherHostKey = orchestratorReplyKey(orchestrator.workspaceId, "other-host");
+		act(() => useOrchestratorReplyStore.getState().recordReply(otherHostKey, 5));
+		const workerView = renderTopbarSessions([worker, replying], worker.id);
+		expect(useOrchestratorReplyStore.getState().seenAt[key]).toBeUndefined();
+		workerView.unmount();
+
+		const orchestratorView = renderTopbarSessions([worker, replying], orchestrator.id);
+		expect(screen.queryByRole("button", { name: "Open orchestrator" })).not.toBeInTheDocument();
+		orchestratorView.unmount();
+		const returnedBoard = renderBoardActions([replying]);
+		expect(screen.getByRole("button", { name: /^Orchestrator/ })).not.toHaveAccessibleName(/new reply/i);
+		expect(returnedBoard.container.querySelector('[data-orchestrator-reply="unread"]')).toBeNull();
+		const saved = JSON.parse(window.localStorage.getItem("ao.orchestrator.replies") ?? "{}");
+		expect(saved.seenAt[key]).toBe(Date.parse("2026-06-10T00:00:05Z"));
+		expect(saved.seenAt[otherHostKey]).toBeUndefined();
 	});
 
 	it("opens an exited orchestrator at once and shows a rejected resume request", async () => {
