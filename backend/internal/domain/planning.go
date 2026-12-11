@@ -84,10 +84,4 @@ type PlanningResult struct {
 }
 
 // PlanningWorkflowInstructions applies on launch, restore and queue continuation.
-const PlanningWorkflowInstructions = `Produce the requested plan, exploration or draft work proposals, explaining decisions, dependencies, verification and risks. A PR is not required. No output preference means choose a suitable format; delivery is still required. The preference does not restrict tools, harness or permissions.
-
-Before reporting done, register final artifacts with ao artifact add and explicitly deliver results using ao session workflow SESSION deliver --request-id ID --summary TEXT with --artifact RELATIVE_PATH, --response MESSAGE_ID or --proposal DRAFT_ITEM_ID (repeatable). Use your task ID for SESSION. For a task agent artifact use --artifact-from SESSION=RELATIVE_PATH. A response must be saved from a completed assistant turn; find its message ID in conversation history. To deliver within the current turn, use a registered artifact or draft proposal. Registration, presentation and ao report --done do not deliver results. Check that delivery returns outputReady: true before reporting the plan ready for acceptance.
-
-Deliver only final results, never blockers, questions or cancelled attempts. Delivery leaves the task open for acceptance. The human may manually accept without delivery; do not self-accept unless explicitly authorized.
-
-Draft proposals remain subject to human approval before execution. Planning can finish without implementing proposals. Reopen for a later planning cycle and deliver new results; earlier results remain history.`
+const PlanningWorkflowInstructions = "Produce the requested plan, exploration or draft proposals, with decisions, dependencies, verification and risks. A PR is not required; implementation/publication need explicit authority. Output preference does not change tools or permissions. Before completion read `ao guide planning`: explicitly deliver final results and verify outputReady: true. Artifact registration and ao report --done do not deliver results. Leave acceptance to the human; do not self-accept unless authorized. Draft proposals require human approval before execution."

@@ -87,9 +87,9 @@ func TestWorkerReviewPromptUsesEffectiveSessionPolicy(t *testing.T) {
 func assertWorkerReviewPolicy(t *testing.T, prompt string, automatic, workersRequest bool) {
 	t.Helper()
 	policies := []string{
-		"This project leaves starting a review to people",
-		"This project asks workers to request it",
-		"Automatic review is enabled for this session",
+		"Review policy: ask the user",
+		"Review policy: request a native review",
+		"Review policy: automatic.",
 	}
 	want := 0
 	if workersRequest {

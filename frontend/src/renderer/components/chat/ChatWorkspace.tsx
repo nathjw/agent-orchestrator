@@ -7668,7 +7668,7 @@ function isPersistentNoticeItem(item: ConversationItem): boolean {
 	if (item.kind !== "activity") return false;
 	return item.detail?.event === "agent.pause" || isCompaction(item) || item.activityKind === "approval" || item.activityKind === "ao_action" || (
 		isOrdinaryActivity(item) && (
-			activityCommandStep(item).action === "session.send" ||
+			activityCommandStep(item).action !== undefined ||
 			item.status === "failed" || item.status === "cancelled" || item.status === "recovered"
 		)
 	);

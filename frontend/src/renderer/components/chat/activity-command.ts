@@ -1,5 +1,5 @@
 import type { ConversationActivity } from "../../types/conversation";
-import { binaryName, commandIntent, READ_PROGRAMS, SEARCH_PROGRAMS } from "./activity-step";
+import { binaryName, commandIntent, describeCommandStep, READ_PROGRAMS, SEARCH_PROGRAMS } from "./activity-step";
 
 /** The user-facing category of a shell command in the chat timeline. */
 export type CommandCategory = "read" | "search" | "vcs" | "run";
@@ -42,6 +42,7 @@ export function commandCategory(text: string): CommandCategory {
 	if (/^Searched the web\b/.test(text)) return "search";
 	const { program: binary = "", writes } = commandIntent(text);
 	if (writes) return "run";
+	if (describeCommandStep(text).action === "guide.read") return "read";
 	if (READ_PROGRAMS.has(binary)) return "read";
 	if (SEARCH_PROGRAMS.has(binary)) return "search";
 	if (VCS.has(binary)) return "vcs";

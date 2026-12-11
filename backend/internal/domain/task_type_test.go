@@ -60,7 +60,7 @@ func TestPlanningQueueInstructionsDoNotAuthorizeImplementation(t *testing.T) {
 			t.Fatal(unwanted)
 		}
 	}
-	for _, want := range []string{"workflow SESSION deliver", "Draft proposals remain subject to human approval", "without a PR"} {
+	for _, want := range []string{"ao guide planning", "Draft proposals require human approval before execution", "without a PR"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want)
 		}

@@ -205,3 +205,20 @@ it.each(["outgoing", "progress"] as const)("keeps a turnless %s row between the 
 	view.rerender(<ChatWorkspace snapshot={{ ...data, turns: data.turns.map(turn => ({ ...turn, state: "completed", completedAt: createdAt })) }} />);
 	assertOrder(true);
 });
+
+
+it.each(["coordination", "artifacts"])("keeps guide %s visible with its result after routine work folds", async (topic) => {
+ const command = `ao guide ${topic}`;
+ const guide = activity({ activityKind: "command", status: "running", detail: { command } });
+ const view = renderChat(<ChatWorkspace snapshot={snapshot([guide], "running")} />);
+ expect(screen.getByText("Reading Orchestrator guide", { exact: true })).toBeVisible();
+ view.rerender(<ChatWorkspace snapshot={snapshot([{ ...guide, status: "completed", detail: { command, output: "Guide procedure and revision" } }])} />);
+ const row = (await screen.findByText("Read Orchestrator guide", { exact: true })).closest("button")!;
+ expect(row).toBeVisible();
+ expect(row.closest("[data-turn-worked]")).toBeNull();
+ expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
+ await userEvent.click(row);
+ await waitFor(() => expect(screen.getByText("Guide procedure and revision")).toBeVisible());
+ expect(screen.getByText(command)).toBeVisible();
+ expect(view.container.querySelector('[data-chat-activity-id="routine-before"]')).toBeNull();
+});

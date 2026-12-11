@@ -1,3 +1,4 @@
+import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
 import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
@@ -92,9 +93,10 @@ function queuedMessagesConversation() {
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
-const noticesFocus = process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
+const noticesFocus = guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
+	if (guideReadFocus) return guideReadConversation();
 	const turnId = "notices-turn";
 	const createdAt = "2026-11-28T00:00:00Z";
 	const row = (id, sequence, activityKind, status, summary, detail) => ({ id, sequence, turnId, activityKind, status, summary, detail, revision: 0, createdAt });
@@ -1868,6 +1870,12 @@ try {
 		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (guideReadFocus) {
+		await verifyGuideReads({app,page,expect,evidence});
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"Orchestrator guide requests",ok:true,osSandbox:sandbox.enabled,evidence}));
 		return;
 	}
 	if (noticesFocus) {

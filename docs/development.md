@@ -201,3 +201,33 @@ The shared chat-find fixtures verify that search offsets match rendered prose.
 ## Desktop artwork
 
 `assets/brand/ruto.svg` and `assets/brand/AO.icon` are the source artwork for the desktop icons and mascot. On macOS with Xcode/Icon Composer, `swift scripts/generate-brand-assets.swift` regenerates the artwork, icon catalog and raster formats. Keep generated `frontend/assets/icon.*` and `Assets.car` with their sources when changing the brand.
+
+## Prompt and guide verification
+
+Orchestrator keeps role, authority, saved workflow/review policy and current
+session paths in the standing prompt. Operational recipes live in focused
+`backend/internal/skillassets/using-ao/guides/*.md` files. `ao guide [topic]`
+serves those embedded bytes through the daemon; installation uses the same assets
+for the absolute file fallback. A guide explains procedure and never grants
+publishing, review or merge authority.
+
+When adding instructions, put safety/authority decisions inline and longer
+procedures in the relevant guide. Do not add a requirement to read all topics at
+startup. Project rules and task text remain supplied separately and unabridged.
+The catalog has a title, reading trigger and SHA-256 content revision per topic.
+
+Run `go test ./internal/session_manager -run TestAssembledPromptBudgets -v` from
+`backend` for per-route bytes and approximate tokens (bytes / 4, not a tokenizer).
+The test bounds Orchestrator-owned text, excluding arbitrary project rules. The
+spawn/restore tests cover resolved policy and specialized workflows. Guide tests
+cover installed/API content parity and workflow details moved out of prompts.
+
+For the visible guide-request row, use a separate desktop checkout with its own
+`npm ci`, then `npm --prefix frontend run thin:package` and
+`AO_THIN_SMOKE_GUIDES_ONLY=1 npm --prefix frontend run thin:smoke`. The fixture
+captures running, completed, failed and expanded requests using disposable data.
+For a base-revision comparison, copy only the fixture scripts to that checkout
+and also set `AO_THIN_SMOKE_GUIDES_BASELINE=1`. Retain the printed evidence files
+outside the repository. The topic and request status remain visible in Chat;
+the normal disclosure shows the command, content revision and output. Shell
+parsing recognizes direct commands and standard wrappers, not arbitrary scripts.

@@ -4724,3 +4724,24 @@ type ReviewSettingsRequest struct {
 type TaskTypesResponse struct {
 	Types []domain.TaskTypeOption `json:"types"`
 }
+
+// GuideSummary describes one allowlisted, static topic shipped with the daemon.
+type GuideSummary struct {
+	Topic    string `json:"topic"`
+	Title    string `json:"title"`
+	When     string `json:"when"`
+	Revision string `json:"revision" description:"SHA-256 of the guide content"`
+}
+
+type GuideListResponse struct {
+	Guides []GuideSummary `json:"guides"`
+}
+
+type GuideResponse struct {
+	GuideSummary
+	Content string `json:"content" description:"Markdown procedure; does not grant execution or publishing authority"`
+}
+
+type GuideTopicParam struct {
+	Topic string `path:"topic" description:"Allowlisted topic from the guide catalog"`
+}

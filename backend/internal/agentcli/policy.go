@@ -96,6 +96,10 @@ func (b *Broker) authorize(ctx context.Context, p Principal, in request) error {
 		}
 	}
 	switch parts[0] {
+	case "guides":
+		if in.Method == http.MethodGet && (len(parts) == 1 || len(parts) == 2) {
+			return nil // static allowlisted documentation, no session or filesystem data
+		}
 	case "settings":
 		if in.Method == http.MethodGet && len(parts) == 1 {
 			return nil // preset discovery; provider credentials have separate APIs

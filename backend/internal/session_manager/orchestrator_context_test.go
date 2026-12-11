@@ -24,7 +24,7 @@ func TestOrchestratorInstructionsUsesCurrentSpawnInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != want || !strings.Contains(got, project.Config.OrchestratorRules) || !strings.Contains(got, "human-facing orchestrator") {
+	if got != want || !strings.Contains(got, project.Config.OrchestratorRules) || !strings.Contains(got, "## Orchestrator role") {
 		t.Fatalf("reminder did not reproduce current orchestrator instructions: %s", got)
 	}
 }

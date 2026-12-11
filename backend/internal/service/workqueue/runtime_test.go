@@ -280,6 +280,9 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			if input.Spawn == nil || input.Spawn.TaskType != domain.TaskPlanning || input.Spawn.RequestedOutput != "work_proposals" || input.Spawn.DisplayName != tc.want || !input.Spawn.DisplayNameExplicit || !strings.HasPrefix(input.Spawn.Prompt, item.Prompt+"\n\n") {
 				t.Fatal("launch lost title or brief", input.Spawn)
 			}
+			if strings.Contains(input.Spawn.Prompt, domain.PlanningWorkflowInstructions) {
+				t.Fatal("queue user brief duplicates standing workflow")
+			}
 			if input.Spawn.MaxCostUSD == nil || *input.Spawn.MaxCostUSD != limit {
 				t.Fatalf("launch lost cost limit: %+v", input.Spawn)
 			}
