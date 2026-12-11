@@ -3624,10 +3624,13 @@ try {
   const verifyInspectionMarkdown = async (inspector, view) => {
    await page.screenshot({path:join(evidence,`${view}-plain.png`)});
    if (markdownBaseline) return;
-   const toggle=inspector.getByRole("button",{name:"Render Markdown",exact:true});
-   await expect(toggle).toHaveAttribute("aria-pressed","false");
+   const toggle=inspector.getByRole("checkbox",{name:"Render Markdown",exact:true});
+   await expect(toggle).not.toBeChecked();
+   const checkboxBox=await toggle.locator("..").boundingBox();
+   const parsedBox=await inspector.getByRole("button",{name:"Parsed text",exact:true}).boundingBox();
+   assert.ok(parsedBox.x>=checkboxBox.x+checkboxBox.width&&parsedBox.x-checkboxBox.x-checkboxBox.width<=8,"Markdown checkbox must sit immediately before Parsed text");
    await toggle.focus();await page.keyboard.press("Space");
-   await expect(toggle).toHaveAttribute("aria-pressed","true");
+   await expect(toggle).toBeChecked();
    await expect(inspector.getByRole("heading",{name:"Workspace instructions",exact:true})).toBeVisible();
    await expect(inspector.getByRole("table")).toContainText("Confirmed");
    await expect(inspector.locator(".markdown-body ul")).toHaveCSS("list-style-type","disc");
@@ -3637,7 +3640,7 @@ try {
    await expect(toggle).toHaveCount(0);
    await expect(inspector.locator("pre")).toContainText("Workspace instructions");
    await inspector.getByRole("button",{name:"Parsed text",exact:true}).click();
-   await expect(toggle).toHaveAttribute("aria-pressed","true");
+   await expect(toggle).toBeChecked();
    await toggle.click();
    await expect(inspector.getByText(inspectionSystem,{exact:true})).toBeVisible();
   };

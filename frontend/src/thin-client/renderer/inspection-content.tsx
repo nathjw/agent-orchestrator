@@ -144,21 +144,22 @@ export function InspectionContent({
 	return (
 		<div className="mt-4 min-w-0">
 			<div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-				<div role="group" aria-label="Record format" className="flex gap-1">
+				<div role="group" aria-label="Record format" className="flex flex-wrap items-center gap-1">
 					<Button size="sm" variant={showRaw ? "secondary" : "quiet"} aria-pressed={showRaw} onClick={() => setShowRaw(true)}>
 						<FileJson2 className="size-3.5" />
 						Raw JSON
 					</Button>
+					{!showRaw ? (
+						<label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted-foreground">
+							<input type="checkbox" className="size-3.5 accent-primary" aria-label="Render Markdown" checked={renderMarkdown} onChange={(event) => setRenderMarkdown(event.target.checked)} />
+							Markdown
+						</label>
+					) : null}
 					<Button size="sm" variant={!showRaw ? "secondary" : "quiet"} aria-pressed={!showRaw} onClick={() => setShowRaw(false)}>
 						<FileText className="size-3.5" />
 						Parsed text
 					</Button>
 				</div>
-				{!showRaw ? (
-					<Button size="sm" variant={renderMarkdown ? "secondary" : "quiet"} aria-pressed={renderMarkdown} onClick={() => setRenderMarkdown(!renderMarkdown)}>
-						Render Markdown
-					</Button>
-				) : null}
 				<span className="text-[11px] text-muted-foreground">{showRaw ? nativeLabel : inspectionType(kind).label}</span>
 			</div>
 			{showRaw ? (

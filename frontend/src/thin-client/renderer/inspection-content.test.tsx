@@ -38,13 +38,13 @@ it("opts into Markdown without changing raw JSON or the default plain text", () 
 	const text = "# Plan\n\n**Check** the change.\n\n- First step\n\n| Result | Status |\n| --- | --- |\n| Tests | Passed |\n\n```ts\nconst ok = true;\n```";
 	const raw = { content: text };
 	const { container, unmount } = render(<InspectionContent kind="thinking" text={text} raw={raw} defaultRaw />);
-	expect(screen.queryByRole("button", { name: "Render Markdown" })).not.toBeInTheDocument();
+	expect(screen.queryByRole("checkbox", { name: "Render Markdown" })).not.toBeInTheDocument();
 	fireEvent.click(screen.getByRole("button", { name: "Parsed text" }));
 	expect(container.querySelector("pre")).toHaveTextContent("# Plan");
-	const toggle = screen.getByRole("button", { name: "Render Markdown" });
-	expect(toggle).toHaveAttribute("aria-pressed", "false");
+	const toggle = screen.getByRole("checkbox", { name: "Render Markdown" });
+	expect(toggle).not.toBeChecked();
 	fireEvent.click(toggle);
-	expect(toggle).toHaveAttribute("aria-pressed", "true");
+	expect(toggle).toBeChecked();
 	expect(screen.getByRole("heading", { name: "Plan" })).toBeVisible();
 	expect(container.querySelector("strong")).toHaveTextContent("Check");
 	expect(screen.getByRole("listitem")).toHaveTextContent("First step");
@@ -54,16 +54,16 @@ it("opts into Markdown without changing raw JSON or the default plain text", () 
 	expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify(raw, null, 2));
 	fireEvent.click(screen.getByRole("button", { name: "Parsed text" }));
 	expect(screen.getByRole("heading", { name: "Plan" })).toBeVisible();
-	fireEvent.click(screen.getByRole("button", { name: "Render Markdown" }));
+	fireEvent.click(screen.getByRole("checkbox", { name: "Render Markdown" }));
 	expect(container.querySelector("pre")?.textContent).toBe(text);
 	unmount();
 	render(<InspectionContent kind="thinking" text={text} />);
-	expect(screen.getByRole("button", { name: "Render Markdown" })).toHaveAttribute("aria-pressed", "false");
+	expect(screen.getByRole("checkbox", { name: "Render Markdown" })).not.toBeChecked();
 });
 it("keeps tool input and schemas as code while rendering descriptions and results", () => {
 	const input = { command: "echo **literal**" };
 	const { container, rerender } = render(<InspectionContent kind="tool_call" detail={{ input }} resultText="## Result\n\n**Passed**" />);
-	fireEvent.click(screen.getByRole("button", { name: "Render Markdown" }));
+	fireEvent.click(screen.getByRole("checkbox", { name: "Render Markdown" }));
 	expect(container.querySelector("pre")?.textContent).toBe(JSON.stringify(input, null, 2));
 	expect(container.querySelector("strong")).toHaveTextContent("Passed");
 	const schema = { type: "object", description: "**literal**" };
@@ -74,7 +74,7 @@ it("keeps tool input and schemas as code while rendering descriptions and result
 it("renders captured HTML, links and images without active content or resource requests", () => {
 	const text = '<script>alert(1)</script>\n\n<img src="https://example.com/raw.png" onerror="alert(1)">\n\n[web](https://example.com) [file](/private/file) [artifact](ao://sessions/project/owner/artifacts/page.html)\n\n![remote](https://example.com/image.png)';
 	const { container } = render(<InspectionContent kind="assistant_response" text={text} />);
-	fireEvent.click(screen.getByRole("button", { name: "Render Markdown" }));
+	fireEvent.click(screen.getByRole("checkbox", { name: "Render Markdown" }));
 	expect(container.querySelector("script, img, a, iframe")).toBeNull();
 	expect(screen.getByText("remote")).toBeVisible();
 	expect(container.textContent).toContain('<script>alert(1)</script>');
