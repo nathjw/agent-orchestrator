@@ -154,7 +154,7 @@ func view(t *testing.T, s *Service) domain.WorkQueueView {
 }
 func add(t *testing.T, s *Service, id, lane string) domain.WorkQueueItem {
 	t.Helper()
-	v, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: id, LaneID: lane, Prompt: "Implement " + id})
+	v, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: id, LaneID: lane, Prompt: "Implement " + id})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestCancellationRetainsHistoryAndWaitsForProvisioning(t *testing.T) {
 func TestCreateReplayFreezesDefaultsAndListBoundsPrompts(t *testing.T) {
 	s, _, _ := fixture(t)
 	v := view(t, s)
-	in := ItemInput{ClientRequestID: "same", LaneID: v.Lanes[0].ID, Prompt: strings.Repeat("x", 10000)}
+	in := ItemInput{Title: "Test work", ClientRequestID: "same", LaneID: v.Lanes[0].ID, Prompt: strings.Repeat("x", 10000)}
 	first, err := s.Create(t.Context(), "p", in)
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestQueuePresetSnapshotAndLaunchSettings(t *testing.T) {
 	settings.AutoReview = true
 	settings.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerClaudeCode, AgentConfig: domain.AgentConfig{Model: "sonnet", Permissions: domain.PermissionModeBypassPermissions}}
 	settings.TaskAgents = []domain.AgentPreset{{Name: "Cross check", Harness: domain.HarnessOpenCode, AgentConfig: settings.Lead.AgentConfig}}
-	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "settings", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "settings", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestAutoMergeKeepsLaneReservedUntilMergedAndPreservesChoice(t *testing.T) {
 	lane := view(t, s).Lanes[0].ID
 	settings := settingsFixture()
 	settings.AutoMerge = true
-	first, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "merge-first", LaneID: lane, Prompt: "Implement", Settings: &settings})
+	first, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "merge-first", LaneID: lane, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -492,7 +492,7 @@ func TestAutoMergeDoesNotRefetchForEveryUnrelatedChatEvent(t *testing.T) {
 	s, _, rt := fixture(t)
 	settings := settingsFixture()
 	settings.AutoMerge = true
-	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "throttled", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "throttled", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -661,5 +661,27 @@ func TestStopBeforeAutomaticLaunchPreservesUnstartedItem(t *testing.T) {
 	sweep(t, s, 8)
 	if got := read(t, s, i.ID); got.Phase != "running" || rt.launches != 1 {
 		t.Fatal("Start did not resume automatic admission", got, rt.launches)
+	}
+}
+
+func TestNewWorkItemRequiresTitle(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		for _, title := range []string{"", "   ", "\t\n", "\u2003"} {
+			t.Run(fmt.Sprintf("draft=%t/title=%q", draft, title), func(t *testing.T) {
+				s, st, _ := fixture(t)
+				in := ItemInput{ClientRequestID: "required-title", LaneID: view(t, s).Lanes[0].ID, Title: title, Prompt: "Implement this brief", Draft: &draft}
+				if _, err := s.Create(t.Context(), "p", in); err == nil || !strings.Contains(err.Error(), "enter a work item title") {
+					t.Fatalf("expected required title error, got %v", err)
+				}
+				if _, found, err := st.GetWorkQueueItem(t.Context(), "wq-required-title"); err != nil || found {
+					t.Fatalf("invalid item persisted: found=%t err=%v", found, err)
+				}
+				in.Title = "  Named work  "
+				item, err := s.Create(t.Context(), "p", in)
+				if err != nil || item.Title != "Named work" || item.Draft != draft {
+					t.Fatalf("corrected create failed: %+v %v", item, err)
+				}
+			})
+		}
 	}
 }

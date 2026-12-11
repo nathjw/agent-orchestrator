@@ -98,7 +98,7 @@ func testPlanningAcceptanceReleasesQueue(t *testing.T, deliver bool) {
 	settings.Mode = domain.SessionModeTUI
 	settings.RequestedOutput = "plan"
 	lane := view(t, s).Lanes[0].ID
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "planning", LaneID: lane, Prompt: "Plan the next change", Settings: &settings})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "planning", LaneID: lane, Prompt: "Plan the next change", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}

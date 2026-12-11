@@ -52,6 +52,7 @@ export async function verifyTaskWorkflows({page,expect,evidence,launches,baselin
   await editor.getByRole("combobox",{name:"Expected output"}).selectOption("work_proposals");await shot("queue-planning");
   await editor.getByRole("combobox",{name:"Task type"}).selectOption("pr_review");
   await editor.getByRole("textbox",{name:"Target PR"}).fill("7");
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Review races");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review races");
   await editor.getByRole("checkbox",{name:"Draft",exact:true}).check();
   await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toHaveCount(0);

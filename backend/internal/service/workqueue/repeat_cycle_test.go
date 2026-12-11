@@ -30,7 +30,7 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	for _, f := range change {
 		f(&settings)
 	}
-	i, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "repeat", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "repeat", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}

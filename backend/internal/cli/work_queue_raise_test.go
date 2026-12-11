@@ -26,7 +26,7 @@ func TestWorkQueueRaiseValidation(t *testing.T) {
 		{"--request-id", "proposal", "--description", "Proposal", "--draft=false"},
 		{"--request-id", "proposal", "--description", "Proposal", "--description-file", "/unused"},
 	} {
-		_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue", "raise"}, args...)...)
+		_, _, err := executeCLI(t, Deps{}, append([]string{"work-queue", "raise", "--title", "Proposal"}, args...)...)
 		if ExitCode(err) != 2 {
 			t.Fatal(args, err)
 		}
@@ -96,5 +96,18 @@ func TestWorkQueueRaiseUploadsAllowedFieldsAndPreservesErrors(t *testing.T) {
 	_, _, err = executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, args...)
 	if err == nil || !strings.Contains(err.Error(), "WORK_QUEUE_AGENT_REQUIRED") || !strings.Contains(err.Error(), "raise-test") {
 		t.Fatal("lost error envelope", err)
+	}
+}
+
+func TestWorkQueueRaiseRequiresTitle(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "agent")
+	t.Setenv("AO_PROJECT_ID", "p")
+	t.Setenv("AO_SHELL_TERMINAL", "")
+	for _, titleArgs := range [][]string{nil, {"--title", ""}, {"--title", " \t "}} {
+		args := append([]string{"work-queue", "raise", "--request-id", "proposal", "--description", "Proposal"}, titleArgs...)
+		_, _, err := executeCLI(t, Deps{}, args...)
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "provide --title") {
+			t.Fatalf("expected title usage error, got %v", err)
+		}
 	}
 }

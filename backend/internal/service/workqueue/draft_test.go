@@ -108,7 +108,7 @@ func TestNonDraftCreateRetriesMatchOmittedDraft(t *testing.T) {
 	for _, explicitFirst := range []bool{true, false} {
 		s, _, _ := fixture(t)
 		draft := false
-		in := ItemInput{ClientRequestID: "legacy", LaneID: view(t, s).Lanes[0].ID, Prompt: "Existing pending intent"}
+		in := ItemInput{Title: "Retry work", ClientRequestID: "legacy", LaneID: view(t, s).Lanes[0].ID, Prompt: "Existing pending intent"}
 		if explicitFirst {
 			in.Draft = &draft
 		}

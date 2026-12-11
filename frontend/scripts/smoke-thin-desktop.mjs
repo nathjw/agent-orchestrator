@@ -1288,6 +1288,7 @@ try {
   await page.getByRole("button",{name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
   await page.getByRole("button",{name:"Work item",exact:true}).click();
   const editor=page.getByRole("dialog",{name:"New work item"});
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Review fixture target");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review this disposable fixture target");
   await editor.getByRole("button",{name:"Reviewer harness",exact:true}).click();
   await page.getByRole("menuitem",{name:"DeepSeek",exact:true}).click();
@@ -2811,6 +2812,7 @@ try {
   await page.getByRole("button", {name:"Work queue in Smoke project on ASB smoke",exact:true}).click();
   await page.getByRole("button", {name:"Work item",exact:true}).click();
   const editor=page.getByRole("dialog",{name:"New work item"});
+  await editor.getByRole("textbox",{name:"Work item title"}).fill("Review cancellation");
   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Review cancellation and restart handling");
   await editor.getByRole("checkbox",{name:"Automatic review",exact:true}).check();
   await editor.getByRole("button",{name:"Reviewer model",exact:true}).scrollIntoViewIfNeeded();
@@ -2973,7 +2975,8 @@ try {
    assert.equal(queueBriefs.values().next().value.attachments.length,0);
    await page.getByRole("button",{name:"Work item",exact:true}).click();
    editor=page.getByRole("dialog",{name:"New work item",exact:true});
-   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Keep this attachment when the host changes.");
+   await editor.getByRole("textbox",{name:"Work item title"}).fill("Retain attachment");
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Keep this attachment when the host changes.");
    await editor.getByLabel("Work item attachments").setInputFiles({name:"retained-draft.txt",mimeType:"text/plain",buffer:Buffer.from("keep me")});
    await expect(editor.getByRole("button",{name:"Remove retained-draft.txt",exact:true})).toBeVisible();
    queueFixture.attachmentsSupported=false;
@@ -3032,7 +3035,8 @@ try {
    await expect(editor.getByRole("checkbox",{name:"Automatic review",exact:true})).not.toBeChecked();
    await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
    await expect(editor.getByRole("combobox",{name:"Lead interface",exact:true})).toHaveValue("tui");
-   await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Use the saved project defaults");
+   await editor.getByRole("textbox",{name:"Work item title"}).fill("Use project defaults");
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Use the saved project defaults");
   }
   await editor.getByRole("checkbox",{name:"Auto merge",exact:true}).scrollIntoViewIfNeeded();
   await page.screenshot({path:join(evidence,"defaults-new-item.png")});
@@ -3544,7 +3548,7 @@ try {
   await expect(editor.getByRole("checkbox",{name:"Automatic review",exact:true})).toBeChecked();await expect(editor.getByRole("checkbox",{name:"Auto merge",exact:true})).toBeChecked();
   await editor.getByRole("checkbox",{name:"Auto merge",exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,"work-queue-defaults.png")});
   const mainBox=await page.getByRole("main").boundingBox();const editorBox=await editor.boundingBox();assert.ok(editorBox.x>=mainBox.x&&editorBox.x+editorBox.width<=mainBox.x+mainBox.width+1,"Queue editor overlaps sidebar");
-  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeEnabled();
+  await editor.getByRole("textbox",{name:"Work item prompt"}).fill("Implement cancellation without losing task history");await expect(editor.getByRole("button",{name:"Add to queue",exact:true})).toBeDisabled();
   await editor.getByRole("textbox",{name:"Work item title"}).fill("Safe queue cancellation");
   // Exercise real picker callbacks: model changes clear mode and harness changes
   // persist the concrete default model before submitting.

@@ -4514,6 +4514,12 @@ type WorkQueueResponse domain.WorkQueueView
 // Omitted dependencyIds preserve links on edit; an empty array removes all links.
 type WorkQueueItemRequest workqueuesvc.ItemInput
 
+// WorkQueueCreateItemRequest requires a title for new items, including drafts.
+type WorkQueueCreateItemRequest struct {
+	WorkQueueItemRequest
+	Title string `json:"title" minLength:"1" maxLength:"120"`
+}
+
 // WorkQueueAgentDraftRequest contains only the fields an agent may propose.
 type WorkQueueAgentDraftRequest workqueuesvc.AgentDraftInput
 

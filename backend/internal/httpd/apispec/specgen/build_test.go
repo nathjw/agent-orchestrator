@@ -359,3 +359,26 @@ func TestBuild_AnnotationLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestBuild_WorkQueueCreationRequiresTitleOnlyOnCreate(t *testing.T) {
+	got, err := specgen.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Components struct {
+			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(got, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"WorkQueueCreateItemRequest", "WorkQueueAgentDraftRequest"} {
+		if !slices.Contains(doc.Components.Schemas[name].Required, "title") {
+			t.Errorf("%s does not require title", name)
+		}
+	}
+	if slices.Contains(doc.Components.Schemas["WorkQueueItemRequest"].Required, "title") {
+		t.Error("edits must still accept existing untitled items")
+	}
+}

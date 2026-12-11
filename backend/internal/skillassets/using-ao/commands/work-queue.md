@@ -44,7 +44,7 @@ belonging to other items or sessions are not deleted.
 The resulting list supports 8 files. New uploads are limited to 10 MiB combined
 per command; the saved list retains the existing 100 MiB total bound (50 MiB per
 file for human uploads). Descriptions are UTF-8, up to 100 KiB; titles are up to
-120 characters. The daemon API uses a complete `attachments` replacement list
+120 characters and are required when raising a new item. The daemon API uses a complete `attachments` replacement list
 of saved `path` references and uploads; omission preserves and `[]` clears.
 Null fields are rejected.
 

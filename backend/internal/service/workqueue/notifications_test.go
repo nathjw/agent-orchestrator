@@ -95,6 +95,10 @@ func TestStartupNotificationRecoversAfterDeliveryFailure(t *testing.T) {
 	sink := &failingNotificationSink{next: errors.New("notification store unavailable")}
 	s.d.Notifications = sink
 	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
+	// Existing items can still have no title; keep testing the prompt fallback.
+	if _, err := s.Edit(t.Context(), "p", i.ID, ItemInput{Prompt: i.Prompt, LaneID: i.LaneID, Revision: i.Revision}); err != nil {
+		t.Fatal(err)
+	}
 	start(t, s)
 	sweep(t, s, 2)
 	i = read(t, s, i.ID)
@@ -193,6 +197,10 @@ func TestSuccessfulStartupDoesNotNotify(t *testing.T) {
 func TestStartupFailureRetainsDiscoveredLead(t *testing.T) {
 	s, _, rt := fixture(t)
 	i := add(t, s, "broken", view(t, s).Lanes[0].ID)
+	// Existing items can still have no title; keep testing the prompt fallback.
+	if _, err := s.Edit(t.Context(), "p", i.ID, ItemInput{Prompt: i.Prompt, LaneID: i.LaneID, Revision: i.Revision}); err != nil {
+		t.Fatal(err)
+	}
 	start(t, s)
 	sweep(t, s, 3)
 	rt.leads[i.ID] = domain.SessionRecord{ID: "partial-lead"}

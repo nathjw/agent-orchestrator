@@ -15,7 +15,7 @@ func TestQueueAttachmentsPersistEditReplayAndScope(t *testing.T) {
 	s.d.Attachments = attachmentstore.New(root)
 	content := []byte("Read this specification")
 	files := []AttachmentInput{{Name: "brief.txt", MimeType: "text/plain", Data: base64.StdEncoding.EncodeToString(content), Content: content, Ext: ".txt"}}
-	in := ItemInput{ClientRequestID: "files", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement the attached brief", Attachments: &files}
+	in := ItemInput{Title: "Test work", ClientRequestID: "files", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement the attached brief", Attachments: &files}
 	item, err := s.Create(t.Context(), "p", in)
 	if err != nil || len(item.Attachments) != 1 {
 		t.Fatal(item, err)

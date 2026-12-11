@@ -47,13 +47,13 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 	if got := read(t, s, legacy.ID); !reflect.DeepEqual(got.Settings, legacy.Settings) {
 		t.Fatal("defaults changed a legacy item")
 	}
-	replay, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "first-copy", LaneID: first.LaneID, Prompt: "Implement first-copy"})
+	replay, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "first-copy", LaneID: first.LaneID, Prompt: "Implement first-copy"})
 	if err != nil || !reflect.DeepEqual(replay.Settings, first.Settings) {
 		t.Fatal("retry used changed defaults", err)
 	}
 	explicit := settingsFixture()
 	explicit.TaskType = domain.TaskImplementation
-	custom, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "custom", LaneID: first.LaneID, Prompt: "Custom item", Settings: &explicit})
+	custom, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "custom", LaneID: first.LaneID, Prompt: "Custom item", Settings: &explicit})
 	if err != nil || !reflect.DeepEqual(custom.Settings, explicit) {
 		t.Fatal("explicit item settings overridden", err)
 	}

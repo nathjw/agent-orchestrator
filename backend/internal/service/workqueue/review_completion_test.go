@@ -25,7 +25,7 @@ func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
 	settings := settingsFixture()
 	settings.TaskType, settings.Mode = domain.TaskPRReview, domain.SessionModeTUI
 	lane := view(t, s).Lanes[0].ID
-	item, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "review", LaneID: lane, Prompt: "Review PRs", Settings: &settings})
+	item, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "review", LaneID: lane, Prompt: "Review PRs", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}

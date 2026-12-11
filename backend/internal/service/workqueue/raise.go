@@ -10,7 +10,7 @@ import (
 // AgentDraftInput deliberately excludes execution settings, state and attribution.
 type AgentDraftInput struct {
 	ClientRequestID string             `json:"clientRequestId" maxLength:"64"`
-	Title           string             `json:"title,omitempty" maxLength:"120"`
+	Title           string             `json:"title" minLength:"1" maxLength:"120"`
 	Description     string             `json:"description" maxLength:"102400"`
 	Attachments     *[]AttachmentInput `json:"attachments,omitempty" maxItems:"8"`
 	Category        *string            `json:"category,omitempty" enum:"feature,bug,chore,other"`

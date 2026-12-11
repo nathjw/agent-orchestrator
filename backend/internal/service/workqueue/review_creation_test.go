@@ -30,7 +30,7 @@ func TestReviewDraftValidatesProviderAndPreservesSettings(t *testing.T) {
 	archive := false
 	settings.Review = &domain.ReviewLaunch{PR: "7", Publish: false, AutoArchiveOnMerge: &archive}
 	draft := true
-	in := ItemInput{ClientRequestID: "review-create", LaneID: view(t, s).Lanes[0].ID, Prompt: "Check races", Draft: &draft, Settings: &settings}
+	in := ItemInput{Title: "Test work", ClientRequestID: "review-create", LaneID: view(t, s).Lanes[0].ID, Prompt: "Check races", Draft: &draft, Settings: &settings}
 	if _, err := s.Create(t.Context(), "p", in); err == nil {
 		t.Fatal("unavailable target accepted")
 	}

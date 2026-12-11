@@ -27,7 +27,7 @@ func TestWorkQueueHTTPShowsPersistedCompletedFollowupFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{ClientRequestID: "visible-error", Prompt: "Retained completed task", LaneID: queue.Lanes[0].ID}); err != nil {
+	if _, err := svc.Create(t.Context(), "p", workqueuesvc.ItemInput{Title: "Retained task", ClientRequestID: "visible-error", Prompt: "Retained completed task", LaneID: queue.Lanes[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.SetRunning(t.Context(), "p", queue.Queue.Revision, true); err != nil {

@@ -60,6 +60,9 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		if err := domain.ValidateWorkQueuePrompt(in.Description); err != nil {
 			return usageError{err}
 		}
+		if strings.TrimSpace(in.Title) == "" {
+			return usageError{fmt.Errorf("provide --title with a non-blank work item title")}
+		}
 		if err := domain.ValidateWorkQueueTitle(in.Title); err != nil {
 			return usageError{err}
 		}
@@ -78,7 +81,7 @@ func newWorkQueueRaiseCommand(c *commandContext, project *string) *cobra.Command
 		return writeJSON(cmd.OutOrStdout(), out)
 	}}
 	cmd.Flags().StringVar(&in.ClientRequestID, "request-id", "", "Stable create identity; reuse only for an exact retry (required)")
-	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (up to 120 characters)")
+	cmd.Flags().StringVar(&in.Title, "title", "", "Short title (required, up to 120 characters)")
 	cmd.Flags().StringVar(&in.Description, "description", "", "Work item description")
 	cmd.Flags().StringVar(&descriptionFile, "description-file", "", "Read the description from this UTF-8 file (up to 100 KiB)")
 	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "Attach a file; repeat up to 8 times, 10 MiB combined")

@@ -31,7 +31,7 @@ func TestManageDraftPreservesBriefFilesAndCreatorAcrossSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.Raise(t.Context(), "p", editor.ID, AgentDraftInput{ClientRequestID: "other", Description: "Another proposal", Attachments: &files})
+	other, err := s.Raise(t.Context(), "p", editor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "other", Description: "Another proposal", Attachments: &files})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestManageDraftPreservesBriefFilesAndCreatorAcrossSessions(t *testing.T) {
 func TestManageDraftRejectsScopeActorsAndInvalidContent(t *testing.T) {
 	s, st, _ := fixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "scope", Description: "Brief"})
+	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "scope", Description: "Brief"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 				parent := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
 				actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p", TaskParentID: parent.ID})
 				files := attachmentBytes("old.txt", "retain me")
-				item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "race", Description: "Brief", Attachments: &files})
+				item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "race", Description: "Brief", Attachments: &files})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -236,7 +236,7 @@ func TestManageDraftAtomicFenceAfterHumanChange(t *testing.T) {
 func TestDraftStorageRequiresActualDraftEvenWithCurrentRevision(t *testing.T) {
 	s, st, _ := fixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "storage", Description: "Brief"})
+	item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "storage", Description: "Brief"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 		t.Run(history, func(t *testing.T) {
 			s, st, _ := fixture(t)
 			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-			in := AgentDraftInput{ClientRequestID: "retired", Description: "Original brief"}
+			in := AgentDraftInput{Title: "Test proposal", ClientRequestID: "retired", Description: "Original brief"}
 			item, err := s.Raise(t.Context(), "p", actor.ID, in)
 			if err != nil {
 				t.Fatal(err)
@@ -309,7 +309,7 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				_, err = s.Create(t.Context(), caller.ProjectID, ItemInput{ClientRequestID: in.ClientRequestID, Prompt: in.Description, LaneID: queue.Lanes[0].ID})
+				_, err = s.Create(t.Context(), caller.ProjectID, ItemInput{Title: "Test work", ClientRequestID: in.ClientRequestID, Prompt: in.Description, LaneID: queue.Lanes[0].ID})
 				if !errors.As(err, &apiError) || apiError.Kind != apierr.KindConflict || apiError.Code != "WORK_QUEUE_ITEM_RETIRED" {
 					t.Fatal("human create reused retired ID", err)
 				}
@@ -344,11 +344,11 @@ func TestDraftRetiredRequestIDCannotBeRecreated(t *testing.T) {
 func TestAgentDraftCannotEnterCompletedLane(t *testing.T) {
 	s, st, _ := fixture(t)
 	actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-	draft, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "planning", Description: "Keep planning"})
+	draft, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "planning", Description: "Keep planning"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	finished, err := s.Create(t.Context(), "p", ItemInput{ClientRequestID: "finished", LaneID: draft.LaneID, Prompt: "History"})
+	finished, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "finished", LaneID: draft.LaneID, Prompt: "History"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +383,7 @@ func TestHumanDeletionFencesInFlightDraftMutation(t *testing.T) {
 		t.Run(action, func(t *testing.T) {
 			s, st, _ := fixture(t)
 			actor := queueActor(t, st, domain.SessionRecord{ProjectID: "p"})
-			item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{ClientRequestID: "in-flight", Description: "Original brief"})
+			item, err := s.Raise(t.Context(), "p", actor.ID, AgentDraftInput{Title: "Test proposal", ClientRequestID: "in-flight", Description: "Original brief"})
 			if err != nil {
 				t.Fatal(err)
 			}
