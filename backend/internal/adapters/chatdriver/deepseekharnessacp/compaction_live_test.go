@@ -18,7 +18,13 @@ import (
 
 // Explicit opt-in: real installed DSH, real V4.1 Flash inference, isolated native
 // and AO state. Never inherit the host's default model or session directory.
-func TestLiveDSHManualCompaction(t *testing.T) {
+func TestLiveDSHInstructionCompaction(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("automatic=%v", automatic), func(t *testing.T) { testLiveDSHInstructionCompaction(t, automatic) })
+	}
+}
+
+func testLiveDSHInstructionCompaction(t *testing.T, automatic bool) {
 	if os.Getenv("AO_TEST_DSH_COMPACTION") != "1" {
 		t.Skip("set AO_TEST_DSH_COMPACTION=1 and AO_DSH_COMPACTION_URL for real V4.1 Flash verification")
 	}
@@ -41,6 +47,7 @@ func TestLiveDSHManualCompaction(t *testing.T) {
 		{"id": "acp", "config": map[string]any{"provider": "verification", "model": selected}},
 		{"id": "agent-default-model", "config": map[string]any{"provider": "verification", "model": selected, "reasoningEffort": "low"}},
 	}
+	patch = append(patch, map[string]any{"id": "compaction-basic", "config": map[string]any{"auto": automatic, "thresholdRatio": 0.025, "headroomTokens": 4096, "retainTokens": 1000, "maxTokens": 4096}})
 	raw, _ := json.Marshal(patch)
 	if err := os.WriteFile(filepath.Join(home, "cordis.patch.yml"), raw, 0600); err != nil {
 		t.Fatal(err)
@@ -49,9 +56,17 @@ func TestLiveDSHManualCompaction(t *testing.T) {
 	model := `["verification","deepseek-v4.1-flash"]`
 	plugin := transferTestPlugin{deepseekharness.New()}
 	driver := New(plugin, nil)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Minute)
 	defer cancel()
-	start := ports.ChatStartConfig{SessionID: "compact-live", DataDir: root, WorkspacePath: root, Env: env, Model: model, Effort: "low", SystemPrompt: "Do not call tools. Follow the user's requested response format."}
+	standing := "Do not call tools. Follow the user's requested response format.\nKeep this literal token: {{AO_LITERAL_4821}} 日本語."
+	if file := os.Getenv("AO_DSH_INSTRUCTION_FIXTURE"); file != "" {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		standing = strings.TrimSpace(string(raw))
+	}
+	start := ports.ChatStartConfig{SessionID: "compact-live", DataDir: root, WorkspacePath: root, Env: env, Model: model, Effort: "low", SystemPrompt: standing}
 	conv, err := driver.Start(ctx, start)
 	if err != nil {
 		t.Fatal(err)
@@ -110,7 +125,7 @@ func TestLiveDSHManualCompaction(t *testing.T) {
 					if ev.TurnState != domain.TurnStateCompleted {
 						t.Fatalf("turn failed: %+v", ev)
 					}
-					if compacted != wantCompact {
+					if !automatic && compacted != wantCompact {
 						t.Fatalf("compaction event=%v, want %v", compacted, wantCompact)
 					}
 					return reply.String()
@@ -130,35 +145,74 @@ func TestLiveDSHManualCompaction(t *testing.T) {
 		return await(false)
 	}
 	marker := "CEDAR-4821"
-	send("Remember the verification marker " + marker + " for a later question. The following repetitive historical log can be summarized as all checks passed. Reply with ACK only.\n" + strings.Repeat("Archive check: all expected records match, no outstanding errors or pending changes.\n", 800))
-	if _, err := conv.(ports.ChatCompactor).Compact(ctx); err != nil {
-		t.Fatal(err)
-	}
-	await(true)
-	nativeID := conv.ProviderConversationID()
-	snapshot, err := plugin.ReadNativeSession(ctx, nativeID, root, root, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	summaries := 0
-	for _, event := range snapshot.Events {
-		if event.Type == "compaction/summary" {
-			var facts struct {
-				Model    string `json:"model"`
-				Provider string `json:"provider"`
+	check := func(wantSummaries int) {
+		t.Helper()
+		snapshot, err := plugin.ReadNativeSession(ctx, conv.ProviderConversationID(), root, root, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		summaries := 0
+		for _, event := range snapshot.Events {
+			if event.Type == "compaction/summary" {
+				var facts struct {
+					Model    string `json:"model"`
+					Provider string `json:"provider"`
+				}
+				if err := json.Unmarshal(event.Data, &facts); err != nil {
+					t.Fatal(err)
+				}
+				if facts.Model != selected || facts.Provider != "verification" {
+					t.Fatalf("unexpected summarizer route: %+v", facts)
+				}
+				summaries++
 			}
-			if err := json.Unmarshal(event.Data, &facts); err != nil {
+		}
+		if summaries < wantSummaries {
+			t.Fatalf("durable summaries=%d, want at least %d", summaries, wantSummaries)
+		}
+		found := 0
+		for _, raw := range snapshot.Projection.Messages {
+			var m struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			}
+			if err := json.Unmarshal(raw, &m); err != nil {
 				t.Fatal(err)
 			}
-			if facts.Model != selected || facts.Provider != "verification" {
-				t.Fatalf("unexpected summarizer route: %+v", facts)
+			for _, part := range m.Content {
+				if strings.Contains(part.Text, standing) {
+					if m.Role != "system" {
+						t.Fatal("standing instructions stored in compactable conversation history")
+					}
+					found += strings.Count(part.Text, standing)
+				}
 			}
-			summaries++
 		}
+		if found != 1 {
+			t.Fatalf("exact native system instructions occurrences=%d, want 1", found)
+		}
+		t.Logf("verified entire %d-byte instruction fixture intact in system role; durable summaries=%d", len(standing), summaries)
 	}
-	if summaries != 1 {
-		t.Fatalf("durable summaries=%d, want 1", summaries)
+	for cycle := 1; cycle <= 2; cycle++ {
+		send("Remember the verification marker " + marker + " for a later question. The following repetitive historical log can be summarized as all checks passed. Reply with ACK only.\n" + strings.Repeat("Archive check: all expected records match, no outstanding errors or pending changes.\n", 1800))
+		if !automatic {
+			if _, err := conv.(ports.ChatCompactor).Compact(ctx); err != nil {
+				t.Fatal(err)
+			}
+			await(true)
+		}
+		// A real inference turn forces native system-prompt reconstruction after
+		// compaction; exact projection checks avoid relying on model recollection.
+		// Keep a recent tail larger than retainTokens so the old log is eligible.
+		send("Reply ACK only; do not call tools.\n" + strings.Repeat("Recent verification: all current checks passed and no new work is pending.\n", 150))
+		// Automatic pressure checks precede admission of new input, so advance
+		// again after the recent tail has entered the committed history.
+		send("Reply ACK only; do not call tools.")
+		check(cycle)
 	}
+	nativeID := conv.ProviderConversationID()
 	if err := conv.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -176,5 +230,6 @@ func TestLiveDSHManualCompaction(t *testing.T) {
 	if !strings.Contains(reply, marker) {
 		t.Fatalf("compacted cold-resume lost marker: %q", reply)
 	}
+	check(2)
 	t.Log(fmt.Sprintf("verified %s summary, durable native history, cold resume and remembered marker", selected))
 }

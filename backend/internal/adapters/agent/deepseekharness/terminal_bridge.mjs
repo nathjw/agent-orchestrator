@@ -104,13 +104,11 @@ try {
     if (prompt === undefined || prompt.trim() === '/exit') break;
     if (!prompt.trim()) { prompt = ''; continue; }
     const human = prompt;
-    const text = config.standing ? config.standing + '\n\n---\n\n' + prompt : prompt;
-    config.standing = '';
     turnID = randomUUID(); finalResponse = ''; interrupted = false;
     active = true; await hook('user-prompt-submit', { prompt: human, turn_id: turnID });
     let outcome = 'stop';
     try {
-      const result = await rpc('session/prompt', { sessionId: sessionID, prompt: [{ type: 'text', text }] });
+      const result = await rpc('session/prompt', { sessionId: sessionID, prompt: [{ type: 'text', text: human }] });
       if (result?.stopReason === 'cancelled') interrupted = true;
     }
     catch (err) { outcome = 'stop-failure'; process.stderr.write(`\nDSH: ${err.message}\n`); }

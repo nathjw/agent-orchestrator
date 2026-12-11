@@ -59,12 +59,13 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 	driver := New(transferTestPlugin{deepseekharness.New()}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	start := ports.ChatStartConfig{SessionID: "worker", ProviderScopeID: "scope", DataDir: root, WorkspacePath: root, Env: env, Permissions: ports.PermissionModeDefault}
+	start := ports.ChatStartConfig{SessionID: "worker", ProviderScopeID: "scope", DataDir: root, WorkspacePath: root, Env: env, Permissions: ports.PermissionModeDefault, SystemPrompt: "CHAT_STANDING {{literal}} 日本語"}
 	conv, err := driver.Start(ctx, start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = persistenthost.Shutdown(context.Background(), root, "worker") }()
+	standing := start.SystemPrompt
 	check := func(want string) {
 		t.Helper()
 		mu.Lock()
@@ -72,6 +73,7 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 		// Inspect the latest runtime context, not historical mode notices.
 		var request struct {
 			Messages []struct {
+				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			}
 		}
@@ -79,10 +81,27 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 			t.Fatal(err)
 		}
 		latest := ""
+		found := 0
 		for _, m := range request.Messages {
+			var content string
+			_ = json.Unmarshal(m.Content, &content)
+			for _, other := range []string{start.SystemPrompt, "TASK_STANDING {{literal}} 日本語", "TERMINAL_STANDING {{literal}} 日本語"} {
+				if other != standing && strings.Contains(content, other) {
+					t.Fatal("stale or another task standing instructions reached model")
+				}
+			}
+			if strings.Contains(content, standing) {
+				if m.Role != "system" {
+					t.Fatal("standing instructions leaked into conversation")
+				}
+				found += strings.Count(content, standing)
+			}
 			if bytes.Contains(m.Content, []byte("Current DSH file policy:")) {
 				latest = string(m.Content)
 			}
+		}
+		if found != 1 {
+			t.Fatalf("native system instructions occurrences=%d, want 1", found)
 		}
 		if !strings.Contains(latest, "Current DSH file policy: "+want+".") {
 			t.Fatalf("latest policy context: %s; want %s", latest, want)
@@ -126,11 +145,31 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 	}
 	turn(ports.PermissionModeDefault, "read-only")
 	turn(ports.PermissionModeAuto, "workspace-write")
+	// A second AO task agent shares the checkout and native home, but owns an
+	// independent provider and instruction snapshot.
+	parent := conv
+	task := start
+	task.SessionID = "task-agent"
+	task.ProviderScopeID = "task-scope"
+	task.SystemPrompt = "TASK_STANDING {{literal}} 日本語"
+	conv, err = driver.Start(ctx, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = persistenthost.Shutdown(context.Background(), root, "task-agent") }()
+	standing = task.SystemPrompt
+	turn(ports.PermissionModeDefault, "read-only")
+	if err := conv.(ports.ChatProviderTerminator).Terminate(); err != nil {
+		t.Fatal(err)
+	}
+	conv = parent
+	standing = start.SystemPrompt
+	turn(ports.PermissionModeAuto, "workspace-write")
 	native := conv.ProviderConversationID()
 	if err := conv.Close(); err != nil {
 		t.Fatal(err)
 	}
-	resume := ports.ChatResumeConfig{SessionID: start.SessionID, ProviderScopeID: start.ProviderScopeID, DataDir: root, WorkspacePath: root, Env: env, ProviderConversationID: native, Permissions: ports.PermissionModeBypassPermissions, HasPriorTurns: true}
+	resume := ports.ChatResumeConfig{SessionID: start.SessionID, ProviderScopeID: start.ProviderScopeID, DataDir: root, WorkspacePath: root, Env: env, ProviderConversationID: native, Permissions: ports.PermissionModeBypassPermissions, HasPriorTurns: true, SystemPrompt: start.SystemPrompt}
 	conv, err = driver.Resume(ctx, resume)
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +194,7 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Open the same native identity through the actual managed Terminal bridge.
-	argv, ok, err := deepseekharness.New().GetRestoreCommand(ctx, ports.RestoreConfig{DataDir: root, Session: ports.SessionRef{ID: "worker", Metadata: map[string]string{ports.MetadataKeyAgentSessionID: native}}, Permissions: ports.PermissionModeBypassPermissions, Prompt: "Terminal policy fixture"})
+	argv, ok, err := deepseekharness.New().GetRestoreCommand(ctx, ports.RestoreConfig{DataDir: root, Session: ports.SessionRef{ID: "worker", Metadata: map[string]string{ports.MetadataKeyAgentSessionID: native}}, Permissions: ports.PermissionModeBypassPermissions, Prompt: "Terminal policy fixture", SystemPrompt: "TERMINAL_STANDING {{literal}} 日本語"})
 	if err != nil || !ok {
 		t.Fatal(argv, ok, err)
 	}
@@ -188,7 +227,9 @@ func TestInstalledWorkerPolicyChatTerminalHandoff(t *testing.T) {
 	if err != nil || !strings.Contains(string(output), "policy verified") {
 		t.Fatalf("terminal: %v\n%s", err, output)
 	}
+	standing = "TERMINAL_STANDING {{literal}} 日本語"
 	check("danger-full-access")
+	standing = start.SystemPrompt
 	resume.Permissions = ports.PermissionModeDefault
 	conv, err = driver.Resume(ctx, resume)
 	if err != nil {

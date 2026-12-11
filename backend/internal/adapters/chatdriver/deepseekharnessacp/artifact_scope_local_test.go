@@ -14,7 +14,7 @@ func TestLocalArtifactScopeIsNotGrantedToReadOnlyReviewer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := 6
+		want := 8
 		policyIndex := 3
 		if readOnly {
 			policyIndex = len(args) - 1

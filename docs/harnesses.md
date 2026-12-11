@@ -206,7 +206,7 @@ configuration/sessions are disposable; no running daemon or desktop is involved.
 ### DSH startup integration recovery
 
 An existing DSH Chat provider can outlive a daemon update. On continuation, Chat
-checks its startup policy integration before preparing a prompt. A missing
+checks its startup policy and standing-instruction integration before preparing a prompt. A missing
 policy-selection file or an incompatible integration fingerprint triggers bounded
 recovery: verify the settled native history against Chat's completed checkpoint,
 stop the captured provider without closing its native session, and resume that
@@ -324,6 +324,22 @@ with a visible explanation. Resolve these on the host and retry. Authentication
 and network failures are retried on the next cycle. Sync status and the last
 successful sync since daemon startup appear in the editor.
 
+### DSH standing instructions and compaction
+
+AO registers its standing instructions as a root-agent native system-prompt
+section in both Chat and Terminal. DSH retains that section verbatim when it
+summarizes conversation history and reconstructs it on cold resume. The section
+adds to DSH's own prompt; literal template expressions are not interpolated.
+Instructions live in private, invocation-specific files under AO's data directory,
+so workers and shared-checkout task agents do not overwrite one another's prompt.
+Native DSH subagents retain their own instructions. Read-only reviewer guidance
+uses the same section without changing the reviewer's tool restrictions.
+
+Providers started before this integration use the bounded startup recovery
+described above. A newly launched or cold-resumed provider loads the current AO
+instructions; reconnecting to a compatible live provider preserves its launch
+instructions.
+
 ### Manual DSH compaction
 
 Ordinary DSH Chat workers expose `/compact` through AO's launch adapter. It calls
@@ -343,9 +359,13 @@ For an isolated real-model check, set `AO_TEST_DSH_COMPACTION=1`,
 and `LITELLM_API_KEY` in the test environment, then run from `backend`:
 
 ```sh
-go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveDSHManualCompaction$' -v -count=1
+go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveDSHInstructionCompaction$' -v -count=1
 ```
 
 The test explicitly selects `deepseek-v4.1-flash` for chat and summarization,
-uses scratch DSH/AO state, checks token reduction and the durable summary's model,
-and verifies recall after a cold resume. It never uses the host's default model.
+uses scratch DSH/AO state and a lowered automatic-compaction threshold, checks
+repeated manual and automatic compaction, and verifies exact system-role
+instruction retention after subsequent model turns and cold resume. It also
+checks token reduction, the durable summary's model, and recall of a user marker.
+Set `AO_DSH_INSTRUCTION_FIXTURE` to a UTF-8 file to test a larger standing prompt.
+It never uses the host's default model.

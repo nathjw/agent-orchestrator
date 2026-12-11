@@ -30,8 +30,12 @@ func TestTerminalBridgeLaunchAndEmptyRestoreKeepSettingsPrivate(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &launch) != nil {
 		t.Fatal(err)
 	}
-	if launch["model"] != cfg.Config.Model || launch["effort"] != "max" || launch["permissions"] != "bypass-permissions" || launch["nativeID"] != "" || launch["prompt"] != "hello" || launch["standing"] != "standing" {
+	if launch["model"] != cfg.Config.Model || launch["effort"] != "max" || launch["permissions"] != "bypass-permissions" || launch["nativeID"] != "" || launch["prompt"] != "hello" || launch["standing"] != nil {
 		t.Fatal(launch)
+	}
+	args := launch["argv"].([]any)
+	if got := readInstructionsPatch(t, args[len(args)-1].(string)); got != cfg.SystemPrompt {
+		t.Fatal("standing instructions missing from native launch", got)
 	}
 	info, err := os.Stat(argv[2])
 	if err != nil || info.Mode().Perm() != 0600 {

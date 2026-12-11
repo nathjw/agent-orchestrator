@@ -33,7 +33,6 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		SessionOptions:           sessionOptions,
 		PrepareTurnPolicy:        prepareTurnPolicy,
 		PromptFailureCode:        promptFailureCode,
-		SessionPreamble:          SessionPreamble,
 		PermissionPolicy:         permissionPolicy,
 		ReadOnly:                 reviewerReadOnly,
 		RequireAdvertisedOptions: true,
@@ -93,6 +92,11 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		return nil, nil, err
 	}
 	args = append(args, scope...)
+	instructions, err := deepseekharness.InstructionsSettingsArgs(ctx, cfg.DataDir, string(cfg.SessionID), cfg.ProviderScopeID, standingInstructions(cfg))
+	if err != nil {
+		return nil, nil, err
+	}
+	args = append(args, instructions...)
 	if cfg.ReadOnly || cfg.Env["AO_REVIEW_SESSION_ID"] != "" {
 		policy, err := reviewerSettings(ctx, cfg)
 		if err != nil {
@@ -135,24 +139,13 @@ func sessionOptions(settings ports.ChatTurnSettings) []acpdriver.SessionOption {
 	return options
 }
 
-// SessionPreamble delivers AO's standing instructions as a text block ahead of
-// the first prompt. DeepSeek Harness accepts no system-prompt launch flag and
-// its session/new handler reads only the working directory, so plain text on
-// the first turn is the channel it follows — the same shape as agyacp. An
-// embedded resource is avoided: Antigravity-class agents treated the resource
-// URI as something to look up rather than as instructions in testing.
-func SessionPreamble(cfg acpdriver.LaunchConfig) []acpsdk.ContentBlock {
+// Review tool guidance shares the native system section with AO's current role.
+func standingInstructions(cfg acpdriver.LaunchConfig) string {
 	standing := strings.TrimSpace(cfg.SystemPrompt)
 	if cfg.ReadOnly {
 		standing += "\nRead-only reviewer tools: read, read_image, glob, grep. Shell calls are filtered before execution. For Git inspection use the prefix `git --no-pager -c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false -c diff.submodule=short ` followed by `status --short`, `rev-parse --verify HEAD`, or `diff|show|log --no-ext-diff --no-textconv` with literal revisions/paths and optional --stat, --name-only, --name-status, --oneline, or -U<n>. You may also use gh pr view/diff/checks with an explicit https://github.com/OWNER/REPO/pull/NUMBER URL. Reporting and status commands must follow the exact Orchestrator syntax and worker session ID. Other commands and tools are denied, including network clients and interpreters."
 	}
-	if standing == "" {
-		return nil
-	}
-	return []acpsdk.ContentBlock{acpsdk.TextBlock(
-		"Standing instructions from Agent Orchestrator. Follow them for this whole session:\n" +
-			"<ao_standing_instructions>\n" + standing + "\n</ao_standing_instructions>",
-	)}
+	return standing
 }
 
 // permissionPolicy answers native ask requests. The separate native worker
