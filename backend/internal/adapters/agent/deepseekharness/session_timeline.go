@@ -124,8 +124,6 @@ func dshTimeline(snapshot NativeSessionSnapshot) domain.NativeTimelineSnapshot {
 	b := nativeinspection.New()
 	request, model := -1, -1
 	tools := map[string]int{}
-	var header json.RawMessage
-	var system []domain.ContextSource
 	parent := func() string {
 		if model >= 0 {
 			return b.Snapshot.Items[model].ID
@@ -178,17 +176,14 @@ func dshTimeline(snapshot NativeSessionSnapshot) domain.NativeTimelineSnapshot {
 			if request >= 0 {
 				item.ParentID = b.Snapshot.Items[request].ID
 			}
-			b.Add(item)
-			addSources(system, item.ID, at)
-			addSources(dshDefinitions(header, "header"), item.ID, at)
-			continue
+			// Context is recorded by its own native events, not replayed for
+			// every model step that uses the same prompt and tool catalog.
 		case "request/header":
-			header = d.Header
 			item.Kind = "request_settings"
 			item.Title = "Request settings"
 			item.Text = nativeinspection.JSON(d.Header)
 			b.Add(item)
-			addSources(dshDefinitions(header, "header"), parent(), at)
+			addSources(dshDefinitions(d.Header, fmt.Sprintf("event:%d", e.Seq)), parent(), at)
 			continue
 		case "user/message", "system/message", "developer/message":
 			raw := e.Data
@@ -196,9 +191,6 @@ func dshTimeline(snapshot NativeSessionSnapshot) domain.NativeTimelineSnapshot {
 				raw = d.Message
 			}
 			sources := dshMessage(raw, fmt.Sprintf("event:%d", e.Seq), strings.TrimSuffix(e.Type, "/message"))
-			if e.Type == "system/message" {
-				system = sources
-			}
 			for _, s := range sources {
 				if s.Kind == "user_request" {
 					b.Title(request, s.Text)
