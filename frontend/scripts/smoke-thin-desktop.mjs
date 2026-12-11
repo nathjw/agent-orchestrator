@@ -28,8 +28,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
-const memoryFocus = process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
-let memoryDirectory = "";
+const memoryDefaultsFocus = process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_ONLY === "1";
+const memoryFocus = memoryDefaultsFocus || process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
+let memoryDirectory = memoryDefaultsFocus ? "/host/memories" : "";
 const evidence = await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
@@ -478,7 +479,7 @@ const server = createServer(async (req, res) => {
 	}
  if(path==="/api/v1/projects/smoke-project/work-queue"){
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
-  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??queueFixture.defaults});
+  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??{...queueFixture.defaults,...(memoryFocus?{useMemories:process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_BASELINE!=="1"&&Boolean(projectConfig.memoryDirectory||memoryDirectory)}:{})}});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/lanes/")&&path.endsWith("/paused")&&req.method==="PUT"){
   const body=await readBody(req);assert.equal(typeof body.paused,"boolean");

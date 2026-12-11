@@ -161,7 +161,10 @@ afterEach(() => {
 });
 
 describe("TaskComposer", () => {
- it.each(["project-a", "__standalone__"])("keeps memory opt-in in the %s launch request", async projectId => {
+ it.each([
+  ["project-a", true], ["__standalone__", true],
+  ["project-a", false], ["__standalone__", false],
+ ])("defaults memories on and preserves choice for %s (%s)", async (projectId, useMemories) => {
   h.agentCatalog = {agents:[agentReadiness("codex","Codex")]};
   h.remoteGet.mockImplementation(async (path:string)=>{
    if(path.includes("/models"))return {data:{agent:"codex",selectionMode:"text",models:[],allowCustom:true}};
@@ -171,12 +174,48 @@ describe("TaskComposer", () => {
   h.remotePost.mockImplementation(async(path:string)=>path==="/api/v1/sessions"?{data:{session:{id:"memory-task"}}}:path==="/api/v1/orchestrators/delegate"?{data:{workerId:"memory-task"}}:{data:{}});
   const created=vi.fn();render(<Wrap><TaskComposer hostId="box-a" projectId={projectId} onCreated={created}/></Wrap>);
   const memories=screen.getByRole("checkbox",{name:"Use memories"});
-  await waitFor(()=>expect(memories).toBeEnabled());expect(memories).not.toBeChecked();
-  fireEvent.click(memories);
+  await waitFor(()=>expect(memories).toBeEnabled());expect(memories).toBeChecked();
+  if (!useMemories) fireEvent.click(memories);
   fireEvent.change(task(),{target:{value:"Use relevant memories"}});
   await waitFor(()=>expect(startTask()).toBeEnabled());fireEvent.click(startTask());
   await waitFor(()=>expect(created).toHaveBeenCalledWith("memory-task"));
-  expect(h.remotePost).toHaveBeenCalledWith(projectId==="__standalone__"?"/api/v1/sessions":"/api/v1/orchestrators/delegate",expect.objectContaining({body:expect.objectContaining({useMemories:true})}));
+  expect(h.remotePost).toHaveBeenCalledWith(projectId==="__standalone__"?"/api/v1/sessions":"/api/v1/orchestrators/delegate",expect.objectContaining({body:expect.objectContaining({useMemories})}));
+ });
+
+ it("waits for memory settings, preserves opt-out, and resets it for a new target", async () => {
+  let loadSettings!: (value: unknown) => void;
+  h.remoteGet.mockImplementation(async (path: string) => {
+   if (path === "/api/v1/settings") return new Promise(resolve => { loadSettings = resolve; });
+   if (path.includes("/models")) return {data:{models:[],allowCustom:true,selectionMode:"text"}};
+   return {data:{status:"ok",project:{id:"project-a",config:{worker:{agent:"codex"}}}}};
+  });
+  let launch!: ReturnType<typeof useTaskLaunch>;
+  function Launcher({projectId, parent}: {projectId: string; parent?: string}) {
+   launch = useTaskLaunch({hostId:"box-a",projectId,taskParentId:parent}); return null;
+  }
+  const cache = new QueryClient({defaultOptions:{queries:{retry:false}}});
+  const view = render(<Wrap queryClient={cache}><Launcher projectId="project-a"/></Wrap>);
+  await waitFor(() => expect(loadSettings).toEqual(expect.any(Function)));
+  expect(launch.memories?.value).toBe(false);
+  await act(async () => {loadSettings({data:{memoryDirectory:"/host/memories"}});});
+  await waitFor(() => expect(launch.memories?.value).toBe(true));
+  expect(launch.isDirty).toBe(false);
+  act(() => launch.memories!.onChange(false));
+  expect(launch.launchSnapshot().useMemories).toBe(false);
+  expect(launch.isDirty).toBe(true);
+  act(() => launch.switchAgent("claude-code"));
+  expect(launch.launchSnapshot().useMemories).toBe(false);
+  act(() => launch.switchAgent("codex"));
+  expect(launch.memories?.value).toBe(false);
+  view.rerender(<Wrap queryClient={cache}><Launcher projectId="project-b"/></Wrap>);
+  await waitFor(() => expect(launch.memories?.value).toBe(true));
+  act(() => launch.switchAgent("claude-code"));
+  expect(launch.launchSnapshot().useMemories).toBe(false);
+  act(() => launch.switchAgent("codex"));
+  expect(launch.memories?.value).toBe(true);
+  view.rerender(<Wrap queryClient={cache}><Launcher projectId="project-b" parent="parent"/></Wrap>);
+  expect(launch.memories).toBeUndefined();
+  expect(launch.launchSnapshot().useMemories).toBe(false);
  });
 
 	it("requires a named branch and a second Start before retrying a checked out branch", async () => {
