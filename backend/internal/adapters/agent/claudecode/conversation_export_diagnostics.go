@@ -106,5 +106,16 @@ func transferAttachmentError(raw json.RawMessage) error {
 	if json.Unmarshal(raw, &attachment) != nil || attachment.Type == "" {
 		return transferError("unsupported attachment record (missing or invalid subtype)")
 	}
+	// These records capture the source harness's prompt/configuration, not
+	// user attachments. Keep their complete payload in immutable provenance;
+	// the destination supplies its own current instructions, tools and identity.
+	// They remain lineage nodes so descendants cannot bypass missing ancestry.
+	switch attachment.Type {
+	case "environment", "model", "deferred_tools_delta", "agent_listing_delta",
+		"mcp_instructions_delta", "skill_listing", "auto_mode", "instructions",
+		"session_context", "date", "credential_org", "prompt_snapshot",
+		"remote_session_change", "deferred_tools_record":
+		return nil
+	}
 	return transferError("unsupported attachment record %q", attachment.Type)
 }

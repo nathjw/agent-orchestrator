@@ -114,10 +114,14 @@ old Claude usage is not charged as new DSH usage.
 
 The validated contract is DSH **0.2.2-rc.5, session format 4**. Other versions fail
 closed. Missing ancestry, unreadable or changing source data, unfinished turns,
-images, attachments, nonportable reasoning, external persisted tool-output
+images, unrecognized attachments, redacted/encrypted reasoning, external persisted tool-output
 references and unknown semantic blocks refuse the full transfer. A resource
 limit (256 MiB source, 32 MiB record) also refuses rather than truncates. Earlier
 summarized provider switches cannot establish a complete original lineage.
+Claude's shutdown may append bookkeeping such as `last-prompt` and `cost-state`.
+AO accepts this only when the captured source remains an exact byte prefix and
+the exporter proves that no history record was appended. The complete stopped
+snapshot becomes the immutable bundle; rewrites and new history still refuse.
 Claude remains active or is restored when preparation fails; no summary is
 silently substituted. Resolve the reason or explicitly select summarized handoff.
 
@@ -133,8 +137,21 @@ raw provenance without becoming target instructions, changing the active lineage
 or charging old usage to the destination. Tool calls with the exact
 `caller: {"type":"direct"}` metadata are portable; that metadata remains in raw
 provenance. Server-tool callers and caller extensions still refuse transfer.
-Attachment refusals identify the native attachment subtype where available;
-attachments and Claude thinking blocks still require a verified portable mapping.
+Claude's `environment`, `model`, `deferred_tools_delta`, `agent_listing_delta`,
+`mcp_instructions_delta`, `skill_listing`, `auto_mode`, `instructions`,
+`session_context`, `date`, `credential_org`, `prompt_snapshot`,
+`remote_session_change` and `deferred_tools_record` attachments
+are source configuration/context. Their complete payloads remain in the private
+source bundle and their ancestry remains checked; they do not become destination
+messages, tools, credentials or instructions. Other attachments still refuse
+transfer and identify their subtype in the diagnostic scan.
+
+Plaintext Claude `thinking` blocks become assistant text prefixed with
+`[Historical Claude thinking]`, keeping their full text and block order visible
+to the destination model. They are historical context, not native DeepSeek
+reasoning or a new assistant answer. Claude signatures remain only in the private
+source bundle. Redacted/encrypted thinking, malformed thinking fields and unknown
+block extensions still refuse transfer.
 
 DSH's current instructions and tools remain authoritative. Before dispatch, a
 strict guard verifies the imported messages exactly and checks the configured
@@ -165,6 +182,23 @@ reactivation uses the same durable binding. The request guard applies to the
 transferred parent; native DSH subagents use their own authorization and model
 policy. Separately forked AO tasks are new native conversations and do not inherit
 this parent's strict-transfer guarantee.
+
+To verify a real conversion, prepare an isolated `CLAUDE_CONFIG_DIR` containing
+only a copy of the authenticated login (not existing sessions or settings), set
+`AO_TRANSFER_LIVE_URL` to the configured DeepSeek gateway's `/v1` URL and provide
+`LITELLM_API_KEY` in the test environment. With the installed AO ACP runtime
+selected by `AO_ACP_RUNTIME_DIR`, run from `backend`:
+
+```sh
+AO_LIVE_CLAUDE_TRANSFER=1 go test -race -count=1 -timeout=6m ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestLiveClaudeToDeepSeekTransfer$' -v
+```
+
+This opt-in check spends real Claude and DeepSeek V4.1 Flash turns. AO starts
+Claude, records a user fact and a native file-read result, exports the actual
+transcript, performs the full switch-and-send transaction and verifies recall
+again after shutting down and resuming the DSH provider. The fixture file is
+deleted before switching, and target turns must use no tools. AO storage and DSH
+configuration/sessions are disposable; no running daemon or desktop is involved.
 
 ### DSH startup integration recovery
 

@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -359,9 +360,13 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		if exportErr != nil {
 			return restore(exportErr)
 		}
-		if settled.Digest != exported.Digest {
+		if settled.Digest != exported.Digest && !transferBookkeepingAppend(exported, settled) {
 			return restore(fmt.Errorf("full transfer source changed after capture; retry from the settled boundary"))
 		}
+		// Claude flushes last-prompt/cost-state on close. Import the complete
+		// stopped snapshot, including that bookkeeping, after proving the
+		// original bytes and every history record remain unchanged.
+		exported = settled
 		seed, importErr := seeder.ImportConversation(operationCtx, ports.ConversationSeedRequest{OperationID: activeBranch.ID + ":" + request.IdempotencyKey, Export: exported, Target: ports.ChatStartConfig{SessionID: id, DataDir: startCfg.DataDir, WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env, Model: request.Model}})
 		if importErr != nil {
 			return restore(importErr)
@@ -555,4 +560,14 @@ func providerTransferSummary(source, target domain.AgentHarness, transfer *ports
 		return fmt.Sprintf("Full history transferred from Claude Code to DeepSeek: %d native messages verified; context checked before each request", transfer.Messages)
 	}
 	return "Switched provider from " + string(source) + " to " + string(target)
+}
+
+// A different raw digest is acceptable only for an append which the exporter
+// proves contains no new history. Never accept rewrites, removed records or a
+// projection-only match: even inactive branches and source metadata are retained.
+func transferBookkeepingAppend(captured, settled ports.ConversationExport) bool {
+	return captured.HistoryBytes > 0 && captured.HistoryBytes <= len(captured.RawSource) &&
+		settled.HistoryBytes == captured.HistoryBytes &&
+		len(settled.RawSource) > len(captured.RawSource) &&
+		bytes.HasPrefix(settled.RawSource, captured.RawSource)
 }

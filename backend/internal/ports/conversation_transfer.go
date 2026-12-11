@@ -20,6 +20,10 @@ type ConversationExport struct {
 	RawSource   []byte              `json:"rawSource"`
 	Messages    []TransferMessage   `json:"messages"`
 	Provenance  []string            `json:"provenance"`
+	// HistoryBytes ends at the last non-bookkeeping source record. A settled
+	// capture with the same boundary may append bookkeeping after an unchanged
+	// raw prefix. Zero means the exporter provides no such proof.
+	HistoryBytes int `json:"historyBytes,omitempty"`
 }
 
 // TransferMessage retains one complete source message and its contributing native records.

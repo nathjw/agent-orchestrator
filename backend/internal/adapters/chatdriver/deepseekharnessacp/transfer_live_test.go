@@ -58,13 +58,21 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 	long := "early-CEDAR " + strings.Repeat("retained text ", 4000) + "middle-OTTER " + strings.Repeat("late text ", 4000) + "late-VIOLET"
 	tool := "tool-QUARTZ " + strings.Repeat("completed result ", 1500)
 	var source []byte
+	contextParent := ""
+	for _, kind := range []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot", "remote_session_change", "deferred_tools_record"} {
+		raw, _ := json.Marshal(map[string]any{"type": "attachment", "uuid": kind, "parentUuid": contextParent, "sessionId": nativeID, "cwd": root, "attachment": map[string]any{"type": kind, "content": "SOURCE_CONTEXT_ONLY"}})
+		source = append(source, raw...)
+		source = append(source, '\n')
+		contextParent = kind
+	}
+	thinking := "Historical fixture thought: reasoning-AMBER"
 	for i, m := range []map[string]any{
 		{"role": "user", "content": long},
-		{"role": "assistant", "id": "assistant-call", "content": []map[string]any{{"type": "tool_use", "id": "historical-read", "name": "Read", "input": map[string]any{"file_path": "must-not-execute"}}}, "stop_reason": "tool_use"},
+		{"role": "assistant", "id": "assistant-call", "content": []map[string]any{{"type": "thinking", "thinking": thinking, "signature": "SOURCE_SIGNATURE_ONLY"}, {"type": "tool_use", "id": "historical-read", "name": "Read", "input": map[string]any{"file_path": "must-not-execute"}}}, "stop_reason": "tool_use"},
 		{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": "historical-read", "content": tool}}},
 		{"role": "assistant", "id": "assistant-final", "content": []map[string]any{{"type": "text", "text": "final historical response"}}, "stop_reason": "end_turn"},
 	} {
-		parent := ""
+		parent := contextParent
 		if i > 0 {
 			parent = fmt.Sprint(i - 1)
 		}
@@ -262,10 +270,14 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 		t.Fatal(err)
 	}
 	foundLong, foundTool, foundFinal, foundFollowup, foundInstructions := false, false, false, 0, 0
+	foundThinking := false
 	positions := []int{-1, -1, -1, -1, -1}
 	for i, m := range body.Messages {
 		var text string
 		_ = json.Unmarshal(m.Content, &text)
+		if m.Role == "assistant" && text == "[Historical Claude thinking]\n"+thinking {
+			foundThinking = true
+		}
 		if text == long {
 			foundLong = true
 			positions[0] = i
@@ -292,6 +304,14 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 		foundFollowup += strings.Count(text, followup)
 		foundInstructions += strings.Count(text, "CURRENT_DSH_INSTRUCTIONS")
 	}
+	if !foundThinking {
+		t.Fatal("historical thinking did not reach the model as labelled assistant text")
+	}
+	for _, raw := range captured {
+		if bytes.Contains(raw, []byte("SOURCE_CONTEXT_ONLY")) || bytes.Contains(raw, []byte("SOURCE_SIGNATURE_ONLY")) {
+			t.Fatal("source context or reasoning signature leaked into model requests")
+		}
+	}
 	if !foundLong || !foundTool || !foundFinal || foundFollowup != 1 || foundInstructions != 1 {
 		t.Fatalf("request preservation: long=%v tool=%v final=%v followup=%d instructions=%d", foundLong, foundTool, foundFinal, foundFollowup, foundInstructions)
 	}
@@ -315,6 +335,9 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 		}
 	}
 	if throughService {
+		if !bytes.Contains(captured[1], []byte("reasoning-AMBER")) {
+			t.Fatal("cold resume lost historical thinking")
+		}
 		if bytes.Count(captured[1], []byte("CURRENT_DSH_INSTRUCTIONS")) != 1 || bytes.Count(captured[1], []byte("SECOND_FOLLOWUP_ONCE")) != 1 || bytes.Count(captured[1], []byte("NEW_FOLLOWUP_ONCE")) != 1 {
 			t.Fatal("cold resume repeated standing instructions or follow-up")
 		}
