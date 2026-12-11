@@ -208,3 +208,14 @@ for a new collection; the loader creates no files. An unreadable, non-regular,
 non-UTF-8 or over-256-KiB index fails startup with an explicit error. The folder
 path is a host/project setting, never a per-session path. Updating it affects
 subsequent prompt construction, including restored opted-in sessions.
+
+OpenCode Chat uses a private prompt file shared by its permission modes, keeping
+the full index out of its environment. OpenCode 2 Chat and OpenCode 2 Terminal
+carry their standing context in a JSON environment entry. Opted-in tasks also validate that complete
+encoded configuration before creation (with a 4 KiB source-text reserve for
+session-specific context). These transports refuse configurations above 128 KiB,
+including the environment key and terminator; escaping, existing configuration
+all count. OpenCode Chat also checks its remaining inline configuration. Their usable memory-index size
+can therefore be smaller than 256 KiB. Shorten the index or standing instructions
+when this explicit transport error appears. Launch and restore recheck the actual
+encoded configuration, including an index changed since admission.

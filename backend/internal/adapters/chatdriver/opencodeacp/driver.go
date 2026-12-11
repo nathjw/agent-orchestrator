@@ -34,9 +34,8 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func configure(_ context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-	content, err := opencode.PrepareACPConfigContent(
-		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	content, err := opencode.PrepareACPLaunchConfig(ctx, ports.LaunchConfig{DataDir: cfg.DataDir, SessionID: string(cfg.SessionID), Env: cfg.Env, SystemPrompt: cfg.SystemPrompt, Permissions: cfg.Permissions})
 	if err != nil {
 		return nil, nil, err
 	}

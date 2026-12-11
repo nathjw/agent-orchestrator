@@ -1257,6 +1257,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		agentConfig = resolved
 	}
 	cfg.RequestedMode = mode
+	if err := m.preflightMemoryTransport(ctx, cfg, project.Config, agentConfig); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	if cfg.CoordinationRequestID != "" && mode == domain.SessionModeTUI {
 		agent, _ := m.agents.Agent(cfg.Harness)
 		signaler, ok := agent.(ports.CoordinationTurnSignaler)

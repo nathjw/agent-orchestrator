@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/nativeacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/opencodeidentity"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2policy"
+	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -80,6 +81,9 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		if err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := agentlaunch.ValidateConfigEnv("OPENCODE_CONFIG_CONTENT", content); err != nil {
+		return nil, nil, err
 	}
 	dataHome, err := opencodev2.DataHome(ctx)
 	if err != nil {

@@ -821,6 +821,13 @@ const (
 	ConfigFieldEnum       ConfigFieldType = "enum"
 )
 
+// AgentPromptTransportValidator checks encoded prompt transport without launching
+// a provider or writing runtime state. The manager uses it before memory opt-in
+// creates a durable session; adapters also enforce limits at launch and restore.
+type AgentPromptTransportValidator interface {
+	ValidatePromptTransport(context.Context, LaunchConfig, domain.SessionMode) error
+}
+
 // LaunchConfig carries inputs needed to build a new agent launch command.
 type LaunchConfig struct {
 	Config      AgentConfig

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -118,5 +120,88 @@ func TestMemorySpawnRefusesMissingDirectoryBeforeCreation(t *testing.T) {
 	}
 	if len(st.sessions) != 0 {
 		t.Fatal("invalid memory configuration created a session", st.sessions)
+	}
+}
+
+type memoryTransportAgent struct {
+	*recordingAgent
+	validator ports.AgentPromptTransportValidator
+}
+
+func (a *memoryTransportAgent) ValidatePromptTransport(ctx context.Context, cfg ports.LaunchConfig, mode domain.SessionMode) error {
+	return a.validator.ValidatePromptTransport(ctx, cfg, mode)
+}
+
+func TestMemoryTransportRefusedBeforeSessionCreation(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+	for _, tc := range []struct {
+		harness   domain.AgentHarness
+		mode      domain.SessionMode
+		validator ports.AgentPromptTransportValidator
+	}{
+		{domain.HarnessOpenCode, domain.SessionModeChat, opencode.New()},
+		{domain.HarnessOpenCodeV2, domain.SessionModeChat, opencodev2.New()},
+		{domain.HarnessOpenCodeV2, domain.SessionModeTUI, opencodev2.New()},
+	} {
+		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
+			for _, source := range []string{"index", "standing rules", "existing config"} {
+				if tc.harness == domain.HarnessOpenCode && source != "existing config" {
+					continue
+				}
+				t.Run(source, func(t *testing.T) {
+					m, st, _, _ := newManager()
+					m.dataDir = t.TempDir()
+					m.chat = &recordingLauncher{}
+					dir := t.TempDir()
+					m.defaults = memoryDefaults(dir)
+					index := "- [Preferences](preferences.md)"
+					project := st.projects["mer"]
+					switch source {
+					case "index":
+						index = strings.Repeat("x", 200*1024)
+					case "standing rules":
+						project.Config.AgentRules = strings.Repeat("<", 24*1024)
+					case "existing config":
+						project.Config.Env = map[string]string{"OPENCODE_CONFIG_CONTENT": `{"extra":"` + strings.Repeat("x", 128*1024) + `"}`}
+					}
+					st.projects["mer"] = project
+					writeMemoryIndex(t, dir, index)
+					m.agents = singleAgent{agent: &memoryTransportAgent{recordingAgent: &recordingAgent{}, validator: tc.validator}}
+					_, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, RequestedMode: tc.mode, UseMemories: true})
+					if err == nil || !strings.Contains(err.Error(), "launch transport limit") {
+						t.Fatalf("expected transport rejection, got %v", err)
+					}
+					if len(st.sessions) != 0 {
+						t.Fatal("rejected prompt created a session", st.sessions)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestOrdinaryMemoryTransportFitsStandingPrompt(t *testing.T) {
+	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
+	for _, tc := range []struct {
+		harness   domain.AgentHarness
+		mode      domain.SessionMode
+		validator ports.AgentPromptTransportValidator
+	}{
+		{domain.HarnessOpenCode, domain.SessionModeChat, opencode.New()},
+		{domain.HarnessOpenCodeV2, domain.SessionModeChat, opencodev2.New()},
+		{domain.HarnessOpenCodeV2, domain.SessionModeTUI, opencodev2.New()},
+	} {
+		t.Run(string(tc.harness)+"/"+string(tc.mode), func(t *testing.T) {
+			m, st, _, _ := newManager()
+			m.dataDir = t.TempDir()
+			dir := t.TempDir()
+			writeMemoryIndex(t, dir, "- [Preferences](preferences.md)")
+			m.defaults = memoryDefaults(dir)
+			m.agents = singleAgent{agent: &memoryTransportAgent{recordingAgent: &recordingAgent{}, validator: tc.validator}}
+			cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, RequestedMode: tc.mode, UseMemories: true}
+			if err := m.preflightMemoryTransport(t.Context(), cfg, st.projects["mer"].Config, ports.AgentConfig{}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
