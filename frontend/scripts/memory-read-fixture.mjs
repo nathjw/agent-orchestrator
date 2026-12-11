@@ -2,13 +2,14 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 export const memoryReadFocus = process.env.AO_THIN_SMOKE_MEMORY_READS_ONLY === "1";
+const dsh = process.env.AO_THIN_SMOKE_MEMORY_READS_DSH === "1";
 const baseline = process.env.AO_THIN_SMOKE_MEMORY_READS_BASELINE === "1";
 let phase = "completed";
 let fileReads = 0;
 export function memoryReadConversation() {
  const turnId = "memory-turn", createdAt = "2026-12-01T00:00:00Z", running = phase === "running";
- return {
-  conversationId:"memory-conversation",sessionId:"smoke-session",harness:"codex",mode:"chat",controller:running?"busy":"ready",latestSequence:5,activeBranchId:"root",
+ const snapshot = {
+  conversationId:"memory-conversation",sessionId:"smoke-session",harness:dsh?"deepseek-harness":"codex",mode:"chat",controller:running?"busy":"ready",latestSequence:5,activeBranchId:"root",
   turns:[{id:turnId,state:running?"running":"completed",requestedAt:createdAt,startedAt:createdAt,...(!running&&{completedAt:"2026-12-01T00:00:05Z"})}],
   messages:[{id:"memory-prompt",turnId,role:"user",origin:"human",text:"Check my saved preferences before updating the project.",sequence:1,createdAt},...(!running?[{id:"memory-answer",turnId,role:"assistant",text:phase==="failed"?"The memory could not be read.":"I read your saved preferences and will apply them to this change.",sequence:5,createdAt}]:[])],
   activities:[
@@ -16,6 +17,13 @@ export function memoryReadConversation() {
    {id:"memory-read",turnId,sequence:3,activityKind:"command",status:phase==="unavailable"?"completed":phase,summary:"Read preferences",detail:{command:"sed -n '1,20p' /fixture/memories/user-preferences.md",...(running?{}:{exitCode:phase==="failed"?1:0,output:phase==="failed"?"Permission denied":"# User preferences\nPrefer focused tests."})},createdAt,revision:0},
   ], settings:{model:"fixture-model",approvalMode:"bypass-permissions",reasoningEffort:"low"},
  };
+ if(dsh){
+  const read=snapshot.activities[1];
+  read.activityKind="mcp_tool";
+  read.summary="read";
+  read.detail={toolKind:"other",input:{type:"tool-call",id:read.id,name:"read",arguments:JSON.stringify({file_path:"/fixture/memories/user-preferences.md"})},output:read.detail.output};
+ }
+ return snapshot;
 }
 export function serveMemoryReadFixture(path,send) {
  if(path.endsWith("/memory-context")){send({directory:"/fixture/memories",workspacePath:"/fixture/workspace"});return true;}

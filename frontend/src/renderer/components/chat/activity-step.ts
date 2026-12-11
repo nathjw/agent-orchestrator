@@ -2,12 +2,17 @@ import type { ConversationActivity } from "../../types/conversation";
 import { mcpToolName } from "../../lib/mcp-tool";
 import { isMemoryPath, memoryAbsolutePath } from "./memory-path";
 
-/** Literal file reads only: never infer a read from output, a title, or a path in prose. */
+/** Explicit file-read arguments only; never extract file paths from output or prose. */
 export function activityMemoryFiles(activity: ConversationActivity, directory: string, workspace: string): string[] {
 	if (!directory || (activity.activityKind !== "command" && activity.activityKind !== "mcp_tool")) return [];
 	const detail = activity.detail;
 	if (!detail) return [];
-	const input = isRecord(detail.input) ? detail.input : isRecord(detail.arguments) ? detail.arguments : {};
+	// DSH can retain the native tool-call envelope with JSON-encoded arguments.
+	// Its generic ACP lifecycle/replay instead puts parsed arguments in input
+	// and the exact tool name in the row title, with toolKind "other".
+	const rawInput = memoryInputRecord(detail.input) ?? memoryInputRecord(detail.arguments);
+	const call = rawInput?.type === "tool-call" && typeof rawInput.name === "string" ? { name: rawInput.name, arguments: rawInput.arguments } : undefined;
+	const input = (call ? memoryInputRecord(call.arguments) : rawInput) ?? {};
 	const cwd = [detail.cwd, input.workdir, input.cwd].find((value): value is string => typeof value === "string" && value.length > 0) ?? workspace;
 	const files: string[] = [];
 	const add = (path: unknown, base: string) => {
@@ -18,7 +23,7 @@ export function activityMemoryFiles(activity: ConversationActivity, directory: s
 	if (detail.command) {
 		memoryShellReads(detail.command, cwd, add);
 	} else if (!mcpToolName(activity).server) {
-		const name = (detail.providerToolName ?? detail.toolName ?? "").toLowerCase();
+		const name = (detail.providerToolName ?? detail.toolName ?? call?.name ?? (detail.toolKind === "other" ? activity.summary.trim() : "")).toLowerCase();
 		if (detail.toolKind === "read" || ["read", "read_file", "readfile", "read_text_file", "read_many_files", "read_multiple_files"].includes(name)) {
 			add(input.file_path ?? input.filePath ?? input.path ?? input.absolute_path, cwd);
 			if (Array.isArray(input.paths)) input.paths.forEach((path) => add(path, cwd));
@@ -26,6 +31,14 @@ export function activityMemoryFiles(activity: ConversationActivity, directory: s
 		}
 	}
 	return files;
+}
+
+/** Decode just a JSON argument object, never nested strings or executable text. */
+function memoryInputRecord(value: unknown): Record<string, unknown> | undefined {
+	if (typeof value === "string") {
+		try { value = JSON.parse(value); } catch { return undefined; }
+	}
+	return isRecord(value) ? value : undefined;
 }
 
 function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd: string) => void, depth = 0): void {
