@@ -68,13 +68,14 @@ export function memoryShellWrites(command: string, cwd: string,
 	add: (path: string, cwd: string, operation: "create" | "update" | "write") => void,
 	script: (language: string, source: string, cwd: string) => void, depth = 0): void {
 	if (depth > 4 || command.length > 262144) return;
-	const trackDirectory = !tokenize(command).some(word => word.operator && ["(", ")", "||", "|", "&"].includes(word.text));
-	let base = trackDirectory ? cwd : "";
 	const bodies = new Map<string, string>();
-	const lines = logicalLines(command, (header, body) => bodies.set(header.trim(), body));
-	for (const line of lines) {
+	const lines = logicalLines(command, (header, body) => bodies.set(header.trim(), body)).map(line => ({ line, words: tokenize(line) }));
+	// Heredoc Markdown and interpreter syntax are data to the outer shell.
+	const trackDirectory = !lines.some(({ words }) => words.some(word => word.operator && ["(", ")", "||", "|", "&"].includes(word.text)));
+	let base = trackDirectory ? cwd : "";
+	for (const { line, words: lineWords } of lines) {
 		const groups: Word[][] = [[]];
-		for (const word of tokenize(line)) {
+		for (const word of lineWords) {
 			if (word.operator) groups.push([]);
 			else groups.at(-1)!.push(word);
 		}

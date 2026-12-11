@@ -101,3 +101,15 @@ it("resolves chained Python path joins",()=>{
  expect(writes("python3 -c 'from pathlib import Path; root=Path(\"/memories\"); (root / \"folder\" / \"preferences.md\").write_text(\"hi\")'"))
   .toEqual(target("write","/memories/folder/preferences.md"));
 });
+
+it.each([
+	"cat > preferences.md <<'EOF'\nPrefer (focused) tests\n| Check | Result |\n| --- | --- |\nEOF",
+	"python3 - <<'PY'\nfrom pathlib import Path\nPath('preferences.md').write_text('Prefer focused tests')\nPY",
+])("keeps the known cwd for a relative heredoc write: %s", command => {
+	expect(activityMemoryWrites(activity({ command, cwd: "/memories" }), "/memories", "/workspace")).toEqual(target());
+});
+
+it("does not let heredoc content hide real shell control operators", () => {
+	const command = "(cd /memories; cat > preferences.md <<'EOF'\nPrefer (focused) tests\nEOF\n); echo other > preferences.md";
+	expect(writes(command)).toEqual([]);
+});
