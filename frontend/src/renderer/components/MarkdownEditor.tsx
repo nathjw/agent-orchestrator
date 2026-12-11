@@ -1,7 +1,8 @@
 import { autocompletion } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
+import { HighlightStyle, indentUnit, syntaxHighlighting, defaultHighlightStyle } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
@@ -10,6 +11,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+
+// CodeMirror's default URL color is fixed dark blue, even on a dark canvas.
+// Theme tokens update in place when the user changes the app theme.
+const markdownHighlightStyle = HighlightStyle.define([
+	...defaultHighlightStyle.specs,
+	{ tag: [tags.link, tags.url], color: "var(--color-text-markdown-link)", textDecoration: "underline" },
+]);
 
 const editorTheme = EditorView.theme({
 	"&": {
@@ -54,7 +62,7 @@ export function MarkdownEditor({ value, onChange, filePath, readOnly = false, ar
 				drawSelection(),
 				highlightActiveLine(),
 				autocompletion(),
-				syntaxHighlighting(defaultHighlightStyle),
+				syntaxHighlighting(markdownHighlightStyle),
 				editorTheme,
 				keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
 				EditorView.updateListener.of((update) => {
