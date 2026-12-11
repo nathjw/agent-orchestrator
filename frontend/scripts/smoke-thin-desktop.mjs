@@ -1,3 +1,4 @@
+import { chatTimelineFocus, chatTimelineConversation, verifyChatTimeline } from "./chat-timeline-fixture.mjs";
 import { memoryManagerFixture, verifyMemoryManager } from "./memory-manager-fixture.mjs";
 import { verifyAgentMemories } from "./agent-memory-fixture.mjs";
 import { promptGuidanceDefaults, verifyPromptGuidance } from "./prompt-guidance-fixture.mjs";
@@ -107,9 +108,10 @@ function queuedMessagesConversation() {
 		settings: { model: "fixture-model", approvalMode: "bypass-permissions", reasoningEffort: "low" },
 	};
 }
-const noticesFocus = memoryReadFocus || guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
+const noticesFocus = chatTimelineFocus || memoryReadFocus || guideReadFocus || process.env.AO_THIN_SMOKE_NOTICES_ONLY === "1";
 const noticesBaseline = process.env.AO_THIN_SMOKE_NOTICES_BASELINE === "1";
 function noticesConversation() {
+	if (chatTimelineFocus) return chatTimelineConversation();
 	if (memoryReadFocus) return memoryReadConversation();
  if (guideReadFocus) return guideReadConversation();
 	const turnId = "notices-turn";
@@ -467,7 +469,7 @@ const server = createServer(async (req, res) => {
 	)
 		return send({ hostId: "smoke-asb", token: "aod_smoke-device", credential: "pairing-code" });
 	if (req.headers.authorization !== "Bearer aod_smoke-device") return send({ code: "BAD_PASSWORD" }, 401);
-	if (memoryReadFocus && serveMemoryReadFixture(path,send)) return;
+	if ((memoryReadFocus || chatTimelineFocus) && serveMemoryReadFixture(path,send)) return;
 	if (bulkArchive && await bulkArchive.handle(req,res,path,send)) return;
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
@@ -1135,7 +1137,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: chatTimelineFocus || memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1903,6 +1905,12 @@ try {
 		assert.equal(requests.filter(([method, path]) => method === "POST" && path.endsWith("/turns/c/cancel")).length, 1);
 		assert.deepEqual(errors, []);
 		console.log(JSON.stringify({ scope: "queued Chat steering and removal", baseline: queuedMessagesBaseline, transcriptBaseline: queuedTranscriptBaseline, persistedTranscriptOrder: !queuedMessagesBaseline && !queuedTranscriptBaseline, ok: true, osSandbox: sandbox.enabled, evidence, errors }));
+		return;
+	}
+	if (chatTimelineFocus) {
+		await verifyChatTimeline({app,page,expect,evidence});
+		assert.deepEqual(errors, []);
+		console.log(JSON.stringify({scope:"chronological work disclosure",ok:true,osSandbox:sandbox.enabled,evidence}));
 		return;
 	}
 	if (memoryReadFocus) {

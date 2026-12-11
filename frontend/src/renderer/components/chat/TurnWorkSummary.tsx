@@ -1,8 +1,6 @@
 import { TimelineRow } from "./TimelineTimestamp";
 import { useTranslation } from "react-i18next";
-import { type ReactNode, useState } from "react";
 import { ChevronRight } from "@/components/app-icons";
-import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "../ui/accordion";
 import { TurnDuration } from "./ChatTimelineItems";
 
 /**
@@ -13,21 +11,18 @@ import { TurnDuration } from "./ChatTimelineItems";
 export function TurnWorkSummary({
 	durationMs,
 	at,
-	children,
-	open: controlledOpen,
-	onOpenChange: controlledChange,
+	hasWork,
+	open,
+	onOpenChange,
 }: {
 	durationMs?: number;
 	at?: string;
-	/** The turn's folded steps. Without any, the summary is a label, not a control. */
-	children?: ReactNode;
-	open?: boolean;
-	onOpenChange?: (open: boolean) => void;
+	/** Steps are revealed in place in the timeline, interleaved with persistent rows. */
+	hasWork: boolean;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const [localOpen, setLocalOpen] = useState(false);
-	const open = controlledOpen ?? localOpen;
-	const onOpenChange = controlledChange ?? setLocalOpen;
 	// The flex gap draws the space between the words and the time; the space itself is
 	// for the text a screen reader or a copy reads, "Worked for 12s".
 	const label = (
@@ -36,7 +31,7 @@ export function TurnWorkSummary({
 			{durationMs !== undefined ? <>{" "}<TurnDuration durationMs={durationMs} /></> : null}
 		</>
 	);
-	if (children === undefined || children === null) {
+	if (!hasWork) {
 		// Same box and text edge as the fold's trigger below, so a turn with work and
 		// one without line up, and nothing moves if a turn gains steps to fold.
 		return (
@@ -46,32 +41,19 @@ export function TurnWorkSummary({
 		);
 	}
 	return (
-		<Accordion
-			type="single"
-			collapsible
-			value={open ? "worked" : ""}
-			onValueChange={(value) => onOpenChange?.(value === "worked")}
-		>
-			<AccordionItem value="worked" className="border-0">
-				<TimelineRow at={at} label="Started"><AccordionTrigger
-					className="chat-worked-trigger h-7 select-none gap-1 px-0 py-0 text-sm font-normal text-muted-foreground hover:text-foreground"
-					headerClassName="hover:bg-transparent data-[state=open]:bg-transparent"
-					trailing={null}
-				>
-					<span className="inline-flex w-fit items-center gap-1">
-						{label}
-						<ChevronRight
-							aria-hidden="true"
-							className="size-3.5 shrink-0 transition-transform duration-200 group-data-[state=open]/row:rotate-90"
-						/>
-					</span>
-				</AccordionTrigger></TimelineRow>
-				{/* Padding lives on the inner div: the content element's height is what animates,
-				    so any padding on it itself would stay put while it opens and closes. */}
-				<AccordionContent className="chat-worked-accordion-content">
-					<div className="space-y-2 pb-2 pt-1">{children}</div>
-				</AccordionContent>
-			</AccordionItem>
-		</Accordion>
+		<TimelineRow at={at} label="Started">
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={() => onOpenChange(!open)}
+				className="chat-worked-trigger group flex h-7 w-full select-none items-center gap-1 rounded-lg px-0 py-0 text-left text-sm font-normal text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+			>
+				{label}
+				<ChevronRight
+					aria-hidden="true"
+					className="size-3.5 shrink-0 transition-transform duration-200 group-aria-expanded:rotate-90 motion-reduce:transition-none"
+				/>
+			</button>
+		</TimelineRow>
 	);
 }

@@ -270,6 +270,15 @@ instead: the baseline already has memory rows but only displays raw text. The
 current fixture verifies the rendered default and keyboard raw-source toggle,
 including metadata preservation and no extra file request when switching views.
 
+For chronological chat expansion, package a separate desktop checkout with its
+own `npm ci`, then run `AO_THIN_SMOKE_CHAT_TIMELINE_ONLY=1 npm --prefix frontend run thin:smoke`.
+The disposable fixture interleaves thinking, AO requests, memory reads, commands
+and compaction. It verifies collapsed visibility, expanded order, keyboard
+toggling and retained open details. Copy `chat-timeline-fixture.mjs` and the smoke
+runner to the base checkout and add `AO_THIN_SMOKE_CHAT_TIMELINE_BASELINE=1` for
+matching before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact
+directory to retain screenshots and video. Electron sandboxing remains enabled.
+
 For prompt guidance settings, use a separate desktop checkout and its own `npm ci`.
 After `npm --prefix frontend run thin:package`, run
 `AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY=1 npm --prefix frontend run thin:smoke`.
