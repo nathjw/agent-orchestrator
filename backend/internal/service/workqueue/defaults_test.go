@@ -13,6 +13,7 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 	legacy := add(t, s, "legacy", initial.Lanes[0].ID)
 	defaults := settingsFixture()
 	defaults.TaskType = domain.TaskImplementation
+	defaults.UseMemories = true
 	defaults.AutoReview = true
 	defaults.AutoMerge = true
 	defaults.Reviewer = domain.ReviewerConfig{Harness: domain.ReviewerCodex, AgentConfig: domain.AgentConfig{Model: "review-model"}}
@@ -30,6 +31,7 @@ func TestProjectDefaultsArePersistedAndCopiedOnlyIntoNewItems(t *testing.T) {
 	}
 	// Explicit false choices and an empty preset list override every inherited value.
 	defaults.TaskType = domain.TaskPlanning
+	defaults.UseMemories = false
 	defaults.AutoReview = false
 	defaults.AutoMerge = false
 	defaults.TaskAgents = []domain.AgentPreset{}
