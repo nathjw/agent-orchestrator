@@ -40,9 +40,16 @@ actual tokenization depends on the harness/model.
 | Standalone | 16,240 | 3,936 | 984 |
 | Queue implementation | 35,137 | 9,209 | 2,303 |
 
-The queue's initial user brief also stops duplicating its saved standing workflow.
-Saved queue provenance still controls whether publishing authority is appended.
-Follow-up queue corrections retain their workflow reminders.
+The queue's initial task message includes its saved workflow as well as the brief.
+This deliberate duplication keeps user-configured publishing authority in the
+durable task context used by approval checks; standing instructions alone are
+insufficient. Saved queue provenance still controls the standing workflow, and
+follow-up queue corrections retain their workflow reminders. Accepted launch
+requests retain their original payload on retry; this does not replay existing
+tasks or override an approval denial.
+The internal queue launch envelope reserves 4 KiB for workflow and attachment
+references beyond the 100 KiB brief limit. Public spawn and message limits stay
+unchanged; caller-supplied purpose cannot grant this allowance.
 
 ## Guide ownership and reading triggers
 

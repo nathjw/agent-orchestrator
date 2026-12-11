@@ -165,7 +165,11 @@ func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (dom
 		review.Reviewer = &settings.Reviewer
 		settings.Review = &review
 	}
-	prompt := i.Prompt // Saved queue authority is supplied once, in the standing prompt.
+	// Keep the user's saved workflow in the durable task message as well as
+	// the standing prompt. Approval checks need the publishing authority in
+	// task context; standing instructions alone can leave a queued change
+	// blocked as an apparently unauthorized push.
+	prompt := i.Prompt + "\n\n" + domain.WorkQueueWorkflowInstructions(i)
 	if len(i.Attachments) > 0 {
 		prompt += "\n\nAttached files (read these files in the workspace for context):"
 		for index, a := range i.Attachments {
