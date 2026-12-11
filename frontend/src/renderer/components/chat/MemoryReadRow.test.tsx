@@ -151,3 +151,39 @@ it("preserves leading indentation in Markdown code blocks", async () => {
  fireEvent.click(screen.getByRole("button",{name:"Read memory user.md"}));
  await waitFor(()=>expect(screen.getByRole("region",{name:"/memories/user.md"}).querySelector("pre code")).toHaveTextContent("**literal code**"));
 });
+
+it.each([
+ ["completed","create","Created memory"], ["completed","update","Updated memory"], ["completed","write","Wrote memory"],
+ ["pending","create","Creating memory"], ["running","update","Updating memory"], ["running","write","Writing memory"],
+ ["failed","write","Memory write failed"], ["cancelled","write","Memory write cancelled"], ["recovered","write","Memory write attempted"],
+] as const)("labels %s %s requests and loads saved content lazily", async(status,operation,label)=>{
+ get.mockResolvedValue({data:{content:"# Saved preference"}});
+ const write: ConversationActivity={...activity,status,memoryRead:undefined,memoryWrite:{sessionId:"task",paths:["/memories/user.md"],operation}};
+ render(<MemoryReadRow activity={write} hostId="source-host" write>Original write call</MemoryReadRow>,{wrapper});
+ expect(get).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:`${label} user.md`}));
+ expect(await screen.findByRole("heading",{name:"Saved preference"})).toBeVisible();
+ expect(screen.getByText(/status applies to the whole tool call/)).toBeVisible();
+});
+
+it("annotates writes without duplicating read targets, and reclassifies on host changes",async()=>{
+ get.mockImplementation(async(host:string)=>({data:{directory:host==="host-a"?"/memories":"/other",workspacePath:"/workspace"}}));
+ const raw={...activity,memoryRead:undefined,detail:{command:"cat /memories/user.md /memories/project.md; echo updated > /memories/user.md"}};
+ const snapshot={...chatFixtureEmpty,sessionId:"task",items:[raw]};
+ const {result,rerender}=renderHook(({host})=>useMemoryReads(snapshot,host),{initialProps:{host:"host-a"},wrapper});
+ await waitFor(()=>expect(result.current.items[0]).toMatchObject({memoryWrite:{paths:["/memories/user.md"],operation:"write"},memoryRead:{paths:["/memories/project.md"]}}));
+ expect(raw).not.toHaveProperty("memoryWrite");
+ expect(get.mock.calls.every(call=>call[1].endsWith("/memory-context"))).toBe(true);
+ rerender({host:"host-b"});
+ await waitFor(()=>expect(result.current.items[0]).not.toHaveProperty("memoryWrite"));
+});
+
+it("refreshes an expanded write when the tool finishes",async()=>{
+ get.mockResolvedValueOnce({error:{message:"Not created yet"}}).mockResolvedValue({data:{content:"New saved memory"}});
+ const write:ConversationActivity={...activity,status:"running",memoryWrite:{sessionId:"task",paths:["/memories/user.md"],operation:"create"}};
+ const {rerender}=render(<MemoryReadRow activity={write} hostId="host" write>tool</MemoryReadRow>,{wrapper});
+ fireEvent.click(screen.getByRole("button",{name:"Creating memory user.md"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Not created yet");
+ rerender(<MemoryReadRow activity={{...write,status:"completed"}} hostId="host" write>tool</MemoryReadRow>);
+ expect(await screen.findByText("New saved memory")).toBeVisible();
+});

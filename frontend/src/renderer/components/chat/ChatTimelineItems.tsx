@@ -1766,7 +1766,10 @@ export function ActivityRow({
 	else if (artifactRef) content = <ArtifactEventPresentation id={activity.id} artifact={artifactRef} />;
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
 
-	if (activity.memoryRead?.paths.length) content = <MemoryReadRow activity={activity} hostId={memoryHostId}>{content}</MemoryReadRow>;
+	if (activity.memoryWrite?.paths.length || activity.memoryRead?.paths.length) content = <>
+		{Boolean(activity.memoryRead?.paths.length) && <MemoryReadRow activity={activity} hostId={memoryHostId}>{content}</MemoryReadRow>}
+		{Boolean(activity.memoryWrite?.paths.length) && <MemoryReadRow activity={activity} hostId={memoryHostId} write>{content}</MemoryReadRow>}
+	</>;
 	content = <>{content}<OrchestratorCommands activity={activity} /></>;
 
 	if (!toolActivity) return content ? <TimelineRow id={activity.id} at={activity.createdAt} important={activity.activityKind !== "reasoning" && activity.activityKind !== "plan"}>{content}</TimelineRow> : null;

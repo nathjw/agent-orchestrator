@@ -262,6 +262,7 @@ it("keeps AO requests visible beside a collapsed memory read", () => {
 
 it.each([
 	["AO command", { activityKind: "command", detail: { command: "ao session ls", output: "Session list output" } }],
+	["memory write", { activityKind: "command", detail: { command: "echo updated > /memories/MEMORY.md" }, memoryWrite: { sessionId: "fixture", paths: ["/memories/MEMORY.md"], operation: "write" } }],
 	["memory read", { activityKind: "command", detail: { command: "cat /memories/MEMORY.md" }, memoryRead: { sessionId: "fixture", paths: ["/memories/MEMORY.md"] } }],
 	["compaction", { detail: { event: "compaction" } }],
 	["approval", { activityKind: "approval", status: "resolved", detail: { command: "npm run build", decision: "allow_once" } }],
@@ -273,6 +274,7 @@ it.each([
 	const data = snapshot([activity(overrides)]);
 	const view = renderChat(<ChatWorkspace snapshot={data} />);
 	const row = () => {
+		if (_label === "memory write") return screen.getByTestId("memory-write-row");
 		if (_label === "memory read") return screen.getByTestId("memory-read-row");
 		if (_label === "compaction") return screen.getByText("The conversation history was compacted");
 		if (_label === "approval") return screen.getByText("Approved");
@@ -325,4 +327,14 @@ it("keeps notices recorded after the final answer after it in either disclosure 
 	assertOrder();
 	await userEvent.click(screen.getByRole("button", { name: /Worked for/ }));
 	assertOrder();
+});
+
+
+it("keeps reads, writes and AO requests visible as siblings", () => {
+ const event=activity({activityKind:"command",detail:{command:"cat /memories/user.md; echo updated > /memories/MEMORY.md; ao guide review"},memoryRead:{sessionId:"fixture",paths:["/memories/user.md"]},memoryWrite:{sessionId:"fixture",paths:["/memories/MEMORY.md"],operation:"write"}});
+ renderChat(<ChatWorkspace snapshot={snapshot([event])} />);
+ expect(screen.getByRole("button",{name:"Read memory user.md"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"Wrote memory MEMORY.md"})).toBeVisible();
+ expect(screen.getByRole("list",{name:"Orchestrator commands"})).toBeVisible();
+ expect(screen.getByTestId("memory-write-row").closest('[data-testid="memory-read-row"]')).toBeNull();
 });

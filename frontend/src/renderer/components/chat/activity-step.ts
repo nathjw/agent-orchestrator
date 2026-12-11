@@ -63,6 +63,49 @@ function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd
 	}
 }
 
+/** Bounded literal write targets; script bodies are passed only to their interpreter. */
+export function memoryShellWrites(command: string, cwd: string,
+	add: (path: string, cwd: string, operation: "create" | "update" | "write") => void,
+	script: (language: string, source: string, cwd: string) => void, depth = 0): void {
+	if (depth > 4 || command.length > 262144) return;
+	const bodies = new Map<string, string>();
+	const lines = logicalLines(command, (header, body) => bodies.set(header.trim(), body)).map(line => ({ line, words: tokenize(line) }));
+	// Heredoc Markdown and interpreter syntax are data to the outer shell.
+	const trackDirectory = !lines.some(({ words }) => words.some(word => word.operator && ["(", ")", "||", "|", "&"].includes(word.text)));
+	let base = trackDirectory ? cwd : "";
+	for (const { line, words: lineWords } of lines) {
+		const groups: Word[][] = [[]];
+		for (const word of lineWords) {
+			if (word.operator) groups.push([]);
+			else groups.at(-1)!.push(word);
+		}
+		for (const words of groups) {
+			const segment = toSegment(words);
+			if (!segment) continue;
+			const { binary, args, writeTarget } = segment;
+			if (args.some(arg => ["--help", "--version"].includes(arg))) continue;
+			if (binary === "cd") {
+				base = trackDirectory ? memoryAbsolutePath(positionals(args)[0] ?? "", base) ?? "" : "";
+			} else if (SHELLS.has(binary)) {
+				const inline = flagValue(args, ["-c", "-lc", "-ic"]);
+				if (inline) memoryShellWrites(inline, base, add, script, depth + 1);
+			} else if (/^python(?:3(?:\.\d+)?)?$/.test(binary)) {
+				const inline = flagValue(args, ["-c"]);
+				const body = args[0] === "-" || args.length === 0 ? bodies.get(line.trim()) : undefined;
+				if (inline ?? body) script("python", inline ?? body!, base);
+			} else if (binary === "apply_patch") {
+				const patch = bodies.get(line.trim()) ?? args[0];
+				if (patch) script("patch", patch, base);
+			} else if (binary === "sed" && sedInPlace(args)) {
+				for (const path of sedFiles(args)) add(path, base, "update");
+			} else if (binary === "tee") {
+				for (const path of positionals(args)) add(path, base, "write");
+			}
+			if (writeTarget) add(writeTarget, base, "write");
+		}
+	}
+}
+
 /**
  * How a shell command or an agent's built-in tool reads in the chat: what it did,
  * in the words a person would use, instead of one "Ran command" for everything.
@@ -1173,19 +1216,24 @@ const HEREDOC_START = /(?<!<)<<(?!<)-?\s*["']?([\w.-]+)["']?/;
  * on to the next line and so does an open quote, comments go, and a heredoc's body
  * is the file's content, not more commands.
  */
-function logicalLines(command: string): string[] {
+function logicalLines(command: string, onHeredoc?: (header: string, body: string) => void): string[] {
 	const lines: string[] = [];
 	let line = "";
 	let quote: string | undefined;
 	let heredoc: string | undefined;
+	let header = "", body = "";
 	for (const part of command.trim().split("\n")) {
 		if (heredoc !== undefined) {
-			if (part.trim() === heredoc) heredoc = undefined;
+			if (part.trim() === heredoc) {
+				onHeredoc?.(header, body);
+				heredoc = undefined;
+			} else body += `${part}\n`;
 			continue;
 		}
 		const scanned = scanLine(part, quote);
 		quote = scanned.quote;
 		heredoc = HEREDOC_START.exec(scanned.text)?.[1];
+		if (heredoc) { header = line + scanned.text; body = ""; }
 		const text = scanned.text.trimEnd();
 		if (quote) line += `${scanned.text}\n`;
 		else if (text.endsWith("\\")) line += `${text.slice(0, -1)} `;

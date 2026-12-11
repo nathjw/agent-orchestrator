@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { clientForHost } from "../../lib/host-clients";
 import type { ConversationActivity, ConversationSnapshot } from "../../types/conversation";
+import { activityMemoryWrites } from "./memory-writes";
 import { activityMemoryFiles } from "./activity-step";
 
 /** Host configuration only; memory contents are fetched by the expanded row. */
@@ -28,8 +29,14 @@ export function useMemoryReads(snapshot: ConversationSnapshot, hostId?: string, 
 			if (!data?.directory) return item;
 			const cached = cache.get(item);
 			if (cached) return cached;
-			const paths = activityMemoryFiles(item, data.directory, useWorkspacePath ? data.workspacePath : "");
-			const decorated = paths.length ? { ...item, memoryRead: { paths, sessionId } } : item;
+			const workspace = useWorkspacePath ? data.workspacePath : "";
+			const writes = activityMemoryWrites(item, data.directory, workspace);
+			const paths = activityMemoryFiles(item, data.directory, workspace).filter(path => !writes.some(write => write.path === path));
+			const operation = writes.every(write => write.operation === writes[0]?.operation) ? writes[0]?.operation ?? "write" : "write";
+			const decorated = paths.length || writes.length ? { ...item,
+				...(paths.length && { memoryRead: { paths, sessionId } }),
+				...(writes.length && { memoryWrite: { paths: writes.map(write => write.path), sessionId, operation } }),
+			} : item;
 			cache.set(item, decorated);
 			return decorated;
 		};

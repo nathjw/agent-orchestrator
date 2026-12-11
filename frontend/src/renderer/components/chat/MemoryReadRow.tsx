@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, ChevronRight } from "lucide-react";
+import { BookOpen, BookOpenCheck, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { clientForHost } from "../../lib/host-clients";
 import { apiErrorMessage } from "../../lib/api-client";
@@ -10,33 +10,37 @@ import { stripMarkdownFrontmatter } from "../../lib/markdown-frontmatter";
 import { Button } from "../ui/button";
 import { ChatMarkdown } from "./ChatMarkdown";
 
-export function MemoryReadRow({ activity, hostId, children }: { activity: ConversationActivity; hostId?: string; children: ReactNode }) {
+export function MemoryReadRow({ activity, hostId, children, write = false }: { activity: ConversationActivity; hostId?: string; children: ReactNode; write?: boolean }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
-	const read = activity.memoryRead!;
+	const read = (write ? activity.memoryWrite : activity.memoryRead)!;
+	const operation = activity.memoryWrite?.operation ?? "write";
+	const Icon = write ? BookOpenCheck : BookOpen;
 	const state = activity.status === "running" || activity.status === "pending" ? "reading"
 		: activity.status === "failed" ? "failed" : activity.status === "cancelled" ? "cancelled"
 		: activity.status === "recovered" ? "attempted" : "read";
-	return <div data-testid="memory-read-row" className="min-w-0 py-1">
+	const writeState = state === "reading" ? `${operation}Live` as const : state === "read" ? operation
+		: state === "failed" ? "writeFailed" : state === "cancelled" ? "writeCancelled" : "writeAttempted";
+	return <div data-testid={write ? "memory-write-row" : "memory-read-row"} className="min-w-0 py-1">
 		<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full min-w-0 items-center gap-2 rounded-sm text-left text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-			<BookOpen aria-hidden="true" className="size-3 shrink-0 text-accent-strong" />
-			<span className="shrink-0">{t(`chat.memory.${state}`)}</span>{" "}
+			<Icon aria-hidden="true" className="size-3 shrink-0 text-accent-strong" />
+			<span className="shrink-0">{t(`chat.memory.${write ? writeState : state}`)}</span>{" "}
 			<span className="truncate text-foreground" title={read.paths.join("\n")}>{read.paths.map(path => path.split("/").at(-1)).join(", ")}</span>
 			<ChevronRight aria-hidden="true" className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />
 		</button>
 		{open && <div className="mt-2 space-y-3 border-l border-border pl-4">
-			<p className="text-xs text-muted-foreground">{t("chat.memory.current")}</p>
-			{read.paths.map(path => <SavedMemoryFile key={path} hostId={hostId} sessionId={read.sessionId} path={path} />)}
+			<p className="text-xs text-muted-foreground">{t(write ? "chat.memory.writeCurrent" : "chat.memory.current")}</p>
+			{read.paths.map(path => <SavedMemoryFile key={path} hostId={hostId} sessionId={read.sessionId} path={path} refreshKey={write ? `${activity.id}:${activity.status}` : undefined} />)}
 			<details className="text-xs text-muted-foreground"><summary className="cursor-pointer">{t("chat.memory.tool")}</summary>{children}</details>
 		</div>}
 	</div>;
 }
 
-function SavedMemoryFile({ hostId, sessionId, path }: { hostId?: string; sessionId: string; path: string }) {
+function SavedMemoryFile({ hostId, sessionId, path, refreshKey }: { hostId?: string; sessionId: string; path: string; refreshKey?: string }) {
 	const { t } = useTranslation();
 	const [raw, setRaw] = useState(false);
 	const query = useQuery({
-		queryKey: ["memory-file", hostId, sessionId, path],
+		queryKey: ["memory-file", hostId, sessionId, path, refreshKey],
 		enabled: Boolean(hostId),
 		retry: false,
 		gcTime: 0,
