@@ -266,3 +266,11 @@ without launching agents. Copy the two guidance/smoke fixture scripts to the PR
 base checkout and add `AO_THIN_SMOKE_PROMPT_GUIDANCE_BASELINE=1` for before captures.
 Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory to retain the
 screenshots there. Both runs keep Electron sandboxing enabled and use scratch data.
+
+For task-agent and reviewer memory controls, package a separate desktop checkout
+with its own `npm ci`, then run `AO_THIN_SMOKE_AGENT_MEMORIES_ONLY=1 npm --prefix frontend run thin:smoke`.
+The fixture covers host/project profiles, work item reviewers and task-agent
+launch controls using disposable HTTP data. It starts no agents. Copy the fixture
+and smoke runner to the base checkout and add `AO_THIN_SMOKE_AGENT_MEMORIES_BASELINE=1`
+for matching before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session's
+artifact directory to retain the screenshots; Electron sandboxing stays enabled.

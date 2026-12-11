@@ -2688,7 +2688,7 @@ export interface paths {
         /** List sessions with display facts, task-agent activity and fork ancestry */
         get: operations["listSessions"];
         put?: never;
-        /** Spawn a new agent session */
+        /** Spawn a session with optional memories (task agents default on when configured) */
         post: operations["spawnSession"];
         delete?: never;
         options?: never;
@@ -5691,6 +5691,8 @@ export interface components {
             mode?: string;
             model?: string;
             permissions?: string;
+            /** @description Reviewer shared memory opt-in; defaults off. */
+            useMemories?: null | boolean;
         };
         AgentInfo: {
             /**
@@ -5835,6 +5837,7 @@ export interface components {
             agentConfig: components["schemas"]["AgentConfig"];
             harness: string;
             name: string;
+            useMemories?: null | boolean;
         };
         AgentReadinessResponse: {
             agents: components["schemas"]["AgentReadinessSnapshot"][];
@@ -7297,6 +7300,8 @@ export interface components {
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
             trackerProvider?: string;
+            /** @description Use shared file memories. Task agents default on when configured; explicit false opts out. */
+            useMemories?: null | boolean;
         };
         CoordinationWork: {
             /** Format: date-time */
@@ -9645,7 +9650,8 @@ export interface components {
             taskType?: "implementation" | "planning" | "pr_review";
             /** @enum {string} */
             trackerProvider?: "github" | "gitlab";
-            useMemories?: boolean;
+            /** @description Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off. */
+            useMemories?: null | boolean;
         };
         SpawnSessionResponse: {
             promptBytes: number;

@@ -41,6 +41,7 @@ type SubmitCoordinationRequest struct {
 
 // CoordinationSpawnRequest deliberately excludes internal queue launch flags.
 type CoordinationSpawnRequest struct {
+	UseMemories         *bool                  `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when configured; explicit false opts out."`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	TaskParentID        domain.SessionID       `json:"taskParentId,omitempty"`
@@ -66,7 +67,7 @@ type CoordinationSpawnRequest struct {
 func (r SubmitCoordinationRequest) input() coordinationsvc.Input {
 	out := coordinationsvc.Input{Purpose: r.Purpose, RequestID: r.RequestID, CallerSessionID: r.CallerSessionID, NotificationPolicy: r.NotificationPolicy, Operation: r.Operation, TargetSessionID: r.TargetSessionID, Message: r.Message, AfterRequests: r.AfterRequests}
 	if p := r.Spawn; p != nil {
-		out.Spawn = &coordinationsvc.SpawnSpec{Review: p.Review, TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
+		out.Spawn = &coordinationsvc.SpawnSpec{UseMemories: p.UseMemories, Review: p.Review, TaskType: p.TaskType, TaskParentID: p.TaskParentID, ProjectID: p.ProjectID, IssueID: p.IssueID, TrackerProvider: p.TrackerProvider, Kind: p.Kind, Harness: p.Harness, Branch: p.Branch, BaseBranch: p.BaseBranch, Mode: p.Mode, ApprovalMode: p.ApprovalMode, Prompt: p.Prompt, Model: p.Model, Effort: p.Effort, EffortOverride: p.EffortOverride, AccountID: p.AccountID, RequestedOutput: p.RequestedOutput, DisplayName: p.DisplayName, DisplayNameExplicit: p.DisplayNameExplicit}
 	}
 	return out
 }
@@ -756,7 +757,7 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	UseMemories        bool                 `json:"useMemories,omitempty"`
+	UseMemories        *bool                `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
 	Review             *domain.ReviewLaunch `json:"review,omitempty"`
 	TaskType           domain.TaskType      `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
 	AutoMerge          bool                 `json:"autoMerge,omitempty"`

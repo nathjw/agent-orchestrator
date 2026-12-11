@@ -16,6 +16,22 @@ memory folder is configured. You can turn memories off before creating the work.
 Saved work item defaults and existing items retain their memory choice. Claude
 Code continues to use its own memory support.
 
+Task agents default to shared memories when a host/project memory folder is configured.
+Their launch form, named agent profiles, and work item task-agent profiles offer
+**Use memories**. `ao task-agent create --use-memories` explicitly opts in;
+`--use-memories=false` opts out, overriding a named profile. Omitting the flag
+uses the profile choice or the task-agent default. Explicit opt-in without a
+configured folder fails before creating a session.
+
+Reviewers default to shared memories off, independently of the lead. Configure
+**Use memories** in host/project reviewer defaults, primary/supporting work item
+reviewers, or a task's reviewer settings. `ao review trigger --use-memories`
+(or `--use-memories=false`) overrides the choice for that pass. Choices survive
+saved rosters, review panels and restores. Memory references do not authorize a
+reviewer to write files or change its permissions. Claude Code keeps its native
+memory behavior.
+
+
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
 ## On hold

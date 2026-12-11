@@ -23,3 +23,8 @@ messaging or joining agents. Do not routinely poll or react to other tabs.
 Return assigned results in the final response. The daemon handles callbacks;
 do not send routine completion pings or `ao report`. For files, use your own
 artifact directory, register the file and return the registered link.
+
+Task agents use shared memories by default when the host/project has a configured
+memory folder. Pass `--use-memories` or `--use-memories=false` on `create` to choose
+explicitly, including when using `--preset`. Without the flag, a preset's saved
+choice wins, then the default. Claude Code keeps its native memory behavior.

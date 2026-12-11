@@ -27,17 +27,9 @@ func (m *Manager) sessionMemoryPrompt(ctx context.Context, config domain.Project
 	if !policy.UseMemories || policy.Harness == domain.HarnessClaudeCode {
 		return "", nil
 	}
-	directory := config.MemoryDirectory
-	if directory == "" {
-		if defaults, ok := m.defaults.(interface {
-			MemoryDirectory(context.Context) (string, error)
-		}); ok {
-			var err error
-			directory, err = defaults.MemoryDirectory(ctx)
-			if err != nil {
-				return "", err
-			}
-		}
+	directory, err := m.memoryDirectory(ctx, config)
+	if err != nil {
+		return "", err
 	}
 	if directory == "" {
 		return "", apierr.Invalid("MEMORY_DIRECTORY_REQUIRED", "Configure a memory directory for this host or project before using memories", nil)
@@ -73,4 +65,20 @@ func (m *Manager) preflightMemoryTransport(ctx context.Context, cfg ports.SpawnC
 		return apierr.Invalid("MEMORY_PROMPT_TRANSPORT", err.Error(), nil)
 	}
 	return nil
+}
+
+func (m *Manager) memoryDirectory(ctx context.Context, config domain.ProjectConfig) (string, error) {
+	directory := config.MemoryDirectory
+	if directory == "" {
+		if defaults, ok := m.defaults.(interface {
+			MemoryDirectory(context.Context) (string, error)
+		}); ok {
+			var err error
+			directory, err = defaults.MemoryDirectory(ctx)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+	return directory, nil
 }

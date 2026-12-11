@@ -205,3 +205,38 @@ func TestOrdinaryMemoryTransportFitsStandingPrompt(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskAgentMemoryDefaultsAndOverrides(t *testing.T) {
+	for _, mode := range []domain.SessionMode{domain.SessionModeChat, domain.SessionModeTUI} {
+		for _, choice := range []string{"default", "on", "off", "unconfigured"} {
+			t.Run(string(mode)+"/"+choice, func(t *testing.T) {
+				m, st, _ := newChatManager(&recordingLauncher{})
+				m.dataDir = t.TempDir()
+				dir := t.TempDir()
+				writeMemoryIndex(t, dir, "TASK AGENT INDEX")
+				if choice != "unconfigured" {
+					m.defaults = memoryDefaults(dir)
+				}
+				parent := domain.SessionRecord{ID: "parent", ProjectID: "mer", Kind: domain.KindWorker, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()}}
+				st.sessions[parent.ID] = parent
+				cfg := ports.SpawnConfig{TaskParentID: parent.ID, Harness: domain.HarnessCodex, RequestedMode: mode, DisplayName: "Helper"}
+				if choice == "on" || choice == "off" {
+					enabled := choice == "on"
+					cfg.UseMemoriesOverride = &enabled
+				}
+				rec, _, _, err := m.Spawn(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := choice == "default" || choice == "on"
+				if rec.UseMemories != want || st.sessions[rec.ID].UseMemories != want {
+					t.Fatalf("memory preference lost: %+v", rec)
+				}
+				prompt, err := m.buildSystemPrompt(t.Context(), rec.Kind, rec.ProjectID, rec.ID, "")
+				if err != nil || strings.Contains(prompt, "TASK AGENT INDEX") != want {
+					t.Fatalf("prompt memory=%v want %v: %v", strings.Contains(prompt, "TASK AGENT INDEX"), want, err)
+				}
+			})
+		}
+	}
+}

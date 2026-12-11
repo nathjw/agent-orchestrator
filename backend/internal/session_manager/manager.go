@@ -1159,6 +1159,15 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if cfg.Harness == "" {
 		return domain.SessionRecord{}, 0, 0, fmt.Errorf("spawn: %w: configure project %s.agent or pass --harness", ErrMissingHarness, roleConfigName(cfg.Kind))
 	}
+	if cfg.UseMemoriesOverride != nil {
+		cfg.UseMemories = *cfg.UseMemoriesOverride
+	} else if cfg.TaskParentID != "" && !cfg.UseMemories {
+		directory, err := m.memoryDirectory(ctx, project.Config)
+		if err != nil {
+			return domain.SessionRecord{}, 0, 0, err
+		}
+		cfg.UseMemories = directory != "" && cfg.Harness != domain.HarnessClaudeCode
+	}
 	if _, err := m.sessionMemoryPrompt(ctx, project.Config, "", &promptTaskPolicy{UseMemories: cfg.UseMemories, Harness: cfg.Harness}); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}

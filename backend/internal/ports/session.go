@@ -18,12 +18,15 @@ var ErrActivityProjectionContention = errors.New("activity projection contention
 // SpawnConfig is the request to start a new session: which project/issue, which
 // agent harness, and the branch/prompt the agent launches with.
 type SpawnConfig struct {
-	UseMemories      bool
-	Review           *domain.ReviewLaunch
-	InitialReviewPR  *domain.PullRequest
-	TaskType         domain.TaskType
-	AutoMergeEnabled bool
-	MaxCostUSD       *int64
+	UseMemories bool
+	// UseMemoriesOverride distinguishes explicit false from the task-agent default.
+	// Spawn resolves it into UseMemories before saving or preparing launch context.
+	UseMemoriesOverride *bool
+	Review              *domain.ReviewLaunch
+	InitialReviewPR     *domain.PullRequest
+	TaskType            domain.TaskType
+	AutoMergeEnabled    bool
+	MaxCostUSD          *int64
 	// TaskParentID is an independent agent in an existing task checkout.
 	TaskParentID domain.SessionID
 	ProjectID    domain.ProjectID

@@ -51,3 +51,8 @@ stopped. Respect those choices: do not change its state merely to get around a
 refused message. Shared files can change concurrently, so use distinct scopes.
 The main task remains the context bearer and the existing automatic reviewer is
 independent of these extra tabs.
+
+Task agents use shared memories by default when the host/project has a configured
+memory folder. Pass `--use-memories` or `--use-memories=false` on `create` to choose
+explicitly, including when using `--preset`. Without the flag, a preset's saved
+choice wins, then the default. Claude Code keeps its native memory behavior.

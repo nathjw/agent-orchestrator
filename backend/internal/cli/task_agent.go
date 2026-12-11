@@ -31,6 +31,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 		return writeJSON(cmd.OutOrStdout(), result)
 	}})
 	var name, harness, model, effort, mode, approval, prompt, presetName string
+	var useMemories bool
 	var notification notificationOptions
 	create := &cobra.Command{Use: "create <task-id>", Short: "Start a fresh independent agent in the task's shared checkout", Args: taskAgentArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		if err := validatePresetFlags(cmd, presetName, "agent", "model", "effort", "permissions"); err != nil {
@@ -57,6 +58,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		var memories *bool
 		if presetName != "" {
 			list, err := ctx.loadAgentPresets(cmd.Context(), parent.ProjectID)
 			if err != nil {
@@ -66,12 +68,16 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			memories = preset.UseMemories
 			harness, model, effort, approval = preset.Harness, preset.launchModel(), preset.AgentConfig.Effort, preset.AgentConfig.Permissions
+		}
+		if cmd.Flags().Changed("use-memories") {
+			memories = &useMemories
 		}
 		request := struct {
 			spawnRequest
 			TaskParentID string `json:"taskParentId"`
-		}{spawnRequest: spawnRequest{ProjectID: parent.ProjectID, DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy, ApprovalMode: approval, EffortOverride: presetName != "" || cmd.Flags().Changed("effort")}, TaskParentID: args[0]}
+		}{spawnRequest: spawnRequest{UseMemories: memories, ProjectID: parent.ProjectID, DisplayName: name, DisplayNameExplicit: true, Harness: harness, Prompt: prompt, Model: model, Effort: effort, Mode: mode, Kind: "worker", NotificationPolicy: notification.policy, ApprovalMode: approval, EffortOverride: presetName != "" || cmd.Flags().Changed("effort")}, TaskParentID: args[0]}
 		if notification.policy == "on-completion" {
 			started, err := ctx.spawnWithNotification(cmd.Context(), notification, request)
 			if err != nil {
@@ -92,6 +98,7 @@ func newTaskAgentCommand(ctx *commandContext) *cobra.Command {
 	create.Flags().StringVar(&effort, "effort", "", "Effort override")
 	create.Flags().StringVar(&mode, "mode", "", "chat or tui (defaults to host preference)")
 	create.Flags().StringVar(&approval, "permissions", "", "auto, default, accept-edits or bypass-permissions")
+	create.Flags().BoolVar(&useMemories, "use-memories", true, "Use shared memories (--use-memories=false disables; defaults on when configured)")
 	notification.flags(create.Flags())
 	cmd.AddCommand(create)
 	for _, action := range []string{"lock", "unlock", "archive", "restore", "rename"} {

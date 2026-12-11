@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const presetFixture = `{"name":"Deepseek","harness":"opencode-v2","agentConfig":{"model":"local/deepseek","effort":"max","permissions":"bypass-permissions"}}`
+const presetFixture = `{"name":"Deepseek","useMemories":false,"harness":"opencode-v2","agentConfig":{"model":"local/deepseek","effort":"max","permissions":"bypass-permissions"}}`
 
 func TestAgentPresetLookupAndSpawnScopes(t *testing.T) {
 	for _, tc := range []struct {
@@ -74,6 +74,9 @@ func TestAgentPresetLookupAndSpawnScopes(t *testing.T) {
 				t.Fatalf("%v stderr=%s", err, stderr)
 			}
 			if tc.spawn {
+				if spawned.UseMemories == nil || *spawned.UseMemories {
+					t.Fatal("preset opt-out lost")
+				}
 				if tc.args[0] == "task-agent" && spawned.ProjectID != "actual" {
 					t.Fatalf("parent project lost: %+v", spawned)
 				}

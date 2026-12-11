@@ -6,6 +6,7 @@ import { KNOWN_REVIEWER_HARNESS_IDS } from "../../renderer/lib/reviewer-harnesse
 import { RequiredAgentField } from "../../renderer/components/CreateProjectAgentSheet";
 import { AgentModelField } from "../../renderer/components/settings/ProjectAgentRoleControls";
 import { ProjectRolePermissions } from "../../renderer/components/settings/ProjectRolePermissions";
+import { ConfigMemoryOptIn } from "../../renderer/components/MemoryOptIn";
 import { Button } from "../../renderer/components/ui/button";
 
 type Reviewer = components["schemas"]["WorkQueueSettings"]["reviewer"];
@@ -15,11 +16,13 @@ type Update = (current: Reviewer[]) => Reviewer[];
 export function AdditionalReviewersEditor({
 	value,
 	hostId,
+ memoryDirectory,
 	onChange,
 	onValidityChange,
 }: {
 	value: Reviewer[];
 	hostId?: string;
+ memoryDirectory?: string;
 	onChange: (update: Update) => void;
 	onValidityChange: (valid: boolean) => void;
 }) {
@@ -97,7 +100,7 @@ export function AdditionalReviewersEditor({
 								)}
 								hostId={hostId}
 								onChange={(harness) =>
-									patch(index, () => ({ harness, agentConfig: {} }))
+									patch(index, current => ({ harness, agentConfig: {useMemories: current.agentConfig?.useMemories} }))
 								}
 							/>
 							<AgentModelField
@@ -131,6 +134,7 @@ export function AdditionalReviewersEditor({
 								onChange={(permissions) => patchConfig({ permissions })}
 							/>
 						</div>
+						<ConfigMemoryOptIn hostId={hostId} directory={memoryDirectory} harness={reviewer.harness} value={config.useMemories} onChange={useMemories => patchConfig({useMemories})} />
 					</fieldset>
 				);
 			})}

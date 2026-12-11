@@ -85,8 +85,9 @@ type triggerReviewRequest struct {
 // reviewAgentConfig mirrors the model/effort subset of domain.AgentConfig a
 // reviewer pass may override.
 type reviewAgentConfig struct {
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
+	UseMemories *bool  `json:"useMemories,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
 }
 
 // reviewRunResponse mirrors controllers.ReviewRunResponse.
@@ -127,15 +128,16 @@ type reviewSessionOptions struct {
 }
 
 type reviewTriggerOptions struct {
-	requestID string
-	publish   bool
-	session   string
-	prURL     string
-	harness   string
-	model     string
-	effort    string
-	rerun     bool
-	noInject  bool
+	useMemories bool
+	requestID   string
+	publish     bool
+	session     string
+	prURL       string
+	harness     string
+	model       string
+	effort      string
+	rerun       bool
+	noInject    bool
 }
 
 // envReviewSessionID is set only inside reviewer panes (see
@@ -410,6 +412,7 @@ GitHub approval and does not authorize merging.`,
 	f.StringVar(&opts.model, "model", "", "Reviewer model for this pass only")
 	f.StringVar(&opts.effort, "effort", "", "Reviewer reasoning effort for this pass only")
 	f.StringVar(&opts.requestID, "request-id", "", "Stable request ID for a PR Review task; use a new ID for an explicitly requested later attempt")
+	f.BoolVar(&opts.useMemories, "use-memories", false, "Use shared memories for this review (--use-memories=false disables)")
 	f.BoolVar(&opts.publish, "publish", true, "Publish PR Review results to the provider (false records an internal review)")
 	f.BoolVar(&opts.rerun, "rerun", false, "Review heads that already have a review again, or add another reviewer alongside a running one")
 	f.BoolVar(&opts.noInject, "no-inject", false, "Leave the session's review auto-inject setting unchanged")
@@ -433,6 +436,12 @@ func (c *commandContext) triggerReview(cmd *cobra.Command, args []string, opts r
 	}
 	if model, effort := strings.TrimSpace(opts.model), strings.TrimSpace(opts.effort); model != "" || effort != "" {
 		req.AgentConfig = &reviewAgentConfig{Model: model, Effort: effort}
+	}
+	if cmd.Flags().Changed("use-memories") {
+		if req.AgentConfig == nil {
+			req.AgentConfig = &reviewAgentConfig{}
+		}
+		req.AgentConfig.UseMemories = &opts.useMemories
 	}
 	// A request from inside an AO session (a worker reviewing its own PR, or an
 	// orchestrator) is labelled as such, so it is never mistaken for a person.

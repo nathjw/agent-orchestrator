@@ -10,6 +10,8 @@ import (
 // AgentPreset is a named launch configuration, independent of project roles.
 // It never starts a session or changes an existing session's settings.
 type AgentPreset struct {
+	// UseMemories defaults on for task agents when their memory folder is configured.
+	UseMemories *bool        `json:"useMemories,omitempty"`
 	Name        string       `json:"name"`
 	Harness     AgentHarness `json:"harness"`
 	AgentConfig AgentConfig  `json:"agentConfig"`

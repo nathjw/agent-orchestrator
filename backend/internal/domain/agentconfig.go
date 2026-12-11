@@ -23,6 +23,8 @@ const (
 // former free-form map so the fields are validated and the API/UI render a
 // real form rather than arbitrary JSON. An empty value (IsZero) means unset.
 type AgentConfig struct {
+	// UseMemories is reviewer memory intent. Nil inherits; explicit false opts out.
+	UseMemories *bool `json:"useMemories,omitempty" description:"Reviewer shared memory opt-in; defaults off."`
 	// Model overrides the agent's default model (e.g. claude-opus-4-5).
 	Model string `json:"model,omitempty"`
 	// Effort selects a model-advertised reasoning level. Empty defers to the
@@ -65,6 +67,18 @@ var AutoCompactTokens = map[string]int{"200k": 200_000, "1m": 1_000_000}
 // SQL NULL and resolution can skip an empty config.
 func (c AgentConfig) IsZero() bool {
 	return c == AgentConfig{}
+}
+
+// Equal compares configuration values, including optional memory intent.
+func (c AgentConfig) Equal(other AgentConfig) bool {
+	if (c.UseMemories == nil) != (other.UseMemories == nil) {
+		return false
+	}
+	if c.UseMemories != nil && *c.UseMemories != *other.UseMemories {
+		return false
+	}
+	c.UseMemories, other.UseMemories = nil, nil
+	return c == other
 }
 
 // Valid reports whether the mode is one AO knows. Empty counts as valid: it means

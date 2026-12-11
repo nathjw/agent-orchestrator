@@ -14,6 +14,7 @@ import (
 
 // agentPreset mirrors domain.AgentPreset without coupling CLI to controllers.
 type agentPreset struct {
+	UseMemories *bool       `json:"useMemories,omitempty"`
 	Name        string      `json:"name"`
 	Harness     string      `json:"harness"`
 	AgentConfig agentConfig `json:"agentConfig"`

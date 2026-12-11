@@ -1,4 +1,5 @@
 import { memoryManagerFixture, verifyMemoryManager } from "./memory-manager-fixture.mjs";
+import { verifyAgentMemories } from "./agent-memory-fixture.mjs";
 import { promptGuidanceDefaults, verifyPromptGuidance } from "./prompt-guidance-fixture.mjs";
 import { memoryReadFocus, memoryReadConversation, serveMemoryReadFixture, verifyMemoryReads } from "./memory-read-fixture.mjs";
 import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
@@ -36,11 +37,12 @@ let promptGuidance = {};
 const evidence = process.env.AO_THIN_SMOKE_EVIDENCE_DIR || await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
 await mkdir(evidence, { recursive: true });
 const memoryDefaultsFocus = process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_ONLY === "1";
-const memoryFocus = memoryDefaultsFocus || process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
+const agentMemoryFocus = process.env.AO_THIN_SMOKE_AGENT_MEMORIES_ONLY === "1";
+const memoryFocus = agentMemoryFocus || memoryDefaultsFocus || process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
 const memoryManagerFocus = process.env.AO_THIN_SMOKE_MEMORY_MANAGER_ONLY === "1";
 const memoryManagement = memoryManagerFixture();
-let memoryDirectory = memoryDefaultsFocus || memoryManagerFocus ? "/host/memories" : "";
-const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
+let memoryDirectory = agentMemoryFocus || memoryDefaultsFocus || memoryManagerFocus ? "/host/memories" : "";
+const reviewerSettingsFocus = agentMemoryFocus || process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
 const transferBaseline = process.env.AO_THIN_SMOKE_TRANSFER_BASELINE === "1";
 const deepseekReviewer = process.env.AO_THIN_SMOKE_DEEPSEEK_REVIEWER === "1";
@@ -489,7 +491,7 @@ const server = createServer(async (req, res) => {
 	}
  if(path==="/api/v1/projects/smoke-project/work-queue"){
   if(req.method==="PUT"){const body=await readBody(req);assert.equal(body.revision,queueFixture.queue.revision);queueFixture.queue.running=body.running;queueFixture.queue.generation++;queueFixture.queue.revision++;return send({queue:queueFixture.queue});}
-  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??{...queueFixture.defaults,...(memoryFocus?{useMemories:process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_BASELINE!=="1"&&Boolean(projectConfig.memoryDirectory||memoryDirectory)}:{})}});
+  return send({...queueFixture,defaults:projectConfig.workQueueDefaults??{...queueFixture.defaults,...(agentMemoryFocus?{taskAgents:generalAgents,additionalReviewers:[{harness:"codex",agentConfig:{model:"fixture-model",effort:"low"}}]}:{}),...(memoryFocus?{useMemories:process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_BASELINE!=="1"&&Boolean(projectConfig.memoryDirectory||memoryDirectory)}:{})}});
  }
  if(path.startsWith("/api/v1/projects/smoke-project/work-queue/lanes/")&&path.endsWith("/paused")&&req.method==="PUT"){
   const body=await readBody(req);assert.equal(typeof body.paused,"boolean");
@@ -1249,6 +1251,7 @@ try {
   await verifyPromptGuidance({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_PROMPT_GUIDANCE_BASELINE==="1",hostGuidance:()=>promptGuidance,projectConfig:()=>projectConfig,launches});
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"prompt guidance",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
+ if(agentMemoryFocus){await verifyAgentMemories({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_AGENT_MEMORIES_BASELINE==="1",projectConfig:()=>projectConfig,queueBriefs,launches});assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"agent memories",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;}
  if(memoryFocus){await verifyMemories({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_MEMORIES_BASELINE==="1",projectConfig:()=>projectConfig,queueBriefs,launches});assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"memories",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;}
  if (workItemEditorFocus) {
   await verifyWorkItemEditor({page,app,expect,evidence,queueFixture,queueBriefs,baseline:process.env.AO_THIN_SMOKE_WORK_ITEM_EDITOR_BASELINE === "1"});

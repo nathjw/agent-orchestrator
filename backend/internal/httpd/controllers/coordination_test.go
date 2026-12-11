@@ -112,3 +112,28 @@ func TestCoordinationPurposeCannotSupplyProducerProvenance(t *testing.T) {
 		t.Fatalf("input=%+v code=%d", fake.input, response.Code)
 	}
 }
+
+func TestCoordinationHTTPMemoryIntent(t *testing.T) {
+	for _, choice := range []string{"", "true", "false"} {
+		t.Run(choice, func(t *testing.T) {
+			fake := &coordinationHTTPFake{}
+			field := ""
+			if choice != "" {
+				field = `,"useMemories":` + choice
+			}
+			response := httptest.NewRecorder()
+			coordinationHTTPRouter(fake).ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/work-requests", strings.NewReader(`{"requestId":"r1","callerSessionId":"p-1","notificationPolicy":"on-completion","operation":"spawn","spawn":{"taskParentId":"p-1","displayName":"Helper"`+field+`}}`)))
+			if response.Code != http.StatusAccepted || fake.input.Spawn == nil {
+				t.Fatalf("memory request rejected: %d %s", response.Code, response.Body.String())
+			}
+			got := fake.input.Spawn.UseMemories
+			if choice == "" {
+				if got != nil {
+					t.Fatal("default lost")
+				}
+			} else if got == nil || *got != (choice == "true") {
+				t.Fatalf("memory intent %s lost: %v", choice, got)
+			}
+		})
+	}
+}
