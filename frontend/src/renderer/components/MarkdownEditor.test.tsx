@@ -47,3 +47,20 @@ describe("MarkdownEditor", () => {
 		expect(onChange).toHaveBeenLastCalledWith("!# Hello\r\n\r\nWorld");
 	});
 });
+
+
+it("locks source and formatting while read-only without losing the editor", async () => {
+ const onChange = vi.fn();
+ const { rerender } = render(<MarkdownEditor filePath="MEMORY.md" ariaLabel="Memory Markdown" value="# Index" onChange={onChange} />);
+ const content = screen.getByRole("textbox", { name: "Memory Markdown" });
+ expect(content).toHaveAttribute("contenteditable", "true");
+ rerender(<MarkdownEditor filePath="MEMORY.md" ariaLabel="Memory Markdown" value="# Index" onChange={onChange} readOnly />);
+ expect(content).not.toHaveAttribute("contenteditable", "true");
+ expect(screen.getByRole("button", { name: "Bold" })).toBeDisabled();
+ await userEvent.click(screen.getByRole("button", { name: "Bold" }));
+ expect(onChange).not.toHaveBeenCalled();
+ rerender(<MarkdownEditor filePath="MEMORY.md" ariaLabel="Memory Markdown" value="# Index" onChange={onChange} />);
+ expect(content).toHaveAttribute("contenteditable", "true");
+ expect(content).toHaveTextContent("# Index");
+ expect(screen.getByRole("button", { name: "Bold" })).toBeEnabled();
+});

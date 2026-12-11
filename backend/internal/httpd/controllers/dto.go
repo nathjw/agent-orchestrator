@@ -4759,6 +4759,58 @@ type UpdateMemoryDirectoryRequest struct {
 	MemoryDirectory *string `json:"memoryDirectory"`
 }
 
+// MemoryScopeQuery chooses the host collection or a project override.
+type MemoryScopeQuery struct {
+	ProjectID string `query:"projectId,omitempty"`
+}
+
+// ManagedMemoryFileQuery identifies a document within its opened collection.
+type ManagedMemoryFileQuery struct {
+	ProjectID string `query:"projectId,omitempty"`
+	Directory string `query:"directory"`
+	Path      string `query:"path"`
+}
+
+// MemoryCollectionResponse describes the collection and background sync status.
+type MemoryCollectionResponse struct {
+	Directory  string   `json:"directory"`
+	Scope      string   `json:"scope" enum:"host,project"`
+	Files      []string `json:"files"`
+	Repository bool     `json:"repository"`
+	SyncError  string   `json:"syncError"`
+	LastSync   string   `json:"lastSync"`
+}
+
+// ManagedMemoryFileResponse carries raw Markdown and its optimistic-write revision.
+type ManagedMemoryFileResponse struct {
+	Path     string `json:"path"`
+	Content  string `json:"content"`
+	Revision string `json:"revision"`
+}
+
+// SaveMemoryRequest explicitly creates or replaces a memory document.
+type SaveMemoryRequest struct {
+	ProjectID string  `json:"projectId,omitempty"`
+	Directory string  `json:"directory"`
+	Path      string  `json:"path"`
+	Content   *string `json:"content"`
+	Revision  string  `json:"revision" description:"Content revision from read; empty creates a new file without overwriting."`
+}
+
+// DeleteMemoryRequest removes an opened document at its expected revision.
+type DeleteMemoryRequest struct {
+	ProjectID string `json:"projectId,omitempty"`
+	Directory string `json:"directory"`
+	Path      string `json:"path"`
+	Revision  string `json:"revision"`
+}
+
+// SyncMemoriesRequest requests a commit and sync of the opened collection.
+type SyncMemoriesRequest struct {
+	ProjectID string `json:"projectId,omitempty"`
+	Directory string `json:"directory"`
+}
+
 // UpdatePromptGuidanceRequest replaces host overrides; {} restores built-in defaults.
 type UpdatePromptGuidanceRequest struct {
 	PromptGuidance *domain.PromptGuidance `json:"promptGuidance"`

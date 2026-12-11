@@ -200,6 +200,21 @@ void app.whenReady().then(async () => {
 			devTools: !app.isPackaged,
 		},
 	});
+	// Electron does not display a browser beforeunload prompt. Honor renderer
+	// dirty-state guards for close, reload and quit with a native confirmation.
+	window.webContents.on("will-prevent-unload", (event) => {
+		if (!window) return;
+		const choice = dialog.showMessageBoxSync(window, {
+			type: "warning",
+			buttons: ["Keep editing", "Discard and leave"],
+			defaultId: 0,
+			cancelId: 0,
+			title: "Unsaved changes",
+			message: "Discard unsaved changes?",
+			detail: "Changes that have not been saved will be lost.",
+		});
+		if (choice === 1) event.preventDefault();
+	});
 	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 	// Renderer-owned menus prevent the DOM contextmenu event; this handles the
 	// remaining text surfaces using native edit commands, without a new IPC API.
@@ -251,6 +266,6 @@ void app.whenReady().then(async () => {
 app.on("window-all-closed", () => {
 	void registry.closeAll().finally(() => app.quit());
 });
-app.on("before-quit", () => {
+app.on("will-quit", () => {
 	void registry.closeAll();
 });

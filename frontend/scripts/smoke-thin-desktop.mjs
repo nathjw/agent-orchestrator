@@ -1,3 +1,4 @@
+import { memoryManagerFixture, verifyMemoryManager } from "./memory-manager-fixture.mjs";
 import { promptGuidanceDefaults, verifyPromptGuidance } from "./prompt-guidance-fixture.mjs";
 import { memoryReadFocus, memoryReadConversation, serveMemoryReadFixture, verifyMemoryReads } from "./memory-read-fixture.mjs";
 import { guideReadFocus, guideReadConversation, verifyGuideReads } from "./guide-read-fixture.mjs";
@@ -36,7 +37,9 @@ const evidence = process.env.AO_THIN_SMOKE_EVIDENCE_DIR || await mkdtemp(join(tm
 await mkdir(evidence, { recursive: true });
 const memoryDefaultsFocus = process.env.AO_THIN_SMOKE_MEMORY_DEFAULTS_ONLY === "1";
 const memoryFocus = memoryDefaultsFocus || process.env.AO_THIN_SMOKE_MEMORIES_ONLY === "1";
-let memoryDirectory = memoryDefaultsFocus ? "/host/memories" : "";
+const memoryManagerFocus = process.env.AO_THIN_SMOKE_MEMORY_MANAGER_ONLY === "1";
+const memoryManagement = memoryManagerFixture();
+let memoryDirectory = memoryDefaultsFocus || memoryManagerFocus ? "/host/memories" : "";
 const reviewerSettingsFocus = process.env.AO_THIN_SMOKE_REVIEWER_SETTINGS_ONLY === "1";
 const conversationTransfer = process.env.AO_THIN_SMOKE_CONVERSATION_TRANSFER === "1";
 const transferBaseline = process.env.AO_THIN_SMOKE_TRANSFER_BASELINE === "1";
@@ -647,7 +650,8 @@ const server = createServer(async (req, res) => {
 			source: "fixture",
 			stale: false,
 		});
-	if (memoryFocus && path === "/api/v1/settings/memory-directory" && req.method === "PATCH") { memoryDirectory=(await readBody(req)).memoryDirectory; return send({memoryDirectory}); }
+	if (memoryManagerFocus && path.startsWith("/api/v1/memories")) return memoryManagement.serve({req,path,send,readBody,hostDirectory:memoryDirectory,projectDirectory:projectConfig.memoryDirectory});
+	if ((memoryFocus || memoryManagerFocus) && path === "/api/v1/settings/memory-directory" && req.method === "PATCH") { memoryDirectory=(await readBody(req)).memoryDirectory; return send({memoryDirectory}); }
 	if (promptGuidanceFocus && path === "/api/v1/settings/prompt-guidance" && req.method === "PUT") { promptGuidance = (await readBody(req)).promptGuidance; return send({ promptGuidance, promptGuidanceDefaults }); }
 	if (path === "/api/v1/settings/general-agents" && req.method === "PUT") {
 		generalAgents = (await readBody(req)).generalAgents;
@@ -1240,6 +1244,7 @@ try {
   await verifyInspection();
   return;
  }
+ if(memoryManagerFocus){await verifyMemoryManager({page,app,expect,evidence,openHostPanel,closeSettings,fixture:memoryManagement,projectConfig:()=>projectConfig});assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"memory management",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;}
  if (promptGuidanceFocus) {
   await verifyPromptGuidance({page,app,expect,evidence,openHostPanel,closeSettings,baseline:process.env.AO_THIN_SMOKE_PROMPT_GUIDANCE_BASELINE==="1",hostGuidance:()=>promptGuidance,projectConfig:()=>projectConfig,launches});
   assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"prompt guidance",ok:true,osSandbox:sandbox.enabled,evidence,errors}));return;

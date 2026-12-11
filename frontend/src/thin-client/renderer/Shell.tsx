@@ -1,3 +1,4 @@
+import { MemoryManager } from "../../renderer/components/MemoryManager";
 import { OrchestratorResetDialog } from "./OrchestratorContext";
 import { CollapsedSidebar } from "./CollapsedSidebar";
 import { ThinNotifications } from "./NotificationNavigation";
@@ -428,6 +429,7 @@ export function ThinShell() {
 						if (error) throw apiErrorException(error);
 					}}
 				/>}
+				<MemoryManager />
 				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
 				<GlobalToast />
 				<ArchiveModalHost />

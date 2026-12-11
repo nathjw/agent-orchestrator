@@ -254,6 +254,11 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersSettingsResponse":                          "SettingsResponse",
 	"ControllersDesktopWorkspaceLocationResponse":          "DesktopWorkspaceLocationResponse",
 	"ControllersDesktopArtifactLocationResponse":           "DesktopArtifactLocationResponse",
+	"ControllersMemoryCollectionResponse":                  "MemoryCollectionResponse",
+	"ControllersManagedMemoryFileResponse":                 "ManagedMemoryFileResponse",
+	"ControllersSaveMemoryRequest":                         "SaveMemoryRequest",
+	"ControllersDeleteMemoryRequest":                       "DeleteMemoryRequest",
+	"ControllersSyncMemoriesRequest":                       "SyncMemoriesRequest",
 	"ControllersUpdateMemoryDirectoryRequest":              "UpdateMemoryDirectoryRequest",
 	"ControllersUpdateSessionInterfaceRequest":             "UpdateSessionInterfaceRequest",
 	"ControllersUpdateChatHibernationRequest":              "UpdateChatHibernationRequest",
@@ -1314,6 +1319,26 @@ func shellTerminalOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{method: http.MethodGet, path: "/api/v1/memories", id: "getMemories", tag: "settings",
+			pathParams: []any{controllers.MemoryScopeQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.MemoryCollectionResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+
+		{method: http.MethodGet, path: "/api/v1/memories/file", id: "readMemory", tag: "settings",
+			pathParams: []any{controllers.ManagedMemoryFileQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ManagedMemoryFileResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+
+		{method: http.MethodPut, path: "/api/v1/memories/file", id: "saveMemory", tag: "settings",
+			reqBody: controllers.SaveMemoryRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.ManagedMemoryFileResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+
+		{method: http.MethodPost, path: "/api/v1/memories/delete", id: "deleteMemory", tag: "settings",
+			reqBody: controllers.DeleteMemoryRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+
+		{method: http.MethodPost, path: "/api/v1/memories/sync", id: "syncMemories", tag: "settings",
+			reqBody: controllers.SyncMemoriesRequest{},
+			resps:   []respUnit{{http.StatusNoContent, nil}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+
 		{
 			method: http.MethodPatch, path: "/api/v1/settings/memory-directory", id: "updateMemoryDirectory", tag: "settings",
 			reqBody: controllers.UpdateMemoryDirectoryRequest{},

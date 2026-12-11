@@ -69,6 +69,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	linkpreviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/linkpreview"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/memories"
 	notificationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/notification"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/panes"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
@@ -817,11 +818,14 @@ func Run() (retErr error) {
 	}
 	taskMergeSvc := &workqueuesvc.TaskMergeService{Store: store, Runtime: taskRuntime}
 	taskMergeDone := taskMergeSvc.Start(ctx)
+	memorySvc := memories.New(settingsSvc, store)
+	memorySyncDone := memorySvc.Start(ctx)
 	workQueueDone := workQueueSvc.Start(ctx)
 	coordinationDone := coordinationSvc.Start(ctx)
 	defer func() {
 		stop()
 		<-taskMergeDone
+		<-memorySyncDone
 		<-workQueueDone
 		<-coordinationDone
 		<-reportDeliveryDone
@@ -1108,6 +1112,7 @@ func Run() (retErr error) {
 		Conversations:       chatSvc,
 		ConversationSearch:  store,
 		Settings:            settingsSvc,
+		Memories:            memorySvc,
 		CDC:                 store,
 		Events:              cdcPipe.Broadcaster,
 		Activity:            hookActivity,
@@ -1357,6 +1362,7 @@ func Run() (retErr error) {
 	codexSwitchCancel()
 	// Daemon replacement detaches providers. Desktop exit stops processes
 	// while keeping the sessions and worktrees available for resume.
+	<-memorySyncDone
 	<-workQueueDone
 	<-coordinationDone
 	queueShutdownCtx, queueShutdownCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)

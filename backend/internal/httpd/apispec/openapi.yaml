@@ -3564,6 +3564,248 @@ paths:
       summary: Fetch link-preview metadata (Open Graph) for an external URL
       tags:
       - link-preview
+  /api/v1/memories:
+    get:
+      operationId: getMemories
+      parameters:
+      - in: query
+        name: projectId
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryCollectionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - settings
+  /api/v1/memories/delete:
+    post:
+      operationId: deleteMemory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteMemoryRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - settings
+  /api/v1/memories/file:
+    get:
+      operationId: readMemory
+      parameters:
+      - in: query
+        name: projectId
+        schema:
+          type: string
+      - in: query
+        name: directory
+        schema:
+          type: string
+      - in: query
+        name: path
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedMemoryFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - settings
+    put:
+      operationId: saveMemory
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMemoryRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedMemoryFileResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - settings
+  /api/v1/memories/sync:
+    post:
+      operationId: syncMemories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncMemoriesRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: ""
+      tags:
+      - settings
   /api/v1/mobile/devices:
     get:
       operationId: listMobileDevices
@@ -21720,6 +21962,21 @@ components:
       - ok
       - workerId
       type: object
+    DeleteMemoryRequest:
+      properties:
+        directory:
+          type: string
+        path:
+          type: string
+        projectId:
+          type: string
+        revision:
+          type: string
+      required:
+      - directory
+      - path
+      - revision
+      type: object
     DeleteSessionResponse:
       properties:
         ok:
@@ -23184,6 +23441,19 @@ components:
       required:
       - prUrl
       type: object
+    ManagedMemoryFileResponse:
+      properties:
+        content:
+          type: string
+        path:
+          type: string
+        revision:
+          type: string
+      required:
+      - path
+      - content
+      - revision
+      type: object
     MarkAllNotificationsReadRequest:
       properties:
         ids:
@@ -23219,6 +23489,33 @@ components:
           type: string
       required:
       - status
+      type: object
+    MemoryCollectionResponse:
+      properties:
+        directory:
+          type: string
+        files:
+          items:
+            type: string
+          type: array
+        lastSync:
+          type: string
+        repository:
+          type: boolean
+        scope:
+          enum:
+          - host
+          - project
+          type: string
+        syncError:
+          type: string
+      required:
+      - directory
+      - scope
+      - files
+      - repository
+      - syncError
+      - lastSync
       type: object
     MemoryFileResponse:
       properties:
@@ -25051,6 +25348,28 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    SaveMemoryRequest:
+      properties:
+        content:
+          type:
+          - "null"
+          - string
+        directory:
+          type: string
+        path:
+          type: string
+        projectId:
+          type: string
+        revision:
+          description: Content revision from read; empty creates a new file without
+            overwriting.
+          type: string
+      required:
+      - directory
+      - path
+      - content
+      - revision
       type: object
     SaveProviderKeyRequest:
       properties:
@@ -27726,6 +28045,15 @@ components:
           type: string
       required:
       - path
+      type: object
+    SyncMemoriesRequest:
+      properties:
+        directory:
+          type: string
+        projectId:
+          type: string
+      required:
+      - directory
       type: object
     SystemMemoryResponse:
       properties:

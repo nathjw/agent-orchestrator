@@ -231,3 +231,37 @@ symlink checks. Changing the folder changes which historical calls are recognize
 Detection covers native read tools/ACP read locations and literal common shell
 reads with standard wrappers; it does not interpret arbitrary programs, variable
 expansion, globs or implicit provider memory injection.
+
+#### Manage and back up memory files
+
+Open **Manage memories** in a host's **Session defaults** to browse `MEMORY.md`
+and its Markdown files. A project with a distinct configured memory folder has
+its own **Project memories** action in project settings. Inherited folders and
+folders that resolve to the host's folder are edited at host level. Claude Code's
+native memory storage is not discovered or changed by this feature.
+
+The editor offers raw Markdown and a rendered preview. **Save** explicitly writes
+a file; typing never writes to disk. New files and deletions do not automatically
+rewrite the index. Update `MEMORY.md` links explicitly. File switching, closing,
+navigation and desktop close/reload warn about unsaved edits. Disconnection keeps
+the draft in the open editor. If an agent or sync changes the file, a stale save
+or deletion is refused; copy any draft you want to preserve before reloading it.
+The editor accepts regular UTF-8 `.md` files up to 256 KiB, including files in
+existing subfolders. Hidden paths and symbolic links are excluded.
+
+Memories are important: use a **private Git repository** for personal memories.
+The configured memory folder must be the repository root; being a subfolder of
+another repository does not enable sync. Set up the repository, Git author
+identity, credentials and a remote upstream branch on the daemon host. The editor
+does not initialize repositories or choose remotes on your behalf.
+
+The daemon syncs configured repositories at startup and every five minutes,
+including agent-written changes, whether the desktop is open or closed. Shared
+physical folders sync once per cycle. **Commit & sync now** runs the same process
+on demand. Sync commits changed Markdown files, fetches and fast-forwards from
+the configured upstream, then pushes the current branch to that upstream. It
+never force-pushes, rebases, resets or stashes user work. Unrelated staged files,
+other dirty files, unfinished Git operations and divergent histories stop sync
+with a visible explanation. Resolve these on the host and retry. Authentication
+and network failures are retried on the next cycle. Sync status and the last
+successful sync since daemon startup appear in the editor.
