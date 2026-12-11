@@ -114,7 +114,7 @@ old Claude usage is not charged as new DSH usage.
 
 The validated contract is DSH **0.2.2-rc.5, session format 4**. Other versions fail
 closed. Missing ancestry, unreadable or changing source data, unfinished turns,
-images, attachments, nonportable reasoning, external persisted tool-output
+images, unrecognized attachments, redacted/encrypted reasoning, external persisted tool-output
 references and unknown semantic blocks refuse the full transfer. A resource
 limit (256 MiB source, 32 MiB record) also refuses rather than truncates. Earlier
 summarized provider switches cannot establish a complete original lineage.
@@ -133,8 +133,20 @@ raw provenance without becoming target instructions, changing the active lineage
 or charging old usage to the destination. Tool calls with the exact
 `caller: {"type":"direct"}` metadata are portable; that metadata remains in raw
 provenance. Server-tool callers and caller extensions still refuse transfer.
-Attachment refusals identify the native attachment subtype where available;
-attachments and Claude thinking blocks still require a verified portable mapping.
+Claude's `environment`, `model`, `deferred_tools_delta`, `agent_listing_delta`,
+`mcp_instructions_delta`, `skill_listing`, `auto_mode`, `instructions`,
+`session_context`, `date`, `credential_org` and `prompt_snapshot` attachments
+are source configuration/context. Their complete payloads remain in the private
+source bundle and their ancestry remains checked; they do not become destination
+messages, tools, credentials or instructions. Other attachments still refuse
+transfer and identify their subtype in the diagnostic scan.
+
+Plaintext Claude `thinking` blocks become assistant text prefixed with
+`[Historical Claude thinking]`, keeping their full text and block order visible
+to the destination model. They are historical context, not native DeepSeek
+reasoning or a new assistant answer. Claude signatures remain only in the private
+source bundle. Redacted/encrypted thinking, malformed thinking fields and unknown
+block extensions still refuse transfer.
 
 DSH's current instructions and tools remain authoritative. Before dispatch, a
 strict guard verifies the imported messages exactly and checks the configured

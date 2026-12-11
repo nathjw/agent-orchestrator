@@ -135,7 +135,7 @@ func TestConversationExportRefusesLoss(t *testing.T) {
 	}{
 		{"missing ancestry", func(r []map[string]any) []map[string]any { r[0]["parentUuid"] = "missing"; return r }, "missing ancestor"},
 		{"reasoning", func(r []map[string]any) []map[string]any {
-			r[1]["message"].(map[string]any)["content"] = []map[string]any{{"type": "thinking", "thinking": "opaque"}}
+			r[1]["message"].(map[string]any)["content"] = []map[string]any{{"type": "redacted_thinking", "data": "opaque"}}
 			return r
 		}, "unsupported"},
 		{"image", func(r []map[string]any) []map[string]any {
@@ -208,7 +208,7 @@ func TestConversationExportReportsAllUnsupportedContent(t *testing.T) {
 			}},
 		}, ""),
 		transferMsg("a", "u", "assistant", []map[string]any{
-			{"type": "thinking", "thinking": "private-reasoning"},
+			{"type": "redacted_thinking", "data": "private-reasoning"},
 			{"type": "text", "text": "private-message", "z_extra": "private-field", "a_extra": "private-field"},
 			{"type": "tool_use", "id": "tool", "name": "Read", "input": "private-argument"},
 		}, "end_turn"),
@@ -225,7 +225,7 @@ func TestConversationExportReportsAllUnsupportedContent(t *testing.T) {
 	for _, want := range []string{
 		`unsupported record type "future-record" (first record 1; 2 occurrence(s))`,
 		`unsupported semantic block "image"`,
-		`unsupported semantic block "thinking"`,
+		`unsupported semantic block "redacted_thinking"`,
 		`unsupported semantic block "audio"`,
 		`unsupported tool result block "tool_use"`,
 		`unsupported text block field "a_extra"`,
@@ -264,7 +264,7 @@ func TestConversationExportFailureScanContinuesAfterMalformedRecord(t *testing.T
 func TestConversationExportSuccessfulLineageIgnoresInactiveUnsupportedContent(t *testing.T) {
 	raw := transferFixture(t,
 		transferMsg("u", "", "user", "question", ""),
-		transferMsg("inactive", "u", "assistant", []map[string]any{{"type": "thinking", "thinking": "private"}}, "end_turn"),
+		transferMsg("inactive", "u", "assistant", []map[string]any{{"type": "redacted_thinking", "data": "private"}}, "end_turn"),
 		transferMsg("active", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"),
 		map[string]any{"type": "unknown-sidechain", "isSidechain": true},
 	)
@@ -274,7 +274,7 @@ func TestConversationExportSuccessfulLineageIgnoresInactiveUnsupportedContent(t 
 	}
 	// Once any refusal occurs, the scan includes inactive parent branches too.
 	_, err = exportFixture(append(raw, []byte(`{"type":"future-record"}`+"\n")...))
-	if err == nil || !strings.Contains(err.Error(), `unsupported semantic block "thinking"`) {
+	if err == nil || !strings.Contains(err.Error(), `unsupported semantic block "redacted_thinking"`) {
 		t.Fatalf("failure scan missed inactive source content: %v", err)
 	}
 }
@@ -379,5 +379,111 @@ func TestConversationExportAttachmentDiagnosticsNameSubtypes(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "private-") {
 		t.Fatalf("attachment payload disclosed: %v", err)
+	}
+}
+
+func TestConversationExportContextAttachmentsAndThinking(t *testing.T) {
+	kinds := []string{"environment", "model", "deferred_tools_delta", "agent_listing_delta", "mcp_instructions_delta", "skill_listing", "auto_mode", "instructions", "session_context", "date", "credential_org", "prompt_snapshot"}
+	var records []map[string]any
+	parent := ""
+	for _, kind := range kinds {
+		records = append(records, map[string]any{"type": "attachment", "uuid": kind, "parentUuid": parent, "attachment": map[string]any{"type": kind, "content": "source-only-" + kind}})
+		parent = kind
+	}
+	records = append(records, transferMsg("u", parent, "user", "question", ""))
+	thinking := "retained-THOUGHT " + strings.Repeat("historical reasoning ", 5000)
+	a := transferMsg("a1", "u", "assistant", []map[string]any{{"type": "thinking", "thinking": thinking, "signature": "source-only-signature"}}, "")
+	a["message"].(map[string]any)["id"] = "group"
+	a["apiBlockIndex"] = 0
+	b := transferMsg("a2", "middle", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn")
+	b["message"].(map[string]any)["id"] = "group"
+	b["apiBlockIndex"] = 1
+	records = append(records, a,
+		map[string]any{"type": "attachment", "uuid": "middle", "parentUuid": "a1", "attachment": map[string]any{"type": "prompt_snapshot", "systemPrompt": []string{"source-only-prompt"}}}, b,
+		map[string]any{"type": "attachment", "uuid": "tail", "parentUuid": "a2", "attachment": map[string]any{"type": "model", "model": "source-only-model"}},
+	)
+	raw := transferFixture(t, records...)
+	out, err := exportFixture(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Leaf != "tail" || len(out.Messages) != 2 || !reflect.DeepEqual(out.Provenance, append(kinds, "middle", "tail")) {
+		t.Fatal("context attachments changed the message sequence or lost lineage provenance")
+	}
+	want := []ports.TransferBlock{{Type: "text", Text: "[Historical Claude thinking]\n" + thinking}, {Type: "text", Text: "reply"}}
+	if !reflect.DeepEqual(out.Messages[1].Blocks, want) || !reflect.DeepEqual(out.Messages[1].RecordIDs, []string{"a1", "a2"}) {
+		t.Fatal("thinking/text block grouping or content changed")
+	}
+	messages, _ := json.Marshal(out.Messages)
+	if bytes.Contains(messages, []byte("source-only-")) {
+		t.Fatal("source prompt/configuration/signature became destination messages")
+	}
+	sum := sha256.Sum256(raw)
+	if !bytes.Equal(out.RawSource, raw) || out.Digest != hex.EncodeToString(sum[:]) {
+		t.Fatal("source attachment payload or signature lost from private provenance")
+	}
+	if scan := scanClaudeTransferFailures(context.Background(), raw); !strings.HasSuffix(scan, "0 distinct finding(s).") {
+		t.Fatalf("scan disagrees with admission: %s", scan)
+	}
+	for _, tc := range []struct {
+		name string
+		edit func()
+		want string
+	}{
+		{"missing ancestry", func() { records[0]["parentUuid"] = "missing" }, "missing ancestor"},
+		{"unknown attachment", func() { records[0]["attachment"] = map[string]any{"type": "future-context"} }, "unsupported attachment record"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := records[0]
+			copy := make(map[string]any)
+			for k, v := range original {
+				copy[k] = v
+			}
+			defer func() { records[0] = copy }()
+			tc.edit()
+			if _, err := exportFixture(transferFixture(t, records...)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %s, got %v", tc.want, err)
+			}
+		})
+	}
+	// Even a provenance-only tail must belong to the selected native session.
+	tail := records[len(records)-1]
+	tail["sessionId"] = "foreign"
+	foreign, _ := json.Marshal(tail)
+	at := bytes.LastIndex(raw[:len(raw)-1], []byte{'\n'}) + 1
+	if _, err := exportFixture(append(append(bytes.Clone(raw[:at]), foreign...), '\n')); err == nil || !strings.Contains(err.Error(), "active leaf differs") {
+		t.Fatalf("foreign attachment tail accepted: %v", err)
+	}
+}
+
+func TestConversationExportThinkingValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		role  string
+		block string
+		want  string
+	}{
+		{"unsigned plaintext", "assistant", `{"type":"thinking","thinking":"fixture"}`, ""},
+		{"empty plaintext", "assistant", `{"type":"thinking","thinking":"","signature":""}`, ""},
+		{"missing plaintext", "assistant", `{"type":"thinking","signature":"private"}`, "invalid thinking block"},
+		{"null plaintext", "assistant", `{"type":"thinking","thinking": null }`, "invalid thinking block"},
+		{"invalid plaintext", "assistant", `{"type":"thinking","thinking":42}`, "invalid thinking block"},
+		{"null signature", "assistant", `{"type":"thinking","thinking":"private","signature":null}`, "invalid thinking signature"},
+		{"invalid signature", "assistant", `{"type":"thinking","thinking":"private","signature":{}}`, "invalid thinking signature"},
+		{"unknown field", "assistant", `{"type":"thinking","thinking":"private","future":"private"}`, `unsupported thinking block field "future"`},
+		{"wrong role", "user", `{"type":"thinking","thinking":"private"}`, "invalid thinking block"},
+		{"redacted", "assistant", `{"type":"redacted_thinking","data":"private"}`, "unsupported semantic block"},
+		{"nested result", "user", `{"type":"tool_result","tool_use_id":"t","content":[{"type":"thinking","thinking":"private"}]}`, `unsupported tool result block "thinking"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := transferBlocks(json.RawMessage("["+tc.block+"]"), tc.role)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private") {
+				t.Fatalf("want safe refusal %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

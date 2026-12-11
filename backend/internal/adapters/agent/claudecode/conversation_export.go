@@ -217,17 +217,21 @@ func exportClaudeLineageChecked(ctx context.Context, raw []byte, req ports.Conve
 			out.Provenance = append(out.Provenance, r.UUID)
 			continue
 		}
+		if r.UUID == out.Leaf && (r.SessionID != req.NativeSessionID || r.CWD != req.Workspace) {
+			return out, transferError("active leaf differs from selected task/account binding")
+		}
 		if r.Type == "attachment" {
-			return out, fmt.Errorf("%w at record %s", transferAttachmentError(r.Attachment), r.UUID)
+			if err := transferAttachmentError(r.Attachment); err != nil {
+				return out, fmt.Errorf("%w at record %s", err, r.UUID)
+			}
+			out.Provenance = append(out.Provenance, r.UUID)
+			continue
 		}
 		if _, err := time.Parse(time.RFC3339Nano, r.Timestamp); err != nil {
 			return out, transferError("missing or invalid timestamp at %s", r.UUID)
 		}
 		if r.Message.Role != r.Type {
 			return out, transferError("message role mismatch at %s", r.UUID)
-		}
-		if r.UUID == out.Leaf && (r.SessionID != req.NativeSessionID || r.CWD != req.Workspace) {
-			return out, transferError("active leaf differs from selected task/account binding")
 		}
 		blocks, err := transferBlocks(r.Message.Content, r.Type)
 		if err != nil {
@@ -360,6 +364,9 @@ func transferContentBlocks(raw json.RawMessage, role string, textOnly bool) ([]p
 		switch kind {
 		case "text":
 			allowed["text"] = true
+		case "thinking":
+			allowed["thinking"] = true
+			allowed["signature"] = true
 		case "tool_use":
 			for _, k := range []string{"id", "name", "input", "caller"} {
 				allowed[k] = true
@@ -391,6 +398,22 @@ func transferContentBlocks(raw json.RawMessage, role string, textOnly bool) ([]p
 		for _, key := range unknown {
 			failures = append(failures, transferError("unsupported %s block field %q", kind, key))
 		}
+		if kind == "thinking" {
+			var thinking, signature string
+			if role != "assistant" || !transferJSONString(fields["thinking"], &thinking) {
+				failures = append(failures, transferError("invalid thinking block"))
+				continue
+			}
+			if rawSignature, present := fields["signature"]; present && !transferJSONString(rawSignature, &signature) {
+				failures = append(failures, transferError("invalid thinking signature"))
+				continue
+			}
+			// Cross-provider reasoning/signatures are not replayable. Preserve
+			// plaintext as labelled history instead of native reasoning, which
+			// target model adapters may discard. The signature stays in RawSource.
+			out = append(out, ports.TransferBlock{Type: "text", Text: "[Historical Claude thinking]\n" + thinking})
+			continue
+		}
 		var block timelineBlock
 		if json.Unmarshal(rawBlock, &block) != nil {
 			failures = append(failures, transferError("invalid %s block encoding", kind))
@@ -410,6 +433,15 @@ func transferContentBlocks(raw json.RawMessage, role string, textOnly bool) ([]p
 		return nil, err
 	}
 	return out, nil
+}
+
+func transferJSONString(raw json.RawMessage, value *string) bool {
+	var decoded *string
+	if json.Unmarshal(raw, &decoded) != nil || decoded == nil {
+		return false
+	}
+	*value = *decoded
+	return true
 }
 
 func transferBlock(b timelineBlock, role string) (ports.TransferBlock, error) {
