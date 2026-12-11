@@ -123,13 +123,18 @@ func syncRepository(ctx context.Context, root *os.Root, directory string) error 
 	if err != nil {
 		return err
 	}
+	// Track all commit paths separately from those needing staging. A staged
+	// deletion is absent from the index and worktree, so git add cannot match it.
+	changed := map[string]bool{}
 	for _, name := range strings.Split(staged, "\x00") {
 		if name != "" && validPath(name) != nil {
 			return errors.New("unrelated files are staged. Commit or unstage them on this host before syncing memories")
 		}
+		if name != "" {
+			changed[name] = false
+		}
 	}
-	changed := map[string]bool{}
-	for _, args := range [][]string{{"diff", "--name-only", "-z"}, {"diff", "--cached", "--name-only", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
+	for _, args := range [][]string{{"diff", "--name-only", "-z"}, {"ls-files", "--others", "--exclude-standard", "-z"}} {
 		output, err := git(ctx, directory, args...)
 		if err != nil {
 			return err
@@ -141,16 +146,22 @@ func syncRepository(ctx context.Context, root *os.Root, directory string) error 
 		}
 	}
 	names := []string{}
-	for name := range changed {
+	toStage := []string{}
+	for name, needsStaging := range changed {
 		if err := checkPath(root, name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		names = append(names, name)
+		if needsStaging {
+			toStage = append(toStage, name)
+		}
 	}
 	if len(names) > 0 {
-		args := append([]string{"add", "-A", "--"}, names...)
-		if _, err := git(ctx, directory, args...); err != nil {
-			return err
+		if len(toStage) > 0 {
+			args := append([]string{"add", "-A", "--"}, toStage...)
+			if _, err := git(ctx, directory, args...); err != nil {
+				return err
+			}
 		}
 		staged, err = git(ctx, directory, "diff", "--cached", "--name-only", "-z")
 		if err != nil {

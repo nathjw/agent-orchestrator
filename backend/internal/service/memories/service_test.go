@@ -237,6 +237,58 @@ func TestBackgroundPushPullAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestSyncAlreadyStagedDeletion(t *testing.T) {
+	for _, scenario := range []string{"git rm", "retry failed commit", "staged deletion with edits"} {
+		t.Run(scenario, func(t *testing.T) {
+			svc, _, dir, peer := repoFixture(t)
+			before := runGit(t, dir, "rev-parse", "HEAD")
+			if scenario == "retry failed commit" {
+				if err := os.Remove(filepath.Join(dir, "MEMORY.md")); err != nil {
+					t.Fatal(err)
+				}
+				// Fail only the commit, after sync has staged the deletion.
+				runGit(t, dir, "config", "commit.gpgsign", "true")
+				runGit(t, dir, "config", "gpg.program", filepath.Join(t.TempDir(), "missing-signer"))
+				err := svc.Sync(t.Context(), "", dir)
+				if err == nil || !strings.Contains(err.Error(), "git commit failed") {
+					t.Fatalf("expected commit failure, got %v", err)
+				}
+				if runGit(t, dir, "rev-parse", "HEAD") != before {
+					t.Fatal("failed commit changed HEAD")
+				}
+				runGit(t, dir, "config", "commit.gpgsign", "false")
+			} else {
+				runGit(t, dir, "rm", "MEMORY.md")
+			}
+			if got := runGit(t, dir, "diff", "--cached", "--name-status"); got != "D\tMEMORY.md" {
+				t.Fatalf("expected staged deletion, got %q", got)
+			}
+			if scenario == "staged deletion with edits" {
+				write(t, dir, "fact.md", "new fact")
+			}
+			if err := svc.Sync(t.Context(), "", dir); err != nil {
+				t.Fatal(err)
+			}
+			if got := runGit(t, dir, "status", "--porcelain"); got != "" {
+				t.Fatalf("sync left changes: %s", got)
+			}
+			runGit(t, peer, "pull", "--ff-only")
+			if _, err := os.Stat(filepath.Join(peer, "MEMORY.md")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("deletion was not pushed: %v", err)
+			}
+			if runGit(t, peer, "rev-parse", "HEAD") != runGit(t, dir, "rev-parse", "HEAD") {
+				t.Fatal("remote and local commits differ")
+			}
+			if scenario == "staged deletion with edits" && runGit(t, peer, "show", "HEAD:fact.md") != "new fact" {
+				t.Fatal("new memory was not pushed")
+			}
+			status, err := svc.Collection(t.Context(), "")
+			if err != nil || status.SyncError != "" || status.LastSync == "" {
+				t.Fatalf("%+v %v", status, err)
+			}
+		})
+	}
+}
 func TestSyncPreservesUnrelatedChangesAndDivergentHistory(t *testing.T) {
 	svc, _, dir, peer := repoFixture(t)
 	write(t, dir, "secret.txt", "do not commit")
