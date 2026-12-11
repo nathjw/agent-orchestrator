@@ -13,7 +13,7 @@ const mergeStates = {
   off: { icon: Power, tone: "bg-muted text-muted-foreground", label: "taskAutoMerge.off" },
   pending: { icon: Clock3, tone: "bg-working/10 text-working", label: "taskAutoMerge.pending" },
   blocked: { icon: TriangleAlert, tone: "bg-warning/10 text-warning", label: "taskAutoMerge.blocked" },
-  merged: { icon: GitMerge, tone: "bg-success/10 text-success", label: "taskAutoMerge.merged" },
+  merged: { icon: GitMerge, tone: "bg-status-merged/10 text-status-merged", label: "taskAutoMerge.merged" },
 } as const satisfies Record<components["schemas"]["TaskAutoMergeResponse"]["state"], unknown>;
 
 function AutoMergeHelp() {
