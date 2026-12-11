@@ -238,3 +238,12 @@ The disposable authenticated fixture checks completed, running, failed and missi
 states, verifies that file content loads only on expansion, and captures the full
 saved file beyond the tool's selected lines. For a base-revision comparison, copy
 only the fixture scripts and set `AO_THIN_SMOKE_MEMORY_READS_BASELINE=1` as well.
+
+For prompt guidance settings, use a separate desktop checkout and its own `npm ci`.
+After `npm --prefix frontend run thin:package`, run
+`AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY=1 npm --prefix frontend run thin:smoke`.
+The fixture verifies host persistence, project inheritance, overrides and reset
+without launching agents. Copy the two guidance/smoke fixture scripts to the PR
+base checkout and add `AO_THIN_SMOKE_PROMPT_GUIDANCE_BASELINE=1` for before captures.
+Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory to retain the
+screenshots there. Both runs keep Electron sandboxing enabled and use scratch data.

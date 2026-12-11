@@ -1,3 +1,4 @@
+import { resolvePromptGuidance } from "./PromptGuidanceEditor";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -142,6 +143,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	const intake: TrackerIntakeConfig = config.trackerIntake ?? {};
 	const initialValues: ProjectSettingsDraft = {
  memoryDirectory: config.memoryDirectory ?? "",
+		promptGuidance: config.promptGuidance,
  additionalReviewers: config.additionalReviewers,
 		generalAgents: config.generalAgents ?? undefined,
 		displayName: project.name,
@@ -183,6 +185,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			? {
 					...scratchSupportedConfig(config),
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
+					promptGuidance: values.promptGuidance,
 					worker: {
 						...config.worker,
 						agent: values.workerAgent,
@@ -207,6 +210,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			: {
 					...config,
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
+					promptGuidance: values.promptGuidance,
 					defaultBranch: values.defaultBranch.trim() === DEFAULT_BRANCH_AUTO ? undefined : values.defaultBranch || undefined,
 					sessionPrefix: values.sessionPrefix || undefined,
 					worker: {
@@ -329,6 +333,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
 		reviewerWarning={reviewerTrustWarning} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
+		promptGuidance={settings?.promptGuidanceDefaults ? { scope: "project", inherited: resolvePromptGuidance(settings.promptGuidanceDefaults, settings.promptGuidance) } : undefined}
 		generalAgentPresets={settings?.generalAgents !== undefined ? { scope: "project", inherited: settings.generalAgents } : undefined}
 		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
 			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>

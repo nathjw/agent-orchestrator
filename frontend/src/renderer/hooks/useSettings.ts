@@ -18,6 +18,8 @@ export type HarnessDefault = Pick<components["schemas"]["HarnessDefault"], "disa
 export const settingsQueryKey = ["settings"] as const;
 
 export interface Settings {
+	promptGuidance?: components["schemas"]["PromptGuidance"];
+	promptGuidanceDefaults?: components["schemas"]["PromptGuidance"];
 	memoryDirectory?: string;
 	workQueueDefaultsSupported?: boolean;
 	generalAgents?: components["schemas"]["AgentPreset"][];
@@ -60,6 +62,8 @@ export function useSettings(hostId?: string, enabled = true) {
 			if (error) throw error;
 			return {
 				memoryDirectory: data?.memoryDirectory,
+				promptGuidance: data?.promptGuidance,
+				promptGuidanceDefaults: data?.promptGuidanceDefaults,
 				generalAgents: data?.generalAgents,
 				workQueueDefaultsSupported: data?.workQueueDefaultsSupported ?? false,
 				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,

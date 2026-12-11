@@ -551,3 +551,36 @@ inferring importance. Saved artifact evidence keeps its version; View latest,
 download and the existing version history remain available. Unregistered assets
 remain dependencies and are not promoted to results. Workflow status is current;
 historical answers retain their original wording.
+
+## Prompt guidance
+
+Host **Project defaults → Prompt guidance** controls advice for implementation and
+verification, code review, and planning outputs. These defaults live on that
+daemon and apply to every client and CLI session on it. They are independent of
+the desktop-only defaults for new project agent selections. Project **Settings →
+Agents → Prompt guidance** overrides each category. Empty or whitespace-only
+fields inherit: built-in guidance → host preference → project preference.
+Reset clears that category's override. The editor shows inherited text.
+
+Guidance replaces the advisory text for that category, not the role or workflow
+contract. Permissions, ownership, publishing authority, saved automatic-review
+and merge policy, review submission, and planning acceptance remain separately
+controlled. Existing worker/orchestrator project rules still apply. Task briefs
+add assignment-specific instructions; independent PR Review briefs also reach
+every reviewer phase. An implementation task's brief is not automatically copied
+to its native reviewers.
+
+Worker and task-agent instructions resolve current guidance on launch and when
+rebuilt on restore. Planning tasks receive planning guidance; implementation tasks
+receive implementation guidance. Native reviewers receive review guidance in each
+new task, including additional reviewers, primary drafts and synthesis, so reused
+reviewer conversations receive updated preferences. Editing settings never sends
+input to an already running turn or starts a review.
+
+`GET /api/v1/settings` exposes `promptGuidance` and `promptGuidanceDefaults`.
+`PUT /api/v1/settings/prompt-guidance` accepts
+`{"promptGuidance":{"review":"Focus on cancellation and data loss."}}`; it replaces
+host overrides, and `{"promptGuidance":{}}` restores all built-ins. Project config
+uses the same `promptGuidance` object, including through `ao project` config JSON.
+Each category allows at most 16 KiB of UTF-8 text without NUL characters. No files
+are read or commands executed to load this guidance.

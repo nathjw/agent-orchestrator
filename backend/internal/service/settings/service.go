@@ -24,6 +24,7 @@ import (
 
 // Store is the durable preference surface.
 type Store interface {
+	SetPromptGuidance(context.Context, domain.PromptGuidance, time.Time) error
 	SetMemoryDirectory(context.Context, string, time.Time) error
 	SetGeneralAgents(context.Context, []domain.AgentPreset, time.Time) error
 	GetAppSettings(ctx context.Context) (Snapshot, error)
@@ -35,6 +36,7 @@ type Store interface {
 
 // Snapshot is the current preference set.
 type Snapshot struct {
+	PromptGuidance         domain.PromptGuidance
 	MemoryDirectory        string
 	GeneralAgents          []domain.AgentPreset
 	HarnessDefaults        map[string]domain.HarnessDefault
@@ -273,6 +275,23 @@ func (s *Service) SetMemoryDirectory(ctx context.Context, directory string) (Sna
 		}
 	}
 	if err := s.store.SetMemoryDirectory(ctx, directory, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// PromptGuidance returns saved host overrides; callers resolve project inheritance.
+func (s *Service) PromptGuidance(ctx context.Context) (domain.PromptGuidance, error) {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return snapshot.PromptGuidance, err
+}
+
+// SetPromptGuidance validates and replaces the host overrides.
+func (s *Service) SetPromptGuidance(ctx context.Context, guidance domain.PromptGuidance) (Snapshot, error) {
+	if err := guidance.Validate(); err != nil {
+		return Snapshot{}, apierr.Invalid("PROMPT_GUIDANCE_INVALID", err.Error(), nil)
+	}
+	if err := s.store.SetPromptGuidance(ctx, guidance, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

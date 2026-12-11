@@ -71,6 +71,7 @@ type Launcher interface {
 
 // LaunchSpec is the engine's request to (re)launch a reviewer for one pass.
 type LaunchSpec struct {
+	ReviewGuidance    string
 	ReviewBrief       string
 	Independent       bool
 	InternalOnly      bool
@@ -168,6 +169,7 @@ type reviewerRuntime interface {
 // runtime. The reviewer reuses the worker's worktree (a fresh session worktree
 // would branch off the default branch and so would not contain the PR changes).
 type agentLauncher struct {
+	guidance   func(context.Context, domain.ProjectID) (string, error)
 	agentCLI   *agentcli.Broker
 	reviewers  ports.ReviewerResolver
 	runtime    reviewerRuntime
@@ -192,6 +194,22 @@ type agentAuthResolver interface {
 
 // LauncherOption configures reviewer launcher behavior.
 type LauncherOption func(*agentLauncher)
+
+// WithPromptGuidance resolves host/project advice for each new task and restore.
+func WithPromptGuidance(resolve func(context.Context, domain.ProjectID) (string, error)) LauncherOption {
+	return func(l *agentLauncher) { l.guidance = resolve }
+}
+
+func (l *agentLauncher) withGuidance(ctx context.Context, spec LaunchSpec) (LaunchSpec, error) {
+	if l.guidance != nil {
+		text, err := l.guidance(ctx, spec.ProjectID)
+		if err != nil {
+			return spec, fmt.Errorf("read review guidance: %w", err)
+		}
+		spec.ReviewGuidance = text
+	}
+	return spec, nil
+}
 
 // WithAgentCLITransport connects reviewer shell commands to their scoped IPC.
 func WithAgentCLITransport(b *agentcli.Broker) LauncherOption {
@@ -374,6 +392,11 @@ func (l *agentLauncher) prepareInvocation(ctx context.Context, spec LaunchSpec) 
 	if err := ctx.Err(); err != nil {
 		return ports.ReviewInvocation{}, err
 	}
+	var err error
+	spec, err = l.withGuidance(ctx, spec)
+	if err != nil {
+		return ports.ReviewInvocation{}, err
+	}
 	inv := l.invocation(spec)
 	if strings.TrimSpace(l.dataDir) == "" {
 		return ports.ReviewInvocation{}, fmt.Errorf("reviewer prompt data directory is required")
@@ -506,6 +529,10 @@ func (l *agentLauncher) Spawn(ctx context.Context, spec LaunchSpec) (LaunchResul
 }
 
 func (l *agentLauncher) RestoreTerminal(ctx context.Context, spec LaunchSpec) (LaunchResult, error) {
+	spec, err := l.withGuidance(ctx, spec)
+	if err != nil {
+		return LaunchResult{}, err
+	}
 	inv, err := l.prepareIdleInvocation(spec)
 	if err != nil {
 		return LaunchResult{}, err

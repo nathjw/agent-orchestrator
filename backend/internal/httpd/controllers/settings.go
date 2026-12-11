@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
@@ -15,6 +16,7 @@ import (
 
 // SettingsService is the controller-facing preferences contract.
 type SettingsService interface {
+	SetPromptGuidance(context.Context, domain.PromptGuidance) (settingssvc.Snapshot, error)
 	SetMemoryDirectory(context.Context, string) (settingssvc.Snapshot, error)
 	SetGeneralAgents(context.Context, []domain.AgentPreset) (settingssvc.Snapshot, error)
 	Get(ctx context.Context) (settingssvc.Snapshot, error)
@@ -39,6 +41,7 @@ type SettingsController struct {
 // Register mounts the settings routes.
 func (c *SettingsController) Register(r chi.Router) {
 	r.Get("/settings", c.get)
+	r.Put("/settings/prompt-guidance", c.setPromptGuidance)
 	r.Patch("/settings/memory-directory", c.setMemoryDirectory)
 	r.Put("/settings/general-agents", c.setGeneralAgents)
 	r.Patch("/settings/session-interface", c.setSessionInterface)
@@ -187,6 +190,8 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 	}
 	offering := c.Svc.Offering()
 	return SettingsResponse{
+		PromptGuidance:             snapshot.PromptGuidance,
+		PromptGuidanceDefaults:     domain.DefaultPromptGuidance(),
 		MemoryDirectory:            snapshot.MemoryDirectory,
 		WorkQueueDefaultsSupported: true,
 		GeneralAgents:              nonNilGeneralAgents(snapshot.GeneralAgents),
@@ -256,4 +261,34 @@ func (c *SettingsController) setMemoryDirectory(w http.ResponseWriter, r *http.R
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setPromptGuidance(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/settings/prompt-guidance")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 128*1024)
+	guidance, err := readPromptGuidanceRequest(r)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	snapshot, err := c.Svc.SetPromptGuidance(r.Context(), guidance)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func readPromptGuidanceRequest(r *http.Request) (domain.PromptGuidance, error) {
+	var req UpdatePromptGuidanceRequest
+	if err := decodeJSONStrict(r, &req); err != nil {
+		return domain.PromptGuidance{}, apierr.Invalid("INVALID_JSON", "Invalid prompt guidance body", nil)
+	}
+	if req.PromptGuidance == nil {
+		return domain.PromptGuidance{}, apierr.Invalid("PROMPT_GUIDANCE_REQUIRED", "promptGuidance is required; use {} to restore defaults", nil)
+	}
+	return *req.PromptGuidance, nil
 }

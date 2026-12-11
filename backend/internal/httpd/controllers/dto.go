@@ -4044,7 +4044,9 @@ type SetConversationTitleResponse struct {
 
 // SettingsResponse is the daemon-owned preference set.
 type SettingsResponse struct {
-	MemoryDirectory string `json:"memoryDirectory"`
+	PromptGuidance         domain.PromptGuidance `json:"promptGuidance"`
+	PromptGuidanceDefaults domain.PromptGuidance `json:"promptGuidanceDefaults"`
+	MemoryDirectory        string                `json:"memoryDirectory"`
 	// WorkQueueDefaultsSupported advertises project work-item default persistence.
 	WorkQueueDefaultsSupported bool `json:"workQueueDefaultsSupported,omitempty"`
 	// GeneralAgents are named host defaults; projects may override this list.
@@ -4755,6 +4757,11 @@ type GuideTopicParam struct {
 // UpdateMemoryDirectoryRequest chooses or clears the host memory folder.
 type UpdateMemoryDirectoryRequest struct {
 	MemoryDirectory *string `json:"memoryDirectory"`
+}
+
+// UpdatePromptGuidanceRequest replaces host overrides; {} restores built-in defaults.
+type UpdatePromptGuidanceRequest struct {
+	PromptGuidance *domain.PromptGuidance `json:"promptGuidance"`
 }
 
 // SessionMemoryContextResponse resolves the current configured memory folder,

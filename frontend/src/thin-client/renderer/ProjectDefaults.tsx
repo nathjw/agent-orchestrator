@@ -71,7 +71,8 @@ export function ProjectDefaults({
 			)}
 			{defaults.data && settings ? (
 				<ProjectSettingsEditor
-					initialValues={{ ...defaults.data, generalAgents: settings.generalAgents }}
+					initialValues={{ ...defaults.data, generalAgents: settings.generalAgents, promptGuidance: settings.promptGuidance }}
+					promptGuidance={settings.promptGuidanceDefaults ? { scope: "host", inherited: settings.promptGuidanceDefaults } : undefined}
 					generalAgentPresets={settings.generalAgents !== undefined ? { scope: "global" } : undefined}
 					onSaveState={onSaveState}
 					section="agents"
@@ -89,12 +90,17 @@ export function ProjectDefaults({
 					modelHostId={hostId}
 					renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 					save={async (values) => {
+						if (values.promptGuidance !== undefined && JSON.stringify(values.promptGuidance) !== JSON.stringify(settings.promptGuidance)) {
+							const { error } = await clientForHost(hostId).PUT("/api/v1/settings/prompt-guidance", { body: { promptGuidance: values.promptGuidance } });
+							if (error) throw apiErrorException(error);
+							await queryClient.invalidateQueries({ queryKey: ["settings", hostId] });
+						}
 						if (values.generalAgents !== undefined && JSON.stringify(values.generalAgents) !== JSON.stringify(settings.generalAgents)) {
 							const { error } = await clientForHost(hostId).PUT("/api/v1/settings/general-agents", { body: { generalAgents: values.generalAgents } });
 							if (error) throw apiErrorException(error);
 							await queryClient.invalidateQueries({ queryKey: ["settings", hostId] });
 						}
-						const { generalAgents: _generalAgents, ...roleDefaults } = values;
+						const { generalAgents: _generalAgents, promptGuidance: _promptGuidance, ...roleDefaults } = values;
 						saveProjectDefaults(hostId, roleDefaults);
 						queryClient.setQueryData(key, roleDefaults);
 						return { values };

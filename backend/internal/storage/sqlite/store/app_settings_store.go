@@ -18,6 +18,7 @@ import (
 // AppSettings is the durable preference set. Field-compatible with
 // service/settings.Snapshot, which the daemon wiring adapts.
 type AppSettings struct {
+	PromptGuidance  domain.PromptGuidance
 	MemoryDirectory string
 	GeneralAgents   []domain.AgentPreset
 	HarnessDefaults map[string]domain.HarnessDefault
@@ -47,7 +48,12 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	if err := json.Unmarshal([]byte(row.GeneralAgents), &generalAgents); err != nil {
 		return AppSettings{}, fmt.Errorf("read general agents: %w", err)
 	}
+	var guidance domain.PromptGuidance
+	if err := json.Unmarshal([]byte(row.PromptGuidance), &guidance); err != nil {
+		return AppSettings{}, fmt.Errorf("read prompt guidance: %w", err)
+	}
 	return AppSettings{
+		PromptGuidance:  guidance,
 		MemoryDirectory: row.MemoryDirectory, GeneralAgents: generalAgents,
 		HarnessDefaults: defaults,
 		// Normalized on read: a value written by a build that knows a mode this
@@ -140,4 +146,18 @@ func (s *Store) SetMemoryDirectory(ctx context.Context, directory string, now ti
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.qw.SetMemoryDirectory(ctx, gen.SetMemoryDirectoryParams{MemoryDirectory: directory, UpdatedAt: now})
+}
+
+// SetPromptGuidance replaces host advice while preserving unrelated preferences.
+func (s *Store) SetPromptGuidance(ctx context.Context, guidance domain.PromptGuidance, now time.Time) error {
+	if err := guidance.Validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(guidance)
+	if err != nil {
+		return err
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.qw.SetPromptGuidance(ctx, gen.SetPromptGuidanceParams{PromptGuidance: string(data), UpdatedAt: now})
 }

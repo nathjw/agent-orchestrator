@@ -36,3 +36,6 @@ UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
 
 -- name: SetMemoryDirectory :exec
 UPDATE app_settings SET memory_directory = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetPromptGuidance :exec
+UPDATE app_settings SET prompt_guidance = ?, updated_at = ? WHERE id = 1;
