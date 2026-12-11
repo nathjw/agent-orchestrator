@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -271,5 +272,34 @@ func TestFullTransferModelSelectionHasValidationEnvelope(t *testing.T) {
 	response := serveConversations(&transferModelRefusalService{}, httptest.NewRequest(http.MethodPatch, "/sessions/p1-1/conversation/settings", bytes.NewBufferString(`{"model":"different"}`)))
 	if response.Code != http.StatusBadRequest || !bytes.Contains(response.Body.Bytes(), []byte("CHAT_TRANSFER_MODEL_FIXED")) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestProviderSwitchRoutePreservesLateExportDiagnostic(t *testing.T) {
+	const diagnostic = "Claude full transfer refused: unsupported record type \"future-record\"\nSource compatibility scan: fixture finding"
+	for _, withMessage := range []bool{false, true} {
+		requestBody := `{"targetHarness":"deepseek-harness","transferMode":"full"}`
+		if withMessage {
+			requestBody = `{"targetHarness":"deepseek-harness","transferMode":"full","message":{"text":"continue","clientMessageId":"late-refusal"}}`
+		}
+		refusal := &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: diagnostic, Cause: errors.New(diagnostic)}
+		svc := &fakeConversationService{switchErr: fmt.Errorf("wrapped: %w", refusal)}
+		req := httptest.NewRequest(http.MethodPost, "/sessions/p1-1/provider-switch", bytes.NewBufferString(requestBody))
+		req = req.WithContext(context.WithValue(req.Context(), middleware.RequestIDKey, "late-transfer-request"))
+		rec := serveConversations(svc, req)
+		var got struct {
+			Message   string `json:"message"`
+			Code      string `json:"code"`
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusBadRequest || got.Code != "PROVIDER_SWITCH_unsupported" || got.Message != diagnostic || got.RequestID != "late-transfer-request" {
+			t.Fatalf("late refusal became generic: status=%d body=%s", rec.Code, rec.Body)
+		}
+		if svc.sent.Text != "" || rec.Header().Get("X-AO-Provider-Switched") != "" {
+			t.Fatal("refused transfer sent a turn or was marked switched")
+		}
 	}
 }

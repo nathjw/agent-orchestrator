@@ -80,6 +80,9 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 		source = append(source, raw...)
 		source = append(source, '\n')
 	}
+	mode, _ := json.Marshal(map[string]any{"type": "mode", "mode": "normal", "sessionId": nativeID})
+	source = append(source, mode...)
+	source = append(source, '\n')
 	if err := os.WriteFile(filepath.Join(dir, nativeID+".jsonl"), source, 0o600); err != nil {
 		t.Fatal(err)
 	}

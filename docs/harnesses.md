@@ -118,10 +118,13 @@ images, unrecognized attachments, redacted/encrypted reasoning, external persist
 references and unknown semantic blocks refuse the full transfer. A resource
 limit (256 MiB source, 32 MiB record) also refuses rather than truncates. Earlier
 summarized provider switches cannot establish a complete original lineage.
-Claude's shutdown may append bookkeeping such as `last-prompt` and `cost-state`.
+Claude's shutdown may append bookkeeping such as `last-prompt`, `cost-state` and
+the saved session `mode`.
 AO accepts this only when the captured source remains an exact byte prefix and
 the exporter proves that no history record was appended. The complete stopped
 snapshot becomes the immutable bundle; rewrites and new history still refuse.
+Export refusals after shutdown keep their provider-switch error code and
+compatibility diagnostic in the API response.
 Claude remains active or is restored when preparation fails; no summary is
 silently substituted. Resolve the reason or explicitly select summarized handoff.
 

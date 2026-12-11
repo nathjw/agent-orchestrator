@@ -358,7 +358,7 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	} else {
 		settled, exportErr := exporter.ExportConversation(operationCtx, ports.ChatResumeConfig{ProviderConversationID: source.conv.ProviderConversationID(), WorkspacePath: startCfg.WorkspacePath, Env: startCfg.Env})
 		if exportErr != nil {
-			return restore(exportErr)
+			return restore(&domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: exportErr.Error(), Cause: exportErr})
 		}
 		if settled.Digest != exported.Digest && !transferBookkeepingAppend(exported, settled) {
 			return restore(fmt.Errorf("full transfer source changed after capture; retry from the settled boundary"))
