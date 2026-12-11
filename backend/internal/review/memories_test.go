@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 func TestReviewerMemoryOptInLaunchRefreshRestore(t *testing.T) {
