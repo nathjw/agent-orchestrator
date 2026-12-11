@@ -304,3 +304,20 @@ the base checkout and set `AO_THIN_SMOKE_DSH_COMPACTION_BASELINE=1` for comparab
 before captures. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to the session artifact directory.
 The fixture uses synthetic HTTP responses; real DSH/model validation is the
 separate opt-in check documented in [Harnesses](harnesses.md#manual-dsh-compaction).
+
+For memory create/update rows, add `AO_THIN_SMOKE_MEMORY_WRITES=1` to the
+memory-read fixture above. It exercises native creates, shell edits and a Python
+heredoc with `Path` aliases and conditional index writes, including running,
+failed and unavailable-file states. Add `AO_THIN_SMOKE_MEMORY_READS_BASELINE=1`
+for captures from the PR base with the updated fixture copied over.
+
+Memory write detection is best effort and limited to the configured host/project
+memory directory. It recognizes native file write/edit arguments, structured file
+changes, apply-patch Add/Update headers, shell redirects, `tee`, `sed -i`, and
+literal Python `Path.write_text`/`write_bytes` or writable `open` calls. Python
+supports simple path aliases and `/` joins; literal shell/patch calls inside
+`functions.exec` are also recognized. It does not execute scripts, inspect external
+script files, resolve dynamic expressions, or infer writes from output or prose.
+Create/update labels require explicit operation evidence; ambiguous writes use
+“Wrote memory”. The enclosing tool status does not prove each conditional request
+ran. Expansion shows the current saved file and retains the original tool call.

@@ -701,6 +701,8 @@ export function activityPlan(activity: ConversationActivity): ConversationPlan |
 export interface ConversationActivity {
 	/** Renderer-derived file reads under the current host/project memory folder. */
 	memoryRead?: { paths: string[]; sessionId: string };
+	/** Best-effort write requests; status belongs to the enclosing tool call. */
+	memoryWrite?: { paths: string[]; sessionId: string; operation: "create" | "update" | "write" };
 	/** Thin timeline only: correlated tool rows retained in message Details. */
 	messageTools?: ConversationActivity[];
 	presentation?: components["schemas"]["MessagePresentation"];

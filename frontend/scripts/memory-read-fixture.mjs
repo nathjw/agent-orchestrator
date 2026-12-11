@@ -2,6 +2,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 export const memoryReadFocus = process.env.AO_THIN_SMOKE_MEMORY_READS_ONLY === "1";
+const writes = process.env.AO_THIN_SMOKE_MEMORY_WRITES === "1";
 const dsh = process.env.AO_THIN_SMOKE_MEMORY_READS_DSH === "1";
 const baseline = process.env.AO_THIN_SMOKE_MEMORY_READS_BASELINE === "1";
 const markdownBaseline = process.env.AO_THIN_SMOKE_MEMORY_MARKDOWN_BASELINE === "1";
@@ -26,6 +27,18 @@ export function memoryReadConversation() {
   read.summary="read";
   read.detail={toolKind:"other",input:{type:"tool-call",id:read.id,name:"read",arguments:JSON.stringify({file_path:"/fixture/memories/user-preferences.md"})},output:read.detail.output};
  }
+ if(writes){
+  const source=snapshot.activities[1];
+  source.detail={command:"python3 - <<'PY'\nfrom pathlib import Path\nroot=Path('/fixture/memories')\n(root/'user-preferences.md').write_text('Prefer focused tests.')\np=root/'MEMORY.md'\ns=p.read_text()\nif 'preferences' not in s: p.write_text(s+'Preferences')\nPY",output:source.detail.output};
+  source.summary="Save preferences";
+  snapshot.activities.splice(1,0,
+   {...source,id:"memory-create",activityKind:"file_change",detail:{files:[{path:"/fixture/memories/new-preference.md",status:"added",additions:1,deletions:0}]}},
+   {...source,id:"memory-update",detail:{command:"sed -i 's/old/new/' /fixture/memories/existing-preference.md"}},
+  );
+  snapshot.activities.forEach((item,index)=>item.sequence=index+2);
+  snapshot.messages.at(-1).sequence=6;
+  snapshot.latestSequence=6;
+ }
  return snapshot;
 }
 export function serveMemoryReadFixture(path,send) {
@@ -44,31 +57,42 @@ export async function verifyMemoryReads({app,page,expect,evidence}) {
  for(const state of ["completed","running","failed","unavailable"]){
   phase=state;fileReads=0;await page.reload();
   await expect(page.getByText("Check my saved preferences before updating the project.",{exact:true})).toBeVisible();
-  const row=page.getByTestId("memory-read-row");
+  const row=page.getByTestId(writes?"memory-write-row":"memory-read-row").last();
   if(!baseline){
    await expect(row).toBeVisible();
-   await expect(row.getByRole("button").first()).toContainText(state==="running"?"Reading memory":state==="failed"?"Memory read failed":"Read memory");
+   await expect(row.getByRole("button").first()).toContainText(writes?(state==="running"?"Writing memory":state==="failed"?"Memory write failed":"Wrote memory"):(state==="running"?"Reading memory":state==="failed"?"Memory read failed":"Read memory"));
    assert.equal(fileReads,0,"file contents fetched before expansion");
+   if(writes){
+    await expect(page.getByTestId("memory-write-row")).toHaveCount(3);
+    if(state==="completed"){
+     await expect(page.getByRole("button",{name:"Created memory new-preference.md"})).toBeVisible();
+     await expect(page.getByRole("button",{name:"Updated memory existing-preference.md"})).toBeVisible();
+    }
+   }
   }
-  await page.screenshot({path:join(evidence,`memory-read-${side}-${state}.png`)});
+  await page.screenshot({path:join(evidence,`memory-${writes?"write":"read"}-${side}-${state}.png`)});
   if(state==="completed"||state==="unavailable"){
    if(baseline){
     await page.getByRole("button",{name:/Worked for/}).click();
     const group = page.getByRole("button",{name:/Explored|tool calls|Read 2 files/});
     if (await group.count()) await group.first().click();
+    if(writes){
+     const nested=page.getByRole("button",{name:/^Ran 2 tool calls/});
+     if(await nested.count()) await nested.click();
+    }
     await page.locator('[data-chat-activity-id="memory-read"]').getByRole("button").first().click();
    }else{
     await row.getByRole("button").first().click();
     if(state==="completed"){
-     await expect(row.getByRole("status")).toBeVisible();
-     await page.screenshot({path:join(evidence,`memory-read-${side}-loading.png`)});
+     await expect(row.getByRole("status").first()).toBeVisible();
+     await page.screenshot({path:join(evidence,`memory-${writes?"write":"read"}-${side}-loading.png`)});
     }
-    if(state==="unavailable")await expect(row.getByRole("alert")).toBeVisible();
-    else await expect(row.getByText(/This section comes from the full saved file/)).toBeVisible();
+    if(state==="unavailable")await expect(row.getByRole("alert").first()).toBeVisible();
+    else await expect(row.getByText(/This section comes from the full saved file/).first()).toBeVisible();
     assert.ok(fileReads>0);
    }
-   await page.screenshot({path:join(evidence,`memory-read-${side}-${state}-expanded.png`)});
-   if(state==="completed"&&!baseline&&!markdownBaseline){
+   await page.screenshot({path:join(evidence,`memory-${writes?"write":"read"}-${side}-${state}-expanded.png`)});
+   if(state==="completed"&&!baseline&&!markdownBaseline&&!writes){
     await expect(row.getByRole("heading",{name:"User preferences"})).toBeVisible();
     await expect(row.getByText("focused tests",{exact:true})).toBeVisible();
     await expect(row.getByText(/metadata:/)).toHaveCount(0);
