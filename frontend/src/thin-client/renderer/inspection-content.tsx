@@ -106,7 +106,7 @@ export function InspectionContent({
 	const section = (label: string, value: string) => (
 		<section className="mt-4" key={label}>
 			<h3 className="mb-2 text-xs font-medium text-muted-foreground">{label}</h3>
-			<pre className="whitespace-pre-wrap break-words font-mono text-xs leading-6">{value}</pre>
+			<pre className="select-text whitespace-pre-wrap break-words font-mono text-xs leading-6">{value}</pre>
 		</section>
 	);
 	const inputText = pretty(input);
@@ -139,7 +139,7 @@ export function InspectionContent({
 			</div>
 			{showRaw ? (
 				raw != null ? (
-					<pre className="mt-4 whitespace-pre-wrap break-words rounded-md bg-muted/30 p-4 font-mono text-xs leading-6">
+					<pre className="mt-4 select-text whitespace-pre-wrap break-words rounded-md bg-muted/30 p-4 font-mono text-xs leading-6">
 						{JSON.stringify(raw, null, 2)}
 					</pre>
 				) : (
