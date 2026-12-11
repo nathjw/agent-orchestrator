@@ -43,6 +43,30 @@ describe("memory reads", () => {
  it("recognizes ACP read categories and locations without a named tool", () => {
   expect(activityMemoryFiles(activity({ toolKind: "read", locations: [{path: "/memories/preferences.md"}] }, "mcp_tool"), "/memories", "/workspace")).toEqual(["/memories/preferences.md"]);
  });
+ it.each([
+  { summary: "read", detail: { toolKind: "other", input: { file_path: "/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md" } } },
+  { detail: { toolName: "read", arguments: '{"file_path":"/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md"}' } },
+  { detail: { providerToolName: "read", input: '{"file_path":"/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md"}' } },
+  { detail: { toolKind: "other", input: { type: "tool-call", id: "call_d1319087e8ca9b7097d51226", name: "read", arguments: '{"file_path":"/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md"}' } } },
+ ])("recognizes DSH read arguments: %j", ({summary, detail}) => {
+  const read = { ...activity(detail, "mcp_tool"), summary: summary ?? "Agent tool" };
+  expect(activityMemoryFiles(read, "/data/claude-memories", "/workspace")).toEqual(["/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md"]);
+ });
+ it.each(['{"file_path":', 'null', '[]', 'true', '"/memories/preferences.md"'])("ignores malformed or non-object encoded arguments: %s", input => {
+  expect(activityMemoryFiles(activity({toolName:"read",input}, "mcp_tool"), "/memories", "/workspace")).toEqual([]);
+ });
+ it.each([
+  {input:{type:"tool-result",name:"read",arguments:'{"file_path":"/memories/preferences.md"}'}},
+  {input:{type:"tool-call",name:"write",arguments:'{"file_path":"/memories/preferences.md"}'}},
+  {toolName:"read",server:"remote-files",arguments:'{"file_path":"/memories/preferences.md"}'},
+  {toolName:"write",input:{type:"tool-call",name:"read",arguments:'{"file_path":"/memories/preferences.md"}'}},
+ ])("does not infer reads from results, writes, or remote MCP inputs: %j", detail => {
+  expect(activityMemoryFiles(activity(detail, "mcp_tool"), "/memories", "/workspace")).toEqual([]);
+ });
+ it("does not treat a descriptive ACP title as a read tool name", () => {
+  const read = {...activity({toolKind:"other",input:{file_path:"/memories/preferences.md"}}, "mcp_tool"),summary:"read this memory later"};
+  expect(activityMemoryFiles(read, "/memories", "/workspace")).toEqual([]);
+ });
  it("requires a configured directory", () => {
   expect(activityMemoryFiles(activity({ command: "cat /memories/preferences.md" }), "", "/workspace")).toEqual([]);
  });

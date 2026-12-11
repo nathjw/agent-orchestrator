@@ -14,7 +14,7 @@ function wrapper({ children }: { children: ReactNode }) {
  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: {retry:false} } }));
  return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }
-beforeEach(() => get.mockReset());
+beforeEach(() => { get.mockReset(); });
 it("loads the full saved file only on expansion and retains tool output", async () => {
  get.mockResolvedValue({ data: { path: "/memories/user.md", content: "Saved full memory\n<script>unsafe()</script>" } });
  render(<MemoryReadRow activity={activity} hostId="source-host"><p>Original partial output</p></MemoryReadRow>, { wrapper });
@@ -73,4 +73,22 @@ it("uses the owning worker's memory folder for review conversations without gues
  await waitFor(()=>expect(result.current.items[0]).toMatchObject({memoryRead:{sessionId:"worker",paths:["/memories/user.md"]}}));
  expect(result.current.items[1]).toBe(relative);
  expect(get).toHaveBeenCalledWith("host","/api/v1/sessions/{sessionId}/memory-context",expect.objectContaining({params:{path:{sessionId:"worker"}}}));
+});
+
+it.each(["native-envelope", "acp-replay"])("detects a DSH %s read on its source host before loading the saved file", async shape => {
+ const path = "/data/claude-memories/OctopusDeploy/no-posting-without-explicit-instruction.md";
+ const call = {type:"tool-call",id:"call_d1319087e8ca9b7097d51226",name:"read",arguments:JSON.stringify({file_path:path})};
+ const read: ConversationActivity = {...activity,activityKind:"mcp_tool",memoryRead:undefined,summary:"read",detail:{toolKind:"other",input:shape==="native-envelope"?call:{file_path:path}}};
+ const snapshot = {...chatFixtureEmpty,sessionId:"dsh-task",harness:"deepseek-harness",items:[read]};
+ get.mockImplementation(async(_host:string,endpoint:string)=>({data:endpoint.endsWith("/memory-context")?{directory:"/data/claude-memories",workspacePath:"/work"}:{content:"Full saved DSH memory"}}));
+ function DetectedRead() {
+  const annotated = useMemoryReads(snapshot,"dsh-host").items[0] as ConversationActivity;
+  return annotated.memoryRead ? <MemoryReadRow activity={annotated} hostId="dsh-host">Original tool output</MemoryReadRow> : null;
+ }
+ render(<DetectedRead/>,{wrapper});
+ const row = await screen.findByRole("button",{name:"Read memory no-posting-without-explicit-instruction.md"});
+ expect(get.mock.calls.every(call=>call[1].endsWith("/memory-context"))).toBe(true);
+ fireEvent.click(row);
+ expect(await screen.findByText("Full saved DSH memory")).toBeVisible();
+ expect(get).toHaveBeenCalledWith("dsh-host","/api/v1/sessions/{sessionId}/memory-file",expect.objectContaining({params:{path:{sessionId:"dsh-task"},query:{path}}}));
 });
