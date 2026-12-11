@@ -50,6 +50,7 @@ func TestConversationExportPreservesBookkeeping(t *testing.T) {
 		initial string
 		updated string
 	}{
+		{"mode", `{"type":"mode","mode":"normal","sessionId":"native"}`, `{"type":"mode","mode":"coordinator","sessionId":"native","uuid":"mode-setting"}`},
 		{"session-owner", `{"type":"session-owner","accountUuid":"account-one","organizationUuid":"org-one","sessionId":"native"}`, `{"type":"session-owner","accountUuid":"account-two","organizationUuid":"org-one","sessionId":"native"}`},
 		{"atis-latch", `{"type":"atis-latch","atis":"fixture-one","sessionId":"native"}`, `{"type":"atis-latch","atis":"fixture-two","sessionId":"native"}`},
 		{"tools-used", `{"type":"tools-used","tools":["Read"],"sessionId":"native"}`, `{"type":"tools-used","tools":["Read","Bash"],"sessionId":"native","uuid":"inventory"}`},
@@ -71,6 +72,9 @@ func TestConversationExportPreservesBookkeeping(t *testing.T) {
 				out, err := exportFixture(raw)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if scan := scanClaudeTransferFailures(context.Background(), raw); !strings.HasSuffix(scan, "0 distinct finding(s).") {
+					t.Fatalf("bookkeeping incorrectly reported: %s", scan)
 				}
 				if !reflect.DeepEqual(out.Messages, want.Messages) || out.Leaf != want.Leaf || !reflect.DeepEqual(out.Provenance, want.Provenance) {
 					t.Fatal("native bookkeeping changed the exported conversation or active lineage")
@@ -490,7 +494,7 @@ func TestConversationExportThinkingValidation(t *testing.T) {
 
 func TestConversationExportHistoryByteBoundary(t *testing.T) {
 	history := transferFixture(t, transferMsg("u", "", "user", "question", ""), transferMsg("a", "u", "assistant", []map[string]any{{"type": "text", "text": "reply"}}, "end_turn"))
-	bookkeeping := []byte("{\"type\":\"last-prompt\",\"lastPrompt\":\"question\"}\n{\"type\":\"cost-state\",\"totalCostUSD\":1}\n")
+	bookkeeping := []byte("{\"type\":\"last-prompt\",\"lastPrompt\":\"question\"}\n{\"type\":\"cost-state\",\"totalCostUSD\":1}\n{\"type\":\"mode\",\"mode\":\"normal\",\"sessionId\":\"native\"}\n")
 	for _, crlf := range []bool{false, true} {
 		t.Run(map[bool]string{false: "LF", true: "CRLF"}[crlf], func(t *testing.T) {
 			prefix := bytes.Clone(history)

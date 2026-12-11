@@ -26,10 +26,14 @@ type transferDriver struct {
 	exportErr, importErr, preflightErr error
 	exports, imports                   int
 	changeSource                       bool
+	settledExportErr                   error
 }
 
 func (d *transferDriver) ExportConversation(context.Context, ports.ChatResumeConfig) (ports.ConversationExport, error) {
 	d.exports++
+	if d.exports > 1 && d.settledExportErr != nil {
+		return ports.ConversationExport{}, d.settledExportErr
+	}
 	out := d.source
 	if d.settledSource != nil && d.exports > 1 {
 		out = *d.settledSource
@@ -445,5 +449,34 @@ func TestFullTransferSettledBookkeeping(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFullTransferLateExportRefusalPreservesDetailsAndSource(t *testing.T) {
+	h, d, _ := newTransferHarness(t)
+	problem := errors.New("Claude full transfer refused: unsupported record type \"future-record\"\nSource compatibility scan: fixture finding")
+	d.settledExportErr = problem
+	before, err := h.st.ConversationForSession(t.Context(), testSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, switched, err := h.svc.SwitchProviderAndSend(t.Context(), testSession, strictTransferRequest(), ports.ChatUserMessage{Text: "continue", Origin: domain.MessageOriginHuman, ClientMessageID: "late-refusal"})
+	var refusal *domain.ProviderSwitchError
+	if switched || !errors.As(err, &refusal) || refusal.Kind != domain.ProviderSwitchRefusalUnsupported || refusal.Detail != problem.Error() || !errors.Is(err, problem) {
+		t.Fatalf("late refusal lost its classification or diagnostic: switched=%v err=%v", switched, err)
+	}
+	if d.exports != 2 || d.imports != 0 {
+		t.Fatalf("exports=%d imports=%d", d.exports, d.imports)
+	}
+	record, _, err := h.st.GetSession(t.Context(), testSession)
+	if err != nil || record.Harness != domain.HarnessClaudeCode {
+		t.Fatal("source owner changed", err)
+	}
+	after, err := h.st.ConversationForSession(t.Context(), testSession)
+	if err != nil || after.ActiveBranchID != before.ActiveBranchID {
+		t.Fatal("failed transfer published a branch", err)
+	}
+	if _, err := h.svc.Controller(testSession); err != nil {
+		t.Fatal("source was not restored", err)
 	}
 }

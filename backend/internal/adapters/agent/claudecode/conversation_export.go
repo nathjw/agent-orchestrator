@@ -328,7 +328,7 @@ func transferLineageRecord(kind string) bool {
 
 func transferBookkeepingRecord(kind string) bool {
 	switch kind {
-	case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner", "atis-latch", "tools-used", "cost-state":
+	case "api-request", "api-request-blob", "api-request-shape", "file-history-snapshot", "queue-operation", "summary", "custom-title", "ai-title", "last-prompt", "agent-name", "agent-color", "pr-link", "session-owner", "atis-latch", "tools-used", "cost-state", "mode":
 		return true
 	}
 	return false
