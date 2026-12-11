@@ -32,13 +32,13 @@ actual tokenization depends on the harness/model.
 
 | Route | Before bytes | After bytes | Approx. after tokens |
 | --- | ---: | ---: | ---: |
-| Implementation | 33,280 | 7,304 | 1,826 |
+| Implementation | 33,280 | 7,352 | 1,838 |
 | Planning | 30,706 | 5,269 | 1,318 |
 | PR Review | 30,375 | 5,327 | 1,332 |
 | Orchestrator | 27,032 | 5,869 | 1,468 |
 | Additional task agent | 17,227 | 4,357 | 1,090 |
 | Standalone | 16,240 | 3,936 | 984 |
-| Queue implementation | 35,137 | 9,161 | 2,291 |
+| Queue implementation | 35,137 | 9,209 | 2,303 |
 
 The queue's initial user brief also stops duplicating its saved standing workflow.
 Saved queue provenance still controls whether publishing authority is appended.
