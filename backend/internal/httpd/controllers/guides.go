@@ -4,15 +4,17 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
-	"github.com/go-chi/chi/v5"
 )
 
 // GuidesController serves the daemon build's static guide catalog, not arbitrary files.
 type GuidesController struct{}
 
+// Register mounts the read-only guide catalog and topic routes.
 func (c *GuidesController) Register(r chi.Router) {
 	r.Get("/guides", c.list)
 	r.Get("/guides/{topic}", c.read)
