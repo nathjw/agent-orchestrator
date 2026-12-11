@@ -1,3 +1,5 @@
+import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
+import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { normalizeWorkItemSettings } from "./work-item-defaults";
 import { TaskCostLimitSummary } from "../../renderer/components/TaskCostLimit";
@@ -231,16 +233,23 @@ function WorkQueueEditor({items,dependenciesSupported,hasMore,draft,onDraftChang
  const unsupportedAttachments=!attachmentsSupported&&(files.attachments.length>0||Boolean(initial?.attachments?.length));
  const uploadFiles=(selected:Iterable<File>)=>{if(!attachmentDisabled)void files.addFiles(selected);};
  const save=()=>onSave(title.trim(),prompt,laneId,normalizeWorkItemSettings(settings),requestId,isDraft,category,dependencyIds,attachmentsSupported?files.attachments.map(file=>file.stagedPath?{path:file.stagedPath}:{name:file.name,mimeType:file.mimeType,data:file.data}):undefined);
- return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="absolute inset-0 z-20 flex flex-col bg-background">
-  <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-6 py-3"><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2><Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button></div>
-  <div className="min-h-0 flex-1 overflow-auto px-6 py-8"><div className="mx-auto w-full max-w-(--ao-chat-max-width) space-y-6">
-   <div><h3 className="text-xl font-medium">What do you want to work on?</h3><p className="mt-2 text-sm text-muted-foreground">{isDraft?"Drafts stay saved until you mark them as pending.":"The orchestrator starts a new lead with this prompt when its lane is free."}</p></div>
-   <RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/>
+ const [dependenciesOpen,setDependenciesOpen]=useState(Boolean(dependencyIds.length||initial?.dependents?.length));
+ return <div role="dialog" aria-modal="true" aria-label={initial?"Work item":"New work item"} onKeyDown={event=>{if(event.key==="Escape"&&!busy)close();}} className="@container absolute inset-0 z-20 flex min-w-0 flex-col bg-background">
+  <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/50 px-6 py-3">
+   <div className="flex items-center gap-3"><Columns2 aria-hidden="true" className="size-4 text-muted-foreground"/><h2 className="text-sm font-medium">{initial?readOnly?"Saved work item":"Edit work item":"New work item"}</h2></div>
+   <Button variant="quiet" size="icon-sm" aria-label="Close work item" disabled={busy} onClick={close}><X/></Button>
+  </header>
+  <div className="min-h-0 flex-1 overflow-auto px-6 py-6 @min-[64rem]:px-8 @min-[64rem]:py-8">
+   <div className="mx-auto grid w-full max-w-6xl min-w-0 gap-8 @min-[64rem]:grid-cols-[minmax(0,1fr)_24rem] @min-[64rem]:gap-10">
+    <div className="min-w-0 space-y-6">
+     <div><h3 className="text-xl font-medium tracking-tight">{readOnly?title||"Work item details":"What do you want to work on?"}</h3><p className="mt-2 text-sm leading-relaxed text-muted-foreground">{readOnly?"Review the brief and settings saved with this item.":"Describe the outcome. Choose how the work gets done."}</p><RaisedByAgent agent={initial?.raisedByAgent} hostId={hostId} projectId={projectId}/></div>
+     <div className="rounded-xl border border-border/60 bg-muted/20 p-4"><TaskWorkflowFields hostId={hostId} value={settings} disabled={readOnly||busy} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/></div>
    <label className="block space-y-2 text-sm"><span>Title <span className="text-muted-foreground">(optional)</span></span><Input aria-label="Work item title" autoFocus={!readOnly} readOnly={readOnly} disabled={busy} maxLength={120} value={title} onChange={event=>{const title=event.target.value;setForm(current=>({...current,title}));}} placeholder="A short name for this work item"/></label>
-   <div className="space-y-2"><label className="flex items-center gap-3 text-sm">Category<select aria-label="Work item category" className="rounded-md border border-border bg-background px-3 py-1.5" disabled={readOnly||busy||!categorySupported} value={category} onChange={event=>{const category=event.target.value as Category;setForm(current=>({...current,category}));}}>{Object.entries(categoryLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>{!categorySupported&&<p className="text-xs text-muted-foreground">Update this host’s daemon to set work item categories.</p>}</div>
-   <div onDragOver={event=>{if(!attachmentDisabled&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();uploadFiles(Array.from(event.dataTransfer.files));}}} className="space-y-3">
-   <textarea onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="min-h-44 w-full resize-y rounded-xl border border-border bg-muted/15 p-4 text-sm leading-relaxed outline-none focus:border-primary/40"/>
-   <div className="flex flex-wrap items-center gap-2">
+     <section aria-label="Work brief" className="space-y-2">
+      <div className="flex items-center justify-between"><label htmlFor="work-item-prompt" className="text-sm font-medium">{settings.taskType==="pr_review"?"Review brief":"Brief"}</label><span className="text-xs text-muted-foreground">Required</span></div>
+   <div onDragOver={event=>{if(!attachmentDisabled&&event.dataTransfer.types.includes("Files"))event.preventDefault();}} onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();uploadFiles(Array.from(event.dataTransfer.files));}}} className="overflow-hidden rounded-xl border border-border bg-background focus-within:border-ring/50 focus-within:ring-2 focus-within:ring-ring/10">
+   <textarea id="work-item-prompt" onPaste={event=>{const selected=Array.from(event.clipboardData.files);if(selected.length&&!attachmentDisabled){event.preventDefault();uploadFiles(selected);}}} aria-label="Work item prompt" readOnly={readOnly||busy} value={prompt} maxLength={102400} onChange={event=>{const prompt=event.target.value;setForm(current=>({...current,prompt}));}} placeholder="Describe the change or issue to work on…" className="block min-h-64 w-full resize-y bg-transparent p-4 text-sm leading-relaxed outline-none"/>
+   <div className="flex flex-wrap items-center gap-2 px-3 empty:hidden">
     {files.attachments.map(file=><div key={file.id} className="flex max-w-full items-center gap-2 rounded-md border border-border px-2 py-1.5 text-xs">
      {file.dataUrl&&<AttachmentThumbnail src={file.dataUrl} name={file.name}/>}
      <AttachmentFileText name={file.name} bytes={file.bytes}/>
@@ -248,12 +257,19 @@ function WorkQueueEditor({items,dependenciesSupported,hasMore,draft,onDraftChang
     </div>)}
     {files.pendingAttachments.map(file=><div key={file.id} className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3 animate-spin"/>{file.name}<Button variant="quiet" size="icon-sm" aria-label={`Cancel ${file.name}`} onClick={()=>files.cancelPending(file.id)}><X/></Button></div>)}
    </div>
-   {!readOnly&&<><input ref={picker} type="file" multiple hidden aria-label="Work item attachments" disabled={attachmentDisabled} onChange={event=>{uploadFiles(Array.from(event.target.files??[]));event.target.value="";}}/><div className="flex items-center gap-3"><Button type="button" variant="quiet" size="sm" disabled={attachmentDisabled} onClick={()=>picker.current?.click()}><Paperclip/>Attach files</Button><p className="text-xs text-muted-foreground">{attachmentsSupported?"Drop or paste files, or choose up to 8 files. 50 MB per file, 100 MB total.":"Update this host’s daemon to attach files to work items."}</p></div></>}
-   {files.error&&<p role="alert" className="text-sm text-destructive">{files.error}</p>}
+   {!readOnly&&<><input ref={picker} type="file" multiple hidden aria-label="Work item attachments" disabled={attachmentDisabled} onChange={event=>{uploadFiles(Array.from(event.target.files??[]));event.target.value="";}}/><div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/50 bg-muted/20 px-3 py-2"><Button type="button" variant="quiet" size="sm" disabled={attachmentDisabled} onClick={()=>picker.current?.click()}><Paperclip/>Attach files</Button><p className="text-xs text-muted-foreground">{attachmentsSupported?"Drop or paste files, or choose up to 8 files. 50 MB per file, 100 MB total.":"Update this host’s daemon to attach files to work items."}</p></div></>}
+   {files.error&&<p role="alert" className="px-4 pb-3 text-sm text-destructive">{files.error}</p>}
    </div>
-   <fieldset disabled={readOnly||busy} className="space-y-5 disabled:opacity-75">
-    <div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={isDraft} disabled={!draftSupported} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">{draftSupported?"Draft items stay editable and won’t start while the queue is running.":"Update this host’s daemon to save draft items."}</p></div>
-    <section aria-label="Dependencies" className="space-y-3 text-sm">
+     </section>
+     <fieldset disabled={readOnly||busy} className="min-w-0 space-y-4 disabled:opacity-75">
+      <SettingsSection title="Queue placement" grouped>
+    <div className="settings-content-row flex flex-wrap items-center justify-between gap-4 text-sm"><label className="flex min-w-0 flex-1 items-center justify-between gap-3">Lane<select aria-label="Work item lane" className="min-w-0 max-w-[70%] rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{initial?.state==="completed"?<option value={laneId}>Completed</option>:lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
+   <div className="settings-content-row space-y-2"><label className="flex items-center justify-between gap-3 text-sm">Category<select aria-label="Work item category" className="rounded-md border border-border bg-background px-3 py-1.5" disabled={readOnly||busy||!categorySupported} value={category} onChange={event=>{const category=event.target.value as Category;setForm(current=>({...current,category}));}}>{Object.entries(categoryLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>{!categorySupported&&<p className="text-xs text-muted-foreground">Update this host’s daemon to set work item categories.</p>}</div>
+    <div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4 accent-primary" checked={isDraft} disabled={!draftSupported} onChange={event=>{const isDraft=event.target.checked;setForm(current=>({...current,isDraft}));}}/>Draft</label><p className="mt-1 text-xs text-muted-foreground">{draftSupported?"Draft items stay editable and won’t start while the queue is running.":"Update this host’s daemon to save draft items."}</p></div>
+      </SettingsSection>
+    <details className="group rounded-xl border border-border/60" open={dependenciesOpen} onToggle={event=>setDependenciesOpen(event.currentTarget.open)}>
+     <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90"/>Dependencies<span className="ml-auto text-xs font-normal text-muted-foreground">{dependencyIds.length?`${dependencyIds.length} required`:"Optional"}</span></summary>
+     <section aria-label="Dependencies" className="space-y-3 px-4 pb-4 text-sm">
      <h4 className="font-medium">Depends on</h4>
      <p className="text-xs text-muted-foreground">This item waits until every dependency is completed. Dependencies can be in any lane. Cancelled work does not count as completed.</p>
      {dependencyIds.length===0&&<p className="text-xs text-muted-foreground">No dependencies</p>}
@@ -262,12 +278,25 @@ function WorkQueueEditor({items,dependenciesSupported,hasMore,draft,onDraftChang
      {!dependenciesSupported&&<p className="text-xs text-muted-foreground">Update this host’s daemon to edit dependencies.</p>}
      {hasMore&&!readOnly&&<p className="text-xs text-muted-foreground">The queue shows its most recent 1,000 items. Existing dependencies outside this list are retained.</p>}
      <QueueRelations dependents={initial?.dependents} showEmpty/>
-    </section>
-    <div className="flex flex-wrap items-center gap-5 text-sm"><label className="flex items-center gap-2">Lane<select aria-label="Work item lane" className="rounded-md border border-border bg-background px-3 py-1.5" value={laneId} onChange={event=>{const laneId=event.target.value;setForm(current=>({...current,laneId}));}}>{initial?.state==="completed"?<option value={laneId}>Completed</option>:lanes.map(lane=><option key={lane.id} value={lane.id}>{lane.name}</option>)}</select></label></div>
-    <WorkItemSettingsFields settings={settings} setSettings={setSettings} hostId={hostId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
-   </fieldset>
-   {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-   <div className="flex items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":"Settings are saved with this item. Later project changes won’t alter it."}</p><div className="flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||files.preparing||unsupportedAttachments||(!categorySupported&&category!=="other")||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div></div>
-  </div></div>
+    </section></details>
+     </fieldset>
+    </div>
+    <aside aria-label="Execution settings" className="min-w-0 space-y-5">
+     <div><h3 className="text-sm font-medium">Execution settings</h3><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{readOnly?"The configuration used for this work item.":"Saved with this item. Changes here apply only to this work."}</p></div>
+     <fieldset disabled={readOnly||busy} className="min-w-0 space-y-5 disabled:opacity-75">
+      <WorkItemSettingsFields showWorkflow={false} settings={settings} setSettings={setSettings} hostId={hostId} autoMergeSupported={autoMergeSupported} onValidityChange={setSettingsValid}/>
+     </fieldset>
+    </aside>
+   </div>
+  </div>
+  <footer className="shrink-0 border-t border-border/60 bg-background px-6 py-3 @min-[64rem]:px-8">
+   <div className="mx-auto max-w-6xl space-y-3">
+    {error&&<p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+     <p className="min-w-0 flex-1 basis-48 text-xs leading-relaxed text-muted-foreground">{readOnly?"These launch settings are retained with the work item.":isDraft?"Drafts stay editable and won’t start until marked as pending.":"Ready to run when the queue is running, the lane is free, and dependencies are complete."}</p>
+     <div className="ml-auto flex shrink-0 gap-2"><Button variant="quiet" disabled={busy} onClick={close}>{readOnly?"Close":"Cancel"}</Button>{!readOnly&&<Button disabled={busy||files.preparing||unsupportedAttachments||(!categorySupported&&category!=="other")||(isDraft&&!draftSupported)||!prompt.trim()||!settingsValid} onClick={save}>{busy?<LoaderCircle className="animate-spin"/>:<Plus/>}{initial?"Save changes":isDraft?"Save draft":"Add to queue"}</Button>}</div>
+    </div>
+   </div>
+  </footer>
  </div>;
 }

@@ -675,7 +675,12 @@ it("saves dependencies from another lane and keeps them in an unsent draft",asyn
  data.items.push(make("cross-lane",{title:"Cross lane foundation",laneId:"b"}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Work item"}));
  const editor=within(screen.getByRole("dialog",{name:"New work item"}));
+ const disclosure=editor.getByText("Dependencies",{exact:true}).closest("summary")!;
+ expect(disclosure.parentElement).not.toHaveAttribute("open");
+ await user.click(disclosure);
  await user.selectOptions(editor.getByRole("combobox",{name:"Add dependency"}),"cross-lane");
+ await user.click(disclosure);
+ expect(disclosure).toHaveTextContent("1 required");
  expect(useWorkQueueDraftStore.getState().drafts[JSON.stringify(["host","p"])].dependencyIds).toEqual(["cross-lane"]);
  await user.type(editor.getByRole("textbox",{name:"Work item prompt"}),"Build on foundation");
  await user.click(editor.getByRole("button",{name:"Add to queue"}));
@@ -688,6 +693,7 @@ it("retains dependencies outside the queue page and explicitly removes them",asy
  mocks.get.mockImplementation(async(path:string)=>({data:path.endsWith("/{itemId}")?{item:saved}:data}));
  const user=await setup();await user.click(screen.getByRole("button",{name:"Implement first"}));
  const editor=within(screen.getByRole("dialog",{name:"Work item"}));
+ expect(editor.getByText("Dependencies",{exact:true}).closest("details")).toHaveAttribute("open");
  expect(editor.getByText(/Older prerequisite · Completed/)).toBeVisible();
  expect(editor.getByText(/Next work \(Pending\)/)).toBeVisible();
  expect(within(editor.getByRole("combobox",{name:"Add dependency"})).queryByRole("option",{name:/Implement first/})).not.toBeInTheDocument();

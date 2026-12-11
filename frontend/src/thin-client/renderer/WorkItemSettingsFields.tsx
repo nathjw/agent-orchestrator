@@ -1,3 +1,5 @@
+import { SettingsSection } from "../../renderer/components/settings/SettingsSection";
+import { ChevronRight } from "../../renderer/components/app-icons";
 import { TaskWorkflowFields } from "../../renderer/components/TaskWorkflowFields";
 import { useTaskTypes, workflowValid } from "../../renderer/hooks/useTaskTypes";
 import { TaskCostLimitField } from "../../renderer/components/TaskCostLimit";
@@ -14,14 +16,15 @@ import { ProjectRolePermissions } from "../../renderer/components/settings/Proje
 export type WorkItemSettings = components["schemas"]["WorkQueueSettings"];
 type Settings = WorkItemSettings;
 
-export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange}: {
- settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
+export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSupported,onValidityChange,showWorkflow=true}: {
+ showWorkflow?:boolean;settings:Settings;setSettings:(update:(current:Settings)=>Settings)=>void;hostId:string;autoMergeSupported:boolean;onValidityChange:(valid:boolean)=>void;
 }) {
  const types=useTaskTypes(hostId);
  const type=settings.taskType??"implementation";
  const eligibility=types.data?.find(option=>option.type===type)?.eligibility;
  const implementation=type==="implementation";
  const review=Boolean(eligibility?.requestedPrReview);
+ const [additionalOpen,setAdditionalOpen]=useState(Boolean(settings.additionalReviewers?.length));
  const [costValid,setCostValid]=useState(true);
  const [additionalValid,setAdditionalValid]=useState(true);
  const [leadValid,setLeadValid]=useState(true);const [reviewerValid,setReviewerValid]=useState(true);const [presetsValid,setPresetsValid]=useState(true);
@@ -29,18 +32,33 @@ export function WorkItemSettingsFields({settings,setSettings,hostId,autoMergeSup
  useEffect(()=>onValidityChange(valid),[valid,onValidityChange]);
  const patch=(change:Partial<Settings>)=>setSettings(current=>({...current,...change}));
  return <>
- <TaskWorkflowFields hostId={hostId} value={settings} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/>
- <TaskCostLimitField inline value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/>
-  <label className="flex items-center gap-2 text-sm">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label>
-    <div className="rounded-xl bg-muted/20 p-4"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
-     const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
-     return {...current,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
-    })}/></div>
-    <details className="rounded-xl bg-muted/20 p-4"><summary className="cursor-pointer text-sm font-medium">Task agents <span className="font-normal text-muted-foreground">· {settings.taskAgents.length} named profiles</span></summary><div className="mt-4"><GeneralAgentPresetsEditor title="Task agents" description="Available by name to this lead and its agent tabs. Agents are started when requested." value={settings.taskAgents} scope="global" hostId={hostId} onValidityChange={setPresetsValid} onChange={next=>setSettings(current=>({...current,taskAgents:(typeof next==="function"?next(current.taskAgents):next)??[]}))}/></div></details>
-    {(implementation||review)&&<div className="rounded-xl bg-muted/20 p-4">{implementation?<label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={settings.autoReview} onChange={event=>patch({autoReview:event.target.checked})}/>Automatic review</label>:<p className="text-sm font-medium">Requested automatic review</p>}<p className="mt-1 text-xs text-muted-foreground">{review?"Review the saved target once; retain passive tracking after completion.":"Review the lead’s PR before advancing the lane."}</p>{(settings.autoReview||review)&&<div className="mt-4"><QueueRole role="reviewer" label="Reviewer" value={settings.reviewer} hostId={hostId} onValidityChange={setReviewerValid} onChange={update=>setSettings(current=>({...current,reviewer:update(current.reviewer)}))}/><AdditionalReviewersEditor value={settings.additionalReviewers??[]} hostId={hostId} onValidityChange={setAdditionalValid} onChange={update=>setSettings(current=>{const additionalReviewers=update(current.additionalReviewers??[]);return {...current,additionalReviewers:additionalReviewers.length?additionalReviewers:undefined};})}/></div>}</div>}
-    {implementation&&<div className="rounded-xl bg-muted/20 p-4"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={Boolean(settings.autoMerge)} disabled={!autoMergeSupported} onChange={event=>patch({autoMerge:event.target.checked})}/>Auto merge</label><p className="mt-1 text-xs text-muted-foreground">{autoMergeSupported?"Squash merge when ready. Keep this lane occupied until all PRs are merged.":"Update this host’s daemon to enable automatic merging."}</p></div>}
+ {showWorkflow&&<TaskWorkflowFields hostId={hostId} value={settings} onChange={value=>setSettings(current=>({...current,...value,autoReview:false,autoMerge:false}))}/>}
+ <SettingsSection title="Lead agent" grouped>
+  <div className="settings-content-row"><QueueRole role="worker" label="Lead" value={{harness:settings.lead.agent??"",agentConfig:settings.lead.agentConfig??{}}} hostId={hostId} onValidityChange={setLeadValid} onChange={update=>setSettings(current=>{
+   const lead=update({harness:current.lead.agent??"",agentConfig:current.lead.agentConfig});
+   return {...current,lead:{agent:lead.harness,agentConfig:lead.agentConfig}};
+  })}/></div>
+  <label className="settings-content-row flex items-center justify-between gap-3 text-sm">Interface<select aria-label="Lead interface" className="rounded-md border border-border bg-background px-3 py-1.5" value={settings.mode} onChange={event=>patch({mode:event.target.value as Settings["mode"]})}><option value="chat">Chat UI</option><option value="tui">Terminal UI</option></select></label>
+  <div className="settings-content-row"><TaskCostLimitField value={settings.maxCostUsd} onChange={value=>patch({maxCostUsd:value ?? undefined})} onValidityChange={setCostValid}/></div>
+ </SettingsSection>
+ <details className="group rounded-xl border border-border/60">
+  <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-4 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90"/>Task agents<span className="ml-auto text-xs font-normal text-muted-foreground">{settings.taskAgents.length} profiles</span></summary>
+  <div className="p-4 pt-1"><GeneralAgentPresetsEditor title="Task agents" description="Available by name to this lead and its agent tabs. Agents are started when requested." value={settings.taskAgents} scope="global" hostId={hostId} onValidityChange={setPresetsValid} onChange={next=>setSettings(current=>({...current,taskAgents:(typeof next==="function"?next(current.taskAgents):next)??[]}))}/></div>
+ </details>
+ {(implementation||review)&&<SettingsSection title={review?"Reviewers":"Review & merge"} grouped>
+  <div className="settings-content-row">{implementation?<label className="flex items-center gap-2 text-sm font-medium"><input className="size-4 accent-primary" type="checkbox" checked={settings.autoReview} onChange={event=>patch({autoReview:event.target.checked})}/>Automatic review</label>:<p className="text-sm font-medium">Requested automatic review</p>}<p className="mt-1 text-xs leading-relaxed text-muted-foreground">{review?"Review the saved target once; retain passive tracking after completion.":"Review the lead’s PR before advancing the lane."}</p></div>
+  {(settings.autoReview||review)&&<>
+   <div className="settings-content-row"><QueueRole role="reviewer" label="Reviewer" value={settings.reviewer} hostId={hostId} onValidityChange={setReviewerValid} onChange={update=>setSettings(current=>({...current,reviewer:update(current.reviewer)}))}/></div>
+   <details className="group" open={additionalOpen} onToggle={event=>setAdditionalOpen(event.currentTarget.open)}>
+    <summary className="settings-content-row flex cursor-pointer list-none items-center gap-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 text-muted-foreground transition-transform group-open:rotate-90"/>Additional reviewers<span className="ml-auto text-xs text-muted-foreground">{settings.additionalReviewers?.length||"Optional"}</span></summary>
+    <AdditionalReviewersEditor value={settings.additionalReviewers??[]} hostId={hostId} onValidityChange={setAdditionalValid} onChange={update=>setSettings(current=>{const additionalReviewers=update(current.additionalReviewers??[]);return {...current,additionalReviewers:additionalReviewers.length?additionalReviewers:undefined};})}/>
+   </details>
+  </>}
+  {implementation&&<div className="settings-content-row"><label className="flex items-center gap-2 text-sm font-medium"><input className="size-4 accent-primary" type="checkbox" checked={Boolean(settings.autoMerge)} disabled={!autoMergeSupported} onChange={event=>patch({autoMerge:event.target.checked})}/>Auto merge</label><p className="mt-1 text-xs leading-relaxed text-muted-foreground">{autoMergeSupported?"Squash merge when ready. Keep this lane occupied until all PRs are merged.":"Update this host’s daemon to enable automatic merging."}</p></div>}
+ </SettingsSection>}
  </>;
 }
+
 export function QueueRole({role,label,value,hostId,onChange,onValidityChange,compact=false}: {compact?:boolean;role:"worker"|"reviewer";label:string;value:Settings["reviewer"];hostId:string;onChange:(update:(current:Settings["reviewer"])=>Settings["reviewer"])=>void;onValidityChange:(value:boolean)=>void}) {
  const agents=useAgentReadinessQuery(true,hostId);const config=value.agentConfig??{};const harness=value.harness??"";
  // Model selection also clears mode and may apply an effort default in the same
