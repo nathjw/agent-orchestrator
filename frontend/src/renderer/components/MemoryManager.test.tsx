@@ -107,6 +107,42 @@ it("rechecks a cached host collection before opening a project's new folder", as
  expect(screen.getByRole("dialog", { name: "Project memories" })).toBeVisible();
  expect(mocks.get).toHaveBeenCalledWith("/api/v1/memories/file", { params: { query: { projectId: "project-a", directory: "/new-project-memories", path: "MEMORY.md" } } });
 });
+it("keeps cached host files inaccessible after a rejected opening scope refresh until recovery", async () => {
+ const cache = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: Infinity } } });
+ const queryKey = ["memories", "host-a", "project-a"];
+ cache.setQueryData(queryKey, { ...mocks.root });
+ mocks.root = { ...mocks.root, scope: "project", directory: "/new-project-memories" };
+ mocks.get.mockResolvedValueOnce({ error: { message: "Project folder unavailable" } });
+ setup("project-a", cache);
+ expect(await screen.findByText("Project folder unavailable")).toBeVisible();
+ expect(screen.queryByRole("button", { name: "MEMORY.md · Index" })).not.toBeInTheDocument();
+ expect(screen.queryByRole("button", { name: "New memory" })).not.toBeInTheDocument();
+ expect(screen.queryByRole("textbox", { name: "Memory Markdown" })).not.toBeInTheDocument();
+ fireEvent.keyDown(screen.getByRole("dialog"), { key: "s", ctrlKey: true });
+ expect(mocks.get).toHaveBeenCalledTimes(1);
+ expect(mocks.put).not.toHaveBeenCalled();
+ expect(mocks.post).not.toHaveBeenCalled();
+
+ await act(async () => { await cache.refetchQueries({ queryKey }); });
+ fireEvent.change(await openIndex(), { target: { value: "project draft" } });
+ expect(mocks.get).toHaveBeenCalledWith("/api/v1/memories/file", { params: { query: { projectId: "project-a", directory: "/new-project-memories", path: "MEMORY.md" } } });
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/memories/file", { body: expect.objectContaining({ projectId: "project-a", directory: "/new-project-memories", content: "project draft" }) }));
+});
+it("preserves a validated collection and unsaved draft through later refresh failures", async () => {
+ const { cache } = setup("project-a");
+ const editor = await openIndex();
+ fireEvent.change(editor, { target: { value: "keep this draft" } });
+ mocks.get.mockRejectedValueOnce(new Error("Refresh unavailable"));
+ await act(async () => { await cache.refetchQueries({ queryKey: ["memories", "host-a", "project-a"] }); });
+ expect(await screen.findByText("Refresh unavailable")).toBeVisible();
+ expect(screen.getByRole("textbox", { name: "Memory Markdown" })).toBe(editor);
+ expect(editor).toHaveValue("keep this draft");
+ expect(mocks.blocker?.enableBeforeUnload).toBe(true);
+ expect(mocks.put).not.toHaveBeenCalled();
+ await userEvent.click(screen.getByRole("button", { name: "Save" }));
+ await waitFor(() => expect(mocks.put).toHaveBeenCalledWith("/api/v1/memories/file", { body: expect.objectContaining({ projectId: undefined, directory: "/memories", content: "keep this draft" }) }));
+});
 it("uses a distinct project root for edits and explicit Git sync", async () => {
  mocks.root = { ...mocks.root, scope: "project", directory: "/project-memories", repository: true };
  setup("project-a"); fireEvent.change(await openIndex(), { target: { value: "project fact" } });

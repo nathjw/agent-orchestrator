@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -72,7 +72,14 @@ export function MemoryEditor({ target: { hostId, projectId: requestedProjectId }
  });
  // A menu can reopen immediately after settings changed. Do not expose a
  // cached collection for editing until this opening confirms its current root.
- const root = collection.isFetchedAfterMount ? collection.data : undefined;
+ // Failed refetches also set isFetchedAfterMount and retain cached data.
+ const refreshedSuccessfully = collection.isFetchedAfterMount && collection.isSuccess;
+ const [scopeValidated, setScopeValidated] = useState(false);
+ useEffect(() => {
+  if (refreshedSuccessfully) setScopeValidated(true);
+ }, [refreshedSuccessfully]);
+ // Once confirmed, keep the opened collection/draft through later failures.
+ const root = scopeValidated || refreshedSuccessfully ? collection.data : undefined;
  // Inherited and physically shared folders are managed at host scope, even
  // when opened from a project's menu. The daemon decides physical identity.
  const projectId = root?.scope === "host" ? undefined : requestedProjectId;
@@ -238,7 +245,7 @@ export function MemoryEditor({ target: { hostId, projectId: requestedProjectId }
        <Button variant="secondary" disabled={!canWrite || dirty} onClick={() => void sync()}><RefreshCw aria-hidden="true" className={busy && operation === "sync" ? "animate-spin" : undefined} />{t("memories.manager.sync")}</Button>
       </> : <><Info aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><p className="flex-1 text-xs leading-relaxed text-muted-foreground">{t("memories.manager.privateRepo")}</p></>}
      </div>
-    </> : <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">{t("memories.manager.configure")}</div>}
+    </> : <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">{t(collection.error ? "memories.manager.loadFailed" : "memories.manager.configure")}</div>}
    </DialogContent>
   </Dialog>
   <ConfirmDialog open={Boolean(confirmation)} title={t(confirmation?.delete ? "memories.manager.deleteTitle" : "memories.manager.confirm")} description={confirmation?.text} confirmLabel={t(confirmation?.delete ? "memories.manager.deleteConfirm" : "memories.manager.discard")} cancelLabel={t("memories.manager.keepEditing")} destructive onConfirm={() => { const action = confirmation?.accept; setConfirmation(null); action?.(); }} onOpenChange={open => { if (!open) leaveConfirmation(); }} />
