@@ -1,4 +1,5 @@
-/* Keep the Markdown structure, with colors inherited from the active AO theme. */
+/* Shared document defaults for files, artifacts, history, thumbnails and inspection.
+   Keep the compact artifact scale, with colors inherited from the active AO theme. */
 .markdown-body.ao-markdown {
 	--fontStack-sansSerif: var(--font-family-base);
 	--fontStack-monospace: var(--font-family-mono);
@@ -26,8 +27,8 @@
 	margin-inline: auto;
 	padding: var(--space-8) var(--space-6) var(--space-10);
 	font-family: var(--font-family-base);
-	font-size: 16px;
-	line-height: 1.65;
+	font-size: 14px;
+	line-height: 1.58;
 }
 
 /* Expanded artifact readers can opt out of the reading-width limit. */
@@ -36,25 +37,26 @@
 }
 
 .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) {
-	margin-top: 1.6em;
-	margin-bottom: 0.65em;
+	margin-top: 0.875rem;
+	margin-bottom: 0.375rem;
 	padding-bottom: 0;
 	border-bottom: 0;
 	color: var(--color-text-primary);
 	font-weight: 600;
-	line-height: 1.25;
-	letter-spacing: -0.015em;
+	line-height: 1.375;
+	letter-spacing: normal;
 }
 
-.markdown-body.ao-markdown h1 { font-size: 2.5em; }
-.markdown-body.ao-markdown h2 { font-size: 1.875em; }
-.markdown-body.ao-markdown h3 { font-size: 1.5em; }
-.markdown-body.ao-markdown h4 { font-size: 1.25em; }
-.markdown-body.ao-markdown h5 { font-size: 1.125em; }
-.markdown-body.ao-markdown h6 { font-size: 1em; }
+.markdown-body.ao-markdown h1 { font-size: 20px; }
+.markdown-body.ao-markdown h2 { font-size: 18px; }
+.markdown-body.ao-markdown h3 { font-size: 16px; }
+.markdown-body.ao-markdown :is(h4, h5, h6) {
+	font-size: 14px;
+	color: var(--color-text-muted);
+}
 
 .markdown-body.ao-markdown :is(p, blockquote, ul, ol, dl, table, pre, details) {
-	margin-bottom: 1.15em;
+	margin-bottom: 0.5rem;
 }
 
 .markdown-body.ao-markdown li + li { margin-top: 0.4em; }
@@ -74,30 +76,4 @@
 	height: 1px;
 	margin-block: 2em;
 	background-color: var(--color-border);
-}
-
-/* Thin artifacts use Chat's 14px prose and compact heading scale. Scope this
-   to artifact documents; upstream file previews and thumbnails retain theirs. */
-.ao-artifact-prose .markdown-body.ao-markdown {
-	font-size: 14px;
-	line-height: 1.58;
-}
-
-.ao-artifact-prose .markdown-body.ao-markdown :is(h1, h2, h3, h4, h5, h6) {
-	margin-top: 0.875rem;
-	margin-bottom: 0.375rem;
-	line-height: 1.375;
-	letter-spacing: normal;
-}
-
-.ao-artifact-prose .markdown-body.ao-markdown h1 { font-size: 20px; }
-.ao-artifact-prose .markdown-body.ao-markdown h2 { font-size: 18px; }
-.ao-artifact-prose .markdown-body.ao-markdown h3 { font-size: 16px; }
-.ao-artifact-prose .markdown-body.ao-markdown :is(h4, h5, h6) {
-	font-size: 14px;
-	color: var(--color-text-muted);
-}
-
-.ao-artifact-prose .markdown-body.ao-markdown :is(p, blockquote, ul, ol, dl, table, pre, details) {
-	margin-bottom: 0.5rem;
 }

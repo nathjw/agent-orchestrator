@@ -121,7 +121,7 @@ export function ArtifactFileView({
 	}, [feedbackRequestKey, onFeedbackRequestConsumed, path]);
 
 	return (
-		<div className={cn("flex h-full min-h-0 flex-col", "ao-artifact-prose", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
+		<div className={cn("flex h-full min-h-0 flex-col", !fileMediaKind(path) && !isSvgPath(path) ? "ao-document-surface" : "bg-background")}>
 			{/* The app shell is unselectable; an artifact's text is meant to be selected. */}
 			<div className="board-scrollbar min-h-0 flex-1 select-text overflow-x-hidden overflow-y-auto overscroll-contain" data-artifact-selection-scope="" ref={scrollRef}>
 				<div className="h-full origin-top-left" ref={contentRef}>
