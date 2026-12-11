@@ -259,7 +259,7 @@ describe("optimistic orchestrator topbar", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
+		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
 		// The editor and cue controls hold their place so nothing slides in when the session lands.
 		expect(screen.getByRole("button", { name: "Choose editor", hidden: true })).toBeDisabled();
@@ -285,7 +285,7 @@ describe("SessionTopbarActions embedded actions", () => {
 		renderTopbar(sessionWith({ ...orchestrator, branch: "ao/orch-root" }));
 
 		expect(screen.queryByText("ao/orch-root")).toBeNull();
-		expect(screen.getByRole("button", { name: "Board" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "New task" })).toBeInTheDocument();
 	});
 
@@ -302,8 +302,7 @@ describe("SessionTopbarActions embedded actions", () => {
 		expect(screen.queryByText("ao/sess-1")).toBeNull();
 		expect(screen.queryByText("Working")).toBeNull();
 		const buttons = within(screen.getByTestId("workspace-topbar-actions")).getAllByRole("button").map((button) => button.getAttribute("aria-label") ?? button.textContent);
-		expect(buttons[0]).toBe("Open orchestrator");
-		expect(buttons.slice(1, 4)).toEqual(["New terminal", "Session option", "Switch to chat UI"]);
+		expect(buttons.slice(0, 3)).toEqual(["New terminal", "Session option", "Switch to chat UI"]);
 		expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
 	});
 
@@ -311,7 +310,7 @@ describe("SessionTopbarActions embedded actions", () => {
 		paramsMock.hostId = "box-a";
 		const view = renderTopbarSessions([{ ...worker, hostId: "box-a" }, { ...orchestrator, hostId: "box-a" }], worker.id);
 		expect(screen.queryByRole("button", { name: /open in.*editor/i })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-a", projectId: "proj-1", sessionId: "orch-1" } });
 		view.unmount();
 		renderTopbarSessions([{ ...orchestrator, hostId: "box-a" }], orchestrator.id);
@@ -436,32 +435,11 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		expect(navigateMock).toHaveBeenCalledTimes(1);
 	});
 
-	it("opens the board from a labeled Board button on orchestrator sessions", async () => {
-		renderTopbar(orchestrator);
-
-		const boardButton = screen.getByRole("button", { name: "Board" });
-		expect(boardButton).toHaveTextContent("Board");
-		expect(boardButton).toHaveClass("before:bg-interactive-hover");
-		expect(screen.queryByText("my-app")).not.toBeInTheDocument();
-		await userEvent.click(boardButton);
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/projects/$projectId",
-			params: { projectId: "proj-1" },
-		});
-	});
-
-	it("opens a thin worker's project board on its owning remote host", async () => {
-
+	it.each([worker, orchestrator])("omits project navigation from the $kind session header", (session) => {
 		paramsMock.hostId = "box-a";
-		renderTopbarSessions([worker, orchestrator], worker.id);
-		await userEvent.click(screen.getByRole("button", { name: "Board" }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId", params: { hostId: "box-a", projectId: "proj-1" } });
-		expect(screen.getByRole("button", { name: "Open orchestrator" })).toBeInTheDocument();
-	});
-
-	it("offers project board navigation from an ordinary worker", () => {
-		renderTopbarSessions([worker, orchestrator], worker.id);
-		expect(screen.getByRole("button", { name: "Board" })).toBeInTheDocument();
+		renderTopbarSessions([worker, orchestrator], session.id);
+		expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Open orchestrator" })).not.toBeInTheDocument();
 	});
 
 	it("does not invent a Board link for a thin general session", () => {
@@ -471,7 +449,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 	});
 
 	// One emphasized action per view, at the end of the row: New task on an
-	// orchestrator; a worker's Orchestrator link stays quiet.
+	// orchestrator.
 	it("ends the orchestrator row with the only emphasized action", () => {
 		renderTopbar(orchestrator);
 
@@ -482,11 +460,10 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		expect(buttons.filter((button) => button.classList.contains("[--button-color:var(--primary)]"))).toEqual([newTask]);
 	});
 
-	it("keeps the worker's Orchestrator link quiet and drops the Archive button", () => {
+	it("keeps navigation and Archive buttons out of the worker header", () => {
 		renderTopbarSessions([worker, orchestrator], worker.id);
 
-		expect(screen.getByRole("button", { name: "Open orchestrator" })).toHaveClass("before:bg-interactive-hover");
-		expect(screen.getByRole("button", { name: "Open orchestrator" })).not.toHaveClass("[--button-color:var(--primary)]");
+		expect(screen.queryByRole("button", { name: "Open orchestrator" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
 	});
 
@@ -513,7 +490,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 			</QueryClientProvider>,
 		);
 
-		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
 
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
 		expect(navigateMock).not.toHaveBeenCalled();
@@ -547,7 +524,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		});
 		view.rerenderTopbar();
 
-		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
 
 		expect(postMock).not.toHaveBeenCalled();
 		expect(navigateMock).toHaveBeenCalledWith({

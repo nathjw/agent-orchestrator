@@ -248,7 +248,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		fileRevealGeneration.current++;
 	}, [uiSessionId]);
 	const sessionTopbarRoute = useMemo(() => ({ hostId, projectId, sessionId }), [hostId, projectId, sessionId]);
-	const { baseUrl: remoteBase, label: hostLabel } = useHostConnection(hostId);
+	const { baseUrl: remoteBase } = useHostConnection(hostId);
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 		[hostId, queryClient],
@@ -1850,7 +1850,6 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 			data-compact-session-chrome="false"
 		>
 			{session && !isOrchestrator ? <TaskTypeBadge type={session.taskType} /> : null}
-			{hostLabel ? <span className="max-w-40 truncate px-3 text-xs text-muted-foreground" title={hostId}>{hostLabel}</span> : null}
 			<SessionTopbarActions route={sessionTopbarRoute} />
 		</div>
 	);
