@@ -96,7 +96,7 @@ function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd
 				}
 				// Loop execution and its final directory/variable values are not known.
 				if (changesDirectory) base = "";
-				if (variable) aliases.delete(variable);
+				aliases.clear();
 				i = close;
 				continue;
 			}
@@ -108,7 +108,10 @@ function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd
 			const expanded = group.map(word => ({ ...word, text: memoryShellWord(word, aliases) ?? "$unknown" }));
 			const segment = toSegment(expanded);
 			if (!segment) continue;
-			if (segment.binary === "cd") {
+			if (["read", "unset", "let", "eval", "source", "."].includes(segment.binary)) {
+				aliases.clear();
+				if (["eval", "source", "."].includes(segment.binary)) base = "";
+			} else if (segment.binary === "cd") {
 				base = trackDirectory ? memoryAbsolutePath(positionals(segment.args)[0] ?? "", base) ?? "" : "";
 			} else if (SHELLS.has(segment.binary)) {
 				const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);

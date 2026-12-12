@@ -19,12 +19,15 @@ export function literalToolCalls(source: string, cwd: string, tool: (name: strin
 				const arg = call.arguments[0];
 				if (arg?.type === "ObjectExpression" && arg.properties.every(prop => prop.type === "Property" && !prop.computed && prop.kind === "init")) {
 					const input: Record<string, unknown> = {};
+					let known = true;
 					for (const prop of arg.properties) {
 						if (prop.type !== "Property" || prop.computed || prop.kind !== "init") continue;
 						const key = prop.key.type === "Identifier" ? prop.key.name : literal(prop.key);
-						if (typeof key === "string") input[key] = literal(prop.value as Expression);
+						const value = literal(prop.value as Expression);
+						if (typeof key !== "string" || value === undefined) known = false;
+						else input[key] = value;
 					}
-					tool(callee.property.name, input, cwd);
+					if (known) tool(callee.property.name, input, cwd);
 				} else if (arg && arg.type !== "SpreadElement") tool(callee.property.name, literal(arg), cwd);
 			}
 		}

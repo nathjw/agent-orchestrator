@@ -105,6 +105,8 @@ describe("compound memory reads", () => {
   "for f in preferences; do cat '/memories/$f.md'; done",
   "for f in preferences; do cat /memories/\\$f.md; done",
   "for f in 'user preferences'; do cat /memories/$f.md; done",
+  "for f in preferences; do read f; cat /memories/$f.md; done",
+  "for f in preferences; do for x in one; do f=$OTHER; done; cat /memories/$f.md; done",
   "for f in preferences; do f=$OTHER; cat /memories/$f.md; done",
   "for f in preferences; do cat /memories/${f:-project}.md; done",
   "for f in preferences; do echo done; done; cat /memories/$f.md",
@@ -139,6 +141,10 @@ describe("compound memory reads", () => {
   {toolName:"Write",input:{type:"tool_use",name:"Bash",input:{command:"cat /memories/preferences.md"}}},
  ])("does not infer local reads from unrelated inputs: %j", detail => {
   expect(activityMemoryFiles(activity(detail,"mcp_tool"),"/memories","/workspace")).toEqual([]);
+ });
+ it("does not guess a dynamic composite working directory", () => {
+  const input = 'await tools.exec_command({cmd:"cat preferences.md",workdir:chooseDirectory()});';
+  expect(activityMemoryFiles(activity({toolName:"functions.exec",input},"mcp_tool"),"/memories","/memories")).toEqual([]);
  });
  it("bounds loop expansion and input size", () => {
   expect(files(`for f in ${Array.from({length:129},(_,i)=>`memory${i}`).join(" ")}; do cat /memories/$f.md; done`)).toEqual([]);
