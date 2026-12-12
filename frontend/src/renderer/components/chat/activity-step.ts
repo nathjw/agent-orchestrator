@@ -1,5 +1,6 @@
 import type { ConversationActivity } from "../../types/conversation";
 import { mcpToolName } from "../../lib/mcp-tool";
+import { literalToolCalls } from "./literal-tool-calls";
 import { isMemoryPath, memoryAbsolutePath } from "./memory-path";
 
 /** Explicit file-read arguments only; never extract file paths from output or prose. */
@@ -7,12 +8,12 @@ export function activityMemoryFiles(activity: ConversationActivity, directory: s
 	if (!directory || (activity.activityKind !== "command" && activity.activityKind !== "mcp_tool")) return [];
 	const detail = activity.detail;
 	if (!detail) return [];
-	// DSH can retain the native tool-call envelope with JSON-encoded arguments.
-	// Its generic ACP lifecycle/replay instead puts parsed arguments in input
-	// and the exact tool name in the row title, with toolKind "other".
+	if (mcpToolName(activity).server) return [];
 	const rawInput = memoryInputRecord(detail.input) ?? memoryInputRecord(detail.arguments);
-	const call = rawInput?.type === "tool-call" && typeof rawInput.name === "string" ? { name: rawInput.name, arguments: rawInput.arguments } : undefined;
-	const input = (call ? memoryInputRecord(call.arguments) : rawInput) ?? {};
+	if (rawInput?.type && !["tool-call", "tool_use"].includes(String(rawInput.type))) return [];
+	const call = rawInput && ["tool-call", "tool_use"].includes(String(rawInput.type)) ? rawInput : undefined;
+	const raw = call ? (call.type === "tool_use" ? call.input : call.arguments) : detail.input ?? detail.arguments;
+	const input = memoryInputRecord(raw) ?? {};
 	const cwd = [detail.cwd, input.workdir, input.cwd].find((value): value is string => typeof value === "string" && value.length > 0) ?? workspace;
 	const files: string[] = [];
 	const add = (path: unknown, base: string) => {
@@ -20,14 +21,30 @@ export function activityMemoryFiles(activity: ConversationActivity, directory: s
 		const absolute = memoryAbsolutePath(path, base);
 		if (absolute && isMemoryPath(absolute, directory) && !files.includes(absolute)) files.push(absolute);
 	};
-	if (detail.command) {
-		memoryShellReads(detail.command, cwd, add);
-	} else if (!mcpToolName(activity).server) {
-		const name = (detail.providerToolName ?? detail.toolName ?? call?.name ?? (detail.toolKind === "other" ? activity.summary.trim() : "")).toLowerCase();
-		if (detail.toolKind === "read" || ["read", "read_file", "readfile", "read_text_file", "read_many_files", "read_multiple_files"].includes(name)) {
-			add(input.file_path ?? input.filePath ?? input.path ?? input.absolute_path, cwd);
-			if (Array.isArray(input.paths)) input.paths.forEach((path) => add(path, cwd));
-			if (detail.toolKind === "read" && Array.isArray(detail.locations)) detail.locations.forEach(location => add(location?.path, cwd));
+	const tool = (rawName: string, value: unknown, base: string) => {
+		const name = rawName.toLowerCase().replace(/^functions\./, "");
+		const args = memoryInputRecord(value) ?? {};
+		base = [args.workdir, args.cwd].find((value): value is string => typeof value === "string" && !!value) ?? base;
+		if (["bash", "shell", "exec_command", "run_shell_command", "shell_command"].includes(name)) {
+			const command = args.cmd ?? args.command;
+			if (typeof command === "string") memoryShellReads(command, base, add);
+		} else if (["read", "read_file", "readfile", "read_text_file", "read_many_files", "read_multiple_files"].includes(name)) {
+			add(args.file_path ?? args.filePath ?? args.path ?? args.absolute_path, base);
+			if (Array.isArray(args.paths)) args.paths.forEach(path => add(path, base));
+		}
+	};
+	if (detail.command) memoryShellReads(detail.command, cwd, add);
+	else {
+		const name = (detail.providerToolName ?? detail.toolName ?? (typeof call?.name === "string" ? call.name : activity.summary.trim())).toLowerCase().replace(/^functions\./, "");
+		if (name === "exec") {
+			const source = typeof raw === "string" ? raw : input.code;
+			if (typeof source === "string") literalToolCalls(source, cwd, tool);
+		} else {
+			tool(name, raw, cwd);
+			if (detail.toolKind === "read") {
+				tool("read", raw, cwd);
+				if (Array.isArray(detail.locations)) detail.locations.forEach(location => add(location?.path, cwd));
+			}
 		}
 	}
 	return files;
@@ -41,14 +58,55 @@ function memoryInputRecord(value: unknown): Record<string, unknown> | undefined 
 	return isRecord(value) ? value : undefined;
 }
 
+/** Inspect literal shell requests; never execute a command or expand against the filesystem. */
 function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd: string) => void, depth = 0): void {
-	if (depth > 2) return;
-	// Do not carry a guessed directory through subshells or alternative branches.
-	const trackDirectory = !tokenize(command).some(word => word.operator && ["(", ")", "||"].includes(word.text));
-	let base = trackDirectory ? cwd : "";
-	for (const line of logicalLines(command)) {
-		for (const words of splitSegments(tokenize(line))) {
-			const segment = toSegment(words);
+	if (depth > 4 || command.length > 262144) return;
+	const words = logicalLines(command).flatMap(line => [...tokenize(line), { text: ";", operator: true }]);
+	const trackDirectory = !words.some(word => word.operator && ["(", ")", "||", "|", "&"].includes(word.text)
+		|| !word.quoted && ["if", "else", "elif", "while", "until", "case"].includes(word.text));
+	const groups: Word[][] = [[]];
+	for (const word of words) {
+		if (word.operator) groups.push([]);
+		else groups.at(-1)!.push(word);
+	}
+	const segments = groups.map(group => group[0]?.text === "do" && !group[0].quoted ? group.slice(1) : group).filter(group => group.length);
+	let budget = 2048;
+	const walk = (start: number, end: number, initialBase: string, aliases: Map<string, string>, nesting: number) => {
+		if (nesting > 8) return;
+		let base = initialBase;
+		for (let i = start; i < end && budget-- > 0; i++) {
+			const group = segments[i]!;
+			const first = group[0]!;
+			if (!first.quoted && first.text === "for") {
+				let close = i + 1, level = 1;
+				for (; close < end; close++) {
+					const head = segments[close]![0]!;
+					if (!head.quoted && head.text === "for") level++;
+					if (!head.quoted && head.text === "done" && --level === 0) break;
+				}
+				if (close === end) return;
+				const changesDirectory = segments.slice(i + 1, close).some(words => toSegment(words)?.binary === "cd");
+				const variable = group[1]?.text;
+				const values = group.slice(3).map(word => memoryShellWord(word, aliases));
+				if (variable && /^[A-Za-z_]\w*$/.test(variable) && group[2]?.text === "in" && values.length <= 128 && values.every(value => value !== undefined)) {
+					for (const value of values) {
+						const local = new Map(aliases); local.set(variable, value!);
+						walk(i + 1, close, changesDirectory ? "" : base, local, nesting + 1);
+					}
+				}
+				// Loop execution and its final directory/variable values are not known.
+				if (changesDirectory) base = "";
+				if (variable) aliases.delete(variable);
+				i = close;
+				continue;
+			}
+			// A reassignment makes a loop binding unknown, including dynamic values.
+			for (const word of group) {
+				const assignment = /^([A-Za-z_]\w*)=/.exec(word.text);
+				if (assignment) aliases.delete(assignment[1]!);
+			}
+			const expanded = group.map(word => ({ ...word, text: memoryShellWord(word, aliases) ?? "$unknown" }));
+			const segment = toSegment(expanded);
 			if (!segment) continue;
 			if (segment.binary === "cd") {
 				base = trackDirectory ? memoryAbsolutePath(positionals(segment.args)[0] ?? "", base) ?? "" : "";
@@ -56,11 +114,61 @@ function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd
 				const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
 				if (inline) memoryShellReads(inline, base, add, depth + 1);
 			} else if (isPlainRead(segment) && segment.binary !== "wc" && segment.binary !== "jq" && !segment.args.some(arg => ["--help", "--version"].includes(arg))) {
-				// sed is restricted to line-range prints; arbitrary sed programs can write.
-				for (const path of guideReadOperands(segment)) add(path, base);
+				const operands = memoryReadOperands(segment);
+				if (!operands) continue;
+				for (const path of operands) add(path, base);
+				// stdin redirection is another explicit read, but heredocs are content.
+				for (let j = 0; j < expanded.length; j++) {
+					const word = expanded[j]!;
+					if (!word.quoted && /^<(?!<)/.test(word.text)) add(word.text.slice(1) || expanded[j + 1]?.text, base);
+				}
 			}
 		}
+	};
+	walk(0, segments.length, cwd, new Map(), 0);
+}
+
+/** Resolve only loop bindings, honoring single quotes, escapes and word splitting. */
+function memoryShellWord(word: Word, aliases: Map<string, string>): string | undefined {
+	const raw = word.raw ?? word.text;
+	let result = "", quote = "";
+	for (let i = 0; i < raw.length; i++) {
+		const char = raw[i]!;
+		if (char === quote) { quote = ""; continue; }
+		if (!quote && (char === "'" || char === '"')) { quote = char; continue; }
+		if (char === "\\" && quote !== "'") {
+			const next = raw[++i];
+			if (next === undefined) return;
+			result += quote === '"' && !/[$`"\\]/.test(next) ? `\\${next}` : next;
+		} else if (char === "$" && quote !== "'") {
+			const match = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(raw.slice(i));
+			const value = match ? aliases.get(match[1] ?? match[2]!) : undefined;
+			if (value === undefined || (!quote && /\s/.test(value))) return;
+			result += value; i += match![0].length - 1;
+		} else if (!quote && /[*?{}\[\]~`]/.test(char)) return;
+		else result += char;
 	}
+	return quote ? undefined : result;
+}
+
+function memoryReadOperands(segment: Segment): string[] | undefined {
+	if (segment.binary !== "sed") return guideReadOperands(segment);
+	const scripts: string[] = [], files: string[] = [];
+	let explicit = false, positionalScript = false;
+	for (let i = 0; i < segment.args.length; i++) {
+		const arg = segment.args[i]!;
+		if (arg === "-e" || arg === "--expression") { explicit = true; scripts.push(segment.args[++i] ?? ""); }
+		else if (arg.startsWith("--expression=") || arg.startsWith("-e") && arg.length > 2) { explicit = true; scripts.push(arg.startsWith("--") ? arg.slice(13) : arg.slice(2)); }
+		else if (["-n", "--quiet", "--silent", "-E", "-r", "--regexp-extended", "--"].includes(arg)) continue;
+		else if (arg.startsWith("-")) return undefined;
+		else if (!explicit && !positionalScript) { scripts.push(arg); positionalScript = true; }
+		else files.push(arg);
+	}
+	// A bounded grammar for numeric/regex addresses and print/delete commands.
+	// Reject script files, in-place edits and commands that write or execute.
+	const address = String.raw`(?:\d+|\$|/(?:\\.|[^/\n])*/)`;
+	const readOnly = new RegExp(`^(?:${address}(?:,${address})?)?\\s*!?\\s*[pd]$`);
+	return scripts.length && scripts.every(script => script.split(";").every(part => readOnly.test(part.trim()))) ? files : undefined;
 }
 
 /** Bounded literal write targets; script bodies are passed only to their interpreter. */
@@ -1366,8 +1474,8 @@ function toSegment(segmentWords: Word[]): Segment | undefined {
 			if (/^<<-?$/.test(word)) i += 1;
 			continue;
 		}
-		if (word === "<") {
-			i += 1;
+		if (word.startsWith("<")) {
+			if (word === "<") i += 1;
 			continue;
 		}
 		const redirect = /^(\d*|&)(>>?)(.*)$/.exec(word);

@@ -71,3 +71,77 @@ describe("memory reads", () => {
   expect(activityMemoryFiles(activity({ command: "cat /memories/preferences.md" }), "", "/workspace")).toEqual([]);
  });
 });
+
+describe("compound memory reads", () => {
+ const names = ["names-say-what-they-refer-to", "tight-doc-comments", "test-readability-conventions", "named-arguments-in-tests", "self-contained-prs", "no-history-in-pr-text", "isolated-integration-tests-no-signing-key"];
+ const command = `cd /data/claude-memories/OctopusDeploy; for f in ${names.join(" ")}; do echo "=== $f"; sed -n '/^---$/,/^---$/!p' $f.md; done`;
+ it.each([
+  { command },
+  { providerToolName: "Bash", input: {command, description: "Read convention memories"} },
+  { toolKind: "other", input: {caller:{type:"direct"}, id:"toolu_example", input:{command,description:"Read convention memories"},name:"Bash",type:"tool_use"} },
+  { input: {type:"tool-call",name:"Bash",arguments:JSON.stringify({command})} },
+ ])("recognizes every memory in the reported Claude loop: %j", detail => {
+  expect(activityMemoryFiles(activity(detail, "mcp_tool"), "/data/claude-memories", "/workspace")).toEqual(names.map(name => `/data/claude-memories/OctopusDeploy/${name}.md`));
+ });
+ it.each([
+  ["for f in preferences project; do cat /memories/${f}.md; done", ["/memories/preferences.md", "/memories/project.md"]],
+  ["cd /memories\nfor f in 'user preferences.md' project.md\ndo\nhead -n 10 \"$f\"\ndone", ["/memories/user preferences.md", "/memories/project.md"]],
+  ["for f in /memories/preferences.md /memories/preferences.md; do cat \"${f}\"; done", ["/memories/preferences.md"]],
+  ["cd /memories; cat <preferences.md", ["/memories/preferences.md"]],
+  ["for d in /memories; do for f in preferences; do cat \"$d/$f.md\"; done; done", ["/memories/preferences.md"]],
+  ["cat < /memories/preferences.md", ["/memories/preferences.md"]],
+  ["head -20 </memories/preferences.md", ["/memories/preferences.md"]],
+  ["echo ready | cat /memories/preferences.md", ["/memories/preferences.md"]],
+  ["sed -n -e '/^---$/,/^---$/!p' /memories/preferences.md", ["/memories/preferences.md"]],
+  ["sed --expression='/^---$/,/^---$/d' /memories/preferences.md", ["/memories/preferences.md"]],
+  ["sed -n '1,20p;30,40p' /memories/preferences.md", ["/memories/preferences.md"]],
+  ["bash -lc 'for f in preferences; do cat /memories/$f.md; done'", ["/memories/preferences.md"]],
+  ["cat /memories/user\\ preferences.md", ["/memories/user preferences.md"]],
+ ])("resolves explicit read targets: %s", (source, expected) => expect(files(source as string)).toEqual(expected));
+ it.each([
+  "for f in $(ls /memories); do cat /memories/$f; done",
+  "for f in /memories/*.md; do cat $f; done",
+  "for f in preferences; do echo /memories/$f.md; done",
+  "for f in preferences; do cat '/memories/$f.md'; done",
+  "for f in preferences; do cat /memories/\\$f.md; done",
+  "for f in 'user preferences'; do cat /memories/$f.md; done",
+  "for f in preferences; do f=$OTHER; cat /memories/$f.md; done",
+  "for f in preferences; do cat /memories/${f:-project}.md; done",
+  "for f in preferences; do echo done; done; cat /memories/$f.md",
+  "for f in preferences; do cat /memories/$f.md",
+  "sed -n -e '1p' -e 'w /tmp/copy' /memories/preferences.md",
+  "sed -n '1e' /memories/preferences.md",
+  "sed -n -f /tmp/script /memories/preferences.md",
+  "sed -n 'w /tmp/copy' < /memories/preferences.md",
+  "cat <<'EOF'\nfor f in preferences; do cat /memories/$f.md; done\nEOF",
+  "if condition; then cd /memories; fi; cat preferences.md",
+ ])("leaves unknown or non-read requests unannotated: %s", source => expect(files(source)).toEqual([]));
+ it.each(["Bash", "shell", "functions.exec_command", "run_shell_command", "shell_command"])("reads native %s command arguments and working directory", name => {
+  expect(activityMemoryFiles(activity({toolName:name, arguments:JSON.stringify({command:"cat preferences.md",workdir:"/memories"})},"mcp_tool"),"/memories","/workspace")).toEqual(["/memories/preferences.md"]);
+ });
+ it("reads literal shell and native read calls in composite JavaScript", () => {
+  const input = 'await Promise.all([tools.exec_command({cmd:"for f in preferences project; do cat $f.md; done",workdir:"/memories"}), tools.read_file({path:"/memories/third.md"})]);';
+  expect(activityMemoryFiles(activity({toolName:"functions.exec",input},"mcp_tool"),"/memories","/workspace")).toEqual(["/memories/preferences.md","/memories/project.md","/memories/third.md"]);
+ });
+ it.each([
+  'text("cat /memories/preferences.md")',
+  'await tools.exec_command({cmd: dynamic})',
+  'await tools.exec_command({cmd: `cat ${root}/preferences.md`})',
+  'await tools.exec_command({cmd: "cat /memories/preferences.md", ...dynamic})',
+  'await tools.exec_command({cmd: "cat /memories/preferences.md", [key]: dynamic})',
+ ])("ignores JavaScript examples and dynamic arguments: %s", input => {
+  expect(activityMemoryFiles(activity({toolName:"functions.exec",input},"mcp_tool"),"/memories","/workspace")).toEqual([]);
+ });
+ it.each([
+  {toolName:"Bash",server:"remote",input:{command:"cat /memories/preferences.md"}},
+  {command:"cat /memories/preferences.md",server:"remote"},
+  {input:{type:"tool_result",name:"Bash",input:{command:"cat /memories/preferences.md"}}},
+  {toolName:"Write",input:{type:"tool_use",name:"Bash",input:{command:"cat /memories/preferences.md"}}},
+ ])("does not infer local reads from unrelated inputs: %j", detail => {
+  expect(activityMemoryFiles(activity(detail,"mcp_tool"),"/memories","/workspace")).toEqual([]);
+ });
+ it("bounds loop expansion and input size", () => {
+  expect(files(`for f in ${Array.from({length:129},(_,i)=>`memory${i}`).join(" ")}; do cat /memories/$f.md; done`)).toEqual([]);
+  expect(files(`cat /memories/preferences.md #${"x".repeat(262144)}`)).toEqual([]);
+ });
+});
