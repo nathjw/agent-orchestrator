@@ -62,30 +62,35 @@ function memoryInputRecord(value: unknown): Record<string, unknown> | undefined 
 function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd: string) => void, depth = 0): void {
 	if (depth > 4 || command.length > 262144) return;
 	const words = logicalLines(command).flatMap(line => [...tokenize(line), { text: ";", operator: true }]);
-	const trackDirectory = !words.some(word => word.operator && ["(", ")", "||", "|", "&"].includes(word.text)
+	const trackDirectory = !words.some(word => word.operator && ["(", ")", "||", "&"].includes(word.text)
 		|| !word.quoted && ["if", "else", "elif", "while", "until", "case"].includes(word.text));
-	const groups: Word[][] = [[]];
+	const groups: { words: Word[]; piped: boolean; pipesOutput: boolean }[] = [{ words: [], piped: false, pipesOutput: false }];
 	for (const word of words) {
-		if (word.operator) groups.push([]);
-		else groups.at(-1)!.push(word);
+		const group = groups.at(-1)!;
+		if (word.operator) {
+			if (word.text === "|") { group.piped = true; group.pipesOutput = true; }
+			groups.push({ words: [], piped: word.text === "|", pipesOutput: false });
+		} else group.words.push(word);
 	}
-	const segments = groups.map(group => group[0]?.text === "do" && !group[0].quoted ? group.slice(1) : group).filter(group => group.length);
+	const segments = groups.map(group => ({ ...group,
+		words: group.words[0]?.text === "do" && !group.words[0].quoted ? group.words.slice(1) : group.words,
+	})).filter(group => group.words.length);
 	let budget = 2048;
 	const walk = (start: number, end: number, initialBase: string, aliases: Map<string, string>, nesting: number) => {
 		if (nesting > 8) return;
 		let base = initialBase;
 		for (let i = start; i < end && budget-- > 0; i++) {
-			const group = segments[i]!;
+			const { words: group, piped, pipesOutput } = segments[i]!;
 			const first = group[0]!;
 			if (!first.quoted && first.text === "for") {
 				let close = i + 1, level = 1;
 				for (; close < end; close++) {
-					const head = segments[close]![0]!;
+					const head = segments[close]!.words[0]!;
 					if (!head.quoted && head.text === "for") level++;
 					if (!head.quoted && head.text === "done" && --level === 0) break;
 				}
 				if (close === end) return;
-				const changesDirectory = segments.slice(i + 1, close).some(words => toSegment(words)?.binary === "cd");
+				const changesDirectory = segments.slice(i + 1, close).some(group => !group.pipesOutput && toSegment(group.words)?.binary === "cd");
 				const variable = group[1]?.text;
 				const values = group.slice(3).map(word => memoryShellWord(word, aliases));
 				if (variable && /^[A-Za-z_]\w*$/.test(variable) && group[2]?.text === "in" && values.length <= 128 && values.every(value => value !== undefined)) {
@@ -110,9 +115,12 @@ function memoryShellReads(command: string, cwd: string, add: (path: unknown, cwd
 			if (!segment) continue;
 			if (["read", "unset", "let", "eval", "source", "."].includes(segment.binary)) {
 				aliases.clear();
-				if (["eval", "source", "."].includes(segment.binary)) base = "";
+				if (!pipesOutput && ["eval", "source", "."].includes(segment.binary)) base = "";
 			} else if (segment.binary === "cd") {
-				base = trackDirectory ? memoryAbsolutePath(positionals(segment.args)[0] ?? "", base) ?? "" : "";
+				// Pipeline stages inherit the parent directory; an earlier stage's cd
+				// cannot change its siblings. The final stage can run in the parent
+				// with lastpipe (or another shell), so its resulting cwd stays unknown.
+				if (!pipesOutput) base = trackDirectory && !piped ? memoryAbsolutePath(positionals(segment.args)[0] ?? "", base) ?? "" : "";
 			} else if (SHELLS.has(segment.binary)) {
 				const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
 				if (inline) memoryShellReads(inline, base, add, depth + 1);

@@ -18,6 +18,23 @@ describe("memory reads", () => {
   "cd /memories && cat preferences.md",
   "cat ../memories/preferences.md | head -20",
  ])("detects a literal shell read: %s", command => expect(files(command)).toEqual(["/memories/preferences.md"]));
+ it.each([
+  "cd /memories && cat preferences.md | head -n 20",
+  "cd /memories; printf ready | cat preferences.md | head -n 20",
+  "printf ready | head -n 20; cd /memories && cat preferences.md",
+  "cd /memories && cd /other | cat preferences.md",
+  "cd /memories; for f in preferences; do cat $f.md | head -n 20; done",
+ ])("preserves the inherited directory across pipelines: %s", command => {
+  expect(files(command)).toEqual(["/memories/preferences.md"]);
+ });
+ it.each([
+  "cd /memories; printf ready | cd /other; cat preferences.md",
+  "cd /memories | cat preferences.md",
+  "printf ready | cd /memories; cat preferences.md",
+  "(cd /memories; cat notes.md) | cat preferences.md",
+ ])("does not leak a pipeline or subshell directory into other reads: %s", command => {
+  expect(files(command)).toEqual([]);
+ });
  it("finds and deduplicates multiple files, including spaces", () => {
   expect(files("cat '/memories/user preferences.md' /memories/project.md && cat /memories/project.md")).toEqual(["/memories/user preferences.md", "/memories/project.md"]);
  });
