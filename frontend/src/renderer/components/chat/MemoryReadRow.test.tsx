@@ -187,3 +187,20 @@ it("refreshes an expanded write when the tool finishes",async()=>{
  rerender(<MemoryReadRow activity={{...write,status:"completed"}} hostId="host" write>tool</MemoryReadRow>);
  expect(await screen.findByText("New saved memory")).toBeVisible();
 });
+
+it("renders a native Bash loop as memory rows and fetches the selected file on expansion", async () => {
+ const command = "cd /memories; for f in user project; do echo \"=== $f\"; sed -n '/^---$/,/^---$/!p' $f.md; done";
+ const read: ConversationActivity = {...activity,activityKind:"mcp_tool",memoryRead:undefined,summary:"Bash",detail:{input:{type:"tool_use",name:"Bash",input:{command}}}};
+ const snapshot = {...chatFixtureEmpty,sessionId:"task",items:[read]};
+ get.mockImplementation(async(_host:string,endpoint:string)=>({data:endpoint.endsWith("/memory-context")?{directory:"/memories",workspacePath:"/work"}:{content:"# Project conventions\nUse focused tests."}}));
+ function DetectedRead() {
+  const annotated = useMemoryReads(snapshot,"loop-host").items[0] as ConversationActivity;
+  return annotated.memoryRead ? <MemoryReadRow activity={annotated} hostId="loop-host">Original loop output</MemoryReadRow> : null;
+ }
+ render(<DetectedRead/>,{wrapper});
+ const row = await screen.findByRole("button",{name:"Read memory user.md, project.md"});
+ expect(get.mock.calls.every(call=>call[1].endsWith("/memory-context"))).toBe(true);
+ fireEvent.click(row);
+ expect((await screen.findAllByRole("heading",{name:"Project conventions"}))[0]).toBeVisible();
+ expect(get).toHaveBeenCalledWith("loop-host","/api/v1/sessions/{sessionId}/memory-file",expect.objectContaining({params:{path:{sessionId:"task"},query:{path:"/memories/project.md"}}}));
+});

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 
 export const memoryReadFocus = process.env.AO_THIN_SMOKE_MEMORY_READS_ONLY === "1";
+const patterns = process.env.AO_THIN_SMOKE_MEMORY_READ_PATTERNS === "1";
 const writes = process.env.AO_THIN_SMOKE_MEMORY_WRITES === "1";
 const dsh = process.env.AO_THIN_SMOKE_MEMORY_READS_DSH === "1";
 const baseline = process.env.AO_THIN_SMOKE_MEMORY_READS_BASELINE === "1";
@@ -26,6 +27,12 @@ export function memoryReadConversation() {
   read.activityKind="mcp_tool";
   read.summary="read";
   read.detail={toolKind:"other",input:{type:"tool-call",id:read.id,name:"read",arguments:JSON.stringify({file_path:"/fixture/memories/user-preferences.md"})},output:read.detail.output};
+ }
+ if(patterns){
+  const read=snapshot.activities[1];
+  read.activityKind="mcp_tool";
+  read.summary="Bash";
+  read.detail={input:{type:"tool_use",name:"Bash",input:{command:"cd /fixture/memories; for f in user-preferences project-conventions; do echo \"=== $f\"; sed -n '/^---$/,/^---$/!p' $f.md; done",description:"Read convention memories"}},output:read.detail.output};
  }
  if(writes){
   const source=snapshot.activities[1];
@@ -62,6 +69,7 @@ export async function verifyMemoryReads({app,page,expect,evidence}) {
    await expect(row).toBeVisible();
    await expect(row.getByRole("button").first()).toContainText(writes?(state==="running"?"Writing memory":state==="failed"?"Memory write failed":"Wrote memory"):(state==="running"?"Reading memory":state==="failed"?"Memory read failed":"Read memory"));
    assert.equal(fileReads,0,"file contents fetched before expansion");
+   if(patterns) await expect(row.getByRole("button").first()).toContainText("user-preferences.md, project-conventions.md");
    if(writes){
     await expect(page.getByTestId("memory-write-row")).toHaveCount(3);
     if(state==="completed"){
@@ -93,18 +101,18 @@ export async function verifyMemoryReads({app,page,expect,evidence}) {
    }
    await page.screenshot({path:join(evidence,`memory-${writes?"write":"read"}-${side}-${state}-expanded.png`)});
    if(state==="completed"&&!baseline&&!markdownBaseline&&!writes){
-    await expect(row.getByRole("heading",{name:"User preferences"})).toBeVisible();
-    await expect(row.getByText("focused tests",{exact:true})).toBeVisible();
+    await expect(row.getByRole("heading",{name:"User preferences"}).first()).toBeVisible();
+    await expect(row.getByText("focused tests",{exact:true}).first()).toBeVisible();
     await expect(row.getByText(/metadata:/)).toHaveCount(0);
-    const toggle=row.getByRole("button",{name:"Raw Markdown"});
+    const toggle=row.getByRole("button",{name:"Raw Markdown"}).first();
     await toggle.focus();
     await page.keyboard.press("Space");
     await expect(toggle).toHaveAttribute("aria-pressed","true");
     await expect(row.locator("pre")).toHaveText(memoryContent);
     await page.screenshot({path:join(evidence,"memory-read-after-raw.png")});
     await page.keyboard.press("Space");
-    await expect(row.getByRole("heading",{name:"User preferences"})).toBeVisible();
-    assert.equal(fileReads,1,"view toggle refetched the saved file");
+    await expect(row.getByRole("heading",{name:"User preferences"}).first()).toBeVisible();
+    assert.equal(fileReads,patterns?2:1,"view toggle refetched the saved file");
    }
   }
  }

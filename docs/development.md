@@ -321,3 +321,19 @@ script files, resolve dynamic expressions, or infer writes from output or prose.
 Create/update labels require explicit operation evidence; ambiguous writes use
 “Wrote memory”. The enclosing tool status does not prove each conditional request
 ran. Expansion shows the current saved file and retains the original tool call.
+
+For compound memory-read detection, add `AO_THIN_SMOKE_MEMORY_READ_PATTERNS=1`
+to the memory-read fixture. It supplies a native Bash envelope containing a
+literal `for` loop and a frontmatter-filtering `sed` read. Copy the updated
+fixture to the base checkout and add `AO_THIN_SMOKE_MEMORY_READS_BASELINE=1`
+for matching before captures.
+
+Memory-read detection uses known native read/shell arguments (including JSON
+and Claude/DSH envelopes), literal `tools` calls in `functions.exec`, shell
+chains and pipelines, inline shells, stdin redirects, and bounded literal
+`for … in …` lists with `$name`/`${name}` references. It recognizes numeric or
+regex-addressed `sed` print/delete filters, including frontmatter exclusion.
+It never executes code, expands filesystem globs, reads external scripts, or
+infers paths from descriptions/output. Dynamic values and uncertain directory
+changes stay unresolved. Rows describe requested reads within the configured
+memory folder; enclosing tool status does not prove each loop/conditional ran.
