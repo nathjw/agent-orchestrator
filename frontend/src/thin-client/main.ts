@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell, webContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, shell, webContents } from "electron";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -55,6 +55,14 @@ function handle(channel: string, operation: (...args: any[]) => unknown) {
 function textArgument(value: unknown): string {
 	if (typeof value !== "string" || value.length > 1_000_000) throw new Error("Invalid text argument.");
 	return value;
+}
+
+// Runtime window/taskbar icon for Linux and Windows. Packaged: shipped via
+// extraResource to resources/icon.png. Unpackaged: the source asset.
+function windowIconPath(): string {
+	return app.isPackaged
+		? path.join(process.resourcesPath, "icon.png")
+		: path.join(__dirname, "../../assets/icon.png");
 }
 
 void app.whenReady().then(async () => {
@@ -187,7 +195,7 @@ void app.whenReady().then(async () => {
 		minWidth: 850,
 		minHeight: 600,
 		title: "Orchestrator.inc",
-		icon: app.isPackaged ? path.join(process.resourcesPath, "icon.png") : path.join(__dirname, "../../assets/icon.png"),
+		icon: windowIconPath(),
 		backgroundColor: "#171717",
 		webPreferences: {
 			preload: path.join(__dirname, "preload.cjs"),
@@ -200,6 +208,12 @@ void app.whenReady().then(async () => {
 			devTools: !app.isPackaged,
 		},
 	});
+	// Wayland compositors can ignore the constructor icon; set it explicitly so
+	// the window/taskbar icon is available on Linux and Windows.
+	if (process.platform !== "darwin") {
+		const icon = nativeImage.createFromPath(windowIconPath());
+		if (!icon.isEmpty()) window.setIcon(icon);
+	}
 	// Electron does not display a browser beforeunload prompt. Honor renderer
 	// dirty-state guards for close, reload and quit with a native confirmation.
 	window.webContents.on("will-prevent-unload", (event) => {

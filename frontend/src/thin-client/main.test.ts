@@ -24,10 +24,14 @@ confirmLeave: vi.fn(),
 		popup: vi.fn(),
 		hasSwitch: vi.fn((_flag: string) => false),
 		enableSandbox: vi.fn(),
+		createIcon: vi.fn(),
+		setIcon: vi.fn(),
+		appState: { isPackaged: false },
 	};
 });
 vi.mock("electron", () => ({
 	app: {
+		get isPackaged() { return mocks.appState.isPackaged; },
 		setPath: vi.fn(),
 		setName: vi.fn(),
 		commandLine: { appendSwitch: vi.fn(), hasSwitch: mocks.hasSwitch },
@@ -45,7 +49,9 @@ vi.mock("electron", () => ({
 		}
 		loadURL = vi.fn(async () => undefined);
 		isFocused = () => true;
+		setIcon = mocks.setIcon;
 	},
+	nativeImage: { createFromPath: mocks.createIcon },
 	clipboard: { writeText: vi.fn() },
 	dialog: { showSaveDialog: mocks.saveDialog, showMessageBoxSync: mocks.confirmLeave },
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
@@ -73,6 +79,8 @@ beforeEach(() => {
 	// Startup and refusal cases must also work when their order is shuffled.
 	vi.resetModules();
 	vi.resetAllMocks();
+	mocks.createIcon.mockReturnValue({ isEmpty: () => false });
+	mocks.appState.isPackaged = false;
 	mocks.handlers.clear();
 	directory = undefined;
 });
@@ -91,6 +99,7 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	expect(mocks.enableSandbox).toHaveBeenCalledOnce();
 	expect(mocks.preferences).toHaveBeenCalledWith(
 		expect.objectContaining({
+			icon: expect.stringContaining("assets/icon.png"),
 			webPreferences: expect.objectContaining({
 				sandbox: true,
 				contextIsolation: true,
@@ -100,6 +109,8 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 			}),
 		}),
 	);
+	expect(mocks.createIcon).toHaveBeenCalledWith(expect.stringContaining("assets/icon.png"));
+	expect(mocks.setIcon).toHaveBeenCalledOnce();
 	expect([...mocks.handlers.keys()]).toEqual([
 		"thin:version",
 		"thin:openExternal",
@@ -165,6 +176,28 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	const preventDefault = vi.fn();
 	mocks.downloads.mock.calls[0][1]({ preventDefault });
 	expect(preventDefault).toHaveBeenCalledOnce();
+});
+
+it("uses the packaged resources icon and skips an empty image", async () => {
+	const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+	Object.defineProperty(process, "resourcesPath", { value: "/tmp/ao-resources", configurable: true });
+	try {
+		mocks.appState.isPackaged = true;
+		mocks.createIcon.mockReturnValue({ isEmpty: () => true });
+		directory = await mkdtemp(join(tmpdir(), "ao-thin-main-"));
+		vi.stubEnv("AO_DATA_DIR", directory);
+		vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({
+			icon: expect.stringContaining("resources/icon.png"),
+		}));
+		expect(mocks.createIcon).toHaveBeenCalledWith(expect.stringContaining("resources/icon.png"));
+		expect(mocks.setIcon).not.toHaveBeenCalled();
+	} finally {
+		if (resources) Object.defineProperty(process, "resourcesPath", resources);
+		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
 });
 
 it.each(["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", "disable-setuid-sandbox"])(
