@@ -2600,3 +2600,62 @@ func TestManager_AddWorkspaceRejectsInvalidSelectionBeforeMutation(t *testing.T)
 		})
 	}
 }
+
+func TestManager_AddWorkspaceSelectionExcludesInvalidChild(t *testing.T) {
+	configureCommitter(t)
+	for _, kind := range []string{"detached", "bare"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := sqlitetest.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			parent := t.TempDir()
+			gitRepoWithCommit(t, filepath.Join(parent, "api"))
+			excluded := filepath.Join(parent, "excluded")
+			code := "BARE_REPOSITORY"
+			if kind == "bare" {
+				if out, err := exec.Command("git", "init", "--bare", excluded).CombinedOutput(); err != nil {
+					t.Fatalf("init bare: %v (%s)", err, out)
+				}
+			} else {
+				gitRepoWithCommit(t, excluded)
+				if out, err := exec.Command("git", "-C", excluded, "checkout", "--detach").CombinedOutput(); err != nil {
+					t.Fatalf("detach: %v (%s)", err, out)
+				}
+				code = "DETACHED_HEAD"
+			}
+			validation, err := importer.New().Validate(ctx, importer.ImportValidationInput{ImportKind: "workspace", Path: parent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if validation.IsValid || len(validation.BlockingErrors) != 1 || validation.BlockingErrors[0] != code {
+				t.Fatalf("expected excluded child scan error %s, got %#v", code, validation)
+			}
+			m := project.New(store)
+			proj, err := m.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("selected"), AsWorkspace: true, WorkspaceRepoNames: []string{"api"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(proj.WorkspaceRepos) != 1 || proj.WorkspaceRepos[0].Name != "api" {
+				t.Fatalf("WorkspaceRepos = %#v", proj.WorkspaceRepos)
+			}
+			got, err := m.Get(ctx, "selected")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Project == nil || len(got.Project.WorkspaceRepos) != 1 || got.Project.WorkspaceRepos[0].Name != "api" {
+				t.Fatalf("stored project = %#v", got)
+			}
+			ignored, err := os.ReadFile(filepath.Join(parent, ".gitignore"))
+			if err != nil || !strings.Contains(string(ignored), "/excluded/") {
+				t.Fatalf("excluded child not ignored: %s, %v", ignored, err)
+			}
+			tracked, err := exec.Command("git", "-C", parent, "ls-files", "--", "excluded").Output()
+			if err != nil || len(tracked) != 0 {
+				t.Fatalf("excluded child tracked: %s, %v", tracked, err)
+			}
+		})
+	}
+}

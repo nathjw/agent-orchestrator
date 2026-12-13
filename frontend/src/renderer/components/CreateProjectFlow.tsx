@@ -306,14 +306,15 @@ export function CreateProjectFlow({
 			if (path && kind === "workspace") {
 				try {
 					const validation = await validateImportFolder(path, "workspace", hostId);
-					setWorkspaceRepoNames(workspaceImportRepos(validation).filter(isSelectableWorkspaceRepo).map((repo) => repo.name));
+					const selectedNames = workspaceImportRepos(validation).filter(isSelectableWorkspaceRepo).map((repo) => repo.name);
+					setWorkspaceRepoNames(selectedNames);
 					setValidationScan({ path: validation.root.repoPath });
 					setProjectValidation(validation);
 					setProjectPrepEvents([]);
 					setProjectApprovedActions(validation.root.requiredActions);
 					setProjectRemoteUrl("");
 					setProjectGitHubRepo(null);
-					if ((!validation.isValid || validation.nextStep === "error") && !validation.blockingErrors.includes("WORKSPACE_CHILD_REPO_REQUIRED")) {
+					if (workspaceSelectionBlocked(validation, selectedNames) && !validation.blockingErrors.includes("WORKSPACE_CHILD_REPO_REQUIRED")) {
 						reportProjectError(importValidationMessage(validation));
 					}
 					setFolderPickerOpen(true);
@@ -1354,7 +1355,7 @@ function CreateProjectFolderDialog({
 	const displayRepos = isWorkspace ? workspaceImportRepos(validation) : [];
 	const workspaceHasNoChildGitRepos = isWorkspace && validation?.blockingErrors.includes("WORKSPACE_CHILD_REPO_REQUIRED");
 	const workspaceRootIsProject = isWorkspace && validation?.root.isRepo === true && validation.root.hasOrigin === true;
-	const workspaceValidationBlocked = isWorkspace && validation !== null && (!validation.isValid || validation.nextStep === "error") && !workspaceHasNoChildGitRepos;
+	const workspaceValidationBlocked = isWorkspace && validation !== null && workspaceSelectionBlocked(validation, selectedRepoNames) && !workspaceHasNoChildGitRepos;
 	const workspaceExcludedRepos = isWorkspace ? displayRepos.filter((repo) => repo.isRepo && repo.requiredActions.length > 0) : [];
 	// The daemon registers children without a commit or origin as not set up and
 	// leaves them out of sessions, so only block when no child repo is ready.
@@ -1465,7 +1466,7 @@ function CreateProjectFolderDialog({
 								<Button type="button" variant="secondary" disabled={disabled} onClick={onContinueAsProject}>
 									{t("createProject.importAsProject")}
 								</Button>
-							) : hasScan && !workspaceValidationBlocked && failedRepos.length === 0 && (!error || isWorkspace) ? (
+							) : hasScan && !workspaceValidationBlocked && (isWorkspace || failedRepos.length === 0) && (!error || isWorkspace) ? (
 								<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
 									{isPreparingGit ? <><CircleDashed className="size-4 animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
 								</Button>
@@ -1489,7 +1490,7 @@ function ImportRepoRow({ excluded = false, failed = false, repo, selection }: { 
 			</div>
 			<div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-[11px] text-[var(--color-text-import-muted)]">
-				{needsSetup ? <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : failed ? <span className="truncate">{repo.reason ?? t("createProject.repoCannotImport")}</span> : null}
+				{failed ? <span className="truncate" title={repo.reason}>{repo.reason ?? t("createProject.repoCannotImport")}</span> : needsSetup ? <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : null}
 			</div>
 		</div>
 	);
@@ -1501,6 +1502,20 @@ function workspaceSetupLabel(repo: DisplayImportRepo): string {
 	if (actions.size === 1 && actions.has("git_commit")) return "No commits";
 	if (actions.has("git_init")) return "Not a Git repo";
 	return "Git setup needed";
+}
+
+function workspaceSelectionBlocked(validation: ImportValidationResult, selectedNames: string[]): boolean {
+	// The scan aggregates child errors into blockingErrors. Only errors belonging
+	// to excluded children can be ignored; root and unassigned errors still block.
+	if (validation.root.blockingErrors.length > 0) return true;
+	const childErrors = new Set((validation.childRepos ?? []).flatMap((repo) => repo.blockingErrors));
+	if (validation.blockingErrors.some((error) => !childErrors.has(error))) return true;
+	if ((!validation.isValid || validation.nextStep === "error") && childErrors.size === 0) return true;
+	const repos = workspaceImportRepos(validation);
+	return selectedNames.some((name) => {
+		const repo = repos.find((candidate) => candidate.name === name);
+		return !repo || !isSelectableWorkspaceRepo(repo);
+	});
 }
 
 function isSelectableWorkspaceRepo(repo: DisplayImportRepo): boolean {
@@ -1526,7 +1541,7 @@ function WorkspaceImportRepoList({ disabled, excludeUnready, repos, selectedName
 			</div>
 		</div>
 		<div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
-			{orderedRepos.map((repo) => <ImportRepoRow excluded={excludeUnready && repo.requiredActions.length > 0} key={repo.path} repo={repo} selection={{
+			{orderedRepos.map((repo) => <ImportRepoRow failed={repo.status === "error"} excluded={excludeUnready && repo.requiredActions.length > 0} key={repo.path} repo={repo} selection={{
 				checked: selectedNames.includes(repo.name),
 				disabled: disabled || !isSelectableWorkspaceRepo(repo),
 				onChange: (checked) => onSelectionChange(checked ? [...selectedNames, repo.name] : selectedNames.filter((name) => name !== repo.name)),
@@ -1558,11 +1573,11 @@ function GitSetupFields({ actions, approved, disabled, onApprovalChange, onRemot
 }
 
 function workspaceImportRepos(validation: ImportValidationResult | null) {
-	return (validation?.childRepos ?? []).filter((repo) => repo.isRepo).map((repo) => ({
+	return (validation?.childRepos ?? []).filter((repo) => repo.isRepo || repo.blockingErrors.length > 0).map((repo) => ({
 		name: repo.repoPath.split(/[\\/]/).pop() ?? repo.repoPath,
 		path: repo.repoPath,
 		status: repo.blockingErrors.length ? "error" : "ok",
-		reason: repo.blockingErrors[0],
+		reason: repo.blockingErrors[0] ? importBlockingErrorLabel(repo.blockingErrors[0]) : undefined,
 		hasRemote: repo.hasOrigin,
 		needsGitInit: repo.needsGitInit,
 		requiredActions: repo.requiredActions,
