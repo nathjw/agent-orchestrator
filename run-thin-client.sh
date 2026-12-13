@@ -41,7 +41,9 @@ unset CHROME_DEVEL_SANDBOX # An inherited empty value disables the setuid sandbo
 
 # Quote one Exec argument. The desktop entry specification reserves spaces,
 # quotes, backslashes, dollar signs and backticks; a literal percent sign is a
-# field-code escape, so double it before quoting the whole argument.
+# field-code escape, so double it before quoting the whole argument. The general
+# string escape rule is applied before argument parsing, so every backslash the
+# quoting step adds must be doubled again for the file.
 desktop_quote() {
 	local value="$1"
 	value="${value//%/%%}"
@@ -49,6 +51,7 @@ desktop_quote() {
 	value="${value//\"/\\\"}"
 	value="${value//\$/\\\$}"
 	value="${value//\`/\\\`}"
+	value="${value//\\/\\\\}"
 	printf '"%s"' "$value"
 }
 
