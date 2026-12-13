@@ -8,6 +8,7 @@ import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/use
 import { emptyProjectDefaults, readProjectDefaults, saveProjectDefaults } from "./project-defaults";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
+import { defaultReviewerHarness } from "../../renderer/lib/reviewer-harnesses";
 
 export function ProjectDefaults({
 	hostId,
@@ -88,6 +89,7 @@ export function ProjectDefaults({
 					}}
 					details={[]}
 					modelHostId={hostId}
+					defaultReviewer={(draft) => defaultReviewerHarness(draft.workerAgent)}
 					renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agents} />}
 					save={async (values) => {
 						if (values.promptGuidance !== undefined && JSON.stringify(values.promptGuidance) !== JSON.stringify(settings.promptGuidance)) {
