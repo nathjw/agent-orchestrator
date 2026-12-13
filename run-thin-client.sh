@@ -39,12 +39,16 @@ export AO_DATA_DIR="${AO_THIN_DATA_DIR:-$HOME/.ao/thin-client}"
 unset ELECTRON_RUN_AS_NODE
 unset CHROME_DEVEL_SANDBOX # An inherited empty value disables the setuid sandbox.
 
-# Quote a value for the desktop entry Exec key. The specification uses double
-# quotes and backslash escapes for arguments containing reserved characters.
+# Quote one Exec argument. The desktop entry specification reserves spaces,
+# quotes, backslashes, dollar signs and backticks; a literal percent sign is a
+# field-code escape, so double it before quoting the whole argument.
 desktop_quote() {
 	local value="$1"
+	value="${value//%/%%}"
 	value="${value//\\/\\\\}"
 	value="${value//\"/\\\"}"
+	value="${value//\$/\\\$}"
+	value="${value//\`/\\\`}"
 	printf '"%s"' "$value"
 }
 
@@ -69,7 +73,7 @@ install_desktop_entry() {
 Type=Application
 Name=Orchestrator
 Comment=Thin Electron client for an independently managed Orchestrator daemon
-Exec=env AO_DATA_DIR=$(desktop_quote "$AO_DATA_DIR") $(desktop_quote "$executable")
+Exec=env $(desktop_quote "AO_DATA_DIR=$AO_DATA_DIR") $(desktop_quote "$executable")
 Icon=ao-remote
 StartupNotify=true
 StartupWMClass=orchestrator

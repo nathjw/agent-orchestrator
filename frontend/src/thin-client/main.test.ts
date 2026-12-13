@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+// main.ts resolves the unpackaged icon from its own directory, which is this
+// test file's directory. Build the expected path with the platform separator.
+const devIcon = join(__dirname, "../../assets/icon.png");
+
 const mocks = vi.hoisted(() => {
 	const frame = { url: "app://renderer/thin-client.html" };
 	const webContents = { mainFrame: frame, setWindowOpenHandler: vi.fn(), on: vi.fn(), isFocused: vi.fn(() => true), paste: vi.fn() };
@@ -99,7 +103,7 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	expect(mocks.enableSandbox).toHaveBeenCalledOnce();
 	expect(mocks.preferences).toHaveBeenCalledWith(
 		expect.objectContaining({
-			icon: expect.stringContaining("assets/icon.png"),
+			icon: devIcon,
 			webPreferences: expect.objectContaining({
 				sandbox: true,
 				contextIsolation: true,
@@ -109,8 +113,13 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 			}),
 		}),
 	);
-	expect(mocks.createIcon).toHaveBeenCalledWith(expect.stringContaining("assets/icon.png"));
-	expect(mocks.setIcon).toHaveBeenCalledOnce();
+	if (process.platform === "darwin") {
+		expect(mocks.createIcon).not.toHaveBeenCalled();
+		expect(mocks.setIcon).not.toHaveBeenCalled();
+	} else {
+		expect(mocks.createIcon).toHaveBeenCalledWith(devIcon);
+		expect(mocks.setIcon).toHaveBeenCalledOnce();
+	}
 	expect([...mocks.handlers.keys()]).toEqual([
 		"thin:version",
 		"thin:openExternal",
@@ -182,6 +191,7 @@ it("uses the packaged resources icon and skips an empty image", async () => {
 	const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
 	Object.defineProperty(process, "resourcesPath", { value: "/tmp/ao-resources", configurable: true });
 	try {
+		const packagedIcon = join("/tmp/ao-resources", "icon.png");
 		mocks.appState.isPackaged = true;
 		mocks.createIcon.mockReturnValue({ isEmpty: () => true });
 		directory = await mkdtemp(join(tmpdir(), "ao-thin-main-"));
@@ -190,13 +200,31 @@ it("uses the packaged resources icon and skips an empty image", async () => {
 		await import("./main");
 		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
 		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({
-			icon: expect.stringContaining("resources/icon.png"),
+			icon: packagedIcon,
 		}));
-		expect(mocks.createIcon).toHaveBeenCalledWith(expect.stringContaining("resources/icon.png"));
+		if (process.platform === "darwin") expect(mocks.createIcon).not.toHaveBeenCalled();
+		else expect(mocks.createIcon).toHaveBeenCalledWith(packagedIcon);
 		expect(mocks.setIcon).not.toHaveBeenCalled();
 	} finally {
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
 		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
+});
+
+it("skips the runtime icon calls on macOS", async () => {
+	const platform = Object.getOwnPropertyDescriptor(process, "platform");
+	Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+	try {
+		directory = await mkdtemp(join(tmpdir(), "ao-thin-main-"));
+		vi.stubEnv("AO_DATA_DIR", directory);
+		vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({ icon: devIcon }));
+		expect(mocks.createIcon).not.toHaveBeenCalled();
+		expect(mocks.setIcon).not.toHaveBeenCalled();
+	} finally {
+		if (platform) Object.defineProperty(process, "platform", platform);
 	}
 });
 
