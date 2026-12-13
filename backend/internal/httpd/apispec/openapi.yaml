@@ -4606,7 +4606,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Internal Server Error
-      summary: Register a new project from a git repository path
+      summary: Register a project or workspace with optional child repository selection
       tags:
       - projects
   /api/v1/projects/{id}:
@@ -16966,6 +16966,13 @@ components:
           type:
           - "null"
           - string
+        workspaceRepoNames:
+          description: Direct child repository names to include in a workspace. Omit
+            to include all discovered children; an explicit selection must contain
+            at least one ready repository.
+          items:
+            type: string
+          type: array
       required:
       - path
       type: object

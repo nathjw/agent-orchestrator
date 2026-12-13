@@ -190,7 +190,8 @@ type ListReportsQuery struct {
 // apispec.Build reflects these same types into openapi.yaml, so the served
 // contract and the generated spec can't disagree. The request side needs no
 // wrappers: handlers decode the body straight into the project commands
-// (projectsvc.AddInput), which apispec also reflects.
+// (projectsvc.AddInput), including the optional workspaceRepoNames selection,
+// which apispec also reflects.
 
 // ProjectIDParam is the {id} path parameter shared by the /projects/{id}
 // routes. Handlers read it via chi.URLParam (see projectID); it is declared here

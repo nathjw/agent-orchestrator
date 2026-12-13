@@ -71,7 +71,7 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 	const { usePreparedClone } = await import("../../renderer/hooks/usePreparedClone");
 	return { CreateProjectFlow: ({ hostId, hostLabel, onCreateProject }: {
 		hostId: string; hostLabel: string;
-		onCreateProject: (input: { path: string; clonePreparationId?: string; defaultBranch?: string; workerAgent: string; orchestratorAgent: string }) => Promise<void>;
+		onCreateProject: (input: { path: string; clonePreparationId?: string; defaultBranch?: string; asWorkspace?: boolean; workspaceRepoNames?: string[]; workerAgent: string; orchestratorAgent: string }) => Promise<void>;
 	}) => {
 		// Keep the real clone hook and its unmount cleanup; replace only the
 		// source/setup presentation. Match the real sheet's pending null state.
@@ -100,6 +100,7 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 		return pending || closed ? null : <section aria-label={`Setup on ${hostLabel}`}>
 			{error && <p role="alert">{error}</p>}
 			<button onClick={() => void onCreateProject({ path: "/remote/project", workerAgent: "codex", orchestratorAgent: "codex", defaultBranch: "main" })}>Create on {hostId}</button>
+			<button onClick={() => void onCreateProject({ path: "/remote/workspace", asWorkspace: true, workspaceRepoNames: ["api"], workerAgent: "codex", orchestratorAgent: "codex" })}>Create selected workspace</button>
 			<button onClick={() => void submit()}>{error ? "Retry project setup" : "Create cloned project"}</button>
 			{error && <button onClick={() => void clone.cleanup().then(() => setClosed(true))}>Keep checkout and close</button>}
 		</section>;
@@ -216,4 +217,17 @@ it.each(["New project on Host B", "Add project on Host B"])("retains a pending h
 	}));
 	await user.click(screen.getByRole("button", { name: entry }));
 	expect(screen.getByRole("region", { name: "Setup on Host B" })).toBeVisible();
+});
+
+
+it("sends the selected workspace repositories to the chosen host", async () => {
+	const user = userEvent.setup();
+	defaultsMocks.post.mockResolvedValue({ data: { project: { id: "workspace" } } });
+	render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	await user.click(screen.getByRole("button", { name: "New project on Host B" }));
+	await user.click(screen.getByRole("button", { name: "Create selected workspace" }));
+	await waitFor(() => expect(defaultsMocks.post).toHaveBeenCalledWith("/api/v1/projects", expect.objectContaining({ body: expect.objectContaining({
+		path: "/remote/workspace", asWorkspace: true, workspaceRepoNames: ["api"],
+	}) })));
+	expect(defaultsMocks.host.mock.calls.every(([host]) => host === "host-b")).toBe(true);
 });
