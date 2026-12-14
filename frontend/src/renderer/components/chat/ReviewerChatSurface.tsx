@@ -77,6 +77,7 @@ export function ReviewerChatSurface({
 			snapshot={snapshot}
 			inspectionSessionId={workerSessionId}
 			inspectionReviewId={reviewId}
+			taskCostLimitReached={workerSession?.taskCostLimitReached}
 			newWorkDisabled={hostUnreachable}
 			composerLockedPlaceholder={hostUnreachable ? t("remote.offlineCopy") : undefined}
 			savedCopy={hostUnreachable}

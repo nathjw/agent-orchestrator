@@ -1,6 +1,7 @@
 import { InspectorSection } from "@aoagents/product-ui";
 import { useTranslation } from "react-i18next";
 import { useConnectedHosts } from "../hooks/useHostConnection";
+import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -169,6 +170,8 @@ export function TaskCostLimitEditor({
     onSuccess: (data) => {
       cache.setQueryData(key, data);
       setDraft(undefined);
+      void cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+      void cache.invalidateQueries({ queryKey: ["task-agents", hostId ?? "local", data.taskId] });
     },
   });
   if (!query.data)

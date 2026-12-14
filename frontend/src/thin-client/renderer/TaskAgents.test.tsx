@@ -239,6 +239,18 @@ it("retains the standalone child's attribution while opening files in the parent
 	});
 });
 
+it("honors a parent cost hold before the agent list refreshes", async () => {
+	agents[0].activity = { state: "exited" };
+	setup({ ...parent, taskCostLimitReached: true });
+	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));
+	expect(mocks.fileActions.mock.lastCall?.[0].session.taskCostLimitReached).toBe(true);
+	const trigger = screen.getByRole("button", { name: "Actions for Cross-check" });
+	fireEvent.focus(trigger);
+	fireEvent.keyDown(trigger, { key: "Enter" });
+	await screen.findByRole("menuitem", { name: "Lock" });
+	expect(screen.queryByRole("menuitem", { name: "Resume agent" })).not.toBeInTheDocument();
+});
+
 it("locks to readable history, then unlocks without starting the agent", async () => {
 	setup();
 	fireEvent.click(await screen.findByRole("tab", { name: "Cross-check" }));

@@ -35,6 +35,28 @@ export async function handleTaskCostFixture(req, path, send) {
   }
   return false;
 }
+export async function verifyChatCostLimit({ page, expect, evidence, baseline }) {
+  await page.evaluate(() => {
+    window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session";
+  });
+  const chat = page.getByTestId("chat-conversation-panel");
+  const resume = chat.getByRole("button", { name: "Resume agent" });
+  const notice = chat.getByRole("alert").filter({ hasText: "Cost limit reached" });
+  await expect(baseline ? resume : notice).toBeVisible();
+  const close = page.getByRole("button", { name: "Close inspector panel", exact: true });
+  if (await close.count()) await close.click();
+  await expect(page.getByLabel("Maximum task cost (USD)")).toBeHidden();
+  await page.screenshot({ path: join(evidence, baseline ? "cost-before.png" : "cost-after.png") });
+  if (baseline) return;
+  await expect(resume).toHaveCount(0);
+  await notice.getByRole("button", { name: "Open inspector panel" }).click();
+  await page.getByLabel("Maximum task cost (USD)").fill("10");
+  await page.getByRole("button", { name: "Save cost limit" }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(resume).toBeVisible();
+  assert.equal(costFixture.maxCostUsd, 10);
+}
+
 export async function verifyTaskCosts({
   page,
   expect,

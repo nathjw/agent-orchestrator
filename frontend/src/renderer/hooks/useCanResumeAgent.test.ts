@@ -18,6 +18,13 @@ const exitedSession: WorkspaceSession = {
 };
 
 describe("canResumeAgent", () => {
+	it("allows resume only after the task cost hold clears", () => {
+		const held = { ...exitedSession, taskCostLimitReached: true };
+		expect(canResumeAgent(held)).toBe(false);
+		expect(canResumeAgentOnOpen(held)).toBe(false);
+		expect(canResumeAgent({ ...held, taskCostLimitReached: false })).toBe(true);
+	});
+
 	it("requires an explicit release before held tasks can resume", () => {
 		const held = { ...exitedSession, taskLifecycle: "on_hold" } as const;
 		expect(canResumeAgent(held)).toBe(false);

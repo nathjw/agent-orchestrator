@@ -126,7 +126,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 		entries.push({ kind: "item", id: "session-resume", icon: <Play aria-hidden="true" />, label: t("command.resumeAgent"), onSelect: resume });
 	}
 	if (session.hostId && !session.isTerminated) {
-		if (session.activity?.state === "exited" && session.taskLifecycle !== "on_hold") entries.push({
+		if (session.activity?.state === "exited" && session.taskLifecycle !== "on_hold" && !session.taskCostLimitReached) entries.push({
 			kind: "item", id: "session-resume-remote", icon: <Play aria-hidden="true" />, label: "Resume agent",
 			onSelect: () => { void clientForSessionHost(session.hostId).POST("/api/v1/sessions/{sessionId}/resume-agent", { params: { path: { sessionId: session.id } } }).then(({ error }) => { if (error) throw apiErrorException(error); }).catch((error: unknown) => showGlobalToast("Could not resume agent", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, session.hostId) }); }); },
 		});

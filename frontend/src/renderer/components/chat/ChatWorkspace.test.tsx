@@ -25,6 +25,7 @@ import { appI18n } from "../../i18n";
 import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
+import { sessionUiKey } from "../../lib/hosts";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import {
 	getChatComposerMutation,
@@ -3103,6 +3104,46 @@ describe("ChatWorkspace timeline", () => {
 		render(<ChatWorkspace snapshot={snapshot} onSessionLinkOpen={onSessionLinkOpen} />);
 		await userEvent.setup().click(screen.getByRole("link"));
 		expect(onSessionLinkOpen).toHaveBeenCalledWith("ao://sessions/project/session");
+	});
+
+	it("explains the task cost hold before shutdown and restores manual resume after release", async () => {
+		const user = userEvent.setup();
+		const resume = vi.fn();
+		const session = { ...chatSession, hostId: "host-a", taskParentId: "lead", taskCostLimitReached: true };
+		const props = { session, snapshot: chatFixtureSettled, onResumeAgent: resume, onOpenShell: vi.fn() };
+		const { rerender } = render(<ChatWorkspace {...props} />);
+		expect(screen.getByRole("alert")).toHaveTextContent("Cost limit reached");
+
+		const stopped = { ...chatFixtureSettled, controller: { state: "stopped" as const } };
+		rerender(<ChatWorkspace {...props} snapshot={stopped} resumeError="Agent is locked" />);
+		const notice = screen.getByRole("alert");
+		expect(notice).toHaveTextContent("Raise or remove the limit, save, then resume the task");
+		expect(screen.queryByText("Agent is locked")).not.toBeInTheDocument();
+		expect(within(notice).getByRole("button", { name: "Open shell" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
+		await user.click(within(notice).getByRole("button", { name: "Open inspector panel" }));
+		expect(useUiStore.getState().isInspectorOpen).toBe(true);
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("lead", "host-a")]?.view).toBe("summary");
+
+		rerender(<ChatWorkspace {...props} snapshot={stopped} session={{ ...session, taskCostLimitReached: false }} />);
+		expect(screen.queryByText(/Cost limit reached/)).not.toBeInTheDocument();
+		expect(resume).not.toHaveBeenCalled();
+		await user.click(screen.getByRole("button", { name: "Resume agent" }));
+		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	it("opens the worker inspector from a reviewer chat with a shared cost hold", async () => {
+		render(<ChatWorkspace
+			snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }}
+			remoteHostId="host-b"
+			inspectionSessionId="worker"
+			inspectionReviewId="review"
+			taskCostLimitReached
+			onResumeAgent={vi.fn()}
+		/>);
+		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
+		await userEvent.setup().click(screen.getByRole("button", { name: "Open inspector panel" }));
+		expect(useUiStore.getState().inspectorSessions[sessionUiKey("worker", "host-b")]?.view).toBe("summary");
 	});
 
 	it("offers real recovery actions when the controller stops", async () => {

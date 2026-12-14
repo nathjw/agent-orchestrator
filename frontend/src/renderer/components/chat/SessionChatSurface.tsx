@@ -116,7 +116,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	agentResuming,
 	controllerResumeError,
 	controllerResumeOpenElsewhere,
-	newWorkDisabled,
+	newWorkDisabled: workDisabled,
 	arriving,
 	onConversationWorkChange,
 	interfaceSwitch,
@@ -193,6 +193,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 }) {
 	const { t } = useTranslation();
 	const uiSessionId = sessionUiKey(session.id, hostId);
+	const newWorkDisabled = workDisabled || (sessionIsActive(session) && session.taskCostLimitReached);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
 	const {
