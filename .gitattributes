@@ -6,3 +6,4 @@ frontend/src/renderer/routeTree.gen.ts text eol=lf
 # The managed client activation file is shared with the native updater.
 test/client-install/versions text eol=lf
 install-client.sh text eol=lf
+install-daemon.sh text eol=lf

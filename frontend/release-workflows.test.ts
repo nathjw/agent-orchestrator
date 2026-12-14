@@ -36,7 +36,7 @@ function findReleaseMutationViolations(workflows: WorkflowSource[]) {
   });
 }
 
-describe("private workflows", () => {
+describe("release workflow", () => {
   const directory = path.join(repositoryRoot, ".github", "workflows");
   async function readWorkflows() {
     const names = (await readdir(directory)).filter((name) => /\.ya?ml$/.test(name));
@@ -52,6 +52,7 @@ describe("private workflows", () => {
     const [prepare, rest] = workflow.split("\n  build:\n");
     const [build, publish] = rest.split("\n  publish:\n");
     expect(workflow).not.toMatch(/pull_request|AO_RELEASE_|secrets\./);
+    expect(prepare).toContain("name: Tag and release client and daemon");
     expect(prepare).toContain("tags: ['v*']");
     expect(prepare).toContain("workflow_dispatch:");
     expect(prepare).toContain("github.repository == 'nathanw-io/agent-orchestrator'");
@@ -59,6 +60,8 @@ describe("private workflows", () => {
     expect(prepare).toContain("if: github.event_name == 'workflow_dispatch'");
     expect(prepare).toContain('matrix --tag "$RELEASE_TAG" --targets all');
     expect(prepare).toContain('-f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"');
+    expect(build).toContain("needs: prepare");
+    expect(build).toContain("python -m unittest discover");
     expect(build).toContain("fromJSON(needs.prepare.outputs.matrix)");
     expect(build).toContain("ref: refs/tags/${{ env.RELEASE_TAG }}");
     expect(build).not.toMatch(/contents: write|GH_TOKEN/);

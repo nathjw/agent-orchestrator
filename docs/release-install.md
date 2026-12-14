@@ -40,17 +40,17 @@ Source launchers and manual extracts stay separate.
 
 ## Linux x64 daemon
 
-Download a specific daemon archive and checksum into a fresh directory.
-Replace the example tag with your chosen version.
+To update to the latest stable version, run this on the host.
 
-```sh
-gh release download v0.16.0 --repo nathanw-io/agent-orchestrator --pattern 'ao-daemon-v*-linux-x64.tar.gz*'
-sha256sum -c *.sha256
-tar -xzf *.tar.gz
-python3 resources/install/install-daemon.py --bundle "$PWD"/ao-daemon-*.tar.gz --update
+```bash
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --update)
 ```
 
-Omit `--update` for a new installation. The updater requires the existing
+Omit `--update` for a fresh install. Append `--tag v0.16.0-rc.1` to select a
+specific version, including a preview. For public releases use
+`curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
+
+The updater requires the existing
 `~/.ao/local-host` systemd user service and a disabled or loopback-only endpoint.
 It backs up SQLite, settings and pairing state before switching. A failed update
 with a changed schema leaves the service stopped. Restore the matching backup

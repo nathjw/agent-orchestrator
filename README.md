@@ -32,14 +32,7 @@ Skip this step if you already have a host. On Linux x64 with Git, glibc 2.36+,
 Python 3.12+ and a systemd user session, run as your regular user in Bash.
 
 ```bash
-(
-  set -e
-  cd "$(mktemp -d)"
-  gh release download --repo nathanw-io/agent-orchestrator --pattern 'ao-daemon-v*-linux-x64.tar.gz*'
-  sha256sum -c *.sha256
-  tar -xzf *.tar.gz
-  python3 resources/install/install-daemon.py --bundle "$PWD"/ao-daemon-*.tar.gz
-)
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash)
 ```
 
 Install and sign in to your preferred [agent CLI](docs/harnesses.md) on this host.
@@ -65,10 +58,10 @@ For a fresh code run `~/.ao/local-host/ao remote-host pair` on the daemon host.
 
 ## Create a release
 
-Open [Actions → Release client and daemon](https://github.com/nathanw-io/agent-orchestrator/actions/workflows/releases.yml),
+Open [Actions → Tag and release client and daemon](https://github.com/nathanw-io/agent-orchestrator/actions/workflows/releases.yml),
 choose **Run workflow**, select `main` or your branch and enter a fresh tag
 like `v0.16.0` (stable) or `v0.16.0-rc.1` (preview). The workflow tags that commit,
-builds all clients and the Linux daemon, verifies them and publishes one GitHub release.
+builds and tests all clients and the Linux daemon, then publishes one GitHub release.
 Pushing a version tag yourself triggers the same builds. The tag sets the version.
 [Release instructions](docs/releases.md) cover both paths.
 

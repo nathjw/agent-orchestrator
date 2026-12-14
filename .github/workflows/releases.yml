@@ -1,4 +1,5 @@
-name: Release client and daemon
+name: Tag and release client and daemon
+run-name: Release ${{ inputs.tag || github.ref_name }} · ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'tag push' }}
 
 on:
   push:
@@ -22,6 +23,7 @@ env:
 
 jobs:
   prepare:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Create version tag' || 'Validate pushed tag' }}
     if: github.repository == 'nathanw-io/agent-orchestrator' && !github.event.deleted
     runs-on: ubuntu-24.04
     permissions:
@@ -50,6 +52,7 @@ jobs:
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
 
   build:
+    name: Build and test ${{ matrix.target }}
     needs: prepare
     strategy:
       fail-fast: false
@@ -93,6 +96,7 @@ jobs:
           retention-days: 14
 
   publish:
+    name: Publish GitHub release
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
