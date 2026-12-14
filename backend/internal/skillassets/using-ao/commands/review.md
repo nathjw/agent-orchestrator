@@ -1,5 +1,8 @@
 # ao review
 
+PR Review task creation and new `--request-id` passes are unavailable while
+`domain.PRReviewWorkflowEnabled` is off. Implementation reviews are unaffected.
+
 Manage Orchestrator's native code reviewer for a worker's PR.
 
 Orchestrator's reviewer is an isolated reviewer agent for implementation PRs owned by a

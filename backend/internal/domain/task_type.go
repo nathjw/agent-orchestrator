@@ -17,6 +17,11 @@ const (
 	TaskPRReview       TaskType = "pr_review"
 )
 
+// PRReviewWorkflowEnabled gates the PR Review workflow while it is under repair.
+// This is a source-level toggle: change it to true and rebuild the daemon to
+// re-enable creation and dispatch. Existing PR Review tasks remain readable.
+var PRReviewWorkflowEnabled = false
+
 // ErrTaskTypeIneligible rejects workflow actions without changing execution permissions.
 var ErrTaskTypeIneligible = errors.New("action is not eligible for this task type")
 
@@ -36,6 +41,22 @@ func (t TaskType) Validate() error {
 	default:
 		return fmt.Errorf("invalid task type %q: choose implementation, planning or pr_review", t)
 	}
+}
+
+// Available reports whether this workflow may be created or dispatched.
+func (t TaskType) Available() bool {
+	return t.WithDefault() != TaskPRReview || PRReviewWorkflowEnabled
+}
+
+// ValidateCreation rejects a workflow that is temporarily unavailable.
+func (t TaskType) ValidateCreation() error {
+	if err := t.Validate(); err != nil {
+		return err
+	}
+	if !t.Available() {
+		return fmt.Errorf("%w: PR Review is temporarily disabled", ErrTaskTypeIneligible)
+	}
+	return nil
 }
 
 // TaskEligibility describes workflow capabilities, not runtime admission. All
@@ -100,6 +121,9 @@ type TaskTypeOption struct {
 func TaskTypeOptions() []TaskTypeOption {
 	out := make([]TaskTypeOption, 0, 3)
 	for _, t := range []TaskType{TaskImplementation, TaskPlanning, TaskPRReview} {
+		if !t.Available() {
+			continue
+		}
 		out = append(out, TaskTypeOption{Type: t, Eligibility: t.Eligibility()})
 	}
 	return out
@@ -122,6 +146,9 @@ func (r *ReviewLaunch) Validate(t TaskType) error {
 	}
 	if t != TaskPRReview {
 		return fmt.Errorf("review settings require a PR Review task")
+	}
+	if err := t.ValidateCreation(); err != nil {
+		return err
 	}
 	if strings.TrimSpace(r.PR) == "" {
 		return fmt.Errorf("enter a target pull request URL or number")

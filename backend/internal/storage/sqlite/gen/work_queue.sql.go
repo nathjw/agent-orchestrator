@@ -82,16 +82,20 @@ UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,disp
 WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id JOIN work_queue_lanes l ON l.id=i.lane_id
 WHERE i.project_id=?4 AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
-AND i.id=(SELECT h.id FROM work_queue_items h WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d JOIN work_queue_items dependency ON dependency.id=d.dependency_id WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed')) ORDER BY h.position,h.created_at,h.id LIMIT 1)
+AND i.id=(SELECT h.id FROM work_queue_items h
+ WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE
+ AND (CAST(?5 AS BOOLEAN) OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
+ AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d JOIN work_queue_items dependency ON dependency.id=d.dependency_id WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed')) ORDER BY h.position,h.created_at,h.id LIMIT 1)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
 ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at
 `
 
 type ClaimNextWorkQueueItemParams struct {
-	Attempt    string
-	DispatchID string
-	Now        sql.NullTime
-	ProjectID  string
+	Attempt         string
+	DispatchID      string
+	Now             sql.NullTime
+	ProjectID       string
+	PRReviewEnabled bool
 }
 
 func (q *Queries) ClaimNextWorkQueueItem(ctx context.Context, arg ClaimNextWorkQueueItemParams) (WorkQueueItem, error) {
@@ -100,6 +104,7 @@ func (q *Queries) ClaimNextWorkQueueItem(ctx context.Context, arg ClaimNextWorkQ
 		arg.DispatchID,
 		arg.Now,
 		arg.ProjectID,
+		arg.PRReviewEnabled,
 	)
 	var i WorkQueueItem
 	err := row.Scan(

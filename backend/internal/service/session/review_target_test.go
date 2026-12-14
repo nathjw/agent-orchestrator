@@ -3,10 +3,12 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type targetStore struct {
@@ -24,6 +26,7 @@ func (s *targetStore) SaveReviewRequest(_ context.Context, target domain.ReviewT
 	return s.request, nil
 }
 func TestReviewTargetResolvesProviderWithoutClaim(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, tc := range []struct {
 		name    string
 		head    string
@@ -64,6 +67,7 @@ func TestReviewTargetResolvesProviderWithoutClaim(t *testing.T) {
 }
 
 func TestReviewTargetRejectsUnsupportedPublicationBeforeSaving(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	st := &targetStore{fakeStore: newFakeStore()}
 	st.sessions["review"] = domain.SessionRecord{ID: "review", ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview}
 	st.projects["p"] = domain.ProjectRecord{ID: "p", RepoOriginURL: "https://gitlab.com/o/r"}
@@ -91,6 +95,7 @@ func (s *targetCountingSCM) FetchPullRequests(ctx context.Context, refs []ports.
 }
 
 func TestReviewTargetRetryRecoversReceiptBeforeProvider(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, state := range []string{"unavailable", "closed", "merged"} {
 		t.Run(state, func(t *testing.T) {
 			st := &targetStore{fakeStore: newFakeStore()}
@@ -143,6 +148,7 @@ func TestReviewTargetRetryRecoversReceiptBeforeProvider(t *testing.T) {
 }
 
 func TestReviewCreationValidatesTargetBeforeSpawn(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, valid := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unavailable", true: "verified"}[valid], func(t *testing.T) {
 			st := newFakeStore()
@@ -157,5 +163,22 @@ func TestReviewCreationValidatesTargetBeforeSpawn(t *testing.T) {
 				t.Fatal("lost target or brief", cmd.spawnedCfg)
 			}
 		})
+	}
+}
+
+func TestDisabledPRReviewRejectsSpawnAndRequest(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, false)
+	st := newFakeStore()
+	st.projects["p"] = domain.ProjectRecord{ID: "p"}
+	st.sessions["review"] = domain.SessionRecord{ID: "review", ProjectID: "p", Kind: domain.KindWorker, TaskType: domain.TaskPRReview}
+	cmd := &fakeCommander{}
+	svc := NewWithDeps(Deps{Store: st, Manager: cmd})
+	_, _, _, err := svc.Spawn(t.Context(), ports.SpawnConfig{Kind: domain.KindWorker, ProjectID: "p", TaskType: domain.TaskPRReview})
+	if err == nil || !strings.Contains(err.Error(), "PR Review is temporarily disabled") || cmd.spawned {
+		t.Fatalf("spawned=%t err=%v", cmd.spawned, err)
+	}
+	_, err = svc.RequestPRReview(t.Context(), "review", "7", "new", true)
+	if !errors.Is(err, domain.ErrTaskTypeIneligible) || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
+		t.Fatalf("request: %v", err)
 	}
 }

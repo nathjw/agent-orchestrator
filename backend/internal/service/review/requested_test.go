@@ -3,11 +3,13 @@ package review
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type requestedStore struct {
@@ -86,6 +88,7 @@ func (s *requestedStore) FailReviewRequest(_ context.Context, _ string, state, m
 }
 
 func TestRequestedReviewDispatchRetainsHoldsAndBoundsFailures(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, err := range []error{domain.ErrTaskUnsettled, domain.ErrTaskCostLimitReached, domain.ErrTaskOperationActive, errors.New("launcher unavailable")} {
 		st := &requestedStore{fakeStore: &fakeStore{}, request: domain.ReviewRequest{ID: "request", TaskID: "task", Status: "pending"}}
 		svc := New(nil, st)
@@ -108,6 +111,7 @@ func TestRequestedReviewDispatchRetainsHoldsAndBoundsFailures(t *testing.T) {
 }
 
 func TestInitialReviewWaitsForCommittedWorkspace(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, state := range []string{"provisioning", "uncommitted", "failed", "ready"} {
 		t.Run(state, func(t *testing.T) {
 			rec := domain.SessionRecord{ID: "task", TaskType: domain.TaskPRReview, Metadata: domain.SessionMetadata{WorkspacePath: "/repo"}, ClientRequestID: "create", ClientRequestCommitted: true}
@@ -136,5 +140,28 @@ func TestInitialReviewWaitsForCommittedWorkspace(t *testing.T) {
 				t.Fatal("provision failure left review pending")
 			}
 		})
+	}
+}
+
+func TestDisabledPRReviewCancelsPendingAndRejectsNewPass(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, false)
+	st := &requestedStore{fakeStore: &fakeStore{}, request: domain.ReviewRequest{ID: "request", TaskID: "task", Status: "pending"}}
+	svc := New(nil, st, WithReviewTargetResolver(func(context.Context, domain.SessionID, string, string, bool) (domain.ReviewRequest, error) {
+		t.Fatal("resolved a new review")
+		return domain.ReviewRequest{}, nil
+	}))
+	svc.engineTrigger = func(context.Context, domain.SessionID, reviewcore.TriggerOptions) (reviewcore.TriggerResult, error) {
+		t.Fatal("dispatched a pending review")
+		return reviewcore.TriggerResult{}, nil
+	}
+	_, err := svc.TriggerRequested(t.Context(), "task", TriggerRequest{RequestID: "new"})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
+		t.Fatalf("new pass: %v", err)
+	}
+	if err := svc.reconcileRequestedReviews(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st.request.Status != "cancelled" || st.request.Error != "PR Review workflow is temporarily disabled" {
+		t.Fatalf("pending request: %+v", st.request)
 	}
 }

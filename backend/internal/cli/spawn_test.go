@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func authorizedAgentsJSON(agent string) string {
@@ -135,6 +137,7 @@ func TestSpawnClaimPRWiring(t *testing.T) {
 // claimed PR's CI failures and review comments never reach the agent and the
 // native reviewer never starts on it. --review alone also implies --no-takeover.
 func TestSpawnReviewCreatesIndependentReviewTask(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	cfg := setConfigEnv(t)
 	var requests []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -339,6 +342,7 @@ func TestSpawnNoTakeoverRequiresClaimPR(t *testing.T) {
 }
 
 func TestSpawnReviewRequiresClaimPR(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	_, _, err := executeCLI(t, Deps{}, "spawn", "--project", "demo", "--name", "worker", "--review")
 	if err == nil || ExitCode(err) != 2 || !strings.Contains(err.Error(), "--review requires --claim-pr") {
 		t.Fatalf("err=%v exit=%d", err, ExitCode(err))
@@ -1321,5 +1325,21 @@ func TestSpawnReportsBackgroundStartFailure(t *testing.T) {
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "spawn", "--project", "demo", "--agent", "codex", "--name", "worker", "--prompt", "fix it")
 	if err == nil || !strings.Contains(err.Error(), "session demo-9 failed to start: git worktree add failed") {
 		t.Fatalf("err = %v, want the start failure reason", err)
+	}
+}
+
+func TestDisabledPRReviewUsageErrors(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, false)
+	for _, args := range [][]string{
+		{"spawn", "--task-type", "pr_review"},
+		{"spawn", "--task-type", "pr_review", "--claim-pr", "142", "--review", "--name", "test", "--notify", "none"},
+		{"spawn", "--claim-pr", "142", "--review", "--name", "test", "--notify", "none"},
+		{"session", "claim-pr", "--review"},
+		{"session", "claim-pr", "demo-1", "142", "--review"},
+	} {
+		_, _, err := executeCLI(t, Deps{}, args...)
+		if ExitCode(err) != 2 || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
+			t.Fatalf("%v: exit=%d err=%v", args, ExitCode(err), err)
+		}
 	}
 }

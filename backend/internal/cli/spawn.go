@@ -107,6 +107,17 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			if err := validatePresetFlags(cmd, opts.preset, "harness", "model", "effort", "permissions"); err != nil {
 				return err
 			}
+			if opts.review {
+				if opts.taskType == "" {
+					opts.taskType = string(domain.TaskPRReview)
+				}
+				if domain.TaskType(opts.taskType) != domain.TaskPRReview {
+					return usageError{fmt.Errorf("--review requires --task-type pr_review")}
+				}
+			}
+			if err := domain.TaskType(opts.taskType).ValidateCreation(); err != nil {
+				return usageError{err}
+			}
 			if err := opts.notification.validate(false); err != nil {
 				return err
 			}
@@ -121,14 +132,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.noTakeover && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--no-takeover requires --claim-pr")}
-			}
-			if opts.review {
-				if opts.taskType == "" {
-					opts.taskType = string(domain.TaskPRReview)
-				}
-				if domain.TaskType(opts.taskType) != domain.TaskPRReview {
-					return usageError{fmt.Errorf("--review requires --task-type pr_review")}
-				}
 			}
 			if opts.review && opts.claimPR == "" {
 				return usageError{fmt.Errorf("--review requires --claim-pr")}
@@ -148,9 +151,6 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			}
 			if opts.kind != "" && opts.kind != "worker" && opts.kind != "orchestrator" {
 				return usageError{fmt.Errorf(`--kind must be "worker" or "orchestrator"`)}
-			}
-			if err := domain.TaskType(opts.taskType).Validate(); err != nil {
-				return usageError{err}
 			}
 			if opts.kind == "orchestrator" && domain.TaskType(opts.taskType).WithDefault() != domain.TaskImplementation {
 				return usageError{fmt.Errorf("--task-type is supported for worker tasks only")}

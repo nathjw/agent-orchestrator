@@ -2850,11 +2850,23 @@ describe("Chat launch permission discovery recovery", () => {
 
 describe("saved workflow creation", () => {
  const types = ["implementation","planning","pr_review"].map(type=>({type,eligibility:{autoMerge:type==="implementation",requestedPrReview:type==="pr_review"}}));
- function setupTypes() {
+ function setupTypes(catalogue = types) {
   const previous=h.get.getMockImplementation();
-  h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types}}:previous?.(path,...args));
+  h.get.mockImplementation(async(path:string,...args:unknown[])=>path==="/api/v1/task-types"?{data:{types:catalogue}}:previous?.(path,...args));
   h.post.mockResolvedValue({data:{workerId:"created"}});
  }
+ it("blocks a PR Review draft with a target when the host omits PR Review",async()=>{
+  setupTypes(types.filter(option=>option.type!=="pr_review"));
+  let task!:ReturnType<typeof useTaskLaunch>;
+  function Launcher(){task=useTaskLaunch({projectId:"proj-1"});return null;}
+  render(<Wrap><Launcher/></Wrap>);
+  act(()=>task.workflowControl!.onChange({taskType:"planning"}));
+  await waitFor(()=>expect(task.canSubmit).toBe(true));
+  act(()=>task.workflowControl!.onChange({taskType:"pr_review",review:{pr:"7",publish:true}}));
+  expect(task.canSubmit).toBe(false);
+  await act(async()=>{await expect(task.launch("Review races")).rejects.toThrow("supported task type");});
+  expect(delegated()).toHaveLength(0);
+ });
  it("switches workflows without leaking automation, output or review targets and replays the saved choice",async()=>{
   setupTypes();
   let task!:ReturnType<typeof useTaskLaunch>;

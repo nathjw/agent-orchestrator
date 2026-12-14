@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type testTurns struct {
@@ -629,5 +630,16 @@ func TestFailedCompletionNeverDelegatesApplicationDiagnosis(t *testing.T) {
 		if !strings.Contains(message, "Do not diagnose or delegate diagnosis") || !strings.Contains(message, "human intervention") {
 			t.Fatal("failure callback lacks recovery boundary", message)
 		}
+	}
+}
+
+func TestSubmitRejectsDisabledPRReview(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, false)
+	_, err := New(Deps{}).Submit(t.Context(), Input{
+		RequestID: "review", CallerSessionID: "caller", NotificationPolicy: "on-completion",
+		Operation: "spawn", Spawn: &SpawnSpec{Kind: domain.KindWorker, TaskType: domain.TaskPRReview},
+	})
+	if err == nil || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
+		t.Fatalf("submit: %v", err)
 	}
 }

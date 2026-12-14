@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type sessionRequestLog struct {
@@ -1279,6 +1281,7 @@ func reviewClaimServer(t *testing.T, refuseClaim bool, taskTypes ...string) (*ht
 }
 
 func TestSessionClaimPRReview_AttachesIndependentTargetWithoutSwitches(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	t.Setenv("AO_SESSION_ID", "demo-1")
 	cfg := setConfigEnv(t)
 	srv, requests := reviewClaimServer(t, false)
@@ -1296,6 +1299,7 @@ func TestSessionClaimPRReview_AttachesIndependentTargetWithoutSwitches(t *testin
 	}
 }
 func TestSessionClaimPRReview_RejectsImplementationConversion(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	cfg := setConfigEnv(t)
 	srv, requests := reviewClaimServer(t, false, "implementation")
 	writeRunFileFor(t, cfg, srv)
@@ -1333,6 +1337,7 @@ func TestSessionClaimPRReviewFalse_TurnsFixingBackOnToTakeOver(t *testing.T) {
 // A refused review claim must not leave the session's switches off, because
 // they cover every PR the session owns.
 func TestSessionClaimPRReview_RefusedAttachmentDoesNotMutateSwitches(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	cfg := setConfigEnv(t)
 	srv, requests := reviewClaimServer(t, true)
 	writeRunFileFor(t, cfg, srv)

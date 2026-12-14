@@ -334,6 +334,10 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
+	if err := in.TaskType.ValidateCreation(); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
+		return
+	}
 	if err := in.Review.Validate(in.TaskType); err != nil {
 		envelope.WriteError(w, r, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil))
 		return
@@ -1723,6 +1727,10 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 	var in DelegateTaskRequest
 	if err := decodeJSON(r, &in); err != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if err := in.TaskType.ValidateCreation(); err != nil {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil))
 		return
 	}
 	if err := in.Review.Validate(in.TaskType); err != nil {

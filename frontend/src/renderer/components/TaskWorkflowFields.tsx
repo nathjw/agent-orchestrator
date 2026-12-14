@@ -27,7 +27,11 @@ export function TaskWorkflowFields({ value, onChange, hostId, disabled = false, 
 		<WorkflowSelect label={t("taskWorkflow.type")} value={selected} compact={compact} disabled={disabled} onChange={type => onChange(changeWorkflow(type))} options={
 			(Object.keys(taskTypeLabels) as TaskType[]).map(type => ({ value: type, label: taskTypeLabels[type], disabled: type !== "implementation" && (!types.data?.some(option => option.type === type) || (type === "pr_review" && !allowReview)) }))
 		} />
-		{(!supported || types.isError) && <p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>{t("taskWorkflow.updateHost")}</p>}
+		{!types.isPending && (!supported || types.isError) && (
+			<p className="text-xs text-muted-foreground" role={!supported ? "alert" : undefined}>
+				{selected === "pr_review" && !supported ? t("taskWorkflow.prReviewUnavailable") : t("taskWorkflow.updateHost")}
+			</p>
+		)}
 		{!allowReview && <p className="text-xs text-muted-foreground">{t("taskWorkflow.chooseProject")}</p>}
 		{selected === "planning" && <WorkflowSelect label={t("taskWorkflow.output")} value={value.requestedOutput ?? ""} compact={compact} disabled={disabled} onChange={requestedOutput => onChange({ ...value, requestedOutput: requestedOutput || undefined })} options={[
 			{ value: "", label: t("taskWorkflow.noPreference") },

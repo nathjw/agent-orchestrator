@@ -205,6 +205,9 @@ func (s *Service) Submit(ctx context.Context, input Input) (domain.CoordinationW
 		if input.Spawn.Kind != "" && input.Spawn.Kind != domain.KindWorker && input.Spawn.Kind != domain.KindOrchestrator {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_WORK_REQUEST", "Spawn a worker or orchestrator; additional task agents use taskParentId", nil)
 		}
+		if err := input.Spawn.TaskType.ValidateCreation(); err != nil {
+			return domain.CoordinationWork{}, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
+		}
 		if err := input.Spawn.Review.Validate(input.Spawn.TaskType); err != nil {
 			return domain.CoordinationWork{}, apierr.Invalid("INVALID_REVIEW_SETTINGS", err.Error(), nil)
 		}

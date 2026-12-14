@@ -154,13 +154,15 @@ it("blocks an incomplete additional reviewer and permits removing it", async () 
 });
 
 it.each(["implementation","planning","pr_review"] as const)("creates a %s queue draft with eligible settings",async type=>{
+ const catalogue = type === "pr_review" ? ["implementation","planning","pr_review"] : ["implementation","planning"];
  const previous=api.get.getMockImplementation();
  api.get.mockImplementation(async(path:string,...args:unknown[])=>{
-  if(path==="/api/v1/task-types")return {data:{types:["implementation","planning","pr_review"].map(type=>({type,eligibility:{requestedPrReview:type==="pr_review",autoMerge:type==="implementation"}}))}};
+  if(path==="/api/v1/task-types")return {data:{types:catalogue.map(type=>({type,eligibility:{requestedPrReview:type==="pr_review",autoMerge:type==="implementation"}}))}};
   const result=await previous?.(path,...args);return {data:{...result.data,draftSupported:true}};
  });
  const {user,dialog}=await editor();
  await waitFor(()=>expect(dialog.getByRole("option",{name:"Planning"})).toBeEnabled());
+ if(type!=="pr_review")expect(dialog.getByRole("option",{name:"PR Review"})).toBeDisabled();
  await user.selectOptions(dialog.getByRole("combobox",{name:"Task type"}),type);
  if(type==="planning") {
   await user.selectOptions(dialog.getByRole("combobox",{name:"Expected output"}),"work_proposals");

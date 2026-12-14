@@ -68,10 +68,21 @@ root type. Queue settings retain the type and carry it into the admitted lead.
 `ao spawn --task-type planning` selects it; task inspection returns `taskType`
 and `taskEligibility`.
 
-The existing New task composer and Work queue editor offer all three types.
+PR Review is temporarily hidden behind `domain.PRReviewWorkflowEnabled`.
+While false, the daemon offers Implementation and Planning only. It rejects
+PR Review creation, queue admission, new passes and dispatch. The queue skips
+saved PR Review items before reserving a lane. They stay pending and editable
+so eligible work can start. The inspector hides the request form and explains
+that PR Review is unavailable. Pending review requests are cancelled with a
+reason. Running reviews can still submit, and existing tasks, targets, results
+and history remain readable. Implementation reviews are unaffected.
+To re-enable PR Review, set the source value to `true` in
+`backend/internal/domain/task_type.go` and rebuild the daemon.
+
+The New task composer and Work queue editor use the host’s workflow catalogue.
 Choose the workflow before launch; running tasks cannot be converted. Planning
 keeps the ordinary brief and offers an optional expected output: plan, exploration,
-artifact or work proposals. PR Review requires a target URL or project PR number
+artifact or work proposals. When enabled, PR Review requires a target URL or project PR number
 and a review brief, shows the requested reviewer settings, and defaults to
 publishing the review and auto-archiving after confirmed merge. A provider that
 cannot verify publication can be used with publication disabled. Invalid,
@@ -472,6 +483,8 @@ accept again. The same recovery applies to Planning tasks accepted before
 explicit delivery existed: old acceptance alone does not satisfy queue readiness.
 
 ## Independent PR Review work
+
+Creation and new passes below require [PR Review to be enabled](#saved-task-types).
 
 A PR Review task attaches one review target separately from implementation PR
 ownership. `ao session claim-pr PR --review` on that type verifies the provider,

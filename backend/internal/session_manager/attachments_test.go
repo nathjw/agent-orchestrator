@@ -11,6 +11,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestWriteSpawnAttachments(t *testing.T) {
@@ -151,6 +152,7 @@ func TestAppendAttachmentReferences(t *testing.T) {
 }
 
 func TestInitialReviewBriefKeepsDirectAttachments(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, prepared := range []bool{false, true} {
 		for _, async := range []bool{false, true} {
 			t.Run(fmt.Sprintf("prepared=%t/async=%t", prepared, async), func(t *testing.T) {

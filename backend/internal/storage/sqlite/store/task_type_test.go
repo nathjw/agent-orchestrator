@@ -7,6 +7,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestTaskTypePersistenceInheritanceAndMutationGuards(t *testing.T) {
@@ -74,6 +75,7 @@ func TestTaskTypePersistenceInheritanceAndMutationGuards(t *testing.T) {
 }
 
 func TestTaskTypeQueuePersistence(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	s, p := queueFixture(t)
 	for _, typ := range []domain.TaskType{"", domain.TaskPlanning, domain.TaskPRReview} {
 		settings := queueSettings()

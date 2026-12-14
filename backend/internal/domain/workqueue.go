@@ -59,6 +59,9 @@ func (s WorkQueueSettings) Validate() error {
 	if !s.RequestedOutput.Valid() {
 		return fmt.Errorf("invalid output preference")
 	}
+	if err := s.TaskType.ValidateCreation(); err != nil {
+		return err
+	}
 	if err := s.TaskType.ValidateAutomation(s.AutoReview, s.AutoMerge, false, false); err != nil {
 		return err
 	}

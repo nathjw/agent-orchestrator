@@ -26,11 +26,11 @@ it.each(["failed", "cancelled", "pending", "running"] as const)("does not show %
  expect(screen.queryByText("Review completed")).toBeNull();
 });
 it("requests a later review only on explicit input and uses the selected host", async () => {
- api.get.mockResolvedValue({ data: { task } }); api.post.mockResolvedValue({ data: {} });
+ api.get.mockImplementation(async (path: string) => path === "/api/v1/task-types" ? {data:{types:[{type:"pr_review"}]}} : {data:{task}}); api.post.mockResolvedValue({ data: {} });
  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
  render(<QueryClientProvider client={cache}><TaskReviewTarget sessionId="reviewer" hostId="host-a" /></QueryClientProvider>);
  await screen.findByText("Review completed"); expect(api.post).not.toHaveBeenCalled();
- await userEvent.setup().click(screen.getByRole("button", { name: "Request another review" }));
+ await userEvent.setup().click(await screen.findByRole("button", { name: "Request another review" }));
  await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", { params: { path: { sessionId: "reviewer" } }, body: { requestId: expect.any(String), prUrl: task.reviewTarget!.prUrl, publish: true } }));
  expect(api.host).toHaveBeenLastCalledWith("host-a");
 });
@@ -79,5 +79,24 @@ it.each(["merged","closed"] as const)("retains %s evidence without offering anot
  render(<QueryClientProvider client={cache}><TaskReviewTarget hostId="host-a" sessionId="reviewer"/></QueryClientProvider>);
  await screen.findByText("Review completed");
  expect(screen.queryByRole("button",{name:"Request another review"})).toBeNull();
+ expect(api.post).not.toHaveBeenCalled();
+});
+
+it.each(["completed", "cancelled", "unattached"] as const)("hides unavailable review requests but preserves %s task details", async status => {
+ const saved = status === "unattached"
+  ? { ...task, reviewTarget: undefined, reviewRequests: [] }
+  : { ...task, reviewRequests: [{ ...task.reviewRequests![0], status }] };
+ api.get.mockImplementation(async (path: string) => path === "/api/v1/task-types"
+  ? { data: { types: [{ type: "implementation" }, { type: "planning" }] } }
+  : { data: { task: saved } });
+ const cache = new QueryClient();
+ cache.setQueryData(["task-types", "other-host"], [{type: "pr_review"}]);
+ render(<QueryClientProvider client={cache}><TaskReviewTarget sessionId="reviewer" hostId="host-a" /></QueryClientProvider>);
+ await screen.findByText(status === "unattached" ? "PR Review · No review target" : `Review ${status}`);
+ expect(screen.queryByRole("button", { name: /Request another review|Attach target and request review/ })).toBeNull();
+ expect(await screen.findByText("PR Review is temporarily unavailable.")).toBeVisible();
+ if (status !== "unattached") expect(screen.getByText("A change")).toBeVisible();
+ expect(screen.getByRole("checkbox", { name: "Auto-archive on merge" })).toBeEnabled();
+ expect(cache.getQueryData(["task-types", "host-a"])).toEqual([{type: "implementation"}, {type: "planning"}]);
  expect(api.post).not.toHaveBeenCalled();
 });
