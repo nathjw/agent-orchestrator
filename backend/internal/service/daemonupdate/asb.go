@@ -69,7 +69,14 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 			if st.Phase != "switching" || current.Tag != m.Tag || current.Commit != st.Offered.Commit || current.Schema != st.Offered.Schema {
 				return ErrConflict
 			}
-		case "failed", "interrupted", "rolled-back", "recovery-required":
+		case "recovery-required":
+			if st.Phase == "switching" {
+				return s.requireRecoveryLocked(ctx)
+			}
+		case "failed", "interrupted", "rolled-back":
+			if st.Phase == "switching" && s.cfg.Installed != st.Previous {
+				return ErrConflict
+			}
 		default:
 			return ErrInvalid
 		}

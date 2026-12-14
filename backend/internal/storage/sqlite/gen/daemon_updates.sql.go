@@ -76,6 +76,34 @@ func (q *Queries) DaemonUpdateChatOwners(ctx context.Context) ([]domain.SessionI
 	return items, nil
 }
 
+const daemonUpdateSwitchHosts = `-- name: DaemonUpdateSwitchHosts :many
+SELECT host_id FROM daemon_updates WHERE json_extract(state_json, '$.Phase') = 'switching' LIMIT 2
+`
+
+// Check every host before allowing the daemon to issue a new mobile identity.
+func (q *Queries) DaemonUpdateSwitchHosts(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, daemonUpdateSwitchHosts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var host_id string
+		if err := rows.Scan(&host_id); err != nil {
+			return nil, err
+		}
+		items = append(items, host_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const daemonUpdateTerminals = `-- name: DaemonUpdateTerminals :many
 SELECT handle_id FROM shell_terminals
 UNION SELECT runtime_handle_id FROM sessions WHERE NOT is_terminated AND runtime_handle_id <> ''

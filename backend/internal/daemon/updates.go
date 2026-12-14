@@ -2,10 +2,17 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 type updateActivity struct {
@@ -64,4 +71,32 @@ func (a *updateActivity) blocker(ctx context.Context) string {
 		return "Provider busy or activity unknown"
 	}
 	return ""
+}
+
+func startupIdentity(ctx context.Context, store *sqlite.Store, dataDir string, log *slog.Logger) (mobilebridge.Identity, error) {
+	// A claimed switch belongs to this data directory even if the mobile
+	// identity is lost. Never create or rewrite an identity during verification.
+	hosts, err := store.DaemonUpdateSwitchHosts(ctx)
+	if err != nil {
+		return mobilebridge.Identity{}, fmt.Errorf("check outstanding daemon updates: %w", err)
+	}
+	if len(hosts) != 0 {
+		data, err := os.ReadFile(mobilebridge.IdentityPath(dataDir))
+		if err != nil {
+			return mobilebridge.Identity{}, fmt.Errorf("read host identity during daemon update: %w", err)
+		}
+		var id mobilebridge.Identity
+		if len(hosts) != 1 || json.Unmarshal(data, &id) != nil || id.HostID == "" || id.HostID != hosts[0] {
+			return mobilebridge.Identity{}, errors.New("cannot confirm host identity for outstanding daemon update")
+		}
+		return id, nil
+	}
+
+	// Without an outstanding switch, preserve the existing fallback to a
+	// 501 identity probe and pairing without identity verification.
+	id, err := mobilebridge.EnsureLocalIdentity(dataDir)
+	if err != nil {
+		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", err)
+	}
+	return id, nil
 }

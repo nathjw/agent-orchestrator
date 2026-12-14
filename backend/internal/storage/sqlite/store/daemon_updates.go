@@ -9,6 +9,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
+func (s *Store) DaemonUpdateSwitchHosts(ctx context.Context) ([]string, error) {
+	return s.qr.DaemonUpdateSwitchHosts(ctx)
+}
+
 func (s *Store) LoadDaemonUpdate(ctx context.Context, host string) (string, error) {
 	state, err := s.qr.GetDaemonUpdate(ctx, host)
 	if errors.Is(err, sql.ErrNoRows) {

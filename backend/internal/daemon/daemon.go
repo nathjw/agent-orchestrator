@@ -255,19 +255,15 @@ func Run(version, commit string) (retErr error) {
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
-	// Stable, machine-bound host identity, served by the unauthenticated
-	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
-	// answers 501 and the phone falls back to pairing without identity
-	// verification, which is how it behaved before the probe existed.
-	hostIdentity, identityErr := mobilebridge.EnsureLocalIdentity(cfg.DataDir)
-	if identityErr != nil {
-		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
+	hostIdentity, err := startupIdentity(ctx, store, cfg.DataDir, log)
+	if err != nil {
+		return err
 	}
 
 	gate := new(dispatch.Gate)
 	activity := &updateActivity{store: store}
 	var updates *daemonupdate.Service
-	if identityErr == nil {
+	if hostIdentity.HostID != "" {
 		updateConfig := daemonupdate.Config{HostID: hostIdentity.HostID, Gate: gate, Store: store, Blocker: activity.blocker}
 		daemonupdate.Detect(ctx, &updateConfig, version, commit, cfg.DataDir, cfg.RunFilePath)
 		updates, err = daemonupdate.New(ctx, updateConfig)

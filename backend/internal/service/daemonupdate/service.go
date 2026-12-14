@@ -108,11 +108,10 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	// Restore the fence before starting any schedulers. A restarted daemon is
 	// not evidence that the external worker verified the new installation.
-	if st.Phase == "switching" && st.Mode == Bare && c.Mode != Bare {
-		// A failed ownership probe during activation cannot certify recovery.
-		return nil, errors.New("cannot verify ao-host.service ownership during a daemon update")
-	}
-	if st.Phase == "switching" && c.Mode == st.Mode {
+	if st.Phase == "switching" {
+		if c.Mode != st.Mode || c.Mode == Pinned {
+			return nil, errors.New("cannot verify update ownership during a daemon switch")
+		}
 		if _, err := uuid.Parse(st.Transaction); err != nil || !c.Gate.Pause() {
 			return nil, ErrConflict
 		}
@@ -272,11 +271,7 @@ func (s *Service) reconcile(ctx context.Context, st State) {
 	// Only the verified candidate or the original installation may
 	// accept work. Keep probing after an interrupted switch.
 	if result == "recovery-required" || (result != "ready" && st.Previous != s.cfg.Installed) {
-		const recovery = "Recovery required. Dispatch paused until the host verifies or restores the installation."
-		if st.Reason != recovery {
-			st.Reason = recovery
-			_ = s.save(ctx, st, "", "")
-		}
+		_ = s.requireRecoveryLocked(ctx)
 		return
 	}
 	if result == "interrupted" && st.SubmitFailed {
@@ -429,6 +424,18 @@ func (s *Service) claimLocked(ctx context.Context) error {
 		return err
 	}
 	return ErrConflict
+}
+
+// Recovery is an intermediate state. Keep the claim and gate until the
+// installer confirms the candidate or the original installation.
+func (s *Service) requireRecoveryLocked(ctx context.Context) error {
+	const reason = "Recovery required. Dispatch paused until the host verifies or restores the installation."
+	st := s.state
+	if st.Reason == reason {
+		return nil
+	}
+	st.Reason = reason
+	return s.save(ctx, st, "", "")
 }
 
 func (s *Service) finishLocked(ctx context.Context, result string) error {

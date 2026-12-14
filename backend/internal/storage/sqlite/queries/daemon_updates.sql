@@ -1,3 +1,7 @@
+-- name: DaemonUpdateSwitchHosts :many
+-- Check every host before allowing the daemon to issue a new mobile identity.
+SELECT host_id FROM daemon_updates WHERE json_extract(state_json, '$.Phase') = 'switching' LIMIT 2;
+
 -- name: GetDaemonUpdate :one
 SELECT state_json FROM daemon_updates WHERE host_id = ?;
 

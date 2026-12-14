@@ -173,6 +173,12 @@ Dispatch can resume on a verified candidate or after restoring the original
 release and confirming recovery. Moving the status file aside while the
 candidate is running cannot release the fence.
 
+Before issuing a mobile identity, AO checks the data directory for a claimed
+switch. During a switch, startup requires the saved host ID in
+`mobile/identity.json` and the original update mode. If either is missing
+or mismatched, restore the matching identity and service configuration before
+restarting. AO keeps the transaction for the next startup.
+
 ## ASB host protocol for 08
 
 For a packaged release, preserve `resources/BUILD_INFO.json` next to the
@@ -201,8 +207,11 @@ the device status plus `transaction` and `sha256`.
 3. AO restores a claimed fence across restart. Send `result` with the same
    `transaction` and `tag` plus `result` set to `ready`, `failed`, `rolled-back`,
    `interrupted` or `recovery-required`. Send `ready` after verifying readiness
-   and pairings. AO also checks the running tag, commit and schema. Repeat a
-   lost result safely. On abort or host restart, reconcile the transaction
-   under the host lock and report its actual outcome before resuming dispatch.
-   Never report an abort while activation could still run. There is no timeout
-   that treats a missing host as successful completion.
+   and pairings. AO also checks the running tag, commit and schema.
+4. If verification fails after a claim, send `recovery-required`. AO stays in
+   `switching` and keeps dispatch paused. Reconcile under the host lock using
+   the same transaction and offered tag. Send `ready` after verifying the
+   candidate, or `rolled-back`, `failed` or `interrupted` after confirming the
+   original guest is running and activation can no longer proceed. AO rejects
+   those abort results on a different build with HTTP 409. A lost result can
+   be repeated safely. There is no timeout that releases the claim.

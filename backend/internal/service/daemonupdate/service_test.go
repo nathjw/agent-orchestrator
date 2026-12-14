@@ -290,3 +290,75 @@ echo ActiveState=$UNIT
 		})
 	}
 }
+
+func claimedASB(t *testing.T) (Config, HostMessage, Offer) {
+	t.Helper()
+	c, f := setup(t)
+	c.Mode, c.Installer = ASB, nil
+	ctx := t.Context()
+	s := start(t, c)
+	feed := testFeed(f.offer.Tag)
+	require.NoError(t, s.Host(ctx, HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}))
+	require.NoError(t, s.Request(ctx, c.HostID, "manual", feed.Tag, nil))
+	m := HostMessage{HostID: c.HostID, Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
+	require.NoError(t, s.Host(ctx, m))
+	require.False(t, c.Gate.Enter())
+	m.Action = "result"
+	return c, m, f.offer
+}
+
+func TestASBRecoveryKeepsClaim(t *testing.T) {
+	for _, result := range []string{"rolled-back", "failed", "interrupted", "ready"} {
+		t.Run(result, func(t *testing.T) {
+			ctx := t.Context()
+			c, m, candidate := claimedASB(t)
+			original := c.Installed
+			c.Installed, c.Gate = candidate, new(dispatch.Gate)
+			s := start(t, c)
+			m.Result = "recovery-required"
+			require.NoError(t, s.Host(ctx, m))
+			require.NoError(t, s.Host(ctx, m))
+			require.False(t, c.Gate.Enter())
+			require.Equal(t, "switching", s.Status().Phase)
+			require.Contains(t, s.Status().Reason, "Recovery required")
+			require.Empty(t, s.Status().LastResult)
+			m.Result = result
+			if result != "ready" {
+				require.ErrorIs(t, s.Host(ctx, m), ErrConflict)
+				require.False(t, c.Gate.Enter())
+				c.Installed, c.Gate = original, new(dispatch.Gate)
+				c.Installed.Commit = strings.Repeat("f", 40)
+				s = start(t, c)
+				require.ErrorIs(t, s.Host(ctx, m), ErrConflict, "same tag but different build")
+				require.False(t, c.Gate.Enter())
+				c.Installed, c.Gate = original, new(dispatch.Gate)
+				s = start(t, c)
+				require.Equal(t, m.Transaction, s.Status().Transaction)
+				require.False(t, c.Gate.Enter())
+			}
+			require.NoError(t, s.Host(ctx, m))
+			require.NoError(t, s.Host(ctx, m))
+			require.Equal(t, result, s.Status().LastResult)
+			require.True(t, c.Gate.Enter())
+			c.Gate.Leave()
+		})
+	}
+}
+
+func TestASBClaimSurvivesModeMismatch(t *testing.T) {
+	c, m, candidate := claimedASB(t)
+	c.Mode, c.Installed, c.Gate = Pinned, candidate, new(dispatch.Gate)
+	_, err := New(t.Context(), c)
+	require.Error(t, err)
+	c.Mode, c.Installed = ASB, Offer{}
+	_, err = New(t.Context(), c)
+	require.Error(t, err)
+	c.Installed = candidate
+	s := start(t, c)
+	require.Equal(t, m.Transaction, s.Status().Transaction)
+	require.False(t, c.Gate.Enter())
+	m.Result = "ready"
+	require.NoError(t, s.Host(t.Context(), m))
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+}
