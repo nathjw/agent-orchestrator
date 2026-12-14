@@ -17,6 +17,7 @@ export function hostOfflineReasonKey(host: RemoteHost | undefined) {
 export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost | undefined; label: string; updatedAt?: number }) {
 	const { t } = useTranslation();
 	const shell = useShellMaybe();
+	if (host?.failureReason === "restart") return null;
 	const action = host?.status === "connecting"
 		? <Button type="button" size="sm" variant="secondary" disabled>{t("terminal.connecting")}</Button>
 		: host?.failureReason === "unauthorized"
@@ -44,6 +45,7 @@ export function HostOfflineStatus({ host, label, updatedAt }: { host: RemoteHost
 
 export function HostAwayBanner({ hostId }: { hostId: string }) {
 	const host = useShellMaybe()?.remoteHosts?.find((candidate) => candidate.hostId === hostId);
+	if (host?.failureReason === "restart") return null;
 	return (
 		<div className="flex shrink-0 items-center border-b border-border bg-surface px-4 py-2">
 			<HostOfflineStatus host={host} label={host?.label ?? hostId} />

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
-import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import type { DaemonHost } from "./daemon-updates";
+import { DaemonUpdateControls } from "./DaemonUpdate";
 import { requestRemoteHostsRefresh } from "./useHosts";
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
@@ -8,13 +9,13 @@ import { MoreVertical, Square } from "../../renderer/components/app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 
-export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: RemoteHost[]; onSaved: () => void; embedded?: boolean }) {
+export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: DaemonHost[]; onSaved: () => void; embedded?: boolean }) {
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
-	const [editing, setEditing] = useState<RemoteHost>();
+	const [editing, setEditing] = useState<DaemonHost>();
 	const reset = () => {
 		setLabel("");
 		setUrl("");
@@ -54,11 +55,11 @@ export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: RemoteH
 				</p>
 			</div>
 			{hosts.map((host) => (
-				<div className="flex items-center gap-3 rounded-lg border border-border p-3" key={host.hostId}>
+				<div className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3" key={host.hostId}>
 					<div className="min-w-0 flex-1">
 						<strong>{host.label}</strong>
 						<div className="truncate text-sm text-muted-foreground">
-							{host.url} · {host.status}
+							{host.url} · {host.failureReason === "restart" ? "reconnecting" : host.status}
 						</div>
 					</div>
 					<Button
@@ -89,6 +90,7 @@ export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: RemoteH
 					<DropdownMenu><DropdownMenuTrigger asChild><Button variant="quiet" size="icon-sm" aria-label={`Actions for ${host.label}`}><MoreVertical aria-hidden="true" /></Button></DropdownMenuTrigger>
 						<DropdownMenuContent align="end"><DropdownMenuItem disabled={host.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "host", hostId: host.hostId, label: host.label })}><Square aria-hidden="true" />Stop all host agents</DropdownMenuItem></DropdownMenuContent>
 					</DropdownMenu>
+					{host.updates && <DaemonUpdateControls host={host} updates={host.updates} />}
 				</div>
 			))}
 			<form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>

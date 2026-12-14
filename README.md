@@ -62,6 +62,18 @@ ssh -N -L 3011:127.0.0.1:3011 user@host
 In **Remote hosts**, add `http://127.0.0.1:3011` and enter the pairing code.
 For a fresh code run `~/.ao/local-host/ao remote-host pair` on the daemon host.
 
+### Daemon updates
+
+Each managed host checks for releases independently. Its notice names the
+host and available version. Choose **Update now** to request installation
+when idle, or **Manage** to open **Settings → Remote hosts**. Each host shows
+its installed version and its own **Auto-update when idle** switch. This
+setting defaults to off and stays on the daemon when you quit the desktop.
+
+The desktop keeps your session open and reconnects to the same paired host.
+Wait for the verified running version. For source installs, older daemons,
+ASB scheduling or recovery, see [Managing daemon updates](docs/operations.md#managing-daemon-updates).
+
 ## Install a specific version
 
 Copy the command for your component and replace `v0.1.0-rc.3` with any

@@ -3,7 +3,7 @@ export type RemoteHost = {
 	label: string;
 	url: string;
 	status: "connecting" | "connected" | "offline";
-	failureReason?: "unauthorized" | "incompatible";
+	failureReason?: "unauthorized" | "incompatible" | "identity" | "restart";
 };
 
 export const HOST_CHECK_EVENT = "ao:remote-host-check";

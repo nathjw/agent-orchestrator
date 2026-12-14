@@ -134,14 +134,18 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 		}
 		if (path.endsWith("/projects")) return Response.json({ projects: [{ id: "project-1", name: "Remote", path: "/remote" }] });
 		if (path.endsWith("/sessions")) return Response.json({ sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [] }] });
-		if (path.endsWith("/conversation")) return Response.json(conversationBody());
+		if (path.endsWith("/conversation")) return Response.json(conversationBody({
+			messages: [{ id: "reply", role: "assistant", text: "Keep this reading position", sequence: 1 }],
+		}));
 		return Response.json({});
 	}));
 	await connectHost("http://box-a:3001");
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	renderRemoteSession(queryClient);
 	await screen.findByRole("combobox", { name: "Message the agent" });
+	const transcript = await screen.findByRole("log", { name: "Conversation" });
 	await act(async () => { await disconnectHost("box-a"); });
+	expect(screen.getByRole("log", { name: "Conversation" })).toBe(transcript);
 	expect(queryClient.getQueryData(conversationQueryKey("session-1", "box-a"))).toBeDefined();
 	expect(screen.getByTestId("session-detail")).toBeInTheDocument();
 	expect(await screen.findByText(HOST_AWAY)).toBeInTheDocument();
@@ -156,6 +160,7 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	await act(async () => { await connectHost("http://box-a:3001"); });
 	expect(screen.getByTestId("session-detail")).toBeInTheDocument();
 	expect(screen.queryByTestId("session-missing")).not.toBeInTheDocument();
+	expect(screen.getByRole("log", { name: "Conversation" })).toBe(transcript);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
 	expect(posts).toEqual([]);
 	await userEvent.click(screen.getByRole("button", { name: "Send message" }));

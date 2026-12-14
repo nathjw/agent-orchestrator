@@ -71,6 +71,8 @@ export function clientForSessionHost(hostId?: HostId) {
 export async function connectHost(url: string, hostId?: HostId, shouldAdopt: () => boolean = () => true): Promise<ConnectedHost> {
 	const host = await aoBridge.remotes.connect(url, hostId);
 	if (!shouldAdopt()) return host;
+	if (hostId && (host.hostId !== hostId || host.url !== url))
+		throw new Error("Remote host identity changed; connection refused.");
 	let replaced = false;
 	for (const [oldId, oldHost] of hosts) {
 		if (oldId !== host.hostId && oldHost.url === host.url) {
