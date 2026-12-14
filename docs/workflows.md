@@ -70,10 +70,13 @@ and `taskEligibility`.
 
 PR Review is temporarily hidden behind `domain.PRReviewWorkflowEnabled`.
 While false, the daemon offers Implementation and Planning only. It rejects
-PR Review creation, queue admission, new passes and dispatch. Pending requests
-are cancelled with a reason. Running reviews can still submit, and existing
-tasks, targets, results and history remain readable. Implementation reviews
-are unaffected. To re-enable PR Review, set the source value to `true` in
+PR Review creation, queue admission, new passes and dispatch. The queue skips
+saved PR Review items before reserving a lane. They stay pending and editable
+so eligible work can start. The inspector hides the request form and explains
+that PR Review is unavailable. Pending review requests are cancelled with a
+reason. Running reviews can still submit, and existing tasks, targets, results
+and history remain readable. Implementation reviews are unaffected.
+To re-enable PR Review, set the source value to `true` in
 `backend/internal/domain/task_type.go` and rebuild the daemon.
 
 The New task composer and Work queue editor use the host’s workflow catalogue.

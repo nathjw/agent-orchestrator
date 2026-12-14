@@ -1,3 +1,4 @@
+import { useTaskTypes } from "../hooks/useTaskTypes";
 import { useTaskWorkflow, taskWorkflowKey } from "../hooks/useTaskWorkflow";
 import { reviewArchiveStatus } from "../lib/task-presentation";
 import { useTranslation } from "react-i18next";
@@ -283,6 +284,14 @@ export function TaskReviewTarget({
 	const [pr, setPR] = useState("");
 	const [publish, setPublish] = useState(true);
 	const query = useTaskWorkflow(sessionId, hostId, live);
+	const target = query.data?.reviewTarget;
+	const active = query.data?.reviewRequests?.some(
+		(attempt) => attempt.status === "pending" || attempt.status === "running",
+	);
+	const canRequest = !compact && query.data?.lifecycle === "open" && !active &&
+		!["merged", "closed"].includes(target?.state ?? "");
+	const types = useTaskTypes(hostId, canRequest && connected && live);
+	const reviewAvailable = types.isSuccess && types.data.some(option => option.type === "pr_review");
 	const archive = useMutation({mutationFn:async(enabled:boolean)=>{
   const {error}=await clientForSessionHost(hostId).PATCH("/api/v1/sessions/{sessionId}/workflow/review-settings",{params:{path:{sessionId}},body:{autoArchiveOnMerge:enabled,expectedRevision:query.data!.revision}});
   if(error)throw apiErrorException(error);
@@ -295,7 +304,7 @@ export function TaskReviewTarget({
 					params: { path: { sessionId } },
 					body: {
 						requestId: crypto.randomUUID(),
-						prUrl: query.data?.reviewTarget?.prUrl ?? pr,
+						prUrl: target?.prUrl ?? pr,
 						publish,
 					},
 				},
@@ -313,16 +322,18 @@ export function TaskReviewTarget({
 	);
 	if (compact)
 		return <div className="border-t border-border px-3 py-2.5">{content}{query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}</div>;
-	const active = query.data?.reviewRequests?.some(
-		(attempt) => attempt.status === "pending" || attempt.status === "running",
-	);
 	return (
 		<InspectorSection title={t("taskReview.title")}>
 			{content}
             {query.isError && query.data ? <p role="status" className="text-xs text-warning">{t("taskPresentation.refreshUnavailable")}</p> : null}
    {query.data ? <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={query.data.reviewAutoArchiveOnMerge} disabled={!connected||archive.isPending} onChange={event=>archive.mutate(event.target.checked)}/>{t("taskWorkflow.archive")}</label> : null}
    {archive.error ? <p role="alert" className="text-xs text-error">{archive.error.message}</p> : null}
-   {query.data?.lifecycle === "open" && !active && !["merged", "closed"].includes(query.data.reviewTarget?.state ?? "") ? (
+			{canRequest && !types.isPending && !reviewAvailable ? (
+				<p role="status" className="mt-2 text-xs text-muted-foreground">
+					{t("taskWorkflow.prReviewUnavailable")}
+				</p>
+			) : null}
+			{canRequest && reviewAvailable ? (
 				<form
 					className="mt-2 space-y-2 text-xs"
 					onSubmit={(event) => {
@@ -330,7 +341,7 @@ export function TaskReviewTarget({
 						request.mutate();
 					}}
 				>
-					{!query.data.reviewTarget ? (
+					{!target ? (
 						<label className="block">
 							{t("taskReview.url")}
 							<input
@@ -358,12 +369,12 @@ export function TaskReviewTarget({
 						disabled={
 							!connected ||
 							request.isPending ||
-							(!query.data.reviewTarget && !pr.trim())
+							(!target && !pr.trim())
 						}
 					>
 						<Eye aria-hidden="true" className="size-3.5" />
 						{t(
-							query.data.reviewTarget
+							target
 								? "taskReview.again"
 								: "taskReview.attach",
 						)}
