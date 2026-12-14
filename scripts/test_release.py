@@ -371,7 +371,7 @@ class FeedGenerationTests(unittest.TestCase):
         self.assertEqual(len(list(self.directory.iterdir())), 17)
         for component in ("client", "daemon"):
             feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
-            self.assertIn(INFO["tag"], feed["releaseNotes"])
+            self.assertIn(f"Agent Orchestrator {component} {INFO['tag']}", feed["releaseNotes"])
             self.assertEqual(feed["apiCompatibility"], {"min": 1, "max": 1})
             self.assertEqual({e["target"] for e in feed["targets"]},
                              {t for t in release.TARGETS if t.startswith(component)})

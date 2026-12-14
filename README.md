@@ -38,11 +38,11 @@ You need a **Linux x64 host** and a desktop client. Use a fresh installation
 for this fork. Keep any upstream data separate. Agents run with the permissions
 of the daemon user, so choose a host and account you trust with your projects.
 
-The commands below install the **[v0.1.0-rc.3 preview](https://github.com/nathanw-io/agent-orchestrator/releases/tag/v0.1.0-rc.3)**.
-It supports fresh daemon installs only. Omit the version once a compatible
-[stable release](https://github.com/nathanw-io/agent-orchestrator/releases) is available.
-Public downloads require no GitHub login. For private access, existing installs
-and manual downloads, see the [installation guide](docs/release-install.md).
+Each installer selects the latest compatible
+[stable release](https://github.com/nathanw-io/agent-orchestrator/releases).
+The commands below use public downloads without a GitHub login. For private
+repository access, specific versions or updates to existing installs, follow
+the [installation guide](docs/release-install.md).
 
 ### 1. Install the desktop
 
@@ -50,13 +50,13 @@ and manual downloads, see the [installation guide](docs/release-install.md).
 
 ```powershell
 $installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.ps1'
-& ([scriptblock]::Create($installer)) public -Version v0.1.0-rc.3
+& ([scriptblock]::Create($installer)) public
 ```
 
 **Linux x64 or macOS Intel/Apple Silicon** with Bash, curl and Python 3.12+
 
 ```sh
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public --version v0.1.0-rc.3)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
 Open **Agent Orchestrator** from Start, your Linux applications menu or
@@ -69,7 +69,7 @@ Skip this step if you already have a host. On Linux x64 with Git, glibc 2.36+,
 Bash, curl, Python 3.12+ and a systemd user session, run as your regular user.
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public --version v0.1.0-rc.3)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
 ```
 
 Install and sign in to a [supported agent CLI](docs/harnesses.md) on this host.
