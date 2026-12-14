@@ -77,9 +77,9 @@ function describe(host: DaemonHost, state: Snapshot) {
 	const available = tag ? `Daemon ${tag} available.` :
 		status.checkedAt > status.finishedAt ? "Up to date. No newer compatible stable release." : "";
 	const result = outcome(status, expected);
-	if (status.checkError) return [completed && result, tag && `Last offered ${tag}.`, "Release status unavailable."].filter(Boolean).join(" ");
-	if (completed || status.lastResult && status.lastResult !== "ready" && status.lastResult !== "cancelled")
-		return [result, available].filter(Boolean).join(" ");
+	const showResult = completed || (status.lastResult && status.lastResult !== "ready" && status.lastResult !== "cancelled");
+	if (status.checkError) return [showResult && result, tag && `Last offered ${tag}.`, "Release status unavailable."].filter(Boolean).join(" ");
+	if (showResult) return [result, available].filter(Boolean).join(" ");
 	if (available) return available;
 	if (status.mode === "asb" && !status.checkedAt)
 		return "No ASB release check reported. Check the scheduled task on the ASB host.";

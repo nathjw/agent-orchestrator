@@ -347,3 +347,16 @@ it("keeps older update APIs usable without sending unsupported check requests", 
 	expect(apply()).toBeEnabled();
 	expect(decisions).toHaveLength(0);
 });
+
+it("shows a previous rollback and recovery advice alongside a failed check on first connection", async () => {
+	Object.assign(status.a, {
+		lastTag: "v2.0.0", lastResult: "rolled-back", finishedAt: 456,
+		checkState: "idle", checkError: "Check GitHub access on the host.",
+	});
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent(/v2.0.0 rolled back.*service journal.*Last offered v2.0.0/);
+	expect(controls().getByText(/Check GitHub access/)).toBeVisible();
+	expect(apply()).toBeEnabled();
+	expect(decisions).toHaveLength(0);
+});

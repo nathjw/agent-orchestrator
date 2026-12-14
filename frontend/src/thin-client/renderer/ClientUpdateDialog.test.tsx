@@ -51,3 +51,13 @@ it("honors dirty guards, saves host and drafts, and blocks interaction during pr
 	act(() => publish({ phase: "failed", reason: "launch" }));
 	await waitFor(() => expect(screen.getByText("Retry")).toBeEnabled());
 });
+
+it("offers recovery guidance and dismissal when startup verification fails", async () => {
+	const { bridge, publish } = await setup();
+	act(() => publish({ phase: "failed", reason: "install" }));
+	expect(screen.queryByText("Retry")).toBeNull();
+	expect(screen.getByText(/desktop installer/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+	expect(bridge.later).toHaveBeenCalledOnce();
+	expect(bridge.apply).not.toHaveBeenCalled();
+});

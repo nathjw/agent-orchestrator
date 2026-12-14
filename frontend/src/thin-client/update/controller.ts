@@ -16,7 +16,6 @@ export class ClientUpdater {
 	private startup?: Promise<void>;
 	private checking?: Promise<void>;
 	private dismissedTag?: string;
-	private deferred = false;
 	private release?: Release;
 
 	constructor(private install: Installation, private desktop: {
@@ -85,12 +84,10 @@ export class ClientUpdater {
 
 	private async discover() {
 		clearTimeout(this.timer);
-		this.deferred = false;
 		this.report({ ...this.status, checking: true, nextCheckAt: undefined, error: undefined });
 		try {
 			const { access, target, current } = this.install;
 			const release = await resolveRelease(access, target, current);
-			if (this.deferred) return;
 			this.release = release;
 			this.backoff = 60_000;
 			const tag = release?.identity.tag;
@@ -98,7 +95,6 @@ export class ClientUpdater {
 			if (tag && tag !== this.dismissedTag) this.publish({ phase: "available", tag });
 			else this.publish({ phase: "idle" });
 		} catch (error) {
-			if (this.deferred) return;
 			this.release = undefined;
 			const reason = error instanceof LoginRequired ? "login" :
 				error instanceof GitHubAccessError ? "github" : !this.desktop.online() ? "offline" : "check";
@@ -110,11 +106,11 @@ export class ClientUpdater {
 
 	later() {
 		if (this.busy || this.state.phase === "idle") return;
-		this.deferred = true;
+		// Dismiss only this offer. A lookup in progress still owns its
+		// result and the next check or retry deadline.
 		this.dismissedTag = this.state.tag;
 		this.release = undefined;
 		this.publish({ phase: "idle" });
-		if (this.status.mode === "managed") this.schedule(interval);
 	}
 
 	async apply(offeredTag?: string, drafts?: string) {

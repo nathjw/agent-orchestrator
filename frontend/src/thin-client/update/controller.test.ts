@@ -154,3 +154,45 @@ it("reports progress and exact deadlines, shares forced checks and never interpr
 	expect(managed.stage).not.toHaveBeenCalled();
 	expect(desktop.exit).not.toHaveBeenCalled();
 });
+
+it.each(["success", "failure"] as const)("shares a pending scheduled lookup after Later and reports %s", async result => {
+	await updater.ready();
+	await vi.advanceTimersByTimeAsync(0);
+	const lastSuccess = updater.status.checkedAt;
+	const lookup = Promise.withResolvers<releases.Release>();
+	vi.mocked(releases.resolveRelease).mockReturnValueOnce(lookup.promise);
+	await vi.advanceTimersByTimeAsync(30 * 60_000);
+	expect(updater.state).toEqual({ phase: "available", tag });
+	updater.later();
+	expect(updater.state.phase).toBe("idle");
+	expect.soft(updater.status.checking).toBe(true);
+	expect.soft(updater.status.nextCheckAt).toBeUndefined();
+	const manual = updater.checkNow();
+	await vi.advanceTimersByTimeAsync(0);
+	if (result === "success") lookup.resolve(candidate);
+	else lookup.reject(new LoginRequired());
+	await manual;
+	expect(releases.resolveRelease).toHaveBeenCalledTimes(2);
+	expect(updater.status.checking).toBe(false);
+	if (result === "success") {
+		expect(updater.state).toEqual({ phase: "available", tag });
+		expect(updater.status.checkedAt).toBe(Date.now());
+	} else {
+		expect(updater.status).toMatchObject({ error: "login", checkedAt: lastSuccess, nextCheckAt: Date.now() + 60_000 });
+		expect(updater.state.phase).toBe("idle");
+	}
+	expect(managed.stage).not.toHaveBeenCalled();
+});
+
+it("keeps discovery disabled after startup verification fails and is dismissed", async () => {
+	vi.mocked(activation.acknowledge).mockRejectedValueOnce(new Error("private diagnostic"));
+	expect(await updater.ready()).toEqual({ phase: "failed", reason: "install" });
+	expect(updater.status.mode).toBe("invalid");
+	updater.later();
+	expect(updater.state.phase).toBe("idle");
+	await updater.checkNow();
+	await vi.advanceTimersByTimeAsync(30 * 60_000);
+	expect(activation.acknowledge).toHaveBeenCalledOnce();
+	expect(releases.resolveRelease).not.toHaveBeenCalled();
+	expect(managed.stage).not.toHaveBeenCalled();
+});
