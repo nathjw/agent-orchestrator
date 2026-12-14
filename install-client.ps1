@@ -222,6 +222,13 @@ param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
             }
         }
         $package = Expand-Client $release
+        # Earlier published tags only include the command-line runner.
+        $gui = Join-Path $package 'scripts/launch.exe'
+        $hasGui = Test-Path -LiteralPath $gui
+        if ($hasGui) {
+            Assert-PlainPath $gui
+            [IO.File]::Copy($gui, "$scratch/launch.exe")
+        }
         $destination = if ($current) { $root } else { "$scratch/client" }
         if (!$current) {
             [void][IO.Directory]::CreateDirectory("$destination/releases")
@@ -259,21 +266,36 @@ set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x /c:"%core%" /c:"%core
             try {
                 # Refresh older stable-only launchers before activating a preview.
                 [IO.File]::Move("$scratch/launch.cmd", "$destination/launch.cmd", $true)
+                if ($hasGui) { [IO.File]::Move("$scratch/launch.exe", "$destination/launch.exe", $true) }
                 [IO.File]::Move("$scratch/versions", "$destination/versions", $true)
             }
             catch { [IO.Directory]::Move("$destination/releases/$tag", $package); throw }
         } finally { [IO.Directory]::Delete($lock) }
+        $command = Join-Path $root 'launch.cmd'
+        $launcher = if ($hasGui) { Join-Path $root 'launch.exe' } else { $command }
         if (!$current) {
             $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$scratch/Agent Orchestrator.lnk")
-            $link.TargetPath = Join-Path $root 'launch.cmd'
+            $link.TargetPath = $launcher
             $link.WorkingDirectory = $root
-            $link.IconLocation = "$root\releases\$tag\frontend\out\ao-remote-win32-x64\ao-remote.exe,0"
+            if (!$hasGui) { $link.IconLocation = "$root\releases\$tag\frontend\out\ao-remote-win32-x64\ao-remote.exe,0" }
             $link.Save()
             [IO.File]::Move("$scratch/Agent Orchestrator.lnk", $shortcut)
             try { [IO.Directory]::Move($destination, $root) }
             catch { [IO.File]::Delete($shortcut); throw }
+        } elseif ($hasGui) {
+            foreach ($path in $shortcut, (Join-Path $programs 'Orchestrator.lnk')) {
+                if (!(Test-Path -LiteralPath $path)) { continue }
+                try {
+                    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+                    if ($link.TargetPath -eq $command -and !$link.Arguments) {
+                        $link.TargetPath = $launcher
+                        $link.IconLocation = "$launcher,0"
+                        $link.Save()
+                    }
+                } catch { Write-Warning "Could not refresh $path. Open $launcher instead." }
+            }
         }
-        Write-Host "Installed Agent Orchestrator $tag. Open Agent Orchestrator in Start or run $root\launch.cmd."
+        Write-Host "Installed Agent Orchestrator $tag. Open Agent Orchestrator in Start or run $launcher."
         Write-Host 'Add your independently managed daemon under Remote hosts and pair it.'
     } finally {
         [IO.Directory]::Delete($scratch, $true)

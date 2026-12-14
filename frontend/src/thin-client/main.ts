@@ -10,6 +10,7 @@ import { sealSavedPasswords, setPasswordCipher } from "../main/remotes-store";
 import { readUiSettings, writeUiSettings } from "../main/ui-settings";
 import { ClientUpdater } from "./update/controller";
 import { installation } from "./update/install";
+import { configureWindowsLaunch, windowsAppId } from "./update/windows";
 import { monitor } from "./update/activation";
 import { ThinClientHosts } from "./hosts";
 import { textContextMenu } from "./text-context-menu";
@@ -30,6 +31,7 @@ const profile = path.join(stateDir, monitorId ? "update-monitor" : "electron");
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
 app.setName("Agent Orchestrator");
+if (managed && !monitorId && process.platform === "win32") app.setAppUserModelId(windowsAppId);
 app.commandLine.appendSwitch("disable-background-networking");
 protocol.registerSchemesAsPrivileged([
 	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -89,6 +91,7 @@ async function startDesktop() {
 	}
 	const trial = managed && Boolean(process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry");
 	if (trial && !install) return app.exit(1);
+	const windowsInstall = process.platform === "win32" ? install : undefined;
 	// Never admit edits into a trial while rollback is still possible.
 	let pendingTrial = trial;
 	if (managed) {
@@ -170,6 +173,7 @@ async function startDesktop() {
 			}
 			clearTimeout(startupTimeout);
 			pendingTrial = false;
+			if (windowsInstall && window) configureWindowsLaunch(window, windowsInstall);
 			window?.show();
 			// Older Windows monitors launch Electron with SW_HIDE, which
 			// can override the first show request on the upgrade to this build.
@@ -310,7 +314,7 @@ async function startDesktop() {
 	handle("thin:externalUrl", (hostId, url) => registry.externalUrl(textArgument(hostId), textArgument(url)));
 
 	window = new BrowserWindow({
-		show: !pendingTrial,
+		show: !pendingTrial && !windowsInstall,
 		width: 1400,
 		height: 940,
 		minWidth: 850,
@@ -329,6 +333,10 @@ async function startDesktop() {
 			devTools: !app.isPackaged,
 		},
 	});
+	if (windowsInstall && !pendingTrial) {
+		configureWindowsLaunch(window, windowsInstall);
+		window.show();
+	}
 	if (updater) {
 		window.on("close", event => {
 			if (updater.busy && !exiting) event.preventDefault();

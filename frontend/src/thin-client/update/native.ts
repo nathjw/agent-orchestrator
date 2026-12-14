@@ -12,6 +12,13 @@ const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 
 export class LoginRequired extends Error {}
 
+export async function windowsPrograms(launcher: string) {
+	const { stdout } = await run(launcher, ["--programs"], {
+		windowsHide: true, timeout: 5_000, maxBuffer: 128 * 1024,
+	});
+	return isAbsolute(stdout) ? stdout : undefined;
+}
+
 export async function githubToken() {
 	// LaunchServices and desktop entries need not inherit an interactive PATH.
 	const search = windows

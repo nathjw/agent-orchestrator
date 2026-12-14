@@ -50,7 +50,8 @@ async function verifyPackage(folder: string, target: string, tag: string, expect
 	const runner = join(folder, win ? "run-thin-client.cmd" : "run-thin-client.sh");
 	const info = join(folder, "BUILD_INFO.json");
 	const base = await realpath(folder);
-	for (const file of [info, exe, runner, ...(win ? [] : [join(folder, "scripts/prepare-thin-sandbox.sh")])]) {
+	const helper = join(folder, win ? "scripts/launch.exe" : "scripts/prepare-thin-sandbox.sh");
+	for (const file of [info, exe, runner, helper]) {
 		await plain(file);
 		check(!relative(base, await realpath(file)).startsWith(".."));
 	}

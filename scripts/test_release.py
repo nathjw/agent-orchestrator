@@ -72,6 +72,8 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
             entries[app + "resources/app.asar"] = "app"
         executables.add(executable)
         entries[executable] = "client"
+        if target == "client-windows-x64":
+            entries[release.basename(info, target) + "/scripts/launch.exe"] = "launcher"
     if modify:
         modify(entries)
     if path.name.endswith("zip"):
@@ -342,6 +344,8 @@ class FeedGenerationTests(unittest.TestCase):
                                      lambda e: e.pop(next(k for k in e if k.endswith("/app.asar"))), "app.asar")
         self.assert_upload_rejected("client-windows-x64",
                                      lambda e: e.pop(next(k for k in e if k.endswith(".exe"))), "ao-remote.exe")
+        self.assert_upload_rejected("client-windows-x64",
+                                     lambda e: e.pop(next(k for k in e if k.endswith("/launch.exe"))), "launch.exe")
 
     def test_daemon_upload_requires_installable_runtimes(self):
         for path in (ACP, TMUX, ADAPTER + "/index.js", ADAPTER + "/acp-agent.js"):
