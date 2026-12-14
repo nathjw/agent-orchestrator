@@ -105,6 +105,37 @@ export async function activate(install: Installation, tag: string, folder: strin
 	}
 }
 
+async function runTrial(root: string, lock: string, tx: Transaction) {
+	// The shortcut must remain bootable even if the monitor or machine
+	// dies. Only commit versions after a successful renderer handoff.
+	const child = launch(root, { tag: tx.tag, id: tx.id });
+	let ready = false;
+	let running = true;
+	const exited = new Promise<void>(resolve => {
+		const done = () => { running = false; resolve(); };
+		child.once("exit", done);
+		// An error on an already spawned process (e.g. a failed kill)
+		// is not proof that it released its profile.
+		child.on("error", () => { if (!child.pid) done(); });
+	});
+	try {
+		if (await waitFor(join(lock, "ready"), () => running, 60_000) && running) {
+			check(await readFile(join(lock, "ready"), "utf8") === tx.id);
+			check(await readFile(join(root, "versions"), "utf8") === tx.original);
+			check(running);
+			await pointer(root, switched(tx));
+			ready = true;
+			child.unref();
+		}
+	} finally {
+		if (!ready && running) {
+			child.kill("SIGKILL");
+			await exited;
+		}
+	}
+	return ready;
+}
+
 export async function monitor(install: Installation, id: string) {
 	const { root } = install;
 	const lock = join(root, ".activate");
@@ -119,14 +150,7 @@ export async function monitor(install: Installation, id: string) {
 	let ready = false;
 	try {
 		check((await readTransaction(lock)).id === id && await readFile(join(root, "versions"), "utf8") === tx.original);
-		await pointer(root, switched(tx));
-		const child = launch(root, id);
-		let running = true;
-		child.once("error", () => { running = false; });
-		child.once("exit", () => { running = false; });
-		child.unref();
-		ready = await waitFor(join(lock, "ready"), () => running, 60_000);
-		if (!ready && running) child.kill();
+		ready = await runTrial(root, lock, tx);
 	} finally {
 		// Windows can keep files locked even after the launcher exits. Once
 		// the pointer is restored, cleanup must not prevent recovery.
@@ -134,7 +158,7 @@ export async function monitor(install: Installation, id: string) {
 			await finish(root, tx, ready);
 		} finally {
 			if (!ready && await readFile(join(root, "versions"), "utf8") === tx.original) {
-				const previous = launch(root, "retry");
+				const previous = launch(root);
 				previous.on("error", () => {});
 				previous.unref();
 			}
@@ -152,7 +176,16 @@ export async function acknowledge(install: Installation) {
 	const file = join(lock, "monitor");
 	const pid = await exists(file) ? Number(await readFile(file, "utf8")) : undefined;
 	if (versions === switched(tx) && process.env.AO_CLIENT_ATTEMPT === tx.id) {
-		await writeFile(join(lock, "ready"), tx.id, { flag: "wx" });
+		const pending = join(lock, "ready-" + tx.id);
+		await writeFile(pending, tx.id, { flag: "wx" });
+		await move(pending, join(lock, "ready"));
+		// Keep the window hidden and the protected snapshot intact until
+		// the monitor has made this release the stable launch target.
+		const deadline = Date.now() + 10_000;
+		while (await readFile(join(root, "versions"), "utf8") !== versions) {
+			check(Date.now() < deadline);
+			await delay(100);
+		}
 		return false;
 	}
 	check(!alive(tx.parent) && !(pid && alive(pid)));

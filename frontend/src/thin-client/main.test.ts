@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -29,6 +29,8 @@ confirmLeave: vi.fn(),
 		hasSwitch: vi.fn((_flag: string) => false),
 		enableSandbox: vi.fn(),
 		flushStorageData: vi.fn(),
+		exit: vi.fn(),
+		show: vi.fn(),
 		keyring: vi.fn(() => false),
 		windows: [0, 1].map(() => ({ setEnabled: vi.fn(), webContents: { send: vi.fn() } })),
 		createIcon: vi.fn(),
@@ -49,6 +51,7 @@ vi.mock("electron", () => ({
 		getVersion: () => "test",
 		getPath: () => "/tmp/downloads",
 		quit: vi.fn(),
+		exit: mocks.exit,
 	},
 	BrowserWindow: class {
 		static getAllWindows = () => mocks.windows;
@@ -60,6 +63,7 @@ vi.mock("electron", () => ({
 		loadURL = vi.fn(async () => undefined);
 		isFocused = () => true;
 		setIcon = mocks.setIcon;
+		show = mocks.show;
 	},
 	nativeImage: { createFromPath: mocks.createIcon },
 	clipboard: { writeText: vi.fn() },
@@ -344,10 +348,10 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 		const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
 		await mocks.handlers.get("thin:update:ready")!(sender);
 		await vi.waitFor(() => expect(mocks.windows[0].webContents.send).toHaveBeenCalled());
-		await mocks.handlers.get("thin:update:apply")!(sender, "unsent draft");
+		await mocks.handlers.get("thin:update:apply")!(sender, "v1.1.0", "unsent draft");
 		expect(install.stage).not.toHaveBeenCalled();
 		mocks.keyring.mockReturnValue(true);
-		await mocks.handlers.get("thin:update:apply")!(sender, "unsent draft");
+		await mocks.handlers.get("thin:update:apply")!(sender, "v1.1.0", "unsent draft");
 		expect(saved).toBe("protected");
 		expect(mocks.flushStorageData).toHaveBeenCalledOnce();
 		await expect(readFile(snapshot)).rejects.toMatchObject({ code: "ENOENT" });
@@ -359,6 +363,42 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 			expect(JSON.stringify(client.webContents.send.mock.calls)).not.toMatch(/private|unsent/);
 		}
 	} finally {
+		vi.restoreAllMocks();
+		if (resources) Object.defineProperty(process, "resourcesPath", resources);
+		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
+});
+
+it("never exposes a trial whose protected drafts could not be restored, even if Later is invoked", async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-trial-"));
+	const snapshot = join(directory, "update-drafts");
+	await writeFile(snapshot, "protected");
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	vi.stubEnv("AO_CLIENT_ATTEMPT", "a".repeat(36));
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	mocks.appState.isPackaged = true;
+	const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+	Object.defineProperty(process, "resourcesPath", { value: directory, configurable: true });
+	vi.useFakeTimers();
+	try {
+		const install = await import("./update/install");
+		vi.spyOn(install, "installation").mockResolvedValue({
+			current: "v1.1.0", versions: "v1.1.0\nv1.0.0\n", root: directory, access: "gh", target: "client-linux-x64",
+		});
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
+		await expect(mocks.handlers.get("thin:update:restore")!(sender)).rejects.toThrow();
+		await mocks.handlers.get("thin:update:later")!(sender);
+		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({ show: false }));
+		expect(mocks.show).not.toHaveBeenCalled();
+		expect(mocks.exit).toHaveBeenCalledWith(1);
+		await vi.advanceTimersByTimeAsync(45_000);
+		expect(mocks.exit).toHaveBeenCalledOnce();
+		expect(await readFile(snapshot, "utf8")).toBe("protected");
+	} finally {
+		vi.useRealTimers();
 		vi.restoreAllMocks();
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
 		else delete (process as { resourcesPath?: string }).resourcesPath;

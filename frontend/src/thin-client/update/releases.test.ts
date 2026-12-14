@@ -139,3 +139,28 @@ it.skipIf(process.platform !== "linux")("requires the actual active executable u
 	expect(() => parseVersions(tag + "\r\n")).toThrow();
 	expect(() => parseVersions(tag + "\n../../outside\n")).toThrow();
 });
+
+it.skipIf(process.platform !== "linux")("only admits an unconfirmed package for its own activation journal and original pointer", async () => {
+	const root = join(scratch, ".ao/client");
+	const folder = join(root, "releases", tag);
+	const exe = await packageFiles(folder);
+	const original = "v1.9.0\nv1.8.0\n";
+	const id = "a".repeat(36);
+	await writeFile(join(root, "versions"), original);
+	await writeFile(join(root, "launch"), "launcher");
+	await writeFile(join(root, "install.json"), JSON.stringify({ formatVersion: 1, publisher, managedBy: "ao-client", channel: "stable", target, access: "public" }));
+	await writeFile(join(folder, "ao-client.json"), encoded(feed));
+	await mkdir(join(root, ".activate"));
+	await writeFile(join(root, ".activate/update.json"), JSON.stringify({ id, tag, original, parent: 42 }));
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", root);
+	vi.stubEnv("AO_CLIENT_ATTEMPT", id);
+	await expect(installation(identity.version, exe, scratch)).rejects.toThrow();
+	await writeFile(join(folder, ".update-" + id), "");
+	expect(await installation(identity.version, exe, scratch)).toMatchObject({ current: tag, versions: tag + "\nv1.9.0\n" });
+	expect(await readFile(join(root, "versions"), "utf8")).toBe(original);
+	vi.stubEnv("AO_CLIENT_ATTEMPT", "b".repeat(36));
+	await expect(installation(identity.version, exe, scratch)).rejects.toThrow();
+	vi.stubEnv("AO_CLIENT_ATTEMPT", id);
+	await writeFile(join(root, "versions"), "v1.9.1\n");
+	await expect(installation(identity.version, exe, scratch)).rejects.toThrow();
+});

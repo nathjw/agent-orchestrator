@@ -220,6 +220,16 @@ function RaisedByAgent({agent,hostId,projectId}: {agent?:Item["raisedByAgent"];h
 function WorkQueueEditor({items,dependenciesSupported,hasMore,draft,onDraftChange,initial,laneId:initialLane,lanes,defaults,autoMergeSupported,draftSupported,attachmentsSupported,categorySupported,hostId,projectId,busy,error,onClose,onSave}: {items:Summary[];dependenciesSupported:boolean;hasMore:boolean;draft?:WorkQueueDraft;onDraftChange:(update:(draft:WorkQueueDraft)=>WorkQueueDraft)=>void;initial?:Item;laneId:string;lanes:Lane[];defaults:Settings;autoMergeSupported:boolean;draftSupported:boolean;attachmentsSupported:boolean;categorySupported:boolean;hostId:string;projectId:string;busy:boolean;error:string;onClose:()=>void;onSave:(title:string,prompt:string,lane:string,settings:Settings,requestId:string,isDraft:boolean,category:Category,dependencyIds:string[],files?:components["schemas"]["WorkQueueItemRequest"]["attachments"])=>void}) {
  const [itemDraft,setItemDraft]=useState<WorkQueueDraft>(()=>({requestId:crypto.randomUUID(),dependencyIds:initial?.dependencyIds??[],title:initial?.title??"",category:initial?.category??"other",isDraft:Boolean(initial?.draft),prompt:initial?.prompt??"",attachments:initial?.attachments?.map(a=>({id:a.path,stagedPath:a.path,name:a.name,mimeType:a.mimeType,bytes:a.bytes})),laneId:initialLane,settings:structuredClone(initial?.settings??defaults)}));
  const {requestId,title="",category="other",dependencyIds=[],isDraft=false,prompt,laneId,settings}=initial?itemDraft:draft!;
+ // Edits to an existing item live only in this editor. Use the same
+ // dirty guard for desktop updates, reload and ordinary window close.
+ const originalDraft=useRef(itemDraft);
+ const edited=initial?.state==="pending" && itemDraft!==originalDraft.current;
+ useEffect(()=>{
+  if(!edited)return;
+  const guard=(event:BeforeUnloadEvent)=>event.preventDefault();
+  window.addEventListener("beforeunload",guard);
+  return ()=>window.removeEventListener("beforeunload",guard);
+ },[edited]);
  const setForm=initial?setItemDraft:onDraftChange;
  const setSettings=(update:Settings|((current:Settings)=>Settings))=>setForm(current=>({...current,settings:typeof update==="function"?update(current.settings):update}));
  const [settingsValid,setSettingsValid]=useState(true);

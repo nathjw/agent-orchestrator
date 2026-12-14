@@ -33,10 +33,19 @@ it.each(["win32", "darwin", "linux"])("uses platform extraction and a fixed laun
 	const { launch, extract } = await import("./native");
 	await extract("archive", "destination");
 	expect(mocks.run.mock.calls[0][0]).toMatch(platform === "darwin" ? /\/ditto$/ : /[\\/]tar(\.exe)?$/);
-	launch("install root", "id");
+	launch("install root");
 	const [program, args, options] = mocks.spawn.mock.calls[0];
 	expect(program).toMatch(platform === "win32" ? /[\\/]cmd.exe$/ : /[\\/]launch$/);
 	expect(args).toEqual(platform === "win32" ? ["/d", "/c", ".\\launch.cmd"] : []);
-	expect(options).toMatchObject({ cwd: "install root", env: { AO_CLIENT_ATTEMPT: "id" } });
+	expect(options).toMatchObject({ cwd: "install root", env: { AO_CLIENT_ATTEMPT: "retry" } });
 	expect(options.shell).toBeUndefined();
+
+	// A cmd wrapper can exit while Electron still holds the profile. Never
+	// supervise the batch wrapper for the trial, even on timeout.
+	launch("install root", { tag: "v1.2.3", id: "id" });
+	const [trial, trialArgs, trialOptions] = mocks.spawn.mock.calls[1];
+	expect(trial.replaceAll("\\", "/")).toBe("install root/releases/v1.2.3/" + (platform === "win32"
+		? "frontend/out/ao-remote-win32-x64/ao-remote.exe" : "run-thin-client.sh"));
+	expect(trialArgs).toEqual([]);
+	expect(trialOptions.env.AO_CLIENT_ATTEMPT).toBe("id");
 });

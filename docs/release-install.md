@@ -54,11 +54,13 @@ The shortcut uses `launch` or `launch.cmd` and sets `AO_MANAGED_CLIENT_ROOT`.
 Source launchers and manual extracts stay separate.
 
 The client checks the archive size and SHA-256 against the feed and sidecars,
-then validates the extracted build before activation. It holds `.activate` while
-switching `versions` and waiting for the new UI. The previous client monitors
-the launch using a separate Electron profile. If startup fails, it restores the
-old pointer and relaunches the working version with **Retry**. The shortcut,
-pairings and data directory stay in place. If interrupted, open the same
+then validates the extracted build before activation. The previous client holds
+`.activate` and monitors the trial launch from a separate Electron profile.
+The shortcut keeps starting the working version until the new UI mounts and
+restores drafts. Only then does the monitor switch `versions` and let the
+new window open. If startup fails, the monitor waits for the trial to exit
+before relaunching the working version with **Retry**. The shortcut, pairings
+and data directory stay in place. If interrupted, open the same
 shortcut again to finish recovery. Leave an active installer lock alone.
 
 ## Linux x64 daemon

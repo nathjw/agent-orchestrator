@@ -34,11 +34,11 @@ it("limits client update IPC to state, drafts and fixed actions without a releas
 		const updater = bridge.app.clientUpdate;
 		expect(Object.keys(updater).sort()).toEqual(["apply", "later", "onChange", "ready", "restoreDrafts"]);
 		updater.ready("https://example.invalid");
-		updater.apply("drafts", "arbitrary path");
+		updater.apply("v1.2.3", "drafts", "arbitrary path");
 		updater.later("command");
 		updater.restoreDrafts("path");
 		expect(invoke.mock.calls).toEqual([
-			["thin:update:ready"], ["thin:update:apply", "drafts"], ["thin:update:later"], ["thin:update:restore"],
+			["thin:update:ready"], ["thin:update:apply", "v1.2.3", "drafts"], ["thin:update:later"], ["thin:update:restore"],
 		]);
 	} finally {
 		vi.doUnmock("electron");

@@ -52,7 +52,7 @@ it("defers until the next interval, then serializes duplicate clicks through exi
 	await updater.apply();
 	expect(updater.state.phase).toBe("idle");
 	await vi.advanceTimersByTimeAsync(6 * 60 * 60_000);
-	await Promise.all([updater.apply("draft"), updater.apply("duplicate")]);
+	await Promise.all([updater.apply(tag, "draft"), updater.apply(tag, "duplicate")]);
 	expect(desktop.save).toHaveBeenCalledExactlyOnceWith("draft");
 	expect(managed.stage).toHaveBeenCalledOnce();
 	expect(activation.activate).toHaveBeenCalledOnce();
@@ -66,11 +66,11 @@ it("keeps the client open if drafts cannot be protected, and allows retry", asyn
 	await updater.ready();
 	await vi.advanceTimersByTimeAsync(0);
 	desktop.save.mockRejectedValueOnce(new Error("sensitive"));
-	await updater.apply("draft");
+	await updater.apply(tag, "draft");
 	expect(updater.state).toEqual({ phase: "failed", tag, reason: "drafts" });
 	expect(managed.stage).not.toHaveBeenCalled();
 	expect(desktop.exit).not.toHaveBeenCalled();
-	await updater.apply("draft");
+	await updater.apply(tag, "draft");
 	expect(desktop.exit).toHaveBeenCalledOnce();
 });
 
@@ -89,4 +89,23 @@ it("offers Retry after launch rollback without automatically installing", async 
 	await updater.apply();
 	expect(updater.state).toEqual({ phase: "available", tag });
 	expect(activation.activate).not.toHaveBeenCalled();
+});
+
+it("requires a fresh acceptance after Later, a login failure and a discovery retry", async () => {
+	await updater.ready();
+	await vi.advanceTimersByTimeAsync(0);
+	updater.later();
+	vi.mocked(releases.resolveRelease).mockRejectedValueOnce(new LoginRequired());
+	await vi.advanceTimersByTimeAsync(6 * 60 * 60_000);
+	expect(updater.state).toEqual({ phase: "failed", reason: "login" });
+	await updater.apply();
+	expect(managed.stage).not.toHaveBeenCalled();
+	expect(desktop.exit).not.toHaveBeenCalled();
+	expect(updater.state).toEqual({ phase: "available", tag });
+	await updater.apply("v1.9.1");
+	await updater.apply();
+	expect(desktop.save).not.toHaveBeenCalled();
+	await updater.apply(tag, "saved queue");
+	expect(desktop.save).toHaveBeenCalledExactlyOnceWith("saved queue");
+	expect(managed.stage).toHaveBeenCalledOnce();
 });

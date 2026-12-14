@@ -12,7 +12,7 @@ export class ClientUpdater {
 	state: ClientUpdate = { phase: "idle" };
 	private timer?: NodeJS.Timeout;
 	private backoff = 60_000;
-	private started = false;
+	private startup?: Promise<void>;
 	private checking = false;
 	private deferred = false;
 	private release?: Release;
@@ -34,18 +34,20 @@ export class ClientUpdater {
 	}
 
 	async ready() {
-		if (!this.started) {
-			this.started = true;
-			try {
-				if (await acknowledge(this.install)) {
-					this.publish({ phase: "failed", reason: "launch" });
-					this.schedule(interval);
-				} else void this.check();
-			} catch {
-				this.publish({ phase: "failed", reason: "install" });
-			}
-		}
+		this.startup ??= this.initialize();
+		await this.startup;
 		return this.state;
+	}
+
+	private async initialize() {
+		try {
+			if (await acknowledge(this.install)) {
+				this.publish({ phase: "failed", reason: "launch" });
+				this.schedule(interval);
+			} else void this.check();
+		} catch {
+			this.publish({ phase: "failed", reason: "install" });
+		}
 	}
 
 	private schedule(ms: number) {
@@ -60,8 +62,9 @@ export class ClientUpdater {
 		this.deferred = false;
 		try {
 			const { access, target, current } = this.install;
-			this.release = await resolveRelease(access, target, current);
+			const release = await resolveRelease(access, target, current);
 			if (this.deferred) return;
+			this.release = release;
 			this.backoff = 60_000;
 			if (this.release) this.publish({ phase: "available", tag: this.release.identity.tag });
 			else this.publish({ phase: "idle" });
@@ -82,16 +85,20 @@ export class ClientUpdater {
 	later() {
 		if (this.busy || this.state.phase === "idle") return;
 		this.deferred = true;
+		this.release = undefined;
 		this.publish({ phase: "idle" });
 		this.schedule(interval);
 	}
 
-	async apply(drafts?: string) {
+	async apply(offeredTag?: string, drafts?: string) {
 		if (this.checking || (this.state.phase !== "available" && this.state.phase !== "failed")) return;
+		// A tagless Retry only repeats discovery. Match the version actually
+		// displayed when the user accepted, even if a check just completed.
+		const tag = this.state.tag;
+		if (!tag && !offeredTag) return this.check(true);
+		if (!tag || tag !== offeredTag || this.release?.identity.tag !== tag) return;
 		clearTimeout(this.timer);
-		if (!this.release) return this.check(true);
 		const release = this.release;
-		const tag = release.identity.tag;
 		this.publish({ phase: "saving", tag });
 		let scratch: string | undefined;
 		let saved = false;

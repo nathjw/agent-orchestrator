@@ -9,5 +9,5 @@ export type ClientUpdateBridge = {
 	ready(): Promise<ClientUpdate>;
 	onChange(listener: (state: ClientUpdate) => void): () => void;
 	later(): Promise<void>;
-	apply(drafts?: string): Promise<void>;
+	apply(offeredTag?: string, drafts?: string): Promise<void>;
 };

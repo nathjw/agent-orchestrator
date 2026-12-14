@@ -89,9 +89,19 @@ export async function installation(version: string, execPath = process.execPath,
 	const marker = JSON.parse(await readFile(join(root, "install.json"), "utf8"));
 	check(marker.formatVersion === 1 && marker.managedBy === "ao-client" && marker.publisher === publisher &&
 		marker.channel === "stable" && marker.target === target && ["gh", "public"].includes(marker.access));
-	const versions = await readFile(join(root, "versions"), "utf8");
-	const current = parseVersions(versions);
-	check(current === "v" + version);
+	let versions = await readFile(join(root, "versions"), "utf8");
+	const active = parseVersions(versions);
+	const current = "v" + version;
+	if (current !== active) {
+		// Only the monitor's specific trial can run before the pointer is
+		// committed. All subsequent operations use the confirmed pair.
+		const id = process.env.AO_CLIENT_ATTEMPT;
+		check(id && /^[a-f0-9-]{36}$/.test(id) && compareStable(current, active) > 0);
+		const tx = JSON.parse(await readFile(join(root, ".activate", "update.json"), "utf8"));
+		check(tx.id === id && tx.original === versions && tx.tag === current);
+		check(await exists(join(root, "releases", current, ".update-" + id)));
+		versions = current + "\n" + active + "\n";
+	}
 	const folder = join(root, "releases", current);
 	const { exe, build } = await verifyPackage(folder, target, current);
 	check(await realpath(exe) === await realpath(execPath));

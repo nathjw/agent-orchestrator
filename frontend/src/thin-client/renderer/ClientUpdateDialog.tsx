@@ -72,7 +72,7 @@ export function ClientUpdateDialog({ hostId, dirty }: { hostId?: string; dirty: 
 		}
 		try {
 			if (hostId) localStorage.setItem(hostKey, hostId);
-			void bridge.apply(Object.keys(drafts).length ? JSON.stringify(drafts) : undefined);
+			void bridge.apply(state.tag, Object.keys(drafts).length ? JSON.stringify(drafts) : undefined);
 		} catch {
 			setBlocked(true);
 		}

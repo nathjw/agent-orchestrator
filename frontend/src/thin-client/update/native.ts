@@ -43,17 +43,23 @@ export async function extract(archive: string, destination: string) {
 export function startMonitor(root: string, id: string) {
 	return spawn(process.execPath, [], {
 		cwd: root, detached: true, windowsHide: true, stdio: "ignore",
-		env: { ...process.env, AO_CLIENT_MONITOR: id },
+		env: { ...process.env, AO_CLIENT_MONITOR: id, AO_CLIENT_ATTEMPT: undefined },
 	});
 }
 
-export function launch(root: string, attempt?: string) {
-	const env: NodeJS.ProcessEnv = { ...process.env, AO_CLIENT_ATTEMPT: attempt };
+export function launch(root: string, trial?: { tag: string; id: string }) {
+	const env: NodeJS.ProcessEnv = { ...process.env, AO_CLIENT_ATTEMPT: trial?.id ?? "retry" };
 	delete env.AO_CLIENT_MONITOR;
-	// The command interpreter is needed to open the installer's Windows
-	// batch shortcut. No interpolated command, paths, or forwarded arguments.
-	return spawn(windows ? join(system, "cmd.exe") : join(root, "launch"),
-		windows ? ["/d", "/c", ".\\launch.cmd"] : [], {
-			cwd: root, detached: true, windowsHide: true, stdio: "ignore", env,
-		});
+	// A trial needs a handle to the desktop itself. Unix release runners
+	// prepare the sandbox and exec Electron. Windows inherits the managed
+	// profile from the monitor and skips the non-exec batch wrapper.
+	let program = windows ? join(system, "cmd.exe") : join(root, "launch");
+	if (trial) {
+		const folder = join(root, "releases", trial.tag);
+		program = join(folder, windows ? "frontend/out/ao-remote-win32-x64/ao-remote.exe" : "run-thin-client.sh");
+		if (windows) env.AO_CLIENT_TAG = trial.tag;
+	}
+	return spawn(program, windows && !trial ? ["/d", "/c", ".\\launch.cmd"] : [], {
+		cwd: root, detached: true, windowsHide: true, stdio: "ignore", env,
+	});
 }

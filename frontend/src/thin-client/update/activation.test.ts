@@ -86,19 +86,77 @@ it("keeps the running version if a monitor cannot be started", async () => {
 it.each([false, true])("waits for renderer readiness and relaunches the previous version on failure (ready %s)", async ready => {
 	await interrupted();
 	vi.mocked(process.kill).mockReturnValueOnce(true);
+	let acknowledged: Promise<boolean> | undefined;
 	vi.mocked(native.launch).mockImplementationOnce(() => {
 		const proc = child();
 		if (ready) {
 			vi.stubEnv("AO_CLIENT_ATTEMPT", id);
-			void acknowledge({ ...install, current: tag, versions: next });
+			acknowledged = acknowledge({ ...install, current: tag, versions: next });
 		} else queueMicrotask(() => proc.emit("exit", 1));
 		return proc;
 	});
 	await monitor(install, id);
-	expect(native.launch).toHaveBeenNthCalledWith(1, root, id);
+	if (ready) expect(await acknowledged).toBe(false);
+	expect(native.launch).toHaveBeenNthCalledWith(1, root, { tag, id });
 	expect(native.launch).toHaveBeenCalledTimes(ready ? 1 : 2);
-	if (!ready) expect(native.launch).toHaveBeenLastCalledWith(root, "retry");
+	if (!ready) expect(native.launch).toHaveBeenLastCalledWith(root);
 	expect(await readFile(join(root, "versions"), "utf8")).toBe(ready ? next : original);
 	expect(await managed.exists(destination)).toBe(ready);
 	expect(await managed.exists(lock)).toBe(false);
+});
+
+it("keeps the shortcut on the known good release throughout an unconfirmed trial", async () => {
+	await interrupted();
+	vi.mocked(process.kill).mockReturnValueOnce(true);
+	let during: string | undefined;
+	vi.mocked(native.launch).mockImplementationOnce(() => {
+		const proc = child();
+		void readFile(join(root, "versions"), "utf8").then(value => {
+			during = value;
+			proc.emit("exit", 1);
+		});
+		return proc;
+	});
+	await monitor(install, id);
+	expect(during).toBe(original);
+	expect(await readFile(join(root, "versions"), "utf8")).toBe(original);
+	expect(await managed.exists(lock)).toBe(false);
+});
+
+it("awaits the trial desktop's exit after a timeout before launching the previous version", async () => {
+	await interrupted();
+	vi.mocked(process.kill).mockReturnValueOnce(true);
+	const trial = child();
+	let exited = false;
+	trial.kill = vi.fn(() => {
+		setTimeout(() => {
+			exited = true;
+			trial.emit("exit", null, "SIGKILL");
+		}, 100);
+		return true;
+	});
+	let exitedAtRelaunch = false;
+	vi.mocked(native.launch).mockReturnValueOnce(trial).mockImplementationOnce(() => {
+		exitedAtRelaunch = exited;
+		return child();
+	});
+	const clock = vi.spyOn(Date, "now");
+	clock.mockReturnValueOnce(0).mockReturnValue(65_000);
+	await monitor(install, id);
+	expect(exitedAtRelaunch).toBe(true);
+	expect(trial.kill).toHaveBeenCalledWith("SIGKILL");
+});
+
+it("recovers via the stable shortcut when the monitor disappears and the candidate exits before mount", async () => {
+	await interrupted();
+	await writeFile(join(lock, "monitor"), "456");
+	// Power was lost with the trial staged and no renderer acknowledgement.
+	// On the next launch only the old desktop gets a chance to run.
+	const active = managed.parseVersions(await readFile(join(root, "versions"), "utf8"));
+	expect(active).toBe(install.current);
+	expect(await acknowledge(install)).toBe(true);
+	expect(native.launch).not.toHaveBeenCalled();
+	expect(await managed.exists(lock)).toBe(false);
+	expect(await managed.exists(destination)).toBe(false);
+	expect(await readFile(join(root, "versions"), "utf8")).toBe(original);
 });

@@ -720,3 +720,17 @@ it("retains dependencies outside the queue page and explicitly removes them",asy
  await user.type(title,"  Named work  ");await user.click(save);
  expect(mocks.post).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({body:expect.objectContaining({title:"Named work",draft:isDraft})}));
 });
+
+it("blocks an update restart while an existing pending brief has unsaved edits", async () => {
+ const item={...make("first"),prompt:"Saved brief",settings,revision:7};
+ mocks.get.mockImplementation(async(path:string)=>({data:path.includes("/items/")?{item}:data}));
+ const user=await setup();
+ await user.click(screen.getByRole("button",{name:"Implement first"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Work item"}));
+ const canRestart=()=>window.dispatchEvent(new Event("beforeunload",{cancelable:true}));
+ expect(canRestart()).toBe(true);
+ await user.type(dialog.getByRole("textbox",{name:"Work item prompt"})," with unsaved changes");
+ expect(canRestart()).toBe(false);
+ await user.click(dialog.getByRole("button",{name:"Save changes"}));
+ await waitFor(()=>expect(canRestart()).toBe(true));
+});

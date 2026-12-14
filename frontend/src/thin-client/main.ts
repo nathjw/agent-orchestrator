@@ -83,6 +83,8 @@ void app.whenReady().then(async () => {
 		app.exit();
 		return;
 	}
+	const trial = managed && Boolean(process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry");
+	if (trial && !install) return app.exit(1);
 	if (install) {
 		if (!app.requestSingleInstanceLock()) return app.quit();
 		app.on("second-instance", () => {
@@ -90,10 +92,14 @@ void app.whenReady().then(async () => {
 			window?.focus();
 		});
 	}
-	// A trial that fails before mounting (including a Windows batch
-	// launch) must release the profile before the monitor rolls back.
-	const startupTimeout = install && process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry"
-		? setTimeout(() => app.exit(1), 45_000) : undefined;
+	// Never admit edits into a trial while rollback is still possible.
+	let pendingTrial = trial;
+	const startupTimeout = trial ? setTimeout(() => app.exit(1), 45_000) : undefined;
+	function abortTrial() {
+		if (!pendingTrial) return;
+		clearTimeout(startupTimeout);
+		app.exit(1);
+	}
 	// Only queue drafts need a one-time handoff. Chat drafts and host
 	// selection use the renderer's existing persistent origin.
 	const snapshot = path.join(stateDir, "update-drafts");
@@ -142,12 +148,21 @@ void app.whenReady().then(async () => {
 			return drafts;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			abortTrial();
 			throw new Error("Unable to restore protected drafts.");
 		}
 	});
 	handle("thin:update:ready", async () => {
 		const state = await updater?.ready();
-		clearTimeout(startupTimeout);
+		if (pendingTrial) {
+			if (state?.phase === "failed") {
+				abortTrial();
+				return state;
+			}
+			clearTimeout(startupTimeout);
+			pendingTrial = false;
+			window?.show();
+		}
 		if (restored) {
 			await rm(snapshot, { force: true });
 			restored = false;
@@ -155,7 +170,7 @@ void app.whenReady().then(async () => {
 		return state ?? { phase: "idle" };
 	});
 	handle("thin:update:later", () => updater?.later());
-	handle("thin:update:apply", (drafts) => updater?.apply(drafts));
+	handle("thin:update:apply", (offeredTag, drafts) => updater?.apply(offeredTag, drafts));
 	setPasswordCipher(() =>
 		protectedStorage()
 			? {
@@ -279,6 +294,7 @@ void app.whenReady().then(async () => {
 	handle("thin:externalUrl", (hostId, url) => registry.externalUrl(textArgument(hostId), textArgument(url)));
 
 	window = new BrowserWindow({
+		show: !pendingTrial,
 		width: 1400,
 		height: 940,
 		minWidth: 850,

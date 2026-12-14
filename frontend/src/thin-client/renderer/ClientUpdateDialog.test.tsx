@@ -40,7 +40,7 @@ it("honors dirty guards, saves host and drafts, and blocks interaction during pr
 	expect(bridge.apply).not.toHaveBeenCalled();
 	fireEvent.click(screen.getByText("Retry"));
 	expect(restartHost()).toBe("selected-host");
-	expect(bridge.apply).toHaveBeenCalledExactlyOnceWith(JSON.stringify({ queue: { prompt: "saved" } }));
+	expect(bridge.apply).toHaveBeenCalledExactlyOnceWith("v1.2.3", JSON.stringify({ queue: { prompt: "saved" } }));
 	act(() => publish({ phase: "downloading", tag: "v1.2.3", percent: 35 }));
 	expect(screen.getByRole("progressbar")).toHaveAttribute("value", "35");
 	expect(screen.getByText("Later")).toBeDisabled();

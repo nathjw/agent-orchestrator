@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld("ao", {
 			ready: () => invoke("thin:update:ready"),
 			onChange: (handler: (...args: unknown[]) => void) => on("thin:update:change", handler),
 			later: () => invoke("thin:update:later"),
-			apply: (drafts?: string) => invoke("thin:update:apply", drafts),
+			apply: (offeredTag?: string, drafts?: string) => invoke("thin:update:apply", offeredTag, drafts),
 		},
 		openExternal: (url: string) => invoke("thin:openExternal", url),
 		onShortcut: (handler: (...args: unknown[]) => void) => on("thin:shortcut", handler),
