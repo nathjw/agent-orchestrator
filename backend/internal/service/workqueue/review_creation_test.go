@@ -104,3 +104,35 @@ func TestDisabledPRReviewKeepsSavedQueueItem(t *testing.T) {
 		t.Fatalf("unexpected provider lookups: %d", runtime.calls)
 	}
 }
+
+func TestSchedulerSkipsDisabledPRReviewAtLaneHead(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
+	s, _, runtime := fixture(t)
+	s.d.Runtime = &draftReviewRuntime{fakeRuntime: runtime}
+	lane := view(t, s).Lanes[0].ID
+	settings := settingsFixture()
+	settings.TaskType = domain.TaskPRReview
+	settings.Review = &domain.ReviewLaunch{PR: "7"}
+	in := ItemInput{Title: "Review", ClientRequestID: "review", LaneID: lane, Prompt: "Check races", Settings: &settings}
+	review, err := s.Create(t.Context(), "p", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := add(t, s, "next", lane)
+
+	testenv.SetPRReviewWorkflow(t, false)
+	start(t, s)
+	sweep(t, s, 6)
+	saved := read(t, s, review.ID)
+	if saved.State != "pending" || saved.Revision != review.Revision || saved.Attempt != "" || saved.OrchestratorID != "" {
+		t.Fatalf("disabled review was admitted: state=%s attempt=%q orchestrator=%q", saved.State, saved.Attempt, saved.OrchestratorID)
+	}
+	if got := read(t, s, next.ID); got.Phase != "running" || runtime.launches != 1 {
+		t.Fatalf("eligible work blocked: phase=%s launches=%d", got.Phase, runtime.launches)
+	}
+	settings = settingsFixture()
+	in.Revision = review.Revision
+	if _, err := s.Edit(t.Context(), "p", review.ID, in); err != nil {
+		t.Fatalf("cannot change the pending workflow: %v", err)
+	}
+}

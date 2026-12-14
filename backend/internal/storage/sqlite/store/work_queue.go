@@ -447,7 +447,11 @@ func (s *Store) DeleteWorkQueueItem(ctx context.Context, project domain.ProjectI
 func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID, attempt, dispatchID string, now time.Time) (domain.WorkQueueItem, bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	r, err := s.qw.ClaimNextWorkQueueItem(ctx, gen.ClaimNextWorkQueueItemParams{ProjectID: string(project), Attempt: attempt, DispatchID: dispatchID, Now: sql.NullTime{Time: now, Valid: true}})
+	r, err := s.qw.ClaimNextWorkQueueItem(ctx, gen.ClaimNextWorkQueueItemParams{
+		ProjectID: string(project), Attempt: attempt, DispatchID: dispatchID,
+		Now:             sql.NullTime{Time: now, Valid: true},
+		PRReviewEnabled: domain.TaskPRReview.Available(),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.WorkQueueItem{}, false, nil
 	}
