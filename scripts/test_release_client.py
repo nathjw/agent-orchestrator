@@ -64,9 +64,16 @@ class WindowsLauncherTests(unittest.TestCase):
                 package.mkdir(parents=True)
                 (package / "run-thin-client.cmd").write_text(f"@echo {tag} %~1\n")
             for tag in (current, previous):
-                output = subprocess.check_output(["cmd.exe", "/d", "/c", "launch.cmd", "test"], cwd=root, text=True)
-                self.assertEqual(output.strip(), f"{tag} test")
+                result = subprocess.run(["cmd.exe", "/d", "/c", "launch.cmd", "test"], cwd=root,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertEqual(result.stdout.strip(), f"{tag} test")
                 versions.write_bytes(f"{previous}\n".encode("ascii"))
+            versions.write_bytes(f"invalid\n{previous}\n".encode("ascii"))
+            result = subprocess.run(["cmd.exe", "/d", "/c", "launch.cmd"], cwd=root, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(result.stdout)
+            self.assertIn(b"Invalid active client version", result.stderr)
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux launcher and POSIX offline transport")

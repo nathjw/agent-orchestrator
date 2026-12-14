@@ -50,10 +50,19 @@ jobs:
           test "$GITHUB_REF_TYPE" = branch
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
+      - name: Open a draft for the five platform builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$RELEASE_TAG" --notes "Waiting for platform checks.")
+          if [[ "$RELEASE_TAG" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" "${args[@]}"
 
   build:
     name: Build and test ${{ matrix.target }}
     needs: prepare
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
@@ -87,13 +96,12 @@ jobs:
       - name: Smoke Linux daemon with scratch state
         if: matrix.target == 'daemon-linux-x64'
         run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-linux-x64.tar.gz"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: release-${{ matrix.target }}
-          path: ${{ runner.temp }}/release/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+      - name: Upload verified files to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP"/release/*
 
   publish:
     name: Publish GitHub release
@@ -112,16 +120,12 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
-        with:
-          pattern: release-*
-          path: ${{ runner.temp }}/release
-          merge-multiple: true
-      - name: Upload verified assets and publish once
+      - name: Verify all draft assets, add installer feeds and publish once
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
         run: |
+          gh release download "$RELEASE_TAG" --repo "$RELEASE_REPO" --dir "$RUNNER_TEMP/release" --pattern "ao-*-$RELEASE_TAG-*"
           args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
           python scripts/release.py upload "${args[@]}"
           python scripts/release.py publish "${args[@]}"

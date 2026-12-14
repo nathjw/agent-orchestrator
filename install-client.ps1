@@ -226,8 +226,16 @@ param([string]$Access = 'gh')
 setlocal DisableDelayedExpansion
 set "AO_MANAGED_CLIENT_ROOT=%~dp0."
 set "AO_CLIENT_TAG="
-set /p "AO_CLIENT_TAG="<"%~dp0versions"
-set AO_CLIENT_TAG | %SystemRoot%\System32\findstr.exe /r /x "AO_CLIENT_TAG=v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul || exit /b 1
+rem The versions file uses LF on every platform. Read just the first record.
+for /f "usebackq delims=" %%T in ("%~dp0versions") do if not defined AO_CLIENT_TAG set "AO_CLIENT_TAG=%%T"
+if not defined AO_CLIENT_TAG (
+    echo Missing active client version. 1>&2
+    exit /b 1
+)
+set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x "AO_CLIENT_TAG=v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul || (
+    echo Invalid active client version. 1>&2
+    exit /b 1
+)
 "%~dp0releases\%AO_CLIENT_TAG%\run-thin-client.cmd" %*
 '@ | Set-Content -LiteralPath "$destination/launch.cmd" -Encoding ascii
         }
