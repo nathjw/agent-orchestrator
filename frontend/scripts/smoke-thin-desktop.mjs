@@ -16,7 +16,7 @@ import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.
 import { presentationFiles, presentationConversation, servePresentationFixture, verifyArtifactPresentations } from "./artifact-presentation-fixture.mjs";
 import { referencePaths, referenceMarkdown, serveReferenceFixture, verifyArtifactReferences } from "./artifact-reference-fixture.mjs";
 import { handleTaskAutoMergeFixture, verifyTaskAutoMerge } from "./task-auto-merge-fixture.mjs";
-import { handleTaskCostFixture, verifyTaskCosts } from "./task-cost-fixture.mjs";
+import { costFixture, handleTaskCostFixture, verifyChatCostLimit, verifyTaskCosts } from "./task-cost-fixture.mjs";
 import { verifyArtifactDownloads } from "./artifact-download-fixture.mjs";
 import { messageHistoryConversation, verifyMessageHistory } from "./message-history-fixture.mjs";
 import { messageIntentsConversation, verifyMessageIntents } from "./message-intents-fixture.mjs";
@@ -34,6 +34,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 // Run after thin:package in an isolated worktree. Only disposable fixture data is used.
 const frontend = resolve(process.argv[2] ?? fileURLToPath(new URL("../", import.meta.url)));
+const chatCostLimit = process.env.AO_THIN_SMOKE_CHAT_COST_ONLY === "1";
+if (chatCostLimit) Object.assign(costFixture, { maxCostUsd: 5, reached: true });
 const promptGuidanceFocus = process.env.AO_THIN_SMOKE_PROMPT_GUIDANCE_ONLY === "1";
 let promptGuidance = {};
 const evidence = process.env.AO_THIN_SMOKE_EVIDENCE_DIR || await mkdtemp(join(tmpdir(), "ao-thin-smoke-evidence-"));
@@ -787,7 +789,7 @@ const server = createServer(async (req, res) => {
 		return send({
 			sessions: projectArchived ? [] : [
                 ...(showLibraryFixture || sessionAgentsFocus ? [{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:showLibraryFixture?[libraryArtifact("smoke-standalone","scratch-report.md")]:[]}] : []),
-				smokeSession,
+				chatCostLimit ? { ...smokeSession, activity: { state: "exited" }, status: "exited", displayStatus: "Stopped", taskCostLimitReached: costFixture.reached } : smokeSession,
 				...(projectMenuFocus ? [
 					{ ...smokeSession, id: "smoke-recent", displayName: "Smoke recently active", activity: { state: "active", lastActivityAt: "2026-11-26T00:00:00Z" } },
 					{ ...smokeSession, id: "smoke-validating", displayName: "Smoke validating", kanbanColumn: "validating", displayStatus: "AO review" },
@@ -900,7 +902,7 @@ const server = createServer(async (req, res) => {
 			sessionId: path.split("/")[4],
 			harness: showCostFixture || monitorPhase || conversationTransfer ? "claude-code" : "codex",
 			mode: "chat",
-			controller: showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "busy" : "ready",
+			controller: chatCostLimit ? "stopped" : showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "busy" : "ready",
 			latestSequence: monitorPhase ? (monitorPhase > 1 ? 30 : 29) : backgroundWaitPhase ? 33 : showRunningCommandsFixture ? 30 : showLiveThinkingFixture || showRenderFixture ? 28 : 26,
 			activeBranchId: "root",
 			turns: [...(showLiveCostFixture?[]:[{ id: "smoke-old-turn", state: "completed", requestedAt: "2026-11-21T00:00:00Z", completedAt: "2026-11-21T00:00:05Z" }]), { id: "smoke-thought-turn", state: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? "running" : "completed", requestedAt: "2026-11-22T00:00:00Z", startedAt: "2026-11-22T00:00:00Z", completedAt: showLiveCostFixture || showLiveThinkingFixture || showRunningCommandsFixture || backgroundWaitPhase || renderPreviewRunning ? undefined : "2026-11-22T00:00:05Z" }],
@@ -1382,6 +1384,12 @@ try {
     if(process.env.AO_THIN_SMOKE_TASK_AUTO_MERGE_ONLY==="1"){
       await verifyTaskAutoMerge({page,expect,evidence,baseline:process.env.AO_THIN_SMOKE_TASK_AUTO_MERGE_BASELINE==="1"});
       assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task daemon Auto Merge",evidence,sandbox:sandbox.enabled,errors}));return;
+    }
+    if (chatCostLimit) {
+      await verifyChatCostLimit({page, expect, evidence, baseline:process.env.AO_THIN_SMOKE_CHAT_COST_BASELINE==="1"});
+      assert.deepEqual(errors, []);
+      console.log(JSON.stringify({scope:"chat cost limit", evidence, sandbox:sandbox.enabled, errors}));
+      return;
     }
     if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY==="1"){
       await verifyTaskCosts({page,expect,evidence,openHostPanel,baseline:process.env.AO_THIN_SMOKE_TASK_COST_BASELINE==="1"});

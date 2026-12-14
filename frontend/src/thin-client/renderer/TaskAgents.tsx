@@ -96,6 +96,7 @@ function workspaceAgent(
 			id: parent.workspaceId,
 			name: parent.workspaceName,
 		}),
+		taskCostLimitReached: parent.taskCostLimitReached || agent.taskCostLimitReached,
 		hostId,
 	};
 }
@@ -341,7 +342,7 @@ export function useTaskAgents(
 				onSelect: interfaceUi.switchAction.run,
 			});
  if (hostId) for (const view of ["context", "timeline"] as const) entries.push({kind:"item",id:view,label:`Session ${view}`,icon:view === "context" ? <Brain aria-hidden="true" /> : <Clock3 aria-hidden="true" />,onSelect:()=>useSessionInsightsStore.getState().open({hostId,sessionId:agent.id,title:agent.displayName||agent.id,view})});
-		if (stopped && !frozen)
+		if (stopped && !frozen && !agent.taskCostLimitReached && !session?.taskCostLimitReached)
 			entries.push({
 				kind: "item",
 				id: "resume",

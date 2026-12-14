@@ -128,6 +128,7 @@ import type { ApprovalMode } from "../../types/conversation";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useUiStore } from "../../stores/ui-store";
+import { sessionUiKey } from "../../lib/hosts";
 import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
@@ -483,6 +484,8 @@ export interface ChatWorkspaceProps {
 	agentInputDisabled?: boolean;
 	/** Fence new agent work without blocking decisions required by the current turn. */
 	newWorkDisabled?: boolean;
+	/** Reviewer chats share the worker's budget without owning its session. */
+	taskCostLimitReached?: boolean;
 	reviewerTerminal?: { handleId: string; harness: string };
 	onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void;
 	reviewerChat?: { reviewId: string; harness: string };
@@ -852,7 +855,8 @@ function ChatWorkspaceContent({
 	settingsLoading = false,
 	lastModel,
 	agentInputDisabled = false,
-	newWorkDisabled = false,
+	newWorkDisabled: workDisabled = false,
+	taskCostLimitReached,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
 	reviewerChat,
@@ -971,6 +975,11 @@ function ChatWorkspaceContent({
 	const draftScopeKey = chatDraftScopeKey(draftScope);
 	const uiSessionId = draftScope.sessionId;
 	const activeRemoteHostId = remoteHostId ?? session?.hostId;
+	// Leave the archived session recovery flow intact.
+	const terminated = Boolean(session && !sessionIsActive(session));
+	const costBlocked = !terminated && Boolean(taskCostLimitReached || session?.taskCostLimitReached);
+	const newWorkDisabled = workDisabled || costBlocked;
+	const costOwnerId = session?.taskParentId || session?.id || inspectionSessionId;
  const fileNavigationGeneration=useRef(0);
  useEffect(()=>{fileNavigationGeneration.current++;return ()=>{fileNavigationGeneration.current++}},[snapshot.sessionId,activeRemoteHostId,workspaceActiveTabKey]);
 	const remoteCreateMux = useMemo(
@@ -1006,8 +1015,6 @@ function ChatWorkspaceContent({
 	if (snapshot.controller.state === "ready" || snapshot.controller.state === "busy") wakingFromHibernate.current = false;
 	if (snapshot.controller.state === "stopped" && !resumingAgent) wakingFromHibernate.current = false;
 	const suppressStopped = wakingFromHibernate.current && snapshot.controller.state === "stopped";
-	// A terminated session has no agent to resume: only a restore brings it back.
-	const terminated = Boolean(session && !sessionIsActive(session));
 	// After a restart the daemon is still verifying this session and reconnects
 	// its surviving agent itself. Until it settles, "stopped" is not a state to act on.
 	const startupReconnecting = snapshot.controller.state === "stopped" && !resumingAgent && !terminated &&
@@ -2252,6 +2259,11 @@ function ChatWorkspaceContent({
 					{hideControllerBanner ? null : savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : savedCopy || importBlock ? null : (
 						<ControllerBanner
 							controller={snapshot.controller}
+							onOpenCostLimit={costBlocked && costOwnerId ? () => {
+								const ui = useUiStore.getState();
+								ui.setInspectorView(sessionUiKey(costOwnerId, activeRemoteHostId), "summary");
+								ui.setInspectorOpen(true);
+							} : undefined}
 							quietConnect={Boolean(openingStartedAt) && !firstTurnSettled(snapshot)}
 							provisionState={orchestratorStarting ? "provisioning" : session?.provisionState}
 							needsResume={session?.needsResume}
@@ -3054,6 +3066,7 @@ const OPEN_ELSEWHERE_RECHECK_MS = 30_000;
  */
 function ControllerBanner({
 	controller,
+	onOpenCostLimit,
 	provisionState,
 	needsResume,
 	transitioning,
@@ -3072,6 +3085,7 @@ function ControllerBanner({
 	signInRequired = false,
 }: {
 	controller: { state: ControllerState; error?: string };
+	onOpenCostLimit?: () => void;
 	/** The chat already shows the opening brief as working; connecting needs no banner. */
 	quietConnect?: boolean;
 	provisionState?: WorkspaceSession["provisionState"];
@@ -3110,6 +3124,26 @@ function ControllerBanner({
 		}, OPEN_ELSEWHERE_RECHECK_MS);
 		return () => window.clearTimeout(timer);
 	}, [recheck]);
+	// Once the worktree is gone a shell would open in the project root.
+	const shellButton = onOpenShell && !needsResume && !terminated ? (
+		<Button type="button" size="sm" variant="ghost" onClick={onOpenShell} disabled={openingShell}>
+			{openingShell ? "Opening shell…" : "Open shell"}
+		</Button>
+	) : null;
+	// The task hold can arrive before the controller's stopped snapshot.
+	if (onOpenCostLimit) {
+		return (
+			<div role="alert" className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-border bg-surface px-4 py-2.5 text-xs">
+				<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+				<span className="min-w-40 flex-1 font-medium">{t("taskCost.reached")}</span>
+				<Button type="button" size="sm" variant="secondary" onClick={onOpenCostLimit}>
+					{t("shell.openInspector")}
+				</Button>
+				{controller.state === "stopped" ? shellButton : null}
+				{shellError ? <span className="basis-full text-destructive">{shellError}</span> : null}
+			</div>
+		);
+	}
 	// Startup failures use the checklist's Retry action.
 	if (provisionState === "provisioning" || provisionState === "failed") return null;
 	const waking = Boolean(resuming && controller.state === "stopped");
@@ -3212,18 +3246,7 @@ function ControllerBanner({
 									{terminated ? t("terminal.restoreSession") : resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent"}
 								</Button>
 							) : null}
-							{/* Once the worktree is gone a shell would open in the project root. */}
-							{onOpenShell && !needsResume && !terminated ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="ghost"
-									onClick={onOpenShell}
-									disabled={openingShell}
-								>
-									{openingShell ? "Opening shell…" : "Open shell"}
-								</Button>
-							) : null}
+							{shellButton}
 						</div>
 					</>
 				) : null}

@@ -373,7 +373,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		if (openedSession.current.key !== uiSessionId) openedSession.current = { key: uiSessionId, checked: false };
 		if (usesPreviewWorkspaceData || hostId || session?.taskParentId || !session || daemonStatus.state !== "ready" ||
 			(session.statusReadiness && session.statusReadiness !== "ready") || openedSession.current.checked) return;
-		if (!session.needsResume && !sessionAgentExited(session)) {
+		if (session.taskCostLimitReached || (!session.needsResume && !sessionAgentExited(session))) {
 			openedSession.current.checked = true;
 			return;
 		}
@@ -1283,7 +1283,7 @@ export function SessionView({ sessionId, projectId, hostId, initialTaskAgentId }
 		(chatTargetKind === "worker" || chatTargetKind === "reviewer" || chatTargetKind === "shell");
 	const chatViewActive =
 		session?.mode === "chat" &&
-		session.taskLifecycle !== "on_hold" && !taskAgents.selected && !session.taskAgentLocked && !session.taskAgentArchived && !session.taskAgentStopPending && !(session.taskParentId && sessionAgentExited(session)) &&
+		session.taskLifecycle !== "on_hold" && !session.taskCostLimitReached && !taskAgents.selected && !session.taskAgentLocked && !session.taskAgentArchived && !session.taskAgentStopPending && !(session.taskParentId && sessionAgentExited(session)) &&
 		(hostId ? Boolean(remoteBase) : daemonStatus.state === "ready") &&
 		routedTerminalTarget.kind === "worker" &&
 		(!activeShellTerminalHandleId ||
