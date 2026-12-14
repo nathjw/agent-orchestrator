@@ -75,6 +75,7 @@ type SharedAttachmentWork = { token: symbol; generation: number };
 // One controller per file still being read or prepared, by its pending id.
 // Removing the file while it waits aborts it; so does discarding the work.
 const pendingFileControllers = new Map<string, AbortController>();
+export const hasPendingFiles = () => pendingFileControllers.size > 0;
 
 function abortPendingFiles(files: Iterable<PendingFileAttachment>): void {
 	for (const file of files) pendingFileControllers.get(file.id)?.abort();

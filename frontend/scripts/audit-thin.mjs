@@ -22,17 +22,29 @@ const main = readEntry(".vite/build/main.cjs");
 const preload = readEntry(".vite/build/preload.cjs");
 assert.doesNotMatch(
 	main,
-	/node:child_process|electron-updater|@workos|posthog-js|@sentry\//,
+	/electron-updater|@workos|posthog-js|@sentry\//,
 	"The thin main process includes an excluded capability",
 );
+// Permit only the client updater's fixed native helpers. Check actual bundled
+// references as well as the source boundary (the bundler deduplicates imports).
+assert.equal(main.match(/child_process/g)?.length, 1);
+const native = main.match(/([\w$]+)=require\("node:child_process"\)/)?.[1];
+assert.ok(native);
+assert.deepEqual(Array.from(main.matchAll(new RegExp(`(?<![\\w$])${native.replaceAll("$", "\\$")}\\.(\\w+)`, "g")), hit => hit[1]).sort(),
+	["execFile", "spawn", "spawn"]);
+assert.match(main, /https:\/\/api\.github\.com\/repos\/nathanw-io\/agent-orchestrator\/releases/);
+assert.match(main, /--secure-storage/);
+assert.doesNotMatch(main, /shell:(!0|true)|electron-updater|daemon:(?:start|stop|restart)/);
+assert.deepEqual(preload.match(/thin:update:\w+/g)?.sort(),
+	["thin:update:apply", "thin:update:change", "thin:update:later", "thin:update:ready", "thin:update:restore"]);
 assert.doesNotMatch(
 	preload,
-	/daemon:(?:start|stop|restart)|cloudCp:|browser:execute|exposeInMainWorld\([^)]*ipcRenderer/s,
+	/child_process|api\.github\.com|secure-storage|daemon:(?:start|stop|restart)|cloudCp:|browser:execute|exposeInMainWorld\([^)]*ipcRenderer/s,
 );
-const modules = JSON.parse(readEntry(".vite/renderer/main_window/thin-modules.json"));
+const modules = JSON.parse(readEntry(".vite/renderer/main_window/thin-modules.json")).map(file => file.replaceAll("\\", "/"));
 const excludedModules = modules.filter(
 	(file) =>
-		/node_modules\/(?:posthog-js|@sentry|@workos-inc)\//.test(file) ||
+		/src\/thin-client\/update\/|child_process|node_modules\/(?:posthog-js|@sentry|@workos-inc)\//.test(file) ||
 		/^src\/renderer\/(?:lib\/(?:telemetry|sentry|cloud-session)|hooks\/(?:useCloudCp|useBrowserView)|components\/(?:BrowserPanel|Sidebar))\.tsx?$/.test(
 			file,
 		),

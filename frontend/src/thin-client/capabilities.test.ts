@@ -19,3 +19,28 @@ it("rejects unscoped API calls even when a localhost API URL was explicitly supp
 	expect(result.error).toMatchObject({ code: "LOCAL_EXECUTION_DISABLED" });
 	expect(network).not.toHaveBeenCalled();
 });
+
+it("limits client update IPC to state, drafts and fixed actions without a release source or execution bridge", async () => {
+	const invoke = vi.fn();
+	const expose = vi.fn();
+	vi.doMock("electron", () => ({
+		contextBridge: { exposeInMainWorld: expose },
+		ipcRenderer: { invoke, on: vi.fn(), removeListener: vi.fn() },
+	}));
+	try {
+		await import("./preload");
+		const bridge = expose.mock.calls[0][1];
+		expect(Object.keys(bridge)).toEqual(["browser", "app", "clipboard", "uiSettings", "remotes"]);
+		const updater = bridge.app.clientUpdate;
+		expect(Object.keys(updater).sort()).toEqual(["apply", "later", "onChange", "ready", "restoreDrafts"]);
+		updater.ready("https://example.invalid");
+		updater.apply("drafts", "arbitrary path");
+		updater.later("command");
+		updater.restoreDrafts("path");
+		expect(invoke.mock.calls).toEqual([
+			["thin:update:ready"], ["thin:update:apply", "drafts"], ["thin:update:later"], ["thin:update:restore"],
+		]);
+	} finally {
+		vi.doUnmock("electron");
+	}
+});

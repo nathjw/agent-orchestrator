@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -28,6 +28,9 @@ confirmLeave: vi.fn(),
 		popup: vi.fn(),
 		hasSwitch: vi.fn((_flag: string) => false),
 		enableSandbox: vi.fn(),
+		flushStorageData: vi.fn(),
+		keyring: vi.fn(() => false),
+		windows: [0, 1].map(() => ({ setEnabled: vi.fn(), webContents: { send: vi.fn() } })),
 		createIcon: vi.fn(),
 		setIcon: vi.fn(),
 		appState: { isPackaged: false },
@@ -42,11 +45,14 @@ vi.mock("electron", () => ({
 		enableSandbox: mocks.enableSandbox,
 		whenReady: async () => undefined,
 		on: vi.fn(),
+		requestSingleInstanceLock: () => true,
 		getVersion: () => "test",
 		getPath: () => "/tmp/downloads",
 		quit: vi.fn(),
 	},
 	BrowserWindow: class {
+		static getAllWindows = () => mocks.windows;
+		on = vi.fn();
 		webContents = mocks.webContents;
 		constructor(options: unknown) {
 			mocks.preferences(options);
@@ -61,9 +67,15 @@ vi.mock("electron", () => ({
 	ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => mocks.handlers.set(channel, handler) },
 	Menu: { buildFromTemplate: (items: unknown) => { mocks.menuTemplate(items); return { popup: mocks.popup }; }, setApplicationMenu: vi.fn() },
 	protocol: { registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() },
-	safeStorage: { isEncryptionAvailable: () => false },
+	safeStorage: {
+		isEncryptionAvailable: mocks.keyring,
+		getSelectedStorageBackend: () => "gnome_libsecret",
+		encryptString: () => Buffer.from("protected"),
+		decryptString: () => "restored",
+	},
 	session: {
 		defaultSession: {
+			flushStorageData: mocks.flushStorageData,
 			setPermissionRequestHandler: mocks.permissions,
 			setPermissionCheckHandler: mocks.permissionCheck,
 			on: mocks.downloads,
@@ -121,6 +133,10 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 		expect(mocks.setIcon).toHaveBeenCalledOnce();
 	}
 	expect([...mocks.handlers.keys()]).toEqual([
+		"thin:update:restore",
+		"thin:update:ready",
+		"thin:update:later",
+		"thin:update:apply",
 		"thin:version",
 		"thin:openExternal",
 		"thin:copy",
@@ -140,6 +156,9 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	]);
 	const untrusted = { sender: mocks.webContents, senderFrame: { url: "http://render.localhost/" } };
 	expect(() => mocks.handlers.get("thin:artifact:download")!(untrusted, "host", { sessionId: "agent", path: "report.md" })).toThrow("Untrusted IPC");
+	for (const channel of ["ready", "restore", "later", "apply"]) {
+		expect(() => mocks.handlers.get("thin:update:" + channel)!(untrusted)).toThrow("Untrusted IPC");
+	}
 	expect(mocks.saveDialog).not.toHaveBeenCalled();
 	const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
 	expect(() => mocks.handlers.get("thin:render")!(sender, "host", "session", { renderId: "page" }))
@@ -297,4 +316,51 @@ it("honors the renderer unsaved-change guard before closing or reloading", async
  mocks.confirmLeave.mockReturnValue(1);
  listener(event);
  expect(event.preventDefault).toHaveBeenCalledOnce();
+});
+
+it("blocks every client window, flushes drafts and restores interaction on a failed update", async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-managed-"));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	mocks.appState.isPackaged = true;
+	const resources = Object.getOwnPropertyDescriptor(process, "resourcesPath");
+	Object.defineProperty(process, "resourcesPath", { value: directory, configurable: true });
+	try {
+		const install = await import("./update/install");
+		const releases = await import("./update/releases");
+		vi.spyOn(install, "installation").mockResolvedValue({
+			current: "v1.0.0", versions: "v1.0.0\n", root: directory, access: "gh", target: "client-linux-x64",
+		});
+		vi.spyOn(releases, "resolveRelease").mockResolvedValue({ identity: { tag: "v1.1.0" } } as import("./update/releases").Release);
+		const snapshot = join(directory, "update-drafts");
+		let saved: string | undefined;
+		vi.spyOn(install, "stage").mockImplementation(async () => {
+			saved = await readFile(snapshot, "utf8");
+			throw new Error("private diagnostic");
+		});
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		const sender = { sender: mocks.webContents, senderFrame: mocks.frame };
+		await mocks.handlers.get("thin:update:ready")!(sender);
+		await vi.waitFor(() => expect(mocks.windows[0].webContents.send).toHaveBeenCalled());
+		await mocks.handlers.get("thin:update:apply")!(sender, "unsent draft");
+		expect(install.stage).not.toHaveBeenCalled();
+		mocks.keyring.mockReturnValue(true);
+		await mocks.handlers.get("thin:update:apply")!(sender, "unsent draft");
+		expect(saved).toBe("protected");
+		expect(mocks.flushStorageData).toHaveBeenCalledOnce();
+		await expect(readFile(snapshot)).rejects.toMatchObject({ code: "ENOENT" });
+		for (const client of mocks.windows) {
+			expect(client.setEnabled).toHaveBeenCalledWith(false);
+			expect(client.setEnabled).toHaveBeenLastCalledWith(true);
+			expect(client.webContents.send).toHaveBeenLastCalledWith("thin:update:change",
+				{ phase: "failed", tag: "v1.1.0", reason: "install" });
+			expect(JSON.stringify(client.webContents.send.mock.calls)).not.toMatch(/private|unsent/);
+		}
+	} finally {
+		vi.restoreAllMocks();
+		if (resources) Object.defineProperty(process, "resourcesPath", resources);
+		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
 });

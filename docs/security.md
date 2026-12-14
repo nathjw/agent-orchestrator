@@ -1,6 +1,6 @@
 # Security boundaries
 
-The thin desktop never launches or manages a daemon, harness, shell, local Git operation, browser automation runtime, or updater. Execution stays on the paired daemon host, with that host user's authority. A same-machine daemon has no VM isolation merely because the client treats it as remote.
+The thin desktop never launches or manages a daemon, harness, interactive shell, local Git operation, or browser automation runtime. Execution stays on the paired daemon host, with that host user's authority. A same-machine daemon has no VM isolation merely because the client treats it as remote.
 
 - Keep the primary daemon listener on `127.0.0.1`, unauthenticated and local-only. Never expose it through a public bind or proxy.
 - The opt-in secondary listener requires its bearer/device authentication and retains lockout and control-route fences. Same-host operation uses its loopback-only mode. Direct plaintext LAN access is only for a trusted network; SSH forwarding supplies transport protection for remote access. Lockouts use the connection source address; forwarded-IP headers cannot override it, including on loopback and inside WebSocket tunnels.
@@ -12,6 +12,22 @@ The thin desktop never launches or manages a daemon, harness, shell, local Git o
 - Do not force-delete dirty registered worktrees, bypass agent locks, infer permission from credentials, or deploy while merely validating a build.
 
 Cloud accounts, telemetry exporters, public-tunnel setup, original desktop automation and upstream auto-update behavior are excluded from this fork. Remaining cleanup scaffolding is not authorization to re-enable them.
+
+## Managed desktop updates
+
+Only the packaged client launched from the active managed release can update
+itself. Electron main reads the installer receipt, queries the fixed GitHub
+release API over HTTPS and verifies the feed, sidecars, archive and embedded
+identity. Public installs use anonymous requests. For private installs only
+the main process requests a github.com credential from GitHub CLI's OS keyring.
+It never sends the credential on redirects, stores it, or exposes it to the UI.
+GitHub repository access and HTTPS are the publisher trust boundary.
+
+The sandboxed renderer can observe progress, defer, hand off queue drafts and
+accept the offered update. It cannot select a release, URL, path, command or
+executable. Native operations are limited to credential lookup, extraction,
+the installed client monitor and the stable launcher. They have no daemon
+lifecycle capability.
 
 ## Inline pages and artifact identity
 

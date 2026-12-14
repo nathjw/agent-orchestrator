@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, shell, webContents } from "electron";
-import { readFile } from "node:fs/promises";
+import { open, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { RemoteRegistry } from "../main/remote-registry";
@@ -8,6 +8,9 @@ import { artifactDownloadUrl, saveArtifactDownload, type ArtifactDownloadRequest
 import { thinArtifactUrl } from "./artifact-url";
 import { sealSavedPasswords, setPasswordCipher } from "../main/remotes-store";
 import { readUiSettings, writeUiSettings } from "../main/ui-settings";
+import { ClientUpdater } from "./update/controller";
+import { installation } from "./update/install";
+import { monitor } from "./update/activation";
 import { ThinClientHosts } from "./hosts";
 import { textContextMenu } from "./text-context-menu";
 import { externalWebUrl, rendererNavigationAllowed, rendererRequestAllowed } from "./security";
@@ -21,8 +24,11 @@ for (const flag of ["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter
 app.enableSandbox();
 
 const stateDir = path.resolve(process.env.AO_DATA_DIR?.trim() || path.join(homedir(), ".ao", "thin-client"));
-app.setPath("userData", path.join(stateDir, "electron"));
-app.setPath("sessionData", path.join(stateDir, "electron"));
+const managed = app.isPackaged && Boolean(process.env.AO_MANAGED_CLIENT_ROOT);
+const monitorId = managed && process.env.AO_CLIENT_MONITOR;
+const profile = path.join(stateDir, monitorId ? "update-monitor" : "electron");
+app.setPath("userData", profile);
+app.setPath("sessionData", profile);
 app.setName("Orchestrator.inc");
 app.commandLine.appendSwitch("disable-background-networking");
 protocol.registerSchemesAsPrivileged([
@@ -65,10 +71,93 @@ function windowIconPath(): string {
 		: path.join(__dirname, "../../assets/icon.png");
 }
 
+function protectedStorage() {
+	return safeStorage.isEncryptionAvailable() &&
+		(process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
+}
+
 void app.whenReady().then(async () => {
+	const install = managed && !devUrl ? await installation(app.getVersion()).catch(() => undefined) : undefined;
+	if (monitorId) {
+		if (install) await monitor(install, monitorId).catch(() => {});
+		app.exit();
+		return;
+	}
+	if (install) {
+		if (!app.requestSingleInstanceLock()) return app.quit();
+		app.on("second-instance", () => {
+			if (window?.isMinimized()) window.restore();
+			window?.focus();
+		});
+	}
+	// A trial that fails before mounting (including a Windows batch
+	// launch) must release the profile before the monitor rolls back.
+	const startupTimeout = install && process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry"
+		? setTimeout(() => app.exit(1), 45_000) : undefined;
+	// Only queue drafts need a one-time handoff. Chat drafts and host
+	// selection use the renderer's existing persistent origin.
+	const snapshot = path.join(stateDir, "update-drafts");
+	let written = false;
+	const clear = async () => {
+		if (written) await rm(snapshot, { force: true });
+		written = false;
+	};
+	let restored = false;
+	let exiting = false;
+	const updater = install && new ClientUpdater(install, {
+		notify(state) {
+			for (const client of BrowserWindow.getAllWindows()) {
+				client.setEnabled(!updater?.busy);
+				client.webContents.send("thin:update:change", state);
+			}
+		},
+		async save(drafts) {
+			if (drafts !== undefined) {
+				if (!protectedStorage()) throw new Error("Protected storage unavailable.");
+				const encrypted = safeStorage.encryptString(textArgument(drafts));
+				const file = await open(snapshot, "wx", 0o600);
+				written = true;
+				try {
+					await file.writeFile(encrypted);
+					await file.sync();
+				} finally {
+					await file.close();
+				}
+			}
+			session.defaultSession.flushStorageData();
+		},
+		clear,
+		exit() {
+			exiting = true;
+			app.quit();
+		},
+	});
+	handle("thin:update:restore", async () => {
+		if (!updater || restored || updater.busy) return undefined;
+		try {
+			const data = await readFile(snapshot);
+			if (!protectedStorage()) throw new Error();
+			const drafts = safeStorage.decryptString(data);
+			restored = true;
+			return drafts;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+			throw new Error("Unable to restore protected drafts.");
+		}
+	});
+	handle("thin:update:ready", async () => {
+		const state = await updater?.ready();
+		clearTimeout(startupTimeout);
+		if (restored) {
+			await rm(snapshot, { force: true });
+			restored = false;
+		}
+		return state ?? { phase: "idle" };
+	});
+	handle("thin:update:later", () => updater?.later());
+	handle("thin:update:apply", (drafts) => updater?.apply(drafts));
 	setPasswordCipher(() =>
-		safeStorage.isEncryptionAvailable() &&
-		(process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
+		protectedStorage()
 			? {
 					encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
 					decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
@@ -208,6 +297,14 @@ void app.whenReady().then(async () => {
 			devTools: !app.isPackaged,
 		},
 	});
+	if (updater) {
+		window.on("close", event => {
+			if (updater.busy && !exiting) event.preventDefault();
+		});
+		window.webContents.on("before-input-event", event => {
+			if (updater.busy) event.preventDefault();
+		});
+	}
 	// Wayland compositors can ignore the constructor icon; set it explicitly so
 	// the window/taskbar icon is available on Linux and Windows.
 	if (process.platform !== "darwin") {

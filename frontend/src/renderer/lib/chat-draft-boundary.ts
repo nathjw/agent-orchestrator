@@ -17,6 +17,7 @@ const boundaries = new Map<
 	Map<ChatDraftBoundarySource, readonly ChatDraftBoundaryKind[]>
 >();
 const boundarySnapshots = new Map<string, readonly ChatDraftBoundaryKind[]>();
+export const hasUnsafeChatDrafts = () => boundarySnapshots.size > 0;
 const listeners = new Set<() => void>();
 
 function emitBoundaryChange(): void {

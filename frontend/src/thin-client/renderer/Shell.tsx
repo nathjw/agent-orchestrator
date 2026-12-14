@@ -39,6 +39,7 @@ import { ThinSidebar, type ThinPanel } from "./Sidebar";
 import { SessionInsights } from "./SessionInsights";
 import { useSessionInsightsStore } from "../../renderer/stores/session-insights-store";
 import { AgentStopDialog } from "./AgentStopDialog";
+import { ClientUpdateDialog, restartHost } from "./ClientUpdateDialog";
 import { SidebarProvider } from "../../renderer/components/ui/sidebar";
 import { TitlebarNav } from "../../renderer/components/TitlebarNav";
 import { useRemoveProject, isRemoveTarget } from "../../renderer/hooks/useRemoveProject";
@@ -74,7 +75,7 @@ export function ThinShell() {
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
 	const [panelHostId, setPanelHostId] = useState<string>();
-	const [selectedHost, setSelectedHost] = useState("");
+	const [selectedHost, setSelectedHost] = useState(restartHost);
 	const [projectCreation, setProjectCreation] = useState<{ hostId: string; signal: number }>();
 	const creationHost = hosts.find((item) => item.hostId === projectCreation?.hostId);
 	const creationDefaults = creationHost ? readProjectDefaults(creationHost.hostId) : undefined;
@@ -435,6 +436,7 @@ export function ThinShell() {
 				<MemoryManager />
 				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
 				<GlobalToast />
+				<ClientUpdateDialog hostId={hostId} dirty={Boolean(defaultsSave.dirty || defaultsSave.requestPending)} />
 				<ArchiveModalHost />
 				{archiveCompletedTarget && <ArchiveCompletedTasks
 					workspace={archiveCompletedWorkspace}
