@@ -2,3 +2,6 @@
 backend/internal/httpd/apispec/openapi.yaml text eol=lf
 frontend/src/api/schema.ts text eol=lf
 frontend/src/renderer/routeTree.gen.ts text eol=lf
+
+# Signatures cover the exact feed bytes on every checkout.
+test/release-feed/* text eol=lf

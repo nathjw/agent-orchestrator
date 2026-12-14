@@ -1,7 +1,9 @@
 """Release contract and GitHub orchestration tests; no network or publication."""
 import argparse
+from functools import cache
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -24,9 +26,17 @@ def artifact(directory, target="client-linux-x64", info=None):
     name = ("resources" if target.startswith("daemon-") else release.basename(info, target)) + "/BUILD_INFO.json"
     entries = {name: {**info, "target": target}}
     if target.startswith("daemon-"):
+        for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
+            entries["resources/" + binary] = "fixture"
+        entries["resources/install/install-daemon.py"] = "installer"
+        entries["resources/install/local-daemon.py"] = "updater"
         entries["resources/asb-bundle.json"] = {"profile": "ao_local", "target": "linux/amd64",
             "sourceCommit": info["sourceCommit"], "runtimeSourceCommit": info["sourceCommit"],
             "compatibility": info["schemaCompatibility"]}
+    else:
+        for script in ("run-thin-client.sh", "run-thin-client.ps1", "run-thin-client.cmd",
+                       "scripts/prepare-thin-sandbox.sh"):
+            entries[release.basename(info, target) + "/" + script] = "launcher"
     if path.name.endswith("zip"):
         with zipfile.ZipFile(path, "w") as archive:
             for name, value in entries.items():
@@ -52,6 +62,17 @@ class ReleaseTests(unittest.TestCase):
         for target in release.TARGETS:
             artifact(self.directory, target)
         self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 5)
+
+    def test_layout_requires_launchers_and_resources_only_installer(self):
+        with self.assertRaisesRegex(ValueError, "run-thin-client"):
+            release.verify_layout(["ao-client-v1.2.3-linux-x64/BUILD_INFO.json"],
+                                  {**INFO, "target": "client-linux-x64"})
+        daemon = {**INFO, "target": "daemon-linux-x64"}
+        names = ["resources/BUILD_INFO.json", "resources/asb-bundle.json"]
+        with self.assertRaisesRegex(ValueError, "install-daemon"):
+            release.verify_layout(names, daemon)
+        with self.assertRaisesRegex(ValueError, "resources-only"):
+            release.verify_layout(names + ["outside"], daemon)
 
     def test_partial_release_requires_exact_declared_targets(self):
         artifact(self.directory)
@@ -179,8 +200,14 @@ class ReleaseTests(unittest.TestCase):
         git("init", "-q")
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture")
-        git("tag", INFO["tag"])
         head = git("rev-parse", "HEAD")
+        # Resolve the synthetic tag without creating refs.
+        original = release.output
+        def output(command, **kwargs):
+            if command[-1] == "refs/tags/v1.2.3^{commit}":
+                return head
+            return original(command, **kwargs)
+        self.enterContext(patch.object(release, "output", side_effect=output))
         index = (source / ".git/index").read_bytes()
         (source / "tracked.txt").write_text("uncommitted")
         (source / "credential.txt").write_text("untracked")
@@ -215,17 +242,115 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(member.mode, 0o755)
 
 
+@cache
+def keys():
+    # Ephemeral, never written to the repository or printed by tests.
+    return json.loads(subprocess.check_output(["node", "-e", """
+        const keys = require("node:crypto").generateKeyPairSync("rsa", {
+          modulusLength: 3072,
+          privateKeyEncoding: {type: "pkcs8", format: "pem"},
+          publicKeyEncoding: {type: "spki", format: "pem"}
+        });
+        process.stdout.write(JSON.stringify(keys));
+    """]))
+
+
+class SignedTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name) / "release"
+        self.directory.mkdir()
+        self.public = self.directory.parent / "key.pem"
+        self.public.write_text(keys()["publicKey"])
+        self.args = argparse.Namespace(command="sign", tag=INFO["tag"], directory=self.directory,
+                                       target=["client-linux-x64"], repo=release.PUBLISHER,
+                                       notes_file=None, public_key=self.public)
+        self.source = self.enterContext(patch.object(release, "source_info", return_value=INFO))
+
+    def test_full_matrix_and_signed_notes(self):
+        for target in release.TARGETS:
+            artifact(self.directory, target)
+        notes = self.directory.parent / "notes.md"
+        notes.write_text("Faster startup – fixes #1", encoding="utf-8")
+        self.args.notes_file = notes
+        self.args.target = release.TARGETS
+        release.sign(self.args, keys()["privateKey"])
+        self.assertEqual(len(list(self.directory.iterdir())), 19)
+        for component in ("client", "daemon"):
+            feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
+            self.assertEqual(feed["releaseNotes"], notes.read_text(encoding="utf-8"))
+            self.assertEqual(feed["apiCompatibility"], {"min": 1, "max": 1})
+            self.assertEqual({e["target"] for e in feed["targets"]},
+                             {t for t in release.TARGETS if t.startswith(component)})
+            if component == "daemon":
+                self.assertEqual(feed["schemaCompatibility"], INFO["schemaCompatibility"])
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            release.sign(self.args, keys()["privateKey"])
+
+    def test_signing_requires_correct_keys_source_and_target_set(self):
+        artifact(self.directory)
+        for key in (None, "invalid-private-material"):
+            with self.assertRaisesRegex(ValueError, "signing"):
+                release.sign(self.args, key)
+        self.source.return_value = {**INFO, "schemaCompatibility": "ao-sqlite-" + "f"*40}
+        with self.assertRaisesRegex(ValueError, "tagged source"):
+            release.sign(self.args, keys()["privateKey"])
+        self.args.target = release.TARGETS
+        with self.assertRaisesRegex(ValueError, "Target set"):
+            release.sign(self.args, keys()["privateKey"])
+        self.assertEqual(len(list(self.directory.iterdir())), 3)
+
+    def test_offline_cli_sign_and_verify_subset(self):
+        artifact(self.directory)
+        flags = ["--tag", INFO["tag"], "--directory", str(self.directory),
+                 "--targets", "client-linux-x64", "--public-key", str(self.public)]
+        with patch.dict(os.environ, AO_RELEASE_SIGNING_KEY=keys()["privateKey"]):
+            release.main(["sign", *flags])
+            self.assertNotIn("AO_RELEASE_SIGNING_KEY", os.environ)
+        self.assertFalse((self.directory / "ao-daemon.json").exists())
+        subprocess.run([sys.executable, HERE / "release.py", "verify", *flags], check=True)
+        with self.assertRaisesRegex(ValueError, "unexpected"):
+            release.verify(self.directory, INFO["tag"])
+        path = self.directory / "ao-client.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "signature"):
+            release.main(["verify", *flags])
+
+    def test_signed_feed_cannot_be_reused_with_another_build(self):
+        artifact(self.directory)
+        release.sign(self.args, keys()["privateKey"])
+        artifact(self.directory, info={"sourceCommit": "e"*40})
+        with self.assertRaisesRegex(ValueError, "differs"):
+            release.verify(self.directory, INFO["tag"], public_key=keys()["publicKey"])
+
+    def test_matrix_rejects_unknown_or_duplicate_targets(self):
+        for value in ("", "client-linux-x64,", "client-linux-x64,client-linux-x64", "other"):
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                release.main(["matrix", "--targets", value])
+        for value, targets in (("all", release.TARGETS), ("daemon-linux-x64", release.TARGETS[:1])):
+            with patch("sys.stdout", io.StringIO()) as stdout:
+                release.main(["matrix", "--targets", value])
+            self.assertEqual([row["target"] for row in json.loads(stdout.getvalue())["include"]], list(targets))
+
+
 class PublishingTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.directory = Path(self.temp.name)
+        self.directory = Path(self.temp.name) / "out"
+        self.directory.mkdir()
         artifact(self.directory)
+        public = self.directory.parent / "key.pem"
+        public.write_text(keys()["publicKey"])
         self.args = argparse.Namespace(command="upload", tag=INFO["tag"], directory=self.directory,
-                                       target=None, repo="example/orchestrator")
-        self.assets = [{"name": p.name, "digest": "sha256:" + release.digest(p)} for p in self.directory.iterdir()]
-        self.source = patch.object(release, "source_info", return_value=INFO).start()
-        self.remote = patch.object(release, "remote_release", return_value={"id": 1, "draft": True}).start()
+                                       target=["client-linux-x64"], repo=release.PUBLISHER,
+                                       public_key=public, notes_file=None)
+        self.source = self.enterContext(patch.object(release, "source_info", return_value=INFO))
+        release.sign(self.args, keys()["privateKey"])
+        self.assets = [{"name": p.name, "digest": "sha256:" + release.digest(p), "state": "uploaded"}
+                       for p in self.directory.iterdir()]
+        self.remote = patch.object(release, "remote_release", return_value={"id": 1, "draft": True, "prerelease": False}).start()
         self.gh = patch.object(release, "gh_json", side_effect=self.api).start()
         self.run = patch.object(release, "run").start()
         self.addCleanup(patch.stopall)
@@ -240,13 +365,13 @@ class PublishingTests(unittest.TestCase):
     def test_upload_missing_assets_never_clobbers(self):
         self.assets = []
         release.publish(self.args)
-        self.assertEqual(self.run.call_count, 3)
+        self.assertEqual(self.run.call_count, 5)
         for call in self.run.call_args_list:
             self.assertEqual(call.args[0][:3], ["gh", "release", "upload"])
             self.assertNotIn("--clobber", call.args[0])
 
     def test_upload_creates_only_a_draft_for_an_existing_verified_tag(self):
-        self.remote.side_effect = [None, {"id": 1, "draft": True}]
+        self.remote.side_effect = [None, {"id": 1, "draft": True, "prerelease": False}]
         self.assets = []
         release.publish(self.args)
         create = self.run.call_args_list[0].args[0]
@@ -259,7 +384,7 @@ class PublishingTests(unittest.TestCase):
         self.remote.return_value = {"id": 1, "draft": False}
         with self.assertRaisesRegex(ValueError, "already published"):
             release.publish(self.args)
-        self.remote.return_value = {"id": 1, "draft": True}
+        self.remote.return_value = {"id": 1, "draft": True, "prerelease": False}
         self.gh.side_effect = lambda *args: {"sha": "b" * 40}
         with self.assertRaisesRegex(ValueError, "must match"):
             release.publish(self.args)
@@ -274,13 +399,30 @@ class PublishingTests(unittest.TestCase):
     def test_publish_checks_exact_remote_assets_before_finalization(self):
         self.args.command = "publish"
         self.args.target = ["client-linux-x64"]
-        self.assets.append({"name": "unverified-file"})
+        self.assets.append({"name": "unverified-file", "state": "uploaded"})
         with self.assertRaisesRegex(ValueError, "exactly match"):
             release.publish(self.args)
         self.run.assert_not_called()
         self.assets.pop()
         release.publish(self.args)
         self.assertIn("--draft=false", self.run.call_args.args[0])
+
+    def test_wrong_channel_publisher_partial_or_pending_draft_blocks_publication(self):
+        self.args.command = "publish"
+        self.remote.return_value["prerelease"] = True
+        with self.assertRaisesRegex(ValueError, "channel"):
+            release.publish(self.args)
+        self.remote.return_value["prerelease"] = False
+        self.assets[0]["state"] = "starter"
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            release.publish(self.args)
+        self.assets.pop(0)
+        with self.assertRaisesRegex(ValueError, "exactly match"):
+            release.publish(self.args)
+        self.args.repo = "other/agent-orchestrator"
+        with self.assertRaisesRegex(ValueError, "publisher"):
+            release.publish(self.args)
+        self.run.assert_not_called()
 
     def test_remote_auth_failure_is_not_treated_as_missing_release(self):
         with patch.object(release, "gh_json", side_effect=subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 403 forbidden")):

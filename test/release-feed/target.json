@@ -1,0 +1,22 @@
+{
+  "formatVersion": 1,
+  "publisher": "nathanw-io/agent-orchestrator",
+  "component": "client",
+  "tag": "v1.2.3",
+  "version": "1.2.3",
+  "channel": "stable",
+  "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "apiCompatibility": {
+    "min": 1,
+    "max": 1
+  },
+  "releaseNotes": "Release notes – fixes and improvements.",
+  "targets": [
+    {
+      "target": "client-windows-x64",
+      "archive": "ao-client-v1.2.3-linux-x64.tar.gz",
+      "size": 16,
+      "sha256": "9f2143d01ac8c03f1415bb7a0b92b50390d38dc94c01e4b2de3d5e236c42ee1a"
+    }
+  ]
+}
