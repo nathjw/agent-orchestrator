@@ -5,7 +5,7 @@ client wherever you want to supervise them. Closing the client leaves sessions r
 
 ## Get started
 
-The installers default to the latest stable release. **For a preview such as
+The installers default to the highest compatible stable version. **For a preview such as
 `v0.1.0-rc.3`, use [Install a specific version](#install-a-specific-version).**
 For this private repo, install [GitHub CLI](https://cli.github.com/) and run
 `gh auth login --hostname github.com` on each machine. No source build is needed.
@@ -36,8 +36,10 @@ Python 3.12+ and a systemd user session, run as your regular user in Bash.
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash)
 ```
 
-Install and sign in to your preferred [agent CLI](docs/harnesses.md) on this host.
-The service starts automatically. Check it and enable the authenticated endpoint.
+Install and sign in to your [agent CLI](docs/harnesses.md) on this host.
+The user service starts automatically. To keep it running after logout, enable
+lingering with `loginctl enable-linger "$USER"`. Check the daemon and enable
+loopback pairing.
 
 ```sh
 ~/.ao/local-host/ao status --json
@@ -61,7 +63,7 @@ For a fresh code run `~/.ao/local-host/ao remote-host pair` on the daemon host.
 
 Copy the command for your component and replace `v0.1.0-rc.3` with any
 [published tag](https://github.com/nathanw-io/agent-orchestrator/releases).
-Quit the client before changing versions. Managed clients refuse downgrades.
+Quit the client before changing versions. Managed installs refuse downgrades.
 
 **Windows client** · PowerShell 7.4+
 

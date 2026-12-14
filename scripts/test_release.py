@@ -40,6 +40,8 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
             entries[f"{ADAPTER}/{adapter}"] = "fixture"
         entries["resources/install/install-daemon.py"] = "installer"
         entries["resources/install/local-daemon.py"] = "updater"
+        entries["resources/install/update-daemon.py"] = "worker"
+        entries["resources/install/release_feed.py"] = "verifier"
         entries["resources/asb-bundle.json"] = {"profile": "ao_local", "target": "linux/amd64",
             "sourceCommit": info["sourceCommit"], "runtimeSourceCommit": info["sourceCommit"],
             "acpSignature": "c" * 64, "tmux": entries[TMUX].copy(),
@@ -95,6 +97,8 @@ class ReleaseTests(unittest.TestCase):
         for target, modify, reason in (
             ("client-linux-x64", lambda e: e.pop("ao-client-v1.2.3-linux-x64/run-thin-client.sh"), "run-thin-client"),
             ("daemon-linux-x64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
+            ("daemon-linux-x64", lambda e: e.pop("resources/install/update-daemon.py"), "update-daemon"),
+            ("daemon-linux-x64", lambda e: e.pop("resources/install/release_feed.py"), "release_feed"),
             ("daemon-linux-x64", lambda e: e.update(outside="fixture"), "resources-only"),
         ):
             with self.subTest(target=target, reason=reason), tempfile.TemporaryDirectory() as scratch:
@@ -183,7 +187,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_daemon_repack_preserves_linux_modes_and_links_without_host_extraction(self):
         source = self.directory / "source"
-        for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py", "LICENSE", "docs/release-install.md"):
+        for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py",
+                     "scripts/releases/update-daemon.py", "scripts/release_feed.py", "LICENSE", "docs/release-install.md"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -209,7 +214,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(packed.getmember("resources/daemon/ao").mode, 0o700)
             self.assertEqual(packed.getmember("resources/daemon/alias").linkname, "ao")
             self.assertTrue(packed.getmember("resources/daemon/alias").issym())
-            self.assertIn("resources/install/install-daemon.py", packed.getnames())
+            for script in ("install-daemon.py", "local-daemon.py", "update-daemon.py", "release_feed.py"):
+                self.assertIn("resources/install/" + script, packed.getnames())
 
     def test_build_exports_tagged_source_and_leaves_dirty_checkout_untouched(self):
         source = self.directory / "repo"

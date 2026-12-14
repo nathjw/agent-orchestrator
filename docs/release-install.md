@@ -53,12 +53,41 @@ Omit `--update` for a fresh install. Append `--version v0.1.0-rc.3` to select a
 specific version, including a preview. The `--tag` alias also works. For public releases use
 `curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
 
-The updater requires the existing
-`~/.ao/local-host` systemd user service and a disabled or loopback-only endpoint.
-It backs up SQLite, settings and pairing state before switching. A failed update
-with a changed schema leaves the service stopped. Restore the matching backup
-before downgrading. Configure user lingering if the daemon must survive logout.
+The default selects the highest compatible stable version with an `ao-daemon.json`
+feed. Repeating an install of the same release leaves the service alone.
+Keep Git and your signed-in agent CLIs on the service's PATH. Python 3.12+,
+glibc 2.36+ and a running systemd user manager are required. For unattended
+hosts, `loginctl enable-linger "$USER"` keeps that manager running across logouts.
+
+`--update` uses the existing `~/.ao/local-host` and `ao-host.service`. Keep
+the authenticated endpoint disabled or loopback-only. A local source deployment
+pins the installation to source. To switch it or a legacy service to releases,
+replace `--update` with `--adopt` once. The service must already use this
+installation's launcher or current daemon and `KillMode=process`. Adoption
+keeps the unit, CLI wrapper, data, sessions and paired devices. Earlier previews
+without the helper support fresh installation only.
 
 Use `--foreground` on a fresh install for an external supervisor. Run
 `~/.ao/local-host/ao daemon` under that supervisor and manage updates there.
 ASB uses the same archive with its [own deployment path](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md).
+
+### Recovery
+
+Check `~/.ao/local-host/update-status.json` and
+`journalctl --user -u ao-host.service`. The updater records the previous
+release and the backup directory under `data/private-update-backups/`.
+The backup contains private data. Keep it accessible only to the service user.
+
+A failed start with matching SQLite compatibility rolls the binaries back.
+If compatibility changed or is unknown, leave the service stopped. Keep a
+copy of the failed state. Before reverting to the previous release, restore
+the matching backup's database, settings and `mobile/` together while stopped.
+Move aside any newer `ao.db-wal` and `ao.db-shm` files along with the failed
+database. Never run the old binary against a migrated database.
+
+An interrupted or unresolved update blocks another switch. After checking that
+the updater has exited, inspect `current` and the recorded phase. If no switch
+occurred the previous release is still selected. Otherwise verify or restore
+a matching release and data as above. Check `~/.ao/local-host/ao status --json`
+and the paired endpoint after restarting. Only then move `update-status.json`
+aside to allow further updates.

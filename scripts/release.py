@@ -18,7 +18,7 @@ from urllib.parse import quote
 import zipfile
 
 from release_feed import (PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
-                          feed_name, feeds, verify_feed)
+                          feed_name, feeds, verify_daemon_layout, verify_daemon_runtime, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -148,6 +148,8 @@ def daemon(source, destination, info):
         additions = {
             "resources/install/install-daemon.py": (source / "scripts/releases/install-daemon.py").read_bytes(),
             "resources/install/local-daemon.py": (source / "scripts/local-daemon.py").read_bytes(),
+            "resources/install/release_feed.py": (source / "scripts/release_feed.py").read_bytes(),
+            "resources/install/update-daemon.py": (source / "scripts/releases/update-daemon.py").read_bytes(),
             "resources/LICENSE": (source / "LICENSE").read_bytes(),
             "resources/README.md": (source / "docs/release-install.md").read_bytes(),
             "resources/BUILD_INFO.json": (json.dumps({**info, "target": "daemon-linux-x64"}, indent=2) + "\n").encode(),
@@ -218,14 +220,7 @@ def verify_layout(packed, item):
     zipped = isinstance(packed, zipfile.ZipFile)
     names = packed.namelist() if zipped else packed.getnames()
     if target == "daemon-linux-x64":
-        root = "resources"
-        if any(n != root and (not n.startswith("resources/") or ".." in n.split("/")) for n in names):
-            raise ValueError("Expected a resources-only daemon bundle")
-        adapter = "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
-        required = ("asb-bundle.json", "install/install-daemon.py", "install/local-daemon.py",
-                    "acp-runtime/.ao-acp-runtime.json", "tmux/VERSIONS.json",
-                    f"{adapter}/index.js", f"{adapter}/acp-agent.js")
-        executables = ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
+        return verify_daemon_layout(packed)
     else:
         root = basename(item, target)
         system, package = client_package(target)
@@ -257,22 +252,6 @@ def verify_layout(packed, item):
         if path in executables and target != "client-windows-x64" and not mode & stat.S_IXUSR:
             raise ValueError(f"Missing executable permission: {name}")
     return root + "/BUILD_INFO.json"
-
-
-def verify_daemon_runtime(packed, item):
-    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
-    if (bundle.get("sourceCommit") != item["sourceCommit"]
-            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
-            or bundle.get("compatibility") != item["schemaCompatibility"]
-            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
-        raise ValueError("Daemon provenance mismatch")
-    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
-    if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
-            or acp["signature"] != bundle.get("acpSignature")):
-        raise ValueError("Invalid or inconsistent ACP runtime signature")
-    tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
-    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):
-        raise ValueError("Incompatible or inconsistent tmux runtime metadata")
 
 
 def verify(directory, tag, targets=None):

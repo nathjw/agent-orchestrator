@@ -1,6 +1,8 @@
 """Version 1 component feeds and offline reference resolution. No network access."""
+import hashlib
 import json
 import re
+import tarfile
 
 PUBLISHER = "nathanw-io/agent-orchestrator"
 RUNNERS = {
@@ -63,13 +65,15 @@ def feeds(manifests):
 
 def verify_feed(payload, component, tag):
     feed = json.loads(payload.decode("utf-8"))
+    api = feed["apiCompatibility"]
     if (not TAG.fullmatch(tag) or component not in ("client", "daemon")
-            or feed["formatVersion"] != 1 or feed["publisher"] != PUBLISHER
+            or type(feed["formatVersion"]) is not int or feed["formatVersion"] != 1 or feed["publisher"] != PUBLISHER
             or feed["component"] != component or feed["tag"] != tag
             or feed["version"] != tag[1:] or feed["channel"] != channel(tag)
             or not re.fullmatch("[0-9a-f]{40}", feed["sourceCommit"])
             or not isinstance(feed["releaseNotes"], str) or not feed["releaseNotes"].strip()
-            or feed["apiCompatibility"] != API):
+            or type(api["min"]) is not int or type(api["max"]) is not int
+            or not 0 < api["min"] <= api["max"] or api["min"] > API["max"] or api["max"] < API["min"]):
         raise ValueError("Invalid feed identity or API compatibility")
     if component == "daemon" and not re.fullmatch("ao-sqlite-[0-9a-f]{40}", feed["schemaCompatibility"]):
         raise ValueError("Invalid daemon schema compatibility")
@@ -116,3 +120,68 @@ def resolve(releases, target, policy="stable", installed=None):
     if not required.issubset(assets):
         raise ValueError("Incomplete release assets")
     return feed, entry
+
+
+def verify_daemon_layout(packed):
+    names = packed.getnames()
+    root = "resources"
+    if any(n != root and (not n.startswith("resources/") or ".." in n.split("/")) for n in names):
+        raise ValueError("Expected a resources-only daemon bundle")
+    adapter = "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
+    required = ("asb-bundle.json", "install/install-daemon.py", "install/local-daemon.py",
+                "install/release_feed.py", "install/update-daemon.py",
+                "acp-runtime/.ao-acp-runtime.json", "tmux/VERSIONS.json",
+                f"{adapter}/index.js", f"{adapter}/acp-agent.js")
+    executables = ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
+    for path in ("BUILD_INFO.json", *required, *executables):
+        name = f"{root}/{path}"
+        if names.count(name) != 1:
+            raise ValueError(f"Expected exactly one {path} for daemon-linux-x64")
+        member = packed.getmember(name)
+        if not member.isfile() or not member.size:
+            raise ValueError(f"Expected nonempty regular file: {name}")
+        if path in executables and not member.mode & 0o100:
+            raise ValueError(f"Missing executable permission: {name}")
+    return root + "/BUILD_INFO.json"
+
+
+def verify_daemon_runtime(packed, item):
+    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
+    if (bundle.get("sourceCommit") != item["sourceCommit"]
+            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
+            or bundle.get("compatibility") != item["schemaCompatibility"]
+            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
+        raise ValueError("Daemon provenance mismatch")
+    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
+    if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
+            or acp["signature"] != bundle.get("acpSignature")):
+        raise ValueError("Invalid or inconsistent ACP runtime signature")
+    tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
+    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):
+        raise ValueError("Incompatible or inconsistent tmux runtime metadata")
+
+
+def verify_daemon_download(bundle, tag, sha256, installed=None):
+    """Check a complete local release against the caller's selected tag and digest."""
+    feed_path = bundle.parent / feed_name("daemon")
+    feed = verify_feed(feed_path.read_bytes(), "daemon", tag)
+    assets = {p.name for p in bundle.parent.iterdir() if p.is_file() and not p.is_symlink()}
+    target = "daemon-linux-x64"
+    _, entry = resolve([(feed, assets)], target, tag, installed)
+    manifest = json.loads((bundle.parent / (basename(feed, target) + ".manifest.json")).read_bytes())
+    checksum = bundle.with_suffix(".gz.sha256").read_text().split()
+    if (entry["archive"] != bundle.name or entry["sha256"] != sha256 or checksum != [sha256, bundle.name]
+            or type(manifest["formatVersion"]) is not int or type(manifest["size"]) is not int
+            or not isinstance(manifest["sourceDate"], str) or not manifest["sourceDate"]
+            or any(manifest[k] != v for k, v in entry.items())
+            or any(manifest[k] != feed[k] for k in ("formatVersion", "tag", "version", "sourceCommit", "schemaCompatibility"))):
+        raise ValueError("Daemon manifest or checksum mismatch")
+    with bundle.open("rb") as stream:
+        if bundle.stat().st_size != entry["size"] or hashlib.file_digest(stream, "sha256").hexdigest() != sha256:
+            raise ValueError("Daemon archive size or SHA-256 mismatch")
+    with tarfile.open(bundle, "r:gz") as packed:
+        info = json.load(packed.extractfile(verify_daemon_layout(packed)))
+        if type(info["formatVersion"]) is not int or info != {k: v for k, v in manifest.items() if k not in ("archive", "size", "sha256")}:
+            raise ValueError("Daemon build identity mismatch")
+        verify_daemon_runtime(packed, manifest)
+    return info

@@ -49,7 +49,10 @@ class DeploymentTests(unittest.TestCase):
         local.write_json(data / "mobile/config.json", {"enabled": True, "loopbackOnly": True,
                          "password": "private-test-password", "lastPort": 3011})
         (data / "settings.json").write_text('{"approval":"bypass"}')
-        self.unit = {"FragmentPath": str(self.root / "ao-host.service"), "KillMode": "process", "ActiveState": "active", "MainPID": "123"}
+        local.write_json(data / "mobile/access-devices.json", {"devices": [{"id": "desktop", "tokenHash": "fixture"}]})
+        local.write_json(data / "mobile/identity.json", {"hostId": "host"})
+        self.unit = {"ExecStart": f"{{ path={self.root}/ao ; argv[]={self.root}/ao daemon ; }}",
+                     "FragmentPath": str(self.root / "ao-host.service"), "KillMode": "process", "ActiveState": "active", "MainPID": "123"}
         self.addCleanup(patch.stopall)
         patch.object(local.Path, "home", return_value=self.home).start()
         self.actions = []
@@ -79,10 +82,16 @@ class DeploymentTests(unittest.TestCase):
         with closing(sqlite3.connect(backup / "ao.db")) as db:
             self.assertEqual(db.execute("select * from saved_history").fetchall(), [("native-session", "keep this history")])
         self.assertEqual((backup / "mobile/config.json").read_bytes(), (self.root / "data/mobile/config.json").read_bytes())
+        for name in ("mobile/access-devices.json", "mobile/identity.json"):
+            self.assertEqual((backup / name).read_bytes(), (self.root / "data" / name).read_bytes())
+        with closing(sqlite3.connect(self.root / "data/ao.db")) as db:
+            self.assertEqual(db.execute("select id from saved_history").fetchone(), ("native-session",))
+        self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "ready")
         self.assertEqual((backup / "settings.json").read_text(), '{"approval":"bypass"}')
         self.assertEqual((self.root / "data/artifacts/report.md").read_text(), "keep this report")
         self.assertTrue(self.old.exists())
         receipt = local.read_json(self.root / "current/resources/local-install.json")
+        self.assertEqual(receipt["managedBy"], "source")
         self.assertEqual(receipt["profile"], "ao_local")
         self.assertEqual(receipt["sourceCommit"], NEW)
         self.assertEqual((backup / "ao.db").stat().st_mode & 0o077, 0)
@@ -169,6 +178,16 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual(self.actions, ["stop", "start", "stop", "start"])
         self.assertEqual((self.root / "current").resolve(), self.old)
         self.assertEqual(self.wait.call_args.args[2], self.old)
+        self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "rolled-back")
+
+    def test_failed_rollback_preserves_recovery_guidance(self):
+        self.wait.side_effect = [ValueError("failed startup"), ValueError("failed rollback")]
+        with self.assertRaisesRegex(ValueError, "Rollback failed.*private-update-backups"):
+            self.deploy(self.bundle())
+        status = local.read_json(self.root / "update-status.json")
+        self.assertEqual(status["phase"], "recovery-required")
+        self.assertTrue(Path(status["backup"]).is_dir())
+        self.assertEqual(self.actions, ["stop", "start", "stop", "start", "stop"])
 
     def test_schema_changed_failed_health_never_rewinds_database_or_starts_old_binary(self):
         def migrated_then_failed(*_):
@@ -183,8 +202,65 @@ class DeploymentTests(unittest.TestCase):
         with closing(sqlite3.connect(self.root / "data/ao.db")) as db:
             self.assertEqual(db.execute("pragma table_info(saved_history)").fetchall()[-1][1], "migrated")
         saved = next((self.root / "data/private-update-backups").iterdir())
+        status = local.read_json(self.root / "update-status.json")
+        self.assertEqual(status["phase"], "recovery-required")
+        self.assertEqual(status["backup"], str(saved))
+        with self.assertRaisesRegex(ValueError, "Matching backup"):
+            local.main(["--bundle", "unused"])
+        self.assertEqual(self.actions, ["stop", "start", "stop"])
         with closing(sqlite3.connect(saved / "ao.db")) as db:
             self.assertEqual(len(db.execute("pragma table_info(saved_history)").fetchall()), 2)
+
+    def test_interruption_after_switch_with_unknown_schema_never_starts_previous(self):
+        switch = local.switch
+
+        def interrupt(root, release):
+            switch(root, release)
+            raise KeyboardInterrupt()
+
+        del self.metadata["compatibility"]
+        with patch.object(local, "switch", side_effect=interrupt):
+            with self.assertRaisesRegex(ValueError, "service left stopped"):
+                self.deploy(self.bundle())
+        self.assertEqual(self.actions, ["stop", "stop"])
+        self.assertNotEqual((self.root / "current").resolve(), self.old)
+        self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "recovery-required")
+
+    def test_rejects_unfinished_deployment_without_losing_recovery_path(self):
+        path = self.root / "update-status.json"
+        local.write_json(path, {"phase": "starting", "backup": "saved-state"})
+        with self.assertRaisesRegex(ValueError, "saved-state"):
+            local.main(["--bundle", "unused"])
+        self.assertEqual(local.read_json(path)["phase"], "starting")
+        self.assertEqual(self.actions, [])
+
+    def test_source_pin_requires_adoption_and_foreign_units_cannot_be_adopted(self):
+        def update(adopt):
+            local.update_release(self.root, "ao-host.service", self.bundle(), "v1.2.3", "c" * 64, adopt=adopt)
+        with patch.object(local, "deploy") as deploy:
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                update(False)
+            update(True)
+            deploy.assert_called_once()
+            self.unit["FragmentPath"] = "/foreign"
+            with self.assertRaisesRegex(ValueError, "does not belong"):
+                update(True)
+            deploy.assert_called_once()
+        self.assertEqual(self.actions, [])
+
+    def test_asb_backup_and_verify_are_service_independent(self):
+        data = self.root / "data"
+        saved = local.backup_data(data, self.old, {"sourceCommit": NEW})
+        path = data / "mobile/access-devices.json"
+        registry = local.read_json(path)
+        registry["devices"][0]["lastSeenAt"] = "later"
+        local.write_json(path, registry)
+        local.verify_pairings(data, saved)
+        registry["devices"].clear()
+        local.write_json(path, registry)
+        with self.assertRaisesRegex(ValueError, "access-devices"):
+            local.verify_pairings(data, saved)
+        self.assertEqual(self.actions, [])
 
     def test_backup_failure_restarts_original_service_without_switch(self):
         with patch.object(local, "backup", side_effect=sqlite3.Error("backup failed")):
@@ -195,7 +271,8 @@ class DeploymentTests(unittest.TestCase):
 
     def test_preflight_rejects_foreign_service_unsafe_kill_mode_and_lan_endpoint(self):
         self.assertEqual(local.preflight(self.root, "ao-host.service")[0], self.old)
-        for key, value in (("FragmentPath", "/etc/systemd/user/unrelated.service"), ("KillMode", "control-group")):
+        for key, value in (("FragmentPath", "/etc/systemd/user/unrelated.service"), ("KillMode", "control-group"),
+                           ("ExecStart", "{ path=/other/ao ; }"), ("ActiveState", "activating")):
             with self.subTest(key=key), patch.object(local, "service_info", return_value={**self.unit, key: value}):
                 with self.assertRaises(ValueError):
                     local.preflight(self.root, "ao-host.service")
@@ -285,6 +362,17 @@ class DeploymentTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "timed out"):
                     wait_ready_impl(self.root, "ao-host.service", self.old, 1)
 
+    def test_paired_probe_checks_identity_and_api_before_authentication(self):
+        for hostname, api in (("other", 1), ("host", 2)):
+            opener = MagicMock()
+            response = opener.open.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(dict(hostId=hostname, apiVersion=api))
+            with patch.object(local.urllib.request, "build_opener", return_value=opener):
+                with self.assertRaisesRegex(ValueError, "paired host or API"):
+                    local.probe_paired_host(self.root)
+            opener.open.assert_called_once()
+
     def test_paired_host_probe_keeps_disabled_and_device_only_modes(self):
         config_path = self.root / "data/mobile/config.json"
         original = local.read_json(config_path)
@@ -292,6 +380,7 @@ class DeploymentTests(unittest.TestCase):
             config = {**original, "enabled": enabled, "requireDeviceCredentials": device_only}
             local.write_json(config_path, config)
             success = MagicMock();success.__enter__.return_value.status = 200
+            success.__enter__.return_value.read.return_value = b'{"hostId":"host","apiVersion":1}'
             unauthorized = urllib.error.HTTPError("http://127.0.0.1", 401, "Unauthorized", {}, None)
             opener = MagicMock()
             opener.open.side_effect = [success, unauthorized, success]

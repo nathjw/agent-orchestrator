@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Apply one staged release to the managed ao-host user service."""
+import argparse
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--tag", required=True)
+    parser.add_argument("--sha256", required=True)
+    parser.add_argument("--detach", action="store_true", help="submit to the user manager before stopping the daemon")
+    args = parser.parse_args()
+    os.umask(0o077)
+    helper = Path(__file__).resolve()
+    bundle = args.bundle.resolve(strict=True)
+    if args.detach:
+        # The worker owns its own cgroup and journal streams. No daemon pipes,
+        # credentials or checkout are needed after the manager accepts the job.
+        subprocess.run(["systemd-run", "--user", "--collect", "--property=Type=exec", "--",
+                        sys.executable, "-I", helper, "--bundle", bundle, "--tag", args.tag,
+                        "--sha256", args.sha256], check=True, stdin=subprocess.DEVNULL)
+        return
+    spec = importlib.util.spec_from_file_location("local_daemon", helper.with_name("local-daemon.py"))
+    local = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(local)
+    local.prerequisites()
+    local.update_release(Path.home() / ".ao/local-host", "ao-host.service", bundle, args.tag, args.sha256)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        sys.exit(f"Daemon update failed: {error}")
