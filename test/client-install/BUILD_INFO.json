@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "tag": "v1.10.0",
+  "version": "1.10.0",
+  "sourceCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sourceDate": "2026-01-01T00:00:00Z",
+  "schemaCompatibility": "ao-sqlite-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "target": "client-linux-x64",
+  "profile": "remote-only"
+}

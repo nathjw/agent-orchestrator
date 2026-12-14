@@ -8,13 +8,27 @@ sandbox="$1/chrome-sandbox"
 configured() {
 	[[ -f "$1" && -x "$1" && "$(stat -Lc '%u:%a' -- "$1")" == '0:4755' ]]
 }
-if configured "$sandbox"; then exit 0; fi
+# Chromium splits a wrapper command on whitespace. For managed installs in
+# such homes, use the verified helper at its original, space-free path.
+managed_spaces=false
+if [[ -n "${AO_MANAGED_CLIENT_ROOT:-}" && "$1" == "$AO_MANAGED_CLIENT_ROOT"/releases/*/frontend/out/ao-remote-linux-x64 && "$sandbox" == *[[:space:]]* ]]; then
+	managed_spaces=true
+elif configured "$sandbox"; then
+	exit 0
+fi
 
 # Chromium prefers the adjacent helper over CHROME_DEVEL_SANDBOX. Link to an
 # existing, OS-managed helper rather than installing a new setuid executable.
 for candidate in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox /usr/lib/chromium-browser/chrome-sandbox; do
 	if configured "$candidate"; then
-		ln -sfn -- "$candidate" "$sandbox"
+		if "$managed_spaces"; then
+			# The packaged, non-setuid copy would take precedence over the
+			# environment. Replace only that same adjacent helper as below.
+			rm -f -- "$sandbox"
+			printf '%s\n' "$candidate"
+		else
+			ln -sfn -- "$candidate" "$sandbox"
+		fi
 		printf 'Using system Chromium sandbox helper: %s\n' "$candidate" >&2
 		exit 0
 	fi

@@ -1,0 +1,8 @@
+{
+  "formatVersion": 1,
+  "managedBy": "ao-client",
+  "publisher": "nathanw-io/agent-orchestrator",
+  "channel": "stable",
+  "target": "client-linux-x64",
+  "access": "gh"
+}

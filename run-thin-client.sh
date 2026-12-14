@@ -88,7 +88,10 @@ EOF
 }
 
 if [[ "$platform" == linux ]]; then
-	bash "$repo_root/scripts/prepare-thin-sandbox.sh" "$app_dir"
-	install_desktop_entry || printf '%s\n' 'Could not install the desktop entry; the taskbar icon may be generic.' >&2
+	helper="$(bash "$repo_root/scripts/prepare-thin-sandbox.sh" "$app_dir")"
+	if [[ -n "$helper" ]]; then export CHROME_DEVEL_SANDBOX="$helper"; fi
+	if [[ -z "${AO_MANAGED_CLIENT_ROOT:-}" ]]; then
+		install_desktop_entry || printf '%s\n' 'Could not install the desktop entry; the taskbar icon may be generic.' >&2
+	fi
 fi
 exec "$executable" "$@"
