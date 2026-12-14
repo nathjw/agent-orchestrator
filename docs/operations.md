@@ -135,8 +135,10 @@ During a switch, the connection may drop. Keep the existing address available.
 The desktop reconnects using the saved pairing and verifies the daemon's
 reported result and running version. If identity changes, check the address
 and restore the original host before reconnecting. After a lost response,
-**Refresh** reads status. Retrying the same unconfirmed decision reuses its
-request ID. After rejection, review the current offer before deciding again.
+**Refresh** reads status. For an unconfirmed policy change, open **Manage**
+and retry with **Auto-update when idle**. For an unconfirmed installation,
+retry with **Update now**. Each retry reuses the original request ID. After
+a rejection, check the refreshed version before deciding again.
 For a stalled restart or failed rollback, check the host deployment log and
 [recovery procedure](release-install.md#recovery) before retrying.
 

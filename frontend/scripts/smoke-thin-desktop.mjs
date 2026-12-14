@@ -455,9 +455,10 @@ const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixt
 const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
 const bulkArchive = process.env.AO_THIN_SMOKE_BULK_ARCHIVE_ONLY === "1" ? bulkArchiveFixture() : undefined;
 let daemonRestarting = false;
+let lostPolicyRequest;
 const daemonUpdates = process.env.AO_THIN_SMOKE_DAEMON_UPDATE_ONLY === "1" && {
 	hostId: "smoke-asb", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "asb",
-	checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: false,
+	checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: true,
 };
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
@@ -485,8 +486,21 @@ const server = createServer(async (req, res) => {
 			assert.equal(hostId, daemonUpdates.hostId);
 			assert.equal(offeredTag, daemonUpdates.offeredTag);
 			assert.ok(requestId);
-			if (action === "apply") Object.assign(daemonUpdates, { requestId, phase: "pending" });
-			else {
+			if (action === "disable-auto") {
+				if (!lostPolicyRequest) {
+					lostPolicyRequest = requestId;
+					return res.destroy();
+				}
+				assert.equal(requestId, lostPolicyRequest);
+				daemonUpdates.autoUpdateWhenIdle = false;
+			} else if (action === "apply") {
+				assert.equal(daemonUpdates.autoUpdateWhenIdle, false);
+				if (offeredTag === "v2.0.0") {
+					daemonUpdates.offeredTag = "v2.1.0";
+					return send({ code: "UPDATE_CONFLICT" }, 409);
+				}
+				Object.assign(daemonUpdates, { requestId, phase: "pending" });
+			} else {
 				assert.equal(action, "enable-auto");
 				Object.assign(daemonUpdates, { autoUpdateWhenIdle: true, automatic: true,
 					requestId: "automatic", phase: "deferred", offeredTag: "v3.0.0", reason: "Busy terminal" });
@@ -1282,7 +1296,25 @@ try {
 		await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 		await capture("settings");
 		if (!baseline) {
+			const policy = dialog.getByRole("switch", { name: "Auto-update when idle" });
+			const manage = page.getByRole("button", { name: "Manage", exact: true });
+			await policy.click();
+			await dialog.getByRole("button", { name: "Refresh" }).click();
+			await expect(dialog).toContainText("Request to disable auto-update unconfirmed");
+			await closeSettings();
+			await expect(page.getByText(/Use the switch in Manage to retry/)).toBeVisible();
+			await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
+			await capture("policy-retry");
+			await manage.click();
+			await policy.click();
+			await expect(policy).not.toBeChecked();
 			await dialog.getByRole("button", { name: "Update now" }).click();
+			await expect(dialog).toContainText("Request rejected");
+			await closeSettings();
+			await expect(page.getByText(/Daemon v2.1.0 available.*Request rejected/)).toBeVisible();
+			await capture("conflict");
+			await page.getByRole("button", { name: "Update now" }).click();
+			await manage.click();
 			await expect(dialog).toContainText("Waiting for the ASB host scheduler");
 			await capture("pending");
 			await closeSettings();
@@ -1300,18 +1332,18 @@ try {
 			await expect(page.getByText(/Reconnecting after requested restart/)).toBeVisible({ timeout: 25000 });
 			await expect(page.getByTestId("host-offline")).toHaveCount(0);
 			await capture("reconnect");
-			Object.assign(daemonUpdates, { phase: "idle", installedTag: "v2.0.0", offeredTag: "",
-				lastTag: "v2.0.0", lastResult: "ready", finishedAt: Date.now() });
+			Object.assign(daemonUpdates, { phase: "idle", installedTag: "v2.1.0", offeredTag: "",
+				lastTag: "v2.1.0", lastResult: "ready", finishedAt: Date.now() });
 			daemonRestarting = false;
 			await page.evaluate(() => window.dispatchEvent(new Event("online")));
-			await expect(page.getByText(/Verified daemon v2.0.0 is running/)).toBeVisible({ timeout: 25000 });
+			await expect(page.getByText(/Verified daemon v2.1.0 is running/)).toBeVisible({ timeout: 25000 });
 			await expect(composer).toContainText("Unsent restart draft");
 			await expect.poll(() => transcript.evaluate(element => element.scrollTop)).toBe(250);
 			assert.ok(page.url().endsWith("/session/smoke-session"));
 			await openSettings("Remote hosts");
-			await expect(dialog).toContainText("Verified daemon v2.0.0 is running");
+			await expect(dialog).toContainText("Verified daemon v2.1.0 is running");
 			await capture("verified");
-			await dialog.getByRole("switch", { name: "Auto-update when idle" }).click();
+			await policy.click();
 			await expect(dialog).toContainText("Busy terminal");
 			await capture("automatic");
 		}

@@ -75,6 +75,7 @@ function Desktop() {
 const advance = async (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const refresh = async () => { act(requestRemoteHostsRefresh); await advance(); };
 const controls = () => within(screen.getByRole("group"));
+const notice = () => screen.getByRole("button", { name: "Manage" }).closest<HTMLElement>('[role="status"]')!;
 const click = async (element: HTMLElement) => { fireEvent.click(element); await advance(); };
 const apply = () => controls().getByRole("button", { name: "Update now" });
 const swap = () => click(screen.getByRole("button", { name: "Switch host" }));
@@ -177,6 +178,8 @@ it("rejects duplicate decisions, reuses an uncertain request ID and refreshes a 
 	await advance();
 	await click(controls().getByRole("button", { name: "Refresh" }));
 	expect(controls().getByRole("alert")).toHaveTextContent("unconfirmed");
+	expect(notice()).toHaveTextContent("Daemon v2.0.0 available");
+	expect(controls().getByRole("switch")).toBeDisabled();
 	respond.mockResolvedValueOnce(Response.json({}, { status: 409 }));
 	status.a.offeredTag = "v2.1.0";
 	await click(apply());
@@ -184,9 +187,35 @@ it("rejects duplicate decisions, reuses an uncertain request ID and refreshes a 
 	expect(decisions[1]).toEqual(decisions[0]);
 	expect(controls().getByRole("alert")).toHaveTextContent("Request rejected");
 	expect(controls().getByRole("status")).toHaveTextContent("v2.1.0");
-	await click(apply());
+	expect(notice()).toHaveTextContent("Request rejected");
+	expect(notice()).toHaveTextContent("Daemon v2.1.0 available");
+	await click(within(notice()).getByRole("button", { name: "Update now" }));
 	expect(decisions[2].requestId).not.toBe(decisions[1].requestId);
 	expect(decisions[2].offeredTag).toBe("v2.1.0");
+});
+
+it.each([
+	["disable-auto", true, "disable"],
+	["enable-auto", false, "enable"],
+] as const)("retries a lost %s policy change through the switch without installing the offer", async (action, enabled, verb) => {
+	saved = [alpha];
+	status.a.autoUpdateWhenIdle = enabled;
+	render(<Desktop />);
+	await advance();
+	respond.mockRejectedValueOnce(Error("network"));
+	await click(controls().getByRole("switch"));
+	await advance(15_000);
+	expect(decisions).toEqual([{ hostId: "a", action, offeredTag: "v2.0.0", requestId: expect.any(String) }]);
+	expect(notice()).toHaveTextContent(`Request to ${verb} auto-update unconfirmed`);
+	expect(notice()).toHaveTextContent("Use the switch in Manage to retry");
+	expect(controls().getByRole("alert")).toHaveTextContent(`Request to ${verb} auto-update unconfirmed`);
+	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+	await click(within(notice()).getByRole("button", { name: "Manage" }));
+	await click(controls().getByRole("switch"));
+	expect(decisions).toEqual([decisions[0], decisions[0]]);
+	expect(controls().getByRole("switch")).toHaveAttribute("aria-checked", String(!enabled));
+	expect(controls().queryByRole("alert")).toBeNull();
+	expect(apply()).toBeEnabled();
 });
 
 it("ignores late reads across a decision, a replaced address and removal, and deduplicates a dismissed offer", async () => {

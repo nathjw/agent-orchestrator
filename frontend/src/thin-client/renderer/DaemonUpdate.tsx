@@ -7,6 +7,19 @@ import { identityChanged, incompatible, unauthorized, unavailable, type DaemonHo
 type Props = { host: DaemonHost; updates: DaemonUpdates };
 type Snapshot = ReturnType<DaemonUpdates["snapshot"]>;
 
+function policyRetry(feedback: Snapshot["feedback"]) {
+	return feedback === "enable-auto" || feedback === "disable-auto";
+}
+
+function feedbackText(feedback: Snapshot["feedback"], inSettings = false) {
+	if (feedback === "rejected") return "Request rejected. Review the refreshed status before retrying.";
+	if (feedback === "apply") return "Update request unconfirmed. Choose Update now to retry.";
+	if (!feedback) return "";
+	const action = feedback === "enable-auto" ? "enable" : "disable";
+	const where = inSettings ? "the switch" : "the switch in Manage";
+	return `Request to ${action} auto-update unconfirmed. Use ${where} to retry.`;
+}
+
 function advice(status: UpdateStatus) {
 	return status.mode === "asb" ? "Check the ASB host scheduler and deployment log."
 		: "Check ~/.ao/local-host/update-status.json and the service journal on the host.";
@@ -85,13 +98,14 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 	const active = status.phase !== "idle";
 	const offered = status.offeredTag && host.status === "connected" && (fresh || state.error);
 	if (!active && !completed && !feedback && !offered && !sending) return null;
-	const message = fresh && feedback && !active ? feedback : describe(host, state);
+	const message = [describe(host, state), fresh && host.status === "connected" && feedbackText(feedback)]
+		.filter(Boolean).join(" ");
 	const key = [host.url, status.offeredTag, status.requestId, status.phase, status.finishedAt, message].join("|");
 	if (dismissed === key) return null;
 	return (
 		<div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-1 text-xs" role="status">
 			<span className="min-w-0 flex-1 break-words"><strong>{host.label}</strong> · {message}</span>
-			{fresh && host.status === "connected" && <Apply updates={updates} status={status} disabled={Boolean(sending)} />}
+			{fresh && host.status === "connected" && !policyRetry(feedback) && <Apply updates={updates} status={status} disabled={Boolean(sending)} />}
 			<Button variant="quiet" size="sm" onClick={onManage}>Manage</Button>
 			<Button variant="quiet" size="icon-sm" aria-label={`Dismiss daemon update for ${host.label}`} onClick={() => setDismissed(key)}>
 				<X aria-hidden="true" />
@@ -113,17 +127,17 @@ export function DaemonUpdateControls({ host, updates }: Props) {
 				</span>
 				{status.mode !== "pinned" && <label className="flex items-center gap-3">
 					Auto-update when idle
-					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled}
+					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled || feedback === "apply"}
 						onCheckedChange={enabled => updates.request(enabled ? "enable-auto" : "disable-auto", status)} />
 				</label>}
-				<Apply updates={updates} status={status} disabled={disabled} />
+				{!policyRetry(feedback) && <Apply updates={updates} status={status} disabled={disabled} />}
 			</div>}
 			<div className="flex items-center gap-2 text-muted-foreground">
 				<p className="min-w-0 flex-1 break-words" role="status">{describe(host, state)}</p>
 				{connected && error && <Button variant="secondary" size="xs" onClick={updates.refresh}>Refresh</Button>}
 			</div>
 			{connected && fresh && status?.checkError && <p className="text-warning">{status.checkError}</p>}
-			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedback}</p>}
+			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedbackText(feedback, true)}</p>}
 		</div>
 	);
 }

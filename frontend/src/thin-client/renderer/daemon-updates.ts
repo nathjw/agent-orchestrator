@@ -6,8 +6,6 @@ export type UpdateStatus = components["schemas"]["DaemonUpdateStatus"];
 type Decision = components["schemas"]["DaemonUpdateRequest"];
 export type DaemonHost = RemoteHost & { updates?: DaemonUpdates; revision?: number };
 
-const rejected = "Request rejected. Review the refreshed status before retrying.";
-const unconfirmed = "Request unconfirmed. Retry to send the same request.";
 const path = "/api/v1/daemon-update";
 export const unavailable = "Update status unavailable. Check the host connection and retry.";
 export const incompatible = "Incompatible API. Update the desktop and daemon to compatible versions.";
@@ -39,7 +37,7 @@ function valid(status: UpdateStatus) {
 type Snapshot = {
 	status?: UpdateStatus;
 	error?: string;
-	feedback?: string;
+	feedback?: "rejected" | Decision["action"];
 	sending?: boolean;
 	fresh?: boolean;
 	expected?: string;
@@ -91,8 +89,8 @@ export class DaemonUpdates {
 		if (action === "apply" && (status.phase !== "idle" || !status.offeredTag)) return;
 		const offeredTag = status.offeredTag;
 		const previous = this.uncertain;
-		const body = previous?.action === action && previous.offeredTag === offeredTag
-			? previous : { hostId: this.hostId, action, offeredTag, requestId: crypto.randomUUID() };
+		if (previous && (previous.action !== action || previous.offeredTag !== offeredTag)) return;
+		const body = previous ?? { hostId: this.hostId, action, offeredTag, requestId: crypto.randomUUID() };
 		this.uncertain = body;
 		this.publish({ ...this.state, sending: true, feedback: undefined });
 		void this.load(body);
@@ -127,7 +125,7 @@ export class DaemonUpdates {
 		this.publish({
 			status: data, fresh: true, completed,
 			expected: active ? data.offeredTag : expected,
-			feedback: this.uncertain ? unconfirmed : this.state.feedback === rejected && !this.state.fresh ? rejected : undefined,
+			feedback: this.uncertain?.action ?? (this.state.feedback === "rejected" && !this.state.fresh ? "rejected" : undefined),
 		});
 	}
 
@@ -152,7 +150,7 @@ export class DaemonUpdates {
 			if (!response.ok) {
 				if (body && response.status < 500) this.uncertain = undefined;
 				if (body && (response.status === 409 || response.status === 400)) {
-					this.publish({ ...this.state, sending: false, fresh: false, feedback: rejected });
+					this.publish({ ...this.state, sending: false, fresh: false, feedback: "rejected" });
 					delay = 0;
 					return;
 				}
