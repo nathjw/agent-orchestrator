@@ -1,5 +1,5 @@
 # Self-contained. PowerShell 7.4 preserves the bytes of native gh redirections.
-param([string]$Access = 'gh', [Alias('Tag')]$Version = $null)
+param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
 & {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version 3

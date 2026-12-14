@@ -54,7 +54,7 @@ See the [quick start](../README.md) for installation and pairing,
 
 Existing hosts may delete `/opt/ao-remote-browser` and `<dataDir>/remote-browser/` by hand after updating. The daemon does not delete these directories automatically.
 
-## Release helper contract for 05 and ASB
+## Release helper contract for Linux and ASB
 
 The download consists of `ao-daemon.json`, the Linux x64 manifest, the original
 `.tar.gz` and its adjacent `.tar.gz.sha256`, under their published names in
@@ -64,7 +64,7 @@ records `managedBy` (`release` or `source`), commit, compatibility and digests.
 Release receipts also record the tag. Missing ownership requires explicit
 [adoption](release-install.md#linux-x64-daemon).
 
-### Bare host update from the daemon (05)
+### Bare host update from the daemon
 
 The caller authorizes the request, selects and verifies the download, pauses
 dispatch and rechecks idle state. Pass the selected tag and archive digest
@@ -146,11 +146,20 @@ For a stalled restart or failed rollback, check the host deployment log and
 
 The packaged Linux x64 `ao-host.service` checks at startup when due and every
 six hours even with no client connected. Failed checks retry after 15 minutes.
-The service user needs access to `nathanw-io/agent-orchestrator` through
-`gh` on github.com. For a public repository, set
-`Environment=AO_DAEMON_RELEASE_ACCESS=public` in the systemd user unit to
-use anonymous HTTPS with curl. Only compatible stable releases newer than the
-installed version are offered. A source, unmanaged, foreground or development
+Fresh managed installs default to anonymous HTTPS with curl. Install with
+`--gh` to use the service user's authenticated GitHub CLI instead. On older
+services without a setting, updates use GitHub CLI. To switch an existing
+service to anonymous downloads, run `systemctl --user edit ao-host.service`
+and add the following override.
+
+```ini
+[Service]
+Environment=AO_DAEMON_RELEASE_ACCESS=public
+```
+
+Restart the service when idle for the change to take effect.
+Only compatible stable releases newer than the installed version are offered.
+A source, unmanaged, foreground or development
 installation stays pinned. AO checks that the user unit's main PID and
 invocation ID match this process. Set `AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
 Explicit adoption remains a local installer operation.

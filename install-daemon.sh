@@ -20,7 +20,11 @@ PUBLISHER = "nathanw-io/agent-orchestrator"
 FEED = "ao-daemon.json"
 parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
-parser.add_argument("--public", action="store_true", help="use anonymous HTTPS instead of GitHub CLI")
+access = parser.add_mutually_exclusive_group()
+access.add_argument("--public", action="store_const", dest="access", const="public", default="public",
+                    help="download anonymously over HTTPS (default)")
+access.add_argument("--gh", action="store_const", dest="access", const="gh",
+                    help="download with an authenticated GitHub CLI")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--update", action="store_true", help="update the existing systemd user service")
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
@@ -152,7 +156,7 @@ def resolve(github):
 
 
 def install():
-    github = GitHub("public" if args.public else "gh")
+    github = GitHub(args.access)
     feed, entry, assets = resolve(github)
     name = entry["archive"]
     manifest = json.loads(github.download(assets, name.removesuffix(".tar.gz") + ".manifest.json", scratch).read_bytes())
@@ -193,7 +197,10 @@ def install():
     options = ["--update"] if args.update else ["--foreground"] if args.foreground else []
     if args.adopt:
         options.append("--adopt")
-    subprocess.run([sys.executable, "-I", scratch / "install-daemon.py", "--bundle", archive, *options], check=True)
+    # Pass the selection to new service installs without adding a flag that
+    # older preview installers would reject. Updates keep the existing unit.
+    subprocess.run([sys.executable, "-I", scratch / "install-daemon.py", "--bundle", archive, *options],
+                   env=dict(os.environ, AO_DAEMON_RELEASE_ACCESS=args.access), check=True)
     if legacy:
         download = Path.home() / ".ao/local-host/releases" / feed["sourceCommit"] / "download"
         download.mkdir(mode=0o700)

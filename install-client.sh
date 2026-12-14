@@ -285,7 +285,7 @@ def activation(root):
 
 def install():
     parser = argparse.ArgumentParser(prog="install-client.sh", allow_abbrev=False)
-    parser.add_argument("access", choices=("gh", "public"), nargs="?", default="gh")
+    parser.add_argument("access", choices=("gh", "public"), nargs="?", default="public")
     parser.add_argument("--version", "--tag", help="published tag, including previews (default: latest stable)")
     args = parser.parse_args()
     if args.version is not None and not TAG.fullmatch(args.version):

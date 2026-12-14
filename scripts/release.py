@@ -108,7 +108,12 @@ def client(source, destination, info, target):
         # executable bits. The shipped Linux launcher must still be runnable.
         (stage / "run-thin-client.sh").chmod(0o755)
         (stage / "scripts/prepare-thin-sandbox.sh").chmod(0o755)
-        shutil.copy2(source / "LICENSE", stage)
+        for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
+            shutil.copy2(source / name, stage)
+        notices = stage / "licenses"
+        notices.mkdir()
+        for notice in (source / "frontend/src/renderer/assets/agents").glob("LICENSE-*.txt"):
+            shutil.copy2(notice, notices)
         shutil.copy2(source / "docs/release-install.md", stage / "README.md")
         write_json(stage / "BUILD_INFO.json", {**info, "target": target, "profile": "remote-only"})
         archive = destination / archive_name(info, target)
@@ -151,6 +156,7 @@ def daemon(source, destination, info):
             "resources/install/release_feed.py": (source / "scripts/release_feed.py").read_bytes(),
             "resources/install/update-daemon.py": (source / "scripts/releases/update-daemon.py").read_bytes(),
             "resources/LICENSE": (source / "LICENSE").read_bytes(),
+            "resources/ACKNOWLEDGEMENTS.md": (source / "ACKNOWLEDGEMENTS.md").read_bytes(),
             "resources/README.md": (source / "docs/release-install.md").read_bytes(),
             "resources/BUILD_INFO.json": (json.dumps({**info, "target": "daemon-linux-x64"}, indent=2) + "\n").encode(),
         }

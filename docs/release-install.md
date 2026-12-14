@@ -12,24 +12,41 @@ saves drafts, blocks the desktop and installs the highest newer stable release
 for this platform and API. Finish pending edits and file uploads first. Queue
 drafts need OS encryption and cannot include pending attachments.
 
-Private updates use GitHub CLI's secure credential store on the desktop machine.
-Run `gh auth login --hostname github.com` with the OS keyring available, then
-launch normally from the desktop. Use a current GitHub CLI in a standard install
-location or on the desktop session PATH. Public installs stay anonymous.
+### Install a specific version
 
-To update manually, quit the client and repeat the quick-start command.
-For a public fork with public assets, anonymous downloads use these commands instead.
+Use the [quick start](https://github.com/nathanw-io/agent-orchestrator#readme)
+and replace `v0.1.0-rc.3` with a [published tag](https://github.com/nathanw-io/agent-orchestrator/releases).
+Quit the client before changing versions. Omit the version to select the
+highest compatible stable release. Managed installs refuse downgrades.
+Choosing a preview once does not subscribe you to future previews.
+
+Once a stable release is available, install it on Linux or macOS with this command.
+
+```sh
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash)
+```
+
+### Private downloads and existing desktop installs
+
+The desktop records the installer's download mode. Public installs check for
+updates anonymously. Existing GitHub CLI installs keep using the OS keyring.
+Run `gh auth login --hostname github.com` on the desktop with the keyring
+unlocked. Use a current GitHub CLI in a standard install location or on PATH.
+
+When reinstalling, match the `access` value in `~/.ao/client/install.json`.
+For `gh` installs, run the command below for your platform. Replace the tag
+as needed. Existing shortcuts may keep their earlier name.
 
 ```powershell
-& ([scriptblock]::Create((irm 'https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.ps1'))) public
+$installer = gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
+& ([scriptblock]::Create($installer)) gh -Version v0.1.0-rc.3
 ```
 
 ```sh
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public)
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh --version v0.1.0-rc.3)
 ```
 
-For a specific stable or preview build, use the [versioned install commands](https://github.com/nathanw-io/agent-orchestrator#install-a-specific-version).
-For public downloads, append `-Version v0.1.0-rc.3` or `--version v0.1.0-rc.3` after `public`.
+### Manual downloads
 
 For a separate, unmanaged copy, download your archive and matching `.sha256` from the
 [release](https://github.com/nathanw-io/agent-orchestrator/releases). Verify the
@@ -68,15 +85,26 @@ shortcut again to finish recovery. Leave an active installer lock alone.
 
 ## Linux x64 daemon
 
-To update to the latest stable version, run this on the host.
+To update a managed systemd installation to a compatible stable release,
+run the following on the daemon host once that release is available.
 
 ```bash
-(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --update)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --update)
 ```
 
 Omit `--update` for a fresh install. Append `--version TAG` or `--tag TAG` to
-select a specific version. The `v0.1.0-rc.3` preview supports fresh installs only. For public releases use
-`curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
+select a specific version. The `v0.1.0-rc.3` preview supports fresh installs only.
+
+For private downloads, sign in with GitHub CLI on the host and pass `--gh`.
+
+```bash
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --version v0.1.0-rc.3)
+```
+
+New service installations with managed updates remember the download mode.
+Updates preserve the existing service configuration. See
+[daemon update settings](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md#daemon-update-api)
+to change it.
 
 The default selects the highest compatible stable version with an `ao-daemon.json`
 feed. Repeating an install of the same release leaves the service alone.

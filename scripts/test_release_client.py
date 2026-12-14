@@ -127,7 +127,7 @@ class ClientTests(unittest.TestCase):
                            '"${CHROME_DEVEL_SANDBOX-unset}" "$AO_MANAGED_CLIENT_ROOT" "$@"\n')
             exe.chmod(0o755)
         for name in ("scripts/releases/run-thin-client.cmd", "scripts/prepare-thin-sandbox.sh",
-                     "run-thin-client.sh", "run-thin-client.ps1", "LICENSE", "docs/release-install.md"):
+                     "run-thin-client.sh", "run-thin-client.ps1", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, source / name)
         with patch.object(release, "native_target", return_value=target), patch.object(release, "run"):
@@ -142,7 +142,7 @@ class ClientTests(unittest.TestCase):
         self.serve(tag, directory)
         return directory
 
-    def install(self, *, public=False, windows=False, error=None, cpu=None, version=None):
+    def install(self, *, access="gh", windows=False, error=None, cpu=None, version=None):
         (self.work / "routes").write_text(json.dumps(self.routes))
         if windows:
             # Exercise the real pwsh 7.4 byte pipeline, ZIP and activation on Linux.
@@ -153,28 +153,25 @@ class ClientTests(unittest.TestCase):
             end = script.index("            [IO.File]::Move", start)
             script = script[:start] + '            Set-Content "$scratch/Agent Orchestrator.lnk" "shortcut"\n' + script[end:]
             run = "$ErrorActionPreference='Stop'; "
-            if public:
+            if access != "gh":
                 run += """
                     function Invoke-WebRequest($Uri, $Headers, $OutFile) {
                         curl -q -fsSL --proto '=https' -H $Headers.Accept $Uri > $OutFile
                         if ($LASTEXITCODE) { throw 'Missing fixture' }
                     }
                 """
-            if public or version is not None:
-                run += "& ([scriptblock]::Create([Console]::In.ReadToEnd()))"
-                if public:
-                    run += " public"
-                if version is not None:
-                    self.env["REQUESTED_VERSION"] = version
-                    run += " -Version $env:REQUESTED_VERSION"
-            else:
-                run += "[Console]::In.ReadToEnd() | Invoke-Expression"
+            run += "& ([scriptblock]::Create([Console]::In.ReadToEnd()))"
+            if access:
+                run += " " + access
+            if version is not None:
+                self.env["REQUESTED_VERSION"] = version
+                run += " -Version $env:REQUESTED_VERSION"
             command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", run]
         else:
             script = (ROOT / "install-client.sh").read_text()
             if cpu:
                 script = script.replace("platform.machine()", repr(cpu))
-            command = ["bash", "-s", "--"] + (["public"] if public else [])
+            command = ["bash", "-s", "--"] + ([access] if access else [])
             if version is not None:
                 command.extend(["--version", version])
         result = subprocess.run(command, input=script, text=True, env=self.env, cwd=self.work, capture_output=True)
@@ -190,8 +187,12 @@ class ClientTests(unittest.TestCase):
 
     def test_documented_bootstrap_propagates_download_failure(self):
         guide = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "docs/release-install.md"))
-        commands = [line for line in guide.splitlines() if "install-client.sh" in line and "| bash" in line]
-        self.assertEqual(len(commands), 3)
+        commands = [line for line in guide.splitlines() if "| bash" in line
+                    and ("install-client.sh" in line or "install-daemon.sh" in line)]
+        for script in ("install-client.sh", "install-daemon.sh"):
+            for transport in ("gh api", "curl"):
+                self.assertTrue(any(script in line and transport in line for line in commands),
+                                f"Missing {transport} example for {script}")
         for program, status in (("gh", 17), ("curl", 22)):
             (self.work / program).write_text(f"#!/bin/sh\nexit {status}\n")
         for command in commands:
@@ -251,6 +252,14 @@ class ClientTests(unittest.TestCase):
         self.install(error="downgrade")
         self.assertEqual(hosts.read_text(), "keep")
 
+    def test_new_install_defaults_to_public_and_preserves_receipt_on_reinstall(self):
+        self.package()
+        self.install(access=None)
+        self.assertIn("already installed", self.install(access=None))
+        self.assertNotIn("gh ", (self.work / "requests").read_text())
+        self.assertEqual(json.loads((self.root / "install.json").read_bytes())["access"], "public")
+        self.install(access="gh", error="incompatible installation")
+
     def test_public_pagination_and_omitted_component(self):
         self.package()
         self.releases.insert(0, dict(id=999, tag_name="v3.0.0", draft=False, prerelease=False))
@@ -259,7 +268,7 @@ class ClientTests(unittest.TestCase):
         self.routes["?per_page=100&page=2"] = self.releases
         self.routes["/1/assets?per_page=100&page=2"] = self.routes["/1/assets?per_page=100&page=1"]
         self.routes["/1/assets?per_page=100&page=1"] = [dict(name="other")] * 100
-        self.install(public=True)
+        self.install(access="public")
         calls = (self.work / "requests").read_text()
         self.assertIn("curl /1/assets?per_page=100&page=2", calls)
         self.assertNotIn("gh ", calls)
@@ -409,7 +418,7 @@ class ClientTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_public_powershell_pipeline(self):
         self.package("v0.1.0-rc.3", WINDOWS)
-        self.install(windows=True, public=True, version="v0.1.0-rc.3")
+        self.install(windows=True, access=None, version="v0.1.0-rc.3")
         self.assertNotIn("gh ", (self.work / "requests").read_text())
         self.assertEqual(json.loads((self.root / "install.json").read_bytes())["access"], "public")
 
