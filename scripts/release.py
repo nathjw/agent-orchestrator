@@ -108,7 +108,19 @@ def client(source, destination, info, target):
         # executable bits. The shipped Linux launcher must still be runnable.
         (stage / "run-thin-client.sh").chmod(0o755)
         (stage / "scripts/prepare-thin-sandbox.sh").chmod(0o755)
-        shutil.copy2(source / "LICENSE", stage)
+        for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
+            shutil.copy2(source / name, stage)
+        notices = stage / "licenses"
+        notices.mkdir()
+        # Vite collects the dependencies in the final JS bundles. Fonts come
+        # through CSS, so include their OFL notices separately.
+        for path in ("build/main-licenses.md", "renderer/main_window/renderer-licenses.md"):
+            shutil.copy2(source / "frontend/.vite" / path, notices)
+        for font in ("geist", "geist-mono"):
+            shutil.copy2(source / "node_modules/@fontsource-variable" / font / "LICENSE",
+                         notices / f"LICENSE-{font}.txt")
+        for notice in (source / "frontend/src/renderer/assets/agents").glob("LICENSE-*.txt"):
+            shutil.copy2(notice, notices)
         shutil.copy2(source / "docs/release-install.md", stage / "README.md")
         write_json(stage / "BUILD_INFO.json", {**info, "target": target, "profile": "remote-only"})
         archive = destination / archive_name(info, target)
@@ -151,6 +163,7 @@ def daemon(source, destination, info):
             "resources/install/release_feed.py": (source / "scripts/release_feed.py").read_bytes(),
             "resources/install/update-daemon.py": (source / "scripts/releases/update-daemon.py").read_bytes(),
             "resources/LICENSE": (source / "LICENSE").read_bytes(),
+            "resources/ACKNOWLEDGEMENTS.md": (source / "ACKNOWLEDGEMENTS.md").read_bytes(),
             "resources/README.md": (source / "docs/release-install.md").read_bytes(),
             "resources/BUILD_INFO.json": (json.dumps({**info, "target": "daemon-linux-x64"}, indent=2) + "\n").encode(),
         }
@@ -343,7 +356,7 @@ def publish(args):
             raise ValueError(f"Missing release feed: {path.name}")
         notes += f"## {feed['component'].title()}\n\n"
         notes += "".join(f"- `{entry['target']}`\n" for entry in feed["targets"]) + "\n"
-    notes += f"[Install Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
+    notes += f"[Install Agent Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
     remote = gh_json("api", f"repos/{args.repo}/commits/{quote('refs/tags/' + args.tag, safe='')}")
     if remote["sha"] != info["sourceCommit"]:
         raise ValueError("Local tag, remote tag and built source must match")

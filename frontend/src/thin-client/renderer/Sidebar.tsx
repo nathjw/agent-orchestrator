@@ -319,11 +319,11 @@ export function ThinSidebar(props: Props) {
 							<button
 								type="button"
 								data-sidebar-brand=""
-								className="flex items-center gap-1.5 text-base font-semibold"
+								className="flex min-w-0 items-center gap-1.5 text-base font-semibold"
 								onClick={props.onHome}
 							>
-								<AOMascot className="size-5.5" />
-								Orchestrator
+								<AOMascot className="size-5.5 shrink-0" />
+								<span className="truncate">Agent Orchestrator</span>
 							</button>
 						</div>
 					)}

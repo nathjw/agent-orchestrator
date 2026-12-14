@@ -21,7 +21,7 @@ export function rendererRequestAllowed(raw: string, proxyBases: Iterable<string>
 export function externalWebUrl(raw: string): string {
 	const url = new URL(raw);
 	if (!["https:", "http:"].includes(url.protocol) || url.username || url.password)
-		throw new Error("Only HTTP(S) links can be opened outside AO Remote.");
+		throw new Error("Only HTTP(S) links can be opened outside Agent Orchestrator.");
 	return url.href;
 }
 

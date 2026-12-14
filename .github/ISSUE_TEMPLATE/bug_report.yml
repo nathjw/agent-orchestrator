@@ -3,10 +3,22 @@ description: Something is broken or behaving unexpectedly.
 title: "[Bug]: "
 labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        For security concerns, follow our [private reporting instructions](https://github.com/nathanw-io/agent-orchestrator/blob/main/SECURITY.md).
+        Remove credentials, pairing codes, private URLs and conversation content from screenshots and logs.
+  - type: input
+    id: environment
+    attributes:
+      label: Desktop and daemon versions and operating systems
+      description: Include the agent CLI and version if relevant. For source builds, include the commit.
+    validations:
+      required: true
   - type: textarea
     id: summary
     attributes:
       label: What went wrong?
-      description: Tell us what you did and what went wrong. Add a screenshot if you can.
+      description: How can we reproduce it? What did you expect to happen, and what happened instead?
     validations:
       required: true

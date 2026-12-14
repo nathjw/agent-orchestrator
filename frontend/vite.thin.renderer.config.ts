@@ -53,6 +53,7 @@ export default defineConfig({
 	],
 	build: {
 		outDir: ".vite/renderer/main_window",
+		license: { fileName: "renderer-licenses.md" },
 		rollupOptions: { input: path.join(root, "thin-client.html") },
 		sourcemap: false,
 	},

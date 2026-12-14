@@ -29,12 +29,23 @@ Each platform uploads its tested files directly to a draft, avoiding duplicate
 storage in Actions. Once all five jobs pass, the publisher verifies the archives
 against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
 [release](https://github.com/nathanw-io/agent-orchestrator/releases).
+Both components ship with the license and upstream acknowledgements. Desktop
+archives include notices for bundled JavaScript, fonts and agent artwork
+under `licenses/`.
 Each archive has a SHA-256 file and build manifest. `ao-client.json` and
 `ao-daemon.json` list the exact files, sizes, hashes and compatibility for updaters.
 Downloads rely on GitHub repository access and HTTPS. Checksums detect corruption.
 
 For a transient failure use **Re-run failed jobs** on the original run.
 For changed code or conflicting assets, use a new tag. Never move an existing tag.
+
+## Verify a public release
+
+On a clean machine without GitHub CLI credentials, follow the README to install
+both components. Check the app name and icon, pair a test host, start a task
+and reconnect. Check a subsequent release with the desktop and the daemon
+updaters separately. Keep the README pinned to a published preview until a
+compatible stable release is available for all supported targets.
 
 ## Local build only
 

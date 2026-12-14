@@ -19,7 +19,7 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 for (const flag of ["no-sandbox", "disable-gpu-sandbox", "disable-seccomp-filter-sandbox", "disable-setuid-sandbox"]) {
-	if (app.commandLine.hasSwitch(flag)) throw new Error(`AO Remote requires sandboxing; remove --${flag}.`);
+	if (app.commandLine.hasSwitch(flag)) throw new Error(`Agent Orchestrator requires sandboxing; remove --${flag}.`);
 }
 app.enableSandbox();
 
@@ -29,7 +29,7 @@ const monitorId = managed && process.env.AO_CLIENT_MONITOR;
 const profile = path.join(stateDir, monitorId ? "update-monitor" : "electron");
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
-app.setName("Orchestrator.inc");
+app.setName("Agent Orchestrator");
 app.commandLine.appendSwitch("disable-background-networking");
 protocol.registerSchemesAsPrivileged([
 	{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -299,7 +299,7 @@ void app.whenReady().then(async () => {
 		height: 940,
 		minWidth: 850,
 		minHeight: 600,
-		title: "Orchestrator.inc",
+		title: "Agent Orchestrator",
 		icon: windowIconPath(),
 		backgroundColor: "#171717",
 		webPreferences: {

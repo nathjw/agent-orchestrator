@@ -28,6 +28,7 @@ async function setup() {
 
 it("offers Later without staging a draft snapshot or switching versions", async () => {
 	const { bridge } = await setup();
+	expect(screen.getByText(/Install Agent Orchestrator v1.2.3/)).toBeVisible();
 	fireEvent.click(screen.getByText("Later"));
 	expect(bridge.later).toHaveBeenCalled();
 	expect(bridge.apply).not.toHaveBeenCalled();

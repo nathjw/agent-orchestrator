@@ -1,6 +1,7 @@
 {
 	"name": "agent-orchestrator-workspace",
 	"private": true,
+	"license": "Apache-2.0",
 	"scripts": {
 		"lint": "cd backend && go test ./... && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run --path-mode=abs",
 		"emoji:generate": "node scripts/generate-emoji-shortcodes.mjs && gofmt -w backend/internal/service/chat/emoji_shortcodes_generated.go",

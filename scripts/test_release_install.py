@@ -147,6 +147,14 @@ class InstallTests(unittest.TestCase):
         self.assertIn(["systemctl", "--user", "disable", "--now", "ao-host.service"],
                       [call.args[0] for call in self.command.call_args_list])
 
+    def test_service_keeps_selected_release_access(self):
+        for access in ("public", "gh"):
+            with self.subTest(access=access), patch.dict(os.environ, AO_DAEMON_RELEASE_ACCESS=access):
+                self.args.root = self.home / ".ao" / access
+                installer.install(self.args, local)
+                service = (self.args.root / self.args.service).read_text()
+                self.assertIn(f"Environment=AO_DAEMON_RELEASE_ACCESS={access}\n", service)
+
     def test_systemd_path_escapes_percent_specifiers(self):
         self.assertIn("with%%percent", installer.unit(self.home / "with%percent"))
 
@@ -263,20 +271,21 @@ echo "ActiveState=inactive"
         self.releases[-1]["prerelease"] = True
         self.releases.append(dict(id=99, tag_name="v6.0.0", draft=False, prerelease=False))
         self.routes["/99/assets?per_page=100&page=1"] = [dict(name="ao-client.json")]
-        result = self.bootstrap()
+        result = self.bootstrap("--gh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.cli.is_file())
+        self.assertNotIn("curl ", (self.home / "requests").read_text())
         current = self.cli.parent / "current"
         for path in selected.parent.iterdir():
             self.assertEqual(path.read_bytes(), (current / "download" / path.name).read_bytes())
-        self.assertIn("Already installed: v1.10.0", self.bootstrap().stdout)
+        self.assertIn("Already installed: v1.10.0", self.bootstrap("--gh").stdout)
         self.assertFalse((self.cli.parent / "ao-host.service").exists())
 
     def test_public_preview_requires_explicit_tag(self):
         self.package("v1.2.3-rc.1")
         self.assertIn("No compatible published", self.bootstrap("--public").stderr)
         self.assertFalse(self.cli.exists())
-        result = self.bootstrap("--public", "--tag", "v1.2.3-rc.1")
+        result = self.bootstrap("--tag", "v1.2.3-rc.1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.cli.is_file())
         self.assertNotIn("gh ", (self.home / "requests").read_text())
@@ -285,7 +294,7 @@ echo "ActiveState=inactive"
         self.package("v1.2.3")
         for suffix in ("ao-daemon.json", ".tar.gz"):
             with patch.dict(os.environ, FAIL_DOWNLOAD=suffix):
-                result = self.bootstrap()
+                result = self.bootstrap("--gh")
             self.assertIn("gh auth status", result.stderr)
             self.assertNotIn("simulated private diagnostic", result.stderr)
             self.assertFalse(self.cli.exists())
@@ -317,11 +326,11 @@ echo "ActiveState=inactive"
         tag = "v0.1.0-rc.3"
         self.package(tag)
         self.releases[0]["draft"] = True
-        self.assertIn("published daemon release", self.bootstrap("--version", tag).stderr)
+        self.assertIn("published daemon release", self.bootstrap("--gh", "--version", tag).stderr)
         self.releases[0]["draft"] = False
-        self.assertIn("No compatible published", self.bootstrap("--version", "v0.1.0-rc.2").stderr)
+        self.assertIn("No compatible published", self.bootstrap("--gh", "--version", "v0.1.0-rc.2").stderr)
         self.assertFalse(self.cli.exists())
-        result = self.bootstrap("--version", tag)
+        result = self.bootstrap("--gh", "--version", tag)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.cli.is_file())
 

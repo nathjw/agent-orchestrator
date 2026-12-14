@@ -14,7 +14,7 @@ const approvedLiterals: Record<string, readonly string[]> = {
 		"my-workspace/", "my-project", "web-app", "main",
 		"https://github.com/owner/repo",
 	],
-	"components/DaemonStartupLoader.tsx": ["Orchestrator"],
+	"components/DaemonStartupLoader.tsx": ["Agent Orchestrator"],
 	// Technical branch/prefix examples moved with the common settings fields.
 	"components/ProjectSettingsEditor.tsx": ["auto", "ao"],
 	// Key-cap hint beside Cancel.
@@ -22,7 +22,7 @@ const approvedLiterals: Record<string, readonly string[]> = {
 	"components/RemoteDirectoryPicker.tsx": ["/home/you/code"],
 	"components/SessionInspector.tsx": ["PR #"],
 	"components/Sidebar.tsx": ["Orchestrator", "daemon"],
-	"components/TitlebarNav.tsx": ["Orchestrator"],
+	"components/TitlebarNav.tsx": ["Agent Orchestrator"],
 	"components/WindowTitlebar.tsx": [
 		"Alt+F4",
 		"Ctrl+Z",

@@ -18,6 +18,8 @@ const excludedFiles = files.filter((file) =>
 	/\/(?:node_modules|daemon|tmux|cloudflared|acp-runtime|agent-browser)(?:\/|$)/.test(file),
 );
 assert.deepEqual(excludedFiles, [], "The thin artifact contains an excluded execution runtime");
+assert.match(readEntry(".vite/build/main-licenses.md"), /^## ws - /m);
+assert.match(readEntry(".vite/renderer/main_window/renderer-licenses.md"), /^## react - /m);
 const main = readEntry(".vite/build/main.cjs");
 const preload = readEntry(".vite/build/preload.cjs");
 assert.doesNotMatch(
@@ -51,13 +53,14 @@ const excludedModules = modules.filter(
 );
 assert.deepEqual(excludedModules, [], "A disabled cloud/telemetry/browser implementation entered the renderer build");
 const html = readEntry(".vite/renderer/main_window/thin-client.html").replaceAll("&#39;", "'");
+assert.match(html, /<title>Agent Orchestrator<\/title>/);
 assert.match(html, /frame-src http:\/\/\*\.localhost:\*/);
 assert.match(main, /connect-src 'none'/);
 assert.match(html, /object-src 'none'/);
 assert.deepEqual(
 	readFileSync(path.join(path.dirname(archive), "icon.png")),
 	readFileSync(path.join(frontend, "assets/icon.png")),
-	"The packaged desktop must retain the original app icon",
+	"The packaged desktop must contain the Agent Orchestrator icon",
 );
 console.log(
 	`Thin artifact audit passed: ${files.length} archive entries; ${main.length} bytes of main-process code; no excluded runtime or SDK modules.`,

@@ -2,6 +2,8 @@ Code changes: +<added> -<deleted>\
 Tests: +<added> -<deleted>\
 Others: +<added> -<deleted>
 
+> This fork is currently closed to public pull requests. Please use [Issues](https://github.com/nathanw-io/agent-orchestrator/issues/new/choose) for bugs and feature requests.
+
 ## What
 
 Brief description of the change.

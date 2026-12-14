@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Self-contained so "gh api ... | bash" needs neither a checkout nor a script path.
 set -eu
-command -v python3 >/dev/null || { echo 'Install Python 3.9+ to install Orchestrator.' >&2; exit 1; }
+command -v python3 >/dev/null || { echo 'Install Python 3.9+ to install Agent Orchestrator.' >&2; exit 1; }
 python3 -I - "$@" <<'PYTHON'
 import argparse
 from contextlib import contextmanager
@@ -59,7 +59,7 @@ class GitHub:
     def __init__(self, access):
         self.private = access == "gh"
         program = "gh" if self.private else "curl"
-        require(shutil.which(program), f"Install {program} before installing Orchestrator")
+        require(shutil.which(program), f"Install {program} before installing Agent Orchestrator")
 
     def get(self, endpoint, output=None):
         path = f"repos/{PUBLISHER}/releases{endpoint}"
@@ -223,7 +223,7 @@ def write_launcher(root, target):
 set -eu
 root="$(cd -- "$(dirname -- "$0")" && pwd)"
 IFS= read -r tag < "$root/versions"
-[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$ ]] || { echo "Invalid Orchestrator version" >&2; exit 1; }
+[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$ ]] || { echo "Invalid Agent Orchestrator version" >&2; exit 1; }
 export AO_MANAGED_CLIENT_ROOT="$root"
 exec ''' + command + '''"$root/releases/$tag/run-thin-client.sh" "$@"
 ''')
@@ -235,7 +235,7 @@ def shortcut_path(target):
         data = Path(os.getenv("XDG_DATA_HOME") or HOME / ".local/share")
         require(data.is_absolute(), "XDG_DATA_HOME must be absolute")
         return data / "applications/ao-managed-client.desktop"
-    return HOME / "Applications/Orchestrator.app"
+    return HOME / "Applications/Agent Orchestrator.app"
 
 
 def create_shortcut(shortcut, target):
@@ -249,7 +249,7 @@ def create_shortcut(shortcut, target):
             value = value.replace("\\", "\\\\")
             stage.write_text(f"""[Desktop Entry]
 Type=Application
-Name=Orchestrator
+Name=Agent Orchestrator
 Exec="{value}"
 Icon={ROOT}/icon.png
 StartupWMClass=orchestrator
@@ -261,7 +261,7 @@ Categories=Development;
             mac.mkdir(parents=True)
             (mac.parent / "Info.plist").write_bytes(plistlib.dumps({
                 "CFBundleIdentifier": "io.nathanw.orchestrator.launcher",
-                "CFBundleName": "Orchestrator", "CFBundlePackageType": "APPL",
+                "CFBundleName": "Agent Orchestrator", "CFBundlePackageType": "APPL",
                 "CFBundleExecutable": "launch", "LSUIElement": True,
             }))
             script = mac / "launch"
@@ -285,7 +285,7 @@ def activation(root):
 
 def install():
     parser = argparse.ArgumentParser(prog="install-client.sh", allow_abbrev=False)
-    parser.add_argument("access", choices=("gh", "public"), nargs="?", default="gh")
+    parser.add_argument("access", choices=("gh", "public"), nargs="?", default="public")
     parser.add_argument("--version", "--tag", help="published tag, including previews (default: latest stable)")
     args = parser.parse_args()
     if args.version is not None and not TAG.fullmatch(args.version):
@@ -326,7 +326,7 @@ def install():
                 require(installed["sourceCommit"] == feed["sourceCommit"]
                         and (ROOT / "releases" / tag / FEED).read_bytes() == (scratch / FEED).read_bytes(),
                         "Conflicting release for installed version")
-                print(f"Orchestrator {tag} is already installed.")
+                print(f"Agent Orchestrator {tag} is already installed.")
                 return
         package = unpack(github, feed, entry, assets, scratch)
         root = ROOT if current else scratch / "client"
@@ -363,7 +363,7 @@ def install():
                 else:
                     shortcut.unlink()
                 raise
-    print(f"Installed Orchestrator {tag}. Open Orchestrator or run {ROOT / 'launch'}.")
+    print(f"Installed Agent Orchestrator {tag}. Open Agent Orchestrator or run {ROOT / 'launch'}.")
     print("Add your independently managed daemon under Remote hosts and pair it.")
 
 

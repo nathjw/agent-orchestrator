@@ -46,6 +46,7 @@ it.skipIf(process.platform !== "linux")("quotes spaces, field codes and a traili
 	const fourBackslashes = "\\\\\\\\";
 	const expectedData = `AO_DATA_DIR=${directory}/state dir %%f \\\\$ ${twoBackslashes}${backtick} ${fourBackslashes}`;
 	expect(exec).toBe(`Exec=env "${expectedData}" "${executable}"`);
+	expect(desktop).toContain("Name=Agent Orchestrator\n");
 	expect(desktop).toContain("StartupWMClass=orchestrator");
 	expect(desktop).toContain("Icon=ao-remote");
 	expect(await readFile(join(dataHome, "icons/hicolor/512x512/apps/ao-remote.png")))

@@ -1,5 +1,5 @@
 # Self-contained. PowerShell 7.4 preserves the bytes of native gh redirections.
-param([string]$Access = 'gh', [Alias('Tag')]$Version = $null)
+param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
 & {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version 3
@@ -26,7 +26,7 @@ param([string]$Access = 'gh', [Alias('Tag')]$Version = $null)
     $root = Join-Path $HOME '.ao/client'
     $programs = [Environment]::GetFolderPath('Programs')
     if (!$programs) { throw 'Cannot find the per-user Start Menu.' }
-    $shortcut = Join-Path $programs 'Orchestrator.lnk'
+    $shortcut = Join-Path $programs 'Agent Orchestrator.lnk'
 
     function Read-JsonFile($Path) {
         ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))) -AsHashtable -NoEnumerate
@@ -217,7 +217,7 @@ param([string]$Access = 'gh', [Alias('Tag')]$Version = $null)
                 if ($installed.sourceCommit -cne $release.Feed.sourceCommit -or
                     (Get-FileHash -LiteralPath "$root/releases/$tag/ao-client.json").Hash -ne
                     (Get-FileHash -LiteralPath "$scratch/ao-client.json").Hash) { throw 'Conflicting installed release.' }
-                Write-Host "Orchestrator $tag is already installed."
+                Write-Host "Agent Orchestrator $tag is already installed."
                 return
             }
         }
@@ -264,16 +264,16 @@ set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x /c:"%core%" /c:"%core
             catch { [IO.Directory]::Move("$destination/releases/$tag", $package); throw }
         } finally { [IO.Directory]::Delete($lock) }
         if (!$current) {
-            $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$scratch/Orchestrator.lnk")
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$scratch/Agent Orchestrator.lnk")
             $link.TargetPath = Join-Path $root 'launch.cmd'
             $link.WorkingDirectory = $root
             $link.IconLocation = "$root\releases\$tag\frontend\out\ao-remote-win32-x64\ao-remote.exe,0"
             $link.Save()
-            [IO.File]::Move("$scratch/Orchestrator.lnk", $shortcut)
+            [IO.File]::Move("$scratch/Agent Orchestrator.lnk", $shortcut)
             try { [IO.Directory]::Move($destination, $root) }
             catch { [IO.File]::Delete($shortcut); throw }
         }
-        Write-Host "Installed Orchestrator $tag. Open Orchestrator in Start or run $root\launch.cmd."
+        Write-Host "Installed Agent Orchestrator $tag. Open Agent Orchestrator in Start or run $root\launch.cmd."
         Write-Host 'Add your independently managed daemon under Remote hosts and pair it.'
     } finally {
         [IO.Directory]::Delete($scratch, $true)

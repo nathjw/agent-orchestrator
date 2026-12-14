@@ -32,9 +32,10 @@ def launcher(root):
 
 
 def unit(root):
+    access = "gh" if os.getenv("AO_DAEMON_RELEASE_ACCESS") == "gh" else "public"
     executable = str(root / "ao").replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
-    return ("[Unit]\nDescription=Orchestrator daemon\nAfter=network.target\n\n"
-            f'[Service]\nType=simple\nExecStart="{executable}" daemon\n'
+    return ("[Unit]\nDescription=Agent Orchestrator daemon\nAfter=network.target\n\n"
+            f'[Service]\nType=simple\nEnvironment=AO_DAEMON_RELEASE_ACCESS={access}\nExecStart="{executable}" daemon\n'
             "KillMode=process\nRestart=on-failure\nRestartSec=3\nUMask=0077\n\n"
             "[Install]\nWantedBy=default.target\n")
 

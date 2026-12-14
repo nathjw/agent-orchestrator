@@ -45,6 +45,7 @@ describe("TitlebarNav", () => {
 		// aria-hidden (it collapses to width 0 rather than unmounting).
 		const brand = container.querySelector('[data-slot="titlebar-brand"]');
 		const history = container.querySelector('[data-slot="titlebar-history"]');
+		expect(brand?.textContent).toContain("Agent Orchestrator");
 		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
 		expect(history?.hasAttribute("aria-hidden")).toBe(open);
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();

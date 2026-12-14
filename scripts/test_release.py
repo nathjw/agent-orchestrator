@@ -24,6 +24,16 @@ ACP = "resources/acp-runtime/.ao-acp-runtime.json"
 TMUX = "resources/tmux/VERSIONS.json"
 
 
+def client_license_fixtures(source):
+    for name in ("frontend/.vite/build/main-licenses.md",
+                 "frontend/.vite/renderer/main_window/renderer-licenses.md",
+                 "node_modules/@fontsource-variable/geist/LICENSE",
+                 "node_modules/@fontsource-variable/geist-mono/LICENSE"):
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+
+
 def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     info = {**INFO, **(info or {})}
     path = directory / release.archive_name(info, target)
@@ -188,7 +198,7 @@ class ReleaseTests(unittest.TestCase):
     def test_daemon_repack_preserves_linux_modes_and_links_without_host_extraction(self):
         source = self.directory / "source"
         for name in ("scripts/releases/install-daemon.py", "scripts/local-daemon.py",
-                     "scripts/releases/update-daemon.py", "scripts/release_feed.py", "LICENSE", "docs/release-install.md"):
+                     "scripts/releases/update-daemon.py", "scripts/release_feed.py", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -211,6 +221,8 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(release, "docker_build", side_effect=docker), patch.object(tarfile.TarFile, "extractall", side_effect=AssertionError("must not extract on Windows")):
             release.daemon(source, destination, INFO)
         with tarfile.open(destination / release.archive_name(INFO, "daemon-linux-x64")) as packed:
+            for notice in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
+                self.assertEqual(packed.extractfile("resources/" + notice).read(), b"fixture")
             self.assertEqual(packed.getmember("resources/daemon/ao").mode, 0o700)
             self.assertEqual(packed.getmember("resources/daemon/alias").linkname, "ao")
             self.assertTrue(packed.getmember("resources/daemon/alias").issym())
@@ -272,9 +284,11 @@ class ReleaseTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux launcher permission preservation")
     def test_linux_client_restores_launcher_modes_from_windows_source_export(self):
         source = self.directory / "source"
-        for name in ("frontend/out/ao-remote-linux-x64/ao-remote", "frontend/out/ao-remote-linux-x64/resources/app.asar",
+        client_license_fixtures(source)
+        for name in ("frontend/src/renderer/assets/agents/LICENSE-docker-agent.txt",
+                     "frontend/out/ao-remote-linux-x64/ao-remote", "frontend/out/ao-remote-linux-x64/resources/app.asar",
                      "run-thin-client.sh", "run-thin-client.ps1",
-                     "scripts/releases/run-thin-client.cmd", "scripts/prepare-thin-sandbox.sh", "LICENSE", "docs/release-install.md"):
+                     "scripts/releases/run-thin-client.cmd", "scripts/prepare-thin-sandbox.sh", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
@@ -285,7 +299,12 @@ class ReleaseTests(unittest.TestCase):
             release.client(source, destination, INFO, "client-linux-x64")
         release.verify(destination, INFO["tag"], ["client-linux-x64"])
         with tarfile.open(destination / release.archive_name(INFO, "client-linux-x64")) as packed:
-            member = packed.getmember(release.basename(INFO, "client-linux-x64") + "/run-thin-client.sh")
+            root = release.basename(INFO, "client-linux-x64")
+            for notice in ("LICENSE", "ACKNOWLEDGEMENTS.md", "licenses/LICENSE-docker-agent.txt",
+                           "licenses/main-licenses.md", "licenses/renderer-licenses.md",
+                           "licenses/LICENSE-geist.txt", "licenses/LICENSE-geist-mono.txt"):
+                self.assertEqual(packed.extractfile(root + "/" + notice).read(), b"fixture")
+            member = packed.getmember(root + "/run-thin-client.sh")
             self.assertEqual(member.mode, 0o755)
 
 

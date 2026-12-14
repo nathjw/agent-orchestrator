@@ -223,6 +223,7 @@ it("uses the packaged resources icon and skips an empty image", async () => {
 		await import("./main");
 		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
 		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({
+			title: "Agent Orchestrator",
 			icon: packagedIcon,
 		}));
 		if (process.platform === "darwin") expect(mocks.createIcon).not.toHaveBeenCalled();
