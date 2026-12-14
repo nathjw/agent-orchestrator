@@ -1,126 +1,256 @@
 # Tagged GitHub releases
 
-Release tooling builds committed source from an existing `vX.Y.Z` or
-`vX.Y.Z-rc.1` tag. The tag's version must equal `frontend/package.json` in that
-commit. Building never creates/pushes tags, publishes assets, or deploys a daemon.
+`scripts/release.py` and [Tagged releases](../.github/workflows/releases.yml)
+build committed source from an existing version tag. The tag must match
+`frontend/package.json` in that commit. Builds never create tags, upload,
+publish, sign or deploy. A release can contain either component or both.
+Each component has a signed JSON asset on that release. A client and its paired
+daemon can track different versions.
 
-The same `scripts/release.py` commands run locally and in
-[Tagged releases](../.github/workflows/releases.yml). They preserve the thin-client
-boundary and use the existing Forge packager and Linux daemon Docker builder.
+## First release of nathanw-io/agent-orchestrator
+
+1. Inspect local tags (including inherited upstream history), the fork's remote
+   tags, and its releases including drafts. An empty releases list does not make
+   a version available.
+
+   ```sh
+   git tag --list 'v*' --sort=-version:refname
+   git ls-remote --tags https://github.com/nathanw-io/agent-orchestrator.git
+   gh release list --repo nathanw-io/agent-orchestrator --limit 100
+   ```
+
+2. Choose a fresh SemVer above the relevant history. Check the exact candidate
+   against both tag lists. Use `vX.Y.Z` or a prerelease such as `vX.Y.Z-rc.1`,
+   without build metadata. Commit the corresponding unprefixed version in
+   `frontend/package.json` and the frontend workspace entry in
+   `package-lock.json`. Review the release tooling and version together on
+   `main`. Never move or recycle an existing tag.
+3. Bootstrap the signing key below. Protect `main`, release tags and the
+   `release` Actions environment. Restrict approvals to trusted releases of
+   reviewed commits. Leave `AO_RELEASE_PUBLISH` unset. Run the offline tests.
+4. **Only when authorized to release**, have the maintainer tag that reviewed
+   commit and push just the chosen tag to the fork. Inspect the build-only
+   artifacts and smoke results. Verify native launches on their respective
+   platforms. Choose one publisher for this tag, either local or Actions.
+5. Sign and publish the exact intended set. Check the published channel and
+   download and verify the signed assets independently before enabling any
+   installer. Corrections or additional platforms require a fresh version.
+   Publishing never starts a deployment.
+
+## Signing and trust
+
+Use a dedicated RSA key of at least 3072 bits. For example, on a secure signing
+host in a private directory outside the checkout and artifact directory, with
+shell tracing disabled, generate once and record the public fingerprint.
+
+```sh
+umask 077
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out release.key
+openssl pkey -in release.key -pubout -out release.pub
+openssl pkey -pubin -in release.pub -outform DER | openssl dgst -sha256
+```
+
+Protect the unencrypted PKCS#8 PEM as a secret. Never put it in Git, command
+arguments, workflow inputs, logs, artifacts, caches or builder environments.
+Signing and signed verification use Node.js 24 built-ins and Python 3.12+.
+For Actions publication, configure the protected `release` environment with
+secret `AO_RELEASE_SIGNING_KEY` (private PEM) and variable
+`AO_RELEASE_PUBLIC_KEY` (SPKI public PEM). Only the signing step receives
+the secret. The upload and finalization steps need only the public key and
+the publisher job's GitHub token.
+
+Deliver the public key with reviewed installers, client, daemon and ASB via
+a trusted distribution path. Check its SHA-256 SPKI fingerprint independently
+before pinning. Never trust a key supplied by the release under verification.
+The repository includes **only a test public key**. For planned rotation, ship
+the next public key alongside the old one in consumers authenticated with the
+old key. After rollout switch the signer and publisher public key together.
+During overlap try only locally pinned keys. Retire the old key through trusted
+consumer updates, defining which historical pins remain allowed. On compromise
+stop signing, revoke the key and rebootstrap trust independently.
 
 ## Build locally
 
-Build prerequisites: Git, Python 3.12+, Docker with Buildx and a Linux container
-engine. Native client builds additionally require Node.js 24 and npm. Windows
-needs Docker Desktop configured for Linux containers. No ASB connection is needed.
+Use Git, Python 3.12+, Docker with Buildx and a Linux engine. Native client
+builds additionally require Node.js 24 and npm. Windows uses Docker Desktop
+with Linux containers. No ASB connection is needed. Set `TAG` to the existing
+tag and use a dedicated output directory. On Windows use `py -3`.
 
-Commit the intended source and matching package version, then create the version
-tag yourself. When changing the package version, keep its entry in the root npm
-lockfile synchronized. The following examples assume that `v0.15.0` already exists
-and names a commit declaring version `0.15.0`; substitute your chosen version.
+```sh
+DIR="$HOME/.ao/release-builds/$TAG"
+python3 scripts/release.py build --tag "$TAG" --directory "$DIR"
+```
 
-On Windows, build the Windows client natively and both Linux assets through Docker:
+| Target | Local builder |
+| --- | --- |
+| `daemon-linux-x64` | Linux x64 Docker, including emulation on ARM |
+| `client-linux-x64` | Same, or `--linux-client-builder native` on Linux x64 |
+| `client-windows-x64` | Windows x64 |
+| `client-macos-arm64` | Apple Silicon macOS |
+| `client-macos-x64` | Intel macOS |
+
+Default builds include the native client plus Linux client and daemon, without
+duplicates. Use repeated `--target` flags or `--targets` with a comma-separated
+subset. Use `--targets all` for the combined five-target set. Building all five
+requires multiple hosts or Actions. Example for just the daemon on Windows
 
 ```powershell
-py -3 scripts/release.py build --tag v0.15.0 --directory "$HOME/.ao/release-builds/v0.15.0"
+py -3 scripts/release.py build --tag $Tag --directory "$HOME/.ao/release-builds/$Tag" --target daemon-linux-x64
 ```
 
-On Linux, the default builds the Linux client and daemon through Docker:
+Each target produces an archive, adjacent `.sha256` and `.manifest.json`.
+The manifest records tag, version, full commit, source date, target, migration
+tree marker, size and checksum. Builds use fresh Git exports and refuse to
+overwrite prior outputs. Completed targets survive later build failures.
+Gather only matching tag and commit outputs from all builders before signing.
+
+Clients use Forge, typechecking, thin-client tests and the packaged capability
+audit. Keep the launchers, sandbox preparation and whole application together.
+Both ASB and bare Linux use the **same** resources-only daemon tarball. It
+preserves runtime modes and links, `resources/asb-bundle.json`, embedded
+`BUILD_INFO.json`, and the installer and updater in `resources/install`.
+The signed archive digest covers all bundled files including any future
+update helpers. Ship helpers inside the matching archive and verify before
+extraction. Feed v1 never directs consumers to download or execute separate
+helper URLs.
+
+## Verify, sign and publish locally
+
+Set `TARGETS` to the exact subset (for example
+`daemon-linux-x64,client-linux-x64`) or `all`, and `KEYDIR` to the signing
+directory. Check the unsigned build outputs first. For a daemon release,
+smoke on Linux x64 with scratch state to check Node, patched ACP, tmux and
+fresh readiness. Use Actions or a Linux guest when building on Windows.
 
 ```sh
-python3 scripts/release.py build --tag v0.15.0 --directory "$HOME/.ao/release-builds/v0.15.0"
+python3 scripts/release.py verify --tag "$TAG" --targets "$TARGETS" --directory "$DIR"
+python3 scripts/asb-container/smoke.py "$DIR/ao-daemon-$TAG-linux-x64.tar.gz"
 ```
 
-Select individual targets with repeated `--target` flags:
+Sign once, optionally adding `--notes-file PATH` to bind UTF-8 Markdown to
+both feeds. Without a file the signer provides component and version-specific
+installation notes. The following shell assignment is scoped to signing.
 
 ```sh
-python3 scripts/release.py build --tag v0.15.0 --target daemon-linux-x64 --directory "$HOME/.ao/release-builds/v0.15.0"
+AO_RELEASE_SIGNING_KEY="$(cat "$KEYDIR/release.key")" python3 scripts/release.py sign \
+  --tag "$TAG" --targets "$TARGETS" --directory "$DIR" --public-key "$KEYDIR/release.pub"
+python3 scripts/release.py verify --tag "$TAG" --targets "$TARGETS" --directory "$DIR" --public-key "$KEYDIR/release.pub"
 ```
 
-Supported targets: `daemon-linux-x64`, `client-linux-x64`, `client-windows-x64`,
-`client-macos-arm64`, `client-macos-x64`. Windows/macOS clients require their native
-OS and architecture; a Linux host cannot build the Windows client through this
-tool. macOS defaults to its native client plus the Linux client and daemon through
-Docker. Docker builds on ARM hosts require Linux x64 emulation. To build the Linux
-client natively instead, use `--linux-client-builder native` on Linux x64.
+Unsigned verification rejects feed files. Signed verification requires the
+complete dedicated directory, including every expected feed and signature.
+It works offline without a checkout of the tag. Check individual downloads
+using the consumer procedure below.
 
-Each target produces an archive, adjacent `.sha256`, and `.manifest.json`. The
-manifest records the version, full source commit, source date, target, schema
-compatibility, size, and checksum. Daemon runtime provenance remains in
-`resources/asb-bundle.json` and the runtime's own version records. Client builds
-run typechecking, thin-client tests and the packaged capability audit.
-
-Builds use fresh exported source, never local edits or existing `node_modules`.
-An existing target's output is refused rather than overwritten; use another output
-directory for a rebuild. Completed targets remain if a later target fails. You
-can build the missing target separately into the same directory. Keep that directory
-dedicated to release assets. Combine different builders' artifacts only when their
-tags and commits match.
-
-## Verify and publish locally
-
-Run verification, then smoke the daemon bundle on Linux x64 with scratch state:
+For an authorized publication authenticate `gh` on the publishing host with
+release write access. Upload to a draft, inspect it, then finalize separately.
 
 ```sh
-python3 scripts/release.py verify --tag v0.15.0 --directory "$HOME/.ao/release-builds/v0.15.0"
-python3 scripts/asb-container/smoke.py "$HOME/.ao/release-builds/v0.15.0/ao-daemon-v0.15.0-linux-x64.tar.gz"
+python3 scripts/release.py upload --repo nathanw-io/agent-orchestrator --tag "$TAG" \
+  --targets "$TARGETS" --directory "$DIR" --public-key "$KEYDIR/release.pub"
+python3 scripts/release.py publish --repo nathanw-io/agent-orchestrator --tag "$TAG" \
+  --targets "$TARGETS" --directory "$DIR" --public-key "$KEYDIR/release.pub"
 ```
 
-Smoke verification checks Node, patched ACP, tmux sessions and fresh daemon readiness.
-On Windows, run this smoke check in the Linux guest/host where the daemon will run,
-or use Actions. Verify native desktop launch separately on each target OS; packaging
-alone does not establish launch compatibility. Never disable the Electron sandbox.
-
-Authenticate `gh` with access to the destination repository and permission to write
-releases. Push your chosen tag explicitly before uploading. Local tools compare
-the local tag, remote tag and manifest commit, then upload to a **draft**:
-
-```sh
-python3 scripts/release.py upload --tag v0.15.0 --repo nathanw-io/agent-orchestrator --directory "$HOME/.ao/release-builds/v0.15.0"
-```
-
-After inspecting the draft, publish the exact target set you intend to distribute:
-
-```sh
-python3 scripts/release.py publish --tag v0.15.0 --repo nathanw-io/agent-orchestrator --directory "$HOME/.ao/release-builds/v0.15.0" \
-  --target daemon-linux-x64 --target client-linux-x64 --target client-windows-x64
-```
-
-On Windows use `py -3` and put the command on one line. A Linux-only release can
-declare only its two targets. Publication requires the local directory to contain
-exactly the declared targets, and the draft to contain exactly those verified files.
-When several builders contributed assets, gather them into one local directory
-before finalizing. Existing matching assets are skipped; conflicting or published
-assets are never replaced. A release asset without a GitHub SHA-256 digest cannot
-be automatically accepted. Published releases are treated as immutable; use a new
-tag for additions or corrections. No automatic deployment or update is performed.
+Both commands recheck signatures, tagged source and remote commit. Matching
+uploads can resume. Conflicts and published releases are never overwritten.
+Finalization requires the exact local and draft asset names, completed uploads,
+matching GitHub SHA-256 digests for **every file** and correct prerelease status.
+A full release has 15 build files plus four feed files. A daemon-only release
+has five files. Do not edit a draft concurrently.
 
 ## GitHub Actions
 
-Tag pushes run the five-target matrix. By default they save Actions artifacts only,
-so pushing a tag for local publication does not cause a competing release upload.
-For automatic publication on tag push, explicitly set repository variable
-`AO_RELEASE_PUBLISH=true`. Alternatively dispatch the workflow with an existing tag
-and `publish=true`. Manual dispatch with `publish=false` builds only.
+Tag pushes build all five targets. Manual dispatch from `main` accepts an
+existing tag and `targets` (default `all`). The validated selection drives
+both the build matrix and exact publication checks. Only selected runners
+start. The daemon build includes smoke verification. Default runs save
+unsigned build artifacts only. No key or write permission is needed.
 
-The publisher waits for all five builds and daemon smoke verification. Only that
-job has `contents: write`. PR/test workflows retain read-only release behavior.
-Do not run local publishing and Actions publishing concurrently for the same tag;
-use one owner for the draft. A locally published subset is never expanded by a later
-Actions run: choose a new version for the complete matrix.
+Explicit `publish=true` on dispatch or the repository variable
+`AO_RELEASE_PUBLISH=true` on tag push enables publication. The publisher
+waits for all selected jobs and uses trusted tooling from `main`. Only it has
+`contents: write`. Leave tag publication disabled when using local builds or
+publishing subsets. A later run cannot expand a published release.
 
-## Installation and boundaries
+## Component feed v1
 
-See [release installation](release-install.md); that guide ships in every archive.
-Private repository release assets require authenticated downloads, for example
-`gh release download TAG --repo OWNER/REPO --pattern 'ao-daemon-TAG-linux-x64*'`.
-Agent-sandbox can select the fixed asset name, verify the checksum, and pass the
-archive to its existing bundle deployment path; no source build is required.
+Each published tag has `ao-client.json` and `ao-client.json.sig` if it includes
+any clients, and `ao-daemon.json` and `ao-daemon.json.sig` if it includes the
+daemon. There is no mutable global index. See the signed
+[client](../test/release-feed/desktop.json) and
+[daemon](../test/release-feed/daemon.json) examples.
 
-Initial distribution uses unsigned portable archives. No Windows/macOS daemon,
-Linux ARM/Windows ARM asset, MSI/DMG/deb installer, package-manager repository,
-container registry image, automatic update feed, or bundled provider CLI is added.
-Windows/macOS may require OS trust approval for unsigned downloads. Linux daemon
-bundles use the existing Bookworm/glibc 2.36 baseline; Alpine/musl is unsupported.
-Desktop compatibility follows the pinned Electron version and native verification;
-cross-packaging is not proof of runtime compatibility.
+The detached signature is standard padded Base64 of RSASSA-PKCS1-v1_5 with
+SHA-256 over the **exact UTF-8 JSON bytes**, including the final LF, no BOM.
+Trim surrounding whitespace on the signature only. Never parse and reserialize
+before verification. For example, with a pinned key on a Unix host
+
+```sh
+openssl base64 -d -A -in ao-client.json.sig -out signature.bin
+openssl dgst -sha256 -verify release.pub -signature signature.bin ao-client.json
+```
+
+PowerShell can use .NET RSA `ImportFromPem` and `VerifyData` with SHA256 and
+Pkcs1, Electron can use Node `crypto.verify`, and Go can use
+`x509.ParsePKIXPublicKey` and `rsa.VerifyPKCS1v15`.
+
+### Deterministic resolution
+
+1. On the consuming host, paginate GitHub releases and assets for exactly
+   `nathanw-io/agent-orchestrator`. Ignore drafts and unrelated tags. For a
+   private repository use that host's read credentials, for example
+   `gh release download "$TAG" --repo nathanw-io/agent-orchestrator --pattern 'ao-client.json*'`.
+   ASB downloads and verifies on its host before passing the bundle to the
+   guest. Never forward tokens to a guest, renderer, paired host, redirect
+   destination or archive. Public GitHub assets may use anonymous HTTPS.
+   Treat authentication and transport failures as errors.
+2. Default `stable` considers only stable tags, `prerelease` only prereleases.
+   Exact `vX.Y.Z[-suffix]` pins allow only that tag, with no fallback. Require
+   GitHub prerelease status to agree with the tag. Skip a release that omits
+   the whole component. A partial feed/signature pair or advertised component
+   assets without their feed are errors.
+3. Verify the signature first. Require `formatVersion: 1`, exact publisher,
+   component, tag, unprefixed version, matching channel, lowercase 40-hex
+   `sourceCommit`, nonempty `releaseNotes` and inclusive `apiCompatibility`
+   bounds. Both peers currently require identity API version 1. Check the
+   intended peer before switching. Daemons also require `schemaCompatibility`
+   equal to `ao-sqlite-` plus the Git migration tree ID. Only matching markers
+   permit automatic storage rollback.
+4. Require unique supported `target` identifiers for that component, exact
+   archive names (`ao-COMPONENT-TAG-OS-ARCH`, Linux `.tar.gz`, others `.zip`),
+   positive byte `size` and lowercase 64-hex `sha256`. Skip valid releases
+   omitting the requested platform. Choose the highest matching SemVer,
+   comparing numeric identifiers numerically, independent of release dates,
+   list order and GitHub's latest flag. Reject ambiguity and downgrades even
+   for pins. Equal versions are a no-op. Never automatically switch a pinned
+   development build.
+5. Require the selected feed, signature and every listed archive and sidecar
+   in that release. Fail closed on missing or invalid assets without falling
+   back. Download only the selected archive and its sidecars. Check the signed
+   size and SHA-256 **before extraction**. Compare manifest, checksum sidecar,
+   embedded identity and daemon runtime provenance to the signed metadata.
+   Never combine components from different commits under one tag. Treat
+   notes as data. A checksum alone cannot authenticate a release.
+
+See [installation](release-install.md) for launchers and host requirements.
+Feed signing does not provide OS code signing or notarization. Linux daemons
+require glibc 2.36 or later. Provider CLIs are installed separately.
+
+### Offline contract tests
+
+```sh
+python3 -m unittest discover -s scripts -p 'test_release*.py'
+npm --prefix frontend test -- release-workflows.test.ts
+```
+
+[Shared vectors](../test/release-feed/cases.json) need no credentials, Git
+tags or real binaries. For each case read `feeds` by stem from the same
+directory, use `catalog.json` for GitHub tags and asset inventories, and
+verify the raw `.json` against `.json.sig` with `public.pem`. Apply any
+`signatureFrom` substitution and `remove` inventory omission. Resolve
+`policy` and `target` with optional `installed`. Decode the case or default
+`archiveBase64` as synthetic download bytes and use `manifestCommit` when
+present to simulate mismatched provenance. Expect the specified tag or
+reject for the indicated reason. The test key must never enter production
+trust stores.

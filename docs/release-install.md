@@ -1,7 +1,11 @@
 # Install a GitHub release
 
-Download the archive for your OS/CPU, its `.sha256` sidecar and `.manifest.json`
-from the same tagged release. Private repositories require GitHub authentication.
+Download the matching signed component feed, signature, archive, `.sha256`
+and `.manifest.json` from the same nathanw-io/agent-orchestrator release.
+Follow the [feed verification procedure](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/releases.md#component-feed-v1)
+using a previously trusted public key. Verify the signed digest and size
+before extraction. The checksum commands below are additional integrity checks.
+Authenticate private downloads on the consuming host.
 No source checkout, Go, npm, or compiler is needed to run the downloaded software.
 
 ## Thin client

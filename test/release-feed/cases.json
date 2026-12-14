@@ -1,0 +1,25 @@
+{
+  "archiveBase64": "cmVsZWFzZSBmaXh0dXJlCg==",
+  "cases": [
+    {"feeds":["mac","preview","desktop"], "target":"client-linux-x64", "policy":"stable", "expect":"v1.2.3"},
+    {"feeds":["desktop","preview"], "target":"client-linux-x64", "policy":"prerelease", "expect":"v1.4.0-rc.10"},
+    {"feeds":["desktop","preview"], "target":"client-linux-x64", "policy":"v1.4.0-rc.10", "expect":"v1.4.0-rc.10"},
+    {"feeds":["desktop"], "target":"client-windows-x64", "policy":"v1.2.3", "expect":"v1.2.3"},
+    {"feeds":["mac"], "target":"client-macos-x64", "policy":"stable", "expect":"v1.3.0"},
+    {"feeds":["mac"], "target":"client-macos-arm64", "policy":"stable", "expect":"v1.3.0"},
+    {"feeds":["daemon"], "target":"daemon-linux-x64", "policy":"stable", "expect":"v1.2.3"},
+    {"feeds":["desktop"], "target":"client-linux-x64", "policy":"stable", "signatureFrom":"daemon", "reject":"signature"},
+    {"feeds":["desktop"], "target":"client-linux-x64", "policy":"stable", "archiveBase64":"dGFtcGVyZWQ=", "reject":"digest"},
+    {"feeds":["publisher"], "target":"client-linux-x64", "policy":"stable", "reject":"identity"},
+    {"feeds":["target"], "target":"client-windows-x64", "policy":"stable", "reject":"target"},
+    {"feeds":["desktop"], "target":"daemon-linux-x64", "policy":"stable", "reject":"identity"},
+    {"feeds":["preview"], "target":"client-linux-x64", "policy":"stable", "reject":"No matching"},
+    {"feeds":["mac","desktop"], "target":"client-linux-x64", "policy":"v1.3.0", "reject":"No matching"},
+    {"feeds":["desktop"], "target":"client-linux-x64", "policy":"stable", "remove":"ao-client-v1.2.3-linux-x64.tar.gz", "reject":"Incomplete"},
+    {"feeds":["desktop"], "target":"client-windows-x64", "policy":"stable", "remove":"ao-client-v1.2.3-linux-x64.manifest.json", "reject":"Incomplete"},
+    {"feeds":["daemon"], "target":"daemon-linux-x64", "policy":"stable", "remove":"ao-daemon.json.sig", "reject":"Incomplete"},
+    {"feeds":["desktop"], "target":"client-linux-x64", "policy":"stable", "installed":"v1.2.4", "reject":"downgrade"},
+    {"feeds":["daemon"], "target":"daemon-linux-x64", "policy":"v1.2.3", "installed":"v1.3.0", "reject":"downgrade"},
+    {"feeds":["daemon"], "target":"daemon-linux-x64", "policy":"stable", "manifestCommit":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "reject":"commit"}
+  ]
+}

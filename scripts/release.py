@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -16,10 +17,10 @@ import tempfile
 from urllib.parse import quote
 import zipfile
 
+from release_feed import (PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
+                          feed_name, feeds, signature, verify_feed)
+
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = ("daemon-linux-x64", "client-linux-x64", "client-windows-x64",
-           "client-macos-arm64", "client-macos-x64")
-TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?")
 
 
 def run(args, **kwargs):
@@ -66,21 +67,18 @@ def default_targets():
     return list(dict.fromkeys([native, "client-linux-x64", "daemon-linux-x64"]))
 
 
-def basename(info, target):
-    component, system, arch = target.split("-")
-    return f"ao-{component}-{info['tag']}-{system}-{arch}"
-
-
-def archive_name(info, target):
-    return basename(info, target) + (".tar.gz" if "linux" in target else ".zip")
-
-
 def finish(archive, info, target):
     checksum = digest(archive)
     archive.with_name(archive.name + ".sha256").write_text(f"{checksum}  {archive.name}\n", encoding="utf-8")
     write_json(archive.parent / (basename(info, target) + ".manifest.json"),
                {**info, "target": target, "archive": archive.name, "sha256": checksum,
                 "size": archive.stat().st_size})
+
+
+def client_package(target):
+    _, system, arch = target.split("-")
+    platform = {"linux": "linux", "windows": "win32", "macos": "darwin"}[system]
+    return platform, f"ao-remote-{platform}-{arch}"
 
 
 def client(source, destination, info, target):
@@ -94,8 +92,7 @@ def client(source, destination, info, target):
     run([npm, "--prefix", "frontend", "run", "thin:test", "--", "--maxWorkers=2"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:package"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:audit"], cwd=source)
-    system = {"linux": "linux", "windows": "win32", "macos": "darwin"}[target.split("-")[1]]
-    packaged = f"ao-remote-{system}-{target.split('-')[2]}"
+    system, packaged = client_package(target)
     with tempfile.TemporaryDirectory(prefix="ao-client-stage-") as temporary:
         stage = Path(temporary) / basename(info, target)
         app = stage / "frontend/out" / packaged
@@ -207,9 +204,73 @@ def build(args):
             print(f"Built {target}: {destination / archive_name(info, target)}", flush=True)
 
 
-def verify(directory, tag, targets=None):
+def verify_layout(packed, item):
+    target = item["target"]
+    zipped = isinstance(packed, zipfile.ZipFile)
+    names = packed.namelist() if zipped else packed.getnames()
+    if target == "daemon-linux-x64":
+        root = "resources"
+        if any(n != root and (not n.startswith("resources/") or ".." in n.split("/")) for n in names):
+            raise ValueError("Expected a resources-only daemon bundle")
+        adapter = "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
+        required = ("asb-bundle.json", "install/install-daemon.py", "install/local-daemon.py",
+                    "acp-runtime/.ao-acp-runtime.json", "tmux/VERSIONS.json",
+                    f"{adapter}/index.js", f"{adapter}/acp-agent.js")
+        executables = ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
+    else:
+        root = basename(item, target)
+        system, package = client_package(target)
+        app = f"frontend/out/{package}"
+        if system == "darwin":
+            app += "/ao-remote.app/Contents"
+            executable, asar = f"{app}/MacOS/ao-remote", f"{app}/Resources/app.asar"
+        else:
+            executable = f"{app}/ao-remote" + (".exe" if system == "win32" else "")
+            asar = f"{app}/resources/app.asar"
+        required = ("run-thin-client.sh", "run-thin-client.ps1", "run-thin-client.cmd",
+                    "scripts/prepare-thin-sandbox.sh", asar)
+        executables = (executable,)
+    for path in ("BUILD_INFO.json", *required, *executables):
+        name = f"{root}/{path}"
+        if names.count(name) != 1:
+            raise ValueError(f"Expected exactly one {path} for {target}")
+        if zipped:
+            entry = packed.getinfo(name)
+            mode = entry.external_attr >> 16
+            # Windows ZIP entries may omit Unix mode and file type entirely.
+            regular = stat.S_IFMT(mode) in (0, stat.S_IFREG) and entry.file_size > 0
+        else:
+            entry = packed.getmember(name)
+            mode = entry.mode
+            regular = entry.isfile() and entry.size > 0
+        if not regular:
+            raise ValueError(f"Expected nonempty regular file: {name}")
+        if path in executables and target != "client-windows-x64" and not mode & stat.S_IXUSR:
+            raise ValueError(f"Missing executable permission: {name}")
+    return root + "/BUILD_INFO.json"
+
+
+def verify_daemon_runtime(packed, item):
+    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
+    if (bundle.get("sourceCommit") != item["sourceCommit"]
+            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
+            or bundle.get("compatibility") != item["schemaCompatibility"]
+            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
+        raise ValueError("Daemon provenance mismatch")
+    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
+    if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
+            or acp["signature"] != bundle.get("acpSignature")):
+        raise ValueError("Invalid or inconsistent ACP runtime signature")
+    tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
+    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):
+        raise ValueError("Incompatible or inconsistent tmux runtime metadata")
+
+
+def verify(directory, tag, targets=None, public_key=None):
     if not TAG.fullmatch(tag):
         raise ValueError("Invalid release tag")
+    if any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
+        raise ValueError("Release assets must be regular files")
     manifests = []
     for path in sorted(directory.glob("*.manifest.json")):
         item = json.loads(path.read_text(encoding="utf-8"))
@@ -222,44 +283,70 @@ def verify(directory, tag, targets=None):
                 or path.name != basename(item, target) + ".manifest.json"):
             raise ValueError(f"Invalid release manifest: {path.name}")
         archive = directory / item["archive"]
-        if archive.is_symlink() or path.is_symlink():
-            raise ValueError("Release assets must be regular files, not symlinks")
-        if item["sha256"] != digest(archive) or item["size"] != archive.stat().st_size:
+        if type(item["size"]) is not int or item["sha256"] != digest(archive) or item["size"] != archive.stat().st_size:
             raise ValueError(f"Archive checksum/size mismatch: {archive.name}")
         if archive.with_name(archive.name + ".sha256").read_text().split() != [item["sha256"], archive.name]:
             raise ValueError(f"Invalid checksum sidecar: {archive.name}")
-        member = "resources/BUILD_INFO.json" if target.startswith("daemon-") else basename(item, target) + "/BUILD_INFO.json"
         if archive.name.endswith(".zip"):
             with zipfile.ZipFile(archive) as packed:
-                if packed.namelist().count(member) != 1:
-                    raise ValueError("Expected exactly one BUILD_INFO.json")
-                embedded = json.loads(packed.read(member))
+                embedded = json.loads(packed.read(verify_layout(packed, item)))
         else:
             with tarfile.open(archive) as packed:
-                if packed.getnames().count(member) != 1:
-                    raise ValueError("Expected exactly one BUILD_INFO.json")
-                embedded = json.load(packed.extractfile(member))
+                embedded = json.load(packed.extractfile(verify_layout(packed, item)))
                 if target.startswith("daemon-"):
-                    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
-                    if (bundle.get("sourceCommit") != item["sourceCommit"]
-                            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
-                            or bundle.get("compatibility") != item["schemaCompatibility"]
-                            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
-                        raise ValueError("Daemon provenance mismatch")
+                    verify_daemon_runtime(packed, item)
         if any(embedded.get(key) != item.get(key) for key in
-               ("formatVersion", "tag", "version", "sourceCommit", "schemaCompatibility", "target")):
+               ("formatVersion", "tag", "version", "sourceCommit", "sourceDate", "schemaCompatibility", "target")):
             raise ValueError("Embedded build identity differs from manifest")
         manifests.append(item)
-    if not manifests or len({m["sourceCommit"] for m in manifests}) != 1:
+    if not manifests or len({(m["sourceCommit"], m["schemaCompatibility"], m["sourceDate"]) for m in manifests}) != 1:
         raise ValueError("Expected release manifests from exactly one source commit")
     found = [m["target"] for m in manifests]
     if len(set(found)) != len(found) or (targets is not None and set(found) != set(targets)):
         raise ValueError(f"Target set mismatch: found {found}, expected {targets}")
     expected = {name for m in manifests for name in
                 (m["archive"], m["archive"] + ".sha256", basename(m, m["target"]) + ".manifest.json")}
+    if public_key is not None:
+        for wanted in feeds(manifests):
+            component = wanted["component"]
+            name = feed_name(component)
+            expected.update((name, name + ".sig"))
+            signed = (directory / (name + ".sig")).read_text(encoding="ascii").strip()
+            actual = verify_feed((directory / name).read_bytes(), signed, public_key, component, tag)
+            wanted["releaseNotes"] = actual["releaseNotes"]
+            if actual != wanted:
+                raise ValueError("Signed feed differs from verified manifests")
     if set(p.name for p in directory.iterdir()) != expected:
         raise ValueError("Release directory contains unexpected or incomplete assets")
     return manifests
+
+
+def check_source(manifests, tag):
+    info = source_info(tag)
+    if any(any(m.get(k) != v for k, v in info.items()) for m in manifests):
+        raise ValueError("Release manifests must match the tagged source")
+    return info
+
+
+def sign(args, private_key):
+    if not private_key:
+        raise ValueError("Set AO_RELEASE_SIGNING_KEY for signing only")
+    directory = args.directory
+    manifests = verify(directory, args.tag, args.target)
+    check_source(manifests, args.tag)
+    public_key = args.public_key.read_text(encoding="ascii")
+    notes = args.notes_file.read_text(encoding="utf-8").strip() if args.notes_file else None
+    outputs = {}
+    for feed in feeds(manifests, notes):
+        name = feed_name(feed["component"])
+        data = (json.dumps(feed, indent=2, ensure_ascii=False) + "\n").encode()
+        signed = signature(data, public_key, private_key=private_key)
+        outputs[name] = data
+        outputs[name + ".sig"] = (signed + "\n").encode("ascii")
+    for name, data in outputs.items():
+        with (directory / name).open("xb") as stream:
+            stream.write(data)
+    verify(directory, args.tag, args.target, public_key)
 
 
 def gh_json(*args):
@@ -277,21 +364,24 @@ def remote_release(repo, tag):
 
 
 def publish(args):
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo):
-        raise ValueError("--repo must be OWNER/REPO")
+    if args.repo != PUBLISHER:
+        raise ValueError("Unexpected release publisher")
     directory = args.directory.expanduser().resolve()
-    manifests = verify(directory, args.tag, args.target)
-    info = source_info(args.tag)
+    manifests = verify(directory, args.tag, args.target, args.public_key.read_text(encoding="ascii"))
+    info = check_source(manifests, args.tag)
+    notes = f"Source: `{info['sourceCommit']}`\n\n"
+    for feed in feeds(manifests):
+        path = directory / feed_name(feed["component"])
+        notes += f"## {feed['component'].title()}\n\n" + json.loads(path.read_bytes())["releaseNotes"] + "\n\n"
+        notes += "".join(f"- `{entry['target']}`\n" for entry in feed["targets"]) + "\n"
+    notes += "Verify the signed component feed and archive digest before extraction.\n"
     remote = gh_json("api", f"repos/{args.repo}/commits/{quote('refs/tags/' + args.tag, safe='')}")
-    if remote["sha"] != info["sourceCommit"] or any(m["sourceCommit"] != remote["sha"] for m in manifests):
+    if remote["sha"] != info["sourceCommit"]:
         raise ValueError("Local tag, remote tag and built source must match")
     release = remote_release(args.repo, args.tag)
     if release is not None and not release["draft"]:
         raise ValueError("Release is already published; use a new tag, never replace published assets")
     if args.command == "upload" and release is None:
-        notes = (f"Source: `{info['sourceCommit']}`\n\nPortable thin client and independent Linux daemon. "
-                 "Download matching archives, checksum sidecars and manifests. "
-                 "Installation instructions are included in each archive.\n")
         with tempfile.TemporaryDirectory(prefix="ao-release-notes-") as temporary:
             body = Path(temporary) / "notes.md"
             body.write_text(notes, encoding="utf-8")
@@ -301,11 +391,16 @@ def publish(args):
         release = remote_release(args.repo, args.tag)
     if release is None:
         raise ValueError("Upload assets to a draft before publishing")
+    if not release["draft"] or release["prerelease"] != ("-" in args.tag):
+        raise ValueError("Expected a draft matching the release channel")
     # Paginate: a release can accumulate more than the embedded API asset page.
     assets = gh_json("api", "--paginate", "--slurp", f"repos/{args.repo}/releases/{release['id']}/assets?per_page=100")
-    assets = {a["name"]: a for page in assets for a in page}
+    listed = [a for page in assets for a in page]
+    assets = {a["name"]: a for a in listed}
+    if len(assets) != len(listed) or any(a["state"] != "uploaded" for a in listed):
+        raise ValueError("Duplicate or incomplete draft assets")
     local = {p.name: p for p in directory.iterdir()}
-    if args.command == "publish" and set(assets) != set(local):
+    if set(assets) - set(local) or (args.command == "publish" and set(assets) != set(local)):
         raise ValueError("Draft assets must exactly match the verified local directory and declared targets")
     # Check bytes, not just asset names, so reruns cannot quietly replace different builds.
     for name, path in local.items():
@@ -313,45 +408,63 @@ def publish(args):
             remote_hash = assets[name].get("digest")
             if remote_hash != "sha256:" + digest(path):
                 raise ValueError(f"Existing asset differs or has no GitHub digest: {name}")
-        elif args.command == "upload":
-            run(["gh", "release", "upload", args.tag, path, "--repo", args.repo])
+    if args.command == "upload":
+        for name, path in local.items():
+            if name not in assets:
+                run(["gh", "release", "upload", args.tag, path, "--repo", args.repo])
     if args.command == "publish":
         with tempfile.TemporaryDirectory(prefix="ao-release-notes-") as temporary:
             body = Path(temporary) / "notes.md"
-            body.write_text(f"Source: `{info['sourceCommit']}`\n\nIncluded targets:\n" +
-                            "".join(f"- `{m['target']}`\n" for m in manifests) +
-                            "\nVerify each SHA-256 sidecar before extracting. Installation instructions are included. "
-                            "Clients are unsigned; provider CLIs are installed separately.\n", encoding="utf-8")
+            body.write_text(notes, encoding="utf-8")
             run(["gh", "release", "edit", args.tag, "--repo", args.repo, "--draft=false", "--notes-file", body])
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("build", "verify", "upload", "publish"):
+    matrix = sub.add_parser("matrix", help="select native Actions runners")
+    matrix.add_argument("--targets", required=True)
+    for name in ("build", "verify", "sign", "upload", "publish"):
         command = sub.add_parser(name)
         command.add_argument("--tag", required=True)
         command.add_argument("--directory", type=Path, required=True, help="dedicated artifact directory")
-        command.add_argument("--target", action="append", choices=TARGETS, required=name == "publish")
+        selection = command.add_mutually_exclusive_group(required=name in ("sign", "publish"))
+        selection.add_argument("--target", action="append", choices=TARGETS)
+        selection.add_argument("--targets", help="all or comma-separated targets")
         if name == "build":
             command.add_argument("--linux-client-builder", choices=("docker", "native"), default="docker",
                                  help="Linux client builder (default: docker, including on Windows)")
+        else:
+            command.add_argument("--public-key", type=Path, required=name != "verify")
+        if name == "sign":
+            command.add_argument("--notes-file", type=Path, help="UTF-8 Markdown release notes")
         if name in ("upload", "publish"):
-            command.add_argument("--repo", required=True, help="explicit GitHub OWNER/REPO")
+            command.add_argument("--repo", required=True, choices=[PUBLISHER])
     internal = sub.add_parser("_client", help="internal Linux container packaging step")
     internal.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args(argv)
+    private_key = os.environ.pop("AO_RELEASE_SIGNING_KEY", None)
     if sys.version_info < (3, 12) and args.command != "_client":
         parser.error("Python 3.12 or later is required")
     if args.command != "_client":
-        if not TAG.fullmatch(args.tag):
-            parser.error("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
+        if args.targets is not None:
+            args.target = list(TARGETS) if args.targets == "all" else [t.strip() for t in args.targets.split(",")]
+            if any(t not in TARGETS for t in args.target):
+                parser.error("Expected all or comma-separated release targets")
         if args.target and len(args.target) != len(set(args.target)):
             parser.error("Specify each target only once")
+        if args.command == "matrix":
+            print(json.dumps({"include": [{"target": t, "os": RUNNERS[t]} for t in args.target]}))
+            return
+        if not TAG.fullmatch(args.tag):
+            parser.error("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
     if args.command == "build":
         build(args)
+    elif args.command == "sign":
+        sign(args, private_key)
     elif args.command == "verify":
-        manifests = verify(args.directory, args.tag, args.target)
+        key = args.public_key.read_text(encoding="ascii") if args.public_key else None
+        manifests = verify(args.directory, args.tag, args.target, key)
         print("Verified: " + ", ".join(m["target"] for m in manifests))
     elif args.command == "_client":
         args.directory.mkdir(parents=True, exist_ok=True)
