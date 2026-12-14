@@ -11,10 +11,30 @@ from unittest.mock import patch
 
 from test_asb_daemon import HERE, fixture, module, packager
 from test_release import INFO, release
+from test_release_client import TRANSPORT
 
 installer = module("install_release", HERE / "releases/install-daemon.py")
 local = installer.updater()
 COMMIT = "a" * 40
+
+
+def package_release(home, tag, **fields):
+    def build(source, exported, dockerfile, info):
+        resources = home / "resources"
+        fixture(resources)
+        version = f"{info['version']} commit {COMMIT} built {info['sourceDate']}"
+        for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
+            (resources / binary).write_text("#!/bin/sh\necho " + version + "\n")
+        packager.package_bundle(resources, exported, COMMIT, info["schemaCompatibility"])
+
+    directory = home / tag
+    directory.mkdir()
+    info = dict(INFO, tag=tag, version=tag[1:])
+    with patch.object(release, "docker_build", side_effect=build):
+        release.daemon(HERE.parent, directory, info)
+    manifest = json.loads(next(directory.glob("*.manifest.json")).read_bytes())
+    release.write_json(directory / "ao-daemon.json", {**next(release.feeds([manifest])), **fields})
+    return directory / manifest["archive"]
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux daemon installer")
@@ -24,16 +44,29 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
         self.root = self.home / ".ao/new host"
-        resources = self.home / "build/resources"
-        fixture(resources)
-        self.bundle = packager.package_bundle(resources, self.home / "artifacts", COMMIT, "ao-sqlite-" + "b" * 40)
-        self.args = argparse.Namespace(root=self.root, bundle=self.bundle, foreground=False,
+        self.bundle = package_release(self.home, INFO["tag"])
+        self.version = f"{INFO['version']} commit {COMMIT} built {INFO['sourceDate']}"
+        self.args = argparse.Namespace(root=self.root, bundle=self.bundle, foreground=False, update=False,
                                        service="ao-host.service", timeout=1)
         patch.object(local.Path, "home", return_value=self.home).start()
+        patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home / ".config")).start()
         self.command = patch.object(local, "command", side_effect=lambda args, **kw:
-            "LoadState=not-found\nFragmentPath=" if "show" in args else "ao version commit " + COMMIT).start()
+            "90-ao-update-guard.conf" if "ExecCondition" in args else
+            "LoadState=not-found\nFragmentPath=" if "show" in args else self.version).start()
         self.ready = patch.object(local, "wait_ready").start()
         self.addCleanup(patch.stopall)
+
+    def test_prerequisites_reject_incompatible_hosts(self):
+        with patch.object(local.os, "confstr", return_value="glibc 2.35"):
+            with self.assertRaisesRegex(ValueError, "glibc"):
+                local.prerequisites()
+        with patch.object(local.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "Git"):
+                local.prerequisites(True)
+        with patch.object(local.shutil, "which", side_effect=lambda name: name == "git"):
+            with self.assertRaisesRegex(ValueError, "systemd"):
+                local.prerequisites()
+            local.prerequisites(True)
 
     def test_install_sets_runtime_and_preserves_service_process_lifecycle(self):
         installer.install(self.args, local)
@@ -44,6 +77,39 @@ class InstallTests(unittest.TestCase):
         self.assertIn("KillMode=process", (self.root / "ao-host.service").read_text())
         self.assertEqual((self.root / "ao").stat().st_mode & 0o777, 0o700)
         self.ready.assert_called_once()
+
+    def test_adopt_source_and_update_keeps_the_unit_and_wrapper(self):
+        installer.install(self.args, local)
+        data = self.root / "data"
+        (data / "ao.db").touch()
+        (data / "settings.json").write_text('{"keep":true}')
+        original = {path: path.read_bytes() for path in (self.root / "ao", self.root / self.args.service)}
+        unit = {"ExecStart": f"{{ path={self.root}/ao ; argv[]={self.root}/ao daemon ; }}",
+                "ActiveState": "inactive", "KillMode": "process", "FragmentPath": str(self.root / self.args.service)}
+        self.ready.return_value = {"ready": True, "pairedHost": None}
+        source = packager.package_bundle(self.home / "resources", self.home / "source", COMMIT, INFO["schemaCompatibility"])
+        with patch.object(local, "service_info", return_value=unit), patch.object(local, "service_action") as action:
+            local.main(["--root", str(self.root), "--bundle", str(source)])
+            action.reset_mock()
+            self.args.update = True
+            self.args.adopt = False
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                installer.install(self.args, local)
+            action.assert_not_called()
+            self.args.adopt = True
+            installer.install(self.args, local)
+            self.args.adopt = False
+            self.args.bundle = package_release(self.home, "v1.2.4")
+            self.version = self.version.replace("1.2.3", "1.2.4")
+            installer.install(self.args, local)
+            self.assertEqual([call.args[1] for call in action.call_args_list], ["stop", "start"] * 2)
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+        receipt = local.read_json(self.root / "current/resources/local-install.json")
+        self.assertEqual(receipt["managedBy"], "release")
+        self.assertEqual(receipt["tag"], "v1.2.4")
+        self.assertEqual(local.read_json(data / "settings.json"), {"keep": True})
+        self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "ready")
 
     def test_foreground_install_does_not_touch_service_manager(self):
         self.args.foreground = True
@@ -68,7 +134,7 @@ class InstallTests(unittest.TestCase):
 
     def test_invalid_bundle_never_activates_installation(self):
         self.bundle.write_bytes(b"corrupt")
-        with self.assertRaisesRegex(ValueError, "checksum"):
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
             installer.install(self.args, local)
         self.assertFalse(self.root.exists())
         self.assertFalse(any("enable" in call.args[0] for call in self.command.call_args_list))
@@ -88,7 +154,7 @@ class InstallTests(unittest.TestCase):
         def command(args, **kwargs):
             if "show" in args:
                 raise subprocess.CalledProcessError(4, args, output="LoadState=not-found\nFragmentPath=")
-            return "ao version commit " + COMMIT
+            return self.version
         self.command.side_effect = command
         installer.install(self.args, local)
         self.ready.assert_called_once()
@@ -99,7 +165,7 @@ class InstallTests(unittest.TestCase):
                 return "LoadState=not-found\nFragmentPath="
             if "link" in args:
                 raise subprocess.CalledProcessError(1, args, stderr="File exists")
-            return "ao version commit " + COMMIT
+            return self.version
         self.command.side_effect = command
         with self.assertRaisesRegex(ValueError, "startup failed"):
             installer.install(self.args, local)
@@ -113,52 +179,109 @@ class BootstrapTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.cli = self.home / ".ao/local-host/ao"
-        self.assets = self.home / "assets"
-        self.assets.mkdir()
-        # Simulate only the network and native binaries. Use the real release
-        # packager, feed, piped script and bundled foreground installer.
-        for name, script in {
-            "gh": ('if [[ "$1 $2" == "release view" ]]; then echo "${DRAFT:-false}"; exit; fi\n'
-                   'test "$1 $2" = "release download" || exit 1\ncp "$HOME/assets/${@: -3:1}" "${@: -1}/"'),
-            "curl": 'url=${@: -1}\ncp "$HOME/assets/${url##*/}" "${@: -2:1}"',
-        }.items():
+        self.releases = []
+        self.routes = {"?per_page=100&page=1": self.releases}
+        for name in ("gh", "curl"):
             path = self.home / name
-            path.write_text("#!/bin/bash\n" + script + "\n")
+            path.write_text("#!" + sys.executable + "\n" + TRANSPORT)
             path.chmod(0o755)
 
-    def package(self, tag):
-        def build(source, exported, dockerfile, info):
-            resources = self.home / "resources"
-            fixture(resources)
-            for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
-                (resources / binary).write_text("#!/bin/sh\necho " + COMMIT + "\n")
-            packager.package_bundle(resources, exported, COMMIT, info["schemaCompatibility"])
-
-        info = dict(INFO, tag=tag, version=tag[1:])
-        with patch.object(release, "docker_build", side_effect=build):
-            release.daemon(HERE.parent, self.assets, info)
-        manifest = json.loads(next(self.assets.glob("*.manifest.json")).read_bytes())
-        release.write_json(self.assets / "ao-daemon.json", next(release.feeds([manifest])))
-        return self.assets / manifest["archive"]
+    def package(self, tag, **fields):
+        archive = package_release(self.home, tag, **fields)
+        directory = archive.parent
+        number = len(self.releases) + 1
+        self.releases.append(dict(id=number, tag_name=tag, draft=False, prerelease="-" in tag))
+        assets = []
+        for index, path in enumerate(sorted(directory.iterdir())):
+            asset = number * 1000 + index
+            assets.append(dict(id=asset, name=path.name, state="uploaded"))
+            self.routes[f"/assets/{asset}"] = str(path)
+        self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
+        return archive
 
     def bootstrap(self, *args):
+        (self.home / "routes").write_text(json.dumps(self.routes))
         return subprocess.run(["bash", "-s", "--", "--foreground", *args], capture_output=True, text=True,
-                              input=(HERE.parent / "install-daemon.sh").read_text(),
+                              input=(HERE.parent / "install-daemon.sh").read_text(), cwd=self.home,
                               env=dict(os.environ, HOME=str(self.home), PATH=f"{self.home}:{os.environ['PATH']}"))
 
-    def test_private_stable_installs_without_checkout(self):
+    def test_packaged_helper_detaches_and_rechecks_the_selected_download(self):
+        archive = self.package("v1.2.3")
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        root = self.cli.parent
+        helper = root / "current/resources/install/update-daemon.py"
+        manager = self.home / "systemd-run"
+        manager.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HOME/args"\n')
+        manager.chmod(0o755)
+        env = dict(HOME=str(self.home), PATH=f"{self.home}:{os.environ['PATH']}")
+        command = [sys.executable, "-I", str(helper), "--bundle", str(archive),
+                   "--tag", "v1.2.3", "--sha256", release.digest(archive)]
+        subprocess.run([*command, "--detach"], env=env, check=True)
+        submitted = (self.home / "args").read_text().splitlines()
+        self.assertEqual(submitted[:4], ["--user", "--collect", "--property=Type=exec", "--"])
+        self.assertEqual(submitted[6], str(helper.resolve()))
+        self.assertNotIn("--detach", submitted)
+        (root / "ao-host.service").write_text(installer.unit(root))
+        (root / "data/ao.db").touch()
+        systemctl = self.home / "systemctl"
+        systemctl.write_text(f"""#!/bin/sh
+test "$2" = show || exit 1
+echo "FragmentPath={root}/ao-host.service"
+echo "ExecStart={{ path={root}/ao ; }}"
+echo "KillMode=process"
+echo "ActiveState=inactive"
+""")
+        systemctl.chmod(0o755)
+        result = subprocess.run(submitted[4:], env=env, capture_output=True, text=True)
+        self.assertIn("Already installed", result.stdout, result.stderr)
+        old = self.package("v1.0.0")
+        result = subprocess.run([*command[:4], str(old), "--tag", "v1.0.0", "--sha256", release.digest(old)],
+                                env=env, capture_output=True, text=True)
+        self.assertIn("downgrade", result.stderr)
+        archive.write_bytes(b"bad")
+        result = subprocess.run(submitted[4:], env=env, capture_output=True, text=True)
+        self.assertIn("SHA-256", result.stderr)
+        self.assertEqual(local.read_json(root / "update-status.json")["phase"], "rejected")
+
+    def test_private_stable_installs_without_checkout_and_is_repeatable(self):
         self.package("v1.2.3")
+        selected = self.package("v1.10.0")
+        self.package("v1.11.0", apiCompatibility={"min": 2, "max": 3})
+        self.package("v1.9.0")
+        self.package("v3.0.0-rc.1")
+        self.package("v4.0.0")
+        self.releases[-1]["draft"] = True
+        self.package("v5.0.0")
+        self.releases[-1]["prerelease"] = True
+        self.releases.append(dict(id=99, tag_name="v6.0.0", draft=False, prerelease=False))
+        self.routes["/99/assets?per_page=100&page=1"] = [dict(name="ao-client.json")]
         result = self.bootstrap()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.cli.is_file())
+        current = self.cli.parent / "current"
+        for path in selected.parent.iterdir():
+            self.assertEqual(path.read_bytes(), (current / "download" / path.name).read_bytes())
+        self.assertIn("Already installed: v1.10.0", self.bootstrap().stdout)
+        self.assertFalse((self.cli.parent / "ao-host.service").exists())
 
     def test_public_preview_requires_explicit_tag(self):
         self.package("v1.2.3-rc.1")
-        self.assertIn("Unexpected daemon release", self.bootstrap("--public").stderr)
+        self.assertIn("No compatible published", self.bootstrap("--public").stderr)
         self.assertFalse(self.cli.exists())
         result = self.bootstrap("--public", "--tag", "v1.2.3-rc.1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.cli.is_file())
+        self.assertNotIn("gh ", (self.home / "requests").read_text())
+
+    def test_auth_failure_or_interrupted_download_never_installs(self):
+        self.package("v1.2.3")
+        for suffix in ("ao-daemon.json", ".tar.gz"):
+            with patch.dict(os.environ, FAIL_DOWNLOAD=suffix):
+                result = self.bootstrap()
+            self.assertIn("gh auth status", result.stderr)
+            self.assertNotIn("simulated private diagnostic", result.stderr)
+            self.assertFalse(self.cli.exists())
 
     def test_damaged_archive_rejected_before_install(self):
         archive = self.package("v1.2.3")
@@ -166,12 +289,30 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("SHA-256 mismatch", self.bootstrap().stderr)
         self.assertFalse(self.cli.exists())
 
+    def test_feed_and_manifest_rejected_before_install(self):
+        archive = self.package("v1.2.3")
+        path = archive.parent / "ao-daemon.json"
+        original = local.read_json(path)
+        for fields in (dict(publisher="foreign"), dict(schemaCompatibility="unknown"),
+                       dict(component="client"), dict(apiCompatibility={"min": True, "max": 1}),
+                       dict(targets=[{**original["targets"][0], "target": "daemon-linux-arm64"}])):
+            with self.subTest(fields=fields):
+                release.write_json(path, {**original, **fields})
+                self.assertNotEqual(self.bootstrap().returncode, 0)
+                self.assertFalse(self.cli.exists())
+        release.write_json(path, original)
+        manifest = next(archive.parent.glob("*.manifest.json"))
+        release.write_json(manifest, {**local.read_json(manifest), "sourceDate": "other"})
+        self.assertIn("identity mismatch", self.bootstrap().stderr)
+        self.assertFalse(self.cli.exists())
+
     def test_private_version_requires_published_matching_tag(self):
         tag = "v0.1.0-rc.3"
         self.package(tag)
-        with patch.dict(os.environ, DRAFT="true"):
-            self.assertIn("published daemon release", self.bootstrap("--version", tag).stderr)
-        self.assertIn("Unexpected daemon release", self.bootstrap("--version", "v0.1.0-rc.2").stderr)
+        self.releases[0]["draft"] = True
+        self.assertIn("published daemon release", self.bootstrap("--version", tag).stderr)
+        self.releases[0]["draft"] = False
+        self.assertIn("No compatible published", self.bootstrap("--version", "v0.1.0-rc.2").stderr)
         self.assertFalse(self.cli.exists())
         result = self.bootstrap("--version", tag)
         self.assertEqual(result.returncode, 0, result.stderr)

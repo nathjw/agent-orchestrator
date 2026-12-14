@@ -4,7 +4,6 @@ import argparse
 import importlib.util
 import os
 from pathlib import Path
-import platform
 import re
 import shlex
 import subprocess
@@ -41,11 +40,28 @@ def unit(root):
 
 
 def install(args, local):
+    feed = local.read_json(args.bundle.parent / "ao-daemon.json")
+    request = feed["tag"], feed["targets"][0]["sha256"]
+    if args.update:
+        return local.update_release(args.root, args.service, args.bundle, *request, timeout=args.timeout, adopt=args.adopt)
     root = local.state_path(args.root)
     if any(ord(c) < 32 for c in str(root)):
         raise ValueError("Installation path must not contain control characters")
     if not re.fullmatch(r"ao-[A-Za-z0-9_.-]+\.service", args.service):
         raise ValueError("Expected an ao-*.service service name")
+    if root.is_dir() and not root.is_symlink() and (root / "current").is_symlink():
+        with local.deployment_lock(root):
+            if args.foreground:
+                if (root / args.service).exists():
+                    raise ValueError("Existing systemd installation. Use --update")
+                previous = (root / "current").resolve()
+                if previous.parent != root / "releases" or not (root / "ao").is_file():
+                    raise ValueError("Unexpected foreground installation")
+            else:
+                previous, _, _ = local.preflight(root, args.service)
+            if local.installed_release(previous, *request, adopt=False) == request[0]:
+                print("Already installed: " + request[0])
+                return
     if root.is_symlink() or root.exists():
         raise ValueError("Fresh installation requires a new directory; use --update for an existing service")
     if not args.foreground:
@@ -65,23 +81,25 @@ def install(args, local):
     # Validate executable/runtime and checksum before claiming an installation directory.
     with tempfile.TemporaryDirectory(prefix=".ao-install-", dir=root.parent) as temporary:
         stage = Path(temporary)
-        metadata, _ = local.extract_bundle(args.bundle, stage)
-        for binary, flag in (("acp-runtime/node/bin/node", "--version"), ("tmux/bin/tmux", "-V")):
-            local.command([stage / "resources" / binary, flag])
-        root.mkdir(mode=0o700)  # exclusive: another installer cannot claim the same root
-        (root / "releases").mkdir(mode=0o700)
-        release = root / "releases" / metadata["sourceCommit"]
-        stage.rename(release)
-    (root / "data").mkdir(mode=0o700)
-    local.switch(root, release)
+        payload = stage / "payload"
+        payload.mkdir(mode=0o700)
+        metadata, _ = local.stage_release(args.bundle, payload, *request)
+        relative = Path("releases") / metadata["sourceCommit"]
+        (stage / "releases").mkdir(mode=0o700)
+        payload.rename(stage / relative)
+        (stage / "data").mkdir(mode=0o700)
+        release = root / relative
+        local.switch(stage, release)
+        (stage / "ao").write_text(launcher(root))
+        (stage / "ao").chmod(0o700)
+        if not args.foreground:
+            (stage / args.service).write_text(unit(root))
+        stage.rename(root)
     wrapper = root / "ao"
-    wrapper.write_text(launcher(root))
-    wrapper.chmod(0o700)
     if args.foreground:
         print(f"Installed. Run in your supervisor: {shlex.quote(str(wrapper))} daemon")
         return
     service = root / args.service
-    service.write_text(unit(root))
     linked = False
     try:
         local.command(["systemctl", "--user", "link", service])
@@ -89,7 +107,7 @@ def install(args, local):
         local.command(["systemctl", "--user", "daemon-reload"])
         local.command(["systemctl", "--user", "enable", "--now", args.service])
         local.wait_ready(root, args.service, release, args.timeout)
-    except Exception as error:
+    except BaseException as error:
         if linked:
             try:
                 local.command(["systemctl", "--user", "disable", "--now", args.service])
@@ -101,18 +119,16 @@ def install(args, local):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", required=True, type=Path, help="downloaded archive with adjacent .sha256")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--bundle", required=True, type=Path, help="downloaded archive with adjacent checksum, manifest and ao-daemon.json")
     parser.add_argument("--root", type=Path, default=Path.home() / ".ao/local-host")
     parser.add_argument("--service", default="ao-host.service")
     parser.add_argument("--foreground", action="store_true", help="install without touching systemd; your supervisor starts the daemon")
     parser.add_argument("--update", action="store_true", help="update an existing systemd installation with backups and schema-safe rollback")
+    parser.add_argument("--adopt", action="store_true", help="switch a compatible local service from source to releases")
     parser.add_argument("--timeout", type=float, default=45)
     args = parser.parse_args(argv)
-    if sys.version_info < (3, 12):
-        parser.error("Python 3.12 or later is required")
-    if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
-        parser.error("Only Linux x64 daemon installation is supported")
+    args.update = args.update or args.adopt
     if args.update and args.foreground:
         parser.error("--update supports systemd installations; stop your external supervisor before managing its bundle")
     if not 0 < args.timeout <= 300:
@@ -120,11 +136,8 @@ def main(argv=None):
     os.umask(0o077)
     args.bundle = args.bundle.expanduser().resolve()
     local = updater()
-    if args.update:
-        local.main(["--bundle", str(args.bundle), "--root", str(args.root), "--service", args.service,
-                    "--timeout", str(args.timeout)])
-    else:
-        install(args, local)
+    local.prerequisites(args.foreground)
+    install(args, local)
 
 
 if __name__ == "__main__":

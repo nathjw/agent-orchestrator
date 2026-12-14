@@ -49,16 +49,61 @@ To update to the latest stable version, run this on the host.
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --update)
 ```
 
-Omit `--update` for a fresh install. Append `--version v0.1.0-rc.3` to select a
-specific version, including a preview. The `--tag` alias also works. For public releases use
+Omit `--update` for a fresh install. Append `--version TAG` or `--tag TAG` to
+select a specific version. The `v0.1.0-rc.3` preview supports fresh installs only. For public releases use
 `curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
 
-The updater requires the existing
-`~/.ao/local-host` systemd user service and a disabled or loopback-only endpoint.
-It backs up SQLite, settings and pairing state before switching. A failed update
-with a changed schema leaves the service stopped. Restore the matching backup
-before downgrading. Configure user lingering if the daemon must survive logout.
+The default selects the highest compatible stable version with an `ao-daemon.json`
+feed. Repeating an install of the same release leaves the service alone.
+Keep Git and your signed-in agent CLIs on the service's PATH. Python 3.12+,
+glibc 2.36+ and a running systemd user manager are required. For unattended
+hosts, `loginctl enable-linger "$USER"` keeps that manager running across logouts.
+
+`--update` uses the existing `~/.ao/local-host` and `ao-host.service`. Keep
+the authenticated endpoint disabled or loopback-only. A local source deployment
+pins the installation to source. To switch it or a legacy service to releases,
+replace `--update` with `--adopt` once. The service must already use this
+installation's launcher or current daemon and `KillMode=process`. Adoption
+keeps the unit, CLI wrapper, data, sessions and paired devices. Earlier previews
+without the helper support fresh installation only.
 
 Use `--foreground` on a fresh install for an external supervisor. Run
 `~/.ao/local-host/ao daemon` under that supervisor and manage updates there.
 ASB uses the same archive with its [own deployment path](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md).
+
+### Recovery
+
+Check `~/.ao/local-host/update-status.json` and
+`journalctl --user -u ao-host.service`. The updater records the previous
+release and the backup directory under `data/private-update-backups/`.
+The backup contains private data. Keep it accessible only to the service user.
+
+A failed start with matching SQLite compatibility rolls the binaries back.
+If compatibility changed or is unknown, leave the service stopped. Keep a
+copy of the failed state. Before reverting to the previous release, restore
+the matching backup's database, settings and `mobile/` together while stopped.
+Move aside any newer `ao.db-wal` and `ao.db-shm` files along with the failed
+database. Never run the old binary against a migrated database.
+
+Before stopping the daemon, the updater installs a temporary systemd
+`ExecCondition` drop-in. It allows starts while the updater holds its lock.
+If the updater exits before verifying the new release or a rollback, the
+remaining drop-in blocks startup even after a reboot. The service keeps its
+prior enablement. If the disk filled up, the last recorded phase may be stale.
+
+Confirm the updater has exited and stop the service. Inspect `current` and
+the recorded phase. If no switch occurred, the previous release is still
+selected. Otherwise restore matching data and binaries as above. Check the
+paired devices against the backup. **Only after restoring a consistent host**,
+remove the guard if present and reload the user manager.
+
+```sh
+guard="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ao-host.service.d/90-ao-update-guard.conf"
+if [ -f "$guard" ]; then rm -- "$guard"; fi
+systemctl --user daemon-reload
+```
+
+For a custom unit, substitute its name for `ao-host.service`. Start the service
+with `systemctl --user start ao-host.service` when ready. Check
+`~/.ao/local-host/ao status --json` and the paired endpoint. Only then move
+the unresolved `update-status.json` aside to allow further updates.
