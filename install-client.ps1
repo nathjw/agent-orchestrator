@@ -1,5 +1,5 @@
 # Self-contained. PowerShell 7.4 preserves the bytes of native gh redirections.
-param([string]$Access = 'gh')
+param([string]$Access = 'gh', [Alias('Tag')]$Version = $null)
 & {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version 3
@@ -17,7 +17,12 @@ param([string]$Access = 'gh')
 
     $publisher = 'nathanw-io/agent-orchestrator'
     $target = 'client-windows-x64'
-    $stable = '\Av(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z'
+    $number = '(?:0|[1-9][0-9]*)'
+    $identifier = "(?:$number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+    $tagPattern = "\Av$number\.$number\.$number(?:-$identifier(?:\.$identifier)*)?\z"
+    if ($null -ne $Version -and ($Version -isnot [string] -or $Version -cnotmatch $tagPattern)) {
+        throw 'Expected a version tag such as v1.2.3 or v1.2.3-rc.1.'
+    }
     $root = Join-Path $HOME '.ao/client'
     $programs = [Environment]::GetFolderPath('Programs')
     if (!$programs) { throw 'Cannot find the per-user Start Menu.' }
@@ -64,9 +69,10 @@ param([string]$Access = 'gh')
         $file = Save-Asset $Assets 'ao-client.json'
         $feed = Read-JsonFile $file
         $api = $feed.apiCompatibility
+        $channel = if ($Tag.Contains('-')) { 'prerelease' } else { 'stable' }
         if ($feed.formatVersion -isnot [long] -or $feed.formatVersion -ne 1 -or
             $feed.publisher -cne $publisher -or $feed.component -cne 'client' -or $feed.tag -cne $Tag -or
-            $feed.version -cne $Tag.Substring(1) -or $feed.channel -cne 'stable' -or
+            $feed.version -cne $Tag.Substring(1) -or $feed.channel -cne $channel -or
             $feed.sourceCommit -cnotmatch '\A[0-9a-f]{40}\z' -or $feed.releaseNotes -isnot [string] -or
             !$feed.releaseNotes.Trim() -or $api.min -isnot [long] -or $api.max -isnot [long] -or
             $api.min -gt 1 -or $api.max -lt 1 -or $feed.targets -isnot [array] -or !$feed.targets.Count) {
@@ -92,21 +98,19 @@ param([string]$Access = 'gh')
     }
 
     function Compare-Tag([string]$Left, [string]$Right) {
-        $a = $Left.Substring(1).Split('.')
-        $b = $Right.Substring(1).Split('.')
-        foreach ($i in 0..2) {
-            $order = ([bigint]$a[$i]).CompareTo([bigint]$b[$i])
-            if ($order) { return $order }
-        }
-        return 0
+        return ([semver]$Left.Substring(1)).CompareTo([semver]$Right.Substring(1))
     }
 
     function Find-Client {
         $releases = @{}
         foreach ($row in Get-Pages '') {
-            if ($row.draft -or $row.tag_name -cnotmatch $stable) { continue }
-            if ($row.prerelease -isnot [bool] -or $row.prerelease -or $releases.ContainsKey($row.tag_name)) {
-                throw 'Ambiguous or inconsistent stable release.'
+            if ($row.draft -isnot [bool] -or $row.draft -or $row.tag_name -cnotmatch $tagPattern) { continue }
+            $preview = $row.tag_name.Contains('-')
+            if ($Version) {
+                if ($row.tag_name -cne $Version) { continue }
+            } elseif ($preview) { continue }
+            if ($row.prerelease -isnot [bool] -or $row.prerelease -ne $preview -or $releases.ContainsKey($row.tag_name)) {
+                throw 'Ambiguous or inconsistent release channel.'
             }
             $releases[$row.tag_name] = $row.id
         }
@@ -129,6 +133,7 @@ param([string]$Access = 'gh')
                 if ($entry.target -ceq $target) { return @{Feed=$feed; Entry=$entry; Assets=$assets} }
             }
         }
+        if ($Version) { throw "No matching published Windows x64 client release for $Version." }
         throw 'No matching stable Windows x64 client release.'
     }
 
@@ -196,7 +201,7 @@ param([string]$Access = 'gh')
         }
         $original = [IO.File]::ReadAllText("$root/versions")
         $versions = [IO.File]::ReadAllLines("$root/versions")
-        if ($versions.Length -notin 1,2 -or ($versions -cnotmatch $stable).Length) { throw 'Invalid managed versions.' }
+        if ($versions.Length -notin 1,2 -or ($versions -cnotmatch $tagPattern).Length) { throw 'Invalid managed versions.' }
         $current = $versions[0]
         $installed = Read-Build "$root/releases/$current" $current
     } elseif (Test-Path -LiteralPath $shortcut) { throw "Refusing existing shortcut $shortcut" }
@@ -221,7 +226,8 @@ param([string]$Access = 'gh')
         if (!$current) {
             [void][IO.Directory]::CreateDirectory("$destination/releases")
             $marker | ConvertTo-Json | Set-Content -LiteralPath "$destination/install.json" -Encoding utf8NoBOM
-            @'
+        }
+        @'
 @echo off
 setlocal DisableDelayedExpansion
 set "AO_MANAGED_CLIENT_ROOT=%~dp0."
@@ -232,13 +238,13 @@ if not defined AO_CLIENT_TAG (
     echo Missing active client version. 1>&2
     exit /b 1
 )
-set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x "AO_CLIENT_TAG=v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*" >nul || (
+set "core=AO_CLIENT_TAG=v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*"
+set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x /c:"%core%" /c:"%core%-[0-9A-Za-z.-][0-9A-Za-z.-]*" >nul || (
     echo Invalid active client version. 1>&2
     exit /b 1
 )
 "%~dp0releases\%AO_CLIENT_TAG%\run-thin-client.cmd" %*
-'@ | Set-Content -LiteralPath "$destination/launch.cmd" -Encoding ascii
-        }
+'@ | Set-Content -LiteralPath "$scratch/launch.cmd" -Encoding ascii
         $text = "$tag`n"
         if ($current) { $text += "$current`n" }
         [IO.File]::WriteAllText("$scratch/versions", $text)
@@ -250,7 +256,11 @@ set AO_CLIENT_TAG| %SystemRoot%\System32\findstr.exe /r /x "AO_CLIENT_TAG=v[0-9]
                 throw 'Client changed during download. Retry.'
             }
             [IO.Directory]::Move($package, "$destination/releases/$tag")
-            try { [IO.File]::Move("$scratch/versions", "$destination/versions", $true) }
+            try {
+                # Refresh older stable-only launchers before activating a preview.
+                [IO.File]::Move("$scratch/launch.cmd", "$destination/launch.cmd", $true)
+                [IO.File]::Move("$scratch/versions", "$destination/versions", $true)
+            }
             catch { [IO.Directory]::Move("$destination/releases/$tag", $package); throw }
         } finally { [IO.Directory]::Delete($lock) }
         if (!$current) {

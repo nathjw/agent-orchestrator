@@ -118,7 +118,8 @@ class BootstrapTests(unittest.TestCase):
         # Simulate only the network and native binaries. Use the real release
         # packager, feed, piped script and bundled foreground installer.
         for name, script in {
-            "gh": 'test "$1 $2" = "release download" || exit 1\ncp "$HOME/assets/${@: -3:1}" "${@: -1}/"',
+            "gh": ('if [[ "$1 $2" == "release view" ]]; then echo "${DRAFT:-false}"; exit; fi\n'
+                   'test "$1 $2" = "release download" || exit 1\ncp "$HOME/assets/${@: -3:1}" "${@: -1}/"'),
             "curl": 'url=${@: -1}\ncp "$HOME/assets/${url##*/}" "${@: -2:1}"',
         }.items():
             path = self.home / name
@@ -164,6 +165,17 @@ class BootstrapTests(unittest.TestCase):
         archive.write_bytes(b"x" * archive.stat().st_size)
         self.assertIn("SHA-256 mismatch", self.bootstrap().stderr)
         self.assertFalse(self.cli.exists())
+
+    def test_private_version_requires_published_matching_tag(self):
+        tag = "v0.1.0-rc.3"
+        self.package(tag)
+        with patch.dict(os.environ, DRAFT="true"):
+            self.assertIn("published daemon release", self.bootstrap("--version", tag).stderr)
+        self.assertIn("Unexpected daemon release", self.bootstrap("--version", "v0.1.0-rc.2").stderr)
+        self.assertFalse(self.cli.exists())
+        result = self.bootstrap("--version", tag)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.cli.is_file())
 
 
 if __name__ == "__main__":

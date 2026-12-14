@@ -16,7 +16,10 @@ For a public fork with public assets, anonymous downloads use these commands ins
 (set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
-For a preview, download your platform archive and matching `.sha256` from the
+For a specific stable or preview build, use the [versioned install commands](https://github.com/nathanw-io/agent-orchestrator#install-a-specific-version).
+For public downloads, append `-Version v0.1.0-rc.3` or `--version v0.1.0-rc.3` after `public`.
+
+For a separate, unmanaged copy, download your archive and matching `.sha256` from the
 [release](https://github.com/nathanw-io/agent-orchestrator/releases). Verify the
 hash before extracting the entire package. Keep the directory together.
 
@@ -46,8 +49,8 @@ To update to the latest stable version, run this on the host.
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --update)
 ```
 
-Omit `--update` for a fresh install. Append `--tag v0.16.0-rc.1` to select a
-specific version, including a preview. For public releases use
+Omit `--update` for a fresh install. Append `--version v0.1.0-rc.3` to select a
+specific version, including a preview. The `--tag` alias also works. For public releases use
 `curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
 
 The updater requires the existing
