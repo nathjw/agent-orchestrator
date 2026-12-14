@@ -30,7 +30,8 @@ storage in Actions. Once all five jobs pass, the publisher verifies the archives
 against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
 [release](https://github.com/nathanw-io/agent-orchestrator/releases).
 Both components ship with the license and upstream acknowledgements. Desktop
-archives also include the bundled agent artwork notices under `licenses/`.
+archives include notices for bundled JavaScript, fonts and agent artwork
+under `licenses/`.
 Each archive has a SHA-256 file and build manifest. `ao-client.json` and
 `ao-daemon.json` list the exact files, sizes, hashes and compatibility for updaters.
 Downloads rely on GitHub repository access and HTTPS. Checksums detect corruption.

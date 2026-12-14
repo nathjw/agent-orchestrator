@@ -112,6 +112,13 @@ def client(source, destination, info, target):
             shutil.copy2(source / name, stage)
         notices = stage / "licenses"
         notices.mkdir()
+        # Vite collects the dependencies in the final JS bundles. Fonts come
+        # through CSS, so include their OFL notices separately.
+        for path in ("build/main-licenses.md", "renderer/main_window/renderer-licenses.md"):
+            shutil.copy2(source / "frontend/.vite" / path, notices)
+        for font in ("geist", "geist-mono"):
+            shutil.copy2(source / "node_modules/@fontsource-variable" / font / "LICENSE",
+                         notices / f"LICENSE-{font}.txt")
         for notice in (source / "frontend/src/renderer/assets/agents").glob("LICENSE-*.txt"):
             shutil.copy2(notice, notices)
         shutil.copy2(source / "docs/release-install.md", stage / "README.md")

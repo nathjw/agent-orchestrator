@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_release import INFO, release
+from test_release import INFO, client_license_fixtures, release
 
 ROOT = release.ROOT
 FIXTURES = ROOT / "test/client-install"
@@ -114,6 +114,7 @@ class ClientTests(unittest.TestCase):
         directory.mkdir()
         info = {**INFO, "tag": tag, "version": tag[1:]}
         source = self.work / "build"
+        client_license_fixtures(source)
         app = source / "frontend/out" / release.client_package(target)[1]
         if real_app:
             app.parent.mkdir(parents=True, exist_ok=True)

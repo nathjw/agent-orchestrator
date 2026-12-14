@@ -1,7 +1,11 @@
 import { defineConfig } from "vite";
 
 export default defineConfig({
-	build: { sourcemap: false, rolldownOptions: { external: ["original-fs"] } },
+	build: {
+		sourcemap: false,
+		license: { fileName: "main-licenses.md" },
+		rolldownOptions: { external: ["original-fs"] },
+	},
 	plugins: [{
 		name: "thin-client-process-boundary",
 		moduleParsed(module) {
