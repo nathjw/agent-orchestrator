@@ -44,15 +44,11 @@ systemctl --user restart ao-host.service
 
 Provider processes and the desktop have separate lifecycles. Changed provider runtime components take effect when those providers restart.
 
-## Desktop test artifacts
+## Packaged downloads
 
-For tag-based GitHub Releases, local publishing and the Actions release matrix,
-see [releases](releases.md). Downloaded assets can be installed without a source
-checkout using the [release installation guide](release-install.md).
-
-The `private-test-builds.yml` workflow produces test artifacts; `private-asb-bundle.yml` builds daemon bundles. Workflow files define triggers and platform coverage. Repository-level enabled/disabled settings are external to Git and must be checked in GitHub; this guide does not assert their current state.
-
-Verify downloaded archives against their accompanying SHA-256 files, extract the complete directory, and use `run-thin-client.sh` or `run-thin-client.ps1`. On macOS extract app zips with Archive Utility or `ditto -x -k`. These are test builds, not an automatic update or production deployment channel.
+See the [quick start](../README.md) for installation and pairing,
+[manual installs](release-install.md) for specific versions and
+[releases](releases.md) for publishing from a branch or tag.
 
 ## Retired browser files
 

@@ -18,7 +18,7 @@ npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
 ```
 
-Run focused tests first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
+GitHub Actions runs only for releases. Run focused tests locally first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
 
 On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
 
@@ -34,15 +34,14 @@ go test -count=1 ./internal/storage/sqlite/store -run '^TestOutgoing'
 ```
 
 Choose the test name and packages for your change; this example is not a complete
-validation run. For complete suites, follow [Go CI](../.github/workflows/go.yml).
-Its four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
+validation run. For complete suites, the four large packages need the [sharded runner](../.github/scripts/go-test-parallel.sh)
 to avoid long serial runs and package-wide timeouts. SQLite-backed tests share a
 process-wide goose lock; separate test processes can make progress independently.
 
 From `backend`, on Linux with Bash 4+ and GNU tools:
 
 ```sh
-# Match CI: retain race detection for our code, omit it for generated SQLite/libc.
+# Retain race detection for our code and omit it for generated SQLite/libc.
 export GOFLAGS='-gcflags=modernc.org/...=-race=false'
 ../.github/scripts/go-test-parallel.sh 4 \
   ./internal/storage/sqlite ./internal/service/chat \
@@ -71,14 +70,12 @@ go list ./... | grep -v \
   | xargs go test -race -count=1 -timeout=10m
 ```
 
-CI also installs `zsh` and `fish` for shell tests and sets `skip_global_compinit=1`.
-Tests may need subprocess execution and ephemeral loopback listeners. Windows
-coverage uses the separate scoped commands in the workflow; a Linux pass does
-not establish Windows coverage.
+Install `zsh` and `fish` for shell tests and set `skip_global_compinit=1`.
+Tests may need subprocess execution and ephemeral loopback listeners.
+Check Windows behavior on Windows.
 
 From `backend`, finish backend code changes with `gofmt -l .` (expect no output),
-`go build ./...`, and `go vet ./...`; CI also runs the pinned golangci-lint version
-in the workflow. For storage or API changes, regenerate the relevant contracts
+`go build ./...` and `go vet ./...`. For storage or API changes, regenerate the relevant contracts
 as described below, review and commit the generated diff, then regenerate again
 to check for drift. From the repository root, check storage output with
 `git diff --exit-code -- backend/internal/storage/sqlite/gen` and
@@ -164,8 +161,6 @@ Commit both `backend/internal/httpd/apispec/openapi.yaml` and `frontend/src/api/
 Edit SQLite queries or add a migration, then run `npm run sqlc`; never hand-edit `backend/internal/storage/sqlite/gen`. Create migrations with `npm run migration:create -- <snake_case_name>`. The fork has one canonical baseline and an atomic transition from current pre-fork databases. Older schemas and future versions are rejected; no upstream migration history is retained. Add subsequent migrations rather than editing the baseline.
 
 Use feature branches, conventional commits, and the repository PR template. Never deploy or publish release artifacts as a test.
-
-Draft PRs targeting `main` run the same selected CI lanes as ready PRs. Stacked PRs targeting another branch wait until they target `main`; the `ci:full` label runs every lane on a PR to `main`.
 
 ## Tooling troubleshooting
 

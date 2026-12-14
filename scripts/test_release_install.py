@@ -1,5 +1,7 @@
 """Fresh installation tests use fake bundles, scratch HOME and mocked systemd."""
 import argparse
+import json
+import os
 from pathlib import Path
 import sys
 import subprocess
@@ -8,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from test_asb_daemon import HERE, fixture, module, packager
+from test_release import INFO, release
 
 installer = module("install_release", HERE / "releases/install-daemon.py")
 local = installer.updater()
@@ -101,6 +104,66 @@ class InstallTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "startup failed"):
             installer.install(self.args, local)
         self.assertFalse(any("disable" in call.args[0] for call in self.command.call_args_list))
+
+
+@unittest.skipUnless(sys.platform == "linux", "Linux daemon bootstrap")
+class BootstrapTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.cli = self.home / ".ao/local-host/ao"
+        self.assets = self.home / "assets"
+        self.assets.mkdir()
+        # Simulate only the network and native binaries. Use the real release
+        # packager, feed, piped script and bundled foreground installer.
+        for name, script in {
+            "gh": 'test "$1 $2" = "release download" || exit 1\ncp "$HOME/assets/${@: -3:1}" "${@: -1}/"',
+            "curl": 'url=${@: -1}\ncp "$HOME/assets/${url##*/}" "${@: -2:1}"',
+        }.items():
+            path = self.home / name
+            path.write_text("#!/bin/bash\n" + script + "\n")
+            path.chmod(0o755)
+
+    def package(self, tag):
+        def build(source, exported, dockerfile, info):
+            resources = self.home / "resources"
+            fixture(resources)
+            for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
+                (resources / binary).write_text("#!/bin/sh\necho " + COMMIT + "\n")
+            packager.package_bundle(resources, exported, COMMIT, info["schemaCompatibility"])
+
+        info = dict(INFO, tag=tag, version=tag[1:])
+        with patch.object(release, "docker_build", side_effect=build):
+            release.daemon(HERE.parent, self.assets, info)
+        manifest = json.loads(next(self.assets.glob("*.manifest.json")).read_bytes())
+        release.write_json(self.assets / "ao-daemon.json", next(release.feeds([manifest])))
+        return self.assets / manifest["archive"]
+
+    def bootstrap(self, *args):
+        return subprocess.run(["bash", "-s", "--", "--foreground", *args], capture_output=True, text=True,
+                              input=(HERE.parent / "install-daemon.sh").read_text(),
+                              env=dict(os.environ, HOME=str(self.home), PATH=f"{self.home}:{os.environ['PATH']}"))
+
+    def test_private_stable_installs_without_checkout(self):
+        self.package("v1.2.3")
+        result = self.bootstrap()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.cli.is_file())
+
+    def test_public_preview_requires_explicit_tag(self):
+        self.package("v1.2.3-rc.1")
+        self.assertIn("Unexpected daemon release", self.bootstrap("--public").stderr)
+        self.assertFalse(self.cli.exists())
+        result = self.bootstrap("--public", "--tag", "v1.2.3-rc.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.cli.is_file())
+
+    def test_damaged_archive_rejected_before_install(self):
+        archive = self.package("v1.2.3")
+        archive.write_bytes(b"x" * archive.stat().st_size)
+        self.assertIn("SHA-256 mismatch", self.bootstrap().stderr)
+        self.assertFalse(self.cli.exists())
 
 
 if __name__ == "__main__":

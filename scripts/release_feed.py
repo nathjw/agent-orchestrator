@@ -1,9 +1,6 @@
 """Version 1 component feeds and offline reference resolution. No network access."""
-import base64
 import json
-from pathlib import Path
 import re
-import subprocess
 
 PUBLISHER = "nathanw-io/agent-orchestrator"
 RUNNERS = {
@@ -45,17 +42,7 @@ def feed_name(component):
     return f"ao-{component}.json"
 
 
-def signature(payload, public_key, *, private_key=None, signed=None):
-    request = {"publicKey": public_key, "privateKey": private_key, "signature": signed,
-               "payload": base64.b64encode(payload).decode("ascii")}
-    result = subprocess.run(["node", Path(__file__).with_name("releases") / "feed-signature.mjs"],
-                            input=json.dumps(request).encode(), capture_output=True)
-    if result.returncode or not result.stdout:
-        raise ValueError("Invalid release signature or RSA signing configuration")
-    return result.stdout.decode("ascii")
-
-
-def feeds(manifests, notes=None):
+def feeds(manifests):
     for component in ("client", "daemon"):
         selected = [m for m in manifests if m["target"].startswith(component + "-")]
         if not selected:
@@ -67,15 +54,14 @@ def feeds(manifests, notes=None):
         feed = {"formatVersion": 1, "publisher": PUBLISHER, "component": component,
                 "tag": tag, "version": info["version"], "channel": channel(tag),
                 "sourceCommit": info["sourceCommit"], "apiCompatibility": API,
-                "releaseNotes": notes or f"Orchestrator {component} {tag}. Installation instructions are included.",
+                "releaseNotes": f"Orchestrator {component} {tag}. Installation instructions are included.",
                 "targets": targets}
         if component == "daemon":
             feed["schemaCompatibility"] = info["schemaCompatibility"]
         yield feed
 
 
-def verify_feed(payload, signed, public_key, component, tag):
-    signature(payload, public_key, signed=signed)
+def verify_feed(payload, component, tag):
     feed = json.loads(payload.decode("utf-8"))
     if (not TAG.fullmatch(tag) or component not in ("client", "daemon")
             or feed["formatVersion"] != 1 or feed["publisher"] != PUBLISHER
@@ -102,7 +88,7 @@ def verify_feed(payload, signed, public_key, component, tag):
 
 
 def resolve(releases, target, policy="stable", installed=None):
-    """Resolve previously authenticated feeds and their GitHub asset inventories."""
+    """Resolve validated feeds and their GitHub asset inventories."""
     if target not in TARGETS or (policy not in ("stable", "prerelease") and not TAG.fullmatch(policy)):
         raise ValueError("Invalid target or version policy")
     matches = {}
@@ -123,7 +109,7 @@ def resolve(releases, target, policy="stable", installed=None):
     if installed and highest < version_key(installed):
         raise ValueError("Refusing downgrade")
     name = feed_name(feed["component"])
-    required = {name, name + ".sig"}
+    required = {name}
     for item in feed["targets"]:
         required.update((item["archive"], item["archive"] + ".sha256",
                          basename(feed, item["target"]) + ".manifest.json"))

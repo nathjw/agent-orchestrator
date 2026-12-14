@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import platform
 import re
@@ -18,7 +17,7 @@ from urllib.parse import quote
 import zipfile
 
 from release_feed import (PUBLISHER, RUNNERS, TAG, TARGETS, archive_name, basename,
-                          feed_name, feeds, signature, verify_feed)
+                          feed_name, feeds, verify_feed)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,9 +45,7 @@ def source_info(tag):
     def git(*args):
         return output(["git", "-C", ROOT, *args])
     commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}")
-    version = json.loads(git("show", commit + ":frontend/package.json"))["version"]
-    if version != tag[1:]:
-        raise ValueError(f"Tag {tag} does not match frontend/package.json version {version}")
+    version = tag[1:]
     return {"formatVersion": 1, "tag": tag, "version": version, "sourceCommit": commit,
             "sourceDate": git("show", "-s", "--format=%cI", commit),
             "schemaCompatibility": "ao-sqlite-" + git("rev-parse", commit + ":backend/internal/storage/sqlite/migrations")}
@@ -189,6 +186,15 @@ def build(args):
             source = stage / "source"
             with tarfile.open(archive) as packed:
                 packed.extractall(source, filter="data")
+            if target.startswith("client-"):
+                # Version only the disposable Git export. The tag owns the release version.
+                package = source / "frontend/package.json"
+                lock = source / "package-lock.json"
+                metadata = json.loads(package.read_bytes())
+                workspace = json.loads(lock.read_bytes())
+                metadata["version"] = workspace["packages"]["frontend"]["version"] = info["version"]
+                write_json(package, metadata)
+                write_json(lock, workspace)
             write_json(source / ".release-source.json", info)
             exported = stage / "artifacts"
             exported.mkdir()
@@ -266,7 +272,7 @@ def verify_daemon_runtime(packed, item):
         raise ValueError("Incompatible or inconsistent tmux runtime metadata")
 
 
-def verify(directory, tag, targets=None, public_key=None):
+def verify(directory, tag, targets=None):
     if not TAG.fullmatch(tag):
         raise ValueError("Invalid release tag")
     if any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
@@ -306,16 +312,14 @@ def verify(directory, tag, targets=None, public_key=None):
         raise ValueError(f"Target set mismatch: found {found}, expected {targets}")
     expected = {name for m in manifests for name in
                 (m["archive"], m["archive"] + ".sha256", basename(m, m["target"]) + ".manifest.json")}
-    if public_key is not None:
+    # Builders produce archives and sidecars. Upload adds one feed per component.
+    if any((directory / feed_name(c)).exists() for c in ("client", "daemon")):
         for wanted in feeds(manifests):
-            component = wanted["component"]
-            name = feed_name(component)
-            expected.update((name, name + ".sig"))
-            signed = (directory / (name + ".sig")).read_text(encoding="ascii").strip()
-            actual = verify_feed((directory / name).read_bytes(), signed, public_key, component, tag)
-            wanted["releaseNotes"] = actual["releaseNotes"]
+            name = feed_name(wanted["component"])
+            expected.add(name)
+            actual = verify_feed((directory / name).read_bytes(), wanted["component"], tag)
             if actual != wanted:
-                raise ValueError("Signed feed differs from verified manifests")
+                raise ValueError("Feed differs from verified manifests")
     if set(p.name for p in directory.iterdir()) != expected:
         raise ValueError("Release directory contains unexpected or incomplete assets")
     return manifests
@@ -326,27 +330,6 @@ def check_source(manifests, tag):
     if any(any(m.get(k) != v for k, v in info.items()) for m in manifests):
         raise ValueError("Release manifests must match the tagged source")
     return info
-
-
-def sign(args, private_key):
-    if not private_key:
-        raise ValueError("Set AO_RELEASE_SIGNING_KEY for signing only")
-    directory = args.directory
-    manifests = verify(directory, args.tag, args.target)
-    check_source(manifests, args.tag)
-    public_key = args.public_key.read_text(encoding="ascii")
-    notes = args.notes_file.read_text(encoding="utf-8").strip() if args.notes_file else None
-    outputs = {}
-    for feed in feeds(manifests, notes):
-        name = feed_name(feed["component"])
-        data = (json.dumps(feed, indent=2, ensure_ascii=False) + "\n").encode()
-        signed = signature(data, public_key, private_key=private_key)
-        outputs[name] = data
-        outputs[name + ".sig"] = (signed + "\n").encode("ascii")
-    for name, data in outputs.items():
-        with (directory / name).open("xb") as stream:
-            stream.write(data)
-    verify(directory, args.tag, args.target, public_key)
 
 
 def gh_json(*args):
@@ -367,14 +350,18 @@ def publish(args):
     if args.repo != PUBLISHER:
         raise ValueError("Unexpected release publisher")
     directory = args.directory.expanduser().resolve()
-    manifests = verify(directory, args.tag, args.target, args.public_key.read_text(encoding="ascii"))
+    manifests = verify(directory, args.tag, args.target)
     info = check_source(manifests, args.tag)
     notes = f"Source: `{info['sourceCommit']}`\n\n"
     for feed in feeds(manifests):
         path = directory / feed_name(feed["component"])
-        notes += f"## {feed['component'].title()}\n\n" + json.loads(path.read_bytes())["releaseNotes"] + "\n\n"
+        if args.command == "upload" and not path.exists():
+            write_json(path, feed)
+        if not path.is_file():
+            raise ValueError(f"Missing release feed: {path.name}")
+        notes += f"## {feed['component'].title()}\n\n"
         notes += "".join(f"- `{entry['target']}`\n" for entry in feed["targets"]) + "\n"
-    notes += "Verify the signed component feed and archive digest before extraction.\n"
+    notes += f"[Install Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
     remote = gh_json("api", f"repos/{args.repo}/commits/{quote('refs/tags/' + args.tag, safe='')}")
     if remote["sha"] != info["sourceCommit"]:
         raise ValueError("Local tag, remote tag and built source must match")
@@ -424,26 +411,22 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     matrix = sub.add_parser("matrix", help="select native Actions runners")
     matrix.add_argument("--targets", required=True)
-    for name in ("build", "verify", "sign", "upload", "publish"):
+    matrix.add_argument("--tag", required=True)
+    for name in ("build", "verify", "upload", "publish"):
         command = sub.add_parser(name)
         command.add_argument("--tag", required=True)
         command.add_argument("--directory", type=Path, required=True, help="dedicated artifact directory")
-        selection = command.add_mutually_exclusive_group(required=name in ("sign", "publish"))
+        selection = command.add_mutually_exclusive_group(required=name in ("upload", "publish"))
         selection.add_argument("--target", action="append", choices=TARGETS)
         selection.add_argument("--targets", help="all or comma-separated targets")
         if name == "build":
             command.add_argument("--linux-client-builder", choices=("docker", "native"), default="docker",
                                  help="Linux client builder (default: docker, including on Windows)")
-        else:
-            command.add_argument("--public-key", type=Path, required=name != "verify")
-        if name == "sign":
-            command.add_argument("--notes-file", type=Path, help="UTF-8 Markdown release notes")
         if name in ("upload", "publish"):
             command.add_argument("--repo", required=True, choices=[PUBLISHER])
     internal = sub.add_parser("_client", help="internal Linux container packaging step")
     internal.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args(argv)
-    private_key = os.environ.pop("AO_RELEASE_SIGNING_KEY", None)
     if sys.version_info < (3, 12) and args.command != "_client":
         parser.error("Python 3.12 or later is required")
     if args.command != "_client":
@@ -453,18 +436,15 @@ def main(argv=None):
                 parser.error("Expected all or comma-separated release targets")
         if args.target and len(args.target) != len(set(args.target)):
             parser.error("Specify each target only once")
+        if not TAG.fullmatch(args.tag):
+            parser.error("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
         if args.command == "matrix":
             print(json.dumps({"include": [{"target": t, "os": RUNNERS[t]} for t in args.target]}))
             return
-        if not TAG.fullmatch(args.tag):
-            parser.error("Use a version tag such as v1.2.3 or v1.2.3-rc.1")
     if args.command == "build":
         build(args)
-    elif args.command == "sign":
-        sign(args, private_key)
     elif args.command == "verify":
-        key = args.public_key.read_text(encoding="ascii") if args.public_key else None
-        manifests = verify(args.directory, args.tag, args.target, key)
+        manifests = verify(args.directory, args.tag, args.target)
         print("Verified: " + ", ".join(m["target"] for m in manifests))
     elif args.command == "_client":
         args.directory.mkdir(parents=True, exist_ok=True)

@@ -3,9 +3,7 @@ backend/internal/httpd/apispec/openapi.yaml text eol=lf
 frontend/src/api/schema.ts text eol=lf
 frontend/src/renderer/routeTree.gen.ts text eol=lf
 
-# Signatures cover the exact feed bytes on every checkout.
-test/release-feed/* text eol=lf
-
 # The managed client activation file is shared with the native updater.
 test/client-install/versions text eol=lf
 install-client.sh text eol=lf
+install-daemon.sh text eol=lf

@@ -1,4 +1,5 @@
-name: Tagged releases
+name: Tag and release client and daemon
+run-name: Release ${{ inputs.tag || github.ref_name }} · ${{ github.event_name == 'workflow_dispatch' && github.ref_name || 'tag push' }}
 
 on:
   push:
@@ -6,18 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag (must match frontend/package.json)
+        description: New tag on the selected branch (v1.2.3 or v1.2.3-rc.1 for a preview)
         required: true
         type: string
-      targets:
-        description: all or comma-separated release targets
-        type: string
-        required: true
-        default: all
-      publish:
-        description: Sign and publish the selected targets after verification
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -27,12 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASE_TARGETS: ${{ inputs.targets || 'all' }}
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  select:
+  prepare:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Create version tag' || 'Validate pushed tag' }}
+    if: github.repository == 'nathanw-io/agent-orchestrator' && !github.event.deleted
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
@@ -41,15 +36,27 @@ jobs:
           ref: refs/heads/main
           persist-credentials: false
       - id: targets
+        name: Validate tag and select all platforms
         run: |
-          matrix=$(python3 scripts/release.py matrix --targets "$RELEASE_TARGETS")
+          matrix=$(python3 scripts/release.py matrix --tag "$RELEASE_TAG" --targets all)
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+      # A tag created with GITHUB_TOKEN does not trigger another push workflow.
+      # Continue directly into the same build used by manually pushed tags.
+      - name: Tag the selected branch commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF_TYPE" = branch
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
 
   build:
-    needs: select
+    name: Build and test ${{ matrix.target }}
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -69,6 +76,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - name: Check the tag still points to the requested commit
+        run: test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
       - name: Test release tooling
         run: python -m unittest discover -s scripts -p 'test_release*.py'
       - name: Build tagged source and verify archive
@@ -87,13 +96,8 @@ jobs:
           retention-days: 14
 
   publish:
+    name: Publish GitHub release
     needs: build
-    # Local publishing is the default. Tag pushes build only unless explicitly enabled.
-    if: >-
-      github.repository == 'nathanw-io/agent-orchestrator' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish) ||
-       (github.event_name == 'push' && vars.AO_RELEASE_PUBLISH == 'true'))
-    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -101,13 +105,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          # Only trusted publisher tooling runs with signing and write access.
+          # Keep the publisher separate from the branch being packaged.
           ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.22.3'
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -116,20 +117,11 @@ jobs:
           pattern: release-*
           path: ${{ runner.temp }}/release
           merge-multiple: true
-      - name: Sign verified component feeds
-        env:
-          AO_RELEASE_SIGNING_KEY: ${{ secrets.AO_RELEASE_SIGNING_KEY }}
-          RELEASE_PUBLIC_KEY: ${{ vars.AO_RELEASE_PUBLIC_KEY }}
-        run: |
-          printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/release.pub"
-          python scripts/release.py sign --tag "$RELEASE_TAG" --directory "$RUNNER_TEMP/release" \
-            --public-key "$RUNNER_TEMP/release.pub" --targets "$RELEASE_TARGETS"
       - name: Upload verified assets and publish once
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPO: ${{ github.repository }}
         run: |
-          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release"
-                --public-key "$RUNNER_TEMP/release.pub" --targets "$RELEASE_TARGETS")
+          args=(--tag "$RELEASE_TAG" --repo "$RELEASE_REPO" --directory "$RUNNER_TEMP/release" --targets all)
           python scripts/release.py upload "${args[@]}"
           python scripts/release.py publish "${args[@]}"

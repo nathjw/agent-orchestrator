@@ -22,14 +22,6 @@ param([string]$Access = 'gh')
     $programs = [Environment]::GetFolderPath('Programs')
     if (!$programs) { throw 'Cannot find the per-user Start Menu.' }
     $shortcut = Join-Path $programs 'Orchestrator.lnk'
-    $key = $env:AO_RELEASE_PUBLIC_KEY_FILE
-    if (!$key) { $key = Join-Path $HOME '.ao/release.pub' }
-    if (![IO.Path]::IsPathFullyQualified($key) -or ![IO.File]::Exists($key)) {
-        throw 'Set AO_RELEASE_PUBLIC_KEY_FILE to a trusted RSA public PEM.'
-    }
-    $rsa = [Security.Cryptography.RSA]::Create()
-    $rsa.ImportFromPem([IO.File]::ReadAllText($key))
-    if ($rsa.KeySize -lt 3072) { throw 'Expected a trusted 3072+ bit RSA public key.' }
 
     function Read-JsonFile($Path) {
         ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($Path, [Text.UTF8Encoding]::new($false, $true))) -AsHashtable -NoEnumerate
@@ -70,13 +62,6 @@ param([string]$Access = 'gh')
 
     function Read-ClientFeed($Assets, $Tag) {
         $file = Save-Asset $Assets 'ao-client.json'
-        $encoded = [IO.File]::ReadAllText((Save-Asset $Assets 'ao-client.json.sig')).Trim()
-        $signature = [Convert]::FromBase64String($encoded)
-        if ([Convert]::ToBase64String($signature) -cne $encoded -or
-            !$rsa.VerifyData([IO.File]::ReadAllBytes($file), $signature, [Security.Cryptography.HashAlgorithmName]::SHA256,
-                             [Security.Cryptography.RSASignaturePadding]::Pkcs1)) {
-            throw 'Invalid client feed signature.'
-        }
         $feed = Read-JsonFile $file
         $api = $feed.apiCompatibility
         if ($feed.formatVersion -isnot [long] -or $feed.formatVersion -ne 1 -or
@@ -136,7 +121,7 @@ param([string]$Access = 'gh')
                 $assets[$row.name] = $row.id
             }
             if (!$assets.Count) { continue }
-            if (!$assets.ContainsKey('ao-client.json') -or !$assets.ContainsKey('ao-client.json.sig')) {
+            if (!$assets.ContainsKey('ao-client.json')) {
                 throw 'Incomplete client feed.'
             }
             $feed = Read-ClientFeed $assets $tag
@@ -194,9 +179,7 @@ param([string]$Access = 'gh')
         foreach ($field in 'sourceCommit','sourceDate','schemaCompatibility') {
             if (!$manifest[$field].Equals($info[$field])) { throw 'Embedded build identity differs from manifest.' }
         }
-        foreach ($file in 'ao-client.json','ao-client.json.sig') {
-            [IO.File]::Move((Join-Path $scratch $file), (Join-Path $package $file))
-        }
+        [IO.File]::Move((Join-Path $scratch 'ao-client.json'), (Join-Path $package 'ao-client.json'))
         return $package
     }
 
@@ -275,7 +258,6 @@ set AO_CLIENT_TAG | %SystemRoot%\System32\findstr.exe /r /x "AO_CLIENT_TAG=v[0-9
         Write-Host "Installed Orchestrator $tag. Open Orchestrator in Start or run $root\launch.cmd."
         Write-Host 'Add your independently managed daemon under Remote hosts and pair it.'
     } finally {
-        $rsa.Dispose()
         [IO.Directory]::Delete($scratch, $true)
     }
 }

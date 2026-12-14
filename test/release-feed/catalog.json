@@ -3,7 +3,6 @@
     "tag": "v1.2.3",
     "assets": [
       "ao-client.json",
-      "ao-client.json.sig",
       "ao-client-v1.2.3-windows-x64.zip",
       "ao-client-v1.2.3-windows-x64.zip.sha256",
       "ao-client-v1.2.3-windows-x64.manifest.json",
@@ -16,7 +15,6 @@
     "tag": "v1.2.3",
     "assets": [
       "ao-daemon.json",
-      "ao-daemon.json.sig",
       "ao-daemon-v1.2.3-linux-x64.tar.gz",
       "ao-daemon-v1.2.3-linux-x64.tar.gz.sha256",
       "ao-daemon-v1.2.3-linux-x64.manifest.json"
@@ -26,7 +24,6 @@
     "tag": "v1.3.0",
     "assets": [
       "ao-client.json",
-      "ao-client.json.sig",
       "ao-client-v1.3.0-macos-arm64.zip",
       "ao-client-v1.3.0-macos-arm64.zip.sha256",
       "ao-client-v1.3.0-macos-arm64.manifest.json",
@@ -39,7 +36,6 @@
     "tag": "v1.4.0-rc.10",
     "assets": [
       "ao-client.json",
-      "ao-client.json.sig",
       "ao-client-v1.4.0-rc.10-linux-x64.tar.gz",
       "ao-client-v1.4.0-rc.10-linux-x64.tar.gz.sha256",
       "ao-client-v1.4.0-rc.10-linux-x64.manifest.json"
@@ -49,7 +45,6 @@
     "tag": "v1.2.3",
     "assets": [
       "ao-client.json",
-      "ao-client.json.sig",
       "ao-client-v1.2.3-linux-x64.tar.gz",
       "ao-client-v1.2.3-linux-x64.tar.gz.sha256",
       "ao-client-v1.2.3-linux-x64.manifest.json"
@@ -59,7 +54,6 @@
     "tag": "v1.2.3",
     "assets": [
       "ao-client.json",
-      "ao-client.json.sig",
       "ao-client-v1.2.3-linux-x64.tar.gz",
       "ao-client-v1.2.3-linux-x64.tar.gz.sha256",
       "ao-client-v1.2.3-linux-x64.manifest.json"

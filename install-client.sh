@@ -3,7 +3,6 @@
 set -eu
 command -v python3 >/dev/null || { echo 'Install Python 3.9+ to install Orchestrator.' >&2; exit 1; }
 python3 -I - "${1:-gh}" <<'PYTHON'
-import base64
 from contextlib import contextmanager
 import hashlib
 import json
@@ -96,15 +95,7 @@ def github_id(row):
     return row["id"]
 
 
-def check_feed(path, signature, key, tag, assets, target):
-    raw = signature.read_bytes().strip()
-    binary = base64.b64decode(raw, validate=True)
-    require(base64.b64encode(binary) == raw, "Invalid signature encoding")
-    sig = path.parent / "signature.bin"
-    sig.write_bytes(binary)
-    result = subprocess.run(["openssl", "dgst", "-sha256", "-verify", key, "-signature", sig, path],
-                            capture_output=True)
-    require(result.returncode == 0, "Invalid client feed signature or signing key")
+def check_feed(path, tag, assets, target):
     feed = json.loads(path.read_text(encoding="utf-8"))
     api = feed["apiCompatibility"]
     require(type(feed["formatVersion"]) is int and feed["formatVersion"] == 1
@@ -132,7 +123,7 @@ def check_feed(path, signature, key, tag, assets, target):
     return feed, selected
 
 
-def resolve(github, target, key, scratch):
+def resolve(github, target, scratch):
     releases = {}
     for row in github.pages(""):
         tag = row["tag_name"]
@@ -150,9 +141,8 @@ def resolve(github, target, key, scratch):
                 assets[name] = github_id(row)
         if not assets:
             continue
-        require({FEED, FEED + ".sig"} <= assets.keys(), "Incomplete client feed")
-        feed, entry = check_feed(github.download(assets, FEED, scratch),
-                                 github.download(assets, FEED + ".sig", scratch), key, tag, assets, target)
+        require(FEED in assets, "Incomplete client feed")
+        feed, entry = check_feed(github.download(assets, FEED, scratch), tag, assets, target)
         if entry:
             return feed, entry, assets
     raise ValueError(f"No matching stable release for {target}")
@@ -203,7 +193,7 @@ def unpack(github, feed, entry, assets, scratch):
     stage = scratch / "extract"
     stage.mkdir()
     if archive.endswith(".zip"):
-        # Preserve the signed app bundle's framework links and resource forks.
+        # Preserve the app bundle's framework links and resource forks.
         subprocess.run(["/usr/bin/ditto", "-x", "-k", path, stage], check=True)
     else:
         with tarfile.open(path, "r:gz") as packed:
@@ -212,9 +202,8 @@ def unpack(github, feed, entry, assets, scratch):
     info = check_package(package, entry["target"], feed["tag"])
     require(all(info[k] == manifest[k] for k in ("sourceCommit", "sourceDate", "schemaCompatibility")),
             "Embedded build identity differs from manifest")
-    for name in (FEED, FEED + ".sig"):
-        require(not os.path.lexists(package / name), "Unexpected feed inside client archive")
-        (scratch / name).rename(package / name)
+    require(not os.path.lexists(package / FEED), "Unexpected feed inside client archive")
+    (scratch / FEED).rename(package / FEED)
     return package
 
 
@@ -289,15 +278,9 @@ def install():
     target = native_target()
     require(sys.version_info >= (3, 9) and (target != "client-linux-x64" or hasattr(tarfile, "data_filter")),
             "Install updated Python 3.9+ with tarfile extraction filters")
-    require(shutil.which("openssl"), "Install OpenSSL to verify releases")
     require(HOME.is_absolute() and not any(c in str(HOME) for c in "\r\n"), "Invalid home directory")
     require(Path(os.getenv("AO_THIN_DATA_DIR") or HOME).is_absolute(), "AO_THIN_DATA_DIR must be absolute")
     github = GitHub(sys.argv[1])
-    key = Path(os.getenv("AO_RELEASE_PUBLIC_KEY_FILE") or HOME / ".ao/release.pub")
-    require(key.is_absolute() and key.is_file(), "Set AO_RELEASE_PUBLIC_KEY_FILE to a trusted RSA public PEM")
-    details = subprocess.run(["openssl", "rsa", "-pubin", "-in", key, "-text", "-noout"], capture_output=True)
-    bits = re.search(rb"\(([0-9]+) bit", details.stdout)
-    require(not details.returncode and bits and int(bits[1]) >= 3072, "Expected a trusted 3072+ bit RSA public key")
     marker = {"formatVersion": 1, "managedBy": "ao-client", "publisher": PUBLISHER,
               "channel": "stable", "target": target, "access": sys.argv[1]}
     shortcut = shortcut_path(target)
@@ -320,7 +303,7 @@ def install():
     ROOT.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT.parent, prefix=".install-client-") as directory:
         scratch = Path(directory)
-        feed, entry, assets = resolve(github, target, key, scratch)
+        feed, entry, assets = resolve(github, target, scratch)
         tag = feed["tag"]
         if current:
             require(version(tag) >= version(current), "Refusing client downgrade")

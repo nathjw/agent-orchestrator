@@ -14,14 +14,11 @@ class FeedTests(unittest.TestCase):
     def test_shared_cases(self):
         vectors = json.loads((FIXTURES / "cases.json").read_bytes())
         catalog = json.loads((FIXTURES / "catalog.json").read_bytes())
-        key = (FIXTURES / "public.pem").read_text()
 
         def consume(case):
             candidates = []
             for name in case["feeds"]:
-                signature = case.get("signatureFrom", name) + ".json.sig"
                 feed = verify_feed((FIXTURES / (name + ".json")).read_bytes(),
-                                   (FIXTURES / signature).read_text().strip(), key,
                                    case["target"].split("-")[0], catalog[name]["tag"])
                 candidates.append((feed, set(catalog[name]["assets"]) - {case.get("remove")}))
             feed, entry = resolve(candidates, case["target"], case["policy"], case.get("installed"))
