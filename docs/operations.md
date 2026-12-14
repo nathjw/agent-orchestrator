@@ -209,7 +209,7 @@ switch. During a switch, startup requires the saved host ID in
 or mismatched, restore the matching identity and service configuration before
 restarting. AO keeps the transaction for the next startup.
 
-## ASB host protocol for 08
+## ASB host protocol
 
 For a packaged release, preserve `resources/BUILD_INFO.json` next to the
 `daemon/` directory and set `AO_DAEMON_UPDATE_MODE=asb` in the guest service.
@@ -245,3 +245,11 @@ the device status plus `transaction` and `sha256`.
    original guest is running and activation can no longer proceed. AO rejects
    those abort results on a different build with HTTP 409. A lost result can
    be repeated safely. There is no timeout that releases the claim.
+
+For an explicit ASB CLI update, send `apply` with the same verified stable
+feed as `publish`. This creates one manual request without changing automatic
+installation. Stage and claim it exactly as for a paired request. An existing
+request takes precedence. A failed lookup can send `check-failed` while idle
+to withdraw the offer and show a fixed diagnostic without forwarding host
+errors or credentials. Successful publication clears the warning. After
+eight hours without a successful check the status warns about the scheduler.

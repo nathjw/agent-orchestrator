@@ -150,7 +150,18 @@ func (s *Service) save(ctx context.Context, st State, id, fp string) error {
 	return err
 }
 
-func (s *Service) Status() State { s.mu.Lock(); defer s.mu.Unlock(); return s.state }
+func (s *Service) Status() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state
+	if st.Mode == ASB && st.CheckedAt != 0 && st.CheckError == "" {
+		age := s.cfg.Now().Sub(time.UnixMilli(st.CheckedAt))
+		if age < 0 || age > 8*time.Hour {
+			st.CheckError = "ASB release check is stale. Check the scheduled task on the ASB host."
+		}
+	}
+	return st
+}
 func (s *Service) notify() {
 	select {
 	case s.wake <- struct{}{}:
