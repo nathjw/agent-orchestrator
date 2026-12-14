@@ -392,6 +392,63 @@ def deployment_lock(root):
         yield
 
 
+# ExecCondition runs in a fresh process, including after a reboot. An unlocked
+# drop-in means the updater exited without verifying either release.
+STARTUP_CHECK = """import fcntl, sys
+try:
+    guard = open(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+try:
+    fcntl.flock(guard, fcntl.LOCK_SH | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit(0)
+sys.exit(1)
+"""
+
+
+@contextlib.contextmanager
+def startup_guard(service):
+    """Keep a persistent start condition until deployment or rollback is verified."""
+    import fcntl
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not config.is_absolute():
+        raise ValueError("XDG_CONFIG_HOME must be absolute")
+    directory = config / "systemd/user" / (service + ".d")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / "90-ao-update-guard.conf"
+    # The ':' prefix disables environment expansion. Escape unit specifiers too.
+    argv = [sys.executable, "-I", "-c", STARTUP_CHECK, str(path)]
+    condition = " ".join(json.dumps(arg, ensure_ascii=False).replace("%", "%%") for arg in argv)
+    with tempfile.NamedTemporaryFile("w", dir=directory) as guard:
+        guard.write("[Service]\nExecCondition=:" + condition + "\n")
+        guard.flush()
+        os.fsync(guard.fileno())
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        # Publish the already locked file atomically without replacing a prior guard.
+        os.link(guard.name, path)
+        try:
+            directory_fd = os.open(directory, os.O_DIRECTORY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            command(["systemctl", "--user", "daemon-reload"])
+            loaded = command(["systemctl", "--user", "show", service, "-p", "ExecCondition", "--value"])
+            if path.name not in loaded:
+                raise ValueError(f"User service manager did not load {path}")
+        except BaseException:
+            path.unlink()
+            raise
+        try:
+            yield path
+        finally:
+            if not path.exists():
+                # A cached condition also passes once the file has been removed.
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    command(["systemctl", "--user", "daemon-reload"])
+
+
 def installed_release(previous, tag, sha256, adopt):
     resources = previous / "resources"
     path = resources / "local-install.json"
@@ -427,6 +484,14 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, r
         status.update(phase=phase, **fields)
         write_json(root / "update-status.json", status)
 
+    def recovery_status(phase, **fields):
+        try:
+            record(phase, **fields)
+        except OSError as failure:
+            # A full disk can prevent both the backup and subsequent status writes.
+            with contextlib.suppress(OSError):
+                print(f"Could not save update phase {phase}: {failure}", file=sys.stderr)
+
     with tempfile.TemporaryDirectory(prefix=".local-deploy-", dir=root / "releases") as temporary:
         stage = Path(temporary)
         try:
@@ -439,7 +504,7 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, r
             else:
                 metadata, receipt = extract_bundle(bundle, stage)
         except BaseException as error:
-            record("rejected", error=str(error))
+            recovery_status("rejected", error=str(error))
             raise
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M%S%f")
         release = root / "releases" / (stamp + "-" + metadata["sourceCommit"][:12])
@@ -449,9 +514,13 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, r
         # OSError (including InterruptedError) is retried by wait_ready.
         raise RuntimeError("Daemon update interrupted")
 
-    previous_handler = signal.signal(signal.SIGTERM, interrupted)
-    try:
-        record("stopping", release=str(release), compatibility=metadata["compatibility"])
+    with startup_guard(service) as guard:
+        try:
+            record("stopping", release=str(release), compatibility=metadata["compatibility"])
+        except BaseException:
+            guard.unlink()
+            raise
+        previous_handler = signal.signal(signal.SIGTERM, interrupted)
         try:
             service_action(service, "stop")
             record("backing-up")
@@ -473,26 +542,28 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, r
                 message = ("Deployment failed after a schema compatibility change; service left stopped. "
                            "Do not downgrade the binary without restoring its matching database backup: "
                            + str(status["backup"]) + ". Cause: " + str(error))
-                record("recovery-required", error=message)
+                recovery_status("recovery-required", error=message)
                 raise ValueError(message) from error
-            record("rolling-back", error=str(error))
+            recovery_status("rolling-back", error=str(error))
             try:
                 if activated:
                     switch(root, previous)
                 if was_active:
                     service_action(service, "start")
                     wait_ready(root, service, previous, timeout)
-                    if status["backup"]:
-                        verify_pairings(root / "data", Path(status["backup"]))
+                if status["backup"]:
+                    verify_pairings(root / "data", Path(status["backup"]))
             except BaseException as recovery:
                 service_action(service, "stop")
                 message = f"Rollback failed. Check backup {status['backup']} before restarting: {recovery}"
-                record("recovery-required", error=message)
+                recovery_status("recovery-required", error=message)
                 raise ValueError(message) from recovery
-            record("rolled-back")
+            recovery_status("rolled-back")
+            guard.unlink()
             raise ValueError("Deployment failed; previous release retained/restored: " + str(error)) from error
-    finally:
-        signal.signal(signal.SIGTERM, previous_handler)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+        guard.unlink()
     print("Local daemon deployed: " + metadata["sourceCommit"], flush=True)
     if result["pairedHost"]:
         print("Paired host: " + result["pairedHost"], flush=True)

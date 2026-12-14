@@ -78,7 +78,8 @@ $installer = gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --version v0.1.0-rc.3)
 ```
 
-**Linux daemon** · Append `--update` for an existing systemd installation.
+**Linux daemon** · The example preview supports fresh installs only.
+For a systemd update, select a tag with the [update helper](docs/release-install.md#linux-x64-daemon) and append `--update`.
 
 ```bash
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --version v0.1.0-rc.3)

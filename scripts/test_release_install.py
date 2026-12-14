@@ -49,7 +49,9 @@ class InstallTests(unittest.TestCase):
         self.args = argparse.Namespace(root=self.root, bundle=self.bundle, foreground=False, update=False,
                                        service="ao-host.service", timeout=1)
         patch.object(local.Path, "home", return_value=self.home).start()
+        patch.dict(os.environ, XDG_CONFIG_HOME=str(self.home / ".config")).start()
         self.command = patch.object(local, "command", side_effect=lambda args, **kw:
+            "90-ao-update-guard.conf" if "ExecCondition" in args else
             "LoadState=not-found\nFragmentPath=" if "show" in args else self.version).start()
         self.ready = patch.object(local, "wait_ready").start()
         self.addCleanup(patch.stopall)

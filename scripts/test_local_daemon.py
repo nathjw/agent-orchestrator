@@ -1,11 +1,13 @@
 """Local deployment boundaries; no real services, credentials or network calls."""
 import argparse
 from contextlib import closing, redirect_stderr
+import errno
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -56,9 +58,14 @@ class DeploymentTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(local.Path, "home", return_value=self.home).start()
         self.actions = []
+        self.config = self.home / "user config"
+        patch.dict(os.environ, XDG_CONFIG_HOME=str(self.config)).start()
+        self.guard = self.config / "systemd/user/ao-host.service.d/90-ao-update-guard.conf"
         patch.object(local, "service_action", side_effect=lambda service, action: self.actions.append(action)).start()
         patch.object(local, "service_info", return_value=self.unit).start()
         def command(args, **kwargs):
+            if "ExecCondition" in args:
+                return str(self.guard)
             if args[-2:] == ["status", "--json"]:
                 return json.dumps({"state": "ready", "pid": 123, "dataDir": str(data), "runFile": str(self.root / "running.json"), "executablePath": str((self.root / "current").resolve() / "resources/daemon/ao")})
             return "ao private (commit " + NEW + ")"
@@ -77,6 +84,7 @@ class DeploymentTests(unittest.TestCase):
     def test_success_backups_history_and_credentials_and_keeps_artifacts(self):
         result = self.deploy(self.bundle())
         self.assertEqual(self.actions, ["stop", "start"])
+        self.assertFalse(self.guard.exists())
         self.assertNotEqual((self.root / "current").resolve(), self.old)
         backup = Path(result["backup"])
         with closing(sqlite3.connect(backup / "ao.db")) as db:
@@ -176,6 +184,7 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "previous release retained/restored"):
             self.deploy(self.bundle())
         self.assertEqual(self.actions, ["stop", "start", "stop", "start"])
+        self.assertFalse(self.guard.exists())
         self.assertEqual((self.root / "current").resolve(), self.old)
         self.assertEqual(self.wait.call_args.args[2], self.old)
         self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "rolled-back")
@@ -261,6 +270,91 @@ class DeploymentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "access-devices"):
             local.verify_pairings(data, saved)
         self.assertEqual(self.actions, [])
+
+    def test_backup_and_status_disk_full_still_restarts_previous(self):
+        original = local.write_json
+        attempts = []
+
+        def write(path, status):
+            if status.get("phase") in ("rolling-back", "rolled-back"):
+                attempts.append(status["phase"])
+                raise OSError(errno.ENOSPC, "status disk full")
+            original(path, status)
+
+        error = sqlite3.Error("backup disk full")
+        with patch.object(local, "backup", side_effect=error), patch.object(local, "write_json", side_effect=write):
+            with self.assertRaisesRegex(ValueError, "backup disk full") as raised:
+                self.deploy(self.bundle())
+        self.assertIs(raised.exception.__cause__, error)
+        self.assertEqual(attempts, ["rolling-back", "rolled-back"])
+        self.assertFalse(self.guard.exists())
+        self.assertEqual(self.actions, ["stop", "stop", "start"])
+        self.assertEqual((self.root / "current").resolve(), self.old)
+        self.wait.assert_called_once_with(self.root, "ao-host.service", self.old, 1)
+
+    def test_inactive_service_losing_devices_requires_manual_recovery(self):
+        self.unit["ActiveState"] = "inactive"
+        devices = self.root / "data/mobile/access-devices.json"
+
+        def lose_devices(*_):
+            local.write_json(devices, {"devices": []})
+            return {"ready": True}
+
+        self.wait.side_effect = lose_devices
+        with self.assertRaisesRegex(ValueError, "Rollback failed.*access-devices"):
+            local.main(["--bundle", str(self.bundle())])
+        self.assertEqual(self.actions, ["stop", "start", "stop", "stop"])
+        self.assertEqual((self.root / "current").resolve(), self.old)
+        status = local.read_json(self.root / "update-status.json")
+        self.assertEqual(status["phase"], "recovery-required")
+        self.assertTrue(local.read_json(Path(status["backup"]) / "mobile/access-devices.json")["devices"])
+        self.assertTrue(self.guard.exists())
+        self.assertFalse((self.config / "systemd/user/default.target.wants/ao-host.service").exists())
+
+    def guard_command(self):
+        condition = self.guard.read_text().split("ExecCondition=:")[1].strip()
+        argv = shlex.split(condition)
+        argv[-2] = argv[-2].replace(r"\n", "\n")  # systemd string escaping
+        return argv
+
+    def test_guard_permits_updater_and_blocks_unverified_exit(self):
+        with local.startup_guard("ao-host.service"):
+            argv = self.guard_command()
+            self.assertEqual(subprocess.run(argv).returncode, 0)
+        self.assertEqual(subprocess.run(argv).returncode, 1)
+        with self.assertRaises(FileExistsError):
+            with local.startup_guard("ao-host.service"):
+                self.fail("A later deployment replaced an unresolved guard")
+        self.assertEqual(subprocess.run(argv).returncode, 1)
+
+    def test_ignored_guard_aborts_before_stopping_service(self):
+        with patch.object(local, "command", return_value="ao commit " + NEW):
+            with self.assertRaisesRegex(ValueError, "did not load"):
+                self.deploy(self.bundle())
+        self.assertFalse(self.guard.exists())
+        self.assertEqual(self.actions, [])
+
+    def test_migration_failure_blocks_automatic_start_until_manual_recovery(self):
+        unit = self.root / "ao-host.service"
+        enabled = self.config / "systemd/user/default.target.wants/ao-host.service"
+        enabled.parent.mkdir(parents=True)
+        enabled.symlink_to(unit)
+        self.wait.side_effect = ValueError("migration failed")
+        with self.assertRaisesRegex(ValueError, "service left stopped"):
+            self.deploy(self.bundle("ao-sqlite-" + "d" * 40))
+        self.assertTrue(self.guard.is_file())
+        self.assertEqual(enabled.resolve(), unit)
+        self.assertEqual(self.actions, ["stop", "start", "stop"])
+        # Run the condition as a fresh process, with the updater gone.
+        argv = self.guard_command()
+        self.assertEqual(subprocess.run(argv).returncode, 1)
+        status = local.read_json(self.root / "update-status.json")
+        saved = Path(status["backup"])
+        (self.root / "data/ao.db").write_bytes((saved / "ao.db").read_bytes())
+        local.switch(self.root, Path(status["previousRelease"]))
+        self.guard.unlink()
+        self.assertEqual(subprocess.run(argv).returncode, 0)
+        self.assertEqual(enabled.resolve(), unit)
 
     def test_backup_failure_restarts_original_service_without_switch(self):
         with patch.object(local, "backup", side_effect=sqlite3.Error("backup failed")):

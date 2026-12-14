@@ -49,8 +49,8 @@ To update to the latest stable version, run this on the host.
 (set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --update)
 ```
 
-Omit `--update` for a fresh install. Append `--version v0.1.0-rc.3` to select a
-specific version, including a preview. The `--tag` alias also works. For public releases use
+Omit `--update` for a fresh install. Append `--version TAG` or `--tag TAG` to
+select a specific version. The `v0.1.0-rc.3` preview supports fresh installs only. For public releases use
 `curl -q -fsSL https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public`.
 
 The default selects the highest compatible stable version with an `ao-daemon.json`
@@ -85,9 +85,25 @@ the matching backup's database, settings and `mobile/` together while stopped.
 Move aside any newer `ao.db-wal` and `ao.db-shm` files along with the failed
 database. Never run the old binary against a migrated database.
 
-An interrupted or unresolved update blocks another switch. After checking that
-the updater has exited, inspect `current` and the recorded phase. If no switch
-occurred the previous release is still selected. Otherwise verify or restore
-a matching release and data as above. Check `~/.ao/local-host/ao status --json`
-and the paired endpoint after restarting. Only then move `update-status.json`
-aside to allow further updates.
+Before stopping the daemon, the updater installs a temporary systemd
+`ExecCondition` drop-in. It allows starts while the updater holds its lock.
+If the updater exits before verifying the new release or a rollback, the
+remaining drop-in blocks startup even after a reboot. The service keeps its
+prior enablement. If the disk filled up, the last recorded phase may be stale.
+
+Confirm the updater has exited and stop the service. Inspect `current` and
+the recorded phase. If no switch occurred, the previous release is still
+selected. Otherwise restore matching data and binaries as above. Check the
+paired devices against the backup. **Only after restoring a consistent host**,
+remove the guard if present and reload the user manager.
+
+```sh
+guard="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/ao-host.service.d/90-ao-update-guard.conf"
+if [ -f "$guard" ]; then rm -- "$guard"; fi
+systemctl --user daemon-reload
+```
+
+For a custom unit, substitute its name for `ao-host.service`. Start the service
+with `systemctl --user start ao-host.service` when ready. Check
+`~/.ao/local-host/ao status --json` and the paired endpoint. Only then move
+the unresolved `update-status.json` aside to allow further updates.
