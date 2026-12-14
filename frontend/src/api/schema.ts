@@ -1220,6 +1220,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/daemon-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the paired host's daemon update status */
+        get: operations["getDaemonUpdate"];
+        put?: never;
+        /** Request the offered daemon update or change idle update policy */
+        post: operations["requestDaemonUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/desktop/sessions/{sessionId}/artifacts": {
         parameters: {
             query?: never;
@@ -7401,6 +7419,34 @@ export interface components {
             type: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        DaemonUpdateRequest: {
+            /** @enum {string} */
+            action: "apply" | "enable-auto" | "disable-auto";
+            hostId: string;
+            offeredTag: string;
+            requestId: string;
+        };
+        DaemonUpdateStatus: {
+            autoUpdateWhenIdle: boolean;
+            automatic: boolean;
+            checkError?: string;
+            /** Format: int64 */
+            checkedAt: number;
+            /** Format: int64 */
+            finishedAt: number;
+            hostId: string;
+            installedTag: string;
+            /** @enum {string} */
+            lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
+            lastTag?: string;
+            /** @enum {string} */
+            mode: "pinned" | "systemd" | "asb";
+            offeredTag: string;
+            /** @enum {string} */
+            phase: "idle" | "pending" | "deferred" | "preparing" | "switching";
+            reason?: string;
+            requestId?: string;
         };
         DegradedProject: {
             id: string;
@@ -14799,6 +14845,122 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getDaemonUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaemonUpdateStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    requestDaemonUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DaemonUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DaemonUpdateStatus"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -54,10 +55,11 @@ const (
 // attach gets its full handshake + repaint. A client reconnect simply attaches
 // again.
 type Manager struct {
-	src       Source
-	events    EventSource
-	log       *slog.Logger
-	heartbeat time.Duration
+	DispatchGate *dispatch.Gate
+	src          Source
+	events       EventSource
+	log          *slog.Logger
+	heartbeat    time.Duration
 
 	// ctx scopes every attachment's PTY lifetime; cancelled by Close.
 	ctx    context.Context
@@ -177,10 +179,18 @@ func (m *Manager) acquireSessionInput(id string) (func(), bool) {
 	m.inputLeaseMu.RLock()
 	lease := m.inputLease
 	m.inputLeaseMu.RUnlock()
-	if lease == nil {
-		return func() {}, true
+	if !m.DispatchGate.Enter() {
+		return nil, false
 	}
-	return lease.AcquireSessionInput(domain.SessionID(id))
+	if lease == nil {
+		return m.DispatchGate.Leave, true
+	}
+	release, ok := lease.AcquireSessionInput(domain.SessionID(id))
+	if !ok {
+		m.DispatchGate.Leave()
+		return nil, false
+	}
+	return func() { release(); m.DispatchGate.Leave() }, true
 }
 
 func (m *Manager) beginTerminalInput(ctx context.Context, id string) (func() error, error) {

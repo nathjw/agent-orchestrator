@@ -12,10 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/memories"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -25,6 +27,8 @@ import (
 
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
+	DispatchGate *dispatch.Gate
+	DaemonUpdate *daemonupdate.Service
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks       controllers.SessionForkService
 	Awake              controllers.AwakeService
@@ -307,6 +311,19 @@ func (a *API) Register(root chi.Router) {
 				})
 			})
 			r.Use(clientTimeZoneMiddleware(a.deps.ClientTimeZone))
+			// Cover request-scoped launches and setup before they have a durable row.
+			r.Use(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if req.Method != http.MethodGet && req.Method != http.MethodHead && req.URL.Path != "/api/v1/daemon-update" {
+						if !a.deps.DispatchGate.Enter() {
+							envelope.WriteAPIError(w, req, 503, "unavailable", "UPDATE_IN_PROGRESS", dispatch.ErrPaused.Error(), nil)
+							return
+						}
+						defer a.deps.DispatchGate.Leave()
+					}
+					next.ServeHTTP(w, req)
+				})
+			})
 			a.agents.Register(r)
 			a.codexAccounts.Register(r)
 			a.agentAccounts.Register(r)
@@ -333,6 +350,7 @@ func (a *API) Register(root chi.Router) {
 			a.panes.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
+			controllers.DaemonUpdateController{HostID: a.deps.HostID, Service: a.deps.DaemonUpdate}.Register(r)
 			(&controllers.GuidesController{}).Register(r)
 			a.endpoints.Register(r)
 			a.systemInstall.Register(r)

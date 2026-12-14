@@ -1,0 +1,202 @@
+package daemonupdate
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+)
+
+type fakeInstaller struct {
+	offer                   Offer
+	checks, stages, submits int
+	stage                   func()
+	failure                 error
+	result                  string
+}
+
+func (f *fakeInstaller) Check(context.Context) (Offer, error) { f.checks++; return f.offer, nil }
+func (f *fakeInstaller) Stage(context.Context, Offer, string) error {
+	f.stages++
+	if f.stage != nil {
+		f.stage()
+	}
+	return nil
+}
+func (f *fakeInstaller) Submit(context.Context, Offer, string) error  { f.submits++; return f.failure }
+func (f *fakeInstaller) Result(context.Context, Offer, string) string { return f.result }
+func (f *fakeInstaller) Clean(string)                                 {}
+
+func testFeed(tag string) Feed {
+	f := Feed{FormatVersion: 1, Publisher: publisher, Component: "daemon", Tag: tag, Version: tag[1:], Channel: "stable", ReleaseNotes: "Changes", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40),
+		Targets: []Target{{target, "ao-daemon-" + tag + "-linux-x64.tar.gz", 42, strings.Repeat("c", 64)}}}
+	f.APICompatibility.Min = 1
+	f.APICompatibility.Max = 1
+	return f
+}
+
+func setup(t *testing.T) (Config, *fakeInstaller) {
+	t.Helper()
+	o, err := testFeed("v1.10.0").selectTarget("v1.10.0")
+	require.NoError(t, err)
+	f := &fakeInstaller{offer: o}
+	return Config{HostID: "host", Mode: Bare, Installed: Offer{Tag: "v1.9.0"}, Store: sqlitetest.MustOpen(t), Gate: new(dispatch.Gate), Blocker: func(context.Context) string { return "" }, Installer: f}, f
+}
+
+func start(t *testing.T, c Config) *Service {
+	t.Helper()
+	s, err := New(t.Context(), c)
+	require.NoError(t, err)
+	s.step(t.Context())
+	return s
+}
+
+func TestChecksWithoutClientsAndPins(t *testing.T) {
+	c, f := setup(t)
+	now := time.Unix(12345, 0)
+	c.Now = func() time.Time { return now }
+	s := start(t, c)
+	require.False(t, s.Status().Auto)
+	require.Equal(t, f.offer, s.Status().Offered)
+	now = now.Add(checkInterval - time.Second)
+	s = start(t, c)
+	require.Equal(t, 1, f.checks)
+	now = now.Add(time.Second)
+	f.offer.Tag = "v1.0.0"
+	s.step(t.Context())
+	require.Equal(t, 2, f.checks)
+	require.Empty(t, s.Status().Offered)
+	require.Zero(t, f.stages)
+	c.Installed.Tag = "dev"
+	s = start(t, c)
+	require.Equal(t, Pinned, s.Status().Mode)
+	require.ErrorIs(t, s.Request(t.Context(), "host", "id", "v1.10.0", nil), ErrConflict)
+	require.Equal(t, 2, f.checks)
+}
+
+func TestRequestRaceAndRecovery(t *testing.T) {
+	c, f := setup(t)
+	ctx := t.Context()
+	busy := ""
+	c.Blocker = func(context.Context) string { return busy }
+	s := start(t, c)
+	apply := func(host, id, tag string) error { return s.Request(ctx, host, id, tag, nil) }
+	require.ErrorIs(t, apply("other", "1", f.offer.Tag), ErrConflict)
+	require.ErrorIs(t, apply("host", "1", "v1.0.1"), ErrConflict)
+	require.ErrorIs(t, apply("host", "", f.offer.Tag), ErrInvalid)
+	require.NoError(t, apply("host", "1", f.offer.Tag))
+	require.NoError(t, apply("host", "1", f.offer.Tag))
+	require.ErrorIs(t, apply("host", "1", "v1.0.2"), ErrConflict)
+	require.ErrorIs(t, apply("host", "2", f.offer.Tag), ErrConflict)
+	f.stage = func() { busy = "Task agent active" }
+	s.step(ctx)
+	require.Equal(t, busy, s.Status().Reason)
+	require.True(t, c.Gate.Enter(), "unsafe attempt must release the fence")
+	busy = ""
+	f.stage = nil
+	s.step(ctx)
+	require.Equal(t, "Dispatch in progress", s.Status().Reason)
+	require.Zero(t, f.submits)
+	c.Gate.Leave()
+	s.step(ctx)
+	require.Equal(t, "switching", s.Status().Phase)
+	require.False(t, c.Gate.Enter())
+	require.Equal(t, 1, f.submits)
+	c.Gate = new(dispatch.Gate)
+	c.Installed = f.offer
+	s = start(t, c)
+	require.False(t, c.Gate.Enter(), "restart alone cannot confirm success")
+	f.result = "ready"
+	s.step(ctx)
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+	require.Equal(t, "ready", s.Status().LastResult)
+	require.NoError(t, apply("host", "1", f.offer.Tag))
+	require.Equal(t, 1, f.submits)
+	require.Empty(t, s.Status().Offered)
+}
+
+func TestAutoDefersAndAborts(t *testing.T) {
+	c, f := setup(t)
+	ctx := t.Context()
+	blocked := "Unknown terminal"
+	c.Blocker = func(context.Context) string { return blocked }
+	s := start(t, c)
+	enabled := true
+	require.NoError(t, s.Request(ctx, "host", "opt-in", f.offer.Tag, &enabled))
+	s = start(t, c)
+	require.True(t, s.Status().Automatic)
+	require.Equal(t, "deferred", s.Status().Phase)
+	require.Equal(t, blocked, s.Status().Reason)
+	require.Zero(t, f.stages)
+	blocked = ""
+	f.failure = errors.New("helper failed")
+	s.step(ctx)
+	require.Equal(t, "submission-failed", s.Status().LastResult)
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+	s.step(ctx)
+	require.Equal(t, 1, f.submits, "avoid automatic retry loops")
+	enabled = false
+	require.NoError(t, s.Request(ctx, "host", "opt-out", f.offer.Tag, &enabled))
+	require.ErrorIs(t, s.Request(ctx, "host", "opt-in", f.offer.Tag, &enabled), ErrConflict)
+	require.False(t, start(t, c).Status().Auto)
+	c.HostID = "another"
+	require.Empty(t, start(t, c).Status().LastResult)
+}
+
+func TestInterruptedStageDoesNotResubmit(t *testing.T) {
+	c, f := setup(t)
+	s := start(t, c)
+	ctx := t.Context()
+	require.NoError(t, s.Request(ctx, "host", "r", f.offer.Tag, nil))
+	stopped, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f.stage = cancel
+	s.step(stopped)
+	require.Zero(t, f.submits)
+	s = start(t, c)
+	require.Equal(t, "interrupted", s.Status().LastResult)
+	require.NoError(t, s.Request(ctx, "host", "r", f.offer.Tag, nil))
+	require.Equal(t, "idle", s.Status().Phase)
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+}
+
+func TestASBExclusiveHandoff(t *testing.T) {
+	c, f := setup(t)
+	c.Mode = ASB
+	ctx := t.Context()
+	s := start(t, c)
+	feed := testFeed(f.offer.Tag)
+	msg := HostMessage{HostID: "host", Action: "publish", Feed: &feed}
+	require.NoError(t, s.Host(ctx, msg))
+	require.NoError(t, s.Request(ctx, "host", "manual", feed.Tag, nil))
+	s.step(ctx)
+	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+	msg = HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
+	require.True(t, c.Gate.Enter())
+	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+	c.Gate.Leave()
+	require.NoError(t, s.Host(ctx, msg))
+	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+	msg.Action, msg.Result = "result", "ready"
+	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+	require.False(t, c.Gate.Enter())
+	c.Gate = new(dispatch.Gate)
+	c.Installed = f.offer
+	s = start(t, c)
+	require.False(t, c.Gate.Enter())
+	require.NoError(t, s.Host(ctx, msg))
+	require.NoError(t, s.Host(ctx, msg))
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+	require.Equal(t, "ready", s.Status().LastResult)
+	require.Zero(t, f.checks+f.stages+f.submits)
+}

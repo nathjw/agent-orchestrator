@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -165,6 +166,7 @@ type Deps struct {
 
 // Service reconciles requested work and delivers its durable completion receipt.
 type Service struct {
+	DispatchGate   *dispatch.Gate
 	d              Deps
 	inFlight       sync.Map
 	dispatchFlight sync.Map
@@ -454,6 +456,10 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 // RunOnce inspects only outstanding requests. Touching checked rows prevents
 // an older locked caller from starving other requests in bounded sweeps.
 func (s *Service) RunOnce(ctx context.Context) error {
+	if !s.DispatchGate.Enter() {
+		return nil
+	}
+	defer s.DispatchGate.Leave()
 	if s.d.RecoverNativeEvents != nil {
 		if err := s.d.RecoverNativeEvents(ctx); err != nil {
 			return err
@@ -480,6 +486,10 @@ func (s *Service) RunOnce(ctx context.Context) error {
 
 // Process advances one request through existing session and delivery boundaries.
 func (s *Service) Process(ctx context.Context, id string) error {
+	if !s.DispatchGate.Enter() {
+		return dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	if _, busy := s.inFlight.LoadOrStore(id, struct{}{}); busy {
 		return nil
 	}

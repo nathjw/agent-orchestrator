@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
@@ -55,6 +56,7 @@ type SessionReader interface {
 
 // Service owns the live Chat controllers.
 type Service struct {
+	DispatchGate           *dispatch.Gate
 	renderSaveMu           sync.Mutex
 	registerArtifact       func(context.Context, domain.SessionID, domain.ArtifactPresentInput) (domain.ArtifactPresentResult, error)
 	findMu                 sync.Mutex
@@ -418,6 +420,10 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 // startLocked is the launch implementation shared by ordinary starts and the
 // provider-switch saga. Callers must hold the typed controller gate.
 func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller, error) {
+	if !s.DispatchGate.Enter() {
+		return nil, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	owner := conversationOwner(cfg)
 	if target := cfg.AwakeReconnectTarget; target != nil {
 		s.mu.Lock()
@@ -1123,6 +1129,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	// replaced can be told apart from the current one's.
 	controller := newController(
 		cfg.SessionID, owner, conversation, generation, cfg.Harness, cfg.WorkspacePath, conv, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	controller.DispatchGate = s.DispatchGate
 	policy.initializeController(controller)
 	if owner.Kind != domain.ConversationOwnerReview {
 		controller.artifactDir = s.sessionArtifactDir(ctx, cfg.SessionID)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -400,6 +401,10 @@ func (c *Controller) Steer(ctx context.Context, msg ports.ChatUserMessage) (Stee
 }
 
 func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage) (SteerResult, error) {
+	if !c.DispatchGate.Enter() {
+		return SteerResult{}, dispatch.ErrPaused
+	}
+	defer c.DispatchGate.Leave()
 	if held, err := c.pauseInputHeld(ctx, msg); err != nil {
 		return SteerResult{}, err
 	} else if held {

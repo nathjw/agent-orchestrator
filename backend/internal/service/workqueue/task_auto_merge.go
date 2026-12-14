@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	prsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/pr"
 )
@@ -32,8 +33,9 @@ var errTaskMergeHeld = errors.New("auto merge blocked")
 // TaskMergeService owns only direct-task policies. Queue ownership is resolved
 // again at the mutation boundary, including completed queue follow-up cycles.
 type TaskMergeService struct {
-	Store   TaskMergeStore
-	Runtime SessionRuntime
+	DispatchGate *dispatch.Gate
+	Store        TaskMergeStore
+	Runtime      SessionRuntime
 }
 
 // Start reconciles direct-task merge policies until cancellation and signals when stopped.
@@ -59,6 +61,10 @@ func (s *TaskMergeService) Start(ctx context.Context) <-chan struct{} {
 
 // Reconcile evaluates each enabled policy and persists its current merge status.
 func (s *TaskMergeService) Reconcile(ctx context.Context) error {
+	if !s.DispatchGate.Enter() {
+		return nil
+	}
+	defer s.DispatchGate.Leave()
 	policies, err := s.Store.ListTaskAutoMerge(ctx)
 	if err != nil {
 		return err

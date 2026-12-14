@@ -468,17 +468,20 @@ def installed_release(previous, tag, sha256, adopt):
     return installed
 
 
-def update_release(root, service, bundle, tag, sha256, timeout=45, adopt=False):
+def update_release(root, service, bundle, tag, sha256, timeout=45, adopt=False, transaction=None):
     root = state_path(root)
     with deployment_lock(root):
         previous, metadata, active = preflight(root, service)
         installed = installed_release(previous, tag, sha256, adopt)
-        return deploy(root, service, bundle, previous, metadata, active, timeout, (tag, sha256, installed))
+        return deploy(root, service, bundle, previous, metadata, active, timeout, (tag, sha256, installed), transaction)
 
 
-def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, request=None):
+def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, request=None, transaction=None):
     status = {"previousRelease": str(previous), "previousCompatibility": old_metadata.get("compatibility"),
               "tag": request[0] if request else None, "backup": None}
+
+    if transaction:
+        status["transaction"] = transaction
 
     def record(phase, **fields):
         status.update(phase=phase, **fields)

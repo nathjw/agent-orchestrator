@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
@@ -61,6 +62,7 @@ type Manager interface {
 
 // Service is the API-facing review service. It delegates to the core engine.
 type Service struct {
+	DispatchGate        *dispatch.Gate
 	requestReview       func(context.Context, domain.SessionID, string, string, bool) (domain.ReviewRequest, error)
 	engine              *reviewcore.Engine
 	store               Store
@@ -438,6 +440,10 @@ type TriggerOutcome struct {
 
 // TriggerRequested starts a client-requested review pass.
 func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionID, req TriggerRequest) (TriggerOutcome, error) {
+	if !s.DispatchGate.Enter() {
+		return TriggerOutcome{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	source := req.Source
 	if source == "" {
 		source = domain.ReviewTriggerManual
@@ -642,6 +648,10 @@ func (s *Service) triggerWithOptions(
 	workerID domain.SessionID,
 	opts reviewcore.TriggerOptions,
 ) (reviewcore.TriggerResult, error) {
+	if !s.DispatchGate.Enter() {
+		return reviewcore.TriggerResult{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	harness, config := opts.Harness, opts.Config
 	if err := config.Validate(); err != nil {
 		err = fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)

@@ -1,0 +1,420 @@
+// Package daemonupdate owns release selection, requests and idle coordination.
+// Only the installed helper or ASB can activate a release.
+package daemonupdate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/mod/semver"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+)
+
+const (
+	Bare          = "systemd"
+	ASB           = "asb"
+	Pinned        = "pinned"
+	checkInterval = 6 * time.Hour
+)
+
+var (
+	ErrConflict    = errors.New("daemon update request conflicts with current host state")
+	ErrInvalid     = errors.New("invalid daemon update request")
+	requestPattern = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,128}$")
+)
+
+type Store interface {
+	LoadDaemonUpdate(context.Context, string) (string, error)
+	SaveDaemonUpdate(context.Context, string, string, string, string) error
+	DaemonUpdateRequest(context.Context, string, string) (string, error)
+}
+
+type Installer interface {
+	Check(context.Context) (Offer, error)
+	Stage(context.Context, Offer, string) error
+	Submit(context.Context, Offer, string) error
+	Result(context.Context, Offer, string) string
+	Clean(string)
+}
+
+type Config struct {
+	HostID, Mode string
+	Installed    Offer
+	Store        Store
+	Gate         *dispatch.Gate
+	Blocker      func(context.Context) string
+	Installer    Installer
+	Now          func() time.Time
+}
+
+type State struct {
+	Mode, Current          string
+	Offered                Offer
+	CheckedAt              int64
+	CheckError             string
+	Auto                   bool
+	Phase, Reason          string
+	RequestID, Transaction string
+	Automatic              bool
+	LastResult, LastTag    string
+	FinishedAt             int64
+}
+
+func (st State) pending() bool {
+	return st.Phase == "pending" || st.Phase == "deferred" || st.Phase == "preparing" || st.Phase == "switching"
+}
+func (st *State) finish(result string, now time.Time) {
+	st.LastResult, st.LastTag, st.FinishedAt = result, st.Offered.Tag, now.UnixMilli()
+	st.Phase, st.Reason = "idle", ""
+	if result == "ready" || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
+		st.Offered = Offer{}
+	}
+}
+
+type Service struct {
+	cfg   Config
+	mu    sync.Mutex
+	state State
+	wake  chan struct{}
+}
+
+func New(ctx context.Context, c Config) (*Service, error) {
+	if c.HostID == "" || c.Gate == nil || c.Store == nil {
+		return nil, ErrInvalid
+	}
+	if c.Now == nil {
+		c.Now = time.Now
+	}
+	if !validTag(c.Installed.Tag) || (c.Mode != ASB && (c.Mode != Bare || c.Installer == nil)) {
+		c.Mode = Pinned
+	}
+	s := &Service{cfg: c, wake: make(chan struct{}, 1)}
+	raw, err := c.Store.LoadDaemonUpdate(ctx, c.HostID)
+	if err != nil {
+		return nil, err
+	}
+	var st State
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &st); err != nil {
+			return nil, err
+		}
+	}
+	// Restore the fence before starting any schedulers. A restarted daemon is
+	// not evidence that the external worker verified the new installation.
+	if st.Phase == "switching" && c.Mode == st.Mode {
+		if _, err := uuid.Parse(st.Transaction); err != nil || !c.Gate.Pause() {
+			return nil, ErrConflict
+		}
+	} else {
+		if st.pending() && (st.Mode != c.Mode || st.Current != c.Installed.Tag || st.Phase == "preparing") {
+			st.finish("interrupted", c.Now())
+			if c.Installer != nil && uuid.Validate(st.Transaction) == nil {
+				c.Installer.Clean(st.Transaction)
+			}
+		}
+		if st.Mode != c.Mode || st.Current != c.Installed.Tag || c.Mode == Pinned {
+			st.Offered, st.CheckedAt, st.CheckError = Offer{}, 0, ""
+			if st.Mode != c.Mode {
+				st.Auto = false
+			}
+		}
+		if !st.pending() {
+			st.Phase = "idle"
+		}
+	}
+	st.Mode, st.Current = c.Mode, c.Installed.Tag
+	if err := s.save(ctx, st, "", ""); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Service) save(ctx context.Context, st State, id, fp string) error {
+	buf, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if err = s.cfg.Store.SaveDaemonUpdate(ctx, s.cfg.HostID, string(buf), id, fp); err == nil {
+		s.state = st
+	}
+	return err
+}
+
+func (s *Service) Status() State { s.mu.Lock(); defer s.mu.Unlock(); return s.state }
+func (s *Service) notify() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Request accepts either a manual update (nil policy) or a policy change.
+// Retries return current state, even if the original offer has since gone.
+func (s *Service) Request(ctx context.Context, host, id, tag string, policy *bool) error {
+	if !requestPattern.MatchString(id) {
+		return ErrInvalid
+	}
+	if host != s.cfg.HostID {
+		return ErrConflict
+	}
+	action := "apply"
+	if policy != nil {
+		action = "disable"
+		if *policy {
+			action = "enable"
+		}
+	}
+	fp := action + "/" + tag
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen, err := s.cfg.Store.DaemonUpdateRequest(ctx, host, id)
+	if err != nil {
+		return err
+	}
+	if seen != "" {
+		if seen == fp {
+			return nil
+		}
+		return ErrConflict
+	}
+	st := s.state
+	if st.Mode == Pinned || st.Phase == "switching" || st.Offered.Tag != tag {
+		return ErrConflict
+	}
+	if policy == nil {
+		if st.pending() || tag == "" || !stable(tag) || semver.Compare(tag, st.Current) <= 0 {
+			return ErrConflict
+		}
+		st.begin(id, false)
+	} else {
+		st.Auto = *policy
+		if !st.Auto && st.pending() && st.Automatic {
+			st.finish("cancelled", s.cfg.Now())
+		}
+	}
+	if err := s.save(ctx, st, id, fp); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+
+func (st *State) begin(id string, auto bool) {
+	st.Phase, st.Reason, st.Automatic = "pending", "", auto
+	st.Transaction = uuid.NewString()
+	st.RequestID = id
+	if auto {
+		st.RequestID = st.Transaction
+	}
+}
+
+func (s *Service) Run(ctx context.Context) {
+	if s.cfg.Mode == Pinned {
+		return
+	}
+	for ctx.Err() == nil {
+		s.step(ctx)
+		delay := time.Minute
+		if s.Status().Phase == "switching" {
+			delay = 3 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wake:
+		case <-time.After(delay):
+		}
+	}
+}
+
+func (s *Service) step(ctx context.Context) {
+	st := s.Status()
+	if st.Mode == Pinned {
+		return
+	}
+	if st.Phase == "switching" {
+		if st.Mode == Bare {
+			probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if result := s.cfg.Installer.Result(probe, st.Offered, st.Transaction); result != "" {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				s.finishLocked(ctx, result)
+			}
+		}
+		return
+	}
+	if !st.pending() && st.Mode == Bare {
+		if err := s.check(ctx, st); err != nil {
+			return
+		}
+	}
+	st, err := s.schedule(ctx)
+	if err == nil && st.Mode == Bare && st.pending() {
+		s.apply(ctx, st)
+	}
+}
+
+// Resolve without holding the policy lock. A manual request accepted while
+// GitHub is answering freezes the previous selection until the attempt ends.
+func (s *Service) check(ctx context.Context, st State) error {
+	interval := checkInterval
+	if st.CheckError != "" {
+		interval = 15 * time.Minute
+	}
+	elapsed := s.cfg.Now().Sub(time.UnixMilli(st.CheckedAt))
+	if st.CheckedAt != 0 && elapsed >= 0 && elapsed < interval {
+		return nil
+	}
+	check, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	offer, err := s.cfg.Installer.Check(check)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st = s.state
+	if st.pending() {
+		return nil
+	}
+	st.CheckedAt = s.cfg.Now().UnixMilli()
+	if err != nil {
+		st.CheckError = "Release check failed. Check GitHub access and release metadata."
+	} else {
+		st.CheckError = ""
+		if semver.Compare(offer.Tag, st.Current) <= 0 {
+			offer = Offer{}
+		}
+		st.Offered = offer
+	}
+	return s.save(ctx, st, "", "")
+}
+
+func (s *Service) schedule(ctx context.Context) (State, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state
+	// A failed or rolled-back version needs a new manual decision.
+	tried := st.LastTag == st.Offered.Tag && st.LastResult != "cancelled"
+	if st.pending() || !st.Auto || st.CheckError != "" || st.Offered.Tag == "" || tried {
+		return st, nil
+	}
+	st.begin("", true)
+	return st, s.save(ctx, st, "", "")
+}
+
+func (s *Service) apply(ctx context.Context, st State) {
+	if reason := s.blocker(ctx); reason != "" {
+		s.deferUpdate(ctx, st.Transaction, reason)
+		return
+	}
+
+	s.mu.Lock()
+	if !s.state.pending() || s.state.Transaction != st.Transaction {
+		s.mu.Unlock()
+		return
+	}
+	st = s.state
+	st.Phase, st.Reason = "preparing", ""
+	err := s.save(ctx, st, "", "")
+	s.mu.Unlock()
+	if err != nil {
+		return
+	}
+	stage, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	err = s.cfg.Installer.Stage(stage, st.Offered, st.Transaction)
+	cancel()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.state.pending() || s.state.Transaction != st.Transaction {
+		s.cfg.Installer.Clean(st.Transaction)
+		return
+	}
+	if err != nil {
+		s.finishLocked(ctx, "verification-failed")
+		return
+	}
+	if err = s.claimLocked(ctx); err != nil {
+		s.cfg.Installer.Clean(st.Transaction)
+		return
+	}
+	// Submission and completion are separate. Even a lost reply may mean
+	// systemd accepted the job. Reconcile the named unit before reopening.
+	submit, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	if err = s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil && submit.Err() == nil {
+		s.finishLocked(ctx, "submission-failed")
+	}
+}
+
+func (s *Service) blocker(ctx context.Context) string {
+	if s.cfg.Blocker == nil {
+		return "Activity unknown"
+	}
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	reason := s.cfg.Blocker(probe)
+	if probe.Err() != nil {
+		return "Activity unknown"
+	}
+	return reason
+}
+
+func (s *Service) deferUpdate(ctx context.Context, tx, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.state
+	if st.Transaction != tx || !st.pending() || st.Phase == "switching" || st.Phase == "deferred" && st.Reason == reason {
+		return
+	}
+	st.Phase, st.Reason = "deferred", reason
+	_ = s.save(ctx, st, "", "")
+}
+
+func (s *Service) claimLocked(ctx context.Context) error {
+	st := s.state
+	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
+		return ErrConflict
+	}
+	reason := "Dispatch in progress"
+	if s.cfg.Gate.Pause() {
+		reason = s.blocker(ctx)
+		if reason == "" {
+			st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
+			if st.Mode == ASB {
+				st.Reason = "Waiting for the ASB host to report the result"
+			}
+			if err := s.save(ctx, st, "", ""); err != nil {
+				s.cfg.Gate.Resume()
+				return err
+			}
+			return nil
+		}
+		s.cfg.Gate.Resume()
+	}
+	st.Phase, st.Reason = "deferred", reason
+	if err := s.save(ctx, st, "", ""); err != nil {
+		return err
+	}
+	return ErrConflict
+}
+
+func (s *Service) finishLocked(ctx context.Context, result string) error {
+	st := s.state
+	switching := st.Phase == "switching"
+	st.finish(result, s.cfg.Now())
+	if err := s.save(ctx, st, "", ""); err != nil {
+		return err
+	}
+	if switching {
+		s.cfg.Gate.Resume()
+	}
+	if s.cfg.Installer != nil {
+		s.cfg.Installer.Clean(st.Transaction)
+	}
+	return nil
+}

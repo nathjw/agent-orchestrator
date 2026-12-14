@@ -75,6 +75,13 @@ func NewRouterWithControl(cfg config.Config, log *slog.Logger, termMgr *terminal
 	mountHealth(r, cfg, control.IPv6Loopback)
 	mountTerminalMux(r, termMgr, log, cfg.AllowedOrigins)
 	mountControl(r, control)
+	r.Post("/internal/daemon-update", func(w http.ResponseWriter, req *http.Request) {
+		if !localControlRequest(req) || len(req.Header.Values("Origin")) != 0 || req.Header.Get("Sec-Fetch-Site") != "" {
+			notFoundJSON(w, req)
+			return
+		}
+		controllers.DaemonUpdateController{HostID: deps.HostID, Service: deps.DaemonUpdate}.Host(w, req)
+	})
 	mountMobile(r, deps.Mobile)
 	mountAwake(r, &controllers.AwakeController{Svc: deps.Awake})
 	mountMobileDevices(r, &controllers.MobileDevicesController{Access: deps.DeviceAccess})

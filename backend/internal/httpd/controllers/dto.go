@@ -4835,3 +4835,29 @@ type MemoryFileResponse struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 }
+
+// DaemonUpdateStatus is specific to the paired machine. Times are Unix milliseconds.
+type DaemonUpdateStatus struct {
+	HostID             string `json:"hostId"`
+	Mode               string `json:"mode" enum:"pinned,systemd,asb"`
+	InstalledTag       string `json:"installedTag"`
+	OfferedTag         string `json:"offeredTag"`
+	CheckedAt          int64  `json:"checkedAt"`
+	CheckError         string `json:"checkError,omitempty"`
+	AutoUpdateWhenIdle bool   `json:"autoUpdateWhenIdle"`
+	Phase              string `json:"phase" enum:"idle,pending,deferred,preparing,switching"`
+	Reason             string `json:"reason,omitempty"`
+	RequestID          string `json:"requestId,omitempty"`
+	Automatic          bool   `json:"automatic"`
+	LastResult         string `json:"lastResult,omitempty" enum:"ready,rolled-back,rejected,interrupted,recovery-required,verification-failed,submission-failed,cancelled,failed"`
+	LastTag            string `json:"lastTag,omitempty"`
+	FinishedAt         int64  `json:"finishedAt"`
+}
+
+// DaemonUpdateRequest binds consent to the host and displayed stable offer.
+type DaemonUpdateRequest struct {
+	HostID     string `json:"hostId"`
+	RequestID  string `json:"requestId"`
+	OfferedTag string `json:"offeredTag"`
+	Action     string `json:"action" enum:"apply,enable-auto,disable-auto"`
+}

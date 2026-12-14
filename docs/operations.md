@@ -111,3 +111,90 @@ Use the Python functions below from trusted tooling. They do not install units.
   checks readiness, call `verify_pairings(data, saved)` with that directory.
   It raises if the host identity, listener configuration or device credentials
   changed. ASB owns locking, activation and recovery.
+
+## Daemon update API for 06
+
+The packaged Linux x64 `ao-host.service` checks at startup when due and every
+six hours even with no client connected. Failed checks retry after 15 minutes.
+The service user needs access to `nathanw-io/agent-orchestrator` through
+`gh` on github.com. For a public repository, set
+`Environment=AO_DAEMON_RELEASE_ACCESS=public` in the systemd user unit to
+use anonymous HTTPS with curl. Only compatible stable releases newer than the
+installed version are offered. A source, unmanaged, foreground or development
+installation stays pinned. Set `AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
+Explicit adoption remains a local installer operation.
+
+Use the normal identity probe and paired device bearer on the authenticated
+listener. Send `X-AO-Expected-Host-ID` and check the returned `hostId` before
+updating that host's UI. Shared passwords and pairing codes cannot authorize
+updates. The primary listener has no device access. The shutdown route stays
+local. Poll `GET /api/v1/daemon-update` on connection, during updates and
+after reconnect. The generated `DaemonUpdateStatus` includes
+
+- `mode` (`systemd`, `asb` or `pinned`), `installedTag`, `offeredTag` (empty
+  without an offer), `checkedAt` and optional `checkError`. A failed check
+  retains the previous offer. The installer revalidates it before use.
+- `autoUpdateWhenIdle` (off by default), `requestId`, `automatic` and `phase`
+  (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
+  when deferred. The old connection can disappear while switching.
+- `lastTag`, `lastResult` and `finishedAt` for the last attempt. Times are
+  Unix milliseconds, zero when unset. Only `ready` with the expected installed
+  tag indicates success. Show rollback, rejection, interrupted or failed
+  attempts and refer `recovery-required` to the host operator.
+
+POST a `DaemonUpdateRequest` to the same route. Use a new request ID per
+decision. Retry the same body after a lost response. A replay returns current
+status without repeating the action. A changed request, stale offer or
+concurrent switch returns 409. Refresh before another decision.
+
+```json
+{"hostId":"h_example","requestId":"3c1fa5ca-08b1-48a3-a4de-90e842e6c696","offeredTag":"v1.2.3","action":"apply"}
+```
+
+Use `enable-auto` or `disable-auto` with the displayed offer (empty if none)
+to change the host policy. A manual request also waits for idle. AO checks
+turns, task agents, jobs, reviews, terminal children and provider inventories.
+Live terminals, open side chats and inconclusive probes defer the update.
+AO pauses dispatch and checks again after staging. A deferral releases dispatch
+and retries. A failed automatic attempt needs a manual retry or a newer tag.
+
+AO passes its own UUID via `--transaction` to the installed helper. The
+transient unit is `ao-update-<uuid>.service`. Inspect its user journal and
+`~/.ao/local-host/update-status.json` for deployment details and the backup
+path. AO matches the transaction, tag, active build and receipt after the
+worker exits. An unknown unit state keeps dispatch fenced. Follow the
+[recovery procedure](release-install.md#recovery) for interrupted deployments.
+
+## ASB host protocol for 08
+
+For a packaged release, preserve `resources/BUILD_INFO.json` next to the
+`daemon/` directory and set `AO_DAEMON_UPDATE_MODE=asb` in the guest service.
+Keep development bundles pinned. ASB owns release access, verification, the
+deployment lock, version receipt, backup, restart and recovery. AO stores the
+offer, policy, request and outcome. No release credentials, service helper or
+network download are needed in the guest.
+
+From the host's local guest integration, send JSON with no browser Origin to
+`POST http://127.0.0.1:<primary-port>/internal/daemon-update`. Read the guest's
+primary port from its run file. The route is blocked on the paired listener.
+Include the expected `hostId` and an `action` on every call. Replies contain
+the device status plus `transaction` and `sha256`.
+
+1. Use `poll` before each scheduled check or recovery. With no pending work,
+   use `publish` with `feed` set to the verified stable `ao-daemon.json` object,
+   or null after a successful check with no offer. A pending request freezes
+   its selection. Publishing a new one then returns 409.
+2. For `pending` or `deferred`, hold the ASB deployment lock, verify and stage
+   the exact `offeredTag` and `sha256`. Use `claim` immediately before switching,
+   adding `tag` and the returned `transaction`. AO gates dispatch and checks
+   idle synchronously. Only a successful claim for this transaction authorizes
+   one switch. On 409 poll again and honor the reason. Never repeat a switch
+   based on a poll or a lost response.
+3. AO restores a claimed fence across restart. Send `result` with the same
+   `transaction` and `tag` plus `result` set to `ready`, `failed`, `rolled-back`,
+   `interrupted` or `recovery-required`. Send `ready` after verifying readiness
+   and pairings. AO also checks the running tag, commit and schema. Repeat a
+   lost result safely. On abort or host restart, reconcile the transaction
+   under the host lock and report its actual outcome before resuming dispatch.
+   Never report an abort while activation could still run. There is no timeout
+   that treats a missing host as successful completion.
