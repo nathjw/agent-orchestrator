@@ -20,12 +20,19 @@ import (
 type fakeInstaller struct {
 	offer                           Offer
 	checks, stages, submits, cleans int
-	stage                           func()
+	stage, check                    func()
+	checkErr                        error
 	failure                         error
 	result                          string
 }
 
-func (f *fakeInstaller) Check(context.Context) (Offer, error) { f.checks++; return f.offer, nil }
+func (f *fakeInstaller) Check(context.Context) (Offer, error) {
+	f.checks++
+	if f.check != nil {
+		f.check()
+	}
+	return f.offer, f.checkErr
+}
 func (f *fakeInstaller) Stage(context.Context, Offer, string) error {
 	f.stages++
 	if f.stage != nil {
@@ -68,7 +75,7 @@ func TestChecksWithoutClientsAndPins(t *testing.T) {
 	s := start(t, c)
 	require.False(t, s.Status().Auto)
 	require.Equal(t, f.offer, s.Status().Offered)
-	now = now.Add(checkInterval - time.Second)
+	now = now.Add(30*time.Minute - time.Second)
 	s = start(t, c)
 	require.Equal(t, 1, f.checks)
 	now = now.Add(time.Second)
@@ -419,4 +426,132 @@ func TestASBAutoWithoutClientAfterRestart(t *testing.T) {
 	s.step(t.Context())
 	require.Equal(t, "idle", s.Status().Phase)
 	require.Equal(t, "ready", s.Status().LastResult)
+}
+
+func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
+	c, f := setup(t)
+	ctx := t.Context()
+	now := time.Unix(12345, 0)
+	c.Now = func() time.Time { return now }
+	s := start(t, c)
+	first := s.Status().CheckedAt
+	now = now.Add(time.Minute)
+	require.ErrorIs(t, s.CheckNow(ctx, "another", "check"), ErrConflict)
+	require.ErrorIs(t, s.CheckNow(ctx, c.HostID, ""), ErrInvalid)
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "check"))
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "also"))
+	f.check = func() {
+		require.True(t, s.Status().Checking)
+		require.NoError(t, s.CheckNow(ctx, c.HostID, "while-checking"))
+	}
+	f.checkErr = errors.New("private diagnostics")
+	s.step(ctx)
+	f.check = nil
+	st := s.Status()
+	require.Equal(t, first, st.CheckedAt)
+	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), st.NextCheckAt())
+	require.Contains(t, st.CheckError, "GitHub")
+	require.NotContains(t, st.CheckError, "private")
+	require.False(t, st.CheckQueued || st.Checking || st.Auto)
+	require.Empty(t, st.Transaction)
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "check"))
+	require.ErrorIs(t, s.Request(ctx, c.HostID, "check", f.offer.Tag, nil), ErrConflict)
+	now = now.Add(15*time.Minute - time.Millisecond)
+	s = start(t, c)
+	require.Equal(t, 2, f.checks)
+	require.Equal(t, first, s.Status().CheckedAt)
+	now = now.Add(time.Millisecond)
+	s.step(ctx)
+	require.Equal(t, 3, f.checks)
+	f.checkErr = nil
+	f.offer.Tag = "v2.0.0"
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "recover"))
+	s = start(t, c)
+	st = s.Status()
+	require.Equal(t, 4, f.checks)
+	require.Equal(t, f.offer, st.Offered)
+	require.Equal(t, now.UnixMilli(), st.CheckedAt)
+	require.Equal(t, now.Add(30*time.Minute).UnixMilli(), st.NextCheckAt())
+	require.Empty(t, st.CheckError)
+	require.Zero(t, f.stages+f.submits)
+	require.NoError(t, s.Request(ctx, c.HostID, "install", f.offer.Tag, nil))
+	require.ErrorIs(t, s.CheckNow(ctx, c.HostID, "busy"), ErrConflict)
+	c.HostID, c.Mode = "other", Pinned
+	other := start(t, c)
+	require.ErrorIs(t, other.CheckNow(ctx, c.HostID, "check"), ErrConflict)
+	require.Zero(t, other.Status().NextCheckAt())
+}
+
+func TestASBQueuedCheckFailureAndRecovery(t *testing.T) {
+	c, f := setup(t)
+	now := time.Unix(12345, 0)
+	c.Mode, c.Now = ASB, func() time.Time { return now }
+	ctx := t.Context()
+	s := start(t, c)
+	feed := testFeed(f.offer.Tag)
+	publish := HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}
+	require.NoError(t, s.Host(ctx, publish))
+	first := s.Status().CheckedAt
+	now = now.Add(time.Minute)
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "force"))
+	s = start(t, c)
+	require.True(t, s.Status().CheckQueued)
+	require.NoError(t, s.Host(ctx, HostMessage{HostID: c.HostID, Action: "check-failed"}))
+	st := s.Status()
+	require.False(t, st.CheckQueued)
+	require.Equal(t, first, st.CheckedAt)
+	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), st.NextCheckAt())
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "retry"))
+	require.NoError(t, s.Host(ctx, publish))
+	s.step(ctx)
+	st = s.Status()
+	require.False(t, st.CheckQueued || st.Auto || st.pending())
+	require.Equal(t, now.UnixMilli(), st.CheckedAt)
+	require.Empty(t, st.CheckError)
+	require.Zero(t, f.checks+f.stages+f.submits)
+}
+
+func TestLegacyFailureIsNotASuccess(t *testing.T) {
+	c, f := setup(t)
+	now := time.Unix(12345, 0)
+	c.Now = func() time.Time { return now }
+	legacy := fmt.Sprintf(`{"Mode":"systemd","Current":"v1.9.0","CheckError":"Release check failed","CheckedAt":%d}`, now.UnixMilli())
+	require.NoError(t, c.Store.SaveDaemonUpdate(t.Context(), c.HostID, legacy, "", ""))
+	s := start(t, c)
+	require.Zero(t, s.Status().CheckedAt)
+	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), s.Status().NextCheckAt())
+	require.Zero(t, f.checks)
+	now = now.Add(15 * time.Minute)
+	s.step(t.Context())
+	require.Equal(t, 1, f.checks)
+	require.Equal(t, now.UnixMilli(), s.Status().CheckedAt)
+}
+
+func TestCheckNowWakesRunningDaemon(t *testing.T) {
+	c, f := setup(t)
+	s := start(t, c)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan struct{})
+	f.check = func() {
+		close(started)
+		<-ctx.Done()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "wake"))
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued lookup did not wake the daemon")
+	}
+	require.True(t, s.Status().Checking)
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "concurrent"))
+	cancel()
+	<-done
+	require.Equal(t, 2, f.checks)
+	require.Zero(t, f.stages+f.submits)
 }

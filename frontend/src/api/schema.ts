@@ -1230,7 +1230,7 @@ export interface paths {
         /** Read the paired host's daemon update status */
         get: operations["getDaemonUpdate"];
         put?: never;
-        /** Request the offered daemon update or change idle update policy */
+        /** Check for releases, request the offered daemon update or change idle update policy */
         post: operations["requestDaemonUpdate"];
         delete?: never;
         options?: never;
@@ -7422,7 +7422,7 @@ export interface components {
         };
         DaemonUpdateRequest: {
             /** @enum {string} */
-            action: "apply" | "enable-auto" | "disable-auto";
+            action: "check" | "apply" | "enable-auto" | "disable-auto";
             hostId: string;
             offeredTag: string;
             requestId: string;
@@ -7431,6 +7431,8 @@ export interface components {
             autoUpdateWhenIdle: boolean;
             automatic: boolean;
             checkError?: string;
+            /** @enum {string} */
+            checkState?: "idle" | "checking" | "queued";
             /** Format: int64 */
             checkedAt: number;
             /** Format: int64 */
@@ -7442,6 +7444,8 @@ export interface components {
             lastTag?: string;
             /** @enum {string} */
             mode: "pinned" | "systemd" | "asb";
+            /** Format: int64 */
+            nextCheckAt?: number;
             offeredTag: string;
             /** @enum {string} */
             phase: "idle" | "pending" | "deferred" | "preparing" | "switching";

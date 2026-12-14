@@ -41,17 +41,23 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 			updateError(w, r, daemonupdate.ErrInvalid)
 			return
 		}
-		var policy *bool
+		var err error
 		switch in.Action {
+		case "check":
+			if in.OfferedTag != "" {
+				err = daemonupdate.ErrInvalid
+			} else {
+				err = c.Service.CheckNow(r.Context(), in.HostID, in.RequestID)
+			}
 		case "apply":
+			err = c.Service.Request(r.Context(), in.HostID, in.RequestID, in.OfferedTag, nil)
 		case "enable-auto", "disable-auto":
 			enabled := in.Action == "enable-auto"
-			policy = &enabled
+			err = c.Service.Request(r.Context(), in.HostID, in.RequestID, in.OfferedTag, &enabled)
 		default:
-			updateError(w, r, daemonupdate.ErrInvalid)
-			return
+			err = daemonupdate.ErrInvalid
 		}
-		if err := c.Service.Request(r.Context(), in.HostID, in.RequestID, in.OfferedTag, policy); err != nil {
+		if err != nil {
 			updateError(w, r, err)
 			return
 		}
@@ -60,7 +66,14 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c DaemonUpdateController) status(st daemonupdate.State) DaemonUpdateStatus {
-	return DaemonUpdateStatus{HostID: c.HostID, Mode: st.Mode, InstalledTag: st.Current, OfferedTag: st.Offered.Tag,
+	checkState := "idle"
+	if st.Checking || st.CheckQueued && st.Mode == daemonupdate.Bare {
+		checkState = "checking"
+	} else if st.CheckQueued {
+		checkState = "queued"
+	}
+	return DaemonUpdateStatus{CheckState: checkState, NextCheckAt: st.NextCheckAt(),
+		HostID: c.HostID, Mode: st.Mode, InstalledTag: st.Current, OfferedTag: st.Offered.Tag,
 		CheckedAt: st.CheckedAt, CheckError: st.CheckError, AutoUpdateWhenIdle: st.Auto, Phase: st.Phase, Reason: st.Reason, RequestID: st.RequestID,
 		Automatic: st.Automatic, LastResult: st.LastResult, LastTag: st.LastTag, FinishedAt: st.FinishedAt}
 }

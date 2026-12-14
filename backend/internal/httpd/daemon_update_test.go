@@ -65,6 +65,14 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	check(lan.handler, "/shutdown", token, "{}", "", "host", 404)
 	check(router, internal, "", poll, "https://invalid", "host", 403)
 	check(router, internal, "", poll, "", "host", 200)
+	const discover = `{"hostId":"host","requestId":"fresh","action":"check","offeredTag":""}`
+	check(router, path, token, discover, "", "host", 403)
+	check(lan.handler, path, "shared", discover, "", "host", 403)
+	check(lan.handler, path, token, discover, "", "other", 421)
+	check(lan.handler, path, token, strings.Replace(discover, `"offeredTag":""`, `"offeredTag":"v1.2.0"`, 1), "", "host", 400)
+	require.False(t, svc.Status().CheckQueued)
+	check(lan.handler, path, token, discover, "", "host", 200)
+	require.True(t, svc.Status().CheckQueued)
 	require.False(t, svc.Status().Auto)
 	check(lan.handler, path, token, "", "", "host", 200)
 	check(lan.handler, path, token, policy, "", "host", 200)
@@ -121,7 +129,15 @@ func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
 	tag := "v2.0.0"
 	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: tag, Version: "2.0.0", Channel: "stable", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), ReleaseNotes: "Changes", Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v2.0.0-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
 	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
-	post(true, daemonupdate.HostMessage{Action: "publish", HostID: "host", Feed: &feed})
+	check := map[string]string{"action": "check", "hostId": "host", "requestId": "lookup", "offeredTag": ""}
+	require.Equal(t, "queued", post(false, check)["checkState"])
+	restart()
+	require.Equal(t, "queued", post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})["checkState"])
+	published := post(true, daemonupdate.HostMessage{Action: "publish", HostID: "host", Feed: &feed})
+	require.Equal(t, "idle", published["checkState"])
+	require.Equal(t, float64(1800000), published["nextCheckAt"].(float64)-published["checkedAt"].(float64))
+	require.Equal(t, "idle", post(false, check)["phase"])
+	require.Equal(t, "idle", post(false, check)["checkState"])
 	request := map[string]string{"action": "apply", "hostId": "host", "requestId": "paired", "offeredTag": tag}
 	require.Equal(t, "pending", post(false, request)["phase"])
 	poll := post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})

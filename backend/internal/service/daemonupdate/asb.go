@@ -32,6 +32,7 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 		if st.pending() {
 			return ErrConflict
 		}
+		st.CheckFailedAt, st.CheckQueued = s.cfg.Now().UnixMilli(), false
 		st.CheckError = "ASB release check failed. Check GitHub access and release metadata on the ASB host."
 		st.Offered = Offer{}
 		return s.save(ctx, st, "", "")
@@ -49,6 +50,7 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 				offer = selected
 			}
 		}
+		st.CheckFailedAt, st.CheckQueued = 0, false
 		st.Offered, st.CheckedAt, st.CheckError = offer, s.cfg.Now().UnixMilli(), ""
 		// The local CLI supplies the same verified feed as a scheduled
 		// check. Bind its explicit request atomically to this selection.

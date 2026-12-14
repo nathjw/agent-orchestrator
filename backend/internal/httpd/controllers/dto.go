@@ -4844,6 +4844,8 @@ type DaemonUpdateStatus struct {
 	OfferedTag         string `json:"offeredTag"`
 	CheckedAt          int64  `json:"checkedAt"`
 	CheckError         string `json:"checkError,omitempty"`
+	CheckState         string `json:"checkState,omitempty" enum:"idle,checking,queued"`
+	NextCheckAt        int64  `json:"nextCheckAt,omitempty"`
 	AutoUpdateWhenIdle bool   `json:"autoUpdateWhenIdle"`
 	Phase              string `json:"phase" enum:"idle,pending,deferred,preparing,switching"`
 	Reason             string `json:"reason,omitempty"`
@@ -4859,5 +4861,5 @@ type DaemonUpdateRequest struct {
 	HostID     string `json:"hostId"`
 	RequestID  string `json:"requestId"`
 	OfferedTag string `json:"offeredTag"`
-	Action     string `json:"action" enum:"apply,enable-auto,disable-auto"`
+	Action     string `json:"action" enum:"check,apply,enable-auto,disable-auto"`
 }
