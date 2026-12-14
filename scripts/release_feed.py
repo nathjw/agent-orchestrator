@@ -56,7 +56,7 @@ def feeds(manifests):
         feed = {"formatVersion": 1, "publisher": PUBLISHER, "component": component,
                 "tag": tag, "version": info["version"], "channel": channel(tag),
                 "sourceCommit": info["sourceCommit"], "apiCompatibility": API,
-                "releaseNotes": f"Orchestrator {component} {tag}. Installation instructions are included.",
+                "releaseNotes": f"Agent Orchestrator {component} {tag}. Installation instructions are included.",
                 "targets": targets}
         if component == "daemon":
             feed["schemaCompatibility"] = info["schemaCompatibility"]
