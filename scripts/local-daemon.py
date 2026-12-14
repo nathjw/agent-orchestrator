@@ -516,6 +516,10 @@ def deploy(root, service, bundle, previous, old_metadata, was_active, timeout, r
 
     with startup_guard(service) as guard:
         try:
+            # Loading the guard also applies pending unit edits. Recheck before
+            # entering the transaction, whose error handler can itself issue a stop.
+            if preflight(root, service) != (previous, old_metadata, was_active):
+                raise ValueError("Local daemon installation or service state changed during deployment")
             record("stopping", release=str(release), compatibility=metadata["compatibility"])
         except BaseException:
             guard.unlink()

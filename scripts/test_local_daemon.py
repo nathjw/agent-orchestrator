@@ -228,6 +228,7 @@ class DeploymentTests(unittest.TestCase):
             raise KeyboardInterrupt()
 
         del self.metadata["compatibility"]
+        local.write_json(self.old / "resources/asb-bundle.json", self.metadata)
         with patch.object(local, "switch", side_effect=interrupt):
             with self.assertRaisesRegex(ValueError, "service left stopped"):
                 self.deploy(self.bundle())
@@ -326,6 +327,30 @@ class DeploymentTests(unittest.TestCase):
             with local.startup_guard("ao-host.service"):
                 self.fail("A later deployment replaced an unresolved guard")
         self.assertEqual(subprocess.run(argv).returncode, 1)
+
+    def test_reload_revalidates_service_before_stop_and_removes_guard_on_refusal(self):
+        original = local.command
+        for field, value, reason in (("KillMode", "control-group", "KillMode=process"),
+                                     ("ExecStart", "{ path=/foreign/ao ; }", "does not belong"),
+                                     ("FragmentPath", "/foreign/ao-host.service", "does not belong"),
+                                     ("ActiveState", "inactive", "changed")):
+            with self.subTest(field=field), patch.dict(self.unit):
+                reloads = []
+
+                def command(args, **kwargs):
+                    if args == ["systemctl", "--user", "daemon-reload"]:
+                        reloads.append(self.guard.exists())
+                        self.unit[field] = value
+                    return original(args, **kwargs)
+
+                with patch.object(local, "command", side_effect=command):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        local.main(["--bundle", str(self.bundle())])
+                self.assertEqual(reloads, [True, False])
+                self.assertFalse(self.guard.exists())
+                self.assertFalse((self.root / "update-status.json").exists())
+                self.assertEqual((self.root / "current").resolve(), self.old)
+                self.assertEqual(self.actions, [])
 
     def test_ignored_guard_aborts_before_stopping_service(self):
         with patch.object(local, "command", return_value="ao commit " + NEW):
