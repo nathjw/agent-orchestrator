@@ -3,6 +3,7 @@ package daemonupdate
 import (
 	"context"
 
+	"github.com/google/uuid"
 	"golang.org/x/mod/semver"
 )
 
@@ -27,7 +28,14 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 	switch m.Action {
 	case "poll":
 		return nil
-	case "publish":
+	case "check-failed":
+		if st.pending() {
+			return ErrConflict
+		}
+		st.CheckError = "ASB release check failed. Check GitHub access and release metadata on the ASB host."
+		st.Offered = Offer{}
+		return s.save(ctx, st, "", "")
+	case "publish", "apply":
 		if st.pending() {
 			return ErrConflict
 		}
@@ -41,7 +49,15 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 				offer = selected
 			}
 		}
-		st.Offered, st.CheckedAt = offer, s.cfg.Now().UnixMilli()
+		st.Offered, st.CheckedAt, st.CheckError = offer, s.cfg.Now().UnixMilli(), ""
+		// The local CLI supplies the same verified feed as a scheduled
+		// check. Bind its explicit request atomically to this selection.
+		if m.Action == "apply" {
+			if offer.Tag == "" {
+				return ErrConflict
+			}
+			st.begin(uuid.NewString(), false)
+		}
 		if err := s.save(ctx, st, "", ""); err != nil {
 			return err
 		}

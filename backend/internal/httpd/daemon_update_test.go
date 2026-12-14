@@ -1,6 +1,9 @@
 package httpd
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,4 +78,67 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	_, _, err = devices.Revoke(device.ID)
 	require.NoError(t, err)
 	check(lan.handler, path, token, policy, "", "host", 401)
+}
+
+func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
+	ctx := t.Context()
+	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(t.TempDir()))
+	require.NoError(t, err)
+	_, token, err := devices.Issue("desktop", "linux", time.Now())
+	require.NoError(t, err)
+	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blocker: func(context.Context) string { return "" }}
+	var primary, paired http.Handler
+	restart := func() {
+		cfg.Gate = new(dispatch.Gate)
+		svc, err := daemonupdate.New(ctx, cfg)
+		require.NoError(t, err)
+		primary = NewRouterWithControl(config.Config{}, nil, nil, APIDeps{HostID: "host", DaemonUpdate: svc, DispatchGate: cfg.Gate}, ControlDeps{})
+		lan := NewMobileLAN(primary, "host", 0, nil)
+		lan.UseDeviceCredentials(devices, nil)
+		paired = lan.handler
+	}
+	restart()
+	post := func(local bool, body any) map[string]any {
+		t.Helper()
+		data, err := json.Marshal(body)
+		require.NoError(t, err)
+		router, path := primary, "/internal/daemon-update"
+		if !local {
+			router, path = paired, "/api/v1/daemon-update"
+		}
+		req := httptest.NewRequest("POST", "http://127.0.0.1"+path, bytes.NewReader(data))
+		if !local {
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-AO-Expected-Host-ID", "host")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		require.Equal(t, 200, w.Code, w.Body.String())
+		var reply map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reply))
+		return reply
+	}
+	tag := "v2.0.0"
+	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: tag, Version: "2.0.0", Channel: "stable", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), ReleaseNotes: "Changes", Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v2.0.0-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
+	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
+	post(true, daemonupdate.HostMessage{Action: "publish", HostID: "host", Feed: &feed})
+	request := map[string]string{"action": "apply", "hostId": "host", "requestId": "paired", "offeredTag": tag}
+	require.Equal(t, "pending", post(false, request)["phase"])
+	poll := post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})
+	require.Equal(t, false, poll["autoUpdateWhenIdle"])
+	require.Equal(t, feed.Targets[0].SHA256, poll["sha256"])
+	msg := daemonupdate.HostMessage{Action: "claim", HostID: "host", Transaction: poll["transaction"].(string), Tag: tag}
+	require.Equal(t, "switching", post(true, msg)["phase"])
+	require.False(t, cfg.Gate.Enter())
+	cfg.Installed = daemonupdate.Offer{Tag: tag, Commit: feed.SourceCommit, Schema: feed.SchemaCompatibility}
+	restart()
+	require.False(t, cfg.Gate.Enter())
+	msg.Action, msg.Result = "result", "ready"
+	post(true, msg)
+	require.True(t, cfg.Gate.Enter())
+	cfg.Gate.Leave()
+	again := post(false, request)
+	require.Equal(t, "idle", again["phase"])
+	require.Equal(t, "ready", again["lastResult"])
+	require.Equal(t, tag, again["installedTag"])
 }

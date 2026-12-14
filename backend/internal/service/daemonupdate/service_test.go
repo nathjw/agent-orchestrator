@@ -362,3 +362,61 @@ func TestASBClaimSurvivesModeMismatch(t *testing.T) {
 	require.True(t, c.Gate.Enter())
 	c.Gate.Leave()
 }
+
+func TestASBHostCLIAndCheckFailures(t *testing.T) {
+	c, _ := setup(t)
+	now := time.Unix(12345, 0)
+	c.Mode, c.Installer, c.Now = ASB, nil, func() time.Time { return now }
+	s := start(t, c)
+	feed := testFeed("v2.0.0")
+	send := func(action string, f *Feed) error {
+		return s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: action, Feed: f})
+	}
+	require.NoError(t, send("publish", &feed))
+	require.Equal(t, "idle", s.Status().Phase)
+	now = now.Add(9 * time.Hour)
+	require.Contains(t, s.Status().CheckError, "stale")
+	require.NoError(t, send("check-failed", nil))
+	require.Contains(t, s.Status().CheckError, "GitHub")
+	require.Empty(t, s.Status().Offered)
+	require.ErrorIs(t, send("apply", nil), ErrConflict)
+	require.NoError(t, send("apply", &feed))
+	st := s.Status()
+	require.Empty(t, st.CheckError)
+	require.False(t, st.Auto)
+	require.False(t, st.Automatic)
+	require.Equal(t, "pending", st.Phase)
+	require.ErrorIs(t, send("apply", &feed), ErrConflict)
+	require.ErrorIs(t, send("check-failed", nil), ErrConflict)
+	require.NoError(t, s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: "claim", Tag: feed.Tag, Transaction: st.Transaction}))
+	require.False(t, c.Gate.Enter())
+}
+
+func TestASBAutoWithoutClientAfterRestart(t *testing.T) {
+	c, _ := setup(t)
+	c.Mode, c.Installer = ASB, nil
+	s := start(t, c)
+	enabled := true
+	require.NoError(t, s.Request(t.Context(), c.HostID, "opt-in", "", &enabled))
+	// No device participates after the policy is saved.
+	s = start(t, c)
+	feed := testFeed("v2.0.0")
+	require.NoError(t, s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}))
+	s.step(t.Context())
+	st := s.Status()
+	require.True(t, st.Automatic)
+	require.Equal(t, st.Transaction, st.RequestID)
+	msg := HostMessage{HostID: c.HostID, Action: "claim", Tag: feed.Tag, Transaction: st.Transaction}
+	require.NoError(t, s.Host(t.Context(), msg))
+	require.False(t, c.Gate.Enter())
+	c.Gate = new(dispatch.Gate)
+	c.Installed = st.Offered
+	s = start(t, c)
+	msg.Action, msg.Result = "result", "ready"
+	require.NoError(t, s.Host(t.Context(), msg))
+	require.True(t, c.Gate.Enter())
+	c.Gate.Leave()
+	s.step(t.Context())
+	require.Equal(t, "idle", s.Status().Phase)
+	require.Equal(t, "ready", s.Status().LastResult)
+}
