@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This is a private hard fork. Maintain the thin Electron client and independently managed remote daemon. Do not preserve unused upstream code or historical compatibility merely to keep an upstream merge path.
+This is an independent hard fork of Orchestrator.inc. Maintain the thin Electron client and independently managed remote daemon. Do not preserve unused upstream code or historical compatibility merely to keep an upstream merge path.
 
 Read [README.md](README.md), [architecture](docs/architecture.md), and the relevant guide before changing behavior. Current setup and verification commands are in [development](docs/development.md); host deployment is in [operations](docs/operations.md).
 
