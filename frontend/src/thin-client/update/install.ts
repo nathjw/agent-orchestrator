@@ -75,6 +75,29 @@ export function parseVersions(versions: string) {
 	return lines[0];
 }
 
+export type Transaction = { id: string; parent: number; original: string; tag: string };
+
+export function workDirectory(root: string, id: string) {
+	return join(root, ".activate-" + id);
+}
+
+export async function readTransaction(root: string): Promise<Transaction | undefined> {
+	const lock = join(root, ".activate");
+	const stat = await lstat(lock, { bigint: true }).catch(error => {
+		if (error.code !== "ENOENT") throw error;
+	});
+	// Both manual installers own directories. Never recover those as updates.
+	if (!stat?.isFile()) return;
+	const tx = JSON.parse(await readFile(lock, "utf8"));
+	check(typeof tx.id === "string" && /^[a-f0-9-]{36}$/.test(tx.id) && Number.isSafeInteger(tx.parent) && tx.parent > 0);
+	check(compareStable(tx.tag, parseVersions(tx.original)) > 0);
+	const work = workDirectory(root, tx.id);
+	await plain(work, true);
+	const journal = await lstat(join(work, "update.json"), { bigint: true });
+	check(journal.isFile() && stat.dev === journal.dev && stat.ino === journal.ino);
+	return tx;
+}
+
 export async function installation(version: string, execPath = process.execPath, home = homedir()): Promise<Installation> {
 	const root = join(home, ".ao/client");
 	check(process.env.AO_MANAGED_CLIENT_ROOT && resolve(process.env.AO_MANAGED_CLIENT_ROOT) === root);
@@ -97,8 +120,8 @@ export async function installation(version: string, execPath = process.execPath,
 		// committed. All subsequent operations use the confirmed pair.
 		const id = process.env.AO_CLIENT_ATTEMPT;
 		check(id && /^[a-f0-9-]{36}$/.test(id) && compareStable(current, active) > 0);
-		const tx = JSON.parse(await readFile(join(root, ".activate", "update.json"), "utf8"));
-		check(tx.id === id && tx.original === versions && tx.tag === current);
+		const tx = await readTransaction(root);
+		check(tx?.id === id && tx.original === versions && tx.tag === current);
 		check(await exists(join(root, "releases", current, ".update-" + id)));
 		versions = current + "\n" + active + "\n";
 	}

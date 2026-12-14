@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { exists, installation, parseVersions, removeTree, type Installation } from "./install";
+import {
+	exists, installation, parseVersions, readTransaction, removeTree, workDirectory, type Installation, type Transaction,
+} from "./install";
 import { launch, startMonitor } from "./native";
 import { check, compareStable } from "./releases";
-
-type Transaction = { id: string; parent: number; original: string; tag: string };
 
 function alive(pid: number) {
 	try {
@@ -30,37 +30,32 @@ async function move(from: string, to: string) {
 	}
 }
 
-async function readTransaction(lock: string): Promise<Transaction> {
-	const tx = JSON.parse(await readFile(join(lock, "update.json"), "utf8"));
-	check(typeof tx.id === "string" && /^[a-f0-9-]{36}$/.test(tx.id) && Number.isSafeInteger(tx.parent) && tx.parent > 0);
-	check(compareStable(tx.tag, parseVersions(tx.original)) > 0);
-	return tx;
-}
-
 function switched(tx: Transaction) {
 	return tx.tag + "\n" + parseVersions(tx.original) + "\n";
 }
 
-async function pointer(root: string, versions: string) {
-	const temp = join(root, ".activate", randomUUID());
+async function pointer(root: string, work: string, versions: string) {
+	const temp = join(work, randomUUID());
 	await writeFile(temp, versions, { flag: "wx", flush: true });
 	await move(temp, join(root, "versions"));
 }
 
 async function finish(root: string, tx: Transaction, success: boolean) {
-	const lock = join(root, ".activate");
-	check((await readTransaction(lock)).id === tx.id);
+	const work = workDirectory(root, tx.id);
+	check((await readTransaction(root))?.id === tx.id);
 	const versions = await readFile(join(root, "versions"), "utf8");
-	check(versions === switched(tx) || (!success && versions === tx.original));
-	if (!success) {
-		if (versions !== tx.original) await pointer(root, tx.original);
-		// Move only our own failed package, never an installed/unrelated tag.
-		const failed = join(root, "releases", tx.tag);
-		if (await exists(join(failed, ".update-" + tx.id))) await move(failed, join(lock, "failed"));
+	const candidate = join(root, "releases", tx.tag);
+	if (success) {
+		check(versions === switched(tx));
+	} else if (await exists(join(candidate, ".update-" + tx.id))) {
+		// Until our package moves into place, the journal may still be
+		// awaiting revalidation against a newer manual installation.
+		check(versions === switched(tx) || versions === tx.original);
+		if (versions !== tx.original) await pointer(root, work, tx.original);
+		await move(candidate, join(work, "failed"));
 	}
-	const retired = join(root, ".finished-" + tx.id);
-	await move(lock, retired);
-	await removeTree(retired);
+	await unlink(join(root, ".activate"));
+	await removeTree(work);
 }
 
 async function waitFor(file: string, alive: () => boolean, timeout: number) {
@@ -80,17 +75,21 @@ export async function activate(install: Installation, tag: string, folder: strin
 	const tx = { id: randomUUID(), parent: process.pid, original, tag };
 	const lock = join(root, ".activate");
 	const destination = join(root, "releases", tag);
-	await mkdir(lock);
+	const work = workDirectory(root, tx.id);
+	await mkdir(work);
 	try {
-		const latest = await installation(current.slice(1));
-		check(latest.versions === original && latest.access === install.access && !await exists(destination));
-		await writeFile(join(lock, "update.json"), JSON.stringify(tx), { flag: "wx", flush: true });
+		// Publish a flushed journal and acquire the lock in one no-replace
+		// operation. A directory rename could replace an empty installer lock.
+		const journal = join(work, "update.json");
+		await writeFile(journal, JSON.stringify(tx), { flag: "wx", flush: true });
+		await link(journal, lock);
 	} catch (error) {
-		await rm(join(lock, "update.json"), { force: true });
-		await rmdir(lock);
+		await removeTree(work);
 		throw error;
 	}
 	try {
+		const latest = await installation(current.slice(1));
+		check(latest.versions === original && latest.access === install.access && !await exists(destination));
 		await writeFile(join(folder, ".update-" + tx.id), "", { flag: "wx" });
 		await move(folder, destination);
 		const child = startMonitor(root, tx.id);
@@ -98,14 +97,14 @@ export async function activate(install: Installation, tag: string, folder: strin
 		child.once("error", () => { running = false; });
 		child.once("exit", () => { running = false; });
 		child.unref();
-		check(await waitFor(join(lock, "monitor"), () => running, 20_000) && running);
+		check(await waitFor(join(work, "monitor"), () => running, 20_000) && running);
 	} catch (error) {
 		await finish(root, tx, false);
 		throw error;
 	}
 }
 
-async function runTrial(root: string, lock: string, tx: Transaction) {
+async function runTrial(root: string, work: string, tx: Transaction) {
 	// The shortcut must remain bootable even if the monitor or machine
 	// dies. Only commit versions after a successful renderer handoff.
 	const child = launch(root, { tag: tx.tag, id: tx.id });
@@ -119,11 +118,11 @@ async function runTrial(root: string, lock: string, tx: Transaction) {
 		child.on("error", () => { if (!child.pid) done(); });
 	});
 	try {
-		if (await waitFor(join(lock, "ready"), () => running, 60_000) && running) {
-			check(await readFile(join(lock, "ready"), "utf8") === tx.id);
+		if (await waitFor(join(work, "ready"), () => running, 60_000) && running) {
+			check(await readFile(join(work, "ready"), "utf8") === tx.id);
 			check(await readFile(join(root, "versions"), "utf8") === tx.original);
 			check(running);
-			await pointer(root, switched(tx));
+			await pointer(root, work, switched(tx));
 			ready = true;
 			child.unref();
 		}
@@ -138,19 +137,19 @@ async function runTrial(root: string, lock: string, tx: Transaction) {
 
 export async function monitor(install: Installation, id: string) {
 	const { root } = install;
-	const lock = join(root, ".activate");
-	const tx = await readTransaction(lock);
-	check(tx.id === id && tx.original === install.versions && alive(tx.parent));
-	await writeFile(join(lock, "monitor"), String(process.pid), { flag: "wx" });
+	const tx = await readTransaction(root);
+	check(tx?.id === id && tx.original === install.versions && alive(tx.parent));
+	const work = workDirectory(root, id);
+	await writeFile(join(work, "monitor"), String(process.pid), { flag: "wx" });
 	// Wait for all profile and single-instance handles to be released.
 	for (let i = 0; alive(tx.parent); i++) {
-		if (i === 300 || !await exists(lock)) return;
+		if (i === 300 || !await exists(work)) return;
 		await delay(100);
 	}
 	let ready = false;
 	try {
-		check((await readTransaction(lock)).id === id && await readFile(join(root, "versions"), "utf8") === tx.original);
-		ready = await runTrial(root, lock, tx);
+		check((await readTransaction(root))?.id === id && await readFile(join(root, "versions"), "utf8") === tx.original);
+		ready = await runTrial(root, work, tx);
 	} finally {
 		// Windows can keep files locked even after the launcher exits. Once
 		// the pointer is restored, cleanup must not prevent recovery.
@@ -170,15 +169,15 @@ export async function monitor(install: Installation, id: string) {
 // journal either side of the atomic pointer change. Never break installer locks.
 export async function acknowledge(install: Installation) {
 	const { root, versions } = install;
-	const lock = join(root, ".activate");
-	if (!await exists(join(lock, "update.json"))) return process.env.AO_CLIENT_ATTEMPT === "retry";
-	const tx = await readTransaction(lock);
-	const file = join(lock, "monitor");
+	const tx = await readTransaction(root);
+	if (!tx) return process.env.AO_CLIENT_ATTEMPT === "retry";
+	const work = workDirectory(root, tx.id);
+	const file = join(work, "monitor");
 	const pid = await exists(file) ? Number(await readFile(file, "utf8")) : undefined;
 	if (versions === switched(tx) && process.env.AO_CLIENT_ATTEMPT === tx.id) {
-		const pending = join(lock, "ready-" + tx.id);
+		const pending = join(work, "ready-" + tx.id);
 		await writeFile(pending, tx.id, { flag: "wx" });
-		await move(pending, join(lock, "ready"));
+		await move(pending, join(work, "ready"));
 		// Keep the window hidden and the protected snapshot intact until
 		// the monitor has made this release the stable launch target.
 		const deadline = Date.now() + 10_000;

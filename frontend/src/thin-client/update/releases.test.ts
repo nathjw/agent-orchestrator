@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installation, parseVersions, stage, type Installation } from "./install";
+import { installation, parseVersions, stage, workDirectory, type Installation } from "./install";
 import { compareStable, parseFeed, publisher, resolveRelease } from "./releases";
 import * as native from "./native";
 
@@ -150,8 +150,10 @@ it.skipIf(process.platform !== "linux")("only admits an unconfirmed package for 
 	await writeFile(join(root, "launch"), "launcher");
 	await writeFile(join(root, "install.json"), JSON.stringify({ formatVersion: 1, publisher, managedBy: "ao-client", channel: "stable", target, access: "public" }));
 	await writeFile(join(folder, "ao-client.json"), encoded(feed));
-	await mkdir(join(root, ".activate"));
-	await writeFile(join(root, ".activate/update.json"), JSON.stringify({ id, tag, original, parent: 42 }));
+	const work = workDirectory(root, id);
+	await mkdir(work);
+	await writeFile(join(work, "update.json"), JSON.stringify({ id, tag, original, parent: 42 }));
+	await link(join(work, "update.json"), join(root, ".activate"));
 	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", root);
 	vi.stubEnv("AO_CLIENT_ATTEMPT", id);
 	await expect(installation(identity.version, exe, scratch)).rejects.toThrow();

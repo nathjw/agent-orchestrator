@@ -54,8 +54,11 @@ The shortcut uses `launch` or `launch.cmd` and sets `AO_MANAGED_CLIENT_ROOT`.
 Source launchers and manual extracts stay separate.
 
 The client checks the archive size and SHA-256 against the feed and sidecars,
-then validates the extracted build before activation. The previous client holds
-`.activate` and monitors the trial launch from a separate Electron profile.
+then validates the extracted build before activation. The client writes and
+flushes a private journal before acquiring `.activate` with a hard link.
+This publishes the complete journal without replacing a manual installer's
+lock directory. On filesystems without hard links, use the manual installer.
+The previous client monitors the trial launch from a separate Electron profile.
 The shortcut keeps starting the working version until the new UI mounts and
 restores drafts. Only then does the monitor switch `versions` and let the
 new window open. If startup fails, the monitor waits for the trial to exit

@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { link, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -37,9 +38,15 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
+async function publishJournal() {
+	const work = managed.workDirectory(root, id);
+	await mkdir(work);
+	await writeFile(join(work, "update.json"), JSON.stringify({ id, original, tag, parent: 123 }));
+	await link(join(work, "update.json"), lock);
+}
+
 async function interrupted() {
-	await mkdir(lock);
-	await writeFile(join(lock, "update.json"), JSON.stringify({ id, original, tag, parent: 123 }));
+	await publishJournal();
 	await mkdir(destination);
 	await writeFile(join(destination, ".update-" + id), "");
 }
@@ -149,7 +156,7 @@ it("awaits the trial desktop's exit after a timeout before launching the previou
 
 it("recovers via the stable shortcut when the monitor disappears and the candidate exits before mount", async () => {
 	await interrupted();
-	await writeFile(join(lock, "monitor"), "456");
+	await writeFile(join(managed.workDirectory(root, id), "monitor"), "456");
 	// Power was lost with the trial staged and no renderer acknowledgement.
 	// On the next launch only the old desktop gets a chance to run.
 	const active = managed.parseVersions(await readFile(join(root, "versions"), "utf8"));
@@ -159,4 +166,51 @@ it("recovers via the stable shortcut when the monitor disappears and the candida
 	expect(await managed.exists(lock)).toBe(false);
 	expect(await managed.exists(destination)).toBe(false);
 	expect(await readFile(join(root, "versions"), "utf8")).toBe(original);
+});
+
+it("leaves interrupted private writes unpublished and acquires a complete journal before rechecking", async () => {
+	const partial = join(root, ".activate-" + id);
+	await mkdir(partial);
+	await writeFile(join(partial, "update.json"), '{"id":');
+	expect(await acknowledge(install)).toBe(false);
+	expect(await managed.exists(lock)).toBe(false);
+
+	const folder = join(root, "stage");
+	await mkdir(folder);
+	vi.mocked(managed.installation).mockImplementationOnce(async () => {
+		expect(await managed.readTransaction(root)).toMatchObject({ original, tag, parent: process.pid });
+		await expect(mkdir(lock)).rejects.toMatchObject({ code: "EEXIST" });
+		return install;
+	});
+	vi.mocked(native.startMonitor).mockImplementationOnce((base, attempt) => {
+		writeFileSync(join(base, ".activate-" + attempt, "monitor"), "123");
+		return child();
+	});
+	await activate(install, tag, folder);
+	expect(native.startMonitor).toHaveBeenCalledOnce();
+	expect(await acknowledge(install)).toBe(true);
+	expect(await managed.exists(lock)).toBe(false);
+	expect(await readFile(join(partial, "update.json"), "utf8")).toBe('{"id":');
+});
+
+it("recovers an interruption immediately after publication without consuming a manual lock", async () => {
+	await publishJournal();
+	expect(await acknowledge(install)).toBe(true);
+	expect(await managed.exists(managed.workDirectory(root, id))).toBe(false);
+	await mkdir(lock);
+	expect(await acknowledge(install)).toBe(false);
+	await expect(activate(install, tag, root)).rejects.toThrow();
+	expect(await managed.exists(lock)).toBe(true);
+	expect(managed.installation).not.toHaveBeenCalled();
+});
+
+it("releases a journal interrupted during revalidation without reverting a newer manual install", async () => {
+	const versions = "v2.0.0\nv1.9.0\n";
+	await writeFile(join(root, "versions"), versions);
+	await mkdir(destination);
+	await publishJournal();
+	expect(await acknowledge({ ...install, versions, current: "v2.0.0" })).toBe(true);
+	expect(await readFile(join(root, "versions"), "utf8")).toBe(versions);
+	expect(await managed.exists(destination)).toBe(true);
+	expect(await managed.exists(lock)).toBe(false);
 });
