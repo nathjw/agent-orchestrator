@@ -458,7 +458,7 @@ let daemonRestarting = false;
 let lostPolicyRequest;
 const daemonUpdates = process.env.AO_THIN_SMOKE_DAEMON_UPDATE_ONLY === "1" && {
 	hostId: "smoke-asb", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "asb",
-	checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: true,
+	checkState: "idle", nextCheckAt: Date.now() + 1_800_000, checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: true,
 };
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
@@ -484,8 +484,14 @@ const server = createServer(async (req, res) => {
 		if (req.method === "POST") {
 			const { hostId, action, offeredTag, requestId } = await readBody(req);
 			assert.equal(hostId, daemonUpdates.hostId);
-			assert.equal(offeredTag, daemonUpdates.offeredTag);
 			assert.ok(requestId);
+			if (action === "check") {
+				assert.equal(offeredTag, "");
+				daemonUpdates.checkState = "queued";
+				delete daemonUpdates.nextCheckAt;
+				return send(daemonUpdates);
+			}
+			assert.equal(offeredTag, daemonUpdates.offeredTag);
 			if (action === "disable-auto") {
 				if (!lostPolicyRequest) {
 					lostPolicyRequest = requestId;
@@ -1219,6 +1225,26 @@ try {
 		await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible();
 		await openSettings();
 		await page.screenshot({ path: join(evidence, "empty-host-appearance.png") });
+		if (daemonUpdates && process.env.AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE !== "1") {
+			await openSettings("Client updates");
+			await expect(page.getByText(/Unmanaged installation/)).toBeVisible();
+			await expect(page.getByRole("button", { name: "Check for updates now" })).toBeDisabled();
+			await page.screenshot({ path: join(evidence, "client-settings-after.png") });
+			// Exercise the live Settings subscription with fixture events only.
+			// The test package stays unmanaged and never contacts GitHub.
+			const report = status => app.evaluate(({ BrowserWindow }, value) => {
+				BrowserWindow.getAllWindows()[0].webContents.send("thin:update:statusChanged", value);
+			}, { mode: "managed", installedTag: "v0.1.1", ...status });
+			await report({ error: "login", nextCheckAt: Date.now() + 60_000 });
+			await expect(page.getByText(/gh auth login/)).toBeVisible();
+			await page.screenshot({ path: join(evidence, "client-login-after.png") });
+			await report({ checking: true });
+			await expect(page.getByText("Checking for updates…")).toBeVisible();
+			await page.screenshot({ path: join(evidence, "client-checking-after.png") });
+			await report({ checkedAt: Date.now(), nextCheckAt: Date.now() + 1_800_000, offeredTag: "v0.1.2" });
+			await expect(page.getByText(/Available v0.1.2/)).toBeVisible();
+			await page.screenshot({ path: join(evidence, "client-available-after.png") });
+		}
 		await page.getByRole("dialog").getByRole("button", { name: "Remote hosts", exact: true }).click();
 		await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
 		await expect(page.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
@@ -1297,6 +1323,16 @@ try {
 		await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 		await capture("settings");
 		if (!baseline) {
+			const check = dialog.getByRole("button", { name: "Check for updates now" });
+			await check.click();
+			await expect(dialog).toContainText("Check queued");
+			await expect(check).toBeDisabled();
+			await capture("queued");
+			assert.equal(daemonUpdates.autoUpdateWhenIdle, true);
+			assert.equal(daemonUpdates.phase, "idle");
+			Object.assign(daemonUpdates, { checkState: "idle", checkedAt: Date.now(), nextCheckAt: Date.now() + 1_800_000 });
+			await dialog.getByRole("button", { name: "Refresh" }).click();
+			await expect(check).toBeEnabled();
 			const policy = dialog.getByRole("switch", { name: "Auto-update when idle" });
 			const manage = page.getByRole("button", { name: "Manage", exact: true });
 			await policy.click();

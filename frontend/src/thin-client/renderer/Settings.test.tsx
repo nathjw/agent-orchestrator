@@ -10,7 +10,7 @@ beforeEach(() => {
 	localStorage.clear();
 	useUiStore.setState({ settingsModal: null, themePreference: "system" });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(() => { cleanup(); delete aoBridge.app.clientUpdate; vi.restoreAllMocks(); localStorage.clear(); });
 
 function setup(hosts: Parameters<typeof ThinSettings>[0]["hosts"] = []) {
 	const onSaved = vi.fn();
@@ -18,12 +18,12 @@ function setup(hosts: Parameters<typeof ThinSettings>[0]["hosts"] = []) {
 	return { user: userEvent.setup(), onSaved };
 }
 
-it("opens desktop settings with only Appearance and Remote hosts, and applies appearance preferences", async () => {
+it("opens desktop settings with Appearance, Remote hosts and Client updates, and applies appearance preferences", async () => {
 	useUiStore.getState().openGlobalSettings("general");
 	const { user } = setup();
 	const dialog = screen.getByRole("dialog", { name: "Appearance" });
-	expect(dialog).toHaveAccessibleDescription("Manage appearance and remote hosts for this desktop.");
-	expect(within(dialog).getByRole("navigation")).toHaveTextContent("AppearanceRemote hosts");
+	expect(dialog).toHaveAccessibleDescription("Manage appearance, remote hosts and client updates for this desktop.");
+	expect(within(dialog).getByRole("navigation")).toHaveTextContent("AppearanceRemote hostsClient updates");
 	expect(within(dialog).queryByText("Project settings")).toBeNull();
 	await user.click(within(dialog).getByRole("button", { name: "dark" }));
 	expect(useUiStore.getState().themePreference).toBe("dark");
@@ -74,4 +74,34 @@ it("leaves host harness settings to their existing surface", () => {
 	expect(screen.queryByRole("dialog")).toBeNull();
 	act(() => useUiStore.getState().openGlobalSettings("remoteHosts"));
 	expect(screen.getByRole("dialog", { name: "Remote hosts" })).toBeVisible();
+});
+
+it("shows client discovery before pairing, including background failures and recovery", async () => {
+	let report!: (value: import("../../shared/client-update").ClientCheck) => void;
+	const initial = { mode: "managed" as const, installedTag: "v0.1.1" };
+	const bridge = {
+		status: vi.fn(async () => initial), onStatus: vi.fn(listener => { report = listener; return vi.fn(); }),
+		checkNow: vi.fn(async () => report({ ...initial, checking: true })),
+		onChange: vi.fn(), restoreDrafts: vi.fn(), ready: vi.fn(), later: vi.fn(), apply: vi.fn(),
+	};
+	aoBridge.app.clientUpdate = bridge;
+	useUiStore.getState().openGlobalSettings("general");
+	const { user } = setup();
+	await user.click(screen.getByRole("button", { name: "Client updates" }));
+	expect(await screen.findByText(/Last successful check · Never/)).toBeVisible();
+	expect(screen.getByText(/Desktop v0.1.1/)).toBeVisible();
+	act(() => report({ ...initial, error: "login", nextCheckAt: 5000 }));
+	expect(screen.getByText(/gh auth login/)).toBeVisible();
+	expect(screen.getByText(/Next retry/)).toBeVisible();
+	const check = screen.getByRole("button", { name: "Check for updates now" });
+	await user.click(check);
+	expect(screen.getByText(/Checking for updates/)).toBeVisible();
+	expect(check).toBeDisabled();
+	act(() => report({ ...initial, checkedAt: 5000, nextCheckAt: 6000 }));
+	expect(screen.getByText(/Up to date/)).toBeVisible();
+	expect(screen.getByText(/Next check/)).toBeVisible();
+	act(() => report({ ...initial, mode: "unmanaged" }));
+	expect(screen.getByText(/Unmanaged installation/)).toBeVisible();
+	expect(check).toBeDisabled();
+	expect(bridge.apply).not.toHaveBeenCalled();
 });

@@ -38,7 +38,8 @@ assert.match(main, /https:\/\/api\.github\.com\/repos\/nathanw-io\/agent-orchest
 assert.match(main, /--secure-storage/);
 assert.doesNotMatch(main, /shell:(!0|true)|electron-updater|daemon:(?:start|stop|restart)/);
 assert.deepEqual(preload.match(/thin:update:\w+/g)?.sort(),
-	["thin:update:apply", "thin:update:change", "thin:update:later", "thin:update:ready", "thin:update:restore"]);
+	["thin:update:apply", "thin:update:change", "thin:update:check", "thin:update:later", "thin:update:ready", "thin:update:restore",
+		"thin:update:status", "thin:update:statusChanged"]);
 assert.doesNotMatch(
 	preload,
 	/child_process|api\.github\.com|secure-storage|daemon:(?:start|stop|restart)|cloudCp:|browser:execute|exposeInMainWorld\([^)]*ipcRenderer/s,

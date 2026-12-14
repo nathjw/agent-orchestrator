@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, shell, webContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, protocol, safeStorage, session, shell, webContents } from "electron";
 import { open, readFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -111,6 +111,10 @@ void app.whenReady().then(async () => {
 	let restored = false;
 	let exiting = false;
 	const updater = install && new ClientUpdater(install, {
+		online: () => net.isOnline(),
+		report(status) {
+			for (const client of BrowserWindow.getAllWindows()) client.webContents.send("thin:update:statusChanged", status);
+		},
 		notify(state) {
 			for (const client of BrowserWindow.getAllWindows()) {
 				client.setEnabled(!updater?.busy);
@@ -169,6 +173,10 @@ void app.whenReady().then(async () => {
 		}
 		return state ?? { phase: "idle" };
 	});
+	handle("thin:update:status", () => updater?.status ?? {
+		mode: managed ? "invalid" : "unmanaged", installedTag: "v" + app.getVersion(),
+	});
+	handle("thin:update:check", () => updater?.checkNow());
 	handle("thin:update:later", () => updater?.later());
 	handle("thin:update:apply", (offeredTag, drafts) => updater?.apply(offeredTag, drafts));
 	setPasswordCipher(() =>

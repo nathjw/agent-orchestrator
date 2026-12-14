@@ -27,7 +27,7 @@ export { readStoredThemePreference, readStoredThemeStyle, resolveTheme } from ".
 
 export type ChatSendKeyMode = "enter" | "mod-enter";
 
-export type GlobalSettingsSection = "general" | "harness" | "remoteHosts";
+export type GlobalSettingsSection = "general" | "harness" | "remoteHosts" | "clientUpdates";
 export type ProjectSettingsSection = ProjectFormSection;
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,

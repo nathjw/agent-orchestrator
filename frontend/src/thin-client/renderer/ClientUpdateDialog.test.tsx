@@ -15,6 +15,7 @@ afterEach(() => {
 async function setup() {
 	let publish!: (state: ClientUpdate) => void;
 	const bridge = {
+		status: vi.fn(), onStatus: vi.fn(), checkNow: vi.fn(),
 		ready: vi.fn(async () => ({ phase: "available" as const, tag: "v1.2.3" })),
 		onChange: (listener: typeof publish) => { publish = listener; return vi.fn(); },
 		restoreDrafts: vi.fn(async () => JSON.stringify({ queue: { prompt: "saved" } })),
