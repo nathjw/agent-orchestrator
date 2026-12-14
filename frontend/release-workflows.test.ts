@@ -1,4 +1,4 @@
-import { createHash, verify } from "node:crypto";
+import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -47,48 +47,35 @@ describe("private workflows", () => {
     expect(findReleaseMutationViolations((await readWorkflows()).filter(({ name }) => name !== "releases.yml"))).toEqual([]);
   });
 
-  it("limits release writes to an explicitly enabled publisher after successful builds", async () => {
+  it("uses one pipeline for a pushed tag and an on-demand branch release", async () => {
     const workflow = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
-    expect(workflow).not.toMatch(/pull_request/);
-    expect(workflow).toMatch(/tags: \['v\*'\]/);
-    expect(workflow).toMatch(/publish:\n    needs: build/);
-    expect(workflow).toMatch(/inputs\.publish/);
-    expect(workflow).toMatch(/vars\.AO_RELEASE_PUBLISH == 'true'/);
-    expect(workflow.match(/contents: write/g)).toHaveLength(1);
-    expect(workflow).toMatch(/scripts\/release\.py publish/);
+    const [prepare, rest] = workflow.split("\n  build:\n");
+    const [build, publish] = rest.split("\n  publish:\n");
+    expect(workflow).not.toMatch(/pull_request|AO_RELEASE_|secrets\./);
+    expect(prepare).toContain("tags: ['v*']");
+    expect(prepare).toContain("workflow_dispatch:");
+    expect(prepare).toContain("github.repository == 'nathanw-io/agent-orchestrator'");
+    expect(prepare).toContain("inputs.tag || github.ref_name");
+    expect(prepare).toContain("if: github.event_name == 'workflow_dispatch'");
+    expect(prepare).toContain('matrix --tag "$RELEASE_TAG" --targets all');
+    expect(prepare).toContain('-f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"');
+    expect(build).toContain("fromJSON(needs.prepare.outputs.matrix)");
+    expect(build).toContain("ref: refs/tags/${{ env.RELEASE_TAG }}");
+    expect(build).not.toMatch(/contents: write|GH_TOKEN/);
+    expect(build).toContain("scripts/asb-container/smoke.py");
+    expect(publish).toContain("needs: build");
+    expect(publish).toContain("ref: refs/heads/main");
+    expect(publish).toContain('--targets all');
+    expect(publish).toContain('scripts/release.py upload "${args[@]}"');
+    expect(publish).toContain('scripts/release.py publish "${args[@]}"');
   });
 
-  it("keeps signing isolated from builds and checks the same selection before publishing", async () => {
-    const workflow = (await readWorkflows()).find(({ name }) => name === "releases.yml")!.contents;
-    const [builds, publisher] = workflow.split("\n  publish:\n");
-    expect(builds).toMatch(/release\.py matrix --targets "\$RELEASE_TARGETS"/);
-    expect(builds).toContain("fromJSON(needs.select.outputs.matrix)");
-    expect(builds).not.toMatch(/secrets\.|contents: write/);
-    expect(publisher).toContain("github.repository == 'nathanw-io/agent-orchestrator'");
-    expect(publisher).toContain("ref: refs/heads/main");
-    expect(publisher).toContain("environment: release");
-    const [sign, upload] = publisher.split("- name: Upload verified assets");
-    expect(sign).toContain("secrets.AO_RELEASE_SIGNING_KEY");
-    expect(sign).toContain("vars.AO_RELEASE_PUBLIC_KEY");
-    expect(sign).toContain("scripts/release.py sign");
-    expect(upload).not.toContain("AO_RELEASE_SIGNING_KEY");
-    for (const step of [sign, upload]) {
-      expect(step).toContain('--public-key "$RUNNER_TEMP/release.pub" --targets "$RELEASE_TARGETS"');
-    }
-    expect(upload).toContain('scripts/release.py upload "${args[@]}"');
-    expect(upload).toContain('scripts/release.py publish "${args[@]}"');
-  });
-
-  it("verifies shared component fixtures as raw bytes with Node crypto", async () => {
+  it("checks shared archive sizes and hashes with Node crypto", async () => {
     const fixture = (name: string) => readFile(path.join(repositoryRoot, "test/release-feed", name));
-    const key = await fixture("public.pem");
     const { archiveBase64 } = JSON.parse((await fixture("cases.json")).toString());
     const archive = Buffer.from(archiveBase64, "base64");
     for (const name of ["desktop", "daemon", "mac", "preview"]) {
       const bytes = await fixture(name + ".json");
-      const signature = Buffer.from((await fixture(name + ".json.sig")).toString(), "base64");
-      expect(verify("sha256", bytes, key, signature)).toBe(true);
-      expect(verify("sha256", bytes.subarray(0, -1), key, signature)).toBe(false);
       for (const entry of JSON.parse(bytes.toString()).targets) {
         expect(entry.size).toBe(archive.length);
         expect(entry.sha256).toBe(createHash("sha256").update(archive).digest("hex"));
