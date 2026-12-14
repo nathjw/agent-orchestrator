@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -236,7 +237,17 @@ class ReleaseTests(unittest.TestCase):
         index = (source / ".git/index").read_bytes()
         (source / "tracked.txt").write_text("uncommitted")
         (source / "credential.txt").write_text("untracked")
+        scratch = self.directory / "runner temp"
+        scratch.mkdir()
+        alias = scratch
+        if sys.platform == "linux":
+            alias = self.directory / "RUNNER~1"
+            alias.symlink_to(scratch.resolve(), target_is_directory=True)
+        self.enterContext(patch.dict(os.environ, {"RUNNER_TEMP": str(alias)}))
+
         def client(exported, destination, info, target):
+            self.assertEqual(exported.parent.parent, scratch.resolve())
+            self.assertEqual(exported, exported.resolve())
             self.assertEqual(json.loads((exported / "frontend/package.json").read_bytes())["version"], "1.2.3")
             self.assertEqual(json.loads((exported / "package-lock.json").read_bytes())["packages"]["frontend"]["version"], "1.2.3")
             self.assertEqual((exported / "tracked.txt").read_text(), "tagged")
