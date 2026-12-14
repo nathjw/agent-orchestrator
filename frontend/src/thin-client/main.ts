@@ -76,7 +76,11 @@ function protectedStorage() {
 		(process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text");
 }
 
-void app.whenReady().then(async () => {
+async function startDesktop() {
+	// Claim the profile before Chromium opens its caches or we start
+	// asynchronous install checks. The monitor has its own profile.
+	if (managed && !monitorId && !app.requestSingleInstanceLock()) return app.quit();
+	await app.whenReady();
 	const install = managed && !devUrl ? await installation(app.getVersion()).catch(() => undefined) : undefined;
 	if (monitorId) {
 		if (install) await monitor(install, monitorId).catch(() => {});
@@ -85,15 +89,16 @@ void app.whenReady().then(async () => {
 	}
 	const trial = managed && Boolean(process.env.AO_CLIENT_ATTEMPT && process.env.AO_CLIENT_ATTEMPT !== "retry");
 	if (trial && !install) return app.exit(1);
-	if (install) {
-		if (!app.requestSingleInstanceLock()) return app.quit();
-		app.on("second-instance", () => {
-			if (window?.isMinimized()) window.restore();
-			window?.focus();
-		});
-	}
 	// Never admit edits into a trial while rollback is still possible.
 	let pendingTrial = trial;
+	if (managed) {
+		app.on("second-instance", () => {
+			if (pendingTrial || !window || window.isDestroyed()) return;
+			if (window.isMinimized()) window.restore();
+			if (!window.isVisible()) window.show();
+			window.focus();
+		});
+	}
 	const startupTimeout = trial ? setTimeout(() => app.exit(1), 45_000) : undefined;
 	function abortTrial() {
 		if (!pendingTrial) return;
@@ -166,6 +171,9 @@ void app.whenReady().then(async () => {
 			clearTimeout(startupTimeout);
 			pendingTrial = false;
 			window?.show();
+			// Older Windows monitors launch Electron with SW_HIDE, which
+			// can override the first show request on the upgrade to this build.
+			if (process.platform === "win32" && window && !window.isVisible()) window.show();
 		}
 		if (restored) {
 			await rm(snapshot, { force: true });
@@ -396,7 +404,9 @@ void app.whenReady().then(async () => {
 		]),
 	);
 	await window.loadURL(devUrl ?? "app://renderer/thin-client.html");
-});
+}
+
+void startDesktop();
 
 app.on("window-all-closed", () => {
 	void registry.closeAll().finally(() => app.quit());
