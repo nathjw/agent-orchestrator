@@ -29,8 +29,14 @@ confirmLeave: vi.fn(),
 		hasSwitch: vi.fn((_flag: string) => false),
 		enableSandbox: vi.fn(),
 		flushStorageData: vi.fn(),
+		whenReady: vi.fn(async () => undefined),
+		lock: vi.fn(() => true),
+		quit: vi.fn(),
+		appOn: vi.fn(),
 		exit: vi.fn(),
 		show: vi.fn(),
+		focus: vi.fn(),
+		visible: vi.fn(() => true),
 		keyring: vi.fn(() => false),
 		windows: [0, 1].map(() => ({ setEnabled: vi.fn(), webContents: { send: vi.fn() } })),
 		createIcon: vi.fn(),
@@ -45,12 +51,12 @@ vi.mock("electron", () => ({
 		setName: vi.fn(),
 		commandLine: { appendSwitch: vi.fn(), hasSwitch: mocks.hasSwitch },
 		enableSandbox: mocks.enableSandbox,
-		whenReady: async () => undefined,
-		on: vi.fn(),
-		requestSingleInstanceLock: () => true,
+		whenReady: mocks.whenReady,
+		on: mocks.appOn,
+		requestSingleInstanceLock: mocks.lock,
 		getVersion: () => "test",
 		getPath: () => "/tmp/downloads",
-		quit: vi.fn(),
+		quit: mocks.quit,
 		exit: mocks.exit,
 	},
 	BrowserWindow: class {
@@ -64,6 +70,10 @@ vi.mock("electron", () => ({
 		isFocused = () => true;
 		setIcon = mocks.setIcon;
 		show = mocks.show;
+		isVisible = mocks.visible;
+		isDestroyed = () => false;
+		isMinimized = () => false;
+		focus = mocks.focus;
 	},
 	nativeImage: { createFromPath: mocks.createIcon },
 	clipboard: { writeText: vi.fn() },
@@ -371,6 +381,78 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 		vi.restoreAllMocks();
 		if (resources) Object.defineProperty(process, "resourcesPath", resources);
 		else delete (process as { resourcesPath?: string }).resourcesPath;
+	}
+});
+
+it("quits a duplicate managed desktop before Electron initializes the shared profile", async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-duplicate-"));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	mocks.appState.isPackaged = true;
+	mocks.lock.mockReturnValue(false);
+	await import("./main");
+	expect(mocks.quit).toHaveBeenCalledOnce();
+	expect(mocks.whenReady).not.toHaveBeenCalled();
+	expect(mocks.preferences).not.toHaveBeenCalled();
+});
+
+it("lets the update monitor start while the desktop owns the single-instance lock", async () => {
+	directory = await mkdtemp(join(tmpdir(), "ao-monitor-"));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	vi.stubEnv("AO_CLIENT_MONITOR", "a".repeat(36));
+	mocks.appState.isPackaged = true;
+	mocks.lock.mockReturnValue(false);
+	try {
+		const install = await import("./update/install");
+		vi.spyOn(install, "installation").mockResolvedValue({
+			current: "v1.0.0", versions: "v1.0.0\n", root: directory, access: "gh", target: "client-windows-x64",
+		});
+		const monitor = vi.spyOn(await import("./update/activation"), "monitor").mockResolvedValue();
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.exit).toHaveBeenCalledOnce());
+		expect(monitor).toHaveBeenCalledOnce();
+		expect(mocks.lock).not.toHaveBeenCalled();
+		expect(mocks.preferences).not.toHaveBeenCalled();
+	} finally {
+		vi.restoreAllMocks();
+	}
+});
+
+it.each([false, true])("reveals the Windows trial only after activation and recovers on relaunch (first show hidden: %s)", async hidden => {
+	directory = await mkdtemp(join(tmpdir(), "ao-trial-"));
+	vi.stubEnv("AO_DATA_DIR", directory);
+	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
+	vi.stubEnv("AO_CLIENT_ATTEMPT", "a".repeat(36));
+	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
+	vi.stubGlobal("process", { ...process, platform: "win32", resourcesPath: directory });
+	mocks.appState.isPackaged = true;
+	try {
+		const install = await import("./update/install");
+		vi.spyOn(install, "installation").mockResolvedValue({
+			current: "v1.1.0", versions: "v1.1.0\nv1.0.0\n", root: directory, access: "gh", target: "client-windows-x64",
+		});
+		vi.spyOn(await import("./update/activation"), "acknowledge").mockResolvedValue(false);
+		vi.spyOn(await import("./update/releases"), "resolveRelease").mockResolvedValue(undefined);
+		await import("./main");
+		await vi.waitFor(() => expect(mocks.preferences).toHaveBeenCalledOnce());
+		const relaunch = mocks.appOn.mock.calls.find(([name]) => name === "second-instance")![1];
+		expect(mocks.preferences).toHaveBeenCalledWith(expect.objectContaining({ show: false }));
+		relaunch();
+		expect(mocks.show).not.toHaveBeenCalled();
+		expect(mocks.focus).not.toHaveBeenCalled();
+
+		// An older monitor's SW_HIDE can override the first show request.
+		mocks.visible.mockReturnValueOnce(!hidden);
+		await mocks.handlers.get("thin:update:ready")!({ sender: mocks.webContents, senderFrame: mocks.frame });
+		expect(mocks.show).toHaveBeenCalledTimes(hidden ? 2 : 1);
+		mocks.show.mockClear();
+		mocks.visible.mockReturnValueOnce(false);
+		relaunch();
+		expect(mocks.show).toHaveBeenCalledOnce();
+		expect(mocks.focus).toHaveBeenCalledOnce();
+	} finally {
+		vi.restoreAllMocks();
 	}
 });
 

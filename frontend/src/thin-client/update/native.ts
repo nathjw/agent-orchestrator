@@ -59,7 +59,10 @@ export function launch(root: string, trial?: { tag: string; id: string }) {
 		program = join(folder, windows ? "frontend/out/ao-remote-win32-x64/ao-remote.exe" : "run-thin-client.sh");
 		if (windows) env.AO_CLIENT_TAG = trial.tag;
 	}
-	return spawn(program, windows && !trial ? ["/d", "/c", ".\\launch.cmd"] : [], {
-		cwd: root, detached: true, windowsHide: true, stdio: "ignore", env,
+	// Hide only the recovery console. On Electron itself windowsHide can
+	// suppress the first BrowserWindow.show() after the trial commits.
+	const recoveryConsole = windows && !trial;
+	return spawn(program, recoveryConsole ? ["/d", "/c", ".\\launch.cmd"] : [], {
+		cwd: root, detached: true, windowsHide: recoveryConsole, stdio: "ignore", env,
 	});
 }
