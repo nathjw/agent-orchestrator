@@ -73,8 +73,14 @@ Set an absolute `AO_THIN_DATA_DIR` to try a preview separately.
 `~/.ao/client/install.json` records ownership, platform and access mode.
 `versions` contains the active tag then optional previous tag, one per line.
 `releases/<tag>` holds the package, `BUILD_INFO.json` and `ao-client.json`.
-The shortcut uses `launch` or `launch.cmd` and sets `AO_MANAGED_CLIENT_ROOT`.
-Source launchers and manual extracts stay separate.
+The shortcut uses `launch` on Linux and macOS and `launch.exe` on Windows.
+Both set `AO_MANAGED_CLIENT_ROOT`. Source launchers and manual extracts stay separate.
+
+On Windows, open **Agent Orchestrator** from Start or use
+`%USERPROFILE%\.ao\client\launch.exe` for a shortcut that follows updates
+without opening a console. If an existing taskbar pin points into `releases`,
+unpin it once, open the updated client from Start and pin the running window
+again. Earlier releases that lack the GUI launcher use `launch.cmd`.
 
 The client checks the archive size and SHA-256 against the feed and sidecars,
 then validates the extracted build before activation. The client writes and

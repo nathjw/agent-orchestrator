@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,54 @@ else:
 
 @unittest.skipUnless(sys.platform == "win32", "Windows release runner")
 class WindowsLauncherTests(unittest.TestCase):
+    def test_gui_launcher_follows_versions_without_a_console(self):
+        with tempfile.TemporaryDirectory(prefix="managed client ") as directory:
+            root = Path(directory)
+            launcher = root / "launch.exe"
+            release.build_windows_launcher(ROOT, launcher)
+            # IMAGE_SUBSYSTEM_WINDOWS_GUI, not a console application.
+            image = launcher.read_bytes()
+            pe = int.from_bytes(image[60:64], "little")
+            self.assertEqual(int.from_bytes(image[pe+92:pe+94], "little"), 2)
+            fixture = root / "client.cs"
+            fixture.write_text(r"""
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+class Client {
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    static void Main() {
+        File.WriteAllLines("pending", new [] {
+            AppDomain.CurrentDomain.BaseDirectory,
+            Environment.GetEnvironmentVariable("AO_CLIENT_TAG"),
+            Environment.GetEnvironmentVariable("AO_MANAGED_CLIENT_ROOT"),
+            Environment.GetEnvironmentVariable("AO_DATA_DIR"),
+            Environment.GetEnvironmentVariable("ELECTRON_RUN_AS_NODE") ?? "unset",
+            GetConsoleWindow() == IntPtr.Zero ? "no console" : "console"
+        });
+        File.Move("pending", "result");
+    }
+}
+""")
+            compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+            data = root / "custom profile"
+            for tag in ("v1.0.0", "v2.0.0-rc.3"):
+                app = root / "releases" / tag / "frontend/out/ao-remote-win32-x64"
+                app.mkdir(parents=True)
+                release.run([compiler, "/target:winexe", f"/out:{app / 'ao-remote.exe'}", fixture])
+                (root / "versions").write_bytes(f"{tag}\nv0.9.0\n".encode())
+                subprocess.run([launcher], cwd=app, check=True, timeout=15,
+                               env=dict(os.environ, AO_THIN_DATA_DIR=str(data), ELECTRON_RUN_AS_NODE="1"))
+                result = root / "result"
+                for _ in range(100):
+                    if result.exists():
+                        break
+                    time.sleep(0.05)
+                folder, active, managed, profile, node, console = result.read_text(encoding="utf-8").splitlines()
+                self.assertEqual((Path(folder), active, Path(managed), Path(profile), node, console),
+                                 (app, tag, root, data, "unset", "no console"))
+                result.unlink()
+
     def test_generated_launcher_selects_current_package(self):
         # Run just the installer's launcher writer, without touching the user profile or Start Menu.
         script = (ROOT / "install-client.ps1").read_text()
@@ -109,7 +158,7 @@ class ClientTests(unittest.TestCase):
             self.routes[f"/assets/{asset}"] = str(path)
         self.routes[f"/{number}/assets?per_page=100&page=1"] = assets
 
-    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None):
+    def package(self, tag="v1.2.3", target=LINUX, bad_build=False, real_app=None, legacy=False):
         directory = self.work / tag
         directory.mkdir()
         info = {**INFO, "tag": tag, "version": tag[1:]}
@@ -131,7 +180,12 @@ class ClientTests(unittest.TestCase):
                      "run-thin-client.sh", "run-thin-client.ps1", "LICENSE", "ACKNOWLEDGEMENTS.md", "docs/release-install.md"):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, source / name)
-        with patch.object(release, "native_target", return_value=target), patch.object(release, "run"):
+        def launcher(_, path):
+            if not legacy:
+                path.write_text(tag)
+
+        with patch.object(release, "native_target", return_value=target), patch.object(release, "run"), \
+                patch.object(release, "build_windows_launcher", side_effect=launcher):
             release.client(source, directory, info, target)
         manifest = directory / (release.basename(info, target) + ".manifest.json")
         entry = json.loads(manifest.read_bytes())
@@ -150,10 +204,23 @@ class ClientTests(unittest.TestCase):
             # Substitute only Windows OS detection and the Start Menu COM writer.
             script = (ROOT / "install-client.ps1").read_text().replace("-not $IsWindows", "$false")
             script = script.replace("[Environment]::GetFolderPath('Programs')", "$HOME")
-            start = script.index("            $link =")
-            end = script.index("            [IO.File]::Move", start)
-            script = script[:start] + '            Set-Content "$scratch/Agent Orchestrator.lnk" "shortcut"\n' + script[end:]
-            run = "$ErrorActionPreference='Stop'; "
+            script = script.replace("(New-Object -ComObject WScript.Shell)", "$shell")
+            run = """
+                $ErrorActionPreference='Stop'
+                $shell = [pscustomobject]@{}
+                $shell | Add-Member ScriptMethod CreateShortcut {
+                    param($file)
+                    $link = if (Test-Path -LiteralPath $file) {
+                        Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+                    } else {
+                        [pscustomobject]@{TargetPath=''; WorkingDirectory=''; IconLocation=''; Arguments=''}
+                    }
+                    $link | Add-Member ScriptMethod Save {
+                        $this | ConvertTo-Json | Set-Content -LiteralPath $file
+                    }.GetNewClosure()
+                    return $link
+                }
+            """
             if access != "gh":
                 run += """
                     function Invoke-WebRequest($Uri, $Headers, $OutFile) {
@@ -178,7 +245,7 @@ class ClientTests(unittest.TestCase):
         result = subprocess.run(command, input=script, text=True, env=self.env, cwd=self.work, capture_output=True)
         output = result.stdout + result.stderr
         self.assertNotIn("simulated private diagnostic", output)
-        self.assertFalse(list((self.home / ".ao").glob(".install-client-*")))
+        self.assertFalse(list((self.home / ".ao").glob(".install-client-*")), output)
         if error:
             self.assertNotEqual(result.returncode, 0, output)
             self.assertIn(error, output)
@@ -418,8 +485,13 @@ class ClientTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_public_powershell_pipeline(self):
-        self.package("v0.1.0-rc.3", WINDOWS)
+        self.package("v0.1.0-rc.3", WINDOWS, legacy=True)
         self.install(windows=True, access=None, version="v0.1.0-rc.3")
+        shortcut = self.home / "Agent Orchestrator.lnk"
+        self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], str(self.root / "launch.cmd"))
+        self.package("v1.0.0", WINDOWS)
+        self.install(windows=True, access=None)
+        self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], str(self.root / "launch.exe"))
         self.assertNotIn("gh ", (self.work / "requests").read_text())
         self.assertEqual(json.loads((self.root / "install.json").read_bytes())["access"], "public")
 
@@ -428,9 +500,19 @@ class ClientTests(unittest.TestCase):
         self.package(target=WINDOWS)
         self.package("v1.9.0")
         self.install(windows=True)
+        shortcut = self.home / "Agent Orchestrator.lnk"
+        link = json.loads(shortcut.read_text())
+        self.assertEqual(link["TargetPath"], str(self.root / "launch.exe"))
+        self.assertEqual((self.root / "launch.exe").read_text(), "v1.2.3")
         self.assertIn("already installed", self.install(windows=True))
+        legacy = self.home / "Orchestrator.lnk"
+        legacy.write_text(json.dumps({**link, "TargetPath": str(self.root / "launch.cmd")}))
+        shortcut.write_text(json.dumps({**link, "TargetPath": "unrelated"}))
         directory = self.package("v1.10.0", WINDOWS)
         self.install(windows=True)
+        self.assertEqual(json.loads(legacy.read_text())["TargetPath"], str(self.root / "launch.exe"))
+        self.assertEqual(json.loads(shortcut.read_text())["TargetPath"], "unrelated")
+        self.assertEqual((self.root / "launch.exe").read_text(), "v1.10.0")
         self.assertEqual((self.root / "versions").read_bytes(), (FIXTURES / "versions").read_bytes())
         (directory / "ao-client.json").write_text("{}")
         self.install(windows=True, error="apiCompatibility")

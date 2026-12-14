@@ -79,6 +79,13 @@ def client_package(target):
     return platform, f"ao-remote-{platform}-{arch}"
 
 
+def build_windows_launcher(source, output):
+    compiler = Path(os.environ["SystemRoot"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    run([compiler, "/nologo", "/target:winexe", "/platform:x64", "/optimize+",
+         "/reference:System.Windows.Forms.dll", f"/win32icon:{source / 'frontend/assets/icon.ico'}",
+         f"/out:{output}", source / "scripts/releases/launch.cs"])
+
+
 def client(source, destination, info, target):
     if native_target() != target:
         raise ValueError(f"{target} requires its native host (current: {native_target()})")
@@ -100,6 +107,8 @@ def client(source, destination, info, target):
         else:
             shutil.copytree(source / "frontend/out" / packaged, app, symlinks=True)
         (stage / "scripts").mkdir()
+        if system == "win32":
+            build_windows_launcher(source, stage / "scripts/launch.exe")
         for name in ("run-thin-client.sh", "run-thin-client.ps1"):
             shutil.copy2(source / name, stage / name)
         shutil.copy2(source / "scripts/releases/run-thin-client.cmd", stage)
@@ -246,7 +255,7 @@ def verify_layout(packed, item):
             asar = f"{app}/resources/app.asar"
         required = ("run-thin-client.sh", "run-thin-client.ps1", "run-thin-client.cmd",
                     "scripts/prepare-thin-sandbox.sh", asar)
-        executables = (executable,)
+        executables = (executable, "scripts/launch.exe") if system == "win32" else (executable,)
     for path in ("BUILD_INFO.json", *required, *executables):
         name = f"{root}/{path}"
         if names.count(name) != 1:
