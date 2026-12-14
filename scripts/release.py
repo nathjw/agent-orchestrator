@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import platform
 import re
@@ -179,8 +180,10 @@ def build(args):
             raise ValueError(f"Output already exists for {target}; use a new directory")
     for target in targets:
         # A fresh source tree per target also isolates native builds from Linux Docker builds.
-        with tempfile.TemporaryDirectory(prefix="ao-release-") as temporary:
-            stage = Path(temporary)
+        # Use the runner workspace for short paths and expand Windows aliases
+        # (RUNNER~1) so Vite and Node resolve the same source tree.
+        with tempfile.TemporaryDirectory(prefix="ao-release-", dir=os.environ.get("RUNNER_TEMP")) as temporary:
+            stage = Path(temporary).resolve()
             archive = stage / "source.tar"
             run(["git", "-C", ROOT, "archive", "--format=tar", "--output=" + str(archive), info["sourceCommit"]])
             source = stage / "source"
