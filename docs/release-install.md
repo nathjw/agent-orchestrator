@@ -14,17 +14,17 @@ drafts need OS encryption and cannot include pending attachments.
 
 ### Install a specific version
 
-Use the [quick start](https://github.com/nathanw-io/agent-orchestrator#readme)
-and replace `v0.1.0-rc.3` with a [published tag](https://github.com/nathanw-io/agent-orchestrator/releases).
-Quit the client before changing versions. Omit the version to select the
-highest compatible stable release. Managed installs refuse downgrades.
-Choosing a preview once does not subscribe you to future previews.
+The [quick start](https://github.com/nathanw-io/agent-orchestrator#readme)
+and private downloads below select the latest compatible stable release.
+To choose a [published tag](https://github.com/nathanw-io/agent-orchestrator/releases),
+quit the client and edit the command for your platform. Replace `TAG` with the
+full tag, including the leading `v`.
 
-Once a stable release is available, install it on Linux or macOS with this command.
+- **PowerShell** — Add `-Version TAG` after `public` or `gh` on the second line.
+- **Bash** — Add `--version TAG` after `public` or `gh`, before the closing `)`.
 
-```sh
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash)
-```
+Managed installs refuse downgrades. Choosing a preview once does not
+subscribe you to future previews.
 
 ### Private downloads and existing desktop installs
 
@@ -34,16 +34,16 @@ Run `gh auth login --hostname github.com` on the desktop with the keyring
 unlocked. Use a current GitHub CLI in a standard install location or on PATH.
 
 When reinstalling, match the `access` value in `~/.ao/client/install.json`.
-For `gh` installs, run the command below for your platform. Replace the tag
-as needed. Existing shortcuts may keep their earlier name.
+For `gh` installs, run the command below for your platform. Existing shortcuts
+may keep their earlier name.
 
 ```powershell
 $installer = gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
-& ([scriptblock]::Create($installer)) gh -Version v0.1.0-rc.3
+& ([scriptblock]::Create($installer)) gh
 ```
 
 ```sh
-(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh --version v0.1.0-rc.3)
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh)
 ```
 
 ### Manual downloads
@@ -85,21 +85,23 @@ shortcut again to finish recovery. Leave an active installer lock alone.
 
 ## Linux x64 daemon
 
-To update a managed systemd installation to a compatible stable release,
-run the following on the daemon host once that release is available.
+To update a managed systemd installation to the latest compatible stable
+release, run the following on the daemon host for public downloads.
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --update)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public --update)
 ```
 
-Omit `--update` for a fresh install. Append `--version TAG` or `--tag TAG` to
-select a specific version. The `v0.1.0-rc.3` preview supports fresh installs only.
-
-For private downloads, sign in with GitHub CLI on the host and pass `--gh`.
+For private downloads, sign in with GitHub CLI on the host and use this
+update command instead.
 
 ```bash
-(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --version v0.1.0-rc.3)
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --update)
 ```
+
+For a fresh install, omit `--update` from either command. To select a specific
+release, add `--version TAG` before the closing `)`. The `v0.1.0-rc.3` preview
+supports fresh installs only.
 
 New service installations with managed updates remember the download mode.
 Updates preserve the existing service configuration. See

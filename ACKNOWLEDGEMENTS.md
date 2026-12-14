@@ -7,7 +7,8 @@ We started from [v0.15.3](https://github.com/OrchestratorInc/agent-orchestrator/
 **Copyright 2026 Untrivial**. The upstream team and its contributors created
 the core of this application. Their work includes the Electron workspace,
 Go daemon, agent integrations, chat and terminal interfaces, Git worktree
-management, session tracking and pull request automation.
+management, session tracking and pull request automation. The original app
+icon features [Ruto, the upstream project's brand mark](https://github.com/OrchestratorInc/agent-orchestrator/blob/dec37bc9941e78cf1ebf1ada9e8028b1a2978555/assets/brand/README.md).
 
 This fork changed the desktop into a client for independently installed Linux
 daemons. It removed cloud accounts, telemetry and local desktop execution and
@@ -19,6 +20,16 @@ does not maintain or endorse this fork.
 
 The project is distributed under the [Apache License 2.0](LICENSE).
 Third-party software and artwork retain their respective licenses.
+
+## Daemon dependencies
+
+The Linux daemon bundles a modified version of the
+[Claude Agent ACP adapter](https://github.com/agentclientprotocol/claude-agent-acp)
+and the [Claude Agent SDK for TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript).
+The SDK is © Anthropic PBC and is subject to
+[Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance).
+Its license is included at `resources/acp-runtime/node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md`.
+To use this integration, install Claude Code separately on the daemon host.
 
 ## Desktop dependencies
 

@@ -44,8 +44,8 @@ For changed code or conflicting assets, use a new tag. Never move an existing ta
 On a clean machine without GitHub CLI credentials, follow the README to install
 both components. Check the app name and icon, pair a test host, start a task
 and reconnect. Check a subsequent release with the desktop and the daemon
-updaters separately. Keep the README pinned to a published preview until a
-compatible stable release is available for all supported targets.
+updaters separately. Verify that the quick start selects the latest compatible
+stable release on each platform and skips previews unless explicitly requested.
 
 ## Local build only
 
