@@ -1,8 +1,9 @@
-import { app, shell, type BrowserWindow } from "electron";
+import { shell, type BrowserWindow } from "electron";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Installation } from "./install";
+import { windowsPrograms } from "./native";
 
 export const windowsAppId = "io.nathanw.AgentOrchestrator";
 
@@ -27,7 +28,19 @@ export function configureWindowsLaunch(window: BrowserWindow, { root, current }:
 		if (!existsSync(launcher)) return;
 	}
 
-	const programs = join(app.getPath("appData"), "Microsoft/Windows/Start Menu/Programs");
+	window.setAppDetails({
+		appId: windowsAppId, appIconPath: launcher, appIconIndex: 0,
+		relaunchCommand: `"${launcher}"`, relaunchDisplayName: "Agent Orchestrator",
+	});
+
+	// Query the verified package helper, even if the root launcher was locked.
+	// A missing or slow Programs folder must not delay showing the window.
+	void windowsPrograms(source).then(programs => {
+		if (programs) migrateShortcuts(programs, root, launcher);
+	}).catch(() => {});
+}
+
+function migrateShortcuts(programs: string, root: string, launcher: string) {
 	for (const name of ["Agent Orchestrator.lnk", "Orchestrator.lnk"]) {
 		const link = join(programs, name);
 		if (!existsSync(link)) continue;
@@ -44,8 +57,4 @@ export function configureWindowsLaunch(window: BrowserWindow, { root, current }:
 			// An unreadable Start shortcut doesn't prevent pinning the window.
 		}
 	}
-	window.setAppDetails({
-		appId: windowsAppId, appIconPath: launcher, appIconIndex: 0,
-		relaunchCommand: `"${launcher}"`, relaunchDisplayName: "Agent Orchestrator",
-	});
 }

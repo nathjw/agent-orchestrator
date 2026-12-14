@@ -57,6 +57,11 @@ class WindowsLauncherTests(unittest.TestCase):
             image = launcher.read_bytes()
             pe = int.from_bytes(image[60:64], "little")
             self.assertEqual(int.from_bytes(image[pe+92:pe+94], "little"), 2)
+            # The lookup must work before a versions file exists, without launching the app.
+            programs = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                                                "[Console]::Write([Environment]::GetFolderPath('Programs'))"])
+            self.assertTrue(programs)
+            self.assertEqual(subprocess.check_output([launcher, "--programs"], timeout=15), programs)
             fixture = root / "client.cs"
             fixture.write_text(r"""
 using System;

@@ -28,6 +28,16 @@ it("requests only the github.com OS keyring even with no GUI PATH, and redacts l
 	await expect(githubToken()).rejects.toEqual(new LoginRequired());
 });
 
+it("queries the Windows Programs folder without a console and ignores empty or relative results", async () => {
+	const { windowsPrograms } = await import("./native");
+	const programs = process.platform === "win32" ? "D:\\Redirected\\プログラム" : "/Redirected/プログラム";
+	mocks.run.mockResolvedValueOnce({ stdout: programs }).mockResolvedValueOnce({ stdout: "" }).mockResolvedValueOnce({ stdout: "relative" });
+	expect(await windowsPrograms("launch.exe")).toBe(programs);
+	expect(mocks.run).toHaveBeenCalledWith("launch.exe", ["--programs"], expect.objectContaining({ windowsHide: true, timeout: 5000 }));
+	expect(await windowsPrograms("launch.exe")).toBeUndefined();
+	expect(await windowsPrograms("launch.exe")).toBeUndefined();
+});
+
 it.each(["win32", "darwin", "linux"])("uses platform extraction and a fixed launcher on %s", async platform => {
 	vi.stubGlobal("process", { ...process, platform });
 	const { launch, extract, startMonitor } = await import("./native");

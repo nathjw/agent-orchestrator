@@ -11,10 +11,22 @@ using System.Windows.Forms;
 
 static class Launcher
 {
-    static int Main()
+    static int Main(string[] args)
     {
+        bool queryPrograms = args.Length == 1 && args[0] == "--programs";
         try
         {
+            // Older installations start the first updated desktop via launch.cmd.
+            // Let that desktop locate the installer's shortcut even on redirected profiles.
+            if (queryPrograms)
+            {
+                var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                if (String.IsNullOrEmpty(programs)) return 1;
+                var bytes = System.Text.Encoding.UTF8.GetBytes(programs);
+                using (var pipe = Console.OpenStandardOutput())
+                    pipe.Write(bytes, 0, bytes.Length);
+                return 0;
+            }
             var root = AppDomain.CurrentDomain.BaseDirectory;
             // Read only the active version. Never fall back to the previous
             // line if activation was interrupted or the pointer is invalid.
@@ -52,6 +64,7 @@ static class Launcher
         }
         catch (Exception error)
         {
+            if (queryPrograms) return 1;
             MessageBox.Show(error.Message, "Cannot start Agent Orchestrator", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }

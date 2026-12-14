@@ -426,16 +426,16 @@ it("lets the update monitor start while the desktop owns the single-instance loc
 	}
 });
 
-it("registers a stable Windows pin before showing the managed desktop and migrates only owned links", async () => {
+it("registers a stable Windows pin before showing the desktop and migrates only owned links in redirected Programs", async () => {
 	directory = await mkdtemp(join(tmpdir(), "ao managed desktop "));
 	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
 	vi.stubEnv("AO_DATA_DIR", directory);
 	vi.stubEnv("AO_MANAGED_CLIENT_ROOT", directory);
 	vi.stubGlobal("process", { ...process, platform: "win32", resourcesPath: directory });
 	mocks.appState.isPackaged = true;
-	mocks.getPath.mockReturnValue(directory);
+	mocks.getPath.mockReturnValue(join(directory, "AppData"));
 	const scripts = join(directory, "releases/v1.1.0/scripts");
-	const programs = join(directory, "Microsoft/Windows/Start Menu/Programs");
+	const programs = join(directory, "Redirected Start Menu/Programs");
 	const launcher = join(directory, "launch.exe");
 	await mkdir(scripts, { recursive: true });
 	await writeFile(join(scripts, "launch.exe"), "new");
@@ -446,6 +446,7 @@ it("registers a stable Windows pin before showing the managed desktop and migrat
 	await writeFile(join(programs, "Agent Orchestrator.lnk"), "unrelated");
 	mocks.readShortcut.mockImplementation(link => ({ target: link === legacy ? join(directory!, "launch.cmd") : "unrelated.exe" }));
 	try {
+		const lookup = vi.spyOn(await import("./update/native"), "windowsPrograms").mockResolvedValue(programs);
 		vi.spyOn(await import("./update/install"), "installation").mockResolvedValue({
 			current: "v1.1.0", versions: "v1.1.0\n", root: directory, access: "gh", target: "client-windows-x64",
 		});
@@ -455,6 +456,8 @@ it("registers a stable Windows pin before showing the managed desktop and migrat
 		expect(await readFile(launcher, "utf8")).toBe("new");
 		const appId = "io.nathanw.AgentOrchestrator";
 		expect(mocks.appId).toHaveBeenCalledWith(appId);
+		expect(lookup).toHaveBeenCalledExactlyOnceWith(join(scripts, "launch.exe"));
+		await vi.waitFor(() => expect(mocks.writeShortcut).toHaveBeenCalledOnce());
 		expect(mocks.writeShortcut).toHaveBeenCalledExactlyOnceWith(legacy, "update", {
 			target: launcher, cwd: directory, icon: launcher, iconIndex: 0, appUserModelId: appId,
 		});
@@ -475,12 +478,13 @@ it.each([false, true])("reveals the Windows trial only after activation and reco
 	vi.stubGlobal("MAIN_WINDOW_VITE_NAME", "main_window");
 	vi.stubGlobal("process", { ...process, platform: "win32", resourcesPath: directory });
 	mocks.appState.isPackaged = true;
-	mocks.getPath.mockReturnValue(directory);
+	mocks.getPath.mockReturnValue(join(directory, "AppData"));
 	const scripts = join(directory, "releases/v1.1.0/scripts");
 	await mkdir(scripts, { recursive: true });
 	await writeFile(join(scripts, "launch.exe"), "new");
 	const launcher = join(directory, "launch.exe");
 	try {
+		const lookup = vi.spyOn(await import("./update/native"), "windowsPrograms").mockRejectedValue(new Error("Programs unavailable"));
 		const install = await import("./update/install");
 		vi.spyOn(install, "installation").mockResolvedValue({
 			current: "v1.1.0", versions: "v1.1.0\nv1.0.0\n", root: directory, access: "gh", target: "client-windows-x64",
@@ -495,12 +499,15 @@ it.each([false, true])("reveals the Windows trial only after activation and reco
 		expect(mocks.show).not.toHaveBeenCalled();
 		expect(mocks.focus).not.toHaveBeenCalled();
 		expect(mocks.appDetails).not.toHaveBeenCalled();
+		expect(lookup).not.toHaveBeenCalled();
 		await expect(readFile(launcher)).rejects.toMatchObject({ code: "ENOENT" });
 
 		// An older monitor's SW_HIDE can override the first show request.
 		mocks.visible.mockReturnValueOnce(!hidden);
 		await mocks.handlers.get("thin:update:ready")!({ sender: mocks.webContents, senderFrame: mocks.frame });
 		expect(mocks.show).toHaveBeenCalledTimes(hidden ? 2 : 1);
+		expect(lookup).toHaveBeenCalledOnce();
+		expect(mocks.writeShortcut).not.toHaveBeenCalled();
 		expect(await readFile(launcher, "utf8")).toBe("new");
 		expect(mocks.appDetails).toHaveBeenCalledBefore(mocks.show);
 		mocks.show.mockClear();
