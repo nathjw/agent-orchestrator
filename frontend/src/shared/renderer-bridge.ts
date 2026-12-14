@@ -15,6 +15,7 @@ export type AoBridge = {
 	};
 	app: {
 		getVersion: () => Promise<string>;
+		clientUpdate?: import("./client-update").ClientUpdateBridge;
 		openExternal: (url: string) => Promise<void>;
 		onCloseShellTerminalShortcut: (listener: () => void) => () => void;
 		setCloseShellTerminalShortcutEnabled: (enabled: boolean) => void;

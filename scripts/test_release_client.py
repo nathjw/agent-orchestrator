@@ -352,6 +352,13 @@ class ClientTests(unittest.TestCase):
         lock.mkdir()
         self.install(error="activation is in progress")
         lock.rmdir()
+        # The desktop publishes its completed journal as a hard link.
+        journal = self.root / "update.json"
+        journal.write_text("{}")
+        os.link(journal, lock)
+        self.install(error="activation is in progress")
+        self.assertTrue(lock.samefile(journal))
+        lock.unlink()
         other = self.root / "releases/v1.2.4"
         other.mkdir()
         (other / "sentinel").write_text("keep")

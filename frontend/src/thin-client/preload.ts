@@ -15,6 +15,13 @@ contextBridge.exposeInMainWorld("ao", {
 	browser: { nativeCompositionEnabled: false, onClosePanel: () => () => undefined, setOverlayOpen: () => undefined },
 	app: {
 		getVersion: () => invoke("thin:version"),
+		clientUpdate: {
+			restoreDrafts: () => invoke("thin:update:restore"),
+			ready: () => invoke("thin:update:ready"),
+			onChange: (handler: (...args: unknown[]) => void) => on("thin:update:change", handler),
+			later: () => invoke("thin:update:later"),
+			apply: (offeredTag?: string, drafts?: string) => invoke("thin:update:apply", offeredTag, drafts),
+		},
 		openExternal: (url: string) => invoke("thin:openExternal", url),
 		onShortcut: (handler: (...args: unknown[]) => void) => on("thin:shortcut", handler),
 	},

@@ -25,7 +25,10 @@ gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.ps1?ref=main
 ```
 
 Open **Orchestrator** from Start, your Linux applications menu or `~/Applications`.
-To update, quit the app and run the same command again.
+The desktop checks for stable updates independently of the daemon. Choose
+**Later** or **Update and restart**. For private updates, keep GitHub CLI signed
+in to github.com with its OS credential store unlocked. To update manually,
+quit the app and run the same command again.
 
 ### 2. Start the daemon
 

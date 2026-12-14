@@ -26,6 +26,12 @@ export function RemoteProjectSettings({
 	const [section, setSection] = useState<ProjectSettingsSection | "workItems">(initialSection);
 	const [saveState, setSaveState] = useState<ProjectSettingsSaveState>({ phase: "idle" });
 	const pending = useRef<(() => void) | undefined>(undefined);
+	useEffect(() => {
+		if (!saveState.dirty && !saveState.requestPending) return;
+		const guard = (event: BeforeUnloadEvent) => event.preventDefault();
+		window.addEventListener("beforeunload", guard);
+		return () => window.removeEventListener("beforeunload", guard);
+	}, [saveState.dirty, saveState.requestPending]);
 	const whenSaved = (action: () => void) => {
 		if ((saveState.dirty || saveState.requestPending) && !saveState.unsaveable) {
 			pending.current = action;

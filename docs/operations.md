@@ -8,7 +8,7 @@ For a daemon on the same machine, `ao remote-host enable --loopback-only` binds 
 
 For a host reached over SSH, forward the authenticated endpoint through the existing SSH connection. The client does not own the daemon or tunnel lifecycle. Keep pairing codes and credentials out of logs, screenshots, and commits.
 
-GitHub access uses `AO_GITHUB_TOKEN` in the daemon environment or `gh auth login` on the daemon host. The thin client has no separate GitHub login or token store.
+GitHub access uses `AO_GITHUB_TOKEN` in the daemon environment or `gh auth login` on the daemon host. Managed desktop updates use the desktop machine’s own GitHub CLI keyring for private downloads. The thin client keeps no GitHub token store.
 
 ## Build a daemon bundle
 

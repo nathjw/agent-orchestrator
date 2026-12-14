@@ -5,7 +5,19 @@ Use the steps below for a specific version or a manual update.
 
 ## Desktop
 
-Quit the client and repeat the quick-start command to install the latest stable version.
+The managed desktop checks GitHub at startup and every six hours, even without
+a paired daemon. Failed checks back off from one minute to six hours. **Later**
+defers the offer until the next scheduled check or restart. **Update and restart**
+saves drafts, blocks the desktop and installs the highest newer stable release
+for this platform and API. Finish pending edits and file uploads first. Queue
+drafts need OS encryption and cannot include pending attachments.
+
+Private updates use GitHub CLI's secure credential store on the desktop machine.
+Run `gh auth login --hostname github.com` with the OS keyring available, then
+launch normally from the desktop. Use a current GitHub CLI in a standard install
+location or on the desktop session PATH. Public installs stay anonymous.
+
+To update manually, quit the client and repeat the quick-start command.
 For a public fork with public assets, anonymous downloads use these commands instead.
 
 ```powershell
@@ -40,6 +52,19 @@ Set an absolute `AO_THIN_DATA_DIR` to try a preview separately.
 `releases/<tag>` holds the package, `BUILD_INFO.json` and `ao-client.json`.
 The shortcut uses `launch` or `launch.cmd` and sets `AO_MANAGED_CLIENT_ROOT`.
 Source launchers and manual extracts stay separate.
+
+The client checks the archive size and SHA-256 against the feed and sidecars,
+then validates the extracted build before activation. The client writes and
+flushes a private journal before acquiring `.activate` with a hard link.
+This publishes the complete journal without replacing a manual installer's
+lock directory. On filesystems without hard links, use the manual installer.
+The previous client monitors the trial launch from a separate Electron profile.
+The shortcut keeps starting the working version until the new UI mounts and
+restores drafts. Only then does the monitor switch `versions` and let the
+new window open. If startup fails, the monitor waits for the trial to exit
+before relaunching the working version with **Retry**. The shortcut, pairings
+and data directory stay in place. If interrupted, open the same
+shortcut again to finish recovery. Leave an active installer lock alone.
 
 ## Linux x64 daemon
 
