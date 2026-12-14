@@ -5,7 +5,8 @@ client wherever you want to supervise them. Closing the client leaves sessions r
 
 ## Get started
 
-These commands use the [latest stable release](https://github.com/nathanw-io/agent-orchestrator/releases).
+The installers default to the latest stable release. **For a preview such as
+`v0.1.0-rc.3`, use [Install a specific version](#install-a-specific-version).**
 For this private repo, install [GitHub CLI](https://cli.github.com/) and run
 `gh auth login --hostname github.com` on each machine. No source build is needed.
 
@@ -55,6 +56,33 @@ ssh -N -L 3011:127.0.0.1:3011 user@host
 
 In **Remote hosts**, add `http://127.0.0.1:3011` and enter the pairing code.
 For a fresh code run `~/.ao/local-host/ao remote-host pair` on the daemon host.
+
+## Install a specific version
+
+Copy the command for your component and replace `v0.1.0-rc.3` with any
+[published tag](https://github.com/nathanw-io/agent-orchestrator/releases).
+Quit the client before changing versions. Managed clients refuse downgrades.
+
+**Windows client** · PowerShell 7.4+
+
+```powershell
+$installer = gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
+& ([scriptblock]::Create($installer)) -Version v0.1.0-rc.3
+```
+
+**Linux or macOS client**
+
+```bash
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --version v0.1.0-rc.3)
+```
+
+**Linux daemon** · Append `--update` for an existing systemd installation.
+
+```bash
+(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --version v0.1.0-rc.3)
+```
+
+The version applies to this install only. Omit it next time to select stable.
 
 ## Create a release
 

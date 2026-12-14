@@ -15,7 +15,7 @@ import tempfile
 
 repo = "nathanw-io/agent-orchestrator"
 parser = argparse.ArgumentParser(description="Install the Linux x64 Orchestrator daemon")
-parser.add_argument("--tag", help="specific version, including previews (default: latest stable)")
+parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 parser.add_argument("--public", action="store_true", help="use anonymous HTTPS instead of GitHub CLI")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--update", action="store_true", help="update the existing systemd user service")
@@ -23,8 +23,10 @@ mode.add_argument("--foreground", action="store_true", help="install without sys
 args = parser.parse_args()
 if sys.version_info < (3, 12) or platform.system() != "Linux" or platform.machine() != "x86_64":
     parser.error("Linux x64 with Python 3.12+ required")
-version = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?")
-if args.tag and not version.fullmatch(args.tag):
+number = r"(?:0|[1-9][0-9]*)"
+identifier = rf"(?:{number}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+version = re.compile(rf"v{number}\.{number}\.{number}(?:-{identifier}(?:\.{identifier})*)?")
+if args.tag is not None and not version.fullmatch(args.tag):
     parser.error("expected a version tag such as v1.2.3 or v1.2.3-rc.1")
 
 
@@ -42,6 +44,12 @@ def download(name, tag):
 
 
 def install():
+    if args.tag and not args.public:
+        # Authenticated GitHub CLI can also download assets from incomplete drafts.
+        status = subprocess.check_output(["gh", "release", "view", args.tag, "--repo", repo,
+                                          "--json", "isDraft", "--jq", ".isDraft"], text=True)
+        if status.strip() != "false":
+            sys.exit("Expected a published daemon release")
     feed = json.loads(download("ao-daemon.json", args.tag).read_bytes())
     tag = feed["tag"]
     if (feed["formatVersion"] != 1 or feed["publisher"] != repo or feed["component"] != "daemon"

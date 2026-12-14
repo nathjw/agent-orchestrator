@@ -55,20 +55,22 @@ class WindowsLauncherTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="managed client ") as directory:
             root = Path(directory)
             subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                            "$destination = $PWD.Path\n" + script[start:end]], cwd=root, check=True)
+                            "$scratch = $PWD.Path\n" + script[start:end]], cwd=root, check=True)
             versions = root / "versions"
             shutil.copyfile(FIXTURES / "versions", versions)
             current, previous = versions.read_text().splitlines()
-            for tag in (current, previous):
+            preview = "v1.11.0-rc.3"
+            for tag in (current, previous, preview):
                 package = root / "releases" / tag
                 package.mkdir(parents=True)
                 (package / "run-thin-client.cmd").write_text(f"@echo {tag} %~1\n")
-            for tag in (current, previous):
+            for tag in (current, previous, preview):
+                if tag != current:
+                    versions.write_bytes(f"{tag}\n".encode("ascii"))
                 result = subprocess.run(["cmd.exe", "/d", "/c", "launch.cmd", "test"], cwd=root,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
                 self.assertEqual(result.stdout.strip(), f"{tag} test")
-                versions.write_bytes(f"{previous}\n".encode("ascii"))
             versions.write_bytes(f"invalid\n{previous}\n".encode("ascii"))
             result = subprocess.run(["cmd.exe", "/d", "/c", "launch.cmd"], cwd=root, capture_output=True)
             self.assertEqual(result.returncode, 1)
@@ -140,7 +142,7 @@ class ClientTests(unittest.TestCase):
         self.serve(tag, directory)
         return directory
 
-    def install(self, *, public=False, windows=False, error=None, cpu=None):
+    def install(self, *, public=False, windows=False, error=None, cpu=None, version=None):
         (self.work / "routes").write_text(json.dumps(self.routes))
         if windows:
             # Exercise the real pwsh 7.4 byte pipeline, ZIP and activation on Linux.
@@ -157,8 +159,14 @@ class ClientTests(unittest.TestCase):
                         curl -q -fsSL --proto '=https' -H $Headers.Accept $Uri > $OutFile
                         if ($LASTEXITCODE) { throw 'Missing fixture' }
                     }
-                    & ([scriptblock]::Create([Console]::In.ReadToEnd())) public
                 """
+            if public or version is not None:
+                run += "& ([scriptblock]::Create([Console]::In.ReadToEnd()))"
+                if public:
+                    run += " public"
+                if version is not None:
+                    self.env["REQUESTED_VERSION"] = version
+                    run += " -Version $env:REQUESTED_VERSION"
             else:
                 run += "[Console]::In.ReadToEnd() | Invoke-Expression"
             command = ["pwsh", "-NoProfile", "-NonInteractive", "-Command", run]
@@ -167,6 +175,8 @@ class ClientTests(unittest.TestCase):
             if cpu:
                 script = script.replace("platform.machine()", repr(cpu))
             command = ["bash", "-s", "--"] + (["public"] if public else [])
+            if version is not None:
+                command.extend(["--version", version])
         result = subprocess.run(command, input=script, text=True, env=self.env, cwd=self.work, capture_output=True)
         output = result.stdout + result.stderr
         self.assertNotIn("simulated private diagnostic", output)
@@ -181,7 +191,7 @@ class ClientTests(unittest.TestCase):
     def test_documented_bootstrap_propagates_download_failure(self):
         guide = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in ("README.md", "docs/release-install.md"))
         commands = [line for line in guide.splitlines() if "install-client.sh" in line and "| bash" in line]
-        self.assertEqual(len(commands), 2)
+        self.assertEqual(len(commands), 3)
         for program, status in (("gh", 17), ("curl", 22)):
             (self.work / program).write_text(f"#!/bin/sh\nexit {status}\n")
         for command in commands:
@@ -252,6 +262,44 @@ class ClientTests(unittest.TestCase):
         calls = (self.work / "requests").read_text()
         self.assertIn("curl /1/assets?per_page=100&page=2", calls)
         self.assertNotIn("gh ", calls)
+
+    def check_exact_versions(self, target):
+        windows = target == WINDOWS
+        def install(**kwargs):
+            return self.install(windows=windows, **kwargs)
+
+        stable, preview, newer = "v0.0.9", "v0.1.0-rc.3", "v0.1.0-rc.10"
+        self.package(stable, target)
+        assets = self.package(preview, target)
+        self.package(newer, target)
+        self.package("v0.1.0", target)
+        self.releases.append(dict(id=999, tag_name="v0.1.0-rc.2", draft=True, prerelease=True))
+        install(version=stable)
+        launcher = self.root / ("launch.cmd" if windows else "launch")
+        launcher.write_text("old launcher")
+        install(version=preview)
+        self.assertNotEqual(launcher.read_text(), "old launcher")
+        if not windows:
+            self.assertIn("Usage:", subprocess.check_output([launcher, "--help"], text=True))
+        self.assertIn("already installed", install(version=preview))
+        install(version="v0.1.0-rc.2", error="No matching published")
+        install(version="v0.1.0-rc.4", error="No matching published")
+        install(version="v0.1.0-rc.01", error="version tag")
+        self.assertEqual((self.root / "versions").read_text(), f"{preview}\n{stable}\n")
+        feed = assets / "ao-client.json"
+        release.write_json(feed, {**json.loads(feed.read_bytes()), "channel": "stable"})
+        install(version=preview, error="identity")
+        install(version=newer)
+        install(version=stable, error="downgrade")
+        install()
+        self.assertEqual((self.root / "versions").read_text(), f"v0.1.0\n{newer}\n")
+
+    def test_exact_versions(self):
+        self.check_exact_versions(LINUX)
+
+    @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
+    def test_powershell_exact_versions(self):
+        self.check_exact_versions(WINDOWS)
 
     def test_invalid_downloads_leave_previous_install_active(self):
         self.package()
@@ -352,8 +400,8 @@ class ClientTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell 7.4+ required")
     def test_public_powershell_pipeline(self):
-        self.package(target=WINDOWS)
-        self.install(windows=True, public=True)
+        self.package("v0.1.0-rc.3", WINDOWS)
+        self.install(windows=True, public=True, version="v0.1.0-rc.3")
         self.assertNotIn("gh ", (self.work / "requests").read_text())
         self.assertEqual(json.loads((self.root / "install.json").read_bytes())["access"], "public")
 

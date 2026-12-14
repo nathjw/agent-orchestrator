@@ -2,7 +2,8 @@
 # Self-contained so "gh api ... | bash" needs neither a checkout nor a script path.
 set -eu
 command -v python3 >/dev/null || { echo 'Install Python 3.9+ to install Orchestrator.' >&2; exit 1; }
-python3 -I - "${1:-gh}" <<'PYTHON'
+python3 -I - "$@" <<'PYTHON'
+import argparse
 from contextlib import contextmanager
 import hashlib
 import json
@@ -19,7 +20,9 @@ import tarfile
 import tempfile
 
 PUBLISHER = "nathanw-io/agent-orchestrator"
-STABLE = re.compile(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
+NUMBER = r"(?:0|[1-9][0-9]*)"
+IDENTIFIER = rf"(?:{NUMBER}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?")
 TARGETS = {"client-linux-x64", "client-windows-x64", "client-macos-arm64", "client-macos-x64"}
 FEED = "ao-client.json"
 HOME = Path.home()
@@ -47,13 +50,13 @@ def native_target():
 
 
 def version(tag):
-    require(STABLE.fullmatch(tag), "Expected stable client version")
-    return tuple(map(int, tag[1:].split(".")))
+    core, _, pre = tag[1:].partition("-")
+    identifiers = tuple((0, int(s)) if s.isdigit() else (1, s) for s in pre.split("."))
+    return (*map(int, core.split(".")), not pre, identifiers)
 
 
 class GitHub:
     def __init__(self, access):
-        require(access in ("gh", "public"), "Use bash install-client.sh [public]")
         self.private = access == "gh"
         program = "gh" if self.private else "curl"
         require(shutil.which(program), f"Install {program} before installing Orchestrator")
@@ -100,7 +103,8 @@ def check_feed(path, tag, assets, target):
     api = feed["apiCompatibility"]
     require(type(feed["formatVersion"]) is int and feed["formatVersion"] == 1
             and feed["publisher"] == PUBLISHER and feed["component"] == "client"
-            and feed["channel"] == "stable" and feed["tag"] == tag and feed["version"] == tag[1:]
+            and feed["channel"] == ("prerelease" if "-" in tag else "stable")
+            and feed["tag"] == tag and feed["version"] == tag[1:]
             and re.fullmatch("[0-9a-f]{40}", feed["sourceCommit"])
             and isinstance(feed["releaseNotes"], str) and feed["releaseNotes"].strip()
             and type(api["min"]) is int and type(api["max"]) is int and api["min"] <= 1 <= api["max"],
@@ -123,14 +127,19 @@ def check_feed(path, tag, assets, target):
     return feed, selected
 
 
-def resolve(github, target, scratch):
+def resolve(github, target, scratch, requested):
     releases = {}
     for row in github.pages(""):
         tag = row["tag_name"]
-        if row["draft"] or not STABLE.fullmatch(tag):
+        if row["draft"] is not False or not TAG.fullmatch(tag):
             continue
-        require(row["prerelease"] is False, "Inconsistent stable release channel")
-        require(tag not in releases, "Ambiguous stable release")
+        if requested:
+            if tag != requested:
+                continue
+        elif "-" in tag:
+            continue
+        require(row["prerelease"] is ("-" in tag), "Inconsistent release channel")
+        require(tag not in releases, "Ambiguous release")
         releases[tag] = github_id(row)
     for tag in sorted(releases, key=version, reverse=True):
         assets = {}
@@ -145,7 +154,7 @@ def resolve(github, target, scratch):
         feed, entry = check_feed(github.download(assets, FEED, scratch), tag, assets, target)
         if entry:
             return feed, entry, assets
-    raise ValueError(f"No matching stable release for {target}")
+    raise ValueError(f"No matching published release for {target} ({requested or 'latest stable'})")
 
 
 def regular(path):
@@ -214,7 +223,7 @@ def write_launcher(root, target):
 set -eu
 root="$(cd -- "$(dirname -- "$0")" && pwd)"
 IFS= read -r tag < "$root/versions"
-[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || { echo "Invalid Orchestrator version" >&2; exit 1; }
+[[ $tag =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$ ]] || { echo "Invalid Orchestrator version" >&2; exit 1; }
 export AO_MANAGED_CLIENT_ROOT="$root"
 exec ''' + command + '''"$root/releases/$tag/run-thin-client.sh" "$@"
 ''')
@@ -275,14 +284,20 @@ def activation(root):
 
 
 def install():
+    parser = argparse.ArgumentParser(prog="install-client.sh", allow_abbrev=False)
+    parser.add_argument("access", choices=("gh", "public"), nargs="?", default="gh")
+    parser.add_argument("--version", "--tag", help="published tag, including previews (default: latest stable)")
+    args = parser.parse_args()
+    if args.version is not None and not TAG.fullmatch(args.version):
+        parser.error("expected a version tag such as v1.2.3 or v1.2.3-rc.1")
     target = native_target()
     require(sys.version_info >= (3, 9) and (target != "client-linux-x64" or hasattr(tarfile, "data_filter")),
             "Install updated Python 3.9+ with tarfile extraction filters")
     require(HOME.is_absolute() and not any(c in str(HOME) for c in "\r\n"), "Invalid home directory")
     require(Path(os.getenv("AO_THIN_DATA_DIR") or HOME).is_absolute(), "AO_THIN_DATA_DIR must be absolute")
-    github = GitHub(sys.argv[1])
+    github = GitHub(args.access)
     marker = {"formatVersion": 1, "managedBy": "ao-client", "publisher": PUBLISHER,
-              "channel": "stable", "target": target, "access": sys.argv[1]}
+              "channel": "stable", "target": target, "access": args.access}
     shortcut = shortcut_path(target)
     current = None
     if os.path.lexists(ROOT):
@@ -295,7 +310,7 @@ def install():
         # Match the launcher's LF-delimited read without normalizing CRLF.
         require(original.endswith(b"\n"), "Invalid managed versions")
         tags = original[:-1].decode("ascii").split("\n")
-        require(1 <= len(tags) <= 2 and all(STABLE.fullmatch(t) for t in tags), "Invalid managed versions")
+        require(1 <= len(tags) <= 2 and all(TAG.fullmatch(t) for t in tags), "Invalid managed versions")
         current = tags[0]
         installed = check_package(ROOT / "releases" / current, target, current)
     else:
@@ -303,7 +318,7 @@ def install():
     ROOT.parent.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=ROOT.parent, prefix=".install-client-") as directory:
         scratch = Path(directory)
-        feed, entry, assets = resolve(github, target, scratch)
+        feed, entry, assets = resolve(github, target, scratch, args.version)
         tag = feed["tag"]
         if current:
             require(version(tag) >= version(current), "Refusing client downgrade")
@@ -318,10 +333,10 @@ def install():
         if not current:
             (root / "releases").mkdir(parents=True)
             (root / "install.json").write_text(json.dumps(marker, indent=2) + "\n")
-            write_launcher(root, target)
             icon = package / "frontend/out/ao-remote-linux-x64/resources/icon.png"
             if regular(icon):
                 shutil.copyfile(icon, root / "icon.png")
+        write_launcher(scratch, target)
         destination = root / "releases" / tag
         pointer = scratch / "versions"
         pointer.write_text(tag + "\n" + (current + "\n" if current else ""), encoding="ascii")
@@ -331,6 +346,8 @@ def install():
             require(not os.path.lexists(destination), f"Refusing existing release {destination}")
             package.rename(destination)
             try:
+                # Older launchers only accept stable tags. Refresh before activation.
+                (scratch / "launch").replace(root / "launch")
                 pointer.replace(root / "versions")
             except OSError:
                 destination.rename(package)
