@@ -45,6 +45,30 @@ else:
 """
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows release runner")
+class WindowsLauncherTests(unittest.TestCase):
+    def test_generated_launcher_selects_current_package(self):
+        # Run just the installer's launcher writer, without touching the user profile or Start Menu.
+        script = (ROOT / "install-client.ps1").read_text()
+        start = script.index("@'\n@echo off")
+        end = script.index("\n", script.index("'@ | Set-Content", start))
+        with tempfile.TemporaryDirectory(prefix="managed client ") as directory:
+            root = Path(directory)
+            subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
+                            "$destination = $PWD.Path\n" + script[start:end]], cwd=root, check=True)
+            versions = root / "versions"
+            shutil.copyfile(FIXTURES / "versions", versions)
+            current, previous = versions.read_text().splitlines()
+            for tag in (current, previous):
+                package = root / "releases" / tag
+                package.mkdir(parents=True)
+                (package / "run-thin-client.cmd").write_text(f"@echo {tag} %~1\n")
+            for tag in (current, previous):
+                output = subprocess.check_output(["cmd.exe", "/d", "/c", "launch.cmd", "test"], cwd=root, text=True)
+                self.assertEqual(output.strip(), f"{tag} test")
+                versions.write_bytes(f"{previous}\n".encode("ascii"))
+
+
 @unittest.skipUnless(sys.platform == "linux", "Linux launcher and POSIX offline transport")
 class ClientTests(unittest.TestCase):
     def setUp(self):
@@ -151,6 +175,28 @@ class ClientTests(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, output)
         return output
+
+    def test_documented_bootstrap_propagates_download_failure(self):
+        guide = (ROOT / "docs/release-install.md").read_text(encoding="utf-8")
+        commands = [line for line in guide.splitlines() if "install-client.sh" in line and "| bash" in line]
+        self.assertEqual(len(commands), 2)
+        for program, status in (("gh", 17), ("curl", 22)):
+            (self.work / program).write_text(f"#!/bin/sh\nexit {status}\n")
+        for command in commands:
+            with self.subTest(command=command):
+                result = subprocess.run(["bash", "-c", command], cwd=self.work, env=self.env,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode, 17 if "gh api" in command else 22, result.stderr)
+
+    def test_reinstall_rejects_invalid_version_line_endings(self):
+        self.package()
+        self.install()
+        versions = self.root / "versions"
+        for data in (b"v1.2.3", b"v1.2.3\r\n", b"v1.2.3\nv1.2.2", b"v1.2.3\nv1.2.2\r\n"):
+            with self.subTest(data=data):
+                versions.write_bytes(data)
+                self.install(error="Invalid managed versions")
+                self.assertEqual(versions.read_bytes(), data)
 
     def test_install_launch_reinstall_and_update(self):
         self.package()

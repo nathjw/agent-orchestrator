@@ -33,7 +33,7 @@ gh api --hostname github.com 'repos/nathanw-io/agent-orchestrator/contents/insta
 Linux x64 or macOS
 
 ```sh
-gh api --hostname github.com 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash
+(set -o pipefail && gh api --hostname github.com 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash)
 ```
 
 ### Anonymous public distribution
@@ -46,7 +46,7 @@ for both the installer and downloads. They do not require GitHub CLI.
 ```
 
 ```sh
-curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
 ### Launch and pair

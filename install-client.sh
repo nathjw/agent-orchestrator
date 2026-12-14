@@ -309,7 +309,9 @@ def install():
                 and (ROOT / "releases").is_dir() and not (ROOT / "releases").is_symlink(),
                 f"Refusing unrelated or incompatible installation at {ROOT}")
         original = (ROOT / "versions").read_bytes()
-        tags = original.decode("ascii").splitlines()
+        # Match the launcher's LF-delimited read without normalizing CRLF.
+        require(original.endswith(b"\n"), "Invalid managed versions")
+        tags = original[:-1].decode("ascii").split("\n")
         require(1 <= len(tags) <= 2 and all(STABLE.fullmatch(t) for t in tags), "Invalid managed versions")
         current = tags[0]
         installed = check_package(ROOT / "releases" / current, target, current)
