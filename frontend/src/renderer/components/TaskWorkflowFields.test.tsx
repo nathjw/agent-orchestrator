@@ -54,3 +54,15 @@ it("keeps compact workflow menus accessible and retains review options", async (
  expect(screen.getByRole("button",{name:"Task type"})).toBeDisabled();
  expect(screen.getByRole("textbox",{name:"Target PR"})).toBeDisabled();
 });
+
+it("keeps a saved PR Review draft visible but unavailable when the catalogue omits it", async () => {
+ api.get.mockResolvedValue({data:{types:[{type:"implementation"},{type:"planning"}]}});
+ const cache = new QueryClient();
+ render(<QueryClientProvider client={cache}>
+  <TaskWorkflowFields hostId="disabled" value={{taskType:"pr_review",review:{pr:"7",publish:true}}} onChange={vi.fn()}/>
+ </QueryClientProvider>);
+ await waitFor(() => expect(screen.getByRole("option",{name:"Planning"})).toBeEnabled());
+ expect(screen.getByRole("option",{name:"PR Review"})).toBeDisabled();
+ expect(screen.getByRole("alert")).toHaveTextContent("PR Review is temporarily unavailable");
+ expect(screen.getByRole("textbox",{name:"Target PR"})).toHaveValue("7");
+});

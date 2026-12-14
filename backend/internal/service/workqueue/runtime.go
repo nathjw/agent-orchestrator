@@ -142,6 +142,9 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if err := i.Settings.TaskType.ValidateCreation(); err != nil {
+		return domain.CoordinationWork{}, err
+	}
 	if err := i.Settings.TaskType.ValidateAutomation(i.Settings.AutoReview, i.Settings.AutoMerge, false, false); err != nil {
 		return domain.CoordinationWork{}, err
 	}

@@ -10,12 +10,23 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestTaskTypeCreationAPI(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
-	for _, typ := range []string{"planning", "pr_review", "implementation"} {
+	testenv.SetPRReviewWorkflow(t, false)
+	for _, path := range []string{"/api/v1/sessions", "/api/v1/orchestrators/delegate"} {
+		for _, review := range []string{"", `,"review":{"pr":"7"}`} {
+			body, status, _ := doRequest(t, srv, "POST", path, `{"projectId":"ao","kind":"worker","brief":"Review","taskType":"pr_review"`+review+`}`)
+			if status != http.StatusBadRequest || !strings.Contains(string(body), "PR Review is temporarily disabled") {
+				t.Fatalf("%s: %d %s", path, status, body)
+			}
+		}
+	}
+	for _, typ := range []string{"planning", "implementation", "pr_review"} {
+		testenv.SetPRReviewWorkflow(t, typ == "pr_review")
 		body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","taskType":"`+typ+`"}`)
 		if status != http.StatusCreated || string(svc.lastSpawn.TaskType) != typ {
 			t.Fatalf("spawn %s: %d %s", typ, status, body)
@@ -54,7 +65,13 @@ func TestTaskTypeSetterAPIError(t *testing.T) {
 func TestWorkflowCreationCatalogueAndPayloads(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
+	testenv.SetPRReviewWorkflow(t, false)
 	body, status, _ := doRequest(t, srv, "GET", "/api/v1/task-types", "")
+	if status != http.StatusOK || strings.Contains(string(body), "pr_review") || !strings.Contains(string(body), `"type":"implementation"`) || !strings.Contains(string(body), `"type":"planning"`) {
+		t.Fatal(status, string(body))
+	}
+	testenv.SetPRReviewWorkflow(t, true)
+	body, status, _ = doRequest(t, srv, "GET", "/api/v1/task-types", "")
 	if status != http.StatusOK || !strings.Contains(string(body), `"type":"pr_review"`) || !strings.Contains(string(body), `"requestedPrReview":true`) {
 		t.Fatal(status, string(body))
 	}

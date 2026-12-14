@@ -33,6 +33,9 @@ leave merging to the daemon; do not enable GitHub auto-merge as a substitute.
 
 ## Independent PR Review tasks
 
+PR Review task creation and new `--request-id` passes are unavailable while
+`domain.PRReviewWorkflowEnabled` is off. Implementation reviews are unaffected.
+
 Use `ao spawn --task-type pr_review --claim-pr PR --review --name 'Review PR'
 --notify on-completion`, or attach a missing target in that workflow with
 `ao session claim-pr PR --review`. If creation already saved the target/request,

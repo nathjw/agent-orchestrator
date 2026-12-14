@@ -6,9 +6,11 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestSpecializedWorkflowPromptsOnSpawnAndRestore(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, tc := range []struct {
 		typ     domain.TaskType
 		heading string

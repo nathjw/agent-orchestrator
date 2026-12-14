@@ -480,6 +480,9 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 
 // spawnWithPolicy applies naming policy and tracks asynchronous limiter outcomes.
 func (s *Service) spawnWithPolicy(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectRecord) (domain.SessionRecord, int, int, error) {
+	if err := cfg.TaskType.ValidateCreation(); err != nil {
+		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
+	}
 	if err := cfg.TaskType.ValidateKind(cfg.Kind); err != nil {
 		return domain.SessionRecord{}, 0, 0, apierr.Invalid("INVALID_TASK_WORKFLOW", err.Error(), nil)
 	}

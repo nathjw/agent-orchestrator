@@ -26,6 +26,10 @@ func (s *Service) reconcileRequestedReviews(ctx context.Context) error {
 	}
 	var failures []error
 	for _, req := range requests {
+		if !domain.PRReviewWorkflowEnabled {
+			failures = append(failures, store.FailReviewRequest(ctx, req.ID, "cancelled", "PR Review workflow is temporarily disabled"))
+			continue
+		}
 		rec, found, err := s.store.GetSession(ctx, req.TaskID)
 		if err != nil {
 			failures = append(failures, err)

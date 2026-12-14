@@ -8,6 +8,8 @@ to execute a real harness, publish a provider review or merge a real PR.
 
 | Journey | Expected durable behavior | Automated coverage |
 | --- | --- | --- |
+| PR Review disabled (default) | Catalogue lists Implementation and Planning. Creation, queue admission and new passes fail. Pending requests are cancelled, running reviews can submit and saved history stays readable. | `TestPRReviewWorkflowAvailability`, `TestDisabledPRReviewCancelsPendingAndRejectsNewPass`, `TestDisabledPRReviewQueueAdmission`, `TaskWorkflowFields.test.tsx` |
+| Re-enable PR Review | Set `domain.PRReviewWorkflowEnabled` to true and rebuild. Confirm the catalogue includes PR Review and a new request dispatches. Restore false after testing. | `TestWorkflowCreationCatalogueAndPayloads`, `TestInitialReviewWaitsForCommittedWorkspace` |
 | Direct Implementation, Planning, PR Review creation | Saved type and initial review identity; default implementation unchanged | `TaskComposer.test.tsx` saved workflow creation; store `TestInitialReviewCreationIsAtomicAndRetryKeepsHead`, `TestTaskTypePersistenceInheritanceAndMutationGuards` |
 | Queued creation of all types | Admission retains saved type and reviewer/output settings; queue owns execution | `WorkQueue.test.tsx`, `work-item-workflows.test.ts`; store `TestTaskTypeQueuePersistence`; workqueue `review_creation_test.go` |
 | Daemon/store restart | Type, initial request, delivery and review evidence survive | Store `TestTaskTypeSurvivesStoreRestart`, `TestPlanningArtifactDeliveryRestartAndNewCycle`, `TestReviewObservationHealthSurvivesRestartWithoutChangingAssignment`; session `TestReviewTrackingRetriesSavedMergeAfterRestart` |

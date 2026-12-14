@@ -20,6 +20,9 @@ func (s *Service) RequestPRReview(ctx context.Context, id domain.SessionID, ref,
 	if !found {
 		return domain.ReviewRequest{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
+	if err := rec.TaskType.ValidateCreation(); err != nil {
+		return domain.ReviewRequest{}, err
+	}
 	if err := rec.TaskType.Require(rec.TaskType.Eligibility().RequestedPRReview); err != nil {
 		return domain.ReviewRequest{}, err
 	}

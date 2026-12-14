@@ -8,9 +8,11 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestIndependentReviewOwnershipRestartAndExplicitNextHead(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	st := newSQLiteReviewStore(t)
 	owner := liveWorker()
 	seedReviewWorker(t, st, owner)
@@ -125,6 +127,7 @@ func TestIndependentReviewPromptPublicationPolicy(t *testing.T) {
 }
 
 func TestIndependentReviewPanelAndRestorationPreservePolicy(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	st := newSQLiteReviewStore(t)
 	worker := liveWorker()
 	worker.TaskType = domain.TaskPRReview
@@ -191,5 +194,13 @@ func TestIndependentPanelDraftPromptsIncludeRequestedBrief(t *testing.T) {
 				t.Fatal("private draft authorized provider publication")
 			}
 		})
+	}
+}
+
+func TestDisabledRequestedReviewCannotLaunch(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, false)
+	_, err := (&Engine{}).TriggerWithOptions(t.Context(), "task", TriggerOptions{RequestedReview: &domain.ReviewRequest{ID: "request"}})
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "PR Review is temporarily disabled") {
+		t.Fatalf("requested review: %v", err)
 	}
 }

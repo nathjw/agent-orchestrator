@@ -471,6 +471,9 @@ func newSessionClaimPRCommand(ctx *commandContext) *cobra.Command {
   # Authorized takeover from a separate Implementation task
   ao session claim-pr mer-4 88 --review=false`,
 		Args: func(cmd *cobra.Command, args []string) error {
+			if review && !domain.PRReviewWorkflowEnabled {
+				return usageError{errors.New("PR Review is temporarily disabled")}
+			}
 			if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 				return usageError{err}
 			}

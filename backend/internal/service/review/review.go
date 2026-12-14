@@ -456,6 +456,9 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		return TriggerOutcome{}, err
 	}
 	if found && session.TaskType.Eligibility().RequestedPRReview {
+		if !domain.PRReviewWorkflowEnabled {
+			return TriggerOutcome{}, fmt.Errorf("%w: PR Review is temporarily disabled", ErrInvalid)
+		}
 		if s.requestReview == nil {
 			return TriggerOutcome{}, fmt.Errorf("%w: review target resolver unavailable", ErrInvalid)
 		}

@@ -33,6 +33,9 @@ func TestTaskTypeEligibility(t *testing.T) {
 }
 
 func TestTaskTypeRejectsForbiddenQueueAndProjectDefaults(t *testing.T) {
+	previous := PRReviewWorkflowEnabled
+	PRReviewWorkflowEnabled = true
+	t.Cleanup(func() { PRReviewWorkflowEnabled = previous })
 	for _, typ := range []TaskType{TaskPlanning, TaskPRReview} {
 		settings := WorkQueueSettings{TaskType: typ, Lead: RoleOverride{Harness: HarnessCodex, AgentConfig: AgentConfig{Model: "test", Permissions: PermissionModeAuto}}, Mode: SessionModeChat}
 		if err := settings.Validate(); err != nil {
@@ -63,6 +66,36 @@ func TestPlanningQueueInstructionsDoNotAuthorizeImplementation(t *testing.T) {
 	for _, want := range []string{"ao guide planning", "Draft proposals require human approval before execution", "without a PR"} {
 		if !strings.Contains(text, want) {
 			t.Fatal(want)
+		}
+	}
+}
+
+func TestPRReviewWorkflowAvailability(t *testing.T) {
+	previous := PRReviewWorkflowEnabled
+	t.Cleanup(func() { PRReviewWorkflowEnabled = previous })
+	for _, enabled := range []bool{false, true} {
+		PRReviewWorkflowEnabled = enabled
+		options := TaskTypeOptions()
+		want := []TaskType{TaskImplementation, TaskPlanning}
+		if enabled {
+			want = append(want, TaskPRReview)
+		}
+		if len(options) != len(want) {
+			t.Fatalf("enabled=%t: unexpected catalogue %+v", enabled, options)
+		}
+		for i, typ := range want {
+			if options[i].Type != typ || typ.ValidateCreation() != nil {
+				t.Fatalf("enabled=%t: missing or unavailable %s", enabled, typ)
+			}
+		}
+		if err := TaskPRReview.Require(TaskPRReview.Eligibility().RequestedPRReview); err != nil {
+			t.Fatalf("saved type lost eligibility: %v", err)
+		}
+		launch := ReviewLaunch{PR: "7"}
+		for _, err := range []error{TaskPRReview.ValidateCreation(), launch.Validate(TaskPRReview)} {
+			if enabled && err != nil || !enabled && (!errors.Is(err, ErrTaskTypeIneligible) || !strings.Contains(err.Error(), "PR Review is temporarily disabled")) {
+				t.Fatalf("enabled=%t: %v", enabled, err)
+			}
 		}
 	}
 }

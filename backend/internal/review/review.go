@@ -294,6 +294,9 @@ type TriggerOptions struct {
 // one session cannot change what any other session in the project runs. The
 // harness-change path below already handles the swap by respawning the pane.
 func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionID, opts TriggerOptions) (TriggerResult, error) {
+	if opts.RequestedReview != nil && !domain.PRReviewWorkflowEnabled {
+		return TriggerResult{}, fmt.Errorf("%w: PR Review is temporarily disabled", ErrInvalid)
+	}
 	override, overrideConfig, source, mode := opts.Harness, opts.Config, opts.Source, opts.InterfaceMode
 	if source == "" {
 		source = domain.ReviewTriggerManual

@@ -9,9 +9,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 func TestLaunchCarriesSavedWorkflowInTaskMessage(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	for _, tc := range []struct {
 		name      string
 		taskType  domain.TaskType

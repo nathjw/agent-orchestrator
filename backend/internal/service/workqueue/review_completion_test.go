@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/testenv"
 )
 
 type reviewCompletionRuntime struct {
@@ -21,6 +22,7 @@ func (r reviewCompletionRuntime) Progress(ctx context.Context, item domain.WorkQ
 }
 
 func TestReviewDeliveryReleasesQueueWhileTaskStaysOpen(t *testing.T) {
+	testenv.SetPRReviewWorkflow(t, true)
 	s, st, base := fixture(t)
 	settings := settingsFixture()
 	settings.TaskType, settings.Mode = domain.TaskPRReview, domain.SessionModeTUI

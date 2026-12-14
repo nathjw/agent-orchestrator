@@ -1030,6 +1030,9 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if err := cfg.TaskType.ValidateCreation(); err != nil {
+		return domain.SessionRecord{}, 0, 0, err
+	}
 	if err := cfg.TaskType.ValidateKind(cfg.Kind); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
