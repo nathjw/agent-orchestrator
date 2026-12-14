@@ -13,39 +13,68 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from test_asb_daemon import HERE, module
+from test_asb_daemon import HERE, fixture, module, packager
 
 release = module("release", HERE / "release.py")
 INFO = {"formatVersion": 1, "tag": "v1.2.3", "version": "1.2.3", "sourceCommit": "a" * 40,
         "sourceDate": "2026-01-01T00:00:00Z", "schemaCompatibility": "ao-sqlite-" + "b" * 40}
 
 
-def artifact(directory, target="client-linux-x64", info=None):
+ADAPTER = "resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
+ACP = "resources/acp-runtime/.ao-acp-runtime.json"
+TMUX = "resources/tmux/VERSIONS.json"
+
+
+def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
     info = {**INFO, **(info or {})}
     path = directory / release.archive_name(info, target)
     name = ("resources" if target.startswith("daemon-") else release.basename(info, target)) + "/BUILD_INFO.json"
     entries = {name: {**info, "target": target}}
+    executables = set()
     if target.startswith("daemon-"):
         for binary in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
             entries["resources/" + binary] = "fixture"
+            executables.add("resources/" + binary)
+        entries[ACP] = {"signature": "c" * 64}
+        entries[TMUX] = {"platform": "linux", "arch": "x64", "tmux": "test"}
+        for adapter in ("index.js", "acp-agent.js"):
+            entries[f"{ADAPTER}/{adapter}"] = "fixture"
         entries["resources/install/install-daemon.py"] = "installer"
         entries["resources/install/local-daemon.py"] = "updater"
         entries["resources/asb-bundle.json"] = {"profile": "ao_local", "target": "linux/amd64",
             "sourceCommit": info["sourceCommit"], "runtimeSourceCommit": info["sourceCommit"],
+            "acpSignature": "c" * 64, "tmux": entries[TMUX].copy(),
             "compatibility": info["schemaCompatibility"]}
     else:
         for script in ("run-thin-client.sh", "run-thin-client.ps1", "run-thin-client.cmd",
                        "scripts/prepare-thin-sandbox.sh"):
             entries[release.basename(info, target) + "/" + script] = "launcher"
+        app = release.basename(info, target) + "/frontend/out/ao-remote-"
+        if target.startswith("client-macos-"):
+            app += "darwin-" + target.split("-")[-1] + "/ao-remote.app/Contents/"
+            executable = app + "MacOS/ao-remote"
+            entries[app + "Resources/app.asar"] = "app"
+        else:
+            windows = target == "client-windows-x64"
+            app += "win32-x64/" if windows else "linux-x64/"
+            executable = app + ("ao-remote.exe" if windows else "ao-remote")
+            entries[app + "resources/app.asar"] = "app"
+        executables.add(executable)
+        entries[executable] = "client"
+    if modify:
+        modify(entries)
     if path.name.endswith("zip"):
         with zipfile.ZipFile(path, "w") as archive:
             for name, value in entries.items():
-                archive.writestr(name, json.dumps(value))
+                member = zipfile.ZipInfo(name)
+                member.external_attr = (0o100755 if name in executables else 0o100644) << 16
+                archive.writestr(member, json.dumps(value))
     else:
         with tarfile.open(path, "w:gz") as archive:
             for name, value in entries.items():
                 data = json.dumps(value).encode()
                 member = tarfile.TarInfo(name)
+                member.mode = 0o755 if name in executables else 0o644
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
     release.finish(path, info, target)
@@ -64,15 +93,15 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 5)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
-        with self.assertRaisesRegex(ValueError, "run-thin-client"):
-            release.verify_layout(["ao-client-v1.2.3-linux-x64/BUILD_INFO.json"],
-                                  {**INFO, "target": "client-linux-x64"})
-        daemon = {**INFO, "target": "daemon-linux-x64"}
-        names = ["resources/BUILD_INFO.json", "resources/asb-bundle.json"]
-        with self.assertRaisesRegex(ValueError, "install-daemon"):
-            release.verify_layout(names, daemon)
-        with self.assertRaisesRegex(ValueError, "resources-only"):
-            release.verify_layout(names + ["outside"], daemon)
+        for target, modify, reason in (
+            ("client-linux-x64", lambda e: e.pop("ao-client-v1.2.3-linux-x64/run-thin-client.sh"), "run-thin-client"),
+            ("daemon-linux-x64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
+            ("daemon-linux-x64", lambda e: e.update(outside="fixture"), "resources-only"),
+        ):
+            with self.subTest(target=target, reason=reason), tempfile.TemporaryDirectory() as scratch:
+                artifact(Path(scratch), target, modify=modify)
+                with self.assertRaisesRegex(ValueError, reason):
+                    release.verify(Path(scratch), INFO["tag"])
 
     def test_partial_release_requires_exact_declared_targets(self):
         artifact(self.directory)
@@ -227,16 +256,18 @@ class ReleaseTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux launcher permission preservation")
     def test_linux_client_restores_launcher_modes_from_windows_source_export(self):
         source = self.directory / "source"
-        for name in ("frontend/out/ao-remote-linux-x64/ao-remote", "run-thin-client.sh", "run-thin-client.ps1",
+        for name in ("frontend/out/ao-remote-linux-x64/ao-remote", "frontend/out/ao-remote-linux-x64/resources/app.asar",
+                     "run-thin-client.sh", "run-thin-client.ps1",
                      "scripts/releases/run-thin-client.cmd", "scripts/prepare-thin-sandbox.sh", "LICENSE", "docs/release-install.md"):
             path = source / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture")
-            path.chmod(0o600)
+            path.chmod(0o700 if name.endswith("/ao-remote") else 0o600)
         destination = self.directory / "out"
         destination.mkdir()
         with patch.object(release, "run"), patch.object(release.shutil, "which", return_value="npm"), patch.object(release, "native_target", return_value="client-linux-x64"):
             release.client(source, destination, INFO, "client-linux-x64")
+        release.verify(destination, INFO["tag"], ["client-linux-x64"])
         with tarfile.open(destination / release.archive_name(INFO, "client-linux-x64")) as packed:
             member = packed.getmember(release.basename(INFO, "client-linux-x64") + "/run-thin-client.sh")
             self.assertEqual(member.mode, 0o755)
@@ -267,6 +298,47 @@ class SignedTests(unittest.TestCase):
                                        target=["client-linux-x64"], repo=release.PUBLISHER,
                                        notes_file=None, public_key=self.public)
         self.source = self.enterContext(patch.object(release, "source_info", return_value=INFO))
+
+    def assert_signing_rejected(self, target, modify, reason):
+        with tempfile.TemporaryDirectory(dir=self.directory) as scratch:
+            self.args.directory = Path(scratch)
+            self.args.target = [target]
+            artifact(self.args.directory, target, modify=modify)
+            with self.assertRaisesRegex(ValueError, reason):
+                release.sign(self.args, keys()["privateKey"])
+            self.assertFalse(list(self.args.directory.glob("*.sig")))
+
+    def test_client_signing_requires_native_payload(self):
+        def wrong_arch(entries):
+            for path in list(entries):
+                if "darwin-arm64" in path:
+                    entries[path.replace("darwin-arm64", "darwin-x64")] = entries.pop(path)
+
+        self.assert_signing_rejected("client-macos-arm64", wrong_arch, "darwin-arm64")
+        self.assert_signing_rejected("client-linux-x64",
+                                     lambda e: e.pop(next(k for k in e if k.endswith("/app.asar"))), "app.asar")
+        self.assert_signing_rejected("client-windows-x64",
+                                     lambda e: e.pop(next(k for k in e if k.endswith(".exe"))), "ao-remote.exe")
+
+    def test_daemon_signing_requires_installable_runtimes(self):
+        for path in (ACP, TMUX, ADAPTER + "/index.js", ADAPTER + "/acp-agent.js"):
+            with self.subTest(missing=path):
+                self.assert_signing_rejected("daemon-linux-x64", lambda e: e.pop(path), "Expected exactly one")
+        self.assert_signing_rejected("daemon-linux-x64", lambda e: e[ACP].update(signature="d" * 64), "ACP")
+        self.assert_signing_rejected("daemon-linux-x64", lambda e: e[TMUX].update(arch="arm64"), "tmux")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux daemon bundle permissions")
+    def test_sign_repacked_asb_bundle(self):
+        def docker(source, exported, dockerfile, info):
+            resources = exported / "resources"
+            fixture(resources)
+            packager.package_bundle(resources, exported, info["sourceCommit"], info["schemaCompatibility"])
+
+        with patch.object(release, "docker_build", side_effect=docker):
+            release.daemon(release.ROOT, self.directory, INFO)
+        self.args.target = ["daemon-linux-x64"]
+        release.sign(self.args, keys()["privateKey"])
+        self.assertTrue((self.directory / "ao-daemon.json.sig").is_file())
 
     def test_full_matrix_and_signed_notes(self):
         for target in release.TARGETS:

@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -74,6 +75,12 @@ def finish(archive, info, target):
                 "size": archive.stat().st_size})
 
 
+def client_package(target):
+    _, system, arch = target.split("-")
+    platform = {"linux": "linux", "windows": "win32", "macos": "darwin"}[system]
+    return platform, f"ao-remote-{platform}-{arch}"
+
+
 def client(source, destination, info, target):
     if native_target() != target:
         raise ValueError(f"{target} requires its native host (current: {native_target()})")
@@ -85,8 +92,7 @@ def client(source, destination, info, target):
     run([npm, "--prefix", "frontend", "run", "thin:test", "--", "--maxWorkers=2"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:package"], cwd=source)
     run([npm, "--prefix", "frontend", "run", "thin:audit"], cwd=source)
-    system = {"linux": "linux", "windows": "win32", "macos": "darwin"}[target.split("-")[1]]
-    packaged = f"ao-remote-{system}-{target.split('-')[2]}"
+    system, packaged = client_package(target)
     with tempfile.TemporaryDirectory(prefix="ao-client-stage-") as temporary:
         stage = Path(temporary) / basename(info, target)
         app = stage / "frontend/out" / packaged
@@ -198,22 +204,66 @@ def build(args):
             print(f"Built {target}: {destination / archive_name(info, target)}", flush=True)
 
 
-def verify_layout(names, item):
+def verify_layout(packed, item):
     target = item["target"]
+    zipped = isinstance(packed, zipfile.ZipFile)
+    names = packed.namelist() if zipped else packed.getnames()
     if target == "daemon-linux-x64":
         root = "resources"
         if any(n != root and (not n.startswith("resources/") or ".." in n.split("/")) for n in names):
             raise ValueError("Expected a resources-only daemon bundle")
+        adapter = "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist"
         required = ("asb-bundle.json", "install/install-daemon.py", "install/local-daemon.py",
-                    "daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
+                    "acp-runtime/.ao-acp-runtime.json", "tmux/VERSIONS.json",
+                    f"{adapter}/index.js", f"{adapter}/acp-agent.js")
+        executables = ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux")
     else:
         root = basename(item, target)
+        system, package = client_package(target)
+        app = f"frontend/out/{package}"
+        if system == "darwin":
+            app += "/ao-remote.app/Contents"
+            executable, asar = f"{app}/MacOS/ao-remote", f"{app}/Resources/app.asar"
+        else:
+            executable = f"{app}/ao-remote" + (".exe" if system == "win32" else "")
+            asar = f"{app}/resources/app.asar"
         required = ("run-thin-client.sh", "run-thin-client.ps1", "run-thin-client.cmd",
-                    "scripts/prepare-thin-sandbox.sh")
-    for path in ("BUILD_INFO.json", *required):
-        if names.count(f"{root}/{path}") != 1:
+                    "scripts/prepare-thin-sandbox.sh", asar)
+        executables = (executable,)
+    for path in ("BUILD_INFO.json", *required, *executables):
+        name = f"{root}/{path}"
+        if names.count(name) != 1:
             raise ValueError(f"Expected exactly one {path} for {target}")
+        if zipped:
+            entry = packed.getinfo(name)
+            mode = entry.external_attr >> 16
+            # Windows ZIP entries may omit Unix mode and file type entirely.
+            regular = stat.S_IFMT(mode) in (0, stat.S_IFREG) and entry.file_size > 0
+        else:
+            entry = packed.getmember(name)
+            mode = entry.mode
+            regular = entry.isfile() and entry.size > 0
+        if not regular:
+            raise ValueError(f"Expected nonempty regular file: {name}")
+        if path in executables and target != "client-windows-x64" and not mode & stat.S_IXUSR:
+            raise ValueError(f"Missing executable permission: {name}")
     return root + "/BUILD_INFO.json"
+
+
+def verify_daemon_runtime(packed, item):
+    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
+    if (bundle.get("sourceCommit") != item["sourceCommit"]
+            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
+            or bundle.get("compatibility") != item["schemaCompatibility"]
+            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
+        raise ValueError("Daemon provenance mismatch")
+    acp = json.load(packed.extractfile("resources/acp-runtime/.ao-acp-runtime.json"))
+    if (not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", ""))
+            or acp["signature"] != bundle.get("acpSignature")):
+        raise ValueError("Invalid or inconsistent ACP runtime signature")
+    tmux = json.load(packed.extractfile("resources/tmux/VERSIONS.json"))
+    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64" or tmux != bundle.get("tmux"):
+        raise ValueError("Incompatible or inconsistent tmux runtime metadata")
 
 
 def verify(directory, tag, targets=None, public_key=None):
@@ -239,19 +289,12 @@ def verify(directory, tag, targets=None, public_key=None):
             raise ValueError(f"Invalid checksum sidecar: {archive.name}")
         if archive.name.endswith(".zip"):
             with zipfile.ZipFile(archive) as packed:
-                member = verify_layout(packed.namelist(), item)
-                embedded = json.loads(packed.read(member))
+                embedded = json.loads(packed.read(verify_layout(packed, item)))
         else:
             with tarfile.open(archive) as packed:
-                member = verify_layout(packed.getnames(), item)
-                embedded = json.load(packed.extractfile(member))
+                embedded = json.load(packed.extractfile(verify_layout(packed, item)))
                 if target.startswith("daemon-"):
-                    bundle = json.load(packed.extractfile("resources/asb-bundle.json"))
-                    if (bundle.get("sourceCommit") != item["sourceCommit"]
-                            or bundle.get("runtimeSourceCommit") != item["sourceCommit"]
-                            or bundle.get("compatibility") != item["schemaCompatibility"]
-                            or bundle.get("target") != "linux/amd64" or bundle.get("profile") != "ao_local"):
-                        raise ValueError("Daemon provenance mismatch")
+                    verify_daemon_runtime(packed, item)
         if any(embedded.get(key) != item.get(key) for key in
                ("formatVersion", "tag", "version", "sourceCommit", "sourceDate", "schemaCompatibility", "target")):
             raise ValueError("Embedded build identity differs from manifest")
