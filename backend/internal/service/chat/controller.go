@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -215,6 +216,7 @@ func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controller
 
 // Controller drives one Chat session.
 type Controller struct {
+	DispatchGate *dispatch.Gate
 	sessionID    domain.SessionID
 	reviewID     string
 	conversation domain.ConversationRecord
@@ -1593,6 +1595,10 @@ func (c *Controller) sendLocked(
 	providerOverride *ports.ChatUserMessage,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if !c.DispatchGate.Enter() {
+		return domain.ConversationTurn{}, dispatch.ErrPaused
+	}
+	defer c.DispatchGate.Leave()
 	if err := validateChatLifecycleCommand(msg); err != nil {
 		return domain.ConversationTurn{}, err
 	}
@@ -1743,6 +1749,10 @@ func (c *Controller) RetryTurn(ctx context.Context, turnID string) (domain.Conve
 }
 
 func (c *Controller) retryTurnLocked(ctx context.Context, turnID string, autoResume bool) (domain.ConversationTurn, error) {
+	if !c.DispatchGate.Enter() {
+		return domain.ConversationTurn{}, dispatch.ErrPaused
+	}
+	defer c.DispatchGate.Leave()
 	if c.handoffActive() {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
@@ -2020,6 +2030,10 @@ func (c *Controller) dispatch(
 	claimed bool,
 	followers []string,
 ) (domain.ConversationTurn, error) {
+	if !c.DispatchGate.Enter() {
+		return domain.ConversationTurn{}, dispatch.ErrPaused
+	}
+	defer c.DispatchGate.Leave()
 	// Replay can bypass intake validation. Settle a refused turn before the
 	// provider boundary so it cannot remain dispatchable or strand the queue.
 	if err := validateChatLifecycleCommand(msg); err != nil {
@@ -2686,6 +2700,10 @@ var ErrCompactionWhileBusy = errors.New("cannot compact while a turn is in fligh
 // The lock is released as soon as the provider accepts. Until its turn-started
 // event commits, compactionPending keeps sends queued and idle hibernation out.
 func (c *Controller) Compact(ctx context.Context) (ports.ChatCompactionResult, error) {
+	if !c.DispatchGate.Enter() {
+		return ports.ChatCompactionResult{}, dispatch.ErrPaused
+	}
+	defer c.DispatchGate.Leave()
 	compactor, ok := c.conv.(ports.ChatCompactor)
 	if !ok || !c.Capabilities().Has(ports.ChatCapabilityCompaction) {
 		return ports.ChatCompactionResult{}, ErrCompactionUnsupported

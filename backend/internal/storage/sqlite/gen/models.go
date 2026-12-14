@@ -457,6 +457,17 @@ type Cue struct {
 	UpdatedAt time.Time
 }
 
+type DaemonUpdate struct {
+	HostID    string
+	StateJson string
+}
+
+type DaemonUpdateRequest struct {
+	HostID      string
+	RequestID   string
+	Fingerprint string
+}
+
 type DeletedSessionAccountUsage struct {
 	AccountID          string
 	Day                string

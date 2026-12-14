@@ -53,6 +53,10 @@ func (s *Service) schedulerStore() (schedulerStore, error) {
 // dispatch pass. One bad definition is joined into the returned diagnostic but
 // does not prevent other definitions from progressing.
 func (s *Service) Tick(ctx context.Context, at time.Time) error {
+	if !s.DispatchGate.Enter() {
+		return nil
+	}
+	defer s.DispatchGate.Leave()
 	store, err := s.schedulerStore()
 	if err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -174,6 +175,10 @@ func (s *Service) EditMessage(
 	turnID string,
 	msg ports.ChatUserMessage,
 ) (EditMessageResult, error) {
+	if !s.DispatchGate.Enter() {
+		return EditMessageResult{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	requestJSON, err := encodeEditDeliveryRequest(turnID, msg)
 	if err != nil {
 		return EditMessageResult{}, err
@@ -446,6 +451,7 @@ func (s *Service) EditMessage(
 	conversation := source.conversation
 	conversation.ActiveBranchID = branchID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	replacement.DispatchGate = s.DispatchGate
 	replacement.artifactDir = source.artifactDir
 	if err := s.store.CreateAndActivateConversationBranch(
 		operationCtx, id, branch, generation, s.now(),
@@ -887,6 +893,10 @@ func (s *Service) ActivateBranch(ctx context.Context, id domain.SessionID, branc
 }
 
 func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID, branchID string) (string, error) {
+	if !s.DispatchGate.Enter() {
+		return "", dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	if _, err := s.requireChatSession(ctx, id); err != nil {
 		return "", err
 	}
@@ -978,6 +988,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	conversation.ActiveBranchID = branch.ID
 	replacement := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	policy.initializeController(replacement)
+	replacement.DispatchGate = s.DispatchGate
 	replacement.artifactDir = source.artifactDir
 	if err := s.store.ActivateConversationBranch(operationCtx, id, conversation.ID, branch.ID,
 		branch.ProviderConversationID, generation, s.now()); err != nil {
@@ -1108,6 +1119,7 @@ func (s *Service) restoreClosedSourceController(
 	replacement := newController(
 		id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
 	policy.initializeController(replacement)
+	replacement.DispatchGate = s.DispatchGate
 	replacement.artifactDir = source.artifactDir
 	if err := s.store.ActivateConversationBranch(recoveryCtx, id, conversation.ID, branch.ID,
 		providerConversationID, generation, s.now()); err != nil {

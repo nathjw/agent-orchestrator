@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import uuid
 
 
 def main():
@@ -14,22 +15,27 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--detach", action="store_true", help="submit to the user manager before stopping the daemon")
+    parser.add_argument("--transaction", type=uuid.UUID)
     args = parser.parse_args()
+    transaction = str(args.transaction) if args.transaction else None
     os.umask(0o077)
     helper = Path(__file__).resolve()
     bundle = args.bundle.resolve(strict=True)
     if args.detach:
         # The worker owns its own cgroup and journal streams. No daemon pipes,
         # credentials or checkout are needed after the manager accepts the job.
-        subprocess.run(["systemd-run", "--user", "--collect", "--property=Type=exec", "--",
+        unit = ["--unit=ao-update-" + transaction] if transaction else []
+        identity = ["--transaction", transaction] if transaction else []
+        subprocess.run(["systemd-run", "--user", "--collect", "--property=Type=exec", *unit, "--",
                         sys.executable, "-I", helper, "--bundle", bundle, "--tag", args.tag,
-                        "--sha256", args.sha256], check=True, stdin=subprocess.DEVNULL)
+                        "--sha256", args.sha256, *identity], check=True, stdin=subprocess.DEVNULL)
         return
     spec = importlib.util.spec_from_file_location("local_daemon", helper.with_name("local-daemon.py"))
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     local.prerequisites()
-    local.update_release(Path.home() / ".ao/local-host", "ao-host.service", bundle, args.tag, args.sha256)
+    local.update_release(Path.home() / ".ao/local-host", "ao-host.service", bundle, args.tag, args.sha256,
+                         transaction=transaction)
 
 
 if __name__ == "__main__":

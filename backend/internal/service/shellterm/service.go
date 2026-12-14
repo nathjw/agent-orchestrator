@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -67,6 +68,7 @@ type SessionWorkspaceLocator interface {
 // User shells survive desktop and daemon restarts. appRunID scopes trusted
 // auth terminals, whose owning authentication flow ends with the app launch.
 type Service struct {
+	DispatchGate        *dispatch.Gate
 	runtime             ShellRuntime
 	store               Store
 	projects            ProjectRootLocator
@@ -695,6 +697,10 @@ type openTerminalConfig struct {
 // openTerminal creates and persists a terminal, rolling the runtime back on
 // every failure after Create so an untracked PTY cannot leak.
 func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (ShellTerminal, error) {
+	if !s.DispatchGate.Enter() {
+		return ShellTerminal{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	handleID := cfg.handleID
 	if handleID == "" {
 		var err error

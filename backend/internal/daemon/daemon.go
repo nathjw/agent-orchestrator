@@ -46,6 +46,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon/supervisor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
@@ -65,6 +66,7 @@ import (
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	coordinationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	cuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/cue"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	fsbrowsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/fsbrowser"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/hookprocess"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
@@ -124,7 +126,7 @@ func daemonShutdownContext() (ctx context.Context, cancelWorkers, stopSignals co
 
 // Run starts the daemon and blocks until it exits. SIGINT/SIGTERM drive
 // graceful shutdown through the HTTP server and background workers.
-func Run() (retErr error) {
+func Run(version, commit string) (retErr error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -253,6 +255,22 @@ func Run() (retErr error) {
 	ctx, stop, stopSignals := daemonShutdownContext()
 	defer stopSignals()
 	defer stop()
+	hostIdentity, err := startupIdentity(ctx, store, cfg.DataDir, log)
+	if err != nil {
+		return err
+	}
+
+	gate := new(dispatch.Gate)
+	activity := &updateActivity{store: store}
+	var updates *daemonupdate.Service
+	if hostIdentity.HostID != "" {
+		updateConfig := daemonupdate.Config{HostID: hostIdentity.HostID, Gate: gate, Store: store, Blocker: activity.blocker}
+		daemonupdate.Detect(ctx, &updateConfig, version, commit, cfg.DataDir, cfg.RunFilePath)
+		updates, err = daemonupdate.New(ctx, updateConfig)
+		if err != nil {
+			return fmt.Errorf("restore daemon update state: %w", err)
+		}
+	}
 	cdcPipe, err := startCDC(ctx, store, log)
 	if err != nil {
 		return err
@@ -267,6 +285,7 @@ func Run() (retErr error) {
 	// Agents split the desktop window's panes through this relay; the window
 	// links to it over the terminal mux (ch "panes").
 	paneBroker := panes.NewBroker()
+	termMgr.DispatchGate = gate
 	termMgr.SetPanes(paneSource{paneBroker})
 	defer termMgr.Close()
 
@@ -456,6 +475,7 @@ func Run() (retErr error) {
 		},
 	})
 
+	chatSvc.DispatchGate = gate
 	if err := chatSvc.InitializeSideChats(ctx); err != nil {
 		log.Warn("side chat initialization failed", "error", err)
 	}
@@ -555,7 +575,7 @@ func Run() (retErr error) {
 		}
 		return fmt.Errorf("reviewer resolver: %w", err)
 	}
-	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, notificationWriter, agents, agentSvc, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
+	sessionSvc, reviewSvc, wiredSessMgr, err := startSession(ctx, gate, cfg, runtimeAdapter, store, lcStack.LCM, lcStack.ArtifactVersions, messenger, notificationWriter, agents, agentSvc, browserAuthority, chatLauncher{svc: chatSvc, persistentHostReconcileDone: persistentHostsReconciled}, reviewerChatsRecovered, settingsSvc, tracker, codexOperationGate, reviewers, reviewRefresher, log, cliTransport)
 	if err != nil {
 		stop()
 		lcStack.Stop()
@@ -732,6 +752,7 @@ func Run() (retErr error) {
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
 	})
+	reportCoordinator.DispatchGate = gate
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	reportDeliveryDone := reportCoordinator.Start(ctx)
 	coordinationSessions, ok := sessMgr.(coordinationSession)
@@ -777,6 +798,7 @@ func Run() (retErr error) {
 			})
 		},
 	})
+	coordinationSvc.DispatchGate = gate
 	var prActions prsvc.ActionManager
 	prReader := newMultiSCMProvider(cfg.GitLab, log)
 	prMerger := newMultiSCMMerger(cfg.GitLab, log)
@@ -811,12 +833,13 @@ func Run() (retErr error) {
 	}
 	taskRuntime := workqueuesvc.SessionRuntime{FeedbackReady: lcStack.LCM.ReviewFeedbackReady, CLIPath: queueCLIPath, Merger: prActions, Sessions: sessionSvc, Coordination: coordinationSvc, Store: store, Reviews: reviewSvc}
 	workQueueSvc = workqueuesvc.New(workqueuesvc.Deps{Attachments: attachmentstore.New(cfg.DataDir), Store: store, Notifications: notificationWriter, Defaults: workQueueDefaults(settingsSvc, domain.AgentHarness(cfg.Agent)), Runtime: taskRuntime})
+	workQueueSvc.DispatchGate = gate
 	unsubscribeQueue := cdcPipe.Broadcaster.Subscribe(func(cdc.Event) { workQueueSvc.Wake(); coordinationSvc.Wake() })
 	defer unsubscribeQueue()
 	if err := workQueueSvc.Recover(ctx); err != nil {
 		return fmt.Errorf("recover project work queues: %w", err)
 	}
-	taskMergeSvc := &workqueuesvc.TaskMergeService{Store: store, Runtime: taskRuntime}
+	taskMergeSvc := &workqueuesvc.TaskMergeService{DispatchGate: gate, Store: store, Runtime: taskRuntime}
 	taskMergeDone := taskMergeSvc.Start(ctx)
 	memorySvc := memories.New(settingsSvc, store)
 	memorySyncDone := memorySvc.Start(ctx)
@@ -852,6 +875,7 @@ func Run() (retErr error) {
 		PrivateNPMPrefixes:    privateNPMPrefixes,
 		PrivateInstallerHomes: privateInstallerHomes,
 	})
+	systemInstall.DispatchGate = gate
 	if err := systemInstall.Recover(ctx); err != nil {
 		stop()
 		lcStack.Stop()
@@ -926,6 +950,7 @@ func Run() (retErr error) {
 		shellTrackers = append(shellTrackers, titles)
 		go titles.Run(ctx, cdcPipe.Broadcaster)
 	}
+	shellTermSvc.DispatchGate = gate
 	shellTermSvc.SetTerminalTrackers(ctx, shellTrackers...)
 	agentAuthSvc := agentauth.NewWithAgentResolver(hostCommands, agentSvc, shellTermSvc, cfg.DataDir)
 	defer agentAuthSvc.Close()
@@ -1040,19 +1065,10 @@ func Run() (retErr error) {
 		return fmt.Errorf("reconcile sessions on boot: %w", reconcileErr)
 	}
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, log, gate)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
-	// Stable, machine-bound host identity, served by the unauthenticated
-	// GET /api/v1/identity probe. A failure here is not fatal: the probe then
-	// answers 501 and the phone falls back to pairing without identity
-	// verification, which is how it behaved before the probe existed.
-	hostIdentity, identityErr := mobilebridge.EnsureLocalIdentity(cfg.DataDir)
-	if identityErr != nil {
-		log.Warn("could not establish host identity; /api/v1/identity will report unimplemented", "error", identityErr)
-	}
-
 	bs.HostID = hostIdentity.HostID
 	if mobilebridge.KeepAwakeSupported() {
 		ka := mobilebridge.NewKeepAwake(os.Getpid())
@@ -1074,7 +1090,11 @@ func Run() (retErr error) {
 
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
+	activity.chat, activity.jobs, activity.runtime = chatSvc, systemInstall, runtimeAdapter
+	activity.auth = agentAuthSvc
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
+		DaemonUpdate:        updates,
+		DispatchGate:        gate,
 		SessionForks:        sessionForkSvc,
 		Awake:               awakeSvc,
 		Projects:            projectSvc,
@@ -1189,6 +1209,7 @@ func Run() (retErr error) {
 		}()
 	}
 
+	var updateDone chan struct{}
 	var startupReconcileDone <-chan struct{}
 	var usageLimitResumeDone <-chan struct{}
 	runErr := srv.RunWithReady(ctx, func() {
@@ -1197,12 +1218,23 @@ func Run() (retErr error) {
 		// bounded subprocess probes no longer contend with the synchronous
 		// migration and fencing reconcile that gate the port bind.
 		agentSvc.WarmReadiness()
+		if updates != nil {
+			updateDone = make(chan struct{})
+			go func() { defer close(updateDone); updates.Run(ctx) }()
+		}
 		done := make(chan struct{})
 		startupReconcileDone = done
 		go func() {
 			defer close(done)
+			if gate.Wait(ctx) != nil {
+				close(persistentHostsReconciled)
+				close(reviewerChatsRecovered)
+				return
+			}
+			reconciled := true
 			defer lcStack.StartReaperLoop()
 			if reconcileErr := reconcilePersistentChatHosts(ctx, cfg.DataDir, store, cfg.AppRunID); reconcileErr != nil {
+				reconciled = false
 				log.Error("persistent chat host reconciliation on boot failed", "err", reconcileErr)
 			}
 			close(persistentHostsReconciled)
@@ -1210,15 +1242,19 @@ func Run() (retErr error) {
 			// Recover them only after the listener is ready and the gate is closed, or
 			// startup can deadlock before the daemon binds its port.
 			if reconcileErr := reviewSvc.RecoverChatReviewers(ctx); reconcileErr != nil {
+				reconciled = false
 				log.Warn("reviewer chat recovery deferred", "err", reconcileErr)
 			}
 			close(reviewerChatsRecovered)
 			if reconcileErr := sessMgr.ReconcileBackground(ctx); reconcileErr != nil {
+				reconciled = false
 				log.Error("background session reconciliation on boot failed", "err", reconcileErr)
 			}
 			if reconcileErr := lcStack.ReconcileRuntime(ctx); reconcileErr != nil {
+				reconciled = false
 				log.Error("background agent-process reconciliation on boot failed", "err", reconcileErr)
 			}
+			activity.reconciled.Store(reconciled)
 		}()
 		go func() {
 			// The session operation gate skips reconciliation in progress, so
@@ -1334,6 +1370,9 @@ func Run() (retErr error) {
 	// stop only cancels workers; deferred stopSignals keeps a second automatic
 	// SIGTERM from terminating the process while installer restoration runs.
 	stop()
+	if updateDone != nil {
+		<-updateDone
+	}
 	if usageLimitResumeDone != nil {
 		<-usageLimitResumeDone
 	}

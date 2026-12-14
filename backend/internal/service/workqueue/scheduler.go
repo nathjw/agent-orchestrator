@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -116,6 +117,10 @@ func (s *Service) Retry(ctx context.Context, project domain.ProjectID, id string
 // Launch explicitly reconciles a saved launch for its owning project orchestrator.
 // Ordinary queue admission launches directly from reconcileItem.
 func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.SessionID) (domain.WorkQueueItem, error) {
+	if !s.DispatchGate.Enter() {
+		return domain.WorkQueueItem{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	i, err := s.Item(ctx, "", id)
 	if err != nil {
 		return i, err
@@ -363,6 +368,10 @@ func (s *Service) Start(ctx context.Context) <-chan struct{} {
 
 // Reconcile advances persisted facts, never relying on a remembered agent ping.
 func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool, error) {
+	if !s.DispatchGate.Enter() {
+		return false, nil
+	}
+	defer s.DispatchGate.Leave()
 	// Notice retries are independent of workflow failure budgets and queue errors.
 	defer func() {
 		if err := s.reconcileStateNotice(ctx, project); err != nil && ctx.Err() == nil {

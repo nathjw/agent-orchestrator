@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -352,6 +353,7 @@ type Deps struct {
 
 // Service runs real install commands for the fixed Target allowlist.
 type Service struct {
+	DispatchGate      *dispatch.Gate
 	mu                sync.Mutex
 	jobs              map[Target]*Job
 	backgroundContext context.Context
@@ -575,6 +577,10 @@ func installMethodLabel(method string) string {
 // the same target). target must be one of the fixed known values; anything else
 // is a caller bug and returns an error the controller turns into a 400.
 func (s *Service) Start(ctx context.Context, target Target) (Job, error) {
+	if !s.DispatchGate.Enter() {
+		return Job{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}
@@ -652,6 +658,10 @@ func (s *Service) StartAgent(ctx context.Context, target Target, method string) 
 // an update. expected is the release the user approved for an update, or "".
 // Maintenance refuses live sessions and reviewers; see gateRunningSessions.
 func (s *Service) StartAgentOperation(ctx context.Context, target Target, method string, operation AgentOperation, expected string) (Job, error) {
+	if !s.DispatchGate.Enter() {
+		return Job{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	if err := ctx.Err(); err != nil {
 		return Job{}, err
 	}
@@ -985,6 +995,10 @@ func (s *Service) Recover(ctx context.Context) error {
 
 // Verify starts adapter-backed verification without rerunning an installer.
 func (s *Service) Verify(ctx context.Context, target Target) (Job, error) {
+	if !s.DispatchGate.Enter() {
+		return Job{}, dispatch.ErrPaused
+	}
+	defer s.DispatchGate.Leave()
 	if !IsAgentTarget(target) {
 		return Job{}, fmt.Errorf("systeminstall: unknown harness target %q", target)
 	}
@@ -1872,4 +1886,16 @@ func linuxInstallArgv(mgr, pkg string) []string {
 	default:
 		return nil
 	}
+}
+
+// ActiveJobs includes transient system installs which have no database row.
+func (s *Service) ActiveJobs() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, job := range s.jobs {
+		if activeStatus(job.Status) {
+			return true
+		}
+	}
+	return false
 }

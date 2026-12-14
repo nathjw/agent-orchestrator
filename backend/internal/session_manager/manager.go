@@ -25,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentcli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ownedstop"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -412,6 +413,7 @@ type conversationSettingsStore interface {
 // Manager coordinates internal session spawn, restore, kill, and cleanup over
 // the outbound ports. User-facing read-model assembly lives in the service package.
 type Manager struct {
+	DispatchGate *dispatch.Gate
 	budgetStops  ownedstop.Group
 	taskWorkflow *taskworkflow.Engine
 	runtime      runtimeController
@@ -1030,6 +1032,10 @@ func New(d Deps) *Manager {
 // materialization fails the still-seed row is deleted outright; a later failure
 // parks the row as terminated and rolls back what was built.
 func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result domain.SessionRecord, promptSize, systemPromptSize int, resultErr error) {
+	if !m.DispatchGate.Enter() {
+		return domain.SessionRecord{}, 0, 0, dispatch.ErrPaused
+	}
+	defer m.DispatchGate.Leave()
 	if err := cfg.TaskType.ValidateCreation(); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -3723,6 +3729,10 @@ func (m *Manager) WakeHibernatedChat(ctx context.Context, id domain.SessionID) e
 // identity and never changes the durable terminated flag as an intermediate
 // step.
 func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (result RestoreResult, err error) {
+	if !m.DispatchGate.Enter() {
+		return RestoreResult{}, dispatch.ErrPaused
+	}
+	defer m.DispatchGate.Leave()
 	defer func() { m.logRelaunchFailure("resume agent", id, err) }()
 	if err := m.beginAgentResume(ctx, id); err != nil {
 		return RestoreResult{}, fmt.Errorf("resume agent %s: %w", id, err)
@@ -3979,6 +3989,10 @@ func (m *Manager) relaunchSessionWithPolicy(
 }
 
 func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle, forceFresh, requireNativeHistory bool, reservedGeneration string, historyPolicy domain.SessionInterfaceTransitionHistoryPolicy, promptOverride *string) (RestoreResult, error) {
+	if !m.DispatchGate.Enter() {
+		return RestoreResult{}, dispatch.ErrPaused
+	}
+	defer m.DispatchGate.Leave()
 	// Relaunch dispatches from the currently committed persisted mode, never from
 	// a caller hint. The interface-transition coordinator changes that fact only
 	// after stopping the old controller, then reuses this ordinary restore path.
@@ -5617,6 +5631,10 @@ func (m *Manager) sendWithConfirmationStop(
 	stop confirmationStopCheck,
 	trustedEnvelope bool,
 ) (sendErr error) {
+	if !m.DispatchGate.Enter() {
+		return dispatch.ErrPaused
+	}
+	defer m.DispatchGate.Leave()
 	// A controller transition deliberately has a short interval with no writer.
 	// Queue internal/lifecycle sends durably instead of racing either controller
 	// or dropping coordination work; the transition worker drains this outbox

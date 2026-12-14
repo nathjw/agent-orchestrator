@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -80,6 +81,7 @@ type Deps struct {
 
 // Service keeps UI requests independent from the scheduler's lifetime.
 type Service struct {
+	DispatchGate    *dispatch.Gate
 	d               Deps
 	wake            chan struct{}
 	noticeLocks     sync.Map

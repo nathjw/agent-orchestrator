@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -52,13 +53,14 @@ type Delivery interface {
 
 // Coordinator delivers durable report batches to active orchestrators.
 type Coordinator struct {
-	store      DeliveryStore
-	delivery   Delivery
-	now        func() time.Time
-	newToken   func() string
-	retryDelay time.Duration
-	wake       chan struct{}
-	mu         sync.Mutex
+	DispatchGate *dispatch.Gate
+	store        DeliveryStore
+	delivery     Delivery
+	now          func() time.Time
+	newToken     func() string
+	retryDelay   time.Duration
+	wake         chan struct{}
+	mu           sync.Mutex
 }
 
 // CoordinatorDeps configures durable scheduling and delivery.
@@ -133,6 +135,11 @@ func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
 	if c == nil || c.store == nil || c.delivery == nil {
 		return -1, errors.New("report coordinator dependencies are required")
 	}
+	if !c.DispatchGate.Enter() {
+		return c.retryDelay, nil
+	}
+	defer c.DispatchGate.Leave()
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for {

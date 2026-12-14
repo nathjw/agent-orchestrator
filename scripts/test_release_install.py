@@ -222,6 +222,11 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(submitted[:4], ["--user", "--collect", "--property=Type=exec", "--"])
         self.assertEqual(submitted[6], str(helper.resolve()))
         self.assertNotIn("--detach", submitted)
+        transaction = "9e5dc32c-8b61-40e2-8231-09279284c331"
+        subprocess.run([*command, "--detach", "--transaction", transaction], env=env, check=True)
+        named = (self.home / "args").read_text().splitlines()
+        self.assertEqual(named[3], "--unit=ao-update-" + transaction)
+        self.assertEqual(named[5:], [*submitted[4:], "--transaction", transaction])
         (root / "ao-host.service").write_text(installer.unit(root))
         (root / "data/ao.db").touch()
         systemctl = self.home / "systemctl"
@@ -240,9 +245,11 @@ echo "ActiveState=inactive"
                                 env=env, capture_output=True, text=True)
         self.assertIn("downgrade", result.stderr)
         archive.write_bytes(b"bad")
-        result = subprocess.run(submitted[4:], env=env, capture_output=True, text=True)
+        result = subprocess.run(named[5:], env=env, capture_output=True, text=True)
         self.assertIn("SHA-256", result.stderr)
-        self.assertEqual(local.read_json(root / "update-status.json")["phase"], "rejected")
+        status = local.read_json(root / "update-status.json")
+        self.assertEqual(status["phase"], "rejected")
+        self.assertEqual(status["transaction"], transaction)
 
     def test_private_stable_installs_without_checkout_and_is_repeatable(self):
         self.package("v1.2.3")

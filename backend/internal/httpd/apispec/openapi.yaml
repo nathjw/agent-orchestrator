@@ -3183,6 +3183,85 @@ paths:
         shell terminal
       tags:
       - cues
+  /api/v1/daemon-update:
+    get:
+      operationId: getDaemonUpdate
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DaemonUpdateStatus'
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Read the paired host's daemon update status
+      tags:
+      - system
+    post:
+      operationId: requestDaemonUpdate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DaemonUpdateRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DaemonUpdateStatus'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Service Unavailable
+      summary: Request the offered daemon update or change idle update policy
+      tags:
+      - system
   /api/v1/desktop/sessions/{sessionId}/artifacts:
     get:
       operationId: getDesktopSessionArtifacts
@@ -21861,6 +21940,89 @@ components:
       - type
       - createdAt
       - updatedAt
+      type: object
+    DaemonUpdateRequest:
+      properties:
+        action:
+          enum:
+          - apply
+          - enable-auto
+          - disable-auto
+          type: string
+        hostId:
+          type: string
+        offeredTag:
+          type: string
+        requestId:
+          type: string
+      required:
+      - hostId
+      - requestId
+      - offeredTag
+      - action
+      type: object
+    DaemonUpdateStatus:
+      properties:
+        autoUpdateWhenIdle:
+          type: boolean
+        automatic:
+          type: boolean
+        checkError:
+          type: string
+        checkedAt:
+          format: int64
+          type: integer
+        finishedAt:
+          format: int64
+          type: integer
+        hostId:
+          type: string
+        installedTag:
+          type: string
+        lastResult:
+          enum:
+          - ready
+          - rolled-back
+          - rejected
+          - interrupted
+          - recovery-required
+          - verification-failed
+          - submission-failed
+          - cancelled
+          - failed
+          type: string
+        lastTag:
+          type: string
+        mode:
+          enum:
+          - pinned
+          - systemd
+          - asb
+          type: string
+        offeredTag:
+          type: string
+        phase:
+          enum:
+          - idle
+          - pending
+          - deferred
+          - preparing
+          - switching
+          type: string
+        reason:
+          type: string
+        requestId:
+          type: string
+      required:
+      - hostId
+      - mode
+      - installedTag
+      - offeredTag
+      - checkedAt
+      - autoUpdateWhenIdle
+      - phase
+      - automatic
+      - finishedAt
       type: object
     DegradedProject:
       properties:

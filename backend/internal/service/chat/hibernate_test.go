@@ -1374,3 +1374,24 @@ func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 		t.Fatalf("worker latest interaction = %v (found=%v err=%v), want %v", rec.Metadata.LatestInteractionAt, found, err, interactionAt)
 	}
 }
+
+func TestUpdateIdleRequiresProviderEvidenceWithoutStoppingIt(t *testing.T) {
+	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
+	idle := func() bool { return h.svc.UpdateIdle(t.Context(), []domain.SessionID{testSession}) }
+	if !idle() {
+		t.Fatal("settled conversation did not report idle")
+	}
+	conv.backgroundRunning = true
+	if idle() {
+		t.Fatal("background work was ignored")
+	}
+	conv.backgroundRunning = false
+	conv.backgroundErr = errors.New("inventory unavailable")
+	if idle() {
+		t.Fatal("unknown provider was considered idle")
+	}
+	conv.backgroundErr = nil
+	if h.svc.UpdateIdle(t.Context(), []domain.SessionID{"other"}) || conv.calls.Load() != 0 {
+		t.Fatal("missing controller or provider stop")
+	}
+}
