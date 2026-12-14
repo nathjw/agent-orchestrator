@@ -26,7 +26,7 @@ const progress = {
 	saving: "Saving drafts…",
 	downloading: "Downloading client…",
 	verifying: "Verifying and staging client…",
-	restarting: "Restarting Orchestrator…",
+	restarting: "Restarting Agent Orchestrator…",
 };
 
 export function ClientUpdateDialog({ hostId, dirty }: { hostId?: string; dirty: boolean }) {
@@ -80,9 +80,9 @@ export function ClientUpdateDialog({ hostId, dirty }: { hostId?: string; dirty: 
 	return (
 		<ConfirmDialog
 			open
-			title={retry ? "Client update paused" : busy ? "Updating Orchestrator" : "Client update available"}
+			title={retry ? "Client update paused" : busy ? "Updating Agent Orchestrator" : "Client update available"}
 			description={busy ? progress[state.phase] : retry ? errors[state.reason] :
-				`Install Orchestrator ${state.tag} and restart this desktop. Your remote sessions will keep running.`}
+				`Install Agent Orchestrator ${state.tag} and restart this desktop. Your remote sessions will keep running.`}
 			error={blocked ? errors.drafts : undefined}
 			busy={busy}
 			cancelLabel="Later"

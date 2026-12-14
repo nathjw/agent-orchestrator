@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build AO Remote in this checkout without installing or starting a local daemon.
+# Build Agent Orchestrator in this checkout without installing or starting a local daemon.
 set -euo pipefail
 
 usage() {
 	printf '%s\n' 'Usage: ./install-thin-client.sh' \
-		'Installs pinned dependencies, checks, builds, and audits AO Remote.' \
+		'Installs pinned dependencies, checks, builds, and audits Agent Orchestrator.' \
 		'Bootstraps a verified Node 24 under ~/.ao/thin-client/build-tools if needed.' \
 		'Set AO_THIN_DATA_DIR to use a different absolute thin-client state directory.'
 }
@@ -92,4 +92,4 @@ npm --prefix "$repo_root/frontend" run thin:audit
 if [[ "$platform" == linux ]]; then
 	bash "$repo_root/scripts/prepare-thin-sandbox.sh" "$repo_root/frontend/out/ao-remote-$platform-$arch"
 fi
-printf '\nAO Remote is ready. Run:\n  %s/run-thin-client.sh\n' "$repo_root"
+printf '\nAgent Orchestrator is ready. Run:\n  %s/run-thin-client.sh\n' "$repo_root"

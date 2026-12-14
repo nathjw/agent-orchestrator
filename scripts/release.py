@@ -343,7 +343,7 @@ def publish(args):
             raise ValueError(f"Missing release feed: {path.name}")
         notes += f"## {feed['component'].title()}\n\n"
         notes += "".join(f"- `{entry['target']}`\n" for entry in feed["targets"]) + "\n"
-    notes += f"[Install Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
+    notes += f"[Install Agent Orchestrator](https://github.com/{args.repo}/blob/{args.tag}/README.md)\n"
     remote = gh_json("api", f"repos/{args.repo}/commits/{quote('refs/tags/' + args.tag, safe='')}")
     if remote["sha"] != info["sourceCommit"]:
         raise ValueError("Local tag, remote tag and built source must match")

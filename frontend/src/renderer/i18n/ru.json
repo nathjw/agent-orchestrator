@@ -2586,7 +2586,7 @@
 	"timeline.ci_failed": "Ошибка CI",
 	"timeline.commented": "Добавлен комментарий",
 	"timeline.no_signal": "Нет сигнала",
-	"titlebar.about": "Об Orchestrator.inc",
+	"titlebar.about": "Об Agent Orchestrator",
 	"titlebar.copy": "Копировать",
 	"titlebar.devtools": "Переключить DevTools",
 	"titlebar.fullscreen": "Переключить полноэкранный режим",

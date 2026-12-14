@@ -151,7 +151,7 @@ class ClientTests(unittest.TestCase):
             script = script.replace("[Environment]::GetFolderPath('Programs')", "$HOME")
             start = script.index("            $link =")
             end = script.index("            [IO.File]::Move", start)
-            script = script[:start] + '            Set-Content "$scratch/Orchestrator.lnk" "shortcut"\n' + script[end:]
+            script = script[:start] + '            Set-Content "$scratch/Agent Orchestrator.lnk" "shortcut"\n' + script[end:]
             run = "$ErrorActionPreference='Stop'; "
             if public:
                 run += """
@@ -223,6 +223,7 @@ class ClientTests(unittest.TestCase):
         self.assertIn("already installed", self.install())
         self.assertEqual((self.root / "versions").read_bytes(), b"v1.2.3\n")
         self.assertIn(f'Exec="{self.root}/launch"', self.desktop.read_text())
+        self.assertIn('Name=Agent Orchestrator\n', self.desktop.read_text())
         self.assertIn('StartupWMClass=orchestrator', self.desktop.read_text())
         self.assertFalse(self.desktop.with_name("ao-remote.desktop").exists())
         for override in ("", str(self.work / "custom data")):
@@ -381,7 +382,7 @@ class ClientTests(unittest.TestCase):
         target = "client-macos-arm64"
         shortcut = module["shortcut_path"](target)
         module["create_shortcut"](shortcut, target)
-        self.assertEqual(shortcut, self.home / "Applications/Orchestrator.app")
+        self.assertEqual(shortcut, self.home / "Applications/Agent Orchestrator.app")
         self.root.mkdir(parents=True)
         launcher = self.root / "launch"
         launcher.write_text("#!/bin/bash\necho launched")

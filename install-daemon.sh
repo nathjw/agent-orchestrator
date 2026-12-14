@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pipe from GitHub or run locally. The verified bundle owns service setup and updates.
 set -eu
-command -v python3 >/dev/null || { echo 'Install Python 3.12+ to install Orchestrator.' >&2; exit 1; }
+command -v python3 >/dev/null || { echo 'Install Python 3.12+ to install Agent Orchestrator.' >&2; exit 1; }
 python3 -I - "$@" <<'PYTHON'
 import argparse
 import hashlib
@@ -18,7 +18,7 @@ import tempfile
 
 PUBLISHER = "nathanw-io/agent-orchestrator"
 FEED = "ao-daemon.json"
-parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 Orchestrator daemon")
+parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 parser.add_argument("--public", action="store_true", help="use anonymous HTTPS instead of GitHub CLI")
 mode = parser.add_mutually_exclusive_group()
@@ -64,7 +64,7 @@ class GitHub:
     def __init__(self, access):
         self.private = access == "gh"
         program = "gh" if self.private else "curl"
-        require(shutil.which(program), f"Install {program} before installing Orchestrator")
+        require(shutil.which(program), f"Install {program} before installing Agent Orchestrator")
 
     def get(self, endpoint, output=None):
         path = f"repos/{PUBLISHER}/releases{endpoint}"

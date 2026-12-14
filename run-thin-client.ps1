@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 if ($args.Count -and $args[0] -in '-h', '--help') {
 	@'
 Usage: .\run-thin-client.ps1 [Electron arguments]
-Runs the packaged AO Remote built by .\install-thin-client.ps1.
+Runs the packaged Agent Orchestrator built by .\install-thin-client.ps1.
 State defaults to ~/.ao/thin-client; override with AO_THIN_DATA_DIR.
 '@
 	exit 0
@@ -22,7 +22,7 @@ $arch = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
 }
 $executable = "$repoRoot\frontend\out\ao-remote-win32-$arch\ao-remote.exe"
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-	[Console]::Error.WriteLine("AO Remote has not been built for win32/$arch. Run:`n  $repoRoot\install-thin-client.ps1")
+	[Console]::Error.WriteLine("Agent Orchestrator has not been built for win32/$arch. Run:`n  $repoRoot\install-thin-client.ps1")
 	exit 1
 }
 

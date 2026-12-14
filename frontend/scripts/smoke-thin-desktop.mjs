@@ -1263,9 +1263,10 @@ try {
 	await page.screenshot({ path: join(evidence, "empty-host-settings.png") });
 	await page.getByRole("button", { name: "Add remote host", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Remote hosts", exact: true })).toBeVisible();
-	await expect(page).toHaveTitle("Orchestrator");
-	assert.equal(await app.evaluate(({ app }) => app.getName()), "Orchestrator.inc");
+	await expect(page).toHaveTitle("Agent Orchestrator");
+	assert.equal(await app.evaluate(({ app }) => app.getName()), "Agent Orchestrator");
 	await expect(page.locator("[data-sidebar-brand] img")).toBeVisible();
+	await expect(page.locator("[data-sidebar-brand]")).toHaveText("Agent Orchestrator");
 	await page.screenshot({ path: join(evidence, "empty.png") });
 	assert.deepEqual(
 		await page.evaluate(() => ({

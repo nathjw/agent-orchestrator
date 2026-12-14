@@ -4,7 +4,7 @@ set -euo pipefail
 
 if [[ "${1:-}" == '-h' || "${1:-}" == '--help' ]]; then
 	printf '%s\n' 'Usage: ./run-thin-client.sh [Electron arguments]' \
-		'Runs the packaged AO Remote built by ./install-thin-client.sh.' \
+		'Runs the packaged Agent Orchestrator built by ./install-thin-client.sh.' \
 		'State defaults to ~/.ao/thin-client; override with AO_THIN_DATA_DIR.'
 	exit 0
 fi
@@ -28,7 +28,7 @@ else
 	executable="$app_dir/ao-remote"
 fi
 if [[ ! -x "$executable" ]]; then
-	printf 'AO Remote has not been built for %s/%s. Run:\n  %s/install-thin-client.sh\n' "$platform" "$arch" "$repo_root" >&2
+	printf 'Agent Orchestrator has not been built for %s/%s. Run:\n  %s/install-thin-client.sh\n' "$platform" "$arch" "$repo_root" >&2
 	exit 1
 fi
 
@@ -74,8 +74,8 @@ install_desktop_entry() {
 	cat > "$temporary" <<EOF || { rm -f -- "$temporary"; return 0; }
 [Desktop Entry]
 Type=Application
-Name=Orchestrator
-Comment=Thin Electron client for an independently managed Orchestrator daemon
+Name=Agent Orchestrator
+Comment=Thin Electron client for an independently managed Agent Orchestrator daemon
 Exec=env $(desktop_quote "AO_DATA_DIR=$AO_DATA_DIR") $(desktop_quote "$executable")
 Icon=ao-remote
 StartupNotify=true

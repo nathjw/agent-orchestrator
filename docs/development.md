@@ -206,7 +206,14 @@ The shared chat-find fixtures verify that search offsets match rendered prose.
 
 ## Desktop artwork
 
-`assets/brand/ruto.svg` and `assets/brand/AO.icon` are the source artwork for the desktop icons and mascot. On macOS with Xcode/Icon Composer, `swift scripts/generate-brand-assets.swift` regenerates the artwork, icon catalog and raster formats. Keep generated `frontend/assets/icon.*` and `Assets.car` with their sources when changing the brand.
+Edit [the SVG source](../assets/brand/agent-orchestrator.svg) and regenerate the
+PNG, ICO and ICNS files in `frontend/assets` with Node 24. The renderer uses the
+same PNG as the Linux launcher. Sharp is only needed for artwork changes.
+
+```sh
+npm install --prefix .cache/brand --ignore-scripts --no-audit --no-fund sharp@0.35.5
+NODE_PATH=.cache/brand/node_modules node scripts/generate-brand-assets.cjs
+```
 
 ## Prompt and guide verification
 
