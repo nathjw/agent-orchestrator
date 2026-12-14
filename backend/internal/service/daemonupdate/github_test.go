@@ -150,9 +150,13 @@ func TestWorkerResultRequiresTransactionAndReceipt(t *testing.T) {
 	require.Equal(t, "recovery-required", result())
 	b.current = o
 	require.Equal(t, "ready", result())
-	status("tx", "rolled-back")
-	require.Equal(t, "rolled-back", result())
 	status("tx", "starting")
+	require.Equal(t, "recovery-required", result())
+	status("tx", "rolled-back")
+	require.Equal(t, "recovery-required", result(), "candidate still running")
+	b.current = Offer{Tag: "v1.0.0"}
+	require.Equal(t, "rolled-back", result())
+	status("tx", "stopping")
 	require.Equal(t, "interrupted", result())
 }
 
@@ -180,7 +184,7 @@ func TestManagedInstallationRequiresReleaseOwnership(t *testing.T) {
 	write("BUILD_INFO.json", map[string]any{"formatVersion": 1, "tag": f.Tag, "version": f.Version, "target": target, "sourceCommit": f.SourceCommit, "schemaCompatibility": f.SchemaCompatibility})
 	detect := func() string {
 		c := Config{Mode: Pinned}
-		detectAt(&c, f.Version, f.SourceCommit, filepath.Join(root, "data"), filepath.Join(root, "running.json"), exe)
+		detectAt(t.Context(), &c, f.Version, f.SourceCommit, filepath.Join(root, "data"), filepath.Join(root, "running.json"), exe)
 		if c.Mode != Bare {
 			require.Nil(t, c.Installer)
 		}
@@ -192,7 +196,19 @@ func TestManagedInstallationRequiresReleaseOwnership(t *testing.T) {
 	require.Equal(t, Pinned, detect())
 	receipt["managedBy"] = "release"
 	write("local-install.json", receipt)
+	t.Setenv("PATH", home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "systemctl"), []byte(`#!/bin/sh
+[ "$1 $2 $3" = "--user show ao-host.service" ] || exit 1
+echo InvocationID=unit
+echo MainPID=$SERVICE_PID
+`), 0700))
+	t.Setenv("SERVICE_PID", fmt.Sprint(os.Getpid()))
 	require.Equal(t, Bare, detect())
+	t.Setenv("INVOCATION_ID", "unrelated-supervisor")
+	require.Equal(t, Pinned, detect())
+	t.Setenv("INVOCATION_ID", "unit")
+	t.Setenv("SERVICE_PID", "0")
+	require.Equal(t, Pinned, detect())
 	t.Setenv("AO_DAEMON_UPDATE_MODE", ASB)
 	require.Equal(t, ASB, detect())
 	t.Setenv("AO_DAEMON_UPDATE_MODE", Pinned)

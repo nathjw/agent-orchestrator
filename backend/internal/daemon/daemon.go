@@ -269,7 +269,7 @@ func Run(version, commit string) (retErr error) {
 	var updates *daemonupdate.Service
 	if identityErr == nil {
 		updateConfig := daemonupdate.Config{HostID: hostIdentity.HostID, Gate: gate, Store: store, Blocker: activity.blocker}
-		daemonupdate.Detect(&updateConfig, version, commit, cfg.DataDir, cfg.RunFilePath)
+		daemonupdate.Detect(ctx, &updateConfig, version, commit, cfg.DataDir, cfg.RunFilePath)
 		updates, err = daemonupdate.New(ctx, updateConfig)
 		if err != nil {
 			return fmt.Errorf("restore daemon update state: %w", err)
@@ -1095,6 +1095,7 @@ func Run(version, commit string) (retErr error) {
 	// Terminal hooks pass the hook process gate: a Claude process other than
 	// the session's own must not replace its activity or transcript.
 	activity.chat, activity.jobs, activity.runtime = chatSvc, systemInstall, runtimeAdapter
+	activity.auth = agentAuthSvc
 	srv, err := httpd.NewWithDeps(cfg, log, termMgr, httpd.APIDeps{
 		DaemonUpdate:        updates,
 		DispatchGate:        gate,

@@ -16,6 +16,7 @@ type updateActivity struct {
 		DaemonUpdateChatOwners(context.Context) ([]domain.SessionID, error)
 	}
 	runtime ports.RuntimeChildInspector
+	auth    interface{ ActiveLogins() bool }
 	jobs    interface{ ActiveJobs() bool }
 	chat    interface {
 		UpdateIdle(context.Context, []domain.SessionID) bool
@@ -36,6 +37,9 @@ func (a *updateActivity) blocker(ctx context.Context) string {
 	}
 	if a.jobs.ActiveJobs() {
 		return "Install job in progress"
+	}
+	if a.auth.ActiveLogins() {
+		return "Sign-in in progress"
 	}
 	terminals, err := a.store.DaemonUpdateTerminals(ctx)
 	if err != nil {

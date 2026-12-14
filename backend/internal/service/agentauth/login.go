@@ -981,6 +981,27 @@ func (s *Service) pruneOperationsLocked(agentID string) {
 	}
 }
 
+// ActiveLogins includes startup and cleanup. A cancelled operation can
+// still own a child process until the waiter signals completion.
+func (s *Service) ActiveLogins() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.terminalStarts) != 0 {
+		return true
+	}
+	for _, op := range s.operations {
+		if op.cleanupFailed {
+			return true
+		}
+		select {
+		case <-op.done:
+		default:
+			return true
+		}
+	}
+	return false
+}
+
 // Login returns an operation only when it belongs to the selected harness.
 func (s *Service) Login(_ context.Context, agentID, id string) (LoginSnapshot, error) {
 	s.mu.Lock()

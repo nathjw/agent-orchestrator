@@ -3,6 +3,10 @@ package daemonupdate
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +18,11 @@ import (
 )
 
 type fakeInstaller struct {
-	offer                   Offer
-	checks, stages, submits int
-	stage                   func()
-	failure                 error
-	result                  string
+	offer                           Offer
+	checks, stages, submits, cleans int
+	stage                           func()
+	failure                         error
+	result                          string
 }
 
 func (f *fakeInstaller) Check(context.Context) (Offer, error) { f.checks++; return f.offer, nil }
@@ -31,7 +35,7 @@ func (f *fakeInstaller) Stage(context.Context, Offer, string) error {
 }
 func (f *fakeInstaller) Submit(context.Context, Offer, string) error  { f.submits++; return f.failure }
 func (f *fakeInstaller) Result(context.Context, Offer, string) string { return f.result }
-func (f *fakeInstaller) Clean(string)                                 {}
+func (f *fakeInstaller) Clean(string)                                 { f.cleans++ }
 
 func testFeed(tag string) Feed {
 	f := Feed{FormatVersion: 1, Publisher: publisher, Component: "daemon", Tag: tag, Version: tag[1:], Channel: "stable", ReleaseNotes: "Changes", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40),
@@ -136,8 +140,15 @@ func TestAutoDefersAndAborts(t *testing.T) {
 	require.Equal(t, blocked, s.Status().Reason)
 	require.Zero(t, f.stages)
 	blocked = ""
-	f.failure = errors.New("helper failed")
+	f.failure = errors.New("wrapper exited after systemd accepted the job")
 	s.step(ctx)
+	s.step(ctx) // The named unit is still active.
+	require.Equal(t, "switching", s.Status().Phase)
+	require.False(t, c.Gate.Enter())
+	require.Zero(t, f.cleans)
+	f.result = "interrupted" // Worker gone and no switch.
+	s.step(ctx)
+	require.Equal(t, 1, f.cleans)
 	require.Equal(t, "submission-failed", s.Status().LastResult)
 	require.True(t, c.Gate.Enter())
 	c.Gate.Leave()
@@ -199,4 +210,83 @@ func TestASBExclusiveHandoff(t *testing.T) {
 	c.Gate.Leave()
 	require.Equal(t, "ready", s.Status().LastResult)
 	require.Zero(t, f.checks+f.stages+f.submits)
+}
+
+type workerInstaller struct {
+	*fakeInstaller
+	worker *bare
+}
+
+func (w workerInstaller) Result(ctx context.Context, o Offer, tx string) string {
+	return w.worker.Result(ctx, o, tx)
+}
+
+func TestUnverifiedSwitchStaysPaused(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("systemd user manager")
+	}
+	for _, outcome := range []string{"ready", "rolled-back"} {
+		t.Run(outcome, func(t *testing.T) {
+			c, f := setup(t)
+			original := c.Installed
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "systemctl"), []byte(`#!/bin/sh
+[ "$1 $2 $3" = "--user show ao-update-$TX.service" ] || exit 1
+echo ActiveState=$UNIT
+`), 0700))
+			worker := &bare{root: dir, current: original}
+			c.Installer = workerInstaller{f, worker}
+			f.failure = errors.New("lost submission reply")
+			ctx := t.Context()
+			s := start(t, c)
+			require.NoError(t, s.Request(ctx, "host", "r", f.offer.Tag, nil))
+			tx := s.Status().Transaction
+			t.Setenv("TX", tx)
+			t.Setenv("UNIT", "active")
+			s.step(ctx)
+			s.step(ctx)
+			require.False(t, c.Gate.Enter())
+			require.Zero(t, f.cleans)
+			status := func(phase string) {
+				data := fmt.Appendf(nil, `{"tag":%q,"transaction":%q,"phase":%q}`, f.offer.Tag, tx, phase)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "update-status.json"), data, 0600))
+			}
+			status("starting")
+			t.Setenv("UNIT", "failed")
+			c.Installed, worker.current = f.offer, f.offer
+			unowned := c
+			unowned.Mode, unowned.Gate = Pinned, new(dispatch.Gate)
+			_, err := New(ctx, unowned)
+			require.ErrorContains(t, err, "ownership")
+			for range 2 {
+				c.Gate = new(dispatch.Gate)
+				s = start(t, c)
+				require.False(t, c.Gate.Enter())
+				require.Equal(t, "switching", s.Status().Phase)
+				require.Contains(t, s.Status().Reason, "Recovery required")
+				require.Zero(t, f.cleans)
+			}
+			status(outcome)
+			if outcome == "rolled-back" {
+				// The same version with a different receipt is not the original.
+				other := original
+				other.SHA256 = "different"
+				c.Installed, worker.current = other, other
+				c.Gate = new(dispatch.Gate)
+				s = start(t, c)
+				require.False(t, c.Gate.Enter())
+				require.Contains(t, s.Status().Reason, "Recovery required")
+				c.Installed, worker.current = original, original
+				c.Gate = new(dispatch.Gate)
+				s = start(t, c)
+			} else {
+				s.step(ctx)
+			}
+			require.Equal(t, outcome, s.Status().LastResult)
+			require.True(t, c.Gate.Enter())
+			c.Gate.Leave()
+			require.Equal(t, 1, f.cleans)
+		})
+	}
 }

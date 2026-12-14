@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 type fetchFunc func(context.Context, string, bool, io.Writer) error
@@ -29,9 +31,9 @@ func github(public bool) fetchFunc {
 		}
 		var cmd *exec.Cmd
 		if public {
-			cmd = exec.CommandContext(ctx, "curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-H", accept, "https://api.github.com/"+path)
+			cmd = process.CommandContext(ctx, "curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-H", accept, "https://api.github.com/"+path)
 		} else {
-			cmd = exec.CommandContext(ctx, "gh", "api", "--hostname", "github.com", path, "-H", accept)
+			cmd = process.CommandContext(ctx, "gh", "api", "--hostname", "github.com", path, "-H", accept)
 		}
 		cmd.Stdout = out
 		return cmd.Run()
@@ -181,7 +183,7 @@ func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 		}
 	}
 	// Load the installed verifier, never Python from the downloaded archive.
-	return exec.CommandContext(ctx, "python3", "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag).Run()
+	return process.CommandContext(ctx, "python3", "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag).Run()
 }
 
 const verifyDownload = `

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 type bare struct {
@@ -28,16 +30,16 @@ func readJSON(path string, v any) bool {
 
 // Detect requires both the running binary's build identity and positive
 // ownership. In particular a local source deployment may use the same paths.
-func Detect(c *Config, version, commit, dataDir, runFile string) {
+func Detect(ctx context.Context, c *Config, version, commit, dataDir, runFile string) {
 	c.Mode = Pinned
 	exe, err := os.Executable()
 	if err != nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		return
 	}
-	detectAt(c, version, commit, dataDir, runFile, exe)
+	detectAt(ctx, c, version, commit, dataDir, runFile, exe)
 }
 
-func detectAt(c *Config, version, commit, dataDir, runFile, exe string) {
+func detectAt(ctx context.Context, c *Config, version, commit, dataDir, runFile, exe string) {
 	resources := filepath.Dir(filepath.Dir(exe))
 	var build struct {
 		FormatVersion                                           int
@@ -72,7 +74,8 @@ func detectAt(c *Config, version, commit, dataDir, runFile, exe string) {
 	var receipt struct{ ManagedBy, Tag, SourceCommit, Compatibility, BundleSHA256, DaemonSHA256 string }
 	if !readJSON(filepath.Join(resources, "local-install.json"), &receipt) ||
 		receipt.ManagedBy != "release" || receipt.Tag != build.Tag || receipt.SourceCommit != commit ||
-		receipt.Compatibility != build.SchemaCompatibility || !digestPattern.MatchString(receipt.BundleSHA256) {
+		receipt.Compatibility != build.SchemaCompatibility || !digestPattern.MatchString(receipt.BundleSHA256) ||
+		!ownedByHostUnit(ctx) {
 		return
 	}
 	f, err := os.Open(exe)
@@ -89,6 +92,29 @@ func detectAt(c *Config, version, commit, dataDir, runFile, exe string) {
 	c.Installer = &bare{root: root, install: filepath.Join(resources, "install"), current: c.Installed, fetch: github(os.Getenv("AO_DAEMON_RELEASE_ACCESS") == "public")}
 }
 
+// A foreground install can have the same files and inherit an invocation
+// ID from an unrelated supervisor. Only the helper's unit can restart us.
+func ownedByHostUnit(ctx context.Context) bool {
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := process.CommandContext(probe, "systemctl", "--user", "show", "ao-host.service",
+		"-p", "MainPID", "-p", "InvocationID").Output()
+	if err != nil {
+		return false
+	}
+	var pid, invocation string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		switch key {
+		case "MainPID":
+			pid = value
+		case "InvocationID":
+			invocation = value
+		}
+	}
+	return pid == fmt.Sprint(os.Getpid()) && invocation != "" && invocation == os.Getenv("INVOCATION_ID")
+}
+
 func (b *bare) stageDir(tx string) string { return filepath.Join(b.root, ".ao-update-"+tx) }
 func (b *bare) Clean(tx string) {
 	if len(tx) == 36 && uuid.Validate(tx) == nil {
@@ -96,14 +122,14 @@ func (b *bare) Clean(tx string) {
 	}
 }
 func (b *bare) Submit(ctx context.Context, o Offer, tx string) error {
-	return exec.CommandContext(ctx, "python3", "-I", filepath.Join(b.install, "update-daemon.py"),
+	return process.CommandContext(ctx, "python3", "-I", filepath.Join(b.install, "update-daemon.py"),
 		"--detach", "--transaction", tx,
 		"--bundle", filepath.Join(b.stageDir(tx), o.archive()), "--tag", o.Tag, "--sha256", o.SHA256).Run()
 }
 
 func (b *bare) Result(ctx context.Context, o Offer, tx string) string {
 	// A live worker may still roll back. A failed probe is not proof of exit.
-	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "ao-update-"+tx+".service", "-p", "ActiveState", "-p", "LoadState").Output()
+	out, err := process.CommandContext(ctx, "systemctl", "--user", "show", "ao-update-"+tx+".service", "-p", "ActiveState", "-p", "LoadState").Output()
 	if err != nil && !strings.Contains(string(out), "LoadState=not-found\n") {
 		return ""
 	}
@@ -113,7 +139,12 @@ func (b *bare) Result(ctx context.Context, o Offer, tx string) string {
 	var record struct{ Transaction, Tag, Phase string }
 	if !readJSON(filepath.Join(b.root, "update-status.json"), &record) ||
 		record.Tag != o.Tag || record.Transaction != tx {
-		return "interrupted"
+		record.Phase = ""
+	}
+	if record.Phase != "ready" && b.current.Tag == o.Tag {
+		// The candidate can still be running after its worker died during
+		// readiness or pairing verification, even with a missing status file.
+		return "recovery-required"
 	}
 	switch record.Phase {
 	case "ready":
@@ -121,7 +152,9 @@ func (b *bare) Result(ctx context.Context, o Offer, tx string) string {
 			return "ready"
 		}
 		return "recovery-required"
-	case "rejected", "rolled-back", "recovery-required":
+	case "switching", "starting", "rolling-back", "recovery-required":
+		return "recovery-required"
+	case "rejected", "rolled-back":
 		return record.Phase
 	default:
 		return "interrupted"

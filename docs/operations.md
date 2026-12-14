@@ -121,7 +121,8 @@ The service user needs access to `nathanw-io/agent-orchestrator` through
 `Environment=AO_DAEMON_RELEASE_ACCESS=public` in the systemd user unit to
 use anonymous HTTPS with curl. Only compatible stable releases newer than the
 installed version are offered. A source, unmanaged, foreground or development
-installation stays pinned. Set `AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
+installation stays pinned. AO checks that the user unit's main PID and
+invocation ID match this process. Set `AO_DAEMON_UPDATE_MODE=pinned` to pin a release.
 Explicit adoption remains a local installer operation.
 
 Use the normal identity probe and paired device bearer on the authenticated
@@ -136,7 +137,7 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   retains the previous offer. The installer revalidates it before use.
 - `autoUpdateWhenIdle` (off by default), `requestId`, `automatic` and `phase`
   (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
-  when deferred. The old connection can disappear while switching.
+  when deferred or switching. The old connection can disappear while switching.
 - `lastTag`, `lastResult` and `finishedAt` for the last attempt. Times are
   Unix milliseconds, zero when unset. Only `ready` with the expected installed
   tag indicates success. Show rollback, rejection, interrupted or failed
@@ -153,7 +154,9 @@ concurrent switch returns 409. Refresh before another decision.
 
 Use `enable-auto` or `disable-auto` with the displayed offer (empty if none)
 to change the host policy. A manual request also waits for idle. AO checks
-turns, task agents, jobs, reviews, terminal children and provider inventories.
+turns, task agents, jobs, background sign-ins, reviews, terminal children and
+provider inventories. Chat reviewers use the provider check, and TUI reviewers
+use the terminal check.
 Live terminals, open side chats and inconclusive probes defer the update.
 AO pauses dispatch and checks again after staging. A deferral releases dispatch
 and retries. A failed automatic attempt needs a manual retry or a newer tag.
@@ -162,8 +165,13 @@ AO passes its own UUID via `--transaction` to the installed helper. The
 transient unit is `ao-update-<uuid>.service`. Inspect its user journal and
 `~/.ao/local-host/update-status.json` for deployment details and the backup
 path. AO matches the transaction, tag, active build and receipt after the
-worker exits. An unknown unit state keeps dispatch fenced. Follow the
-[recovery procedure](release-install.md#recovery) for interrupted deployments.
+worker exits. A lost submission reply, active worker or unknown unit state
+keeps dispatch paused until AO can confirm the outcome. If the worker exits
+during verification, the candidate stays in `switching` with a recovery
+message. Follow the [recovery procedure](release-install.md#recovery).
+Dispatch can resume on a verified candidate or after restoring the original
+release and confirming recovery. Moving the status file aside while the
+candidate is running cannot release the fence.
 
 ## ASB host protocol for 08
 

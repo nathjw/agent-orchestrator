@@ -3,8 +3,11 @@ package sqlite
 import (
 	"testing"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
 func TestDaemonUpdatesUpgradeAndActivity(t *testing.T) {
@@ -48,12 +51,20 @@ func TestDaemonUpdatesUpgradeAndActivity(t *testing.T) {
 	forkExec(t, db, "UPDATE sessions SET session_mode='tui' WHERE id='lead'")
 	check("Terminal activity unknown")
 	forkExec(t, db, "UPDATE sessions SET runtime_handle_id='tty' WHERE id='lead'")
+	forkExec(t, db, "UPDATE review SET interface_mode='chat', reviewer_handle_id='review-chat:review', provider_conversation_id='chat-id', reviewer_activity_state='idle'")
+	check("")
 	terminals, err := q.DaemonUpdateTerminals(t.Context())
 	if err != nil || len(terminals) != 1 || terminals[0] != "tty" {
 		t.Fatal(terminals, err)
 	}
 	owners, err := q.DaemonUpdateChatOwners(t.Context())
-	if err != nil || len(owners) != 1 || owners[0] != "child" {
-		t.Fatal(owners, err)
-	}
+	require.NoError(t, err)
+	require.ElementsMatch(t, []domain.SessionID{"child", "review-review"}, owners)
+	forkExec(t, db, "UPDATE review SET interface_mode='tui', reviewer_handle_id='review-tty'")
+	terminals, err = q.DaemonUpdateTerminals(t.Context())
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"tty", "review-tty"}, terminals)
+	owners, err = q.DaemonUpdateChatOwners(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []domain.SessionID{"child"}, owners)
 }

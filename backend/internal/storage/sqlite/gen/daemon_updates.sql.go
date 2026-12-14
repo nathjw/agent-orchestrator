@@ -80,7 +80,7 @@ const daemonUpdateTerminals = `-- name: DaemonUpdateTerminals :many
 SELECT handle_id FROM shell_terminals
 UNION SELECT runtime_handle_id FROM sessions WHERE NOT is_terminated AND runtime_handle_id <> ''
  AND session_mode <> 'chat' AND (runtime_launch_id = '' OR runtime_released_launch_id <> runtime_launch_id)
-UNION SELECT reviewer_handle_id FROM review WHERE reviewer_handle_id <> ''
+UNION SELECT reviewer_handle_id FROM review WHERE interface_mode = 'tui' AND reviewer_handle_id <> ''
 `
 
 func (q *Queries) DaemonUpdateTerminals(ctx context.Context) ([]string, error) {

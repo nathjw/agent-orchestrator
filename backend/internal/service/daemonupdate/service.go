@@ -55,7 +55,8 @@ type Config struct {
 
 type State struct {
 	Mode, Current          string
-	Offered                Offer
+	Offered, Previous      Offer
+	SubmitFailed           bool
 	CheckedAt              int64
 	CheckError             string
 	Auto                   bool
@@ -107,6 +108,10 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	}
 	// Restore the fence before starting any schedulers. A restarted daemon is
 	// not evidence that the external worker verified the new installation.
+	if st.Phase == "switching" && st.Mode == Bare && c.Mode != Bare {
+		// A failed ownership probe during activation cannot certify recovery.
+		return nil, errors.New("cannot verify ao-host.service ownership during a daemon update")
+	}
 	if st.Phase == "switching" && c.Mode == st.Mode {
 		if _, err := uuid.Parse(st.Transaction); err != nil || !c.Gate.Pause() {
 			return nil, ErrConflict
@@ -240,13 +245,7 @@ func (s *Service) step(ctx context.Context) {
 	}
 	if st.Phase == "switching" {
 		if st.Mode == Bare {
-			probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			if result := s.cfg.Installer.Result(probe, st.Offered, st.Transaction); result != "" {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				s.finishLocked(ctx, result)
-			}
+			s.reconcile(ctx, st)
 		}
 		return
 	}
@@ -259,6 +258,31 @@ func (s *Service) step(ctx context.Context) {
 	if err == nil && st.Mode == Bare && st.pending() {
 		s.apply(ctx, st)
 	}
+}
+
+func (s *Service) reconcile(ctx context.Context, st State) {
+	probe, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result := s.cfg.Installer.Result(probe, st.Offered, st.Transaction)
+	if result == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Only the verified candidate or the original installation may
+	// accept work. Keep probing after an interrupted switch.
+	if result == "recovery-required" || (result != "ready" && st.Previous != s.cfg.Installed) {
+		const recovery = "Recovery required. Dispatch paused until the host verifies or restores the installation."
+		if st.Reason != recovery {
+			st.Reason = recovery
+			_ = s.save(ctx, st, "", "")
+		}
+		return
+	}
+	if result == "interrupted" && st.SubmitFailed {
+		result = "submission-failed"
+	}
+	_ = s.finishLocked(ctx, result)
 }
 
 // Resolve without holding the policy lock. A manual request accepted while
@@ -335,7 +359,7 @@ func (s *Service) apply(ctx context.Context, st State) {
 		return
 	}
 	if err != nil {
-		s.finishLocked(ctx, "verification-failed")
+		_ = s.finishLocked(ctx, "verification-failed")
 		return
 	}
 	if err = s.claimLocked(ctx); err != nil {
@@ -346,8 +370,11 @@ func (s *Service) apply(ctx context.Context, st State) {
 	// systemd accepted the job. Reconcile the named unit before reopening.
 	submit, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	if err = s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil && submit.Err() == nil {
-		s.finishLocked(ctx, "submission-failed")
+	if err = s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil {
+		st = s.state
+		st.SubmitFailed = true
+		st.Reason = "Submission unconfirmed. Waiting for the systemd worker result."
+		_ = s.save(ctx, st, "", "")
 	}
 }
 
@@ -384,6 +411,7 @@ func (s *Service) claimLocked(ctx context.Context) error {
 	if s.cfg.Gate.Pause() {
 		reason = s.blocker(ctx)
 		if reason == "" {
+			st.Previous, st.SubmitFailed = s.cfg.Installed, false
 			st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
 			if st.Mode == ASB {
 				st.Reason = "Waiting for the ASB host to report the result"
