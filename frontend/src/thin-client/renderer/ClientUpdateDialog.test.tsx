@@ -15,6 +15,7 @@ afterEach(() => {
 async function setup() {
 	let publish!: (state: ClientUpdate) => void;
 	const bridge = {
+		status: vi.fn(), onStatus: vi.fn(), checkNow: vi.fn(),
 		ready: vi.fn(async () => ({ phase: "available" as const, tag: "v1.2.3" })),
 		onChange: (listener: typeof publish) => { publish = listener; return vi.fn(); },
 		restoreDrafts: vi.fn(async () => JSON.stringify({ queue: { prompt: "saved" } })),
@@ -49,4 +50,14 @@ it("honors dirty guards, saves host and drafts, and blocks interaction during pr
 	expect(bridge.later).not.toHaveBeenCalled();
 	act(() => publish({ phase: "failed", reason: "launch" }));
 	await waitFor(() => expect(screen.getByText("Retry")).toBeEnabled());
+});
+
+it("offers recovery guidance and dismissal when startup verification fails", async () => {
+	const { bridge, publish } = await setup();
+	act(() => publish({ phase: "failed", reason: "install" }));
+	expect(screen.queryByText("Retry")).toBeNull();
+	expect(screen.getByText(/desktop installer/)).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+	expect(bridge.later).toHaveBeenCalledOnce();
+	expect(bridge.apply).not.toHaveBeenCalled();
 });

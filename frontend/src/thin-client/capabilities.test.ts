@@ -32,13 +32,15 @@ it("limits client update IPC to state, drafts and fixed actions without a releas
 		const bridge = expose.mock.calls[0][1];
 		expect(Object.keys(bridge)).toEqual(["browser", "app", "clipboard", "uiSettings", "remotes"]);
 		const updater = bridge.app.clientUpdate;
-		expect(Object.keys(updater).sort()).toEqual(["apply", "later", "onChange", "ready", "restoreDrafts"]);
+		expect(Object.keys(updater).sort()).toEqual(["apply", "checkNow", "later", "onChange", "onStatus", "ready", "restoreDrafts", "status"]);
+		updater.status("ignored");
+		updater.checkNow("https://example.invalid");
 		updater.ready("https://example.invalid");
 		updater.apply("v1.2.3", "drafts", "arbitrary path");
 		updater.later("command");
 		updater.restoreDrafts("path");
 		expect(invoke.mock.calls).toEqual([
-			["thin:update:ready"], ["thin:update:apply", "v1.2.3", "drafts"], ["thin:update:later"], ["thin:update:restore"],
+			["thin:update:status"], ["thin:update:check"], ["thin:update:ready"], ["thin:update:apply", "v1.2.3", "drafts"], ["thin:update:later"], ["thin:update:restore"],
 		]);
 	} finally {
 		vi.doUnmock("electron");

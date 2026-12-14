@@ -3259,7 +3259,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Request the offered daemon update or change idle update policy
+      summary: Check for releases, request the offered daemon update or change idle
+        update policy
       tags:
       - system
   /api/v1/desktop/sessions/{sessionId}/artifacts:
@@ -21945,6 +21946,7 @@ components:
       properties:
         action:
           enum:
+          - check
           - apply
           - enable-auto
           - disable-auto
@@ -21968,6 +21970,12 @@ components:
         automatic:
           type: boolean
         checkError:
+          type: string
+        checkState:
+          enum:
+          - idle
+          - checking
+          - queued
           type: string
         checkedAt:
           format: int64
@@ -21999,6 +22007,9 @@ components:
           - systemd
           - asb
           type: string
+        nextCheckAt:
+          format: int64
+          type: integer
         offeredTag:
           type: string
         phase:

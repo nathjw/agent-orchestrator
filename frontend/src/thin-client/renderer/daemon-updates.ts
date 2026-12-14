@@ -29,6 +29,8 @@ function valid(status: UpdateStatus) {
 		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
 		typeof status.installedTag === "string" && typeof status.offeredTag === "string" &&
 		typeof status.autoUpdateWhenIdle === "boolean" && typeof status.automatic === "boolean" &&
+		(status.checkState === undefined || ["idle", "checking", "queued"].includes(status.checkState)) &&
+		(status.nextCheckAt === undefined || Number.isFinite(status.nextCheckAt)) &&
 		Number.isFinite(status.checkedAt) && Number.isFinite(status.finishedAt) &&
 		[status.reason, status.checkError, status.requestId, status.lastTag, status.lastResult]
 			.every(value => value === undefined || typeof value === "string");
@@ -37,7 +39,7 @@ function valid(status: UpdateStatus) {
 type Snapshot = {
 	status?: UpdateStatus;
 	error?: string;
-	feedback?: "rejected" | Decision["action"];
+	feedback?: "rejected" | Exclude<Decision["action"], "check">;
 	sending?: boolean;
 	fresh?: boolean;
 	expected?: string;
@@ -52,7 +54,7 @@ export class DaemonUpdates {
 	private timer?: number;
 	private revision?: number;
 	private flight?: AbortController;
-	private uncertain?: Decision;
+	private uncertain?: Decision & { action: Exclude<Decision["action"], "check"> };
 
 	constructor(private hostId: string, private url: string) {}
 
@@ -86,6 +88,12 @@ export class DaemonUpdates {
 		const { status, sending, fresh } = this.state;
 		if (!fresh || sending || status !== displayed || !this.connected() ||
 			status.mode === "pinned" || status.phase === "switching") return;
+		if (action === "check") {
+			if (this.uncertain || status.phase !== "idle" || status.checkState !== "idle") return;
+			this.publish({ ...this.state, sending: true, feedback: undefined });
+			void this.load({ hostId: this.hostId, action, offeredTag: "", requestId: crypto.randomUUID() });
+			return;
+		}
 		if (action === "apply" && (status.phase !== "idle" || !status.offeredTag)) return;
 		const offeredTag = status.offeredTag;
 		const previous = this.uncertain;

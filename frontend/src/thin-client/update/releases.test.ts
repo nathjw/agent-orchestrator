@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { installation, parseVersions, stage, workDirectory, type Installation } from "./install";
-import { compareStable, parseFeed, publisher, resolveRelease } from "./releases";
+import { compareStable, GitHubAccessError, parseFeed, publisher, resolveRelease } from "./releases";
 import * as native from "./native";
 
 const tag = "v1.10.0";
@@ -71,6 +71,11 @@ it("chooses the highest compatible stable release anonymously, regardless of ord
 	expect(compareStable(tag, "v2.0.0-rc.2")).toBe(-1);
 	expect(await resolveRelease("public", target, "v3.0.0")).toBeUndefined();
 	await expect(stage({ ...install, current: tag }, release, scratch, vi.fn())).rejects.toThrow();
+});
+
+it.each([401, 403, 404, 429])("classifies public GitHub access failure %i without exposing the response", async status => {
+	get.mockResolvedValueOnce(new Response("private diagnostics", { status }));
+	await expect(resolveRelease("public", target, "v1.9.0")).rejects.toEqual(new GitHubAccessError());
 });
 
 it("uses keyring authentication only at the repository API and never on the asset redirect", async () => {

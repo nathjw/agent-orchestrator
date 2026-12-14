@@ -17,6 +17,9 @@ contextBridge.exposeInMainWorld("ao", {
 		getVersion: () => invoke("thin:version"),
 		clientUpdate: {
 			restoreDrafts: () => invoke("thin:update:restore"),
+			status: () => invoke("thin:update:status"),
+			onStatus: (handler: (...args: unknown[]) => void) => on("thin:update:statusChanged", handler),
+			checkNow: () => invoke("thin:update:check"),
 			ready: () => invoke("thin:update:ready"),
 			onChange: (handler: (...args: unknown[]) => void) => on("thin:update:change", handler),
 			later: () => invoke("thin:update:later"),

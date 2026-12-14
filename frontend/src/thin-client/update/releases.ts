@@ -6,6 +6,7 @@ import { githubToken, LoginRequired } from "./native";
 export const publisher = "nathanw-io/agent-orchestrator";
 const api = `https://api.github.com/repos/${publisher}/releases`;
 const targets = ["client-linux-x64", "client-windows-x64", "client-macos-arm64", "client-macos-x64"];
+export class GitHubAccessError extends Error {}
 export type Access = "public" | "gh";
 
 export function check(ok: unknown): asserts ok {
@@ -86,6 +87,7 @@ async function github(access: Access) {
 		if (response.status !== 200 || !response.body) {
 			await response.body?.cancel();
 			if (token && [401, 403, 404].includes(response.status)) throw new LoginRequired();
+			if ([401, 403, 404, 429].includes(response.status)) throw new GitHubAccessError();
 			throw new Error("GitHub download failed.");
 		}
 		return response.body;

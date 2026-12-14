@@ -139,6 +139,8 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	expect([...mocks.handlers.keys()]).toEqual([
 		"thin:update:restore",
 		"thin:update:ready",
+		"thin:update:status",
+		"thin:update:check",
 		"thin:update:later",
 		"thin:update:apply",
 		"thin:version",
@@ -160,7 +162,7 @@ it("starts a sandboxed remote shell with a closed IPC, permission and network su
 	]);
 	const untrusted = { sender: mocks.webContents, senderFrame: { url: "http://render.localhost/" } };
 	expect(() => mocks.handlers.get("thin:artifact:download")!(untrusted, "host", { sessionId: "agent", path: "report.md" })).toThrow("Untrusted IPC");
-	for (const channel of ["ready", "restore", "later", "apply"]) {
+	for (const channel of ["ready", "restore", "later", "apply", "status", "check"]) {
 		expect(() => mocks.handlers.get("thin:update:" + channel)!(untrusted)).toThrow("Untrusted IPC");
 	}
 	expect(mocks.saveDialog).not.toHaveBeenCalled();
@@ -359,8 +361,10 @@ it("blocks every client window, flushes drafts and restores interaction on a fai
 		for (const client of mocks.windows) {
 			expect(client.setEnabled).toHaveBeenCalledWith(false);
 			expect(client.setEnabled).toHaveBeenLastCalledWith(true);
-			expect(client.webContents.send).toHaveBeenLastCalledWith("thin:update:change",
+			expect(client.webContents.send).toHaveBeenCalledWith("thin:update:change",
 				{ phase: "failed", tag: "v1.1.0", reason: "install" });
+			expect(client.webContents.send).toHaveBeenLastCalledWith("thin:update:statusChanged",
+				expect.objectContaining({ installedTag: "v1.0.0", offeredTag: "v1.1.0", checking: false }));
 			expect(JSON.stringify(client.webContents.send.mock.calls)).not.toMatch(/private|unsent/);
 		}
 	} finally {

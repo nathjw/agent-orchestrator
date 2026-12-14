@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { ClientUpdate } from "../../shared/client-update";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
+import { Button } from "../../renderer/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "../../renderer/components/ui/dialog";
 import { hasPendingFiles } from "../../renderer/hooks/useFileAttachments";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { hasUnsafeChatDrafts } from "../../renderer/lib/chat-draft-boundary";
@@ -54,6 +56,20 @@ export function ClientUpdateDialog({ hostId, dirty }: { hostId?: string; dirty: 
 	}, [bridge, restoreAttempt]);
 
 	if (!bridge || state.phase === "idle") return null;
+	if (state.phase === "failed" && state.reason === "install" && !state.tag) {
+		return (
+			<Dialog open onOpenChange={open => { if (!open) void bridge.later(); }}>
+				<DialogContent showCloseButton={false}>
+					<DialogTitle>Client updates unavailable</DialogTitle>
+					<DialogDescription>
+						Couldn’t verify this installation. Restart the desktop to try again.
+						If the problem persists, reinstall with the desktop installer.
+					</DialogDescription>
+					<DialogClose asChild><Button className="self-end">Dismiss</Button></DialogClose>
+				</DialogContent>
+			</Dialog>
+		);
+	}
 	const busy = state.phase !== "available" && state.phase !== "failed";
 	const retry = state.phase === "failed";
 	const restoring = retry && state.reason === "drafts" && !state.tag;

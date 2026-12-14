@@ -176,7 +176,7 @@ it("rejects duplicate decisions, reuses an uncertain request ID and refreshes a 
 	expect(decisions).toHaveLength(1);
 	lost.reject(Error("network"));
 	await advance();
-	await click(controls().getByRole("button", { name: "Refresh" }));
+	await click(controls().getByRole("button", { name: "Refresh status" }));
 	expect(controls().getByRole("alert")).toHaveTextContent("unconfirmed");
 	expect(notice()).toHaveTextContent("Daemon v2.0.0 available");
 	expect(controls().getByRole("switch")).toBeDisabled();
@@ -296,11 +296,67 @@ it("fails closed on mismatched or unknown status and never offers a source updat
 	await advance();
 	expect(controls().getByRole("status")).toHaveTextContent("identity changed");
 	respond.mockResolvedValueOnce(Response.json({ ...status.a, phase: "future" }));
-	await click(controls().getByRole("button", { name: "Refresh" }));
+	await click(controls().getByRole("button", { name: "Refresh status" }));
 	expect(controls().getByRole("status")).toHaveTextContent("Incompatible API");
 	status.a.mode = "pinned";
-	await click(controls().getByRole("button", { name: "Refresh" }));
+	await click(controls().getByRole("button", { name: "Refresh status" }));
 	expect(controls().getByRole("status")).toHaveTextContent("Pinned installation");
 	expect(screen.queryByRole("switch")).toBeNull();
 	expect(screen.queryByText("Update now")).toBeNull();
+});
+
+it("separates status reads from fresh checks and isolates queued ASB work from systemd", async () => {
+	status.a.checkState = status.b.checkState = "idle";
+	respond.mockImplementation(async (id, body) => {
+		if (body) {
+			expect(body).toMatchObject({ action: "check", offeredTag: "", hostId: id });
+			status[id].checkState = id === "a" ? "checking" : "queued";
+		}
+		return Response.json(status[id]);
+	});
+	render(<Desktop />);
+	await advance();
+	const check = () => controls().getByRole("button", { name: "Check for updates now" });
+	await click(controls().getByRole("button", { name: "Refresh status" }));
+	expect(decisions).toHaveLength(0);
+	await click(check());
+	expect(controls().getByRole("status")).toHaveTextContent("Checking for updates");
+	expect(check()).toBeDisabled();
+	await swap();
+	expect(check()).toBeEnabled();
+	await click(check());
+	expect(controls().getByRole("status")).toHaveTextContent("Check queued");
+	expect(controls().getByRole("switch")).toBeChecked();
+	expect(check()).toBeDisabled();
+	Object.assign(status.a, { checkState: "idle", offeredTag: "", nextCheckAt: 5000 });
+	Object.assign(status.b, { checkState: "idle", checkError: "ASB release check failed", nextCheckAt: 7000 });
+	await advance(2000);
+	expect(controls().getByText(/Next retry/)).toBeVisible();
+	expect(controls().getByText(/ASB release check failed/)).toBeVisible();
+	await swap();
+	expect(controls().getByRole("status")).toHaveTextContent("Up to date");
+	expect(controls().getByText(/Next check/)).toBeVisible();
+	expect(decisions.map(body => body.hostId)).toEqual(["a", "b"]);
+});
+
+it("keeps older update APIs usable without sending unsupported check requests", async () => {
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByText(/Upgrade this daemon/)).toBeVisible();
+	expect(controls().getByRole("button", { name: "Check for updates now" })).toBeDisabled();
+	expect(apply()).toBeEnabled();
+	expect(decisions).toHaveLength(0);
+});
+
+it("shows a previous rollback and recovery advice alongside a failed check on first connection", async () => {
+	Object.assign(status.a, {
+		lastTag: "v2.0.0", lastResult: "rolled-back", finishedAt: 456,
+		checkState: "idle", checkError: "Check GitHub access on the host.",
+	});
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent(/v2.0.0 rolled back.*service journal.*Last offered v2.0.0/);
+	expect(controls().getByText(/Check GitHub access/)).toBeVisible();
+	expect(apply()).toBeEnabled();
+	expect(decisions).toHaveLength(0);
 });

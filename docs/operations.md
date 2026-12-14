@@ -114,18 +114,31 @@ Use the Python functions below from trusted tooling. They do not install units.
 
 ## Managing daemon updates
 
-Open **Settings → Remote hosts** to see installed and available versions for
+For the desktop, open **Settings → Client updates** even if no host is paired.
+For daemons, open **Settings → Remote hosts** to see installed and available versions for
 each host. **Manage** on a version notice opens the same controls. Dismissing
 a notice leaves the host policy unchanged. The desktop update prompt controls
 only the client.
 
+- **Check for updates now** asks the selected machine to look for compatible
+  stable releases, even immediately after a successful check or a failure.
+  **Refresh status** only reads the paired daemon’s status. A check leaves the
+  installation decision and idle policy unchanged. A previously enabled
+  policy can still install a new offer when idle.
+- The times shown are local to the desktop. A failed lookup leaves the last
+  successful check unchanged. Check GitHub access on the machine performing
+  the lookup. On a desktop using private downloads, unlock the OS keyring
+  and run `gh auth login --hostname github.com`. For public downloads,
+  verify network access to GitHub and check API rate limits.
 - **Update now** requests the displayed release from that paired daemon. Both
   manual and automatic requests wait for idle. You can keep using other hosts.
 - **Auto-update when idle** is off by default. Each daemon saves its own policy
   and can act while the desktop is closed. Turning it off cancels a pending
   automatic attempt before switching. Manual requests are independent.
 - **ASB** checks and deployment depend on the scheduled task on the ASB host.
-  If no check has been reported or a request stays pending, verify that task
+  A queued check waits for the next one-minute scheduler pass. Older hosts
+  can ignore the request until their usual check. Upgrade ASB and the guest
+  daemon for on-demand checks. If a request stays queued, verify that task
   and its deployment log. The client cannot check the scheduler directly.
 - For a pinned build, change the installation on the host. For a missing or
   incompatible API, upgrade to compatible releases. If pairing is required,
@@ -135,7 +148,7 @@ During a switch, the connection may drop. Keep the existing address available.
 The desktop reconnects using the saved pairing and verifies the daemon's
 reported result and running version. If identity changes, check the address
 and restore the original host before reconnecting. After a lost response,
-**Refresh** reads status. For an unconfirmed policy change, open **Manage**
+**Refresh status** reads status. For an unconfirmed policy change, open **Manage**
 and retry with **Auto-update when idle**. For an unconfirmed installation,
 retry with **Update now**. Each retry reuses the original request ID. After
 a rejection, check the refreshed version before deciding again.
@@ -145,7 +158,8 @@ For a stalled restart or failed rollback, check the host deployment log and
 ## Daemon update API
 
 The packaged Linux x64 `ao-host.service` checks at startup when due and every
-six hours even with no client connected. Failed checks retry after 15 minutes.
+30 minutes even with no client connected. Failed checks retry after 15 minutes.
+The daemon keeps these deadlines across restarts.
 Fresh managed installs default to anonymous HTTPS with curl. Install with
 `--gh` to use the service user's authenticated GitHub CLI instead. On older
 services without a setting, updates use GitHub CLI. To switch an existing
@@ -172,8 +186,13 @@ local. Poll `GET /api/v1/daemon-update` on connection, during updates and
 after reconnect. The generated `DaemonUpdateStatus` includes
 
 - `mode` (`systemd`, `asb` or `pinned`), `installedTag`, `offeredTag` (empty
-  without an offer), `checkedAt` and optional `checkError`. A failed check
-  retains the previous offer. The installer revalidates it before use.
+  without an offer), `checkedAt` (last successful discovery) and optional
+  `checkError`. On failure systemd retains the previous offer for revalidation
+  and ASB withdraws it.
+- `checkState` is `idle`, `checking` on systemd or `queued` for ASB. When
+  present, `nextCheckAt` gives the next scheduled check or retry. A pinned
+  installation has no schedule. If `checkState` is missing, the older daemon
+  lacks on-demand checks and may include failures in `checkedAt`.
 - `autoUpdateWhenIdle` (off by default), `requestId`, `automatic` and `phase`
   (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
   when deferred or switching. The old connection can disappear while switching.
@@ -190,6 +209,11 @@ concurrent switch returns 409. Refresh before another decision.
 ```json
 {"hostId":"h_example","requestId":"3c1fa5ca-08b1-48a3-a4de-90e842e6c696","offeredTag":"v1.2.3","action":"apply"}
 ```
+
+For discovery only, send `action` set to `check` and an empty `offeredTag`.
+Read status for completion. Concurrent checks share a lookup. A pinned host
+or active installation rejects a check with 409. No release URL, installer
+argument or credential is accepted.
 
 Use `enable-auto` or `disable-auto` with the displayed offer (empty if none)
 to change the host policy. A manual request also waits for idle. AO checks
@@ -233,7 +257,11 @@ primary port from its run file. The route is blocked on the paired listener.
 Include the expected `hostId` and an `action` on every call. Replies contain
 the device status plus `transaction` and `sha256`.
 
-1. Use `poll` before each scheduled check or recovery. With no pending work,
+1. Use `poll` before each scheduled check or recovery. The host scheduler
+   wakes every minute and looks up releases every 30 minutes, retrying
+   failures after 15 minutes. When idle with `checkState` set to `queued`,
+   bypass both timers. A successful `publish` or a `check-failed` report
+   clears the queue. A queued check never authorizes `apply`. With no pending work,
    use `publish` with `feed` set to the verified stable `ao-daemon.json` object,
    or null after a successful check with no offer. A pending request freezes
    its selection. Publishing a new one then returns 409.

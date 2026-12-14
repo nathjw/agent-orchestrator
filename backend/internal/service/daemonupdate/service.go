@@ -20,7 +20,8 @@ const (
 	Bare          = "systemd"
 	ASB           = "asb"
 	Pinned        = "pinned"
-	checkInterval = 6 * time.Hour
+	checkInterval = 30 * time.Minute
+	retryInterval = 15 * time.Minute
 )
 
 var (
@@ -54,17 +55,32 @@ type Config struct {
 }
 
 type State struct {
-	Mode, Current          string
-	Offered, Previous      Offer
-	SubmitFailed           bool
-	CheckedAt              int64
-	CheckError             string
-	Auto                   bool
-	Phase, Reason          string
-	RequestID, Transaction string
-	Automatic              bool
-	LastResult, LastTag    string
-	FinishedAt             int64
+	Mode, Current            string
+	Offered, Previous        Offer
+	SubmitFailed             bool
+	CheckedAt, CheckFailedAt int64
+	CheckQueued              bool
+	Checking                 bool `json:"-"`
+	CheckError               string
+	Auto                     bool
+	Phase, Reason            string
+	RequestID, Transaction   string
+	Automatic                bool
+	LastResult, LastTag      string
+	FinishedAt               int64
+}
+
+func (st State) NextCheckAt() int64 {
+	if st.Mode == Pinned || st.pending() || st.CheckQueued || st.Checking {
+		return 0
+	}
+	if st.CheckFailedAt != 0 {
+		return st.CheckFailedAt + retryInterval.Milliseconds()
+	}
+	if st.CheckedAt != 0 && st.CheckError == "" {
+		return st.CheckedAt + checkInterval.Milliseconds()
+	}
+	return 0
 }
 
 func (st State) pending() bool {
@@ -106,6 +122,10 @@ func New(ctx context.Context, c Config) (*Service, error) {
 			return nil, err
 		}
 	}
+	// Older systemd daemons recorded the failed attempt in CheckedAt.
+	if st.Mode == Bare && st.CheckError != "" && st.CheckFailedAt == 0 {
+		st.CheckFailedAt, st.CheckedAt = st.CheckedAt, 0
+	}
 	// Restore the fence before starting any schedulers. A restarted daemon is
 	// not evidence that the external worker verified the new installation.
 	if st.Phase == "switching" {
@@ -124,6 +144,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		}
 		if st.Mode != c.Mode || st.Current != c.Installed.Tag || c.Mode == Pinned {
 			st.Offered, st.CheckedAt, st.CheckError = Offer{}, 0, ""
+			st.CheckFailedAt, st.CheckQueued = 0, false
 			if st.Mode != c.Mode {
 				st.Auto = false
 			}
@@ -172,6 +193,16 @@ func (s *Service) notify() {
 // Request accepts either a manual update (nil policy) or a policy change.
 // Retries return current state, even if the original offer has since gone.
 func (s *Service) Request(ctx context.Context, host, id, tag string, policy *bool) error {
+	return s.request(ctx, host, id, tag, policy, false)
+}
+
+// CheckNow queues discovery on the responsible machine. It never creates
+// an installation transaction or changes the idle policy.
+func (s *Service) CheckNow(ctx context.Context, host, id string) error {
+	return s.request(ctx, host, id, "", nil, true)
+}
+
+func (s *Service) request(ctx context.Context, host, id, tag string, policy *bool, check bool) error {
 	if !requestPattern.MatchString(id) {
 		return ErrInvalid
 	}
@@ -179,7 +210,9 @@ func (s *Service) Request(ctx context.Context, host, id, tag string, policy *boo
 		return ErrConflict
 	}
 	action := "apply"
-	if policy != nil {
+	if check {
+		action = "check"
+	} else if policy != nil {
 		action = "disable"
 		if *policy {
 			action = "enable"
@@ -199,10 +232,15 @@ func (s *Service) Request(ctx context.Context, host, id, tag string, policy *boo
 		return ErrConflict
 	}
 	st := s.state
-	if st.Mode == Pinned || st.Phase == "switching" || st.Offered.Tag != tag {
+	if st.Mode == Pinned || st.Phase == "switching" || (!check && st.Offered.Tag != tag) {
 		return ErrConflict
 	}
-	if policy == nil {
+	if check {
+		if st.pending() {
+			return ErrConflict
+		}
+		st.CheckQueued = true
+	} else if policy == nil {
 		if st.pending() || tag == "" || !stable(tag) || semver.Compare(tag, st.Current) <= 0 {
 			return ErrConflict
 		}
@@ -221,6 +259,7 @@ func (s *Service) Request(ctx context.Context, host, id, tag string, policy *boo
 }
 
 func (st *State) begin(id string, auto bool) {
+	st.CheckQueued = false
 	st.Phase, st.Reason, st.Automatic = "pending", "", auto
 	st.Transaction = uuid.NewString()
 	st.RequestID = id
@@ -260,7 +299,7 @@ func (s *Service) step(ctx context.Context) {
 		return
 	}
 	if !st.pending() && st.Mode == Bare {
-		if err := s.check(ctx, st); err != nil {
+		if err := s.check(ctx); err != nil {
 			return
 		}
 	}
@@ -293,29 +332,37 @@ func (s *Service) reconcile(ctx context.Context, st State) {
 
 // Resolve without holding the policy lock. A manual request accepted while
 // GitHub is answering freezes the previous selection until the attempt ends.
-func (s *Service) check(ctx context.Context, st State) error {
-	interval := checkInterval
-	if st.CheckError != "" {
-		interval = 15 * time.Minute
+func (s *Service) check(ctx context.Context) error {
+	s.mu.Lock()
+	st := s.state
+	now := s.cfg.Now().UnixMilli()
+	last := st.CheckFailedAt
+	if last == 0 {
+		last = st.CheckedAt
 	}
-	elapsed := s.cfg.Now().Sub(time.UnixMilli(st.CheckedAt))
-	if st.CheckedAt != 0 && elapsed >= 0 && elapsed < interval {
+	if st.Checking || st.pending() || (!st.CheckQueued && now >= last && now < st.NextCheckAt()) {
+		s.mu.Unlock()
 		return nil
 	}
+	s.state.Checking = true
+	s.mu.Unlock()
+
 	check, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	offer, err := s.cfg.Installer.Check(check)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.state.Checking = false
 	st = s.state
 	if st.pending() {
 		return nil
 	}
-	st.CheckedAt = s.cfg.Now().UnixMilli()
+	st.CheckQueued = false
 	if err != nil {
-		st.CheckError = "Release check failed. Check GitHub access and release metadata."
+		st.CheckFailedAt = s.cfg.Now().UnixMilli()
+		st.CheckError = "Release check failed. Check GitHub access and release metadata on the daemon host."
 	} else {
-		st.CheckError = ""
+		st.CheckedAt, st.CheckFailedAt, st.CheckError = s.cfg.Now().UnixMilli(), 0, ""
 		if semver.Compare(offer.Tag, st.Current) <= 0 {
 			offer = Offer{}
 		}
@@ -330,7 +377,7 @@ func (s *Service) schedule(ctx context.Context) (State, error) {
 	st := s.state
 	// A failed or rolled-back version needs a new manual decision.
 	tried := st.LastTag == st.Offered.Tag && st.LastResult != "cancelled"
-	if st.pending() || !st.Auto || st.CheckError != "" || st.Offered.Tag == "" || tried {
+	if st.pending() || st.CheckQueued || st.Checking || !st.Auto || st.CheckError != "" || st.Offered.Tag == "" || tried {
 		return st, nil
 	}
 	st.begin("", true)

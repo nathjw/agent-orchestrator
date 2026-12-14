@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../../renderer/components/ui/button";
+import { CheckTimes } from "./UpdateChecks";
 import { Switch } from "../../renderer/components/ui/switch";
 import { X } from "../../renderer/components/app-icons";
 import { identityChanged, incompatible, unauthorized, unavailable, type DaemonHost, type DaemonUpdates, type UpdateStatus } from "./daemon-updates";
@@ -71,19 +72,23 @@ function describe(host: DaemonHost, state: Snapshot) {
 			if (status.reason?.startsWith("Recovery required")) return `${status.reason} ${advice(status)}`;
 			return `Restart requested for ${tag}. ${status.reason ?? "Waiting for verification."}`;
 	}
-	const available = tag ? `Daemon ${tag} available.` : "";
+	if (status.checkState === "checking") return "Checking for updates on the daemon host…";
+	if (status.checkState === "queued") return "Check queued for the next ASB host scheduler pass. If it stays queued, verify the scheduled task and upgrade ASB.";
+	const available = tag ? `Daemon ${tag} available.` :
+		status.checkedAt > status.finishedAt ? "Up to date. No newer compatible stable release." : "";
 	const result = outcome(status, expected);
-	if (completed || status.lastResult && status.lastResult !== "ready" && status.lastResult !== "cancelled")
-		return [result, available].filter(Boolean).join(" ");
+	const showResult = completed || (status.lastResult && status.lastResult !== "ready" && status.lastResult !== "cancelled");
+	if (status.checkError) return [showResult && result, tag && `Last offered ${tag}.`, "Release status unavailable."].filter(Boolean).join(" ");
+	if (showResult) return [result, available].filter(Boolean).join(" ");
 	if (available) return available;
 	if (status.mode === "asb" && !status.checkedAt)
 		return "No ASB release check reported. Check the scheduled task on the ASB host.";
-	return result || (status.checkedAt ? "No update offered." : "Waiting for the first release check.");
+	return result || (status.checkedAt ? "Up to date. No newer compatible stable release." : "Waiting for the first release check.");
 }
 
 function Apply({ updates, status, disabled }: { updates: DaemonUpdates; status: UpdateStatus; disabled: boolean }) {
 	if (!status.offeredTag || status.mode === "pinned" || status.phase !== "idle") return null;
-	return <Button size="sm" disabled={disabled} onClick={() => updates.request("apply", status)}>Update now</Button>;
+	return <Button size="sm" disabled={disabled || status.checkState === "checking" || status.checkState === "queued"} onClick={() => updates.request("apply", status)}>Update now</Button>;
 }
 
 export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onManage: () => void }) {
@@ -116,8 +121,9 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 
 export function DaemonUpdateControls({ host, updates }: Props) {
 	const state = useSyncExternalStore(updates.subscribe, updates.snapshot);
-	const { status, sending, fresh, error, feedback } = state;
+	const { status, sending, fresh, feedback } = state;
 	const connected = host.status === "connected";
+	const checking = status?.checkState === "checking" || status?.checkState === "queued";
 	const disabled = !connected || !fresh || Boolean(sending) || status?.phase === "switching";
 	return (
 		<div role="group" aria-label={`Daemon updates for ${host.label}`} className="w-full space-y-2 border-t border-border pt-2 text-xs">
@@ -134,9 +140,19 @@ export function DaemonUpdateControls({ host, updates }: Props) {
 			</div>}
 			<div className="flex items-center gap-2 text-muted-foreground">
 				<p className="min-w-0 flex-1 break-words" role="status">{describe(host, state)}</p>
-				{connected && error && <Button variant="secondary" size="xs" onClick={updates.refresh}>Refresh</Button>}
+				{connected && <Button variant="quiet" size="xs" disabled={sending} onClick={updates.refresh}>Refresh status</Button>}
 			</div>
-			{connected && fresh && status?.checkError && <p className="text-warning">{status.checkError}</p>}
+			<div className="flex flex-wrap items-center gap-2">
+				{status && status.mode !== "pinned" && <div className="mr-auto">
+					{status.checkState ? <CheckTimes checkedAt={status.checkedAt} nextCheckAt={status.nextCheckAt}
+						retry={Boolean(status.checkError)} /> : <p>Upgrade this daemon for on-demand checks and scheduling details.</p>}
+					{status.offeredTag && (checking || !fresh || !connected) && <p>Last offered {status.offeredTag}</p>}
+				</div>}
+				<Button variant="secondary" size="xs"
+					disabled={disabled || !status || status.mode === "pinned" || status.phase !== "idle" || status.checkState !== "idle" || Boolean(feedback && feedback !== "rejected")}
+					onClick={() => status && updates.request("check", status)}>Check for updates now</Button>
+			</div>
+			{connected && fresh && !checking && status?.checkError && <p className="text-warning">{status.checkError}</p>}
 			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedbackText(feedback, true)}</p>}
 		</div>
 	);

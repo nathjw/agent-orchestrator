@@ -5,9 +5,15 @@ Use the steps below for a specific version or a manual update.
 
 ## Desktop
 
-The managed desktop checks GitHub at startup and every six hours, even without
-a paired daemon. Failed checks back off from one minute to six hours. **Later**
-defers the offer until the next scheduled check or restart. **Update and restart**
+Open **Settings → Client updates** and select **Check for updates now** to
+look for a compatible stable release without a paired daemon. This page
+shows the installed and available versions, the last successful check,
+the next check or retry, and any GitHub access problem. Use the managed
+installer if the desktop reports an unmanaged or unverifiable installation.
+
+The managed desktop checks GitHub at startup and every 30 minutes. Failed
+checks back off from one minute to 15 minutes. **Later** silences that
+version until a manual check or restart. **Update and restart**
 saves drafts, blocks the desktop and installs the highest newer stable release
 for this platform and API. Finish pending edits and file uploads first. Queue
 drafts need OS encryption and cannot include pending attachments.
@@ -102,6 +108,12 @@ update command instead.
 For a fresh install, omit `--update` from either command. To select a specific
 release, add `--version TAG` before the closing `)`. The `v0.1.0-rc.3` preview
 supports fresh installs only.
+
+Use **Settings → Remote hosts → Check for updates now** for a paired daemon.
+Systemd checks on the daemon host. ASB queues discovery for the next host
+scheduler pass. Both check every 30 minutes and retry failures after 15
+minutes. **Refresh status** reads status only. Use **Update now** to request
+installation or enable **Auto-update when idle** for that host.
 
 New service installations with managed updates remember the download mode.
 Updates preserve the existing service configuration. See

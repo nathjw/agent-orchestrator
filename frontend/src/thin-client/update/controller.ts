@@ -1,28 +1,38 @@
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import type { ClientUpdate } from "../../shared/client-update";
+import type { ClientCheck, ClientUpdate } from "../../shared/client-update";
 import { acknowledge, activate } from "./activation";
 import { removeTree, stage, type Installation } from "./install";
 import { LoginRequired } from "./native";
-import { resolveRelease, type Release } from "./releases";
+import { GitHubAccessError, resolveRelease, type Release } from "./releases";
 
-const interval = 6 * 60 * 60_000;
+const interval = 30 * 60_000;
 
 export class ClientUpdater {
 	state: ClientUpdate = { phase: "idle" };
+	status: ClientCheck;
 	private timer?: NodeJS.Timeout;
 	private backoff = 60_000;
 	private startup?: Promise<void>;
-	private checking = false;
-	private deferred = false;
+	private checking?: Promise<void>;
+	private dismissedTag?: string;
 	private release?: Release;
 
 	constructor(private install: Installation, private desktop: {
 		notify: (state: ClientUpdate) => void;
+		report: (status: ClientCheck) => void;
+		online: () => boolean;
 		save: (drafts?: string) => Promise<void>;
 		clear: () => Promise<void>;
 		exit: () => void;
-	}) {}
+	}) {
+		this.status = { mode: "managed", installedTag: install.current };
+	}
+
+	private report(status: ClientCheck) {
+		this.status = status;
+		this.desktop.report(status);
+	}
 
 	get busy() {
 		return !["idle", "failed", "available"].includes(this.state.phase);
@@ -46,48 +56,61 @@ export class ClientUpdater {
 				this.schedule(interval);
 			} else void this.check();
 		} catch {
+			this.report({ ...this.status, mode: "invalid" });
 			this.publish({ phase: "failed", reason: "install" });
 		}
 	}
 
-	private schedule(ms: number) {
+	private schedule(ms: number, status = this.status) {
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => void this.check(), ms);
 		this.timer.unref();
+		this.report({ ...status, checking: false, nextCheckAt: Date.now() + ms });
 	}
 
-	private async check(retry = false) {
-		if (this.checking || this.busy) return;
-		this.checking = true;
-		this.deferred = false;
+	async checkNow() {
+		// Only ready() may acknowledge a trial after draft restoration.
+		if (!this.startup) throw new Error("Client update startup incomplete.");
+		await this.startup;
+		this.dismissedTag = undefined;
+		await this.check();
+	}
+
+	private check() {
+		if (this.busy || this.status.mode !== "managed") return;
+		this.checking ??= this.discover().finally(() => { this.checking = undefined; });
+		return this.checking;
+	}
+
+	private async discover() {
+		clearTimeout(this.timer);
+		this.report({ ...this.status, checking: true, nextCheckAt: undefined, error: undefined });
 		try {
 			const { access, target, current } = this.install;
 			const release = await resolveRelease(access, target, current);
-			if (this.deferred) return;
 			this.release = release;
 			this.backoff = 60_000;
-			if (this.release) this.publish({ phase: "available", tag: this.release.identity.tag });
+			const tag = release?.identity.tag;
+			this.schedule(interval, { ...this.status, checkedAt: Date.now(), offeredTag: tag });
+			if (tag && tag !== this.dismissedTag) this.publish({ phase: "available", tag });
 			else this.publish({ phase: "idle" });
-			this.schedule(interval);
 		} catch (error) {
-			if (this.deferred) return;
-			// Background network outages should not interrupt work.
-			if (retry || (error instanceof LoginRequired && this.state.phase === "idle")) {
-				this.publish({ phase: "failed", reason: error instanceof LoginRequired ? "login" : "check" });
-			}
-			this.schedule(this.backoff);
-			this.backoff = Math.min(interval, this.backoff * 2);
-		} finally {
-			this.checking = false;
+			this.release = undefined;
+			const reason = error instanceof LoginRequired ? "login" :
+				error instanceof GitHubAccessError ? "github" : !this.desktop.online() ? "offline" : "check";
+			this.schedule(this.backoff, { ...this.status, error: reason });
+			this.backoff = Math.min(15 * 60_000, this.backoff * 2);
+			if (this.state.phase !== "idle") this.publish({ phase: "idle" });
 		}
 	}
 
 	later() {
 		if (this.busy || this.state.phase === "idle") return;
-		this.deferred = true;
+		// Dismiss only this offer. A lookup in progress still owns its
+		// result and the next check or retry deadline.
+		this.dismissedTag = this.state.tag;
 		this.release = undefined;
 		this.publish({ phase: "idle" });
-		this.schedule(interval);
 	}
 
 	async apply(offeredTag?: string, drafts?: string) {
@@ -95,7 +118,7 @@ export class ClientUpdater {
 		// A tagless Retry only repeats discovery. Match the version actually
 		// displayed when the user accepted, even if a check just completed.
 		const tag = this.state.tag;
-		if (!tag && !offeredTag) return this.check(true);
+		if (!tag && !offeredTag) return this.checkNow();
 		if (!tag || tag !== offeredTag || this.release?.identity.tag !== tag) return;
 		clearTimeout(this.timer);
 		const release = this.release;
