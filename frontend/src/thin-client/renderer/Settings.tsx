@@ -1,13 +1,13 @@
 import { Paintbrush, Server } from "../../renderer/components/app-icons";
 import { ProjectSettingsDialog } from "../../renderer/components/ProjectSettingsDialog";
 import { Button } from "../../renderer/components/ui/button";
-import type { RemoteHost } from "../../renderer/lib/remote-hosts";
+import type { DaemonHost } from "./daemon-updates";
 import { useUiStore } from "../../renderer/stores/ui-store";
 import { ChatWidthPicker } from "./chat-width";
 import { HostsForm } from "./HostsForm";
 
 /** Desktop-wide preferences; host-specific settings stay in their host menus. */
-export function ThinSettings({ hosts, onSaved }: { hosts: RemoteHost[]; onSaved: () => void }) {
+export function ThinSettings({ hosts, onSaved }: { hosts: DaemonHost[]; onSaved: () => void }) {
 	const settings = useUiStore((state) => state.settingsModal);
 	const theme = useUiStore((state) => state.themePreference);
 	const setTheme = useUiStore((state) => state.setThemePreference);

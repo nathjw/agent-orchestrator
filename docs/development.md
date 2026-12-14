@@ -332,3 +332,13 @@ It never executes code, expands filesystem globs, reads external scripts, or
 infers paths from descriptions/output. Dynamic values and uncertain directory
 changes stay unresolved. Rows describe requested reads within the configured
 memory folder; enclosing tool status does not prove each loop/conditional ran.
+
+## Daemon update desktop smoke test
+
+In an isolated checkout with its own `npm ci`, run `npm --prefix frontend run thin:package`,
+then `AO_THIN_SMOKE_DAEMON_UPDATE_ONLY=1 npm --prefix frontend run thin:smoke`.
+The fixture pairs a disposable ASB daemon, checks host-qualified requests, simulates
+a restart during an open chat, checks the draft and scroll position, and defers
+an automatic update. It installs no daemon software. Set
+`AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE=1` with the same fixture on the base build
+for before captures.

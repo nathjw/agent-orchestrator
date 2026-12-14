@@ -369,6 +369,8 @@ export function ThinSidebar(props: Props) {
 						const sessionsOpen = Boolean(query) || !collapsed.has(`sessions:${item.hostId}`);
 						const status = item.status === "connected" ? "Connected"
 							: item.status === "connecting" ? "Connecting…"
+							: item.failureReason === "restart" ? "Reconnecting after update"
+							: item.failureReason === "identity" ? "Host identity changed"
 							: item.failureReason === "unauthorized" ? "Password rejected"
 							: item.failureReason === "incompatible" ? "Update AO" : "Offline";
 						return (
@@ -421,7 +423,7 @@ export function ThinSidebar(props: Props) {
 									</div>
 								</div>
 								<div hidden={!expanded} className="ml-3 border-l border-sidebar-border pl-1">
-									{(item.status !== "connected" || props.failedHostIds.includes(item.hostId)) && (
+									{item.failureReason !== "restart" && (item.status !== "connected" || props.failedHostIds.includes(item.hostId)) && (
 										<Button variant="quiet" className="h-auto w-full justify-start whitespace-normal px-2.5 py-1.5 text-left text-xs text-muted-foreground"
 											aria-label={`Retry ${item.label}`} disabled={item.status === "connecting"} onClick={props.onRetry}>
 											{item.status === "connected" ? "Could not load projects and sessions. Retry" : `${status}${item.status === "offline" ? " · Retry" : ""}`}

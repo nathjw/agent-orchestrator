@@ -112,7 +112,35 @@ Use the Python functions below from trusted tooling. They do not install units.
   It raises if the host identity, listener configuration or device credentials
   changed. ASB owns locking, activation and recovery.
 
-## Daemon update API for 06
+## Managing daemon updates
+
+Open **Settings → Remote hosts** to see installed and available versions for
+each host. **Manage** on a version notice opens the same controls. Dismissing
+a notice leaves the host policy unchanged. The desktop update prompt controls
+only the client.
+
+- **Update now** requests the displayed release from that paired daemon. Both
+  manual and automatic requests wait for idle. You can keep using other hosts.
+- **Auto-update when idle** is off by default. Each daemon saves its own policy
+  and can act while the desktop is closed. Turning it off cancels a pending
+  automatic attempt before switching. Manual requests are independent.
+- **ASB** checks and deployment depend on the scheduled task on the ASB host.
+  If no check has been reported or a request stays pending, verify that task
+  and its deployment log. The client cannot check the scheduler directly.
+- For a pinned build, change the installation on the host. For a missing or
+  incompatible API, upgrade to compatible releases. If pairing is required,
+  use **Edit** with a new pairing code for that host.
+
+During a switch, the connection may drop. Keep the existing address available.
+The desktop reconnects using the saved pairing and verifies the daemon's
+reported result and running version. If identity changes, check the address
+and restore the original host before reconnecting. After a lost response,
+**Refresh** reads status. Retrying the same unconfirmed decision reuses its
+request ID. After rejection, review the current offer before deciding again.
+For a stalled restart or failed rollback, check the host deployment log and
+[recovery procedure](release-install.md#recovery) before retrying.
+
+## Daemon update API
 
 The packaged Linux x64 `ao-host.service` checks at startup when due and every
 six hours even with no client connected. Failed checks retry after 15 minutes.

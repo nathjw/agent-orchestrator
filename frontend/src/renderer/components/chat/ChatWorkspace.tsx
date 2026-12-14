@@ -5581,7 +5581,6 @@ export function Timeline({
 			</RevealedChatActivity.Provider>,
 			subagentPanel.container,
 		) : null}
-		<ChatImageViewerScope key={`${apiBaseUrl}:${snapshot.conversationId}`}>
 		<ChatEntrance.Provider value={entranceGate}>
 		<RevealedChatActivity.Provider value={revealedActivity}>
 		<LiveStepChoices.Provider value={liveStepChoices}>
@@ -5649,6 +5648,8 @@ export function Timeline({
 					) : null}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
+					{/* Reset connection-bound images without replacing the reader's scroll viewport. */}
+					<ChatImageViewerScope key={`${apiBaseUrl}:${snapshot.conversationId}`}>
 					{renderedGroups.map(({ group, row, index }) => {
 						const retrySelected = !retryControl?.turnId || retryControl.turnId === group.turnId;
 						const retryableTurn = group.turnId ? retryableTurns.get(group.turnId) : undefined;
@@ -5747,6 +5748,7 @@ export function Timeline({
 							</div>
 						);
 					})}
+					</ChatImageViewerScope>
 					</div>
 					{/* Normally drawn inside the opening turn's group; this covers a start
 					    whose brief is not in the timeline. */}
@@ -5917,7 +5919,6 @@ export function Timeline({
 		</LiveStepChoices.Provider>
 		</RevealedChatActivity.Provider>
 		</ChatEntrance.Provider>
-		</ChatImageViewerScope>
 		</OpenSubagentContext.Provider>
 		</ChatOpeningRef.Provider>
 		</TimelineClockScope>

@@ -1,0 +1,277 @@
+import { useState } from "react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { components } from "../../api/schema";
+import { aoBridge } from "../../renderer/lib/bridge";
+import { connectedHosts, disconnectHost } from "../../renderer/lib/host-clients";
+import { DaemonUpdateControls, DaemonUpdateNotice } from "./DaemonUpdate";
+import type { UpdateStatus } from "./daemon-updates";
+import { requestRemoteHostsRefresh, useHosts } from "./useHosts";
+
+type Decision = components["schemas"]["DaemonUpdateRequest"];
+const alpha = { hostId: "a", url: "https://alpha.test", label: "Alpha" };
+const beta = { hostId: "b", url: "https://beta.test", label: "Beta" };
+let saved = [alpha, beta];
+let status: Record<string, UpdateStatus>;
+let decisions: Decision[];
+const respond = vi.fn<(hostId: string, body?: Decision) => Promise<Response>>();
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	saved = [alpha, beta];
+	decisions = [];
+	const defaults: UpdateStatus = {
+		hostId: "a", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "systemd",
+		checkedAt: 123, finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: false,
+	};
+	status = {
+		a: defaults,
+		b: { ...defaults, hostId: "b", mode: "asb", installedTag: "v3.0.0", offeredTag: "", autoUpdateWhenIdle: true },
+	};
+	vi.spyOn(aoBridge.remotes, "list").mockImplementation(async () => saved);
+	vi.spyOn(aoBridge.remotes, "connect").mockImplementation(async (url, hostId) => ({
+		...saved.find(host => host.hostId === hostId)!, url, base: `http://127.0.0.1:4011/${hostId}`,
+	}));
+	vi.spyOn(aoBridge.remotes, "disconnect").mockResolvedValue(undefined);
+	respond.mockReset().mockImplementation(async (id, body) => {
+		const current = status[id];
+		if (body?.action === "apply") {
+			current.phase = "pending";
+			current.requestId = body.requestId;
+		} else if (body) current.autoUpdateWhenIdle = body.action === "enable-auto";
+		return Response.json(current);
+	});
+	// Use real typed host clients, with an in-memory daemon behind each proxy.
+	vi.stubGlobal("fetch", async (request: Request) => {
+		const [, id, ...path] = new URL(request.url).pathname.split("/");
+		if (path.join("/") !== "api/v1/daemon-update") throw Error(request.url);
+		const body = request.method === "POST" ? await request.json() as Decision : undefined;
+		if (body) decisions.push(body);
+		return respond(id, body);
+	});
+});
+
+afterEach(async () => {
+	cleanup();
+	for (const id of connectedHosts()) await disconnectHost(id);
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+function Desktop() {
+	const { hosts } = useHosts();
+	const [selected, select] = useState("a");
+	const host = hosts.find(item => item.hostId === selected);
+	return <>
+		{hosts.map(item => item.updates && <DaemonUpdateNotice key={item.hostId} host={item} updates={item.updates}
+			onManage={() => select(item.hostId)} />)}
+		<button onClick={() => select(selected === "a" ? "b" : "a")}>Switch host</button>
+		<input aria-label="Draft" />
+		{host?.updates && <DaemonUpdateControls host={host} updates={host.updates} />}
+	</>;
+}
+
+const advance = async (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const refresh = async () => { act(requestRemoteHostsRefresh); await advance(); };
+const controls = () => within(screen.getByRole("group"));
+const click = async (element: HTMLElement) => { fireEvent.click(element); await advance(); };
+const apply = () => controls().getByRole("button", { name: "Update now" });
+const swap = () => click(screen.getByRole("button", { name: "Switch host" }));
+
+it("keeps decisions, offers, idle policies and progress on their own hosts across navigation", async () => {
+	render(<Desktop />);
+	await advance();
+	expect(respond).toHaveBeenCalledTimes(2);
+	expect(screen.getAllByRole("status")[0]).toHaveTextContent("Alpha · Daemon v2.0.0 available");
+	expect(controls().getByRole("switch")).not.toBeChecked();
+	await click(apply());
+	expect(decisions).toEqual([{ hostId: "a", action: "apply", offeredTag: "v2.0.0", requestId: expect.any(String) }]);
+	expect(controls().getByRole("status")).toHaveTextContent("Waiting for idle");
+	await swap();
+	expect(screen.getByRole("group")).toHaveTextContent("Daemon v3.0.0 · ASB");
+	expect(controls().getByRole("switch")).toBeChecked();
+	await click(controls().getByRole("switch"));
+	expect(decisions[1]).toMatchObject({ hostId: "b", offeredTag: "", action: "disable-auto" });
+	expect(decisions[1].requestId).not.toBe(decisions[0].requestId);
+	status.a.phase = "deferred";
+	status.a.reason = "Busy terminal";
+	await advance(2_000);
+	expect(screen.getByText(/Busy terminal/).closest('[role="status"]')).toHaveTextContent("Alpha");
+	status.a.phase = "preparing";
+	await advance(2_000);
+	expect(screen.getByText(/Preparing and verifying/)).toBeVisible();
+	await swap();
+	expect(controls().getByRole("switch")).not.toBeChecked();
+	expect(decisions).toHaveLength(2);
+});
+
+it("observes automatic ASB updates, absent scheduling, recovery and rollback without submitting an apply", async () => {
+	Object.assign(status.a, { mode: "asb", checkedAt: 0, offeredTag: "" });
+	render(<Desktop />);
+	await advance();
+	expect(screen.getByText(/No ASB release check/)).toBeVisible();
+	await click(controls().getByRole("switch"));
+	expect(decisions[0]).toMatchObject({ action: "enable-auto", hostId: "a", offeredTag: "" });
+	expect(controls().getByRole("switch")).toBeChecked();
+	Object.assign(status.a, { checkedAt: 456, automatic: true, offeredTag: "v2.0.0", phase: "pending", requestId: "auto" });
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Waiting for the ASB host scheduler");
+	Object.assign(status.a, { phase: "switching", reason: "Recovery required. Dispatch paused." });
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/Recovery required.*ASB host scheduler/);
+	expect(controls().getByRole("switch")).toBeDisabled();
+	Object.assign(status.a, { phase: "idle", lastResult: "rolled-back", lastTag: "v2.0.0", finishedAt: 890 });
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/rolled back.*deployment log/);
+	expect(apply()).toBeEnabled();
+	expect(decisions).toHaveLength(1);
+});
+
+it("distinguishes an outage from a requested restart and only verifies the expected running tag on the saved identity", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	const draft = screen.getByLabelText("Draft");
+	fireEvent.change(draft, { target: { value: "unsent" } });
+	const connect = vi.mocked(aoBridge.remotes.connect);
+	connect.mockRejectedValueOnce(Error("offline"));
+	await advance(15_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Host offline");
+	expect(apply()).toBeDisabled();
+	await advance(15_000);
+	await click(apply());
+	status.a.phase = "switching";
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Restart requested");
+	connect.mockRejectedValueOnce(Error("offline"));
+	await advance(13_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Reconnecting after requested restart");
+	connect.mockResolvedValueOnce({ ...beta, url: alpha.url, base: "http://127.0.0.1:4011/b" });
+	await advance(15_000);
+	expect(connectedHosts()).toEqual([]);
+	expect(controls().getByRole("status")).toHaveTextContent("identity changed");
+	Object.assign(status.a, { phase: "idle", lastResult: "ready", lastTag: "v2.0.0", offeredTag: "", finishedAt: 500 });
+	await advance(15_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Could not verify v2.0.0");
+	status.a.installedTag = "v2.0.0";
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Verified daemon v2.0.0 is running");
+	expect(connect).toHaveBeenLastCalledWith(alpha.url, alpha.hostId);
+	expect(screen.getByLabelText("Draft")).toBe(draft);
+	expect(draft).toHaveValue("unsent");
+	expect(decisions).toHaveLength(1);
+});
+
+it("rejects duplicate decisions, reuses an uncertain request ID and refreshes a conflict before retry", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	const lost = Promise.withResolvers<Response>();
+	respond.mockReturnValueOnce(lost.promise);
+	await click(apply());
+	expect(apply()).toBeDisabled();
+	await click(apply());
+	expect(decisions).toHaveLength(1);
+	lost.reject(Error("network"));
+	await advance();
+	await click(controls().getByRole("button", { name: "Refresh" }));
+	expect(controls().getByRole("alert")).toHaveTextContent("unconfirmed");
+	respond.mockResolvedValueOnce(Response.json({}, { status: 409 }));
+	status.a.offeredTag = "v2.1.0";
+	await click(apply());
+	await advance(10);
+	expect(decisions[1]).toEqual(decisions[0]);
+	expect(controls().getByRole("alert")).toHaveTextContent("Request rejected");
+	expect(controls().getByRole("status")).toHaveTextContent("v2.1.0");
+	await click(apply());
+	expect(decisions[2].requestId).not.toBe(decisions[1].requestId);
+	expect(decisions[2].offeredTag).toBe("v2.1.0");
+});
+
+it("ignores late reads across a decision, a replaced address and removal, and deduplicates a dismissed offer", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	await click(screen.getByLabelText(/Dismiss daemon update/));
+	await advance(30_000);
+	expect(screen.queryByLabelText(/Dismiss daemon update/)).toBeNull();
+	status.a.offeredTag = "v2.1.0";
+	await advance(30_000);
+	expect(screen.getByLabelText(/Dismiss daemon update/)).toBeVisible();
+	const stale = Promise.withResolvers<Response>();
+	respond.mockReturnValueOnce(stale.promise);
+	await advance(30_000);
+	await click(apply());
+	stale.resolve(Response.json({ ...status.a, phase: "idle" }));
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent("Waiting for idle");
+	const previous = Promise.withResolvers<Response>();
+	respond.mockReturnValueOnce(previous.promise);
+	await advance(2_000);
+	saved = [{ ...alpha, url: "https://changed.test" }];
+	await refresh();
+	previous.resolve(Response.json({ ...status.a, phase: "idle", offeredTag: "v9.0.0" }));
+	await advance();
+	expect(screen.queryByText(/v9.0.0/)).toBeNull();
+	saved = [];
+	await refresh();
+	const count = respond.mock.calls.length;
+	await advance(30_000);
+	expect(respond).toHaveBeenCalledTimes(count);
+	expect(screen.queryByRole("group")).toBeNull();
+});
+
+it.each([
+	[403, "paired device"], [404, "no update API"], [426, "Incompatible API"], [503, "service unavailable"],
+] as const)("handles HTTP %i without enabling controls or blocking the other host", async (code, message) => {
+	respond.mockResolvedValueOnce(Response.json({}, { status: code }));
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent(message);
+	expect(controls().queryByRole("switch")).toBeNull();
+	await swap();
+	expect(controls().getByRole("switch")).toBeEnabled();
+	expect(decisions).toEqual([]);
+});
+
+it("never verifies a different release even if the daemon reports it as ready", async () => {
+	saved = [alpha];
+	status.a.phase = "switching";
+	render(<Desktop />);
+	await advance();
+	Object.assign(status.a, {
+		phase: "idle", installedTag: "v3.0.0", offeredTag: "", lastTag: "v3.0.0", lastResult: "ready", finishedAt: 456,
+	});
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Could not verify v2.0.0. Running v3.0.0");
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Could not verify v2.0.0");
+});
+
+it("disables both controls after an authorization change during a request", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	respond.mockResolvedValueOnce(Response.json({}, { status: 403 }));
+	await click(apply());
+	expect(apply()).toBeDisabled();
+	expect(controls().getByRole("switch")).toBeDisabled();
+	expect(screen.getAllByRole("status")[0]).toHaveTextContent(/Alpha.*paired device/);
+});
+
+it("fails closed on mismatched or unknown status and never offers a source update", async () => {
+	saved = [alpha];
+	respond.mockResolvedValueOnce(Response.json(status.b));
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByRole("status")).toHaveTextContent("identity changed");
+	respond.mockResolvedValueOnce(Response.json({ ...status.a, phase: "future" }));
+	await click(controls().getByRole("button", { name: "Refresh" }));
+	expect(controls().getByRole("status")).toHaveTextContent("Incompatible API");
+	status.a.mode = "pinned";
+	await click(controls().getByRole("button", { name: "Refresh" }));
+	expect(controls().getByRole("status")).toHaveTextContent("Pinned installation");
+	expect(screen.queryByRole("switch")).toBeNull();
+	expect(screen.queryByText("Update now")).toBeNull();
+});

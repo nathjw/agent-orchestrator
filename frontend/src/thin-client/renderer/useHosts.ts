@@ -1,16 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
-import { connectedHosts, connectHost, disconnectHost } from "../../renderer/lib/host-clients";
-import { HOST_CHECK_EVENT, type RemoteHost } from "../../renderer/lib/remote-hosts";
+import { connectedHosts, connectHost, connectionRevisionForHost, disconnectHost } from "../../renderer/lib/host-clients";
+import { HOST_CHECK_EVENT } from "../../renderer/lib/remote-hosts";
+import { DaemonUpdates, type DaemonHost } from "./daemon-updates";
 
 export const HOSTS_CHANGED = "ao:remote-hosts-changed";
 export function requestRemoteHostsRefresh() {
 	window.dispatchEvent(new Event(HOSTS_CHANGED));
 }
 
+function failureReason(cause: unknown, host: DaemonHost): DaemonHost["failureReason"] {
+	const message = cause instanceof Error ? cause.message : "";
+	if (message.includes("identity changed")) return "identity";
+	if (message.endsWith("unauthorized")) return "unauthorized";
+	if (message.endsWith("incompatible")) return "incompatible";
+	if (host.updates?.snapshot().status?.phase === "switching") return "restart";
+	return undefined;
+}
+
 /** One owner of the saved list and reconnection lifecycle, independent of Cloud. */
 export function useHosts() {
-	const [hosts, setHosts] = useState<RemoteHost[]>([]);
+	const [hosts, setHosts] = useState<DaemonHost[]>([]);
 	const [listed, setListed] = useState(false);
 	const [error, setError] = useState("");
 	const generation = useRef(0);
@@ -30,36 +40,35 @@ export function useHosts() {
 					.map(disconnectHost),
 			);
 			setHosts((previous) =>
-				saved.map((host) => ({
-					...host,
-					status: previous.find((old) => old.hostId === host.hostId)?.status ?? "connecting",
-				})),
+				saved.map((host) => {
+					const existing = previous.find(old => old.hostId === host.hostId && old.url === host.url);
+					return existing ? { ...existing, ...host } : {
+						...host, status: "connecting", updates: new DaemonUpdates(host.hostId, host.url),
+					};
+				}),
 			);
 			await Promise.all(
 				saved.map(async (host) => {
 					try {
 						await connectHost(host.url, host.hostId, () => current === generation.current);
-						if (current === generation.current)
+						if (current === generation.current) {
+							const revision = connectionRevisionForHost(host.hostId);
 							setHosts((list) =>
 								list.map((item) =>
-									item.hostId === host.hostId ? { ...item, status: "connected", failureReason: undefined } : item,
+									item.hostId === host.hostId ? { ...item, status: "connected", revision, failureReason: undefined } : item,
 								),
 							);
+						}
 					} catch (cause) {
 						if (current !== generation.current) return;
 						await disconnectHost(host.hostId);
-						const message = cause instanceof Error ? cause.message : "";
 						setHosts((list) =>
 							list.map((item) =>
 								item.hostId === host.hostId
 									? {
 											...item,
 											status: "offline",
-											failureReason: message.endsWith("unauthorized")
-												? "unauthorized"
-												: message.endsWith("incompatible")
-													? "incompatible"
-													: undefined,
+											failureReason: failureReason(cause, item),
 										}
 									: item,
 							),
@@ -84,12 +93,14 @@ export function useHosts() {
 		const timer = window.setInterval(update, 15_000);
 		window.addEventListener(HOSTS_CHANGED, update);
 		window.addEventListener("online", update);
+		document.addEventListener("visibilitychange", update);
 		window.addEventListener(HOST_CHECK_EVENT, update);
 		return () => {
 			generation.current++;
 			clearInterval(timer);
 			window.removeEventListener(HOSTS_CHANGED, update);
 			window.removeEventListener("online", update);
+			document.removeEventListener("visibilitychange", update);
 			window.removeEventListener(HOST_CHECK_EVENT, update);
 		};
 	}, [refresh]);
