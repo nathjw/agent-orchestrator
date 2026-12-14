@@ -25,8 +25,9 @@ Ordinary branch pushes and pull requests do not run Actions.
 
 ## What gets published
 
-After the release tooling tests, client tests, archive checks and daemon smoke test pass, the workflow
-uploads to a draft, checks the GitHub asset digests and publishes the
+Each platform uploads its tested files directly to a draft, avoiding duplicate
+storage in Actions. Once all five jobs pass, the publisher verifies the archives
+against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
 [release](https://github.com/nathanw-io/agent-orchestrator/releases).
 Each archive has a SHA-256 file and build manifest. `ao-client.json` and
 `ao-daemon.json` list the exact files, sizes, hashes and compatibility for updaters.
