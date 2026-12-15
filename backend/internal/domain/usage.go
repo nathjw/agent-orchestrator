@@ -131,6 +131,13 @@ type UsageSourceContext struct {
 	InitialModelID string
 	ProviderHint   string
 	BindingState   UsageBindingState
+	// A budget-limited Codex binding can be partial while collection is open.
+	BudgetOpen bool
+}
+
+// Settled reports whether new input needs a fresh finalization pass.
+func (s UsageSourceContext) Settled() bool {
+	return s.BindingState == UsageBindingComplete || s.BindingState == UsageBindingPartial && !s.BudgetOpen
 }
 
 // UsageProviderID identifies the provider vocabulary normalized into a usage

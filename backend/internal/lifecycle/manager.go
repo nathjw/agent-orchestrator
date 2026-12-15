@@ -1837,6 +1837,33 @@ func (m *Manager) reapSessionContainers(ctx context.Context, id domain.SessionID
 	}
 }
 
+// FinalizeStoppedUsage handles confirmed stops that retain the session. The
+// caller supplies the post-exit revision, including the Chat controller fence.
+func (m *Manager) FinalizeStoppedUsage(ctx context.Context, stopped domain.SessionRecord) {
+	if stopped.IsTerminated || stopped.Activity.State != domain.ActivityExited {
+		return
+	}
+	m.mu.Lock()
+	finalizer := m.usageFinalizer
+	m.mu.Unlock()
+	finalizeSessionUsage(ctx, stopped.ID, stopped.Metadata.RuntimeLaunchID, stopped.Revision, finalizer)
+}
+
+// ChatProviderSwitched passes the committed cross-harness boundary to
+// accounting. Chat switches bypass the usual MarkSpawned launch path.
+func (m *Manager) ChatProviderSwitched(ctx context.Context, id domain.SessionID, source domain.AgentHarness, target domain.SessionControllerOwner) {
+	m.mu.Lock()
+	collector, ok := m.usageFinalizer.(interface {
+		SwitchChatProvider(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) error
+	})
+	m.mu.Unlock()
+	if ok {
+		if err := collector.SwitchChatProvider(ctx, id, source, target); err != nil {
+			slog.Default().Warn("lifecycle: update usage after Chat switch", "session", id, "err", err)
+		}
+	}
+}
+
 func finalizeSessionUsage(
 	ctx context.Context,
 	id domain.SessionID,

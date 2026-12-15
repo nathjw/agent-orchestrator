@@ -218,6 +218,8 @@ type collectorStore interface {
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
+	FinalizeUsageBindingsForChatSwitch(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner, time.Time) ([]domain.UsageBindingRecord, error)
+	FinalizeStrandedUsageBindings(context.Context, int64, time.Time) ([]domain.UsageBindingRecord, error)
 	ListUsageDiscoveryBindings(context.Context, int64, int64) ([]domain.UsageBindingRecord, error)
 	ListUsageBindingsForCodexParent(context.Context, string) ([]domain.UsageBindingRecord, error)
 	ListLatestRetiredCodexReplacementClaimsByPath(context.Context, string) ([]domain.UsageSourceRecord, error)
@@ -331,7 +333,7 @@ func newCollectorWithCodexSourceLimit(
 	}
 }
 
-// FinalizeSession moves every known native binding for one observed runtime
+// FinalizeSession moves open native bindings for one observed runtime
 // generation and session revision into finalization, then asks the ingestion
 // pipeline to collect a stable final cursor. It is idempotent and safe to call
 // before the session is terminated.
@@ -357,15 +359,20 @@ func (c *Collector) FinalizeSession(
 	if err != nil {
 		return err
 	}
+	if len(bindings) > 0 {
+		defer c.notifySourceInventory(true)
+	}
+	return c.prepareFinalReads(ctx, bindings, now)
+}
+
+func (c *Collector) prepareFinalReads(ctx context.Context, bindings []domain.UsageBindingRecord, now time.Time) error {
+	var errs []error
 	for _, binding := range bindings {
-		if _, err := c.reactivateLatestSources(ctx, binding.ID, now); err != nil {
-			return err
+		if _, err := c.reactivateLatestSources(ctx, binding.ID, now, true); err != nil {
+			errs = append(errs, err)
 		}
 	}
-	if len(bindings) > 0 {
-		c.notifySourceInventory(false)
-	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // ReactivateSession resumes collection for the native session relaunched by AO.
@@ -380,13 +387,29 @@ func (c *Collector) ReactivateSession(
 		return err
 	}
 	defer c.mu.Release(1)
-	return c.reactivateSessionLocked(ctx, sessionID, expectedRuntimeLaunchID)
+	return c.reactivateSessionLocked(ctx, sessionID, expectedRuntimeLaunchID, nil)
+}
+
+// SwitchChatProvider retires the outgoing roots synchronously, including when
+// the new provider has no supported usage source. The normal inventory pass
+// still owns discovery and ingestion.
+func (c *Collector) SwitchChatProvider(ctx context.Context, id domain.SessionID, source domain.AgentHarness, target domain.SessionControllerOwner) error {
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+	now := c.now().UTC()
+	bindings, err := c.store.FinalizeUsageBindingsForChatSwitch(ctx, id, source, target, now)
+	defer c.notifySourceInventory(true)
+	return errors.Join(err, c.prepareFinalReads(ctx, bindings, now),
+		c.reactivateSessionLocked(ctx, id, target.RuntimeLaunchID, &target))
 }
 
 func (c *Collector) reactivateSessionLocked(
 	ctx context.Context,
 	sessionID domain.SessionID,
 	expectedRuntimeLaunchID string,
+	expectedOwner *domain.SessionControllerOwner,
 ) error {
 	session, ok, err := c.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -395,8 +418,13 @@ func (c *Collector) reactivateSessionLocked(
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
-	if session.IsTerminated || session.Metadata.RuntimeLaunchID != expectedRuntimeLaunchID ||
+	if session.IsTerminated || session.Activity.State == domain.ActivityExited || session.Metadata.RuntimeLaunchID != expectedRuntimeLaunchID ||
 		!SupportedHarness(session.Harness) {
+		return nil
+	}
+	if expectedOwner != nil && (session.Mode != domain.SessionModeChat || session.Harness != expectedOwner.Harness ||
+		session.Metadata.ProviderConversationID != expectedOwner.ProviderConversationID ||
+		session.Metadata.ControllerGeneration != expectedOwner.ControllerGeneration) {
 		return nil
 	}
 
@@ -429,7 +457,9 @@ func (c *Collector) reactivateSessionLocked(
 	} else {
 		return nil
 	}
-	c.notifySourceInventory(true)
+	if expectedOwner == nil {
+		c.notifySourceInventory(true)
+	}
 	return nil
 }
 
@@ -502,7 +532,11 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	}
 	now := c.now().UTC()
 	if finalizing {
-		if err := c.finalizeSession(ctx, sessionID, now); err != nil {
+		bindings, err := c.store.FinalizeUsageBindingsForSessionLaunch(ctx, sessionID, session.Metadata.RuntimeLaunchID, session.Revision, now)
+		if err != nil {
+			return err
+		}
+		if err := c.prepareFinalReads(ctx, bindings, now); err != nil {
 			return err
 		}
 	}
@@ -980,6 +1014,15 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	if limit == 0 {
 		limit = defaultDiscoveryLimit
 	}
+	// Startup and periodic refresh both pass here. The coordinator rebuilds
+	// its inventory immediately afterwards, including newly finalizing sources.
+	now := c.now().UTC()
+	stranded, err := c.store.FinalizeStrandedUsageBindings(ctx, limit, now)
+	if err != nil {
+		errs = append(errs, err)
+	} else if err := c.prepareFinalReads(ctx, stranded, now); err != nil {
+		errs = append(errs, err)
+	}
 	afterID := c.discoveryAfterID
 	if limit < 0 {
 		afterID = 0
@@ -1004,7 +1047,6 @@ func (c *Collector) ReconcileSources(ctx context.Context, limit int64) error {
 	if limit > 0 && int64(len(bindings)) == limit {
 		c.discoveryAfterID = bindings[len(bindings)-1].ID
 	}
-	now := c.now().UTC()
 	for _, binding := range bindings {
 		if err := c.reconcileBinding(ctx, binding, now); err != nil {
 			errs = append(errs, err)
@@ -1348,8 +1390,12 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		if err := c.registerDiscoveredClaudeSubagents(ctx, binding, path, now, false); err != nil {
 			return err
 		}
-		if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
-			return err
+		// Workspace-only attribution is no longer safe after cleanup or a
+		// provider switch. Retain exact-root and subagent discovery above.
+		if !session.IsTerminated && session.Harness == binding.Harness && session.TaskLifecycle != domain.TaskArchived {
+			if err := c.discoverClaudeContinuations(ctx, binding, session, path, now); err != nil {
+				return err
+			}
 		}
 	case domain.HarnessCodex:
 		if err := c.registerDiscoveredCodexChildren(ctx, binding, now); err != nil {
@@ -2326,19 +2372,24 @@ func (c *Collector) settleFinalizingBinding(ctx context.Context, bindingID int64
 }
 
 func (c *Collector) reactivateBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) (bool, error) {
-	state := domain.UsageBindingActive
-	errorCode := ""
 	if binding.LastErrorCode == domain.UsageErrorCodexSourceBudgetExceeded {
-		errorCode = binding.LastErrorCode
-		state = domain.UsageBindingPartial
+		// A budget-limited binding is partial both before and after resume.
+		// Once a source is open, late reads cannot restart finalization.
+		// Write partial last so resume also wins against earlier reads.
+		changed, err := c.reactivateLatestSources(ctx, binding.ID, now, false)
+		if err != nil {
+			return false, err
+		}
+		_, err = c.store.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingPartial, binding.LastErrorCode, now)
+		return changed, err
 	}
-	if _, err := c.store.UpdateUsageBindingState(ctx, binding.ID, state, errorCode, now); err != nil {
+	if _, err := c.store.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingActive, "", now); err != nil {
 		return false, err
 	}
-	return c.reactivateLatestSources(ctx, binding.ID, now)
+	return c.reactivateLatestSources(ctx, binding.ID, now, false)
 }
 
-func (c *Collector) reactivateLatestSources(ctx context.Context, bindingID int64, now time.Time) (bool, error) {
+func (c *Collector) reactivateLatestSources(ctx context.Context, bindingID int64, now time.Time, finalizing bool) (bool, error) {
 	sources, err := c.store.ListUsageSourcesForBinding(ctx, bindingID)
 	if err != nil {
 		return false, err
@@ -2357,6 +2408,11 @@ func (c *Collector) reactivateLatestSources(ctx context.Context, bindingID int64
 	}
 	changed := false
 	for _, source := range latestByPath {
+		// Pending and active sources are already readable. Keep retry deadlines,
+		// failure evidence and retired generations intact during finalization.
+		if source.LastErrorCode == domain.UsageErrorArtifactReplaced || (finalizing && (source.State != domain.UsageSourceComplete || source.LastErrorCode != "")) {
+			continue
+		}
 		sourceChanged, err := c.store.ReactivateUsageSource(ctx, source.ID, now)
 		if err != nil {
 			return false, err
@@ -2364,26 +2420,6 @@ func (c *Collector) reactivateLatestSources(ctx context.Context, bindingID int64
 		changed = changed || sourceChanged
 	}
 	return changed, nil
-}
-
-func (c *Collector) finalizeSession(ctx context.Context, sessionID domain.SessionID, now time.Time) error {
-	bindings, err := c.store.ListUsageBindingsForSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	for _, binding := range bindings {
-		errorCode := ""
-		if binding.LastErrorCode == domain.UsageErrorCodexSourceBudgetExceeded {
-			errorCode = binding.LastErrorCode
-		}
-		if _, err := c.store.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingFinalizing, errorCode, now); err != nil {
-			return err
-		}
-		if _, err := c.reactivateLatestSources(ctx, binding.ID, now); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (c *Collector) validateSourcePath(ctx context.Context, harness domain.AgentHarness, sessionID domain.SessionID, path string) (string, string, int64, error) {

@@ -530,3 +530,40 @@ func assertCodexBudgetMarker(
 		t.Fatalf("binding=%+v, want state=%s marker=%s", binding, wantState, testCodexBudgetCode)
 	}
 }
+
+func TestArchivedCodexBudgetRecoveryRequiresUnfinishedSource(t *testing.T) {
+	ctx := t.Context()
+	for _, state := range []domain.UsageSourceState{domain.UsageSourceActive, domain.UsageSourceComplete} {
+		t.Run(string(state), func(t *testing.T) {
+			f := newCodexBudgetFixture(t, 1)
+			source := onlyBudgetSource(t, f)
+			_, err := f.store.UpdateUsageBindingState(ctx, f.binding.ID, domain.UsageBindingPartial, testCodexBudgetCode, f.now)
+			mustNoError(t, err)
+			_, err = f.store.MarkUsageSourceState(ctx, source.ID, state, "", nil, f.now)
+			mustNoError(t, err)
+			before := onlyUsageBindingForBudget(t, f.store, f.session.ID)
+			mustNoError(t, sqlitetest.ArchiveTask(ctx, f.store, f.session.ID))
+			restarted := NewCollector(f.store, SourceRoots{CodexSessions: f.root, CodexArchived: f.root}, nil)
+			for range 2 {
+				mustNoError(t, restarted.ReconcileSources(ctx, -1))
+			}
+			watch, err := f.store.ListWatchableUsageSources(ctx)
+			mustNoError(t, err)
+			if state == domain.UsageSourceComplete {
+				if got := onlyUsageBindingForBudget(t, f.store, f.session.ID); got != before || len(watch) != 0 {
+					t.Fatalf("reopened settled partial: %+v", got)
+				}
+				return
+			}
+			assertCodexBudgetMarker(t, f.store, f.session.ID, domain.UsageBindingFinalizing)
+			if len(watch) != 1 || watch[0].ID != source.ID {
+				t.Fatalf("watch: %+v", watch)
+			}
+			_, err = f.store.MarkUsageSourceState(ctx, source.ID, domain.UsageSourceComplete, "", nil, f.now)
+			mustNoError(t, err)
+			mustNoError(t, restarted.settleFinalizingBinding(ctx, f.binding.ID, f.now))
+			mustNoError(t, restarted.ReconcileSources(ctx, -1))
+			assertCodexBudgetMarker(t, f.store, f.session.ID, domain.UsageBindingPartial)
+		})
+	}
+}

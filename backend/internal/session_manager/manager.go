@@ -3541,7 +3541,18 @@ func (m *Manager) exitAgent(ctx context.Context, id domain.SessionID, allowExite
 	if exited.Activity.State != domain.ActivityExited {
 		return domain.SessionRecord{}, fmt.Errorf("exit agent %s: %w", id, ErrSwitchSourceStopUnconfirmed)
 	}
+	if exited.Metadata.RuntimeLaunchID == rec.Metadata.RuntimeLaunchID && exited.Metadata.ControllerGeneration == rec.Metadata.ControllerGeneration {
+		m.finalizeStoppedUsage(ctx, exited)
+	}
 	return exited, nil
+}
+
+func (m *Manager) finalizeStoppedUsage(ctx context.Context, stopped domain.SessionRecord) {
+	if lifecycle, ok := m.lcm.(interface {
+		FinalizeStoppedUsage(context.Context, domain.SessionRecord)
+	}); ok {
+		lifecycle.FinalizeStoppedUsage(ctx, stopped)
+	}
 }
 
 // releaseTerminalRuntime records, before a terminal agent's runtime is

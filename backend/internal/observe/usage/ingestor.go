@@ -28,7 +28,7 @@ type ingestorStore interface {
 	MarkUsageSourceFailure(context.Context, int64, int64, string, time.Time, time.Time) (bool, error)
 	ReplaceUsageSource(context.Context, int64, string, domain.UsageSourceRecord, time.Time) (domain.UsageSourceRecord, error)
 	CompleteUsageBindingIfSettled(context.Context, int64, time.Time) (bool, error)
-	UpdateUsageBindingState(context.Context, int64, domain.UsageBindingState, string, time.Time) (bool, error)
+	RefinalizeSettledUsageBinding(context.Context, domain.UsageSourceRecord, time.Time) error
 }
 
 // IngestorConfig controls bounded processing of one transcript source.
@@ -171,15 +171,9 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 		return result, nil
 	}
 	parserState.Integrity.ConflictSnapshot = nil
-	if (source.BindingState == domain.UsageBindingComplete || source.BindingState == domain.UsageBindingPartial) &&
+	if source.Settled() &&
 		info.Size() > source.Source.ByteOffset {
-		if _, err := i.store.UpdateUsageBindingState(
-			ctx,
-			source.Source.BindingID,
-			domain.UsageBindingFinalizing,
-			"",
-			now,
-		); err != nil {
+		if err := i.store.RefinalizeSettledUsageBinding(ctx, source.Source, now); err != nil {
 			return result, err
 		}
 		source.BindingState = domain.UsageBindingFinalizing
@@ -538,6 +532,11 @@ func (i *Ingestor) retireCodexSourceForReconciliation(
 		Reconcile:     true,
 		ReconcilePath: source.Source.ArtifactPath,
 	}
+	if source.Settled() {
+		if err := i.store.RefinalizeSettledUsageBinding(ctx, source.Source, now); err != nil {
+			return result, err
+		}
+	}
 	if _, err := i.store.MarkUsageSourceState(
 		ctx,
 		source.Source.ID,
@@ -547,17 +546,6 @@ func (i *Ingestor) retireCodexSourceForReconciliation(
 		now,
 	); err != nil {
 		return result, err
-	}
-	if source.BindingState == domain.UsageBindingComplete || source.BindingState == domain.UsageBindingPartial {
-		if _, err := i.store.UpdateUsageBindingState(
-			ctx,
-			source.Source.BindingID,
-			domain.UsageBindingFinalizing,
-			"",
-			now,
-		); err != nil {
-			return result, err
-		}
 	}
 	return result, nil
 }
@@ -569,6 +557,11 @@ func (i *Ingestor) replaceSource(
 	now time.Time,
 ) (IngestResult, error) {
 	result := IngestResult{Refresh: true}
+	if source.Settled() {
+		if err := i.store.RefinalizeSettledUsageBinding(ctx, source.Source, now); err != nil {
+			return result, err
+		}
+	}
 	replacement, err := i.store.ReplaceUsageSource(
 		ctx,
 		source.Source.ID,
@@ -590,17 +583,6 @@ func (i *Ingestor) replaceSource(
 		return result, err
 	}
 	result.ReplacementSourceID = replacement.ID
-	if source.BindingState == domain.UsageBindingComplete || source.BindingState == domain.UsageBindingPartial {
-		if _, err := i.store.UpdateUsageBindingState(
-			ctx,
-			source.Source.BindingID,
-			domain.UsageBindingFinalizing,
-			"",
-			now,
-		); err != nil {
-			return result, err
-		}
-	}
 	return result, nil
 }
 

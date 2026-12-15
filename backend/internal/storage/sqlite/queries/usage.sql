@@ -43,11 +43,6 @@ ORDER BY updated_at, id;
 -- name: FinalizeUsageBindingsForSessionLaunch :many
 UPDATE usage_bindings
 SET state = 'finalizing',
-    last_error_code = CASE
-        WHEN usage_bindings.last_error_code = 'codex_source_budget_exceeded'
-        THEN usage_bindings.last_error_code
-        ELSE ''
-    END,
     updated_at = sqlc.arg(finalized_at)
 WHERE usage_bindings.session_id = sqlc.arg(session_id)
   AND EXISTS (
@@ -57,8 +52,82 @@ WHERE usage_bindings.session_id = sqlc.arg(session_id)
         AND sessions.runtime_launch_id = sqlc.arg(expected_runtime_launch_id)
         AND sessions.revision = sqlc.arg(expected_session_revision)
         AND sessions.is_terminated = 0
+        AND (
+            usage_bindings.state IN ('active', 'discovering')
+            OR (usage_bindings.state = 'partial'
+                AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
+                AND EXISTS (SELECT 1 FROM usage_sources us
+                            WHERE us.binding_id = usage_bindings.id AND us.state <> 'complete'))
+            -- A live runtime may have appended after an earlier session-end hook.
+            -- Recheck only its own root, never a settled predecessor on task stop.
+            OR (sessions.activity_state <> 'exited' AND usage_bindings.state = 'complete'
+                AND usage_bindings.harness = sessions.harness
+                AND usage_bindings.native_root_id = CASE
+                    WHEN sessions.session_mode = 'chat' AND sessions.provider_conversation_id <> ''
+                    THEN sessions.provider_conversation_id ELSE sessions.agent_session_id END)
+        )
   )
 RETURNING *;
+
+-- name: FinalizeUsageBindingsForChatSwitch :many
+-- The old harness may own continuation roots as well as its last native ID.
+-- Only retire its open bindings against the just-committed controller.
+UPDATE usage_bindings
+SET state = 'finalizing', updated_at = sqlc.arg(finalized_at)
+WHERE usage_bindings.session_id = sqlc.arg(session_id) AND usage_bindings.harness = sqlc.arg(source_harness)
+  AND (usage_bindings.state IN ('active', 'discovering')
+       OR (usage_bindings.state = 'partial' AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
+           AND EXISTS (SELECT 1 FROM usage_sources us
+                       WHERE us.binding_id = usage_bindings.id AND us.state <> 'complete')))
+  AND EXISTS (
+      SELECT 1 FROM sessions s
+      WHERE s.id = usage_bindings.session_id AND s.session_mode = 'chat'
+        AND s.is_terminated = 0 AND s.harness <> usage_bindings.harness
+        AND s.harness = sqlc.arg(target_harness)
+        AND s.provider_conversation_id = sqlc.arg(target_native_id)
+        AND s.controller_generation = sqlc.arg(target_generation)
+  )
+RETURNING *;
+
+-- name: FinalizeStrandedUsageBindings :many
+-- Test ownership in the write itself. An exited controller alone may be a
+-- disconnected Chat. A committed cross-harness switch retires the old provider
+-- even while the new one is live. Never infer a stop from a binding's age.
+UPDATE usage_bindings
+SET state = 'finalizing', updated_at = sqlc.arg(finalized_at)
+WHERE id IN (
+    SELECT b.id FROM usage_bindings b
+    JOIN sessions s ON s.id = b.session_id
+    WHERE (b.state IN ('active', 'discovering')
+           OR (b.state = 'partial' AND b.last_error_code = 'codex_source_budget_exceeded'
+               AND EXISTS (SELECT 1 FROM usage_sources us
+                           WHERE us.binding_id = b.id AND us.state <> 'complete')))
+      AND (
+          (s.activity_state = 'exited' AND (s.is_terminated = 1 OR EXISTS (
+              SELECT 1 FROM task_workflows t
+              WHERE t.task_id = COALESCE(s.task_parent_id, s.id)
+                AND t.lifecycle IN ('archived', 'completed')
+          )))
+          OR (s.session_mode = 'chat' AND s.harness <> b.harness
+              AND s.controller_generation <> '' AND s.provider_conversation_id <> '')
+      )
+    ORDER BY b.id LIMIT sqlc.arg(row_limit)
+)
+RETURNING *;
+
+-- name: RefinalizeSettledUsageBinding :execrows
+-- A delayed read of a settled source must not end a concurrent resume.
+UPDATE usage_bindings SET state = 'finalizing', updated_at = sqlc.arg(updated_at)
+WHERE usage_bindings.id = sqlc.arg(id) AND usage_bindings.state IN ('complete', 'partial')
+  AND NOT (usage_bindings.state = 'partial' AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
+           AND EXISTS (SELECT 1 FROM usage_sources pending
+                       WHERE pending.binding_id = usage_bindings.id AND pending.state <> 'complete'))
+  AND EXISTS (
+      SELECT 1 FROM usage_sources us
+      WHERE us.id = sqlc.arg(source_id) AND us.binding_id = usage_bindings.id
+        AND us.updated_at = sqlc.arg(source_revision)
+        AND us.state = sqlc.arg(source_state)
+  );
 
 -- name: InsertUsageSource :one
 INSERT INTO usage_sources (
@@ -256,7 +325,11 @@ SELECT
     ub.native_root_id,
     ub.initial_model_id,
     ub.provider_hint,
-    ub.state AS binding_state
+    ub.state AS binding_state,
+    CASE WHEN ub.state = 'partial' AND ub.last_error_code = 'codex_source_budget_exceeded'
+         THEN CAST(EXISTS (SELECT 1 FROM usage_sources pending
+                           WHERE pending.binding_id = ub.id AND pending.state <> 'complete') AS INTEGER)
+         ELSE 0 END AS budget_open
 FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 WHERE us.id = ?;
@@ -329,6 +402,10 @@ WHERE id = sqlc.arg(usage_binding_id)
       SELECT 1
       FROM usage_sources
       WHERE usage_sources.binding_id = sqlc.arg(usage_binding_id)
+        -- A subagent can report before its parent transcript is published.
+        AND (usage_bindings.harness <> 'claude-code'
+             OR (kind = 'claude_main' AND native_session_id = usage_bindings.native_root_id
+                 AND last_error_code <> 'artifact_replaced'))
   )
   AND NOT EXISTS (
       SELECT 1
