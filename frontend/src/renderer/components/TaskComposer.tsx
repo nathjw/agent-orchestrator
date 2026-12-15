@@ -4,6 +4,7 @@ import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from 
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
+import { TaskGroupPicker, refreshGroupSelection, loadTaskGroups, type GroupLaunch, type GroupRef, type RelatedTask } from "./TaskGroups";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -70,6 +71,7 @@ type DelegateAgent = components["schemas"]["DelegateTaskRequest"]["agent"];
 
 type CreateTaskInput = WorkflowDraft & {
  useMemories?: boolean;
+	taskGroup?: GroupLaunch;
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	clientRequestId?: string;
@@ -150,6 +152,8 @@ export type TaskLaunchOptions = {
 	clientRequestId?: string;
 	/** Send exactly this request instead of the current picks, e.g. a retry of a send whose response was lost. */
 	replay?: LaunchReplay;
+	/** An earlier POST may already have created a task with this exact selection. */
+	retryPending?: boolean;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
 };
@@ -157,6 +161,7 @@ export type TaskLaunchOptions = {
 /** The agent, model and permission parts of a create request, saved so a retry can repeat them exactly. */
 export type LaunchReplay = WorkflowDraft & {
  useMemories?: boolean;
+	taskGroup?: GroupLaunch;
 	maxCostUsd?: number;
  autoMerge?: boolean;
 	agent?: string;
@@ -172,7 +177,8 @@ export type LaunchReplay = WorkflowDraft & {
  * with, and the create call for remote and standalone targets.
  * The new chat page and TaskComposer render it.
  */
-export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }: {
+export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, related }: {
+	related?: RelatedTask;
 	taskParentId?: string;
 	taskAgentName?: string;
 	projectId?: string;
@@ -191,6 +197,25 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
  const [useMemories,setUseMemories] = useState(true);
 	const [maxCostUsd, setMaxCostUsd] = useState<number | null>(null);
 	const [costValid, setCostValid] = useState(true);
+	const [editingGroup, setEditingGroup] = useState(false);
+	const groupScope = JSON.stringify([hostId, projectId, taskParentId, related?.draftId]);
+	const [choice, setChoice] = useState<{ scope: string; group: GroupRef }>();
+	const [review, setReview] = useState<{ scope: string; source: RelatedTask | null; pending: boolean }>();
+	const refreshed = review?.scope === groupScope ? review : undefined;
+	const routeSource = related && related.hostId === hostId && related.projectId === projectId ? related : undefined;
+	const missingSource = refreshed?.pending && refreshed.source === null;
+	const source = refreshed && !missingSource ? refreshed.source : routeSource;
+	const group = choice?.scope === groupScope ? choice.group : source?.group;
+	const includeTask = source && !source.group ? source.sourceId : undefined;
+	const taskGroup: GroupLaunch | undefined = group?.id ? {
+		group,
+		...(includeTask ? { includeTaskId: includeTask, includeTaskRevision: source?.sourceRevision } : {}),
+	} : undefined;
+	useEffect(() => {
+		setChoice(undefined);
+		setReview(undefined);
+		setEditingGroup(false);
+	}, [groupScope]);
 	useEffect(() => {
 		setMaxCostUsd(null);
  setUseMemories(true);
@@ -257,7 +282,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	const createDaemonTask = useCallback(
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
-				const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
+				// A downgraded daemon may ignore unknown launch fields. Verify support even on replay.
+				// A failed support check is definitive. The delegate POST has not been attempted.
+				if (input.taskGroup && (!hostId || !await loadTaskGroups(hostId, input.projectId).catch(() => null))) {
+					throw new TaskCreateError(t("taskGroup.failed"), "TASK_GROUP_UNAVAILABLE");
+				}
+				const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
 						clientRequestId: input.clientRequestId,
@@ -265,6 +295,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 						useMemories: input.useMemories ?? false,
  autoMerge: input.autoMerge ?? false,
 						...(input.maxCostUsd !== undefined ? { maxCostUsd: input.maxCostUsd } : {}),
+						...(input.taskGroup ? { taskGroup: input.taskGroup } : {}),
 						projectId: input.projectId,
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
@@ -283,6 +314,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 						apiErrorMessage(error, t("newTask.unableToStart")),
 						apiErrorCode(error),
 						error.details,
+						response?.status,
 					);
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
@@ -624,6 +656,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
+		!editingGroup && !refreshed?.pending &&
 		hostConnected &&
 		Boolean(projectId) &&
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
@@ -638,7 +671,10 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const remoteLoadError = missingSource ? t("taskGroup.sourceMissing")
+		: refreshed?.pending ? t("taskGroup.changed")
+		: includeTask && !taskGroup ? t("taskGroup.choose")
+		: !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
@@ -686,7 +722,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, retryPending, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
 
 		setIsSubmitting(true);
@@ -715,7 +751,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			const launchWorkflow = workflowFields(replay ?? requestedWorkflow);
    if (!taskParentId && launchWorkflow.taskType && (!types.data?.some(option=>option.type===launchWorkflow.taskType) || !workflowValid(launchWorkflow))) throw new Error("Choose a supported task type and enter a target PR for review.");
    if (launchWorkflow.taskType === "pr_review" && !brief.trim()) throw new Error("Enter a review brief.");
+   const requestedGroup = replay ? replay.taskGroup : taskGroup;
+   if ((includeTask && !requestedGroup) || (requestedGroup && (taskParentId || isStandalone))) {
+    throw new TaskCreateError(t("taskGroup.choose"),"TASK_GROUP_REQUIRED");
+   }
    const request: CreateTaskInput = {
+    ...(requestedGroup ? {taskGroup:requestedGroup} : {}),
  useMemories: replay ? replay.useMemories ?? false : useMemories && memoriesAvailable,
     ...(taskParentId ? {} : launchWorkflow),
 				...(taskParentId ? {} : { autoMerge: launchWorkflow.taskType ? false : replay ? replay.autoMerge ?? false : autoMerge, maxCostUsd: replay ? replay.maxCostUsd : maxCostUsd ?? undefined }),
@@ -797,7 +838,20 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : t("newTask.unableToStart");
 			if (err instanceof TaskCreateError) {
-				if (err.code === "UNSUPPORTED_MODEL") {
+				if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
+					// Only a definitive refusal may replace the route snapshot. An
+					// uncertain send still owns its original request ID and selection.
+					message = t("taskGroup.changed");
+					const selection = replay ? replay.taskGroup : taskGroup;
+					const updated = await refreshGroupSelection(queryClient, { hostId, projectId },
+						source && selection?.includeTaskId === source.sourceId ? source : undefined,
+					).catch(() => undefined);
+					if (updated !== undefined && selection) {
+						if (updated === null) message = t("taskGroup.sourceMissing");
+						setReview({ scope: groupScope, pending: true, source: updated });
+						setChoice({ scope: groupScope, group: updated?.group ?? selection.group });
+					}
+				} else if (err.code === "UNSUPPORTED_MODEL") {
 					if (!modelTouched && catalogDefaultOption) {
 						if (catalogUsesModes) setMode(catalogDefaultOption);
 						else setModel(catalogDefaultOption);
@@ -941,11 +995,25 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
   /> : undefined,
   memories: {value:useMemories && memoriesAvailable,onChange:setUseMemories,directory:memoryDirectory,harness:selectedAgent},
   autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
+		groupControl: hostId && projectId && !isStandalone && !taskParentId ? {
+			hostId, projectId, value: group, includeTask, onEditing: setEditingGroup,
+			needsConfirmation: refreshed?.pending,
+			onContinueWithoutSource: missingSource ? () => {
+				setReview({ scope: groupScope, source: null, pending: false });
+				setError(undefined);
+			} : undefined,
+			onChange: (group: GroupRef) => {
+				if (refreshed) setReview({ ...refreshed, pending: false });
+				setChoice({ scope: groupScope, group });
+				setError(undefined);
+			},
+		} : undefined,
 		costLimit: taskParentId ? undefined : { value: maxCostUsd, onChange: setMaxCostUsd, onValidityChange: setCostValid },
 		launch,
 		launchFallback,
 		// What a plain send would request right now, to save alongside a send.
 		launchSnapshot: (): LaunchReplay => ({
+   ...(taskGroup ? {taskGroup} : {}),
  ...workflowFields(requestedWorkflow),
  useMemories: useMemories && memoriesAvailable,
  autoMerge: type === "implementation" && autoMerge,
@@ -976,7 +1044,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName }
 		submitMode,
 		canSubmit: canSubmit && costValid && (Boolean(taskParentId) || (workflowValid(workflow) && (type === "implementation" || Boolean(types.data?.some(option=>option.type===type))) && (type !== "pr_review" || reviewerValid))),
 		isSubmitting,
-		isDirty: (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
+		isDirty: Boolean(taskGroup) || editingGroup || (!useMemories && memoriesAvailable) || type !== "implementation" || autoMerge || maxCostUsd !== null || modelTouched || effortTouched || interfaceOverride !== undefined || attachments.length > 0,
 		error,
 		status,
 		errorAction: errorAction === "install-agent" ? {
@@ -1129,6 +1197,7 @@ export function TaskComposer({
 		{task.workflowControl ? <div className="px-3 py-2"><TaskWorkflowFields {...task.workflowControl} disabled={task.isSubmitting}/>{task.reviewerControl}</div> : null}
 		{task.memories ? <div className="px-3 py-2"><MemoryOptIn {...task.memories} /></div> : null}
 		{task.autoMerge ? <div className="px-3 py-2"><TaskAutoMergeField {...task.autoMerge} compact /></div> : null}
+		{task.groupControl ? <div className="px-3 py-2"><TaskGroupPicker {...task.groupControl} disabled={task.isSubmitting} /></div> : null}
 		{task.costLimit ? <div className="px-3 py-2"><TaskCostLimitField {...task.costLimit} /></div> : null}
 		<TaskComposerView
 			autoFocusPrompt={autoFocusTitle}

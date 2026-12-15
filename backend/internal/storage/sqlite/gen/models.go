@@ -1098,6 +1098,26 @@ type TaskCostLimit struct {
 	Revision        int64
 }
 
+type TaskGroup struct {
+	ID           string
+	ProjectID    string
+	Name         string
+	NameKey      string
+	RequestID    string
+	OriginalName string
+	Revision     int64
+	Retired      bool
+}
+
+type TaskGroupMembership struct {
+	TaskID             string
+	GroupID            sql.NullString
+	Revision           int64
+	JoinedBySeed       sql.NullString
+	PriorRevision      int64
+	RolledBackRevision int64
+}
+
 type TaskOperation struct {
 	ID          string
 	TaskID      string
@@ -1263,6 +1283,7 @@ type WorkQueueItem struct {
 	OriginalLaneID          string
 	RootHoldOperationID     string
 	LastTaskHoldAt          sql.NullTime
+	TaskGroupID             sql.NullString
 }
 
 type WorkQueueLane struct {

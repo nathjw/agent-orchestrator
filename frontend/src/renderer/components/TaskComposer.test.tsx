@@ -94,6 +94,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 }));
 
 import { TaskComposer, useTaskLaunch } from "./TaskComposer";
+import { TaskGroupPicker } from "./TaskGroups";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
@@ -2941,4 +2942,150 @@ it("clears workflow drafts when switching hosts and projects",async()=>{
  await act(async()=>{await current.launch("Implement");});
  const body=h.remotePost.mock.calls.find(([path])=>path==="/api/v1/orchestrators/delegate")![1].body;
  expect(body).not.toHaveProperty("taskType");expect(body).not.toHaveProperty("review");expect(body).not.toHaveProperty("requestedOutput");
+});
+
+it("defers related membership until launch and replays the same group on a fresh root",async()=>{
+ h.agentCatalog={agents:[agentReadiness("codex","Codex")]};
+ const group={id:"release",revision:3};
+ h.remoteGet.mockImplementation(async(path:string)=>{
+  if(path.endsWith("/task-groups"))return {data:{groups:[{...group,projectId:"project-a",name:"Release"}]}};
+  if(path.includes("/models"))return {data:{agent:"codex",selectionMode:"text",models:[],allowCustom:true}};
+  if(path==="/api/v1/settings")return {data:{defaultSessionMode:"chat",chatHarnesses:["codex"]}};
+  return {data:{status:"ok",project:{id:"project-a",config:{worker:{agent:"codex"}}}}};
+ });
+ h.remotePost.mockImplementation(async(path:string)=>path.endsWith("/delegate")?{data:{workerId:"fresh"}}:{data:{}});
+ let launch!:ReturnType<typeof useTaskLaunch>;
+ const related={projectId:"project-a",hostId:"box-a",sourceId:"old",sourceRevision:2,draftId:"new"};
+ function Harness({projectId}:{projectId:string}){
+  launch=useTaskLaunch({projectId,hostId:"box-a",related});return null;
+ }
+ const {rerender}=render(<Wrap><Harness projectId="project-a"/></Wrap>);
+ await waitFor(()=>expect(launch.canSubmit).toBe(true));
+ act(()=>{launch.groupControl?.onChange(group);});
+ const replay=launch.launchSnapshot();
+ expect(replay.taskGroup).toEqual({group,includeTaskId:"old",includeTaskRevision:2});
+ expect(h.remotePost.mock.calls.filter(([path])=>path.endsWith("/delegate"))).toHaveLength(0);
+ act(()=>{launch.groupControl?.onChange({id:"different",revision:2});});
+ await act(async()=>{await launch.launch("New brief",{clientRequestId:"retry",replay});});
+ const body=h.remotePost.mock.calls.find(([path])=>path.endsWith("/delegate"))![1].body;
+ expect(body).toMatchObject({clientRequestId:"retry",taskGroup:replay.taskGroup,brief:"New brief"});
+ for(const key of ["branch","baseBranch","taskParentId","parentSessionId","attachments"])expect(body).not.toHaveProperty(key);
+ rerender(<Wrap><Harness projectId="other"/></Wrap>);
+ expect(launch.launchSnapshot().taskGroup).toBeUndefined();
+});
+
+describe("related launch recovery", () => {
+	const group = { id: "release", revision: 3, projectId: "project-a", name: "Release" };
+	const other = { ...group, id: "plan", name: "Plan" };
+	const related = { hostId: "box-a", projectId: group.projectId, sourceId: "old", sourceRevision: 2, draftId: "draft" };
+	let launch: ReturnType<typeof useTaskLaunch>;
+	let preflight: "offline" | "500" | undefined;
+	let currentGroup: string | undefined;
+	let sourceStatus: number | undefined;
+	const delegates = () => h.remotePost.mock.calls.filter(([path]) => path.endsWith("/delegate"));
+	beforeEach(async () => {
+		preflight = undefined;
+		currentGroup = undefined;
+		sourceStatus = undefined;
+		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
+		h.remoteGet.mockImplementation(async (path: string) => {
+			if (path.endsWith("/task-groups")) {
+				if (preflight === "offline") throw new TypeError("offline");
+				if (preflight) return { error: { message: "unavailable" }, response: { status: 500 } };
+				return { data: { groups: [group, other] } };
+			}
+			if (path === "/api/v1/sessions/{sessionId}" && sourceStatus) {
+				return { error: { message: "Unavailable" }, response: { status: sourceStatus } };
+			}
+			if (path === "/api/v1/sessions/{sessionId}") return { data: { session: {
+				id: "old", projectId: group.projectId, kind: "worker", taskGroupId: currentGroup, taskGroupRevision: 4,
+			} } };
+			if (path.includes("/models")) return { data: { agent: "codex", selectionMode: "text", models: [], allowCustom: true } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"] } };
+			return { data: { status: "ok", project: { id: group.projectId, config: { worker: { agent: "codex" } } } } };
+		});
+		h.remotePost.mockImplementation(async (path: string) => path.endsWith("/delegate")
+			? { error: { code: "TASK_GROUP_CHANGED", message: "changed" }, response: { status: 409 } }
+			: { data: { taskPreparation: "token" } });
+		function Harness() {
+			launch = useTaskLaunch({ projectId: group.projectId, hostId: "box-a", related });
+			return launch.groupControl && <TaskGroupPicker {...launch.groupControl} disabled={launch.isSubmitting} />;
+		}
+		render(<Wrap><Harness /></Wrap>);
+		await screen.findByRole("option", { name: "Release" });
+		await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Task group" }), group.id);
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+	});
+	it.each(["offline", "500"] as const)("treats a failed support GET (%s) as definitive before delivery", async (failure) => {
+		preflight = failure;
+		await act(async () => {
+			await expect(launch.launch("Brief")).rejects.toMatchObject({ name: "TaskCreateError", code: "TASK_GROUP_UNAVAILABLE" });
+		});
+		expect(delegates()).toHaveLength(0);
+		await userEvent.selectOptions(screen.getByRole("combobox"), other.id);
+		expect(launch.launchSnapshot().taskGroup?.group.id).toBe(other.id);
+	});
+	it("never replaces a pinned selection on a refused retry of an uncertain POST", async () => {
+		const replay = launch.launchSnapshot();
+		const options = { clientRequestId: "same-request", replay, retryPending: true };
+		await act(async () => {
+			await expect(launch.launch("Brief", options)).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(h.remoteGet.mock.calls.some(([path]) => path === "/api/v1/sessions/{sessionId}")).toBe(false);
+		expect(screen.queryByRole("button", { name: "Use current group" })).toBeNull();
+		h.remotePost.mockResolvedValue({ data: { workerId: "created" } });
+		await act(async () => { await launch.launch("Brief", options); });
+		expect(delegates()[1]).toEqual(delegates()[0]);
+	});
+
+	it("requires explicit consent to continue without a deleted source and keeps the prepared draft", async () => {
+		const brief = "Review .ao/attachments/plan.txt";
+		const replay = launch.launchSnapshot();
+		sourceStatus = 404;
+		await act(async () => {
+			await expect(launch.launch(brief, { replay })).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(launch.canSubmit).toBe(false);
+		expect(screen.getByRole("combobox")).toBeDisabled();
+		expect(delegates()).toHaveLength(1);
+		expect(replay.taskGroup?.includeTaskId).toBe("old");
+		await userEvent.click(screen.getByRole("button", { name: "Continue without old" }));
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		expect(delegates()).toHaveLength(1);
+		expect(screen.getByRole("combobox")).toHaveValue(group.id);
+		h.remotePost.mockResolvedValue({ data: { workerId: "new" } });
+		await act(async () => { await launch.launch(brief); });
+		const request = delegates()[1][1].body;
+		expect(request).toMatchObject({ brief, taskPreparation: "token" });
+		expect(request.taskGroup).toEqual({ group: { id: group.id, revision: group.revision } });
+	});
+
+	it("does not offer to drop a source after a transient lookup failure", async () => {
+		sourceStatus = 500;
+		await act(async () => {
+			await expect(launch.launch("Brief")).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(screen.queryByRole("button", { name: "Continue without old" })).toBeNull();
+		expect(launch.launchSnapshot().taskGroup?.includeTaskId).toBe("old");
+	});
+
+	it.each([undefined, "plan"])("confirms the refreshed source relationship (%s) before resubmitting", async (id) => {
+		currentGroup = id;
+		const snapshot = launch.launchSnapshot();
+		await act(async () => {
+			await expect(launch.launch("Brief", { replay: snapshot })).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(launch.canSubmit).toBe(false);
+		expect(screen.getByRole("combobox")).toHaveValue(id ?? group.id);
+		await userEvent.click(screen.getByRole("button", { name: "Use current group" }));
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		h.remotePost.mockResolvedValue({ data: { workerId: "new" } });
+		await act(async () => { await launch.launch("Brief"); });
+		const body = delegates()[1][1].body;
+		expect(body).toMatchObject({ brief: "Brief", taskPreparation: "token" });
+		expect(body.taskGroup).toEqual(id ? { group: { id, revision: 3 } } : {
+			group: { id: group.id, revision: 3 }, includeTaskId: "old", includeTaskRevision: 4,
+		});
+		expect(snapshot.taskGroup?.includeTaskRevision).toBe(2);
+	});
 });

@@ -190,6 +190,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    CAST(COALESCE((SELECT group_id FROM task_group_memberships WHERE task_id=sessions.id),'') AS TEXT) AS task_group_id,
+    CAST(COALESCE((SELECT revision FROM task_group_memberships WHERE task_id=sessions.id),0) AS INTEGER) AS task_group_revision,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
@@ -272,6 +274,8 @@ type GetSessionRow struct {
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
+	TaskGroupID                      string
+	TaskGroupRevision                int64
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
 	TaskParentID                     sql.NullString
@@ -363,6 +367,8 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
+		&i.TaskGroupID,
+		&i.TaskGroupRevision,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
 		&i.TaskParentID,
@@ -399,6 +405,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    CAST(COALESCE((SELECT group_id FROM task_group_memberships WHERE task_id=sessions.id),'') AS TEXT) AS task_group_id,
+    CAST(COALESCE((SELECT revision FROM task_group_memberships WHERE task_id=sessions.id),0) AS INTEGER) AS task_group_revision,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
@@ -481,6 +489,8 @@ type GetSessionByAutomationRunIDRow struct {
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
+	TaskGroupID                      string
+	TaskGroupRevision                int64
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
 	TaskParentID                     sql.NullString
@@ -572,6 +582,8 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClientRequestID,
 		&i.ClientRequestHash,
 		&i.ClientRequestCommitted,
+		&i.TaskGroupID,
+		&i.TaskGroupRevision,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
 		&i.TaskParentID,
@@ -788,6 +800,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    CAST(COALESCE((SELECT group_id FROM task_group_memberships WHERE task_id=sessions.id),'') AS TEXT) AS task_group_id,
+    CAST(COALESCE((SELECT revision FROM task_group_memberships WHERE task_id=sessions.id),0) AS INTEGER) AS task_group_revision,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
@@ -870,6 +884,8 @@ type ListAllSessionsRow struct {
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
+	TaskGroupID                      string
+	TaskGroupRevision                int64
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
 	TaskParentID                     sql.NullString
@@ -967,6 +983,8 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
+			&i.TaskGroupID,
+			&i.TaskGroupRevision,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
 			&i.TaskParentID,
@@ -1102,6 +1120,8 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     sessions.claude_activity_facts, sessions.codex_activity_facts,
     sessions.hibernated_at,
     sessions.client_request_id, sessions.client_request_hash, sessions.client_request_committed,
+    CAST(COALESCE((SELECT group_id FROM task_group_memberships WHERE task_id=sessions.id),'') AS TEXT) AS task_group_id,
+    CAST(COALESCE((SELECT revision FROM task_group_memberships WHERE task_id=sessions.id),0) AS INTEGER) AS task_group_revision,
     sessions.runtime_released_launch_id, sessions.import_source, sessions.task_parent_id, sessions.task_agent_locked, sessions.task_agent_archived, sessions.task_agent_stop_pending, sessions.task_agent_terminal_output, sessions.task_agent_terminal_generation,
     sessions.use_memories,
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
@@ -1184,6 +1204,8 @@ type ListSessionsByProjectRow struct {
 	ClientRequestID                  string
 	ClientRequestHash                string
 	ClientRequestCommitted           bool
+	TaskGroupID                      string
+	TaskGroupRevision                int64
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
 	TaskParentID                     sql.NullString
@@ -1281,6 +1303,8 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClientRequestID,
 			&i.ClientRequestHash,
 			&i.ClientRequestCommitted,
+			&i.TaskGroupID,
+			&i.TaskGroupRevision,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
 			&i.TaskParentID,

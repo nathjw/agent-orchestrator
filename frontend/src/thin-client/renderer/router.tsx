@@ -14,6 +14,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ThinBackNavigation } from "./BackNavigation";
 import { ArtifactLibrary } from "./ArtifactLibrary";
+import type { RelatedTask } from "../../renderer/components/TaskGroups";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
 import { useHostConnection } from "../../renderer/hooks/useHostConnection";
@@ -61,10 +62,20 @@ const home = createRoute({
 		</div>
 	),
 });
+function relatedTask(search: Record<string, unknown>): RelatedTask | undefined {
+ const value = search.related as Partial<RelatedTask> | undefined;
+ if (!value || value.hostId !== search.host || value.projectId !== search.project ||
+  typeof value.sourceId !== "string" || typeof value.draftId !== "string" ||
+  !Number.isSafeInteger(value.sourceRevision) ||
+  (value.group !== undefined && (!value.group?.id || !Number.isSafeInteger(value.group.revision)))) return;
+ return value as RelatedTask;
+}
+
 const newChat = createRoute({
 	getParentRoute: () => shell,
 	path: "/new",
 	validateSearch: (search: Record<string, unknown>) => ({
+  related: relatedTask(search),
 		host: typeof search.host === "string" ? search.host : "",
 		project:
 			typeof search.project === "string"
@@ -75,7 +86,7 @@ const newChat = createRoute({
 		if (!search.host) throw redirect({ to: "/" });
 	},
 	component: function NewRemoteChat() {
-		const { host, project } = newChat.useSearch();
+		const { host, project, related } = newChat.useSearch();
 		const connection = useHostConnection(host);
 		if (!connection.baseUrl)
 			return (
@@ -84,7 +95,8 @@ const newChat = createRoute({
 		return (
 			<Suspense fallback={<p className="p-6">Loading session…</p>}>
 				<NewChatPage
-					key={host}
+     related={related}
+     key={related?.draftId ?? host}
 					hostId={host}
 					projectId={project ?? STANDALONE_WORKSPACE_ID}
 				/>

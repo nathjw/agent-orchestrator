@@ -161,6 +161,14 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainTaskEligibility":                                "TaskEligibility",
 	"DomainTaskAutoMerge":                                  "TaskAutoMergeResponse",
 	"ControllersSetTaskAutoMergeRequest":                   "SetTaskAutoMergeRequest",
+	"DomainTaskGroup":                                      "TaskGroup",
+	"DomainTaskGroupRef":                                   "TaskGroupRef",
+	"DomainTaskGroupLaunch":                                "TaskGroupLaunch",
+	"ControllersCreateTaskGroupRequest":                    "CreateTaskGroupRequest",
+	"ControllersRenameTaskGroupRequest":                    "RenameTaskGroupRequest",
+	"ControllersTaskGroupsResponse":                        "TaskGroupsResponse",
+	"ControllersSetTaskGroupRequest":                       "SetTaskGroupRequest",
+	"ControllersTaskGroupActionResponse":                   "TaskGroupActionResponse",
 	"DomainTaskCostLimit":                                  "TaskCostLimitResponse",
 	"DomainHarnessCostSetting":                             "HarnessCostSetting",
 	"ControllersSetTaskCostLimitRequest":                   "SetTaskCostLimitRequest",
@@ -881,6 +889,7 @@ func operations() []operation {
 	ops = append(ops, notificationOperations()...)
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, coordinationOperations()...)
+	ops = append(ops, taskGroupOperations()...)
 	ops = append(ops, workQueueOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, importOperations()...)
@@ -4140,6 +4149,24 @@ func awakeOperations() []operation {
 		common(http.MethodPost, "/api/v1/awake/recover", "recoverAwake", nil, nil),
 		common(http.MethodDelete, "/api/v1/awake/history", "clearAwakeHistory", nil, nil),
 		common(http.MethodPost, "/api/v1/awake/downloads", "awakeDownloads", controllers.AwakeDownloadsRequest{}, nil),
+	}
+}
+
+func taskGroupOperations() []operation {
+	project := []any{controllers.WorkQueueProjectIDParam{}}
+	group := []any{controllers.WorkQueueProjectIDParam{}, controllers.TaskGroupIDParam{}}
+	makeOp := func(method, path, id, summary string, params []any, body any, response any, status int) operation {
+		return operation{method: method, path: path, id: id, tag: "projects", summary: summary, pathParams: params, reqBody: body,
+			resps: []respUnit{{status, response}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}}
+	}
+
+	base := "/api/v1/projects/{projectId}/task-groups"
+	return []operation{
+		makeOp("GET", base, "listTaskGroups", "List project task groups", project, nil, controllers.TaskGroupsResponse{}, 200),
+		makeOp("POST", base, "createTaskGroup", "Create a named group once", project, controllers.CreateTaskGroupRequest{}, domain.TaskGroup{}, 200),
+		makeOp("PUT", base+"/{groupId}", "renameTaskGroup", "Rename a task group", group, controllers.RenameTaskGroupRequest{}, domain.TaskGroup{}, 200),
+		makeOp("DELETE", base+"/{groupId}", "deleteTaskGroup", "Delete an empty task group", append(group, controllers.WorkQueueDeleteQuery{}), nil, controllers.TaskGroupActionResponse{}, 200),
+		makeOp("PUT", "/api/v1/projects/{projectId}/tasks/{sessionId}/group", "setTaskGroup", "Move or ungroup one root task", append(project, controllers.SessionIDParam{}), controllers.SetTaskGroupRequest{}, controllers.TaskGroupActionResponse{}, 200),
 	}
 }
 

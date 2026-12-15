@@ -116,6 +116,17 @@ supporting file. Record exact failures and platform gaps. A successful build,
 fixture or visible artifact alone does not establish complete validation or task
 completion.
 
+## Task group desktop fixture
+
+In an isolated checkout with its own `npm ci`, run
+`npm --prefix frontend run thin:package` followed by
+`AO_THIN_SMOKE_TASK_GROUPS_ONLY=1 npm --prefix frontend run thin:smoke`.
+The sandboxed fixture uses synthetic HTTP data for the inspector, task menu,
+related composer, group creation and queue editor. For matching base captures,
+copy the smoke runner and `task-groups-fixture.mjs` to the base checkout and add
+`AO_THIN_SMOKE_TASK_GROUPS_BASELINE=1`. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to
+choose where to save screenshots and video.
+
 ## Memory management fixture
 
 In a separate checkout with its own `npm ci`, run `npm --prefix frontend run

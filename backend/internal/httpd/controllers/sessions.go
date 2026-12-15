@@ -169,6 +169,7 @@ type UsageHookRecorder interface {
 // SessionsController owns the session routes. Nil keeps routes registered but
 // returns OpenAPI-backed 501s.
 type SessionsController struct {
+	TaskGroups     TaskGroupStore
 	MemorySettings SettingsService
 	AutoMerge      TaskAutoMergeStore
 	Insights       SessionInsightsService
@@ -190,6 +191,11 @@ type SessionsController struct {
 // Register mounts the session routes on the supplied router.
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
+	r.Get("/projects/{projectId}/task-groups", c.groups)
+	r.Post("/projects/{projectId}/task-groups", c.groups)
+	r.Put("/projects/{projectId}/task-groups/{groupId}", c.groups)
+	r.Delete("/projects/{projectId}/task-groups/{groupId}", c.groups)
+	r.Put("/projects/{projectId}/tasks/{sessionId}/group", c.membership)
 	r.Get("/sessions/{sessionId}/memory-context", c.memoryContext)
 	r.Get("/sessions/{sessionId}/memory-file", c.memoryFile)
 	r.Get("/usage/tasks", c.taskUsage)
@@ -406,7 +412,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{UseMemoriesOverride: in.UseMemories, Review: in.Review, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{UseMemoriesOverride: in.UseMemories, Review: in.Review, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD, TaskParentID: in.TaskParentID, ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: in.EffortOverride || strings.TrimSpace(in.Effort) != "", AgentAccountID: strings.TrimSpace(in.AccountID), ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1788,7 +1794,7 @@ func (c *SessionsController) delegateTask(w http.ResponseWriter, r *http.Request
 		requestHash = clientRequestFingerprint("delegate", keyless, attachments)
 	}
 
-	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, MaxCostUSD: in.MaxCostUSD,
+	out, err := c.Svc.DelegateTask(r.Context(), sessionsvc.DelegateTaskInput{UseMemories: in.UseMemories, Review: in.Review, RequestedOutput: in.RequestedOutput, TaskType: in.TaskType, AutoMergeEnabled: in.AutoMerge, TaskGroup: in.TaskGroup, MaxCostUSD: in.MaxCostUSD,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: requestHash,
 		ProjectID:         in.ProjectID,

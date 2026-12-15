@@ -734,3 +734,23 @@ it("blocks an update restart while an existing pending brief has unsaved edits",
  await user.click(dialog.getByRole("button",{name:"Save changes"}));
  await waitFor(()=>expect(canRestart()).toBe(true));
 });
+
+it("keeps the chosen group on a human draft without changing launch defaults",async()=>{
+ data.draftSupported=true;
+ mocks.get.mockImplementation(async(path:string)=>path.endsWith("/task-groups")?{data:{groups:[{id:"release",projectId:"p",name:"Release",revision:3}]}}:{data});
+ const user=await setup();
+ await user.click(screen.getByRole("button",{name:"Work item"}));
+ await user.type(screen.getByRole("textbox",{name:"Work item title"}),"API changes");
+ await user.type(screen.getByRole("textbox",{name:"Work item prompt"}),"Plan the route");
+ await user.selectOptions(await screen.findByRole("combobox",{name:"Task group"}),"release");
+ await user.click(screen.getByRole("checkbox",{name:"Draft"}));
+ mocks.get.mockResolvedValueOnce({error:{},response:{status:404}});
+ await user.click(screen.getByRole("button",{name:"Save draft"}));
+ await screen.findByText(/Check for changes/);
+ expect(mocks.post).not.toHaveBeenCalled();
+ expect(screen.getByRole("combobox",{name:"Task group"})).toHaveValue("release");
+ await user.click(screen.getByRole("button",{name:"Save draft"}));
+ await waitFor(()=>expect(mocks.post).toHaveBeenCalledTimes(1));
+ expect(mocks.post.mock.calls[0][1].body).toMatchObject({taskGroup:{id:"release",revision:3},draft:true});
+ expect(mocks.post.mock.calls[0][1].body.settings).not.toHaveProperty("taskGroup");
+});

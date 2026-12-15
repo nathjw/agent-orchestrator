@@ -48,6 +48,7 @@ type Input struct {
 // SpawnSpec contains only the CLI's declarative start choices. Internal fork
 // callbacks, lifecycle hooks and caller-supplied idempotency hashes are excluded.
 type SpawnSpec struct {
+	QueueGroupID        string                 `json:"queueGroupId,omitempty"`
 	UseMemories         *bool                  `json:"useMemories,omitempty"`
 	Review              *domain.ReviewLaunch   `json:"review,omitempty"`
 	TaskType            domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
@@ -91,6 +92,9 @@ func (spec SpawnSpec) config(caller domain.SessionID, requestID, requestHash str
 		DisplayName: spec.DisplayName, DisplayNameExplicit: spec.DisplayNameExplicit,
 		ClientRequestID: domain.CoordinationWorkDeliveryID(requestID), ClientRequestHash: requestHash,
 		AgentConfigResolved: spec.AgentConfigResolved, ReviewerOverride: spec.ReviewerOverride, AutoReviewOverride: spec.AutoReviewOverride}
+	if spec.QueueGroupID != "" {
+		cfg.TaskGroup = &domain.TaskGroupLaunch{Group: domain.TaskGroupRef{ID: spec.QueueGroupID}, SavedAssignment: true}
+	}
 	if spec.Review != nil {
 		review := *spec.Review
 		review.Brief = spec.Prompt

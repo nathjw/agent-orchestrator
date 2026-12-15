@@ -148,8 +148,17 @@ func TestTaskLifecycleCompleteArchiveRestoreReopen(t *testing.T) {
 	seedProject(t, s, "task")
 	rec := sampleRecord("task")
 	rec.Activity.State = domain.ActivityExited
+	group := testGroup(t, s, "task", "Feature")
+	rec.InitialTaskGroup = &domain.TaskGroupLaunch{Group: group}
 	rec, err := s.CreateSession(t.Context(), rec)
 	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := s.CreateSession(t.Context(), sampleRecord("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetTaskGroup(t.Context(), "task", peer.ID, 0, group); err != nil {
 		t.Fatal(err)
 	}
 	task := taskWorkflow(t, s, rec.ID)
@@ -177,6 +186,9 @@ func TestTaskLifecycleCompleteArchiveRestoreReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if saved, _, err := s.GetSession(t.Context(), rec.ID); err != nil || saved.TaskGroupID != group.ID {
+			t.Fatal(command, saved.TaskGroupID, err)
+		}
 		if task.Operation != nil {
 			t.Fatalf("committed owner %+v", task)
 		}
@@ -190,6 +202,15 @@ func TestTaskLifecycleCompleteArchiveRestoreReopen(t *testing.T) {
 				t.Fatalf("completion: %+v", task)
 			}
 		case domain.TaskArchive:
+			if err := s.SetTaskGroup(t.Context(), "task", peer.ID, 1, domain.TaskGroupRef{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteTaskGroup(t.Context(), "task", group); !errors.Is(err, domain.ErrTaskGroupInUse) {
+				t.Fatal(err)
+			}
+			if taskWorkflow(t, s, peer.ID).Lifecycle != domain.TaskOpen {
+				t.Fatal("peer closed")
+			}
 			if task.Lifecycle != domain.TaskArchived {
 				t.Fatalf("archive: %+v", task)
 			}

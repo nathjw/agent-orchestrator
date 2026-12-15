@@ -111,6 +111,7 @@ func (s *Service) Wake() {
 
 // ItemInput is an immutable create intent or a revision-fenced pending edit.
 type ItemInput struct {
+	TaskGroup       *domain.TaskGroupRef      `json:"taskGroup,omitempty"`
 	DependencyIDs   []string                  `json:"dependencyIds,omitempty" maxItems:"1000"`
 	ClientRequestID string                    `json:"clientRequestId,omitempty" maxLength:"64"`
 	LaneID          string                    `json:"laneId"`
@@ -197,7 +198,7 @@ func (s *Service) View(ctx context.Context, id domain.ProjectID) (domain.WorkQue
 }
 func summary(r domain.WorkQueueItem) domain.WorkQueueItemSummary {
 	return domain.WorkQueueItemSummary{
-		Dependencies: r.Dependencies, Dependents: r.Dependents, MaxCostUSD: r.Settings.MaxCostUSD,
+		Dependencies: r.Dependencies, Dependents: r.Dependents, TaskGroupID: r.TaskGroupID, MaxCostUSD: r.Settings.MaxCostUSD,
 		Reviewer: r.Settings.Reviewer, AdditionalReviewers: r.Settings.AdditionalReviewers,
 		RaisedByAgent: r.RaisedByAgent, ID: r.ID, ProjectID: r.ProjectID, LaneID: r.LaneID, Position: r.Position, Title: r.Title, Category: r.Category, Draft: r.Draft, PromptPreview: domain.BoundCoordinationText(r.Prompt, 512), Lead: r.Settings.Lead,
 		TaskType: r.Settings.TaskType.WithDefault(), TaskEligibility: r.Settings.TaskType.Eligibility(), TaskAgentCount: len(r.Settings.TaskAgents), AutoReview: r.Settings.AutoReview, AutoMerge: r.Settings.AutoMerge, Mode: r.Settings.Mode, State: r.State, Phase: r.Phase, Outcome: r.Outcome, Error: r.Error,
@@ -321,7 +322,7 @@ func (s *Service) create(ctx context.Context, project domain.ProjectID, in ItemI
 	if err != nil {
 		return out, err
 	}
-	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
+	out, err = s.d.Store.CreateWorkQueueItem(ctx, domain.WorkQueueItem{TaskGroupChange: in.TaskGroup, DependencyIDs: in.DependencyIDs, RaisedByAgent: raisedBy, Attachments: attachments, ID: id, ProjectID: project, LaneID: in.LaneID, Title: strings.TrimSpace(in.Title), Category: category, Draft: in.Draft != nil && *in.Draft, Prompt: in.Prompt, Settings: *settings, CreationHash: fingerprint, CreatedAt: s.d.Now().UTC()})
 	s.Wake()
 	return out, changed(err)
 }
@@ -359,6 +360,7 @@ func (s *Service) Edit(ctx context.Context, project domain.ProjectID, id string,
 	if in.DependencyIDs != nil {
 		r.DependencyIDs = in.DependencyIDs
 	}
+	r.TaskGroupChange = in.TaskGroup
 	r.Title = strings.TrimSpace(in.Title)
 	if in.Draft != nil {
 		r.Draft = *in.Draft
@@ -454,6 +456,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrTaskGroupConflict) {
+		return apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
+	}
 	if errors.Is(err, domain.ErrWorkQueueItemRequired) {
 		return apierr.Conflict("WORK_QUEUE_ITEM_REQUIRED", "This work item is required by other work items. Remove their dependency links before deleting it.", nil)
 	}

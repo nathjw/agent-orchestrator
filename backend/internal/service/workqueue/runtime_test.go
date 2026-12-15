@@ -264,6 +264,7 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			rt := SessionRuntime{Store: st, Coordination: coord}
 			item := domain.WorkQueueItem{ID: "item", ProjectID: "p", OrchestratorID: caller.ID, Attachments: []domain.WorkQueueAttachment{{Path: "attachment-content.txt", Name: "spec.txt", Bytes: 4}}, Title: tc.title, Prompt: "Original prompt heading\nFull instructions", Settings: settingsFixture()}
 			limit := int64(50)
+			item.TaskGroupID = "feature"
 			item.Settings.MaxCostUSD = &limit
 			item.Settings.TaskType = domain.TaskPlanning
 			item.Settings.RequestedOutput = "work_proposals"
@@ -283,6 +284,9 @@ func TestLaunchUsesSavedTitleAndKeepsUntitledFallback(t *testing.T) {
 			}
 			if !strings.Contains(input.Spawn.Prompt, domain.PlanningWorkflowInstructions) {
 				t.Fatal("queue task message lost its saved planning workflow")
+			}
+			if input.Spawn.QueueGroupID != item.TaskGroupID {
+				t.Fatal("lost group")
 			}
 			if input.Spawn.MaxCostUSD == nil || *input.Spawn.MaxCostUSD != limit {
 				t.Fatalf("launch lost cost limit: %+v", input.Spawn)

@@ -1,3 +1,4 @@
+import { TaskGroupPicker, type RelatedTask } from "./TaskGroups";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
 import { TaskCostLimitField } from "./TaskCostLimit";
@@ -43,7 +44,8 @@ import { SessionInterfacePicker } from "../../thin-client/renderer/SessionInterf
  * chat, so starting a task reads as one continuous conversation.
  */
 // A page opened from Report a problem is `report`: its agent runs on Scratchpad only.
-export function NewChatPage({ projectId, hostId, report, taskAgent }: {
+export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
+	related?: RelatedTask;
 	projectId: string;
 	hostId?: string;
 	report?: boolean;
@@ -54,9 +56,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const hostKey = taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
+	const hostKey = related ? JSON.stringify([hostId, projectId, "related", related.draftId]) : taskAgent ? `${hostId}:task-agent:${taskAgent.parentId}` : hostId ?? "local";
 	const draftId = `new-chat:${hostKey}`;
-	const draftScope = useMemo(() => newChatDraftScope(taskAgent ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
+	const draftScope = useMemo(() => newChatDraftScope(taskAgent || related ? hostKey : hostId), [hostKey, hostId, taskAgent?.parentId]);
 	const [agentName, setAgentName] = useState(() => readPendingLaunch(hostKey, draftScope)?.taskAgentName ?? "");
 	const [nameInvalid, setNameInvalid] = useState(false);
 	const nameInput = useRef<HTMLInputElement>(null);
@@ -67,7 +69,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 		if (!valid) nameInput.current?.focus();
 		return valid;
 	};
-	const task = useTaskLaunch({ projectId, hostId, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
+	const task = useTaskLaunch({ projectId, hostId, related, ...(taskAgent ? { taskParentId: taskAgent.parentId, taskAgentName: agentName } : {}) });
 	const hostAccounts = useAgentAccounts(Boolean(task.account), hostId);
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
@@ -302,7 +304,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings, ...(taskAgent ? { taskAgentName: agentName } : {}) });
-			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments });
+			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments, retryPending: Boolean(saved) });
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
 		} catch (error) {
@@ -394,7 +396,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 		</div>
 	) : pendingLaunch && refusedRetry ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
-	) : task.remoteLoadError && task.remoteLoadError !== reportedLoadError ? (
+	) : task.remoteLoadError && !task.groupControl?.needsConfirmation && task.remoteLoadError !== reportedLoadError ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{task.remoteLoadError}</p>
 	) : typeof task.modelWarning === "string" ? (
 		<div className="flex items-center gap-2 px-1">
@@ -464,10 +466,11 @@ export function NewChatPage({ projectId, hostId, report, taskAgent }: {
 				composerTray={
 					<div className="flex w-full min-w-0 flex-col gap-1">
  <div className="flex flex-wrap items-center gap-2">
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
 						{task.memories ? <MemoryOptIn {...task.memories} disabled={frozen} /> : null}
 						{task.autoMerge ? <TaskAutoMergeField {...task.autoMerge} compact disabled={frozen} /> : null}
+						{task.groupControl ? <TaskGroupPicker {...task.groupControl} value={pendingLaunch?.replay.taskGroup?.group ?? task.groupControl.value} disabled={frozen} /> : null}
 						{task.costLimit ? <TaskCostLimitField {...task.costLimit} compact disabled={frozen} /> : null}
 						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
 </div>

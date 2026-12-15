@@ -149,6 +149,8 @@ type WorkQueueDependency struct {
 
 // WorkQueueItem is an assignment's durable history, not a stored session status.
 type WorkQueueItem struct {
+	TaskGroupID      string                `json:"taskGroupId,omitempty"`
+	TaskGroupChange  *TaskGroupRef         `json:"-"`
 	DependencyIDs    []string              `json:"dependencyIds,omitempty"`
 	Dependencies     []WorkQueueDependency `json:"dependencies,omitempty"`
 	Dependents       []WorkQueueDependency `json:"dependents,omitempty"`
@@ -208,6 +210,7 @@ type WorkQueueView struct {
 
 // WorkQueueItemSummary bounds list responses without repeating every saved brief.
 type WorkQueueItemSummary struct {
+	TaskGroupID     string                `json:"taskGroupId,omitempty"`
 	Dependencies    []WorkQueueDependency `json:"dependencies,omitempty"`
 	Dependents      []WorkQueueDependency `json:"dependents,omitempty"`
 	TaskType        TaskType              `json:"taskType" enum:"implementation,planning,pr_review"`

@@ -758,12 +758,13 @@ type SessionArchiveSummary struct {
 
 // SpawnSessionRequest is the body of POST /api/v1/sessions.
 type SpawnSessionRequest struct {
-	UseMemories        *bool                `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
-	Review             *domain.ReviewLaunch `json:"review,omitempty"`
-	TaskType           domain.TaskType      `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoMerge          bool                 `json:"autoMerge,omitempty"`
-	MaxCostUSD         *int64               `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	NotificationPolicy string               `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
+	UseMemories        *bool                   `json:"useMemories,omitempty" description:"Use shared file memories. Task agents default on when a memory folder is configured; other sessions default off."`
+	Review             *domain.ReviewLaunch    `json:"review,omitempty"`
+	TaskType           domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoMerge          bool                    `json:"autoMerge,omitempty"`
+	TaskGroup          *domain.TaskGroupLaunch `json:"taskGroup,omitempty"`
+	MaxCostUSD         *int64                  `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	NotificationPolicy string                  `json:"notificationPolicy,omitempty" enum:"none,on-completion"`
 	// TaskParentID starts an independent agent in an existing task checkout.
 	TaskParentID    domain.SessionID `json:"taskParentId,omitempty"`
 	ClientRequestID string           `json:"clientRequestId,omitempty" maxLength:"128"`
@@ -1481,16 +1482,17 @@ type SendSessionMessageResponse struct {
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.
 // An omitted agent tells the orchestrator to use the project's worker default.
 type DelegateTaskRequest struct {
-	UseMemories     bool                   `json:"useMemories,omitempty"`
-	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
-	Review          *domain.ReviewLaunch   `json:"review,omitempty"`
-	TaskType        domain.TaskType        `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
-	AutoMerge       bool                   `json:"autoMerge,omitempty"`
-	MaxCostUSD      *int64                 `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
-	ClientRequestID string                 `json:"clientRequestId,omitempty" maxLength:"128"`
-	ProjectID       domain.ProjectID       `json:"projectId"`
-	Brief           string                 `json:"brief" maxLength:"102400"`
-	Branch          string                 `json:"branch,omitempty" maxLength:"255"`
+	UseMemories     bool                    `json:"useMemories,omitempty"`
+	RequestedOutput domain.RequestedOutput  `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
+	Review          *domain.ReviewLaunch    `json:"review,omitempty"`
+	TaskType        domain.TaskType         `json:"taskType,omitempty" enum:"implementation,planning,pr_review"`
+	AutoMerge       bool                    `json:"autoMerge,omitempty"`
+	TaskGroup       *domain.TaskGroupLaunch `json:"taskGroup,omitempty"`
+	MaxCostUSD      *int64                  `json:"maxCostUsd,omitempty" minimum:"0" maximum:"1000000000"`
+	ClientRequestID string                  `json:"clientRequestId,omitempty" maxLength:"128"`
+	ProjectID       domain.ProjectID        `json:"projectId"`
+	Brief           string                  `json:"brief" maxLength:"102400"`
+	Branch          string                  `json:"branch,omitempty" maxLength:"255"`
 	// BaseBranch starts the worker from this branch instead of the project's
 	// default, to stack its work on another pull request.
 	BaseBranch string              `json:"baseBranch,omitempty" maxLength:"255"`
@@ -4900,4 +4902,26 @@ type DaemonUpdateRequest struct {
 	OfferedTag string `json:"offeredTag"`
 	Action     string `json:"action" enum:"check,apply,force,cancel,enable-auto,disable-auto"`
 	ForceToken string `json:"forceToken,omitempty" description:"Required for force and cancel. Echo the token displayed with the confirmed release."`
+}
+
+type TaskGroupIDParam struct {
+	GroupID string `path:"groupId"`
+}
+type TaskGroupsResponse struct {
+	Groups []domain.TaskGroup `json:"groups"`
+}
+type CreateTaskGroupRequest struct {
+	Name            string `json:"name" maxLength:"120"`
+	ClientRequestID string `json:"clientRequestId" maxLength:"128"`
+}
+type RenameTaskGroupRequest struct {
+	Name     string `json:"name" maxLength:"120"`
+	Revision int64  `json:"revision" minimum:"1"`
+}
+type SetTaskGroupRequest struct {
+	Revision *int64               `json:"revision" minimum:"0"`
+	Group    *domain.TaskGroupRef `json:"group"`
+}
+type TaskGroupActionResponse struct {
+	OK bool `json:"ok"`
 }

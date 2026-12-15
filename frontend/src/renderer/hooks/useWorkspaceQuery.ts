@@ -80,6 +80,8 @@ export function toWorkspaceSession(
  taskType: session.taskType,
 		taskLifecycle: session.taskLifecycle,
 		taskOperationId: session.taskOperationId,
+		taskGroupId: session.taskGroupId,
+		taskGroupRevision: session.taskGroupRevision,
 		taskParentId: session.taskParentId,
 		hasActiveTaskAgent: session.hasActiveTaskAgent,
 		forkSourceSessionId: session.forkSourceSessionId,

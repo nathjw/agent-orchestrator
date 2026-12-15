@@ -209,6 +209,7 @@ describe("NewChatPage", () => {
 		expect(h.workspace?.openingStartedAt).toEqual(expect.any(String));
 		await waitFor(() => expect(h.launch).toHaveBeenCalledWith("Fix the build", {
 			clientRequestId: "cid-1",
+			retryPending: false,
 			replay: { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined },
 		}));
 
@@ -454,6 +455,25 @@ describe("NewChatPage", () => {
 		act(() => h.workspace?.onHeldAttachmentsChange?.(files, false));
 		await act(async () => fireEvent.click(button));
 		expect(h.launchFallback).toHaveBeenCalledWith("Read the attached file", expect.any(String), files);
+	});
+
+	it("releases an initial group preflight refusal but pins an earlier lost POST", async () => {
+		const text = "Review the API";
+		const send = () => Promise.resolve(h.workspace!.onSend!(text, undefined, "cid-1"));
+		prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: text, composerText: text, attachments: [] });
+		const refusal = Object.assign(new Error("Couldn’t check groups"), { name: "TaskCreateError", code: "TASK_GROUP_UNAVAILABLE" });
+		h.launch.mockRejectedValueOnce(refusal).mockRejectedValueOnce(new TypeError("lost POST")).mockRejectedValueOnce(refusal);
+		renderPage();
+		await act(async () => { await expect(send()).rejects.toMatchObject({ code: "TASK_CREATE_FAILED" }); });
+		const pending = () => JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local;
+		expect(pending()).toBeUndefined();
+		expect(h.launch.mock.calls[0][1].retryPending).toBe(false);
+		await act(async () => { await expect(send()).rejects.toThrow("lost POST"); });
+		const saved = pending();
+		expect(saved).toMatchObject({ clientMessageId: "cid-1" });
+		await act(async () => { await expect(send()).rejects.toThrow("Couldn’t check groups"); });
+		expect(h.launch.mock.calls[2][1]).toMatchObject({ retryPending: true, replay: saved.replay });
+		expect(pending()).toEqual(saved);
 	});
 
 	it("keeps a refused retry on its project and shows why", async () => {

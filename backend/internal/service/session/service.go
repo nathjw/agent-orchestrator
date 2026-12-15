@@ -1912,6 +1912,9 @@ func mapSessionError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	if errors.Is(err, domain.ErrTaskGroupConflict) {
+		return apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
+	}
 	if err == nil {
 		return nil
 	}
