@@ -10,6 +10,7 @@ import { verifyWorkItemEditor } from "./work-item-editor-fixture.mjs";
 import { reviewerCompactFocus, serveReviewerCompact, reviewerCompactActivities, verifyReviewerCompact } from "./reviewer-compact-fixture.mjs";
 import { bulkArchiveFixture, verifyBulkArchive } from "./bulk-archive-fixture.mjs";
 import { chatTimestampsConversation, verifyChatTimestamps } from "./chat-timestamps-fixture.mjs";
+import { taskGroupFixture, verifyTaskGroups } from "./task-groups-fixture.mjs";
 import { taskHoldFixture, verifyTaskHold } from "./task-hold-fixture.mjs";
 import { taskPresentationFixture, verifyTaskPresentation } from "./task-presentation-fixture.mjs";
 import { taskWorkflowTypes, verifyTaskWorkflows } from "./task-workflow-fixture.mjs";
@@ -451,6 +452,7 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,autoMerge:true,mode:settings.mode,maxCostUsd:50});
 }
 let queueSubmissionGate;
+const taskGroups = process.env.AO_THIN_SMOKE_TASK_GROUPS_ONLY === "1" ? taskGroupFixture() : undefined;
 const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixture() : undefined;
 const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
 const bulkArchive = process.env.AO_THIN_SMOKE_BULK_ARCHIVE_ONLY === "1" ? bulkArchiveFixture() : undefined;
@@ -542,7 +544,8 @@ const server = createServer(async (req, res) => {
 	if (artifactPresentationsFocus && servePresentationFixture(path, res)) return;
 	if (artifactReferencesFocus && serveReferenceFixture(path, res, req.url)) return;
 	if (await handleTaskAutoMergeFixture(req,path,send)) return;
-	if (await handleTaskCostFixture(req,path,send)) return;
+	if (taskGroups && await taskGroups.handle(req,path,send)) return;
+ if (await handleTaskCostFixture(req,path,send)) return;
 	if (prStacksFocus && path === "/api/v1/sessions/smoke-session/pr") return send({ sessionId: "smoke-session", prs: stackPRs, linkedPrs: stackReferences });
 	if (prStacksFocus && /^\/api\/v1\/prs\/\d+\/stack$/.test(path)) {
 		const url = new URL(req.url, "http://host").searchParams.get("prUrl");
@@ -829,6 +832,7 @@ const server = createServer(async (req, res) => {
   return send({path:"tldr-synthesis.md",mediaVersions:true,versions:[artifactVersion(2,artifactText,"user"),artifactVersion(1,originalArtifactText)]});
  }
 	const smokeSession = {
+  ...taskGroups?.membership,
 		id: "smoke-session",
 		artifactFiles: artifactPresentationsFocus ? presentationFiles("smoke-session", nativeArtifactUrl) : artifactImagesFocus ? [{ ...libraryArtifact("smoke-session", "chart.svg"), kind: "file" }] : artifactDeleted ? [] : [{id:"smoke-artifact",name:artifactPath,path:artifactPath,kind:largeHtmlFocus?"html":"markdown",size:Buffer.byteLength(artifactText),updatedAt:"2026-11-22T00:00:00Z",registered:true,rawUrl:artifactNativeUrl}],
 		projectId: "smoke-project",
@@ -1205,7 +1209,7 @@ try {
 	delete env.CHROME_DEVEL_SANDBOX;
 	const launchApp = () => _electron.launch({
 		executablePath,
-		recordVideo: dshCompactionFocus || chatTimelineFocus || memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
+		recordVideo: dshCompactionFocus || chatTimelineFocus || memoryManagerFocus || memoryReadFocus || workItemEditorFocus || taskActivityFocus || bulkArchive || reviewerCompactFocus || chatTimestampsFocus || taskHold || taskGroups || artifactPresentationsFocus || reviewerAdditions || messageHistoryFocus || messageIntentsFocus || messageRowsFocus || prStacksFocus || queuedMessagesFocus || reviewerInspectionFocus || navigationFocus || markdownFocus || chatImagesFocus || renderPreviewFocus || startupFailureFocus || chatLinksFocus ? { dir: evidence, size: { width: 1600, height: 1000 } } : undefined,
 		chromiumSandbox: true, // Playwright otherwise adds --no-sandbox on Linux.
 		// Fixture credentials are disposable. Avoid a desktop keyring prompt during
 		// automation; the real launcher retains the OS credential-store default.
@@ -1555,6 +1559,12 @@ try {
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({scope:"DeepSeek primary queue reviewer",baseline:deepseekQueueBaseline,saved,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
+    if (taskGroups) {
+      await verifyTaskGroups({page,expect,evidence,baseline:process.env.AO_THIN_SMOKE_TASK_GROUPS_BASELINE==="1"});
+      assert.deepEqual(errors,[]);
+      console.log(JSON.stringify({scope:"task groups",evidence,sandbox:sandbox.enabled,errors}));
+      return;
+    }
     if(taskHold){
       await verifyTaskHold({page,expect,evidence,requests,baseline:process.env.AO_THIN_SMOKE_TASK_HOLD_BASELINE==="1"});
       assert.deepEqual(errors,[]);console.log(JSON.stringify({scope:"task hold",evidence,sandbox:sandbox.enabled,errors}));return;

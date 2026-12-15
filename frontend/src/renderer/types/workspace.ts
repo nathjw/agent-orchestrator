@@ -133,6 +133,8 @@ export type WorkspaceSession = {
  taskType?: "implementation" | "planning" | "pr_review";
 	taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
 	taskOperationId?: string;
+	taskGroupId?: string;
+	taskGroupRevision?: number;
 	taskParentId?: string;
 	/** Visual fork ancestry; does not confer task ownership. */
 	forkSourceSessionId?: string;

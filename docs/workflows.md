@@ -34,6 +34,39 @@ memory behavior.
 
 Archive stops and hides an agent while retaining its conversation. Restore reveals it without starting it. Lock stops work and blocks automatic input; unlocking does not replay cancelled work. Do not unlock or resume another agent just to force delivery.
 
+## Task groups
+
+Use a **Task group** to keep independent tasks for one feature together in a
+project on one host. For example, the API and desktop changes can each have
+their own implementation lead, alongside a planning task. Existing tasks start
+ungrouped. Group membership adds no permissions, launches no agents and changes
+no task settings.
+
+- Choose a group in the project task composer or use **Create group**. Names
+  are trimmed, limited to 120 characters and unique within a project, ignoring
+  case and differences in whitespace. Creating or renaming a group saves the
+  group immediately. A new task joins when the daemon creates its root.
+- In a root task's inspector, choose another group or **Ungrouped** to move or
+  clear that task. Renaming updates the shared name. **Delete group** requires
+  an empty group. Archived tasks and saved work items still count as references.
+  If another edit wins, check the refreshed selection before trying again.
+- **New related task** in a task's menu opens a blank project composer with
+  the current group selected. From an ungrouped task, choose or create a group
+  for both tasks. The source joins when the new root is created. Leaving the
+  composer before submitting leaves the source unchanged.
+- In the work queue, choose the group on a draft or pending item. Drafts still
+  need human approval. The saved choice belongs only to that item. Admission
+  applies it once to the lead. Later edits in the inspector survive retries
+  and follow-up PRs, while the admitted brief retains its original choice.
+
+Each lead keeps its conversation, task type, checkout, branch, PRs, feedback,
+reviewers, merge settings, budget and lifecycle. Related tasks start from the
+normal project base. Use **Fork** for a conversation fork or **Add task agent**
+to share the current checkout. Helpers and reviewers have no separate group.
+Holding, completing, archiving, restoring or reopening a task keeps its membership
+and leaves sibling tasks alone. Standalone sessions and Orchestrators have no
+group picker. Older daemons can continue launching ungrouped tasks.
+
 ## On hold
 
 Put an unfinished task **On hold** from its task menu to stop its agents and

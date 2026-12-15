@@ -3,6 +3,7 @@ import { PlanningResults } from "./PlanningResults";
 import { TaskReviewTarget } from "./TaskReviewTarget";
 import { TaskAutoMergeEditor } from "./TaskAutoMerge";
 import { ArtifactInspectorStateProvider } from "../lib/artifact-inspector-state";
+import { TaskGroupEditor } from "./TaskGroups";
 import { TaskCostLimitEditor } from "./TaskCostLimit";
 import { AppBrowserLinkContext } from "./AppLink";
 import { useSessionLinkOpener } from "../hooks/useSessionLinkOpener";
@@ -532,7 +533,7 @@ const SummaryView = memo(function SummaryView({
 				/>
 			)}
 			completion={showSessionControls ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
-			workers={<>{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
+			workers={<>{session.taskType === "planning" && !session.taskParentId ? <PlanningResults session={{...session, hostId}} /> : null}{session.taskType === "pr_review" && !session.taskParentId ? <TaskReviewTarget sessionId={session.id} hostId={hostId} /> : null}<SessionForksSection session={session} />{!orchestrator ? <><TaskGroupEditor session={{...session,hostId}}/><TaskCostLimitEditor key={`${hostId}/${session.id}`} sessionId={session.id} hostId={hostId} />{(!session.taskType || session.taskType === "implementation") ? <TaskAutoMergeEditor key={`${hostId}/${session.id}/auto-merge`} sessionId={session.id} hostId={hostId} /> : null}</> : null}</>}
 		/>
 	);
 });

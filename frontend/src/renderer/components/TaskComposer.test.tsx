@@ -2942,3 +2942,33 @@ it("clears workflow drafts when switching hosts and projects",async()=>{
  const body=h.remotePost.mock.calls.find(([path])=>path==="/api/v1/orchestrators/delegate")![1].body;
  expect(body).not.toHaveProperty("taskType");expect(body).not.toHaveProperty("review");expect(body).not.toHaveProperty("requestedOutput");
 });
+
+it("defers related membership until launch and replays the same group on a fresh root",async()=>{
+ h.agentCatalog={agents:[agentReadiness("codex","Codex")]};
+ const group={id:"release",revision:3};
+ h.remoteGet.mockImplementation(async(path:string)=>{
+  if(path.endsWith("/task-groups"))return {data:{groups:[{...group,projectId:"project-a",name:"Release"}]}};
+  if(path.includes("/models"))return {data:{agent:"codex",selectionMode:"text",models:[],allowCustom:true}};
+  if(path==="/api/v1/settings")return {data:{defaultSessionMode:"chat",chatHarnesses:["codex"]}};
+  return {data:{status:"ok",project:{id:"project-a",config:{worker:{agent:"codex"}}}}};
+ });
+ h.remotePost.mockImplementation(async(path:string)=>path.endsWith("/delegate")?{data:{workerId:"fresh"}}:{data:{}});
+ let launch!:ReturnType<typeof useTaskLaunch>;
+ const related={projectId:"project-a",hostId:"box-a",sourceId:"old",sourceRevision:2,draftId:"new"};
+ function Harness({projectId}:{projectId:string}){
+  launch=useTaskLaunch({projectId,hostId:"box-a",related});return null;
+ }
+ const {rerender}=render(<Wrap><Harness projectId="project-a"/></Wrap>);
+ await waitFor(()=>expect(launch.canSubmit).toBe(true));
+ act(()=>{launch.groupControl?.onChange(group);});
+ const replay=launch.launchSnapshot();
+ expect(replay.taskGroup).toEqual({group,includeTaskId:"old",includeTaskRevision:2});
+ expect(h.remotePost.mock.calls.filter(([path])=>path.endsWith("/delegate"))).toHaveLength(0);
+ act(()=>{launch.groupControl?.onChange({id:"different",revision:2});});
+ await act(async()=>{await launch.launch("New brief",{clientRequestId:"retry",replay});});
+ const body=h.remotePost.mock.calls.find(([path])=>path.endsWith("/delegate"))![1].body;
+ expect(body).toMatchObject({clientRequestId:"retry",taskGroup:replay.taskGroup,brief:"New brief"});
+ for(const key of ["branch","baseBranch","taskParentId","parentSessionId","attachments"])expect(body).not.toHaveProperty(key);
+ rerender(<Wrap><Harness projectId="other"/></Wrap>);
+ expect(launch.launchSnapshot().taskGroup).toBeUndefined();
+});

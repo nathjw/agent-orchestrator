@@ -1,8 +1,10 @@
+import { useNavigate } from "@tanstack/react-router";
+import { canGroup, groupRef, useTaskGroups, type RelatedTask } from "./TaskGroups";
 import { useOrchestratorContextEntries } from "../../thin-client/renderer/OrchestratorContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Brain, Clock3, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Pin, PinOff, Play, Square } from "@/components/app-icons";
+import { Archive, Brain, Clock3, Code2, Copy, ExternalLink, GitBranch, GitFork, Pencil, Plus, Pin, PinOff, Play, Square } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { conversationQueryKey } from "../hooks/useConversation";
@@ -69,6 +71,8 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = Boolean(session);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const orchestratorEntries = useOrchestratorContextEntries(session);
+ const navigate = useNavigate();
+ const groups = useTaskGroups(session?.hostId ?? "", session?.workspaceId ?? "", canGroup(session));
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -176,7 +180,26 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			onSelect: () => { void command(recover).catch((error: unknown) => showGlobalToast("Task state unchanged", error instanceof Error ? error.message : undefined, "error")).finally(() => { void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }); }); },
 		});
 	}
-	// Forks at the latest finished turn; terminal sessions have no turn rows,
+	if (session.hostId && groups.data && canGroup(session)) {
+  const selected = groups.data.find(g => g.id === session.taskGroupId);
+  const hostId = session.hostId;
+  entries.push({
+   kind: "item",
+   id: "new-related-task",
+   icon: <Plus aria-hidden="true" />,
+   label: t("taskGroup.related"),
+   disabled: Boolean(session.taskGroupId && !selected),
+   onSelect: () => {
+    const related: RelatedTask = {
+     hostId, projectId: session.workspaceId, sourceId: session.id,
+     sourceRevision: session.taskGroupRevision ?? 0, draftId: crypto.randomUUID(),
+     ...(selected ? {group: groupRef(selected)} : {}),
+    };
+    void navigate({ to: "/new", search: { host: hostId, project: session.workspaceId, related } });
+   },
+  });
+ }
+ // Forks at the latest finished turn; terminal sessions have no turn rows,
 	// so this is their way to fork. A session that can't be forked shows the
 	// item disabled, with the reason under it.
 	if (forkable) {

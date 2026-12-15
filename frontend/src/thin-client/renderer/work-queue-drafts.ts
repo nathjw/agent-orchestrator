@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 
 export type WorkQueueDraft = {
 	requestId: string;
+	taskGroup?: components["schemas"]["TaskGroupRef"];
 	title?: string;
 	category?: components["schemas"]["WorkQueueItem"]["category"];
 	isDraft?: boolean;
