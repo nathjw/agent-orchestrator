@@ -32,6 +32,14 @@ function advice(status: UpdateStatus) {
 		: "Check ~/.ao/local-host/update-status.json and the service journal on the host.";
 }
 
+// A separate deployment can install the target without verifying the interrupted request.
+function interruptedTargetInstalled(host: DaemonHost, { status, fresh, expected }: Snapshot) {
+	return fresh && host.status === "connected" && host.hostId === status?.hostId &&
+		status.phase === "idle" && status.lastResult === "interrupted" &&
+		status.installedTag.trim() !== "" && status.installedTag === status.lastTag &&
+		(!expected || expected === status.installedTag);
+}
+
 function outcome(status: UpdateStatus, expected = status.lastTag) {
 	const { lastResult, lastTag, installedTag } = status;
 	if (!lastResult) return "";
@@ -94,9 +102,11 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	if (status.checkState === "queued") return "Check queued for the next ASB host scheduler pass. If it stays queued, verify the scheduled task and upgrade ASB.";
 	const available = tag ? `Daemon ${tag} available.` :
 		status.checkedAt > status.finishedAt ? "Up to date. No newer compatible stable release." : "";
-	const result = outcome(status, expected);
+	const installed = interruptedTargetInstalled(host, state);
+	const result = installed ? "" : outcome(status, expected);
 	const showResult = completed || (status.lastResult && status.lastResult !== "ready" && status.lastResult !== "cancelled");
 	if (status.checkError) return [showResult && result, tag && `Last offered ${tag}.`, "Release status unavailable."].filter(Boolean).join(" ");
+	if (installed) return available || "Waiting for the next release check.";
 	if (showResult) return [result, available].filter(Boolean).join(" ");
 	if (available) return available;
 	if (status.mode === "asb" && !status.checkedAt)
@@ -153,7 +163,8 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 	if (!status || status.mode === "pinned") return null;
 	const active = status.phase !== "idle";
 	const offered = status.offeredTag && host.status === "connected" && (fresh || state.error);
-	if (!active && !completed && !feedback && !offered && !sending) return null;
+	const announce = completed && (status.checkError || !interruptedTargetInstalled(host, state));
+	if (!active && !announce && !feedback && !offered && !sending) return null;
 	const current = fresh && host.status === "connected" && host.hostId === status.hostId;
 	const canPrompt = current && !sending && !feedback;
 	if (canPrompt && waitingForIdle(status) && keptWaiting === status.requestId) return null;
