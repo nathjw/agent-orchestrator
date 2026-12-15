@@ -2,6 +2,7 @@ package daemonupdate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -878,4 +879,61 @@ func TestForceBindsSameTagSelectionAndReportsASBFailure(t *testing.T) {
 	require.False(t, s.Status().Forced)
 	require.NoError(t, s.Force(ctx, c.HostID, "fresh", feed.Tag, token))
 	require.Equal(t, "idle", s.Status().Phase)
+}
+
+type failFirstResultStore struct {
+	Store
+	writes int
+}
+
+func (s *failFirstResultStore) SaveDaemonUpdate(ctx context.Context, host, raw, id, fp string) error {
+	var st State
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return err
+	}
+	if st.LastResult != "" {
+		s.writes++
+		if s.writes == 1 {
+			return errors.New("disk full")
+		}
+	}
+	return s.Store.SaveDaemonUpdate(ctx, host, raw, id, fp)
+}
+
+func TestRetryPreparationFailureAfterStoreRecovers(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			ctx := t.Context()
+			c, f := setup(t)
+			store := &failFirstResultStore{Store: c.Store}
+			c.Store = store
+			s := start(t, c)
+			if force {
+				require.NoError(t, s.Force(ctx, c.HostID, "forced", f.offer.Tag, s.Status().ForceToken))
+			} else {
+				require.NoError(t, s.Request(ctx, c.HostID, "manual", f.offer.Tag, nil))
+			}
+			tx := s.Status().Transaction
+			f.stageErr = ErrConflict
+			s.step(ctx)
+			require.Equal(t, 1, store.writes)
+			require.Equal(t, 1, f.cleans, "free staging space even if the result write fails")
+			require.Equal(t, "preparing", s.Status().Phase)
+			f.stageErr = nil // A repeated stage would now succeed and install.
+			s.step(ctx)
+			require.Equal(t, 2, store.writes)
+			require.Equal(t, "idle", s.Status().Phase)
+			require.Equal(t, 1, f.cleans)
+			require.Equal(t, 1, f.stages)
+			require.Zero(t, f.submits)
+			restarted, err := New(ctx, c)
+			require.NoError(t, err)
+			st := restarted.Status()
+			require.Equal(t, tx, st.Transaction)
+			require.Equal(t, "verification-failed", st.LastResult)
+			require.Equal(t, stageFailure(ErrConflict), st.LastFailure)
+			require.False(t, st.Forced)
+			require.NoError(t, restarted.Request(ctx, c.HostID, "later", f.offer.Tag, nil))
+		})
+	}
 }

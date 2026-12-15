@@ -77,6 +77,10 @@ type State struct {
 	// Live diagnostics are deliberately absent from the durable policy blob.
 	// A restart retains the last installer decision, never a stale live inventory.
 	Observation *Observation `json:"-"`
+
+	// A failed preparation can outlive a failed status write. Retain only
+	// the outcome so a retry uses the latest policy for this transaction.
+	preparationResult, preparationFailure string
 }
 
 const idleRetry = time.Minute
@@ -105,6 +109,7 @@ func (st State) pending() bool {
 	return st.Phase == "pending" || st.Phase == "deferred" || st.Phase == "preparing" || st.Phase == "switching"
 }
 func (st *State) finish(result string, now time.Time) {
+	st.preparationResult, st.preparationFailure = "", ""
 	st.LastResult, st.LastTag, st.FinishedAt = result, st.Offered.Tag, now.UnixMilli()
 	st.Phase, st.Reason, st.Forced, st.LastFailure = "idle", "", false, ""
 	st.WaitingSince, st.DecisionAt, st.Observation = 0, 0, nil
@@ -357,6 +362,14 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) step(ctx context.Context) {
 	st := s.Status()
 	if st.Mode == Pinned {
+		return
+	}
+	if st.Phase == "preparing" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state.Transaction == st.Transaction && s.state.preparationResult != "" {
+			_ = s.finishWithFailureLocked(ctx, s.state.preparationResult, s.state.preparationFailure)
+		}
 		return
 	}
 	if st.Phase == "switching" {
@@ -635,15 +648,24 @@ func (s *Service) finishLocked(ctx context.Context, result string) error {
 func (s *Service) finishWithFailureLocked(ctx context.Context, result, failure string) error {
 	st := s.state
 	switching := st.Phase == "switching"
+	preparing := st.Phase == "preparing"
+	if preparing && st.preparationResult == "" {
+		// No worker owns these files. Free space before attempting the
+		// status write, including when staging filled the disk.
+		s.cfg.Installer.Clean(st.Transaction)
+	}
 	st.finish(result, s.cfg.Now())
 	st.LastFailure = failure
 	if err := s.save(ctx, st, "", ""); err != nil {
+		if preparing {
+			s.state.preparationResult, s.state.preparationFailure = result, failure
+		}
 		return err
 	}
 	if switching {
 		s.cfg.Gate.Resume()
 	}
-	if s.cfg.Installer != nil {
+	if !preparing && s.cfg.Installer != nil {
 		s.cfg.Installer.Clean(st.Transaction)
 	}
 	return nil
