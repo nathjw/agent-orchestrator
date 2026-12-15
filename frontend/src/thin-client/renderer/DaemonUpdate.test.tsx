@@ -5,7 +5,7 @@ import type { components } from "../../api/schema";
 import { aoBridge } from "../../renderer/lib/bridge";
 import { connectedHosts, disconnectHost } from "../../renderer/lib/host-clients";
 import { DaemonUpdateControls, DaemonUpdateNotice } from "./DaemonUpdate";
-import type { UpdateStatus } from "./daemon-updates";
+import { longWaitMs, type UpdateStatus } from "./daemon-updates";
 import { requestRemoteHostsRefresh, useHosts } from "./useHosts";
 
 type Decision = components["schemas"]["DaemonUpdateRequest"];
@@ -20,6 +20,7 @@ const respond = vi.fn<(hostId: string, body?: Decision) => Promise<Response>>();
 
 beforeEach(() => {
 	vi.useFakeTimers();
+	localStorage.clear();
 	saved = [alpha, beta];
 	decisions = [];
 	inspections = [];
@@ -529,4 +530,132 @@ it("withdraws stale confirmations and offers no override for legacy or pinned ho
 	expect(screen.queryByRole("dialog")).toBeNull();
 	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
 	expect(decisions).toEqual([]);
+});
+
+const minute = 60_000;
+const start = Date.parse("2026-12-15T09:00:00+10:00");
+const waiting = {
+	requestId: "ordinary", forceToken: "waiting", phase: "deferred", waitingSince: start,
+	hostTime: start + 15 * minute, decisionAt: start + 14 * minute, reason: "Review in progress",
+} as const;
+const keep = () => screen.queryByRole("button", { name: "Keep waiting" });
+const forceFromNotice = () => within(notice()).getByRole("button", { name: "Force update" });
+
+it("counts ASB backoff and changing blockers on the host clock across the 15 minute boundary", async () => {
+	saved = [alpha];
+	vi.setSystemTime(start + 24 * 60 * minute);
+	Object.assign(status.a, waiting, { mode: "asb", automatic: true, autoUpdateWhenIdle: true,
+		decisionAt: start, hostTime: start + 5 * minute });
+	render(<Desktop />);
+	await advance();
+	expect(keep()).toBeNull();
+	expect(notice()).toHaveTextContent("Review in progress");
+	Object.assign(status.a, { decisionAt: start + 10 * minute, hostTime: start + 15 * minute - 1, reason: "Job in progress" });
+	await advance(2_000);
+	expect(keep()).toBeNull();
+	await click(screen.getByLabelText(/Dismiss daemon update/));
+	status.a.hostTime = start + 15 * minute;
+	await advance(2_000);
+	expect(notice()).toHaveTextContent(/Alpha.*v2.0.0.*15 min.*Job in progress.*interrupt work/);
+	expect(notice()).not.toHaveTextContent("scheduled task");
+	const prompt = keep();
+	expect(prompt).toBeVisible();
+	Object.assign(status.a, { decisionAt: start + 15 * minute, hostTime: start + 16 * minute, reason: "Busy terminal" });
+	await advance(2_000);
+	expect(keep()).toBe(prompt);
+	expect(notice()).toHaveTextContent(/16 min.*Busy terminal/);
+	await click(forceFromNotice());
+	await click(screen.getByRole("button", { name: "Cancel" }));
+	expect(keep()).toBeVisible();
+	expect(decisions).toEqual([]);
+	await click(forceFromNotice());
+	respond.mockImplementationOnce(async (id, body) => Response.json({
+		...status[id], requestId: body!.requestId, forced: true, phase: "pending", forceToken: undefined,
+	}));
+	await click(confirmForce());
+	expect(decisions).toEqual([{ hostId: "a", action: "force", offeredTag: "v2.0.0",
+		forceToken: "waiting", requestId: expect.any(String) }]);
+	expect(keep()).toBeNull();
+	expect(controls().getByRole("switch")).toBeChecked();
+});
+
+it("remembers Keep waiting per host and request across retries, reconnect and desktop restart", async () => {
+	Object.assign(status.a, waiting, { automatic: true, autoUpdateWhenIdle: true });
+	Object.assign(status.b, waiting, { offeredTag: "v4.0.0", phase: "pending", decisionAt: undefined, reason: undefined });
+	const desktop = render(<Desktop />);
+	await advance();
+	const prompts = screen.getAllByRole("button", { name: "Keep waiting" });
+	expect(prompts).toHaveLength(2);
+	await click(prompts[0]);
+	expect(notice()).toHaveTextContent(/Beta.*v4.0.0.*Check the ASB scheduled task and deployment log/);
+	expect(force()).toBeEnabled();
+	expect(controls().getByRole("switch")).toBeChecked();
+	Object.assign(status.a, { phase: "preparing", forceToken: undefined });
+	await advance(2_000);
+	Object.assign(status.a, { phase: "deferred", reason: "Job in progress", forceToken: "retry" });
+	await advance(2_000);
+	expect(keep()).toBe(prompts[1]);
+	vi.mocked(aoBridge.remotes.connect).mockRejectedValueOnce(Error("offline"));
+	await advance(15_000);
+	await advance(15_000);
+	expect(keep()).toBe(prompts[1]);
+	desktop.unmount();
+	status.a.hostTime = start + 45 * minute;
+	status.b.hostTime = start + 65 * minute;
+	render(<Desktop />);
+	await advance();
+	expect(notice()).toHaveTextContent(/Beta.*1 h 5 min/);
+	await click(keep()!);
+	Object.assign(status.a, { requestId: "next", forceToken: "replacement", waitingSince: start + 45 * minute });
+	await advance(2_000);
+	expect(keep()).toBeNull();
+	cleanup();
+	status.a.hostTime = start + 60 * minute;
+	render(<Desktop />);
+	await advance();
+	expect(notice()).toHaveTextContent(/Alpha.*v2.0.0.*15 min/);
+	expect(keep()).toBeVisible();
+	expect(decisions).toEqual([]);
+});
+
+it("withdraws the prompt and confirmation on stale data, replacement and completion", async () => {
+	saved = [alpha];
+	Object.assign(status.a, waiting);
+	render(<Desktop />);
+	await advance();
+	await click(forceFromNotice());
+	respond.mockRejectedValueOnce(Error("network"));
+	await advance(2_000);
+	expect(keep()).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	await click(controls().getByRole("button", { name: "Refresh status" }));
+	vi.mocked(aoBridge.remotes.connect).mockRejectedValueOnce(Error("offline"));
+	await advance(13_000);
+	expect(keep()).toBeNull();
+	await advance(15_000);
+	await click(forceFromNotice());
+	Object.assign(status.a, { requestId: "next", forceToken: "new" });
+	await advance(2_000);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	await click(forceFromNotice());
+	Object.assign(status.a, { phase: "idle", lastTag: "v2.0.0", installedTag: "v2.0.0",
+		lastResult: "ready", finishedAt: waiting.hostTime, offeredTag: "", forceToken: undefined });
+	await advance(2_000);
+	expect(keep()).toBeNull();
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(notice()).toHaveTextContent("Verified daemon v2.0.0");
+	expect(decisions).toEqual([]);
+});
+
+it("only prompts for timed, force-capable waits and resumes the same clock after staging", () => {
+	const request: UpdateStatus = { ...status.a, ...waiting };
+	const excluded: Partial<UpdateStatus>[] = [
+		{ phase: "idle" }, { phase: "idle", lastResult: "failed" }, { phase: "idle", lastResult: "cancelled" },
+		{ phase: "switching", reason: "Recovery required" }, { phase: "preparing" }, { mode: "pinned" },
+		{ phase: "pending", forced: true }, { forceToken: undefined }, { requestId: undefined }, { offeredTag: "" },
+		{ waitingSince: undefined }, { waitingSince: 0 }, { hostTime: undefined }, { hostTime: start - 1 },
+		{ decisionAt: waiting.hostTime + 1 },
+	];
+	for (const change of excluded) expect(longWaitMs({ ...request, ...change }), JSON.stringify(change)).toBeUndefined();
+	expect(longWaitMs({ ...request, forceToken: "retry", hostTime: start + 16 * minute })).toBe(16 * minute);
 });

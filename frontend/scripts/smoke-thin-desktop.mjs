@@ -1340,7 +1340,18 @@ try {
 			const manage = page.getByRole("button", { name: "Manage", exact: true });
 			await expect(manage).toBeVisible();
 			await capture("waiting");
-			await manage.click();
+			if (!baseline) {
+				const notice = page.getByRole("status").filter({ has: manage });
+				await expect(notice).toContainText("v2.0.0 has waited 30 min");
+				await notice.getByRole("button", { name: "Force update" }).click();
+				const confirmation = page.getByRole("dialog", { name: "Force update on ASB smoke?" });
+				await confirmation.getByRole("button", { name: "Cancel" }).click();
+				await notice.getByRole("button", { name: "Keep waiting" }).click();
+				await expect(manage).toHaveCount(0);
+				assert.equal(daemonUpdates.requestId, "manual");
+				await capture("kept-waiting");
+				await openSettings("Remote hosts");
+			} else await manage.click();
 			const dialog = page.getByRole("dialog", { name: "Remote hosts" });
 			await expect(dialog).toContainText("Review in progress");
 			await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));

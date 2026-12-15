@@ -166,6 +166,31 @@ escalation. Once forced, follow the scheduler, staging and verification status.
 For a stalled restart or failed rollback, check the host deployment log and
 [recovery procedure](release-install.md#recovery) before retrying.
 
+### When an update has waited 15 minutes
+
+On the first fresh status at or after **15 minutes**, the desktop changes
+the host's version notice to offer **Force update** or **Keep waiting**.
+It uses the daemon's clock and the start of the accepted manual or automatic
+request. Changing blockers, deferred retries, brief staging attempts and
+daemon restarts do not restart the clock for that request. If the desktop
+was closed, it checks on reconnect. A release offer alone has no wait time.
+Older hosts without request timing or force support do not show this prompt.
+
+Choose **Manage** to inspect the latest findings. A long wait measures how
+long installation has been pending. It cannot establish that a reviewer,
+job or receipt is stale. If decisions stop advancing, check the daemon
+service journal or the ASB scheduled task and deployment log. Forcing an
+update still needs a working scheduler.
+
+- **Keep waiting** dismisses the notice for this request on this desktop,
+  including after reconnect. Normal retries and policy continue unchanged.
+  **Force update** remains available in **Settings → Remote hosts**. A new
+  request for the same version gets its own clock and prompt.
+- **Force update** opens the usual confirmation. Save work before confirming
+  because the restart can interrupt running work. **Cancel** leaves the
+  prompt open. The daemon rejects a confirmation for a completed or replaced
+  request.
+
 ### Force update prerequisites
 
 Use a desktop with **Force update** and a running, release-managed daemon
