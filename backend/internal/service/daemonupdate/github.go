@@ -33,7 +33,7 @@ func github(public bool) fetchFunc {
 		if public {
 			cmd = process.CommandContext(ctx, "curl", "-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https", "-H", accept, "https://api.github.com/"+path)
 		} else {
-			cmd = process.CommandContext(ctx, "gh", "api", "--hostname", "github.com", path, "-H", accept)
+			cmd = process.CommandContext(ctx, "gh", "api", path, "--hostname", "github.com", "-H", accept)
 		}
 		cmd.Stdout = out
 		return cmd.Run()

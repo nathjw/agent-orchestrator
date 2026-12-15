@@ -34,7 +34,10 @@ def main():
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     local.prerequisites()
-    local.update_release(Path.home() / ".ao/local-host", "ao-host.service", bundle, args.tag, args.sha256,
+    root = helper.parents[4]
+    if root not in (Path.home() / ".ao/local-host", local.SANDBOX_ROOT):
+        raise ValueError("Unknown managed service location")
+    local.update_release(root, "ao-host.service", bundle, args.tag, args.sha256,
                          transaction=transaction)
 
 

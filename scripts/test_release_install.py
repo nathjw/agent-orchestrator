@@ -111,6 +111,154 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(local.read_json(data / "settings.json"), {"keep": True})
         self.assertEqual(local.read_json(self.root / "update-status.json")["phase"], "ready")
 
+    def test_sandbox_migration_reuses_data_and_restores_offline(self):
+        root = self.home / "persistent"
+        data = root / "data"
+        (data / "mobile").mkdir(parents=True)
+        (data / "ao.db").touch()
+        (data / "mobile/identity.json").write_text('{"hostId":"retained"}')
+        (data / "mobile/config.json").write_text('{"enabled":true,"loopbackOnly":false}')
+        self.args.root, self.args.sandbox = root, True
+        with patch.object(local, "SANDBOX_ROOT", root), patch.dict(os.environ, AO_DAEMON_RELEASE_ACCESS="gh"):
+            installer.install(self.args, local)
+            service = root / "ao-host.service"
+            self.assertIn("AO_DAEMON_RELEASE_ACCESS=gh", service.read_text())
+            self.assertIn("WorkingDirectory=/data/workspace", service.read_text())
+            self.assertIn(str(self.home / ".ao/running.json"), (root / "ao").read_text())
+            self.assertEqual(local.read_json(data / "mobile/identity.json")["hostId"], "retained")
+            status = local.read_json(root / "update-status.json")
+            self.assertTrue((Path(status["backup"]) / "ao.db").exists())
+            target = (root / "current").resolve()
+            unit = {"ExecStart": f"{{ path={root}/ao ; argv[]={root}/ao daemon ; }}",
+                    "ActiveState": "inactive", "KillMode": "process", "FragmentPath": str(service)}
+            with patch.object(local, "service_info", return_value=unit):
+                self.command.reset_mock()
+                installer.restore_sandbox(local, 1)
+                self.command.assert_any_call(["systemctl", "--user", "link", service])
+                self.command.assert_any_call(["systemctl", "--user", "enable", "--now", service.name])
+                self.assertEqual((root / "current").resolve(), target)
+                self.ready.assert_called_with(root, service.name, target, 1)
+                local.write_json(root / "update-status.json", {"phase": "starting"})
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    installer.restore_sandbox(local, 1)
+
+    def test_sandbox_migration_failure_allows_only_safe_legacy_restarts(self):
+        previous = self.home / ".ao/host/current/resources/BUILD_INFO.json"
+        previous.parent.mkdir(parents=True)
+        incompatible = "ao-sqlite-" + "c" * 40
+        for failure in ("link", "daemon-reload", "enable", "readiness", "pairing", "legacy-bundle",
+                        "schema", "unknown", "disable", "active"):
+            with self.subTest(failure=failure):
+                root = self.home / failure
+                self.args.root, self.args.sandbox = root, True
+                data = root / "data"
+                (data / "mobile").mkdir(parents=True)
+                (data / "ao.db").touch()
+                identity = data / "mobile/identity.json"
+                identity.write_text('{"hostId":"original"}')
+                old = dict(INFO, tag="v1.2.2")
+                if failure in ("schema", "link"):
+                    old["schemaCompatibility"] = incompatible
+                if failure == "unknown":
+                    del old["schemaCompatibility"]
+                if failure == "legacy-bundle":
+                    previous.unlink(missing_ok=True)
+                    local.write_json(previous.with_name("asb-bundle.json"), {"compatibility": old["schemaCompatibility"]})
+                else:
+                    local.write_json(previous, old)
+                self.command.reset_mock()
+                self.ready.reset_mock()
+
+                def command(args, **kwargs):
+                    if "show" in args:
+                        if failure == "active" and self.ready.called:
+                            return "LoadState=not-found\nFragmentPath=\nActiveState=active\nMainPID=42"
+                        return "LoadState=not-found\nFragmentPath=\nActiveState=inactive\nMainPID=0"
+                    if failure in args:
+                        raise subprocess.CalledProcessError(1, args)
+                    return self.version
+
+                def ready(*args):
+                    if failure == "pairing":
+                        identity.write_text('{"hostId":"changed"}')
+                    else:
+                        raise ValueError("readiness failed")
+
+                self.command.side_effect, self.ready.side_effect = command, ready
+                with patch.object(local, "SANDBOX_ROOT", root):
+                    with self.assertRaises(ValueError):
+                        installer.install(self.args, local)
+                    backups = list((data / "private-update-backups").iterdir())
+                    self.assertEqual(len(backups), 1)
+                    self.assertTrue((backups[0] / "ao.db").is_file())
+                    self.assertTrue((data / "ao.db").exists())
+                    disabled = any("disable" in call.args[0] for call in self.command.call_args_list)
+                    self.assertEqual(disabled, failure != "link")
+                    if failure in ("schema", "unknown", "disable", "active"):
+                        self.assertEqual(local.read_json(root / "update-status.json")["phase"], "recovery-required")
+                        with self.assertRaisesRegex(ValueError, "interrupted"):
+                            installer.restore_sandbox(local, 1)
+                        continue
+                    # The ASB legacy restart guard requires all three markers absent.
+                    for name in ("update-status.json", "ao-host.service", "current", "ao", "releases"):
+                        self.assertFalse(os.path.lexists(root / name), name)
+                    self.assertEqual(local.read_json(identity)["hostId"], "original")
+                    self.ready.side_effect = None
+                    self.command.side_effect = lambda args, **kw: (
+                        "LoadState=not-found\nFragmentPath=" if "show" in args else self.version)
+                    installer.install(self.args, local)
+                    self.assertEqual(local.read_json(root / "update-status.json")["phase"], "ready")
+
+    def test_sandbox_update_retains_selected_release_on_next_launch(self):
+        root = self.home / "persistent"
+        (root / "data/mobile").mkdir(parents=True)
+        (root / "data/ao.db").touch()
+        (root / "data/mobile/config.json").write_text('{"enabled":true,"loopbackOnly":false}')
+        self.args.root, self.args.sandbox = root, True
+        service = root / self.args.service
+        unit = {"ExecStart": f"{{ path={root}/ao ; argv[]={root}/ao daemon ; }}",
+                "ActiveState": "inactive", "KillMode": "process", "FragmentPath": str(service)}
+        self.ready.return_value = {"ready": True, "pairedHost": "http://127.0.0.1:3011"}
+        with patch.object(local, "SANDBOX_ROOT", root), patch.object(local, "service_info", return_value=unit):
+            installer.install(self.args, local)
+            previous = (root / "current").resolve()
+            archive = package_release(self.home, "v1.2.4")
+            self.version = self.version.replace("1.2.3", "1.2.4")
+            with patch.object(local, "service_action") as action:
+                local.update_release(root, service.name, archive, "v1.2.4", local.digest(archive), timeout=1,
+                                     transaction="guest-update")
+                self.assertEqual([call.args[1] for call in action.call_args_list], ["stop", "start"])
+            status = local.read_json(root / "update-status.json")
+            self.assertEqual((status["phase"], status["transaction"]), ("ready", "guest-update"))
+            updated = (root / "current").resolve()
+            self.assertNotEqual(updated, previous)
+            installer.restore_sandbox(local, 1)
+            self.ready.assert_called_with(root, service.name, updated, 1)
+            self.assertEqual(local.read_json(updated / "resources/local-install.json")["tag"], "v1.2.4")
+
+    def test_sandbox_migration_rejects_redirected_data(self):
+        self.root.mkdir(parents=True)
+        target = self.home / ".ao/existing"
+        target.mkdir()
+        (self.root / "data").symlink_to(target)
+        self.args.sandbox = True
+        with patch.object(local, "SANDBOX_ROOT", self.root):
+            with self.assertRaisesRegex(ValueError, "redirected"):
+                installer.install(self.args, local)
+        self.command.assert_not_called()
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_sandbox_reopen_does_not_restart_active_service(self):
+        self.root.mkdir(parents=True)
+        self.args.sandbox = True
+        with patch.object(local, "SANDBOX_ROOT", self.root):
+            installer.install(self.args, local)
+            self.command.reset_mock()
+            with patch.object(installer, "unit_status", return_value={"LoadState": "loaded"}), patch.object(
+                    local, "preflight", return_value=((self.root / "current").resolve(), {}, True)):
+                installer.restore_sandbox(local, 1)
+            self.command.assert_not_called()
+
     def test_foreground_install_does_not_touch_service_manager(self):
         self.args.foreground = True
         installer.install(self.args, local)

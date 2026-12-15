@@ -338,7 +338,7 @@ memory folder; enclosing tool status does not prove each loop/conditional ran.
 In an isolated checkout with its own `npm ci`, run `npm --prefix frontend run thin:package`,
 then `AO_THIN_SMOKE_DAEMON_UPDATE_ONLY=1 npm --prefix frontend run thin:smoke`.
 The fixture checks client update eligibility before pairing, pairs a disposable
-ASB daemon, checks queued discovery and host-qualified requests, simulates
+Linux daemon, checks on-demand discovery and host-qualified requests, simulates
 a restart during an open chat, checks the draft and scroll position, and defers
 an automatic update. It installs no daemon software. Set
 `AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE=1` with the same fixture on the base build

@@ -17,12 +17,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	gate := new(dispatch.Gate)
-	svc, err := daemonupdate.New(t.Context(), daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Gate: gate})
+	svc, err := daemonupdate.New(t.Context(), daemonupdate.Config{HostID: "host", Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Gate: gate})
 	require.NoError(t, err)
 	router := NewRouterWithControl(config.Config{}, nil, nil, APIDeps{HostID: "host", DaemonUpdate: svc, DispatchGate: gate}, ControlDeps{RequestShutdown: func() { t.Error("shutdown called") }})
 	lan := NewMobileLAN(router, "host", 0, nil)
@@ -65,7 +66,7 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	check(lan.handler, internal, token, poll, "", "host", 404)
 	check(lan.handler, "/shutdown", token, "{}", "", "host", 404)
 	check(router, internal, "", poll, "https://invalid", "host", 403)
-	check(router, internal, "", poll, "", "host", 200)
+	check(router, internal, "", poll, "", "host", 404)
 	const discover = `{"hostId":"host","requestId":"fresh","action":"check","offeredTag":""}`
 	check(router, path, token, discover, "", "host", 403)
 	check(lan.handler, path, "shared", discover, "", "host", 403)
@@ -95,30 +96,31 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	check(lan.handler, path, token, policy, "", "host", 401)
 }
 
-func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
-	pairedASBUpdate(t, false)
+func TestPairedManualUpdateRetainsDevice(t *testing.T) {
+	pairedUpdate(t, false)
 }
 
-func TestPairedASBForceRetainsDevice(t *testing.T) {
-	pairedASBUpdate(t, true)
+func TestPairedForceRetainsDevice(t *testing.T) {
+	pairedUpdate(t, true)
 }
 
-func pairedASBUpdate(t *testing.T, force bool) {
+func pairedUpdate(t *testing.T, force bool) {
 	ctx := t.Context()
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(t.TempDir()))
 	require.NoError(t, err)
 	_, token, err := devices.Issue("desktop", "linux", time.Now())
 	require.NoError(t, err)
 	var rows []domain.UpdateBlocker
-	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blockers: func(_ context.Context, report func(domain.UpdateBlocker)) {
+	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blockers: func(_ context.Context, report func(domain.UpdateBlocker)) {
 		for _, row := range rows {
 			report(row)
 		}
 	}}
 	var primary, paired http.Handler
+	var svc *daemonupdate.Service
 	restart := func() {
 		cfg.Gate = new(dispatch.Gate)
-		svc, err := daemonupdate.New(ctx, cfg)
+		svc, err = daemonupdate.New(ctx, cfg)
 		require.NoError(t, err)
 		primary = NewRouterWithControl(config.Config{}, nil, nil, APIDeps{HostID: "host", DaemonUpdate: svc, DispatchGate: cfg.Gate}, ControlDeps{})
 		lan := NewMobileLAN(primary, "host", 0, nil)
@@ -126,19 +128,14 @@ func pairedASBUpdate(t *testing.T, force bool) {
 		paired = lan.handler
 	}
 	restart()
-	post := func(local bool, body any) map[string]any {
+	post := func(body any) map[string]any {
 		t.Helper()
 		data, err := json.Marshal(body)
 		require.NoError(t, err)
-		router, path := primary, "/internal/daemon-update"
-		if !local {
-			router, path = paired, "/api/v1/daemon-update"
-		}
-		req := httptest.NewRequest("POST", "http://127.0.0.1"+path, bytes.NewReader(data))
-		if !local {
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("X-AO-Expected-Host-ID", "host")
-		}
+		router := paired
+		req := httptest.NewRequest("POST", "http://127.0.0.1/api/v1/daemon-update", bytes.NewReader(data))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-AO-Expected-Host-ID", "host")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, 200, w.Code, w.Body.String())
@@ -147,19 +144,23 @@ func pairedASBUpdate(t *testing.T, force bool) {
 		return reply
 	}
 	tag := "v2.0.0"
-	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: tag, Version: "2.0.0", Channel: "stable", SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), ReleaseNotes: "Changes", Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v2.0.0-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
-	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
 	check := map[string]string{"action": "check", "hostId": "host", "requestId": "lookup", "offeredTag": ""}
-	require.Equal(t, "queued", post(false, check)["checkState"])
+	require.Equal(t, "checking", post(check)["checkState"])
 	restart()
-	require.Equal(t, "queued", post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})["checkState"])
-	published := post(true, daemonupdate.HostMessage{Action: "publish", HostID: "host", Feed: &feed})
+	svc.Step(ctx)
+	published := post(check)
 	require.Equal(t, "idle", published["checkState"])
 	require.Equal(t, float64(1800000), published["nextCheckAt"].(float64)-published["checkedAt"].(float64))
-	require.Equal(t, "idle", post(false, check)["phase"])
-	require.Equal(t, "idle", post(false, check)["checkState"])
+	require.Equal(t, "idle", post(check)["phase"])
+	require.Equal(t, "idle", post(check)["checkState"])
 	request := map[string]string{"action": "apply", "hostId": "host", "requestId": "paired", "offeredTag": tag}
-	require.Equal(t, "pending", post(false, request)["phase"])
+	pending := post(request)
+	require.Equal(t, "pending", pending["phase"])
+	require.Equal(t, true, pending["canCancel"])
+	withdraw := map[string]string{"action": "cancel", "hostId": "host", "requestId": "withdraw", "offeredTag": tag, "forceToken": pending["forceToken"].(string)}
+	require.Equal(t, "cancelled", post(withdraw)["lastResult"])
+	request["requestId"] = "again"
+	require.Equal(t, "pending", post(request)["phase"])
 	for range 100 {
 		rows = append(rows, domain.UpdateBlocker{Kind: "provider", Probe: "unsupported", SessionID: strings.Repeat("s", 128)})
 	}
@@ -173,40 +174,26 @@ func pairedASBUpdate(t *testing.T, force bool) {
 	require.Contains(t, w.Body.String(), `"idleCheckedAt"`)
 	require.Contains(t, w.Body.String(), `"unsupported"`)
 	require.NotContains(t, w.Body.String(), `"decisionAt"`)
-	poll := post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})
-	control, err := json.Marshal(poll)
-	require.NoError(t, err)
-	require.Less(t, len(control), 16<<10)
-	require.NotContains(t, poll, "blockers")
-	require.NotContains(t, poll, "idleCheckedAt")
-	require.Equal(t, "pending", poll["phase"])
-	require.NotContains(t, poll, "forceToken")
 	if force {
 		var status map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
 		request = map[string]string{"hostId": "host", "action": "force", "offeredTag": tag, "requestId": "force", "forceToken": status["forceToken"].(string)}
-		require.Equal(t, true, post(false, request)["forced"])
+		require.Equal(t, true, post(request)["forced"])
 		restart()
-		require.Equal(t, true, post(false, request)["forced"])
-		pickup := post(true, daemonupdate.HostMessage{HostID: "host", Action: "staging", Transaction: poll["transaction"].(string), Tag: tag})
-		require.Contains(t, pickup["reason"], "ASB scheduler")
-		require.Equal(t, true, pickup["forced"])
+		require.Equal(t, true, post(request)["forced"])
 	} else {
 		rows = nil
 	}
-	require.Equal(t, false, poll["autoUpdateWhenIdle"])
-	require.Equal(t, feed.Targets[0].SHA256, poll["sha256"])
-	msg := daemonupdate.HostMessage{Action: "claim", HostID: "host", Transaction: poll["transaction"].(string), Tag: tag}
-	require.Equal(t, "switching", post(true, msg)["phase"])
+	svc.Step(ctx)
+	require.Equal(t, "switching", svc.Status().Phase)
 	require.False(t, cfg.Gate.Enter())
-	cfg.Installed = daemonupdate.Offer{Tag: tag, Commit: feed.SourceCommit, Schema: feed.SchemaCompatibility}
+	cfg.Installed = daemonupdate.Offer{Tag: tag}
 	restart()
 	require.False(t, cfg.Gate.Enter())
-	msg.Action, msg.Result = "result", "ready"
-	post(true, msg)
+	svc.Step(ctx)
 	require.True(t, cfg.Gate.Enter())
 	cfg.Gate.Leave()
-	again := post(false, request)
+	again := post(request)
 	require.Equal(t, "idle", again["phase"])
 	require.Equal(t, "ready", again["lastResult"])
 	require.Equal(t, tag, again["installedTag"])

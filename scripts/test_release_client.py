@@ -25,8 +25,12 @@ from pathlib import Path
 import json, os, sys
 args = sys.argv
 if Path(args[0]).name == "gh":
-    assert args[1:4] == ["api", "--hostname", "github.com"]
-    endpoint = args[4]
+    if args[2].startswith("repos/"):
+        assert args[1] == "api" and args[3:5] == ["--hostname", "github.com"]
+        endpoint = args[2]
+    else:
+        assert args[1:4] == ["api", "--hostname", "github.com"]
+        endpoint = args[4]
 else:
     assert args[1:5] == ["-q", "-fsSL", "--proto", "=https"]
     assert args[-1].startswith("https://api.github.com/")

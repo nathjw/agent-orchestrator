@@ -1,5 +1,5 @@
 // Package daemonupdate owns release selection, requests and idle coordination.
-// Only the installed helper or ASB can activate a release.
+// Only the installed helper can activate a release.
 package daemonupdate
 
 import (
@@ -19,7 +19,6 @@ import (
 
 const (
 	Bare          = "systemd"
-	ASB           = "asb"
 	Pinned        = "pinned"
 	checkInterval = 30 * time.Minute
 	retryInterval = 15 * time.Minute
@@ -60,7 +59,7 @@ type State struct {
 	HostTime                 int64 `json:"-"`
 	Mode, Current            string
 	Offered, Previous        Offer
-	SubmitFailed             bool
+	Staged, SubmitFailed     bool
 	CheckedAt, CheckFailedAt int64
 	CheckQueued              bool
 	Checking                 bool `json:"-"`
@@ -109,6 +108,7 @@ func (st State) pending() bool {
 	return st.Phase == "pending" || st.Phase == "deferred" || st.Phase == "preparing" || st.Phase == "switching"
 }
 func (st *State) finish(result string, now time.Time) {
+	st.Staged = false
 	st.preparationResult, st.preparationFailure = "", ""
 	st.LastResult, st.LastTag, st.FinishedAt = result, st.Offered.Tag, now.UnixMilli()
 	st.Phase, st.Reason, st.Forced, st.LastFailure = "idle", "", false, ""
@@ -125,12 +125,13 @@ type Observation struct {
 }
 
 type Service struct {
-	probing       chan struct{}
-	probeSequence uint64 // protected by the probing slot, independent of the wall clock
-	cfg           Config
-	mu            sync.Mutex
-	state         State
-	wake          chan struct{}
+	probing                         chan struct{}
+	stopProbe, stopStage, stopCheck context.CancelFunc
+	probeSequence                   uint64 // protected by the probing slot, independent of the wall clock
+	cfg                             Config
+	mu                              sync.Mutex
+	state                           State
+	wake                            chan struct{}
 }
 
 func New(ctx context.Context, c Config) (*Service, error) {
@@ -140,7 +141,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	if !validTag(c.Installed.Tag) || (c.Mode != ASB && (c.Mode != Bare || c.Installer == nil)) {
+	if !validTag(c.Installed.Tag) || c.Mode != Bare || c.Installer == nil {
 		c.Mode = Pinned
 	}
 	s := &Service{cfg: c, wake: make(chan struct{}, 1), probing: make(chan struct{}, 1)}
@@ -177,7 +178,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 		if st.Mode != c.Mode || st.Current != c.Installed.Tag || c.Mode == Pinned {
 			st.Offered, st.CheckedAt, st.CheckError = Offer{}, 0, ""
 			st.CheckFailedAt, st.CheckQueued = 0, false
-			if st.Mode != c.Mode {
+			if st.Mode != c.Mode && !(st.Mode == "asb" && c.Mode == Bare) {
 				st.Auto = false
 			}
 		}
@@ -202,7 +203,7 @@ func (s *Service) save(ctx context.Context, st State, id, fp string) error {
 	// even when a failed or cancelled attempt leaves the same tag available.
 	switch {
 	case st.Forced || st.Mode == Pinned || st.Offered.Tag == "" ||
-		(st.Phase != "idle" && st.Phase != "pending" && st.Phase != "deferred"):
+		st.Phase == "switching":
 		st.ForceToken = ""
 	case st.ForceToken == "" || st.Offered != s.state.Offered ||
 		st.Transaction != s.state.Transaction || st.pending() != s.state.pending():
@@ -223,12 +224,6 @@ func (s *Service) Status() State {
 	defer s.mu.Unlock()
 	st := s.state
 	st.HostTime = s.cfg.Now().UnixMilli()
-	if st.Mode == ASB && st.CheckedAt != 0 && st.CheckError == "" {
-		age := s.cfg.Now().Sub(time.UnixMilli(st.CheckedAt))
-		if age < 0 || age > 8*time.Hour {
-			st.CheckError = "ASB release check is stale. Check the scheduled task on the ASB host."
-		}
-	}
 	return st
 }
 func (s *Service) notify() {
@@ -259,6 +254,14 @@ func (s *Service) Force(ctx context.Context, host, id, tag, token string) error 
 	return s.request(ctx, host, id, tag, "force", token)
 }
 
+// Cancel withdraws the displayed waiting request, even during its download.
+func (s *Service) Cancel(ctx context.Context, host, id, tag, token string) error {
+	if token == "" {
+		return ErrInvalid
+	}
+	return s.request(ctx, host, id, tag, "cancel", token)
+}
+
 // CheckNow queues discovery on the responsible machine. It never creates
 // an installation transaction or changes the idle policy.
 func (s *Service) CheckNow(ctx context.Context, host, id string) error {
@@ -273,7 +276,7 @@ func (s *Service) request(ctx context.Context, host, id, tag, action, token stri
 		return ErrConflict
 	}
 	fp := action + "/" + tag
-	if action == "force" {
+	if action == "force" || action == "cancel" {
 		fp += "/" + token
 	}
 	s.mu.Lock()
@@ -307,23 +310,44 @@ func (s *Service) request(ctx context.Context, host, id, tag, action, token stri
 		}
 		if !st.pending() {
 			st.begin(id, false, s.cfg.Now())
-		} else if action == "force" && (st.Phase == "pending" || st.Phase == "deferred") {
-			// Keep the transaction ASB may already be staging. The explicit
-			// request now owns it, independently of subsequent policy changes.
+		} else if action == "force" {
+			// Escalation owns the same download, independent of future policy changes.
 			st.RequestID, st.Automatic = id, false
-			st.Phase, st.Reason, st.DecisionAt, st.Observation = "pending", "", 0, nil
+			if st.Phase != "preparing" {
+				st.Phase = "pending"
+			}
+			st.Reason, st.DecisionAt, st.Observation = "", 0, nil
 		} else {
 			return ErrConflict
 		}
 		st.Forced = action == "force"
+	case "cancel":
+		if !st.pending() || st.Forced || token != st.ForceToken {
+			return ErrConflict
+		}
+		st.finish("cancelled", s.cfg.Now())
 	case "enable", "disable":
 		st.Auto = action == "enable"
 		if !st.Auto && st.pending() && st.Automatic {
 			st.finish("cancelled", s.cfg.Now())
 		}
 	}
+	cancelled := s.state.pending() && !st.pending()
 	if err := s.save(ctx, st, id, fp); err != nil {
 		return err
+	}
+	if st.pending() && s.stopCheck != nil {
+		s.stopCheck()
+	}
+	if (cancelled || st.Forced) && s.stopProbe != nil {
+		s.stopProbe()
+	}
+	if cancelled {
+		if s.stopStage != nil {
+			s.stopStage()
+		} else {
+			s.cfg.Installer.Clean(st.Transaction)
+		}
 	}
 	s.notify()
 	return nil
@@ -345,7 +369,7 @@ func (s *Service) Run(ctx context.Context) {
 		return
 	}
 	for ctx.Err() == nil {
-		s.step(ctx)
+		s.Step(ctx)
 		delay := idleRetry
 		if s.Status().Phase == "switching" {
 			delay = 3 * time.Second
@@ -359,7 +383,8 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-func (s *Service) step(ctx context.Context) {
+// Step runs one scheduler pass. Only the scheduler may call it, serially.
+func (s *Service) Step(ctx context.Context) {
 	st := s.Status()
 	if st.Mode == Pinned {
 		return
@@ -373,18 +398,16 @@ func (s *Service) step(ctx context.Context) {
 		return
 	}
 	if st.Phase == "switching" {
-		if st.Mode == Bare {
-			s.reconcile(ctx, st)
-		}
+		s.reconcile(ctx, st)
 		return
 	}
-	if !st.pending() && st.Mode == Bare {
+	if !st.pending() {
 		if err := s.check(ctx); err != nil {
 			return
 		}
 	}
 	st, err := s.schedule(ctx)
-	if err == nil && st.Mode == Bare && st.pending() {
+	if err == nil && st.pending() {
 		s.apply(ctx, st)
 	}
 }
@@ -424,17 +447,17 @@ func (s *Service) check(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.state.Checking = true
+	check, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	s.state.Checking, s.stopCheck = true, cancel
 	s.mu.Unlock()
 
-	check, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	offer, err := s.cfg.Installer.Check(check)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.state.Checking = false
+	s.state.Checking, s.stopCheck = false, nil
 	st = s.state
-	if st.pending() {
+	if st.pending() || check.Err() == context.Canceled {
 		return nil
 	}
 	st.CheckQueued = false
@@ -455,8 +478,8 @@ func (s *Service) schedule(ctx context.Context) (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state
-	// A failed or rolled-back version needs a new manual decision.
-	tried := st.LastTag == st.Offered.Tag && st.LastResult != "cancelled"
+	// A failed, cancelled or rolled-back version needs a new manual decision.
+	tried := st.LastTag == st.Offered.Tag && st.LastTag != ""
 	if st.pending() || st.CheckQueued || st.Checking || !st.Auto || st.CheckError != "" || st.Offered.Tag == "" || tried {
 		return st, nil
 	}
@@ -465,57 +488,77 @@ func (s *Service) schedule(ctx context.Context) (State, error) {
 }
 
 func (s *Service) apply(ctx context.Context, st State) {
-	var observation *Observation
-	if !st.Forced {
-		observation = s.evaluate(ctx, false)
-	}
-	s.mu.Lock()
-	if (s.state.Phase != "pending" && s.state.Phase != "deferred") || s.state.Transaction != st.Transaction {
-		s.mu.Unlock()
-		return
-	}
-	st = s.state
-	// Escalation can race a probe already in progress.
-	if !st.Forced {
-		st.record(observation)
-	}
-	if st.Reason != "" {
-		_ = s.save(ctx, st, "", "")
-		s.mu.Unlock()
-		return
-	}
-	st.Phase = "preparing"
-	err := s.save(ctx, st, "", "")
-	s.mu.Unlock()
-	if err != nil {
-		return
-	}
-	stage, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	err = s.cfg.Installer.Stage(stage, st.Offered, st.Transaction)
-	cancel()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.state.pending() || s.state.Transaction != st.Transaction {
-		s.cfg.Installer.Clean(st.Transaction)
 		return
 	}
-	if err != nil {
-		_ = s.finishWithFailureLocked(ctx, "verification-failed", stageFailure(err))
+	st = s.state
+	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 || uuid.Validate(st.Transaction) != nil {
+		_ = s.finishLocked(ctx, "rejected")
 		return
 	}
-	if err = s.claimLocked(ctx); err != nil {
-		if s.state.Phase == "preparing" {
-			_ = s.finishWithFailureLocked(ctx, "failed", "Cannot claim maintenance. Check dispatch and daemon storage before retrying.")
-		} else {
-			s.cfg.Installer.Clean(st.Transaction)
+	if !st.Staged {
+		st.Phase = "preparing"
+		if err := s.save(ctx, st, "", ""); err != nil {
+			return
 		}
+		stage, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		s.stopStage = cancel
+		s.mu.Unlock()
+		err := s.cfg.Installer.Stage(stage, st.Offered, st.Transaction)
+		cancel()
+		s.mu.Lock()
+		s.stopStage = nil
+		if !s.state.pending() || s.state.Transaction != st.Transaction {
+			s.cfg.Installer.Clean(st.Transaction)
+			return
+		}
+		if err != nil {
+			_ = s.finishWithFailureLocked(ctx, "verification-failed", stageFailure(err))
+			return
+		}
+		s.state.Staged = true
+	}
+
+	// A force or cancel can interrupt even the final idle probe. A clear
+	// observation owns the paused dispatch gate until we switch or release it.
+	if !s.state.Forced {
+		probe, cancel := context.WithCancel(ctx)
+		s.stopProbe = cancel
+		s.mu.Unlock()
+		obs := s.evaluate(probe, true)
+		cancel()
+		s.mu.Lock()
+		s.stopProbe = nil
+		replaced := !s.state.pending() || s.state.Transaction != st.Transaction
+		if replaced || s.state.Forced {
+			if len(obs.Blockers) == 0 {
+				s.cfg.Gate.Resume()
+			}
+			if replaced {
+				return
+			}
+		} else {
+			next := s.state
+			next.record(obs)
+			if next.Reason != "" {
+				if err := s.save(ctx, next, "", ""); err != nil {
+					_ = s.finishWithFailureLocked(ctx, "failed", "Cannot save the idle decision.")
+				}
+				return
+			}
+		}
+	}
+	if err := s.claimLocked(ctx); err != nil {
+		_ = s.finishWithFailureLocked(ctx, "failed", "Cannot claim maintenance. Check dispatch and daemon storage before retrying.")
 		return
 	}
 	// Submission and completion are separate. Even a lost reply may mean
 	// systemd accepted the job. Reconcile the named unit before reopening.
 	submit, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
-	if err = s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil {
+	if err := s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil {
 		st = s.state
 		st.SubmitFailed = true
 		st.Reason = "Submission unconfirmed. Waiting for the systemd worker result."
@@ -524,7 +567,7 @@ func (s *Service) apply(ctx context.Context, st State) {
 }
 
 // Inspect refreshes only the observation. It cannot admit a switch, modify
-// the installer's last decision or wake either scheduler.
+// the installer's last decision or wake the scheduler.
 func (s *Service) Inspect(ctx context.Context) {
 	st := s.Status()
 	if st.Forced || (st.Phase != "pending" && st.Phase != "deferred") {
@@ -599,29 +642,15 @@ func (st *State) record(obs *Observation) {
 
 func (s *Service) claimLocked(ctx context.Context) error {
 	st := s.state
-	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
-		return ErrConflict
-	}
 	if st.Forced {
 		drain, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		if !s.cfg.Gate.Takeover(drain) {
 			return ErrConflict
 		}
-	} else {
-		st.record(s.evaluate(ctx, true))
-		if st.Reason != "" {
-			if err := s.save(ctx, st, "", ""); err != nil {
-				return err
-			}
-			return ErrConflict
-		}
 	}
 	st.Previous, st.SubmitFailed = s.cfg.Installed, false
 	st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
-	if st.Mode == ASB {
-		st.Reason = "Waiting for the ASB host to report the result"
-	}
 	if err := s.save(ctx, st, "", ""); err != nil {
 		s.cfg.Gate.Resume()
 		return err

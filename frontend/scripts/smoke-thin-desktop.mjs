@@ -458,7 +458,7 @@ let daemonRestarting = false;
 let lostPolicyRequest;
 const blockerFocus = process.env.AO_THIN_SMOKE_DAEMON_BLOCKERS_ONLY === "1";
 const daemonUpdates = (blockerFocus || process.env.AO_THIN_SMOKE_DAEMON_UPDATE_ONLY === "1") && {
-	hostId: "smoke-asb", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "asb",
+	hostId: "smoke-asb", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "systemd",
 	checkState: "idle", nextCheckAt: Date.now() + 1_800_000, checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: true,
 };
 if (blockerFocus) {
@@ -503,7 +503,7 @@ const server = createServer(async (req, res) => {
 			assert.ok(requestId);
 			if (action === "check") {
 				assert.equal(offeredTag, "");
-				daemonUpdates.checkState = "queued";
+				daemonUpdates.checkState = "checking";
 				delete daemonUpdates.nextCheckAt;
 				return send(daemonUpdates);
 			}
@@ -1343,8 +1343,8 @@ try {
 			if (!baseline) {
 				const notice = page.getByRole("status").filter({ has: manage });
 				await expect(notice).toContainText("v2.0.0 has waited 30 min");
-				await notice.getByRole("button", { name: "Force update" }).click();
-				const confirmation = page.getByRole("dialog", { name: "Force update on ASB smoke?" });
+				await notice.getByRole("button", { name: "Update now" }).click();
+				const confirmation = page.getByRole("dialog", { name: "Update now on ASB smoke?" });
 				await confirmation.getByRole("button", { name: "Cancel" }).click();
 				await notice.getByRole("button", { name: "Keep waiting" }).click();
 				await expect(manage).toHaveCount(0);
@@ -1364,17 +1364,17 @@ try {
 				await dialog.getByRole("button", { name: "Refresh status" }).click();
 				await expect(dialog).toContainText("No blockers found");
 				await capture("retry");
-				const force = dialog.getByRole("button", { name: "Force update", exact: true });
+				const force = dialog.getByRole("button", { name: "Update now", exact: true });
 				await force.click();
-				const confirm = page.getByRole("dialog", { name: "Force update on ASB smoke?" });
+				const confirm = page.getByRole("dialog", { name: "Update now on ASB smoke?" });
 				await expect(confirm).toContainText("v2.0.0");
 				await confirm.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
 				await capture("confirmation");
 				await confirm.getByRole("button", { name: "Cancel" }).click();
 				assert.equal(daemonUpdates.requestId, "manual");
 				await force.click();
-				await confirm.getByRole("button", { name: "Force update" }).click();
-				await expect(dialog).toContainText("next ASB scheduler pass");
+				await confirm.getByRole("button", { name: "Update now" }).click();
+				await expect(dialog).toContainText("without waiting for idle");
 				assert.equal(daemonUpdates.autoUpdateWhenIdle, false);
 				await capture("forced");
 			}
@@ -1393,9 +1393,9 @@ try {
 		if (!baseline) {
 			const check = dialog.getByRole("button", { name: "Check for updates now" });
 			await check.click();
-			await expect(dialog).toContainText("Check queued");
+			await expect(dialog).toContainText("Checking for updates on the daemon host");
 			await expect(check).toBeDisabled();
-			await capture("queued");
+			await capture("checking");
 			assert.equal(daemonUpdates.autoUpdateWhenIdle, true);
 			assert.equal(daemonUpdates.phase, "idle");
 			Object.assign(daemonUpdates, { checkState: "idle", checkedAt: Date.now(), nextCheckAt: Date.now() + 1_800_000 });
@@ -1408,19 +1408,19 @@ try {
 			await expect(dialog).toContainText("Request to disable auto-update unconfirmed");
 			await closeSettings();
 			await expect(page.getByText(/Use the switch in Manage to retry/)).toBeVisible();
-			await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
+			await expect(page.getByRole("button", { name: "Update when idle" })).toHaveCount(0);
 			await capture("policy-retry");
 			await manage.click();
 			await policy.click();
 			await expect(policy).not.toBeChecked();
-			await dialog.getByRole("button", { name: "Update now" }).click();
+			await dialog.getByRole("button", { name: "Update when idle" }).click();
 			await expect(dialog).toContainText("Request rejected");
 			await closeSettings();
 			await expect(page.getByText(/Daemon v2.1.0 available.*Request rejected/)).toBeVisible();
 			await capture("conflict");
-			await page.getByRole("button", { name: "Update now" }).click();
+			await page.getByRole("button", { name: "Update when idle" }).click();
 			await manage.click();
-			await expect(dialog).toContainText("Waiting for the ASB host scheduler");
+			await expect(dialog).toContainText("Preparing to install");
 			await capture("pending");
 			await closeSettings();
 			await page.evaluate(() => { window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session"; });

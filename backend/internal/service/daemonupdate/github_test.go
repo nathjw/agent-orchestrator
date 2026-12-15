@@ -209,8 +209,8 @@ echo MainPID=$SERVICE_PID
 	t.Setenv("INVOCATION_ID", "unit")
 	t.Setenv("SERVICE_PID", "0")
 	require.Equal(t, Pinned, detect())
-	t.Setenv("AO_DAEMON_UPDATE_MODE", ASB)
-	require.Equal(t, ASB, detect())
+	t.Setenv("AO_DAEMON_UPDATE_MODE", "asb")
+	require.Equal(t, Pinned, detect())
 	t.Setenv("AO_DAEMON_UPDATE_MODE", Pinned)
 	require.Equal(t, Pinned, detect())
 }

@@ -1230,7 +1230,7 @@ export interface paths {
         /** Read the paired host's daemon update status */
         get: operations["getDaemonUpdate"];
         put?: never;
-        /** Check for releases, request or force the offered daemon update, or change idle update policy */
+        /** Check for releases, request, force or cancel a daemon update, or change idle update policy */
         post: operations["requestDaemonUpdate"];
         delete?: never;
         options?: never;
@@ -7449,8 +7449,8 @@ export interface components {
         };
         DaemonUpdateRequest: {
             /** @enum {string} */
-            action: "check" | "apply" | "force" | "enable-auto" | "disable-auto";
-            /** @description Required only for force. Echo the token displayed with the confirmed release. */
+            action: "check" | "apply" | "force" | "cancel" | "enable-auto" | "disable-auto";
+            /** @description Required for force and cancel. Echo the token displayed with the confirmed release. */
             forceToken?: string;
             hostId: string;
             offeredTag: string;
@@ -7460,9 +7460,10 @@ export interface components {
             autoUpdateWhenIdle: boolean;
             automatic: boolean;
             blockers?: components["schemas"]["DaemonUpdateBlocker"][];
+            canCancel?: boolean;
             checkError?: string;
             /** @enum {string} */
-            checkState?: "idle" | "checking" | "queued";
+            checkState?: "idle" | "checking";
             /** Format: int64 */
             checkedAt: number;
             /**
@@ -7491,12 +7492,12 @@ export interface components {
             lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
             lastTag?: string;
             /** @enum {string} */
-            mode: "pinned" | "systemd" | "asb";
+            mode: "pinned" | "systemd";
             /** Format: int64 */
             nextCheckAt?: number;
             /**
              * Format: int64
-             * @description Expected systemd retry, absent for external schedulers.
+             * @description Expected time of the next idle check.
              */
             nextIdleRetryAt?: number;
             offeredTag: string;

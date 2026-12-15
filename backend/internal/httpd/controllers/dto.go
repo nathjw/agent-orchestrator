@@ -4865,22 +4865,23 @@ type DaemonUpdateBlocker struct {
 
 // DaemonUpdateStatus is specific to the paired machine. Times are Unix milliseconds.
 type DaemonUpdateStatus struct {
+	CanCancel          bool                  `json:"canCancel,omitempty"`
 	Forced             bool                  `json:"forced,omitempty" description:"A one-time manual override is active for this installation."`
 	ForceToken         string                `json:"forceToken,omitempty" description:"Opaque confirmation token for the current offer and request. Absent if force is unavailable."`
 	LastFailure        string                `json:"lastFailure,omitempty" description:"Safe diagnostic for the last failed attempt."`
 	WaitingSince       int64                 `json:"waitingSince,omitempty"`
 	DecisionAt         int64                 `json:"decisionAt,omitempty" description:"Time of the installer decision that supplied reason."`
 	IdleCheckedAt      int64                 `json:"idleCheckedAt,omitempty" description:"Latest idle evaluation, including read-only inspections."`
-	NextIdleRetryAt    int64                 `json:"nextIdleRetryAt,omitempty" description:"Expected systemd retry, absent for external schedulers."`
+	NextIdleRetryAt    int64                 `json:"nextIdleRetryAt,omitempty" description:"Expected time of the next idle check."`
 	HostTime           int64                 `json:"hostTime,omitempty"`
 	Blockers           []DaemonUpdateBlocker `json:"blockers,omitempty"`
 	HostID             string                `json:"hostId"`
-	Mode               string                `json:"mode" enum:"pinned,systemd,asb"`
+	Mode               string                `json:"mode" enum:"pinned,systemd"`
 	InstalledTag       string                `json:"installedTag"`
 	OfferedTag         string                `json:"offeredTag"`
 	CheckedAt          int64                 `json:"checkedAt"`
 	CheckError         string                `json:"checkError,omitempty"`
-	CheckState         string                `json:"checkState,omitempty" enum:"idle,checking,queued"`
+	CheckState         string                `json:"checkState,omitempty" enum:"idle,checking"`
 	NextCheckAt        int64                 `json:"nextCheckAt,omitempty"`
 	AutoUpdateWhenIdle bool                  `json:"autoUpdateWhenIdle"`
 	Phase              string                `json:"phase" enum:"idle,pending,deferred,preparing,switching"`
@@ -4897,6 +4898,6 @@ type DaemonUpdateRequest struct {
 	HostID     string `json:"hostId"`
 	RequestID  string `json:"requestId"`
 	OfferedTag string `json:"offeredTag"`
-	Action     string `json:"action" enum:"check,apply,force,enable-auto,disable-auto"`
-	ForceToken string `json:"forceToken,omitempty" description:"Required only for force. Echo the token displayed with the confirmed release."`
+	Action     string `json:"action" enum:"check,apply,force,cancel,enable-auto,disable-auto"`
+	ForceToken string `json:"forceToken,omitempty" description:"Required for force and cancel. Echo the token displayed with the confirmed release."`
 }
