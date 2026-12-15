@@ -1,3 +1,4 @@
+import { boardFilters } from "../../renderer/lib/board-filters";
 import { MemoryManager } from "../../renderer/components/MemoryManager";
 import { useMemoryEditorStore } from "../../renderer/stores/memory-editor-store";
 import { OrchestratorResetDialog } from "./OrchestratorContext";
@@ -73,6 +74,7 @@ export function ThinShell() {
 	const route = useParams({ strict: false }) as { hostId?: string; projectId?: string; sessionId?: string };
 	const queueRoute=useRouterState({select:state=>state.location.pathname.endsWith("/queue")});
  const artifactRoute=useRouterState({select:state=>state.location.pathname.endsWith("/artifacts")});
+	const filters = useRouterState({ select: state => boardFilters(state.location.search) });
 	const searchHost = useRouterState({ select: (state) => (state.location.search as { host?: string }).host });
 	const inspectionLocation = useRouterState({ select: (state) => state.location.href });
 	const [panel, setPanel] = useState<ThinPanel | null>(null);
@@ -149,7 +151,8 @@ export function ThinShell() {
 				const projectId = newTask.projectId ?? STANDALONE_WORKSPACE_ID;
 				if (projectId !== STANDALONE_WORKSPACE_ID) await prepareRemoteProjectModels(target, projectId);
 				if (cancelled) return;
-				void navigate({ to: "/new", search: { host: target, project: projectId } });
+				const related = newTask.groupDraft && { ...newTask.groupDraft, hostId: target, projectId };
+				void navigate({ to: "/new", search: { host: target, project: projectId, related } });
 			})().catch((error) => {
 				if (!cancelled) setMessage(error instanceof Error ? error.message : "Could not prepare the remote session.");
 			});
@@ -173,12 +176,15 @@ export function ThinShell() {
 			}
 			useUiStore.getState().requestNewTask(projectId, target);
 		});
-	const openProject = (projectId: string, target: string) =>
+	const openProject = (projectId: string, target: string, group?: string) =>
 		afterDefaultsSaved(() => {
 			setPanel(null);
 			closeSettings();
 			setSelectedHost(target);
-			void navigate(projectNavigateTarget(projectId, target));
+			const sameBoard = route.hostId === target && route.projectId === projectId && !route.sessionId;
+			void navigate({ ...projectNavigateTarget(projectId, target), search: {
+				group, taskType: sameBoard ? filters.taskType : undefined,
+			} });
 		});
 	const openSession = (projectId: string, sessionId: string, target: string) =>
 		afterDefaultsSaved(() => {
@@ -292,6 +298,7 @@ export function ThinShell() {
 					activeHostId={route.hostId}
 					activeProjectId={route.projectId}
 					activeSessionId={route.sessionId}
+					activeGroup={filters.group}
  activeArtifacts={artifactRoute && !panel && !settings ? route.projectId ?? STANDALONE_WORKSPACE_ID : undefined}
 					panel={visiblePanel}
 					settingsOpen={globalSettingsOpen}

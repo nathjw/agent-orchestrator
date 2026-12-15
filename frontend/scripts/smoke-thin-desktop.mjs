@@ -452,7 +452,8 @@ if(process.env.AO_THIN_SMOKE_TASK_COST_ONLY === "1") {
  queueFixture.items.push({...item,promptPreview:item.prompt,lead:settings.lead,reviewer:settings.reviewer,taskAgentCount:0,autoReview:true,autoMerge:true,mode:settings.mode,maxCostUsd:50});
 }
 let queueSubmissionGate;
-const taskGroups = process.env.AO_THIN_SMOKE_TASK_GROUPS_ONLY === "1" ? taskGroupFixture() : undefined;
+const groupNavigation = process.env.AO_THIN_SMOKE_GROUP_NAVIGATION === "1";
+const taskGroups = groupNavigation || process.env.AO_THIN_SMOKE_TASK_GROUPS_ONLY === "1" ? taskGroupFixture(groupNavigation) : undefined;
 const taskHold = process.env.AO_THIN_SMOKE_TASK_HOLD_ONLY === "1" ? taskHoldFixture() : undefined;
 const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1" ? taskPresentationFixture() : undefined;
 const bulkArchive = process.env.AO_THIN_SMOKE_BULK_ARCHIVE_ONLY === "1" ? bulkArchiveFixture() : undefined;
@@ -855,7 +856,7 @@ const server = createServer(async (req, res) => {
 	if (path === "/api/v1/sessions" && Number(new URL(req.url,"http://host").searchParams.get("limit")) > 200) return send({message:"limit must be an integer from 1 to 200"},400);
 	if (path === "/api/v1/sessions")
 		return send({
-			sessions: projectArchived ? [] : [
+			sessions: projectArchived ? [] : groupNavigation ? taskGroups.rows(smokeSession) : [
                 ...(showLibraryFixture || sessionAgentsFocus ? [{...smokeSession,id:"smoke-standalone",projectId:null,displayName:"Scratch artifact session",artifactFiles:showLibraryFixture?[libraryArtifact("smoke-standalone","scratch-report.md")]:[]}] : []),
 				chatCostLimit ? { ...smokeSession, activity: { state: "exited" }, status: "exited", displayStatus: "Stopped", taskCostLimitReached: costFixture.reached } : smokeSession,
 				...(projectMenuFocus ? [
@@ -1560,7 +1561,7 @@ try {
   console.log(JSON.stringify({scope:"DeepSeek primary queue reviewer",baseline:deepseekQueueBaseline,saved,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
     if (taskGroups) {
-      await verifyTaskGroups({page,expect,evidence,baseline:process.env.AO_THIN_SMOKE_TASK_GROUPS_BASELINE==="1"});
+      await verifyTaskGroups({app,page,expect,evidence,groupNavigation:groupNavigation ? taskGroups : undefined,baseline:process.env.AO_THIN_SMOKE_TASK_GROUPS_BASELINE==="1"});
       assert.deepEqual(errors,[]);
       console.log(JSON.stringify({scope:"task groups",evidence,sandbox:sandbox.enabled,errors}));
       return;

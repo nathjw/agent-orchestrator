@@ -311,3 +311,173 @@ it("remembers both hold-filter choices after reopening the board", () => {
 	expect(screen.getByRole("checkbox", { name: "Hide on-hold tasks" })).not.toBeChecked();
 	expect(screen.getByRole("button", { name: "Held task" })).toBeVisible();
 });
+
+function groupedBoard() {
+	const api = { ...worker("box-a", "API", "changes_requested"), taskGroupId: "csv", kanbanColumn: "validating", displayStatus: "Changes requested" };
+	mocks.workspaces["box-a"].sessions = [
+		api, { ...api, id: "desktop", title: "Desktop", status: "pr_open", kanbanColumn: "needs_review", displayStatus: "In review" },
+		{ ...api, id: "help", title: "Help text", taskType: "planning", taskLifecycle: "on_hold", kanbanColumn: "building" },
+		{ ...api, id: "old", title: "Format", taskLifecycle: "completed", kanbanColumn: "ready" },
+		{ ...api, id: "history", title: "CSV history", isTerminated: true },
+		{ ...api, id: "child", title: "Helper", taskParentId: "worker-1" },
+		{ ...worker("box-a", "Login fix"), id: "login" },
+		{ ...worker("box-a", "Other history", "terminated"), id: "other" },
+	];
+	const other = { ...worker("box-b", "Remote"), taskGroupId: "csv" };
+	mocks.workspaces["box-b"].sessions = [other];
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+	for (const host of ["box-a", "box-b"]) {
+		client.setQueryData(["task-groups", host, "shared"], [
+			{ id: "csv", name: host === "box-a" ? "Export CSV" : "Import", projectId: "shared", revision: 1 },
+			{ id: "empty", name: "Later", projectId: "shared", revision: 3 },
+		]);
+	}
+	return renderBoard("box-a", client);
+}
+
+it("composes group, type and hold filters in the real lanes and opens only the group's archive", async () => {
+	groupedBoard();
+	const group = screen.getByRole("combobox", { name: "Filter by task group" });
+	const type = screen.getByRole("combobox", { name: "Filter by task type" });
+	const button = (name: string) => screen.getByRole("button", { name });
+	const select = (node: HTMLElement, value: string) => fireEvent.change(node, { target: { value } });
+	expect(screen.getAllByTestId("board-session-tag").filter(tag => tag.textContent?.includes("Export CSV"))).toHaveLength(4);
+	expect(screen.queryByText("Helper")).toBeNull();
+	select(group, "id:csv");
+	expect(screen.queryByText("Login fix")).toBeNull();
+	expect(button("API").closest("[data-column]")).toHaveAttribute("data-column", "validating");
+	expect(button("Desktop").closest("[data-column]")).toHaveAttribute("data-column", "needs_review");
+	expect(button("Active (2)")).toBeVisible();
+	fireEvent.click(button("Completed (1)"));
+	expect(button("Format")).toBeVisible();
+	expect(screen.queryByText("Desktop")).toBeNull();
+	fireEvent.click(button("Completed (1)"));
+	select(type, "planning");
+	expect(button("Help text")).toBeVisible();
+	expect(screen.queryByText("API")).toBeNull();
+	fireEvent.click(screen.getByRole("checkbox", { name: "Hide on-hold tasks" }));
+	expect(screen.getByText("No tasks match these filters")).toBeVisible();
+	fireEvent.click(button("On hold (1)"));
+	expect(button("Help text")).toBeVisible();
+	select(group, "none");
+	expect(screen.queryByText("Login fix")).toBeNull();
+	select(type, "all");
+	expect(button("Login fix")).toBeVisible();
+	expect(screen.queryByText("API")).toBeNull();
+	select(group, "all");
+	expect(button("Login fix")).toBeVisible();
+	expect(button("API")).toBeVisible();
+	select(group, "id:csv");
+	fireEvent.click(button("Archived sessions, 1"));
+	expect(await screen.findByRole("button", { name: "Restore CSV history" })).toBeVisible();
+	expect(screen.queryByText("Other history")).toBeNull();
+	expect(mocks.remotePost).not.toHaveBeenCalled();
+});
+
+it("restores group reading positions, scopes equal IDs and handles renamed, empty and deleted groups", async () => {
+	const { client, showHost } = groupedBoard();
+	const group = () => screen.getByRole("combobox", { name: "Filter by task group" });
+	const scroll = () => screen.getByTestId("board-horizontal-scroll");
+	const column = () => document.querySelector<HTMLElement>('[data-column="validating"] .board-scrollbar')!;
+	scroll().scrollLeft = 90;
+	fireEvent.change(group(), { target: { value: "id:csv" } });
+	expect(scroll().scrollLeft).toBe(0);
+	scroll().scrollLeft = 44;
+	column().scrollTop = 72;
+	fireEvent.change(group(), { target: { value: "all" } });
+	expect(scroll().scrollLeft).toBe(90);
+	fireEvent.change(group(), { target: { value: "id:csv" } });
+	expect(scroll().scrollLeft).toBe(44);
+	expect(column().scrollTop).toBe(72);
+	const key = ["task-groups", "box-a", "shared"];
+	const later = { id: "empty", projectId: "shared", revision: 3, name: "Later" };
+	client.setQueryData(key, [later, { ...later, id: "csv", name: "Renamed" }]);
+	expect(await screen.findByRole("option", { name: "Renamed" })).toBeVisible();
+	expect(group()).toHaveValue("id:csv");
+	fireEvent.change(group(), { target: { value: "id:empty" } });
+	expect(screen.getByText("No current tasks in this group")).toBeVisible();
+	fireEvent.click(screen.getByRole("button", { name: "New task" }));
+	expect(mocks.requestNewTask).toHaveBeenCalledWith("shared", "box-a", {
+		groupDraft: { draftId: expect.any(String), group: { id: "empty", revision: 3 } },
+	});
+	expect(mocks.navigate).not.toHaveBeenCalled();
+	client.setQueryData(key, []);
+	await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Group unavailable"));
+	expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+	showHost("box-b");
+	expect(group()).toHaveValue("all");
+	expect(screen.getByRole("option", { name: "Import" })).toBeVisible();
+	expect(screen.getByText("Remote")).toBeVisible();
+	fireEvent.change(group(), { target: { value: "id:csv" } });
+	expect(scroll().scrollLeft).toBe(0);
+	expect(column().scrollTop).toBe(0);
+	expect(mocks.remotePost).not.toHaveBeenCalled();
+});
+
+it("keeps ordinary navigation available on a host without group support", async () => {
+	mocks.remoteGet.mockImplementation(async (_host, path: string) => path.endsWith("task-groups")
+		? { response: { status: 404 } } : { data: { prs: [] } });
+	renderBoard("box-a");
+	await waitFor(() => expect(screen.queryByRole("combobox", { name: "Filter by task group" })).toBeNull());
+	expect(screen.getByRole("button", { name: "Fix login" })).toBeVisible();
+});
+
+it("refreshes the selected group after reconnection without treating a failed lookup as ungrouped", async () => {
+	const { client, showHost } = groupedBoard();
+	const group = () => screen.getByRole("combobox", { name: "Filter by task group" });
+	fireEvent.change(group(), { target: { value: "id:csv" } });
+	mocks.connected = [];
+	showHost("box-a");
+	expect(screen.getByTestId("host-offline")).toBeVisible();
+	expect(group()).toHaveValue("id:csv");
+	await client.invalidateQueries({ queryKey: ["task-groups", "box-a"] });
+	let failed = true;
+	mocks.remoteGet.mockImplementation(async (_host, path: string) => {
+		if (!path.endsWith("task-groups")) return { data: { prs: [] } };
+		if (failed) throw new Error("Unavailable");
+		return { data: { groups: [
+			{ id: "csv", projectId: "shared", name: "Renamed elsewhere", revision: 2 },
+			{ id: "wrong", projectId: "elsewhere", name: "Wrong project", revision: 1 },
+		] } };
+	});
+	mocks.connected = ["box-a"];
+	showHost("box-a");
+	const retry = await screen.findByRole("button", { name: "Retry loading groups" });
+	expect(screen.queryByText("Login fix")).toBeNull();
+	failed = false;
+	fireEvent.click(retry);
+	expect(await screen.findByRole("option", { name: "Renamed elsewhere" })).toBeVisible();
+	expect(screen.queryByText("Wrong project")).toBeNull();
+	expect(group()).toHaveValue("id:csv");
+	expect(screen.getByText("Desktop")).toBeVisible();
+	expect(mocks.remoteGet.mock.calls.filter(([, path]) => path.endsWith("task-groups"))).toHaveLength(2);
+});
+
+it("keeps New task disabled for a named filter until its catalog recovers", async () => {
+	mocks.workspaces["box-a"].sessions = [{ ...worker("box-a", "API"), taskGroupId: "csv" }];
+	let failed = true;
+	mocks.remoteGet.mockImplementation(async (_host, path: string) => {
+		if (!path.endsWith("task-groups")) return { data: { prs: [] } };
+		if (failed) throw new Error("Catalog unavailable");
+		return { data: { groups: [{ id: "csv", name: "Export CSV", projectId: "shared", revision: 7 }] } };
+	});
+	const client = new QueryClient();
+	clients.push(client);
+	render(<QueryClientProvider client={client}><TooltipProvider>
+		<SessionsBoard hostId="box-a" projectId="shared" filters={{ group: "csv" }} />
+	</TooltipProvider></QueryClientProvider>);
+	const launch = screen.getByRole("button", { name: "New task" });
+	expect(launch).toBeDisabled();
+	const retry = await screen.findByRole("button", { name: "Retry loading groups" });
+	expect(screen.getByText("API")).toBeVisible();
+	expect(launch).toBeDisabled();
+	fireEvent.click(launch);
+	expect(mocks.requestNewTask).not.toHaveBeenCalled();
+	failed = false;
+	fireEvent.click(retry);
+	await waitFor(() => expect(launch).toBeEnabled());
+	fireEvent.click(launch);
+	expect(mocks.requestNewTask).toHaveBeenCalledWith("shared", "box-a", {
+		groupDraft: { draftId: expect.any(String), group: { id: "csv", revision: 7 } },
+	});
+});

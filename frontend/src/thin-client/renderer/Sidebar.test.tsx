@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
@@ -61,16 +62,14 @@ function setup(overrides: Partial<ComponentProps<typeof ThinSidebar>> = {}) {
 		onCreateProject: vi.fn(),
 		...overrides,
 	};
-	const view = render(
-		<TooltipProvider>
-			<SidebarProvider>
-				<ThinSidebar {...props} />
-			</SidebarProvider>
-		</TooltipProvider>,
+	const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+	const sidebar = (next: Partial<ComponentProps<typeof ThinSidebar>>) => (
+		<QueryClientProvider client={client}>
+			<TooltipProvider><SidebarProvider><ThinSidebar {...props} {...next} /></SidebarProvider></TooltipProvider>
+		</QueryClientProvider>
 	);
-	return { ...props, rerender: (next: Partial<ComponentProps<typeof ThinSidebar>>) => view.rerender(
-		<TooltipProvider><SidebarProvider><ThinSidebar {...props} {...next} /></SidebarProvider></TooltipProvider>,
-	) };
+	const view = render(sidebar({}));
+	return { ...props, client, rerender: (next: Partial<ComponentProps<typeof ThinSidebar>>) => view.rerender(sidebar(next)) };
 }
 
 it("keeps duplicate project/session ids scoped to the selected remote host", () => {
@@ -638,4 +637,103 @@ it.each([
 	const props = setup();
 	props.rerender({ workspaces: props.workspaces.map((workspace) => ({ ...workspace, sessions: workspace.sessions.map((session) => ({ ...session, ...extra })) })) });
 	expect(screen.getByRole("button", { name: "Agent A" }).querySelector("[data-session-spinner]")).toBeInTheDocument();
+});
+
+const csv = (id: string, extra: Partial<WorkspaceSession> = {}): WorkspaceSession => ({
+	...forkSession(id), taskGroupId: "csv", ...extra,
+});
+const groupProject = (hostId: string, sessions: WorkspaceSession[]) => ({
+	id: "p", hostId, name: "Project", path: "", sessions,
+});
+const groupList = (name: string) => [
+	{ id: "csv", name, projectId: "p", revision: 1 },
+	{ id: "other", name: "Other feature", projectId: "p", revision: 1 },
+];
+
+it("keeps group disclosure, section counts, human attention and board navigation independent", async () => {
+	const user = userEvent.setup();
+	const props = setup({ workspaces: [], activeSessionId: undefined });
+	props.client.setQueryData(["task-groups", "a", "p"], groupList("Export CSV"));
+	const workspaces = [groupProject("a", [
+		csv("Desktop", { displayStatus: "In review", kanbanColumn: "needs_review" }),
+		csv("API", { displayStatus: "Changes requested", kanbanColumn: "validating" }),
+		csv("Help text", { taskLifecycle: "on_hold", status: "needs_input" }),
+		csv("Format", { taskLifecycle: "completed" }),
+		csv("Child", { taskParentId: "API" }), csv("History", { isTerminated: true }),
+		forkSession("Login fix"),
+	])];
+	props.rerender({ workspaces });
+	const toggle = screen.getByRole("button", { name: "Toggle Export CSV · Active" });
+	const open = screen.getByRole("button", { name: "Open on board · Export CSV · Active (2) · Needs attention (1)" });
+	const rows = within(toggle.closest("li")!).getAllByRole("button");
+	expect(rows.slice(2).map(node => node.getAttribute("aria-label"))).toEqual(["API", "Desktop"]);
+	toggle.focus();
+	await user.keyboard(" ");
+	expect(toggle).toHaveAttribute("aria-expanded", "false");
+	expect(open).toBeVisible();
+	expect(screen.queryByRole("button", { name: "API" })).toBeNull();
+	expect(screen.getByRole("button", { name: "Login fix" })).toBeVisible();
+	expect(props.onProject).not.toHaveBeenCalled();
+	await user.tab();
+	expect(open).toHaveFocus();
+	await user.keyboard("{Enter}");
+	expect(props.onProject).toHaveBeenCalledWith("p", "a", "csv");
+	for (const section of ["On hold", "Completed"]) {
+		await user.click(screen.getByRole("button", { name: section + " (1)" }));
+		expect(screen.getByRole("button", { name: "Open on board · Export CSV · " + section + " (1)" })).toBeVisible();
+	}
+	expect(screen.getByRole("button", { name: "Help text" })).toBeVisible();
+	expect(toggle).toHaveAttribute("aria-expanded", "false");
+	expect(screen.queryByRole("button", { name: /^(Child|History)$/ })).toBeNull();
+});
+
+it("temporarily reveals group and task matches, then follows the selected task across groups and sections", async () => {
+	const props = setup({ workspaces: [], activeSessionId: undefined, activeHostId: "a", activeProjectId: "p" });
+	props.client.setQueryData(["task-groups", "a", "p"], groupList("Export CSV"));
+	props.client.setQueryData(["task-groups", "b", "p"], groupList("Another host"));
+	const projects = (changes: Partial<WorkspaceSession> = {}) => [
+		groupProject("a", [
+			csv("API", changes), csv("Desktop", { forkSourceSessionId: "API" }),
+			csv("Other task", { taskGroupId: "other", forkSourceSessionId: "API" }),
+			csv("Held fork", { taskLifecycle: "on_hold", forkSourceSessionId: "API" }),
+			forkSession("Ungrouped fork", "API"),
+		]),
+		groupProject("b", [csv("Remote")]),
+	];
+	const workspaces = projects();
+	props.rerender({ workspaces });
+	const row = (name: string) => screen.getByRole("button", { name });
+	expect(row("API").closest("li")).toContainElement(row("Desktop"));
+	expect(row("API").closest("li")).not.toContainElement(row("Other task"));
+	for (const name of ["Export CSV", "Other feature"]) fireEvent.click(row(`Toggle ${name} · Active`));
+	expect(row("Remote")).toBeVisible();
+	expect(row("Ungrouped fork")).toBeVisible();
+	const saved = localStorage.getItem("ao.thin.sidebar.collapsed.v1");
+	const sidebar = document.querySelector<HTMLElement>('[data-sidebar="content"]')!;
+	sidebar.scrollTop = 135;
+	fireEvent.click(row("Search"));
+	const input = screen.getByRole("textbox");
+	fireEvent.change(input, { target: { value: "export csv" } });
+	for (const name of ["API", "Desktop", "Held fork"]) expect(row(name)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Remote" })).toBeNull();
+	fireEvent.change(input, { target: { value: "desktop" } });
+	expect(row("Desktop")).toBeVisible();
+	expect(screen.queryByRole("button", { name: "API" })).toBeNull();
+	fireEvent.keyDown(input, { key: "Escape" });
+	expect(sidebar.scrollTop).toBe(135);
+	expect(screen.queryByRole("button", { name: "Desktop" })).toBeNull();
+	props.rerender({ workspaces, activeSessionId: "API" });
+	expect(row("API")).toHaveAttribute("aria-current", "page");
+	const moved = projects({ taskGroupId: "other" });
+	props.rerender({ workspaces: moved, activeSessionId: "API" });
+	expect(row("Toggle Export CSV · Active")).toHaveAttribute("aria-expanded", "false");
+	expect(row("Toggle Other feature · Active").closest("li")).toContainElement(row("API"));
+	expect(row("API").closest("li")).toContainElement(row("Other task"));
+	props.rerender({ workspaces: projects({ taskLifecycle: "on_hold" }), activeSessionId: "API" });
+	expect(row("Toggle Export CSV · On hold").closest("li")).toContainElement(row("API"));
+	props.rerender({ workspaces });
+	expect(screen.queryByRole("button", { name: "API" })).toBeNull();
+	act(() => { props.client.setQueryData(["task-groups", "a", "p"], groupList("Renamed")); });
+	expect(await screen.findByRole("button", { name: "Toggle Renamed · Active" })).toHaveAttribute("aria-expanded", "false");
+	expect(localStorage.getItem("ao.thin.sidebar.collapsed.v1")).toBe(saved);
 });

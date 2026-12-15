@@ -1,14 +1,37 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
-export function taskGroupFixture() {
+export function taskGroupFixture(navigation) {
   const projectId = "smoke-project";
-  const groups = [{ id: "release", projectId, name: "December release", revision: 1 }];
+  const groups = [{ id: "release", projectId, name: navigation ? "Export CSV" : "December release", revision: 1 }];
   const membership = { taskGroupId: "release", taskGroupRevision: 1 };
   let sourceDeleted = false;
+  let overflow = false;
   return {
     membership,
+    addOverflow() {
+      overflow = true;
+      groups.push({ id: "empty", projectId, name: "No members", revision: 1 });
+    },
+    rows(session) {
+      const task = { ...session, artifactFiles: [] };
+      return [
+        { ...task, displayName: "API", status: "changes_requested", displayStatus: "Changes requested", kanbanColumn: "validating" },
+        { ...task, id: "desktop", displayName: "Desktop", status: "pr_open", displayStatus: "In review", kanbanColumn: "needs_review" },
+        { ...task, id: "help", displayName: "Help text", taskLifecycle: "on_hold", displayStatus: "On hold", taskType: "planning" },
+        { ...task, id: "format", displayName: "File format", taskLifecycle: "completed", displayStatus: "Merged", kanbanColumn: "ready" },
+        { ...task, id: "fix", displayName: "Login fix", taskGroupId: undefined, displayStatus: "Working", activity: { state: "active" } },
+        { ...task, id: "lead", taskGroupId: undefined, kind: "orchestrator" },
+        ...(overflow ? Array.from({ length: 15 }, (_, i) => ({
+          ...task, id: `check-${i}`, displayName: `Check ${i}`, kanbanColumn: "validating",
+        })) : []),
+      ];
+    },
     async handle(req, path, send) {
+      if (navigation && path === "/api/v1/sessions/help/workflow") {
+        send({ task: { taskId: "help", lifecycle: "on_hold", epoch: 1, revision: 1 } });
+        return true;
+      }
       const base = "/api/v1/projects/smoke-project/task-groups";
       if (path === "/api/v1/projects/smoke-project/tasks/smoke-session/group" && req.method === "PUT") {
         delete membership.taskGroupId;
@@ -62,9 +85,68 @@ export function taskGroupFixture() {
   };
 }
 
-export async function verifyTaskGroups({ page, expect, evidence, baseline }) {
+export async function verifyTaskGroups({ app, page, expect, evidence, baseline, groupNavigation }) {
   const shot = (name) =>
     page.screenshot({ path: join(evidence, `groups-${baseline ? "before" : "after"}-${name}.png`) });
+  if (groupNavigation) {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1180, 820));
+    await page.evaluate(() => localStorage.setItem("ao.thin.sidebar.width", "220"));
+    await page.reload();
+    await page.getByRole("button", { name: "Board in Smoke project on ASB smoke" }).press("Enter");
+    const board = page.getByTestId("board");
+    const task = (name) => board.getByRole("button", { name, exact: true });
+    await expect(task("API")).toBeVisible();
+    await expect(task("Login fix")).toBeVisible();
+    await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCSS("width", "220px");
+    const toggle = page.getByRole("button", { name: "Toggle Export CSV · Active" });
+    if (!baseline) await expect(toggle).toBeVisible();
+    await shot("board");
+    if (baseline) return;
+    await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const open = page.getByRole("button", { name: /Open on board · Export CSV · Active .*Needs attention .1/ });
+    await open.press("Enter");
+    const filter = board.getByRole("combobox", { name: "Filter by task group" });
+    await expect(filter).toHaveValue("id:release");
+    await expect(task("Login fix")).toHaveCount(0);
+    await expect(task("Desktop")).toBeVisible();
+    await shot("filtered");
+    const scroll = board.getByTestId("board-horizontal-scroll");
+    await scroll.evaluate(node => { node.scrollLeft = 40; });
+    await task("API").press("Enter");
+    await expect(page).toHaveURL(/session\/smoke-session$/);
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await page.goBack();
+    await expect(filter).toHaveValue("id:release");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => scroll.evaluate(node => node.scrollLeft)).toBe(40);
+    await board.getByRole("button", { name: "New task", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Task group", exact: true })).toHaveValue("release");
+    await page.goBack();
+    await filter.selectOption("none");
+    await expect(task("API")).toHaveCount(0);
+    await expect(task("Login fix")).toBeVisible();
+    await filter.selectOption("all");
+    await expect(task("API")).toBeVisible();
+    await expect(task("Login fix")).toBeVisible();
+
+    // Chromium clamps scrollTop when the last card leaves a lane.
+    groupNavigation.addOverflow();
+    await page.reload();
+    await filter.selectOption("id:release");
+    const lane = board.locator('[data-column="validating"] .board-scrollbar');
+    await expect(task("Check 14")).toHaveCount(1);
+    await expect.poll(() => lane.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(600);
+    await lane.evaluate(node => { node.scrollTop = 600; });
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(600);
+    await filter.selectOption("id:empty");
+    await expect(task("Check 14")).toHaveCount(0);
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(0);
+    await filter.selectOption("id:release");
+    await expect(task("Check 14")).toHaveCount(1);
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(600);
+    return;
+  }
   const group = page.getByRole("combobox", { name: "Task group", exact: true });
   const composer = page.getByRole("combobox", { name: "Message the agent", exact: true });
   await page.evaluate(() => {

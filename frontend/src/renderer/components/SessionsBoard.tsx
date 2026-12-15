@@ -1,3 +1,6 @@
+import { BoardGroupFilter } from "./BoardGroupFilter";
+import { groupRef, useTaskGroups } from "./TaskGroups";
+import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-filters";
 import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
 import { useCallback, useMemo, useRef, useState } from "react";
@@ -65,9 +68,11 @@ type SessionsBoardProps = {
 	/** When set, the board shows only this project's sessions. */
 	projectId?: string;
 	hostId?: string;
+	filters?: BoardFilters;
+	onFiltersChange?: (filters: BoardFilters) => void;
 };
 
-export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
+export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFiltersChange }: SessionsBoardProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -76,10 +81,35 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const hostOffline = Boolean(hostId) && !connected;
 	const savedHost = hostId ? shell?.remoteHosts?.find((host) => host.hostId === hostId) : undefined;
 	const hostLabel = hostId ? labelForHost(hostId) ?? savedHost?.label ?? hostId : undefined;
-	const [typeFilter, setTypeFilter] = useState<{scope: string; type: TaskType | "all"}>();
+	const [localFilters, setLocalFilters] = useState<{scope: string; value: BoardFilters}>();
 	const scopeKey = refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" });
-	const hideOnHold = useBoardViewStore((state) => state.hiddenOnHoldScopes.includes(scopeKey));
+	const savedHideOnHold = useBoardViewStore((state) => state.hiddenOnHoldScopes.includes(scopeKey));
 	const setHideOnHold = useBoardViewStore((state) => state.setHideOnHold);
+	const filters = routeFilters ?? (localFilters?.scope === scopeKey ? localFilters.value : {});
+	// Visiting the held count temporarily reveals those cards. Returning to
+	// the full group respects the saved project preference.
+	const hideOnHold = savedHideOnHold && filters.lifecycle !== "on_hold";
+	const changeFilters = (value: BoardFilters) => {
+		if (onFiltersChange) onFiltersChange(value);
+		else setLocalFilters({ scope: scopeKey, value });
+	};
+	// Remount the grid when changing filters so React detaches the outgoing
+	// refs before Chromium clamps the offsets of newly shortened lanes.
+	const gridKey = JSON.stringify([scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold]);
+	const scrollRefs = useMemo(() => {
+		const ref = (lane: string) => (node: HTMLDivElement | null) => {
+			if (!node) return;
+			const key = ["board-scroll", gridKey, lane];
+			const axis = lane === "horizontal" ? "scrollLeft" : "scrollTop";
+			node[axis] = queryClient.getQueryData<number>(key) ?? 0;
+			return () => { queryClient.setQueryData(key, node[axis]); };
+		};
+		return Object.fromEntries(["horizontal", ...boardKanbanColumnOrder].map(lane => [lane, ref(lane)]));
+	}, [queryClient, gridKey]);
+	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", connected);
+	const groups = catalog.data;
+	const groupNames = new Map(groups?.map(group => [group.id, group.name]));
+	const selectedGroup = groups?.find(group => group.id === filters.group);
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
 	// whose turn it is.
@@ -93,18 +123,29 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const workspace = projectId ? workspaces[0] : undefined;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap(workspace => workerSessions(workspace.sessions))
+		.filter(session => !session.taskParentId && (!session.needsResume || isArchivedSession(session)));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
 		: liveSessions;
 	const orchestrator = projectId ? newestActiveOrchestrator(workspaces[0]?.sessions ?? []) : undefined;
-	const projectActions = useProjectOrchestratorAction({
+	const defaultActions = useProjectOrchestratorAction({
 		projectId,
 		project: workspace,
 		orchestrator,
 		hostId,
 	});
+	const groupReady = selectedGroup && hostId && projectId && !catalog.isError;
+	const projectActions = filters.group ? {
+		...defaultActions,
+		openNewTask: () => {
+			if (!groupReady) return;
+			useUiStore.getState().requestNewTask(projectId, hostId, {
+				groupDraft: { group: groupRef(selectedGroup), draftId: crypto.randomUUID() },
+			});
+		},
+	} : defaultActions;
 	const { isProjectRestarting, isProvisioning } = projectActions;
 	useSessionShortcut("open-orchestrator", () => {
 		if (!projectId || projectId === STANDALONE_WORKSPACE_ID || isScratchpadWorkspace(workspace)) return;
@@ -118,12 +159,13 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	const setOrchestratorReplacementError = useUiStore((state) => state.setOrchestratorReplacementError);
 	const setOrchestratorStartupError = useUiStore((state) => state.setOrchestratorStartupError);
 	const health = workspace ? orchestratorHealth(workspace, isProjectRestarting) : { state: "ok" as const };
-	// The archive itself is the shell's modal; the board only shows its count.
-	const archivedCount = sessions.filter(isArchivedSession).length;
-	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
-	const selectedType = typeFilter?.scope === scopeKey ? typeFilter.type : "all";
+	const members = sessions.filter(session => inTaskGroup(session, filters.group));
+	const archivedCount = members.filter(isArchivedSession).length;
+	const activeSessions = members.filter(session => !isArchivedSession(session));
+	const selectedType = filters.taskType ?? "all";
 	const boardSessions = activeSessions.filter(session =>
 		(!hideOnHold || session.taskLifecycle !== "on_hold") &&
+		(!filters.lifecycle || boardLifecycle(session) === filters.lifecycle) &&
 		(selectedType === "all" || (session.taskType ?? "implementation") === selectedType),
 	).map((session) =>
 		session.status === "no_signal" || session.displayStatus === "No signal"
@@ -139,7 +181,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		hasWorkerSessions: liveSessions.length > 0,
 	});
 	const showStartup = !hostId && presentation.showStartup;
-	const showProjectEmpty = hostId
+	const showProjectEmpty = filters.group !== undefined ? false : hostId
 		? connected && remoteProjectQuery.isSuccess && Boolean(workspace) && liveSessions.length === 0
 		: presentation.showProjectEmpty;
 	// Memory and CPU monitoring is a developer tool: the light, the card chips
@@ -212,7 +254,8 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
 			{memoryLight}
-			<ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} />
+			<ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty}
+				newTaskDisabled={Boolean(filters.group && !groupReady)} />
 		</>
 	) : hostOffline ? (
 		<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
@@ -223,6 +266,40 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			harness={workspace?.orchestratorAgent ?? workspace?.sessions.find((session) => session.kind === "orchestrator")?.provider}
 		/>;
 	}
+
+	const showGroupFilters = Boolean(hostId && projectId && workspace &&
+		(groups || filters.group !== undefined || catalog.isLoading || catalog.isError));
+	const archiveButton = hasArchive ? (
+		<Button
+			aria-haspopup="dialog"
+			aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
+			data-testid="board-archive-button"
+			// The shell's archive modal, the same one the sidebar and Cmd+K open.
+			onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, group: filters.group, returnFocus: event.currentTarget })}
+			// The xs button at 30px (no Button size is 30).
+			className="h-7.5 gap-1 px-2 text-xs"
+			size="none"
+			type="button"
+			variant="quiet"
+		>
+			<Archive className="size-icon-sm" aria-hidden="true" />
+			{t("shell.archivedSessions")}
+			<span className="tabular-nums text-passive">{archivedCount}</span>
+		</Button>
+	) : null;
+	const taskFilters = <>
+		<label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs">
+			<Checkbox checked={hideOnHold} onCheckedChange={checked => {
+				if (checked && filters.lifecycle === "on_hold") changeFilters({ ...filters, lifecycle: undefined });
+				setHideOnHold(scopeKey, checked === true);
+			}} />
+			{t("taskPresentation.hideOnHold")}
+		</label>
+		<select aria-label={t("taskPresentation.filter")} className="h-7 max-w-full rounded-md border border-border bg-background px-2 text-xs text-foreground" value={selectedType} onChange={event => changeFilters({ ...filters, taskType: event.target.value === "all" ? undefined : event.target.value as TaskType })}>
+			<option value="all">{t("taskPresentation.allTypes")}</option>
+			{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+		</select>
+	</>;
 
 	return (
 		<div className="relative flex h-full min-h-0 flex-col bg-background text-foreground" data-testid="board" data-host-id={hostId} data-project-id={projectId}>
@@ -236,17 +313,19 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					</PageTopbarTitle>
 				)}
 				actions={<>
-					<label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs">
-						<Checkbox checked={hideOnHold} onCheckedChange={checked => setHideOnHold(scopeKey, checked === true)} />
-						{t("taskPresentation.hideOnHold")}
-					</label>
-					<select aria-label={t("taskPresentation.filter")} className="rounded border border-border bg-background px-2 py-1 text-xs" value={selectedType} onChange={event => setTypeFilter({scope: scopeKey, type: event.target.value as TaskType | "all"})}>
-						<option value="all">{t("taskPresentation.allTypes")}</option>
-						{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-					</select>
+					{!showGroupFilters && taskFilters}
 					{actions}
 				</>}
 			/>
+			{showGroupFilters &&
+				<BoardGroupFilter groups={groups} filters={filters} sessions={activeSessions}
+					empty={activeSessions.length > 0 && boardSessions.length === 0}
+					loading={catalog.isLoading} failed={catalog.isError}
+					retry={connected ? () => void catalog.refetch() : undefined}
+					change={changeFilters} archive={archiveButton}>
+					{taskFilters}
+				</BoardGroupFilter>}
+			{connected && remoteProjectQuery.isPending && <p role="status" className="px-4 py-3 text-xs">{t("common.loading")}</p>}
 			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
 			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
 			{hostId && projectId && connected && workspace && !orchestrator && !hasConfiguredOrchestratorAgent(workspace) ? (
@@ -306,10 +385,12 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				) : (
 					<SessionsBoardGridView
 						columns={columns}
-						key={scopeKey}
+						scrollRefs={scrollRefs}
+						key={gridKey}
 						labels={boardLabels}
 						renderSessionCard={(session) => (
 							<BoardSessionCardAdapter
+								groupName={filters.group === undefined && session.taskGroupId ? groupNames.get(session.taskGroupId) : undefined}
 								memory={memoryBySession?.get(session.id)}
 								memoryTone={chipToneOf(session)}
 								onOpen={() => openSession(session)}
@@ -324,28 +405,9 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				)}
 			</div>
 
-			{hasArchive ? (
-				// Even 4px gap to the divider and the panel's bottom and left edges; the
-				// 30px button puts its text on the same line as the sidebar's Sign in.
-				<div className="flex shrink-0 items-center border-t border-border p-1">
-					<Button
-						aria-haspopup="dialog"
-						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
-						data-testid="board-archive-button"
-						// The shell's archive modal, the same one the sidebar and Cmd+K open.
-						onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, returnFocus: event.currentTarget })}
-						// The xs button at 30px (no Button size is 30).
-						className="h-7.5 gap-1 px-2 text-xs"
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						<Archive className="size-icon-sm" aria-hidden="true" />
-						{t("shell.archivedSessions")}
-						<span className="tabular-nums text-passive">{archivedCount}</span>
-					</Button>
-				</div>
-			) : null}
+			{archiveButton && filters.group === undefined && (
+				<div className="flex shrink-0 items-center border-t border-border p-1">{archiveButton}</div>
+			)}
 			{showStartup ? <DaemonStartupLoader /> : null}
 		</div>
 	);

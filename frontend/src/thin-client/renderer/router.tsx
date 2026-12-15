@@ -14,6 +14,7 @@ import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
 import { ThinShell } from "./Shell";
 import { ThinBackNavigation } from "./BackNavigation";
 import { ArtifactLibrary } from "./ArtifactLibrary";
+import { boardFilters } from "../../renderer/lib/board-filters";
 import type { RelatedTask } from "../../renderer/components/TaskGroups";
 import { WorkQueue } from "./WorkQueue";
 import { useWorkspaceSession } from "../../renderer/hooks/useWorkspaceQuery";
@@ -65,8 +66,8 @@ const home = createRoute({
 function relatedTask(search: Record<string, unknown>): RelatedTask | undefined {
  const value = search.related as Partial<RelatedTask> | undefined;
  if (!value || value.hostId !== search.host || value.projectId !== search.project ||
-  typeof value.sourceId !== "string" || typeof value.draftId !== "string" ||
-  !Number.isSafeInteger(value.sourceRevision) ||
+  typeof value.draftId !== "string" ||
+  (value.sourceId === undefined ? !value.group : typeof value.sourceId !== "string" || !Number.isSafeInteger(value.sourceRevision)) ||
   (value.group !== undefined && (!value.group?.id || !Number.isSafeInteger(value.group.revision)))) return;
  return value as RelatedTask;
 }
@@ -110,11 +111,15 @@ const newChat = createRoute({
 const project = createRoute({
 	getParentRoute: () => shell,
 	path: "/host/$hostId/project/$projectId",
+	validateSearch: boardFilters,
 	component: function RemoteBoard() {
 		const { hostId, projectId } = project.useParams();
+		const filters = project.useSearch();
+		const navigate = project.useNavigate();
 		return (
 			<Suspense fallback={<p className="p-6">Loading project…</p>}>
-				<SessionsBoard hostId={hostId} projectId={projectId} />
+				<SessionsBoard hostId={hostId} projectId={projectId} filters={filters}
+					onFiltersChange={search => void navigate({ search, resetScroll: false })} />
 			</Suspense>
 		);
 	},
