@@ -69,8 +69,12 @@ func (e *Engine) recoverStoppedReviewer(ctx context.Context, r domain.Review) er
 func (e *Engine) recordFailedLaunch(ctx context.Context, workerID domain.SessionID, reviewID string, launch LaunchResult, restore *domain.Review) error {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
+	mode := domain.ReviewerInterfaceTUI
+	if _, chat := reviewerChatID(launch.HandleID); chat {
+		mode = domain.ReviewerInterfaceChat
+	}
 	return e.store.RecordFailedReviewerLaunch(cleanup, workerID, domain.ReviewerLaunchFailure{
-		ReviewID: reviewID, LaunchID: launch.LaunchID, HandleID: launch.HandleID,
+		ReviewID: reviewID, LaunchID: launch.LaunchID, HandleID: launch.HandleID, InterfaceMode: mode,
 		ControllerGeneration: launch.ControllerGeneration,
 		StopConfirmed:        launch.StopConfirmed, Restore: restore,
 	}, e.clock())

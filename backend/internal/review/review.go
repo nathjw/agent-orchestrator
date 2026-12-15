@@ -738,11 +738,18 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	handleID := ""
 	previousStopped := false
 	spawned := false
-	var partialLaunch LaunchResult
+	reviewID := reviewRow.ID
+	var replacement LaunchResult
 	rollbackReplacement := func(cause error) error {
 		rollbackNow := e.clock()
-		if handleID != "" {
-			if cleanupErr := e.launcher.Destroy(ctx, handleID); cleanupErr != nil {
+		// Spawn already attempted cleanup on a partial launch. A deferred
+		// prompt can fail after Spawn succeeded and published the new pane.
+		if spawned {
+			cleanup, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 10*time.Second)
+			cleanupErr := e.launcher.Destroy(cleanup, replacement.HandleID)
+			cancel()
+			replacement.StopConfirmed = cleanupErr == nil
+			if cleanupErr != nil {
 				cause = errors.Join(cause, fmt.Errorf("cleanup replacement reviewer: %w", cleanupErr))
 			}
 		}
@@ -751,17 +758,16 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			previousReview.ReviewerHandleID = ""
 			previousReview.ReviewerActivityState = domain.ActivityExited
 		}
-		if partialLaunch.HandleID != "" {
-			// The launcher already attempted shutdown. Only a confirmed
-			// stop can restore the old surface over the failed generation.
+		if replacement.HandleID != "" {
+			// Keep the replacement visible to Stop until shutdown is confirmed.
 			var restore *domain.Review
 			if hasReview && (previousReview.RuntimeReleased() || previousReview.IsArchived || modeChanging) {
 				restore = &previousReview
 			}
-			cause = errors.Join(cause, e.recordFailedLaunch(ctx, workerID, reviewRow.ID, partialLaunch, restore))
+			cause = errors.Join(cause, e.recordFailedLaunch(ctx, workerID, reviewID, replacement, restore))
 		} else if hasReview {
 			var rollbackActivity domain.ActivityState
-			if previousReview.RuntimeReleased() && !spawned {
+			if previousReview.RuntimeReleased() {
 				rollbackActivity = domain.ActivityExited
 			}
 			rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
@@ -851,18 +857,22 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if selectedMode == domain.ReviewerInterfaceChat && !hasConfigOverride {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
 		}
-		launch, err := e.launcher.Spawn(ctx, launchSpec)
+		replacement, err = e.launcher.Spawn(ctx, launchSpec)
+		if selectedMode == domain.ReviewerInterfaceTUI {
+			// SetReviewInterfaceMode retains the old Chat controller fence
+			// until that controller finishes its own shutdown.
+			replacement.ControllerGeneration = reviewRow.ControllerGeneration
+		}
 		if err != nil {
-			partialLaunch = launch
 			return TriggerResult{}, rollbackReplacement(fmt.Errorf("launch reviewer: %w", err))
 		}
 		spawned = true
-		handleID = launch.HandleID
-		if launch.LaunchID != "" {
-			reviewRow.ReviewerLaunchID = launch.LaunchID
+		handleID = replacement.HandleID
+		if replacement.LaunchID != "" {
+			reviewRow.ReviewerLaunchID = replacement.LaunchID
 		}
-		if launch.AgentSessionID != "" {
-			persistedAgentSessionID = launch.AgentSessionID
+		if replacement.AgentSessionID != "" {
+			persistedAgentSessionID = replacement.AgentSessionID
 		}
 	} else {
 		reviewRow, err = e.upsertReview(ctx, worker, harness, handleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)

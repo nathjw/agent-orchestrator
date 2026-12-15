@@ -183,9 +183,16 @@ func TestFailedReviewerLaunchCannotRetireReplacement(t *testing.T) {
 	s := newTestStore(t)
 	seedProject(t, s, "legacy")
 	worker, review := legacyReviewer(t, s, domain.ReviewerInterfaceChat)
-	failed := domain.ReviewerLaunchFailure{ReviewID: review.ID, LaunchID: review.ReviewerLaunchID, HandleID: "review-chat:" + review.ID, ControllerGeneration: review.ControllerGeneration}
-	for _, next := range []struct{ launch, generation string }{{"launch", "other-generation"}, {"other-launch", "generation"}} {
-		review.ReviewerLaunchID, review.ControllerGeneration = next.launch, next.generation
+	failed := domain.ReviewerLaunchFailure{InterfaceMode: review.InterfaceMode, ReviewID: review.ID, LaunchID: review.ReviewerLaunchID, HandleID: "review-chat:" + review.ID, ControllerGeneration: review.ControllerGeneration}
+	for _, next := range []struct {
+		mode               domain.ReviewerInterfaceMode
+		launch, generation string
+	}{
+		{domain.ReviewerInterfaceChat, "launch", "other-generation"},
+		{domain.ReviewerInterfaceChat, "other-launch", "generation"},
+		{domain.ReviewerInterfaceTUI, "launch", "generation"},
+	} {
+		review.InterfaceMode, review.ReviewerLaunchID, review.ControllerGeneration = next.mode, next.launch, next.generation
 		require.NoError(t, s.UpsertReview(ctx, review))
 		before, _, err := s.GetReviewByID(ctx, review.ID)
 		require.NoError(t, err)

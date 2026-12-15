@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,4 +162,128 @@ func TestCancelledReviewerReadinessCleansUpCreatedPaneAndRun(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, runs, 1)
 	require.Equal(t, domain.ReviewRunFailed, runs[0].Status)
+}
+
+type cancelledPanelRuntime struct {
+	fakeRuntime
+	created, destroyed atomic.Int32
+	cancel             context.CancelFunc
+}
+
+func (r *cancelledPanelRuntime) Create(_ context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
+	// Both members must reach Create before cancellation can interrupt readiness.
+	if r.created.Add(1) == 2 {
+		r.cancel()
+	}
+	return ports.RuntimeHandle{ID: ports.NativePTYHandlePrefix + string(cfg.SessionID)}, nil
+}
+
+func (r *cancelledPanelRuntime) Destroy(ctx context.Context, h ports.RuntimeHandle) error {
+	if strings.HasPrefix(h.ID, ports.NativePTYHandlePrefix) && ctx.Err() == nil {
+		r.destroyed.Add(1)
+	}
+	return ctx.Err()
+}
+
+func TestCancelledPanelReadinessSettlesAllFailedReports(t *testing.T) {
+	store := newSQLiteReviewStore(t)
+	worker := liveWorker()
+	worker.Mode = domain.SessionModeChat
+	worker.ReviewerHarness = domain.ReviewerKimi
+	seedReviewWorker(t, store, worker)
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	rt := &cancelledPanelRuntime{cancel: cancel}
+	adapter := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{executable}, InitialMessage: "task"}, hints: ports.PromptReadinessHints{InitialDelay: time.Minute}}
+	roster := []domain.ReviewerConfig{{Harness: domain.ReviewerKimi, AgentConfig: domain.AgentConfig{Model: "support"}}}
+	engine := New(Deps{Store: store, Sessions: fakeSessions{rec: worker, ok: true}, PRs: prAt("sha1"), Projects: fakeProjects{cfg: domain.ProjectConfig{AdditionalReviewers: roster}}, Launcher: newTestLauncher(t, adapter, rt)})
+	_, err = engine.TriggerWithOptions(ctx, worker.ID, TriggerOptions{})
+	require.ErrorIs(t, err, context.Canceled)
+	require.EqualValues(t, 2, rt.destroyed.Load())
+	require.NoError(t, engine.ReconcileReviewPanels(t.Context()))
+	runs, err := store.ListReviewRunsBySession(t.Context(), worker.ID)
+	require.NoError(t, err)
+	require.Len(t, runs, 3)
+	for _, run := range runs {
+		require.Equal(t, domain.ReviewRunFailed, run.Status, "run %s parent %s", run.ID, run.ParentRunID)
+	}
+	reason, err := store.DaemonUpdateBlocker(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, reason)
+}
+
+type deferredMessageLauncher struct {
+	fakeLauncher
+	cancelled bool
+	bounded   bool
+}
+
+func (l *deferredMessageLauncher) Destroy(ctx context.Context, handle string) error {
+	if handle == l.handle && l.destroyCalls == 1 {
+		l.cancelled = ctx.Err() != nil
+		_, l.bounded = ctx.Deadline()
+	}
+	return l.fakeLauncher.Destroy(ctx, handle)
+}
+
+func TestTriggerFailedDeferredReviewerNotificationAfterCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stopErr error
+	}{{"confirmed", nil}, {"retry", errors.New("stop unconfirmed")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			worker.Mode = domain.SessionModeChat
+			worker.ReviewerHarness = domain.ReviewerCodex
+			seedReviewWorker(t, store, worker)
+			now := time.Now().UTC()
+			old := domain.Review{ID: "rev-1", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: worker.ReviewerHarness, ReviewerLaunchID: "old-chat",
+				ReviewerHandleID: "review-chat:rev-1", AgentSessionID: "conv-1", InterfaceMode: domain.ReviewerInterfaceChat,
+				ProviderConversationID: "conv-1", ControllerGeneration: "generation-1", ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
+			require.NoError(t, store.UpsertReview(t.Context(), old))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			launcher := &deferredMessageLauncher{fakeLauncher: fakeLauncher{interfaceMode: domain.ReviewerInterfaceChat, alive: true, handle: "ptyhost-v1:review-mer-1",
+				notifyErr: errors.New("replacement prompt failed"), destroyErr: tc.stopErr, destroyErrCall: 2, onNotify: func(string, LaunchSpec) { cancel() }}}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			_, err := triggerWithSourceAndMode(ctx, engine, worker.ID, old.Harness, domain.AgentConfig{}, domain.ReviewTriggerManual, domain.ReviewerInterfaceTUI)
+			require.ErrorIs(t, err, launcher.notifyErr)
+			require.NotErrorIs(t, err, domain.ErrTaskChanged)
+			require.False(t, launcher.cancelled)
+			require.True(t, launcher.bounded)
+			if tc.stopErr != nil {
+				require.ErrorIs(t, err, tc.stopErr)
+			}
+			saved, _, err := store.GetReviewByID(t.Context(), old.ID)
+			require.NoError(t, err)
+			if tc.stopErr == nil {
+				require.Equal(t, old.InterfaceMode, saved.InterfaceMode)
+				require.Equal(t, old.ProviderConversationID, saved.ProviderConversationID)
+				require.Equal(t, old.ReviewerLaunchID, saved.ReviewerLaunchID)
+			} else {
+				require.Equal(t, launcher.handle, saved.ReviewerHandleID)
+				require.Equal(t, launcher.launchID, saved.ReviewerLaunchID)
+				require.Equal(t, domain.ReviewerInterfaceTUI, saved.InterfaceMode)
+				terminals, err := store.DaemonUpdateTerminals(t.Context())
+				require.NoError(t, err)
+				require.Contains(t, terminals, launcher.handle)
+				_, err = engine.TerminateReviewer(t.Context(), worker.ID, "retry")
+				require.NoError(t, err)
+				require.Equal(t, 3, launcher.destroyCalls)
+				require.Equal(t, launcher.handle, launcher.destroyedHandle)
+				saved, _, err = store.GetReviewByID(t.Context(), old.ID)
+				require.NoError(t, err)
+			}
+			require.True(t, saved.RuntimeReleased())
+			terminals, err := store.DaemonUpdateTerminals(t.Context())
+			require.NoError(t, err)
+			require.NotContains(t, terminals, launcher.handle)
+			reason, err := store.DaemonUpdateBlocker(t.Context())
+			require.NoError(t, err)
+			require.Empty(t, reason)
+		})
+	}
 }

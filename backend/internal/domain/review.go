@@ -204,6 +204,7 @@ type ReviewerStop struct {
 // ReviewerLaunchFailure records a runtime created before the initial message
 // failed. Restore may only be applied once shutdown of this launch is proven.
 type ReviewerLaunchFailure struct {
+	InterfaceMode        ReviewerInterfaceMode
 	ReviewID             string
 	LaunchID             string
 	HandleID             string

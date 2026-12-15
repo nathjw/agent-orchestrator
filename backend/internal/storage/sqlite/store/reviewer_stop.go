@@ -116,8 +116,8 @@ func (s *Store) RecordFailedReviewerLaunch(ctx context.Context, id domain.Sessio
 		}
 		r := reviewFromReview(row)
 		if r.SessionID != id || r.IsArchived || failed.LaunchID == "" || r.ReviewerLaunchID != failed.LaunchID ||
-			r.ControllerGeneration != failed.ControllerGeneration || failed.HandleID == "" ||
-			(r.InterfaceMode == domain.ReviewerInterfaceChat) != (failed.ControllerGeneration != "") {
+			r.InterfaceMode != failed.InterfaceMode || r.ControllerGeneration != failed.ControllerGeneration || failed.HandleID == "" ||
+			(r.InterfaceMode == domain.ReviewerInterfaceChat && failed.ControllerGeneration == "") {
 			return false, domain.ErrTaskChanged
 		}
 		if !failed.StopConfirmed {

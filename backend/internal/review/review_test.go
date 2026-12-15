@@ -3488,6 +3488,20 @@ func (f *fakeStore) SetReviewLaunchConfig(_ context.Context, id, launchID string
 	return false, nil
 }
 
-func (f *fakeStore) RecordFailedReviewerLaunch(_ context.Context, _ domain.SessionID, _ domain.ReviewerLaunchFailure, _ time.Time) error {
-	return errors.New("unexpected partial runtime in fake store")
+func (f *fakeStore) RecordFailedReviewerLaunch(ctx context.Context, id domain.SessionID, failed domain.ReviewerLaunchFailure, now time.Time) error {
+	if f.review == nil || f.review.ID != failed.ReviewID || f.review.SessionID != id || f.review.ReviewerLaunchID != failed.LaunchID {
+		return domain.ErrTaskChanged
+	}
+	row := *f.review
+	if !failed.StopConfirmed {
+		row.ReviewerHandleID = failed.HandleID
+		row.ReviewerActivityState = domain.ActivityActive
+	} else if failed.Restore != nil {
+		row = *failed.Restore
+	} else {
+		row.ReviewerHandleID, row.ControllerGeneration = "", ""
+		row.ReviewerActivityState = domain.ActivityExited
+	}
+	_, err := f.RestoreReviewLaunchState(ctx, row, now)
+	return err
 }
