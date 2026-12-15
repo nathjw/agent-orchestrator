@@ -778,17 +778,26 @@ func (l *breachChatLauncher) StartChat(ctx context.Context, cfg ChatStart) (Chat
 }
 
 func TestGroupBudgetDuringQueuedProvisioning(t *testing.T) {
-	t.Run("chat admission", func(t *testing.T) { checkQueuedProvisioningBreach(t, domain.SessionModeChat, true) })
+	for _, stage := range []string{"admission", "driver start"} {
+		t.Run("chat "+stage, func(t *testing.T) { checkQueuedProvisioningBreach(t, domain.SessionModeChat, stage) })
+	}
 	for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
-		t.Run(string(mode), func(t *testing.T) { checkQueuedProvisioningBreach(t, mode, false) })
+		t.Run(string(mode), func(t *testing.T) { checkQueuedProvisioningBreach(t, mode, "workspace") })
 	}
 }
 
-func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, atAdmission bool) {
+func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, stage string) {
 	ctx := t.Context()
+	var duringStart func()
+	var unpublished *archiveChatConversation
 	var launched []*archiveChatConversation
 	m, st, chat, ids, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
-		if i >= 2 {
+		if i == 2 && duringStart != nil {
+			// The fake driver has created the provider but has yet to
+			// return it to Chat for the durable generation claim.
+			unpublished = c
+			duringStart()
+		} else if i >= 2 {
 			launched = append(launched, c)
 		}
 		return c
@@ -838,8 +847,12 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, atAdmi
 			Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"},
 		}))
 	}}
-	if atAdmission {
+	switch stage {
+	case "admission":
 		m.chat = &breachChatLauncher{integrationChatLauncher{chat}, ws.breach}
+		ws.breach = func() {}
+	case "driver start":
+		duringStart = ws.breach
 		ws.breach = func() {}
 	}
 	_, _, err = st.ReserveCoordinationWork(ctx, domain.CoordinationWork{
@@ -856,6 +869,25 @@ func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, atAdmi
 	}
 	lead, found, err := st.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 	check(err)
+	if stage == "driver start" {
+		if unpublished == nil || chat.HasLiveChatController(lead.ID) {
+			t.Fatal("expected the first provider to fail its controller claim")
+		}
+		select {
+		case _, open := <-unpublished.Events():
+			if open {
+				t.Fatal("unpublished provider still open")
+			}
+		default:
+			t.Fatal("unpublished provider was not closed")
+		}
+		unpublished.mu.Lock()
+		sent := len(unpublished.sent)
+		unpublished.mu.Unlock()
+		if sent != 0 {
+			t.Fatal("unpublished provider received input")
+		}
+	}
 	rt := m.runtime.(*fakeRuntime)
 	if !found || !lead.ClientRequestCommitted || lead.Metadata.WorkspacePath != ws.path || lead.Activity.State != domain.ActivityExited || ws.destroyed != 0 || rt.created+len(launched) != 0 {
 		t.Fatalf("unresumable lead %s committed=%v path=%q activity=%s destroyed=%d launches=%d", lead.ID, lead.ClientRequestCommitted, lead.Metadata.WorkspacePath, lead.Activity.State, ws.destroyed, rt.created)

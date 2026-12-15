@@ -371,10 +371,14 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
 		}
-		// The Chat service checks execution again under its controller gate.
-		// A budget breach there must preserve the same unlaunched reservation.
-		if queuedLead && errors.Is(err, domain.ErrTaskAgentReadOnly) && errors.Is(m.checkLaunchBudget(ctx, id), domain.ErrTaskCostLimitReached) {
-			return domain.SessionRecord{}, parkQueuedLead()
+		// Chat can reject admission before driver.Start or close the
+		// unpublished provider when its generation claim hits the budget.
+		// Only the generic admission error needs a separate budget read.
+		if queuedLead {
+			if errors.Is(err, domain.ErrTaskCostLimitReached) ||
+				(errors.Is(err, domain.ErrTaskAgentReadOnly) && errors.Is(m.checkLaunchBudget(ctx, id), domain.ErrTaskCostLimitReached)) {
+				return domain.SessionRecord{}, parkQueuedLead()
+			}
 		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
