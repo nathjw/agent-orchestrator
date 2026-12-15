@@ -54,14 +54,37 @@ func newHybridRuntime(legacy, direct routedBackend, log *slog.Logger, platform s
 	return &hybridRuntime{legacy: legacy, direct: direct, log: log, platform: platform}
 }
 
-// Create opts only new sessions into the native PTY host. If host startup
-// fails before a handle is returned, tmux remains a compatibility fallback so
-// a host-specific problem does not prevent an agent session from starting.
+// Keep failed native creations on the same route as successful handles.
+// Preserve the backend error chain for callers inspecting the original cause.
+type nativeCreateError struct {
+	ports.RuntimeEffectError
+	cause error
+}
+
+func (e nativeCreateError) Error() string { return e.cause.Error() }
+func (e nativeCreateError) Unwrap() error { return e.cause }
+
+func (e nativeCreateError) PossibleHandle() ports.RuntimeHandle {
+	handle := e.RuntimeEffectError.PossibleHandle()
+	if handle.ID != "" {
+		handle.ID = directHandlePrefix + handle.ID
+	}
+	return handle
+}
+
+// Create tries tmux only when native creation left no outstanding owner.
 func (r *hybridRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	handle, err := r.direct.Create(ctx, cfg)
 	if err == nil {
 		handle.ID = directHandlePrefix + handle.ID
 		return handle, nil
+	}
+	var effect ports.RuntimeEffectError
+	if errors.As(err, &effect) && effect.EffectOutcome() != ports.RuntimeEffectNone {
+		err = nativeCreateError{RuntimeEffectError: effect, cause: err}
+		if effect.CleanupOutcome() != ports.RuntimeCleanupSucceeded {
+			return ports.RuntimeHandle{}, fmt.Errorf("%s direct PTY host: %w", r.platform, err)
+		}
 	}
 	r.log.Warn(r.platform+" direct PTY host unavailable; falling back to tmux",
 		"session_id", cfg.SessionID,
@@ -69,9 +92,11 @@ func (r *hybridRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (po
 	)
 	fallback, fallbackErr := r.legacy.Create(ctx, cfg)
 	if fallbackErr != nil {
+		// errors.As must see the fallback's cleanup evidence before
+		// any already-settled native effect.
 		return ports.RuntimeHandle{}, errors.Join(
-			fmt.Errorf("%s direct PTY host: %w", r.platform, err),
 			fmt.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
+			fmt.Errorf("%s direct PTY host: %w", r.platform, err),
 		)
 	}
 	return fallback, nil

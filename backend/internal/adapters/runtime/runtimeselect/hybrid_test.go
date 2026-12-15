@@ -327,3 +327,58 @@ func TestHybridRuntimeRestartCanFallBackToTmux(t *testing.T) {
 		t.Fatalf("legacy calls = %v", legacy.calls)
 	}
 }
+
+type createEffect struct {
+	id      string
+	effect  ports.RuntimeEffectOutcome
+	cleanup ports.RuntimeCleanupOutcome
+}
+
+func (e *createEffect) Error() string                               { return "create failed" }
+func (e *createEffect) PossibleHandle() ports.RuntimeHandle         { return ports.RuntimeHandle{ID: e.id} }
+func (e *createEffect) EffectOutcome() ports.RuntimeEffectOutcome   { return e.effect }
+func (e *createEffect) CleanupOutcome() ports.RuntimeCleanupOutcome { return e.cleanup }
+
+func TestHybridRuntimeRoutesFailedCreateCleanup(t *testing.T) {
+	const id = "review-worker"
+	for _, tc := range []struct {
+		name       string
+		native     *createEffect
+		wantNative bool
+	}{
+		{"no native effect exposes tmux", &createEffect{"", ports.RuntimeEffectNone, ports.RuntimeCleanupNotAttempted}, false},
+		{"cleaned native effect exposes tmux", &createEffect{id, ports.RuntimeEffectPossible, ports.RuntimeCleanupSucceeded}, false},
+		{"failed native cleanup prevents fallback", &createEffect{id, ports.RuntimeEffectPossible, ports.RuntimeCleanupFailed}, true},
+		{"pending native cleanup prevents fallback", &createEffect{id, ports.RuntimeEffectApplied, ports.RuntimeCleanupNotAttempted}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmuxErr := &createEffect{id, ports.RuntimeEffectPossible, ports.RuntimeCleanupFailed}
+			legacy := &restartableFakeBackend{fakeBackend: fakeBackend{createErr: tmuxErr}}
+			direct := &fakeBackend{createErr: tc.native}
+			runtime := newHybridRuntime(legacy, direct, nil, "Linux")
+			_, err := runtime.Create(t.Context(), ports.RuntimeConfig{SessionID: id})
+			var effect ports.RuntimeEffectError
+			if !errors.As(err, &effect) || !errors.Is(err, tc.native) {
+				t.Fatalf("lost creation failure: %v", err)
+			}
+			wantID, want, backend := id, tmuxErr, &legacy.fakeBackend
+			if tc.wantNative {
+				wantID, want, backend = directHandlePrefix+id, tc.native, direct
+				if len(legacy.calls) != 0 {
+					t.Fatalf("unexpected fallback: %v", legacy.calls)
+				}
+			} else if !errors.Is(err, tmuxErr) {
+				t.Fatalf("lost fallback failure: %v", err)
+			}
+			if effect.PossibleHandle().ID != wantID || effect.EffectOutcome() != want.effect || effect.CleanupOutcome() != want.cleanup {
+				t.Fatalf("got %q %s %s, want %q %s %s", effect.PossibleHandle().ID, effect.EffectOutcome(), effect.CleanupOutcome(), wantID, want.effect, want.cleanup)
+			}
+			if err := runtime.Destroy(t.Context(), effect.PossibleHandle()); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(backend.calls, []string{"create:" + id, "destroy"}) || backend.handles[0].ID != id {
+				t.Fatalf("wrong shutdown route: %v %v", backend.calls, backend.handles)
+			}
+		})
+	}
+}

@@ -289,14 +289,15 @@ func TestTriggerFailedDeferredReviewerNotificationAfterCancellation(t *testing.T
 }
 
 // replacementRuntime models a native host and its tmux fallback separately.
-// A duplicate native Create falls back to the bare handle. On a single-backend
-// runtime that same handle is reused after the previous process was stopped.
+// Native creation is unavailable, so the replacement uses the bare handle.
+// Only a live pane can fail shutdown, once, before a subsequent Stop retries.
 type replacementRuntime struct {
 	fakeRuntime
 	live      map[string]bool
 	created   string
 	stopped   []string
 	createErr error
+	failStop  string
 }
 
 func (r *replacementRuntime) IsUnsupervisedReviewerAlive(_ context.Context, h ports.RuntimeHandle) (bool, error) {
@@ -310,15 +311,16 @@ func (r *replacementRuntime) Create(_ context.Context, cfg ports.RuntimeConfig) 
 		return ports.RuntimeHandle{}, r.createErr
 	}
 	id := string(cfg.SessionID)
-	if _, hybrid := r.live[ports.NativePTYHandlePrefix+id]; hybrid && !r.live[ports.NativePTYHandlePrefix+id] {
-		id = ports.NativePTYHandlePrefix + id
-	}
 	r.created = id
 	r.live[id] = true
 	return ports.RuntimeHandle{ID: id}, nil
 }
 func (r *replacementRuntime) Destroy(_ context.Context, h ports.RuntimeHandle) error {
 	if r.live[h.ID] {
+		if h.ID == r.failStop {
+			r.failStop = ""
+			return errors.New("pane shutdown unconfirmed")
+		}
 		r.stopped = append(r.stopped, h.ID)
 		r.live[h.ID] = false
 	}
@@ -347,12 +349,15 @@ func TestFailedTUIConfigReplacementTracksDisplacedPane(t *testing.T) {
 	for _, tc := range []struct {
 		name, oldHandle, head string
 		createErr             error
+		failStop              string
 	}{
-		{"native survives failed tmux fallback", native, "sha1", nil},
-		{"same handle displaced before delivery", bare, "sha1", nil},
-		{"same handle displaced before create failed", bare, "sha1", errors.New("create failed")},
-		{"same handle displaced on a newer head", bare, "sha2", nil},
-		{"same handle with uncertain create cleanup", bare, "sha1", partialCreateError{id: bare}},
+		{"unconfirmed native stop prevents fallback", native, "sha1", nil, native},
+		{"native displaced before failed tmux fallback", native, "sha1", nil, ""},
+		{"unconfirmed tmux fallback shutdown", native, "sha1", nil, bare},
+		{"same handle displaced before delivery", bare, "sha1", nil, ""},
+		{"same handle displaced before create failed", bare, "sha1", errors.New("create failed"), ""},
+		{"same handle displaced on a newer head", bare, "sha2", nil, ""},
+		{"same handle with uncertain create cleanup", bare, "sha1", partialCreateError{id: bare}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -366,22 +371,32 @@ func TestFailedTUIConfigReplacementTracksDisplacedPane(t *testing.T) {
 			old := domain.Review{ID: "old", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: worker.ReviewerHarness,
 				InterfaceMode: domain.ReviewerInterfaceTUI, ReviewerHandleID: tc.oldHandle, ReviewerLaunchID: "old-launch", AgentSessionID: "old-session",
 				ReviewerActivityState: domain.ActivityActive, AgentConfig: worker.ReviewerConfig, CreatedAt: now, UpdatedAt: now}
+			if tc.failStop == native {
+				old.ReviewerActivityState = domain.ActivityIdle
+			}
 			require.NoError(t, store.UpsertReview(ctx, old))
 			run := domain.ReviewRun{ID: "existing", BatchID: "batch", ReviewID: old.ID, SessionID: worker.ID, Harness: old.Harness,
 				PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1", Status: domain.ReviewRunRunning, CreatedAt: now}
 			require.NoError(t, store.InsertReviewRun(ctx, run))
-			rt := &replacementRuntime{live: map[string]bool{tc.oldHandle: true}, createErr: tc.createErr}
+			rt := &replacementRuntime{live: map[string]bool{tc.oldHandle: true}, createErr: tc.createErr, failStop: tc.failStop}
 			exe, err := os.Executable()
 			require.NoError(t, err)
 			adapter := &fakeReviewerWithLaunchSpec{spec: ports.ReviewCommandSpec{Argv: []string{exe}, InitialMessage: "task"}}
 			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt(tc.head), fakeProjects{}, newTestLauncher(t, adapter, rt))
 			_, err = trigger(ctx, engine, worker.ID, old.Harness, domain.AgentConfig{Model: "new-model"})
-			if tc.createErr != nil {
+			switch {
+			case tc.failStop == native:
+				require.ErrorContains(t, err, "pane shutdown unconfirmed")
+				require.Empty(t, rt.created)
+			case tc.createErr != nil:
 				require.ErrorIs(t, err, tc.createErr)
-			} else {
+			default:
 				require.ErrorContains(t, err, "replacement initial message failed")
 				require.Equal(t, bare, rt.created)
-				require.False(t, rt.live[bare])
+				require.Equal(t, tc.failStop == bare, rt.live[bare])
+				if tc.failStop == bare {
+					require.ErrorContains(t, err, "pane shutdown unconfirmed")
+				}
 			}
 			saved, _, err := store.GetReviewByID(ctx, old.ID)
 			require.NoError(t, err)
@@ -390,9 +405,14 @@ func TestFailedTUIConfigReplacementTracksDisplacedPane(t *testing.T) {
 			require.True(t, found)
 			terminals, err := store.DaemonUpdateTerminals(ctx)
 			require.NoError(t, err)
-			if tc.oldHandle == native {
+			if tc.failStop == bare {
+				require.Equal(t, []string{native}, rt.stopped)
+				require.Equal(t, domain.ActivityActive, saved.ReviewerActivityState)
+			}
+			if tc.failStop == native {
 				require.True(t, rt.live[native])
 				require.Equal(t, native, saved.ReviewerHandleID)
+				require.Equal(t, old.ReviewerActivityState, saved.ReviewerActivityState)
 				require.Equal(t, old.ReviewerLaunchID, saved.ReviewerLaunchID)
 				require.Equal(t, old.AgentSessionID, saved.AgentSessionID)
 				require.Equal(t, domain.ReviewRunRunning, prior.Status)
@@ -400,8 +420,9 @@ func TestFailedTUIConfigReplacementTracksDisplacedPane(t *testing.T) {
 				_, err = engine.TerminateReviewer(ctx, worker.ID, "stop preserved reviewer")
 				require.NoError(t, err)
 				require.False(t, rt.live[native])
-				require.Equal(t, []string{bare, native}, rt.stopped)
+				require.Equal(t, []string{native}, rt.stopped)
 			} else {
+				require.False(t, rt.live[native], "native reviewer survived alongside tmux")
 				require.Equal(t, domain.ReviewRunFailed, prior.Status)
 				if rt.live[bare] {
 					require.Equal(t, bare, saved.ReviewerHandleID)
@@ -416,6 +437,13 @@ func TestFailedTUIConfigReplacementTracksDisplacedPane(t *testing.T) {
 					require.NotContains(t, terminals, bare)
 				}
 			}
+			if tc.oldHandle == native && tc.failStop != native {
+				require.Equal(t, []string{native, bare}, rt.stopped)
+			}
+			terminals, err = store.DaemonUpdateTerminals(ctx)
+			require.NoError(t, err)
+			require.NotContains(t, terminals, native)
+			require.NotContains(t, terminals, bare)
 			reason, err := store.DaemonUpdateBlocker(ctx)
 			require.NoError(t, err)
 			require.Empty(t, reason)

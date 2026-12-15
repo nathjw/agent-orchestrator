@@ -768,8 +768,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			cause = errors.Join(cause, e.recordFailedLaunch(ctx, workerID, reviewID, replacement, restore))
 		} else if hasReview {
 			var rollbackActivity domain.ActivityState
-			if previousReview.RuntimeReleased() {
-				rollbackActivity = domain.ActivityExited
+			if previousReview.RuntimeReleased() || replacingPane {
+				// A failed stop must not turn an idle owner into fresh activity.
+				rollbackActivity = previousReview.ReviewerActivityState
 			}
 			rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
@@ -866,6 +867,9 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
+		if replacingPane {
+			launchSpec.PreviousPaneID = previousHandleID
+		}
 		launchSpec.DeferInitialMessage = deferInitialMessage
 		if selectedMode == domain.ReviewerInterfaceChat && !hasConfigOverride {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
@@ -875,8 +879,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// SetReviewInterfaceMode retains the old Chat controller fence
 			// until that controller finishes its own shutdown.
 			replacement.ControllerGeneration = reviewRow.ControllerGeneration
-			// A failed fallback on another backend has not displaced the
-			// original reviewer. Only the exact cleared or reused pane has.
+			// The cleared pane and its replacement can use different backends.
 			if replacingPane && (previousHandleID == replacement.ClearedHandleID || previousHandleID == replacement.HandleID) {
 				previousStopped = true
 				if err != nil && replacement.HandleID == "" {

@@ -101,6 +101,8 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+	// PreviousPaneID is the exact runtime handle being replaced in TUI mode.
+	PreviousPaneID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
 	// prompt. The engine uses this while replacing a live reviewer so the old
 	// process can be stopped before the replacement receives executable work.
@@ -109,8 +111,7 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
-	// ClearedHandleID is the exact pane successfully destroyed before
-	// Create. It can differ from both the old native handle and the new pane.
+	// ClearedHandleID records successful teardown even when Create fails.
 	ClearedHandleID      string
 	ControllerGeneration string
 	StopConfirmed        bool
@@ -667,12 +668,17 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
 		argv = append(supervisorArgv, argv...)
 	}
-	// Replacing a stable name displaces only that backend. On a hybrid
-	// runtime this removes tmux but leaves a prefixed native pane untouched.
-	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
+	// A stable session name routes to tmux, even when the current pane
+	// belongs to the native host. Stop the saved owner before Create can
+	// start a fallback. A failed stop leaves that owner available for retry.
+	previous := spec.PreviousPaneID
+	if previous == "" {
+		previous = handleID
+	}
+	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: previous}); err != nil {
 		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
 	}
-	launch := LaunchResult{ClearedHandleID: handleID, LaunchID: strings.TrimSpace(spec.LaunchID)}
+	launch := LaunchResult{ClearedHandleID: previous, LaunchID: strings.TrimSpace(spec.LaunchID)}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
 		WorkspacePath: workingDirectory,
