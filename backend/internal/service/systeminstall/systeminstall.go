@@ -1889,13 +1889,14 @@ func linuxInstallArgv(mgr, pkg string) []string {
 }
 
 // ActiveJobs includes transient system installs which have no database row.
-func (s *Service) ActiveJobs() bool {
+func (s *Service) ActiveJobs() []domain.UpdateBlocker {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, job := range s.jobs {
+	var out []domain.UpdateBlocker
+	for target, job := range s.jobs {
 		if activeStatus(job.Status) {
-			return true
+			out = append(out, domain.UpdateBlocker{Kind: "runtime-install", ID: string(target), State: string(job.Status)})
 		}
 	}
-	return false
+	return out
 }

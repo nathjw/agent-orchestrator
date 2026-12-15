@@ -20,7 +20,7 @@ func TestClaudeCanHibernateRequiresAnExplicitNativeTaskCheck(t *testing.T) {
 		{name: "missing", response: `{}`, wantErr: true},
 		{name: "null", response: `{"canHibernate":null}`, wantErr: true},
 		{name: "malformed", response: `{"canHibernate":"true"}`, wantErr: true},
-		{name: "unsupported"},
+		{name: "unsupported", wantErr: true},
 		{name: "provider error", wantErr: true, requestErr: &acpsdk.RequestError{Code: -32603, Message: "Internal error"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -128,7 +128,7 @@ func (s *Service) fenceTaskChat(ctx context.Context, id domain.SessionID, idleOn
 		if !ok {
 			return fail(fmt.Errorf("%w: archive provider cannot check background work", ports.ErrChatRecoveryInconclusive))
 		}
-		ready, err := hibernator.CanHibernate(ctx)
+		ready, err := ports.CanHibernate(ctx, hibernator)
 		if err != nil {
 			return fail(fmt.Errorf("check archive provider background work: %w", err))
 		}
@@ -234,7 +234,7 @@ func (s *Service) requireQuiescentSides(ctx context.Context, id domain.SessionID
 		if !ok {
 			return ports.ErrChatRecoveryInconclusive
 		}
-		quiet, err := probe.CanHibernate(ctx)
+		quiet, err := ports.CanHibernate(ctx, probe)
 		if err != nil {
 			return err
 		}

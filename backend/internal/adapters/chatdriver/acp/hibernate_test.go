@@ -34,7 +34,7 @@ func TestACPDriverUsesProviderHibernationCheck(t *testing.T) {
 		}
 		h := conv.(ports.ChatProviderHibernator)
 		canSleep, err := h.CanHibernate(context.Background())
-		if err != nil || canSleep {
+		if configured && err != nil || !configured && !errors.Is(err, ports.ErrIdleCheckUnsupported) || canSleep {
 			t.Fatalf("configured=%v CanHibernate=%v, %v", configured, canSleep, err)
 		}
 		if configured {

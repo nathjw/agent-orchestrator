@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -94,7 +95,8 @@ func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
 	require.NoError(t, err)
 	_, token, err := devices.Issue("desktop", "linux", time.Now())
 	require.NoError(t, err)
-	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blocker: func(context.Context) string { return "" }}
+	var rows []domain.UpdateBlocker
+	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blockers: func(context.Context) []domain.UpdateBlocker { return rows }}
 	var primary, paired http.Handler
 	restart := func() {
 		cfg.Gate = new(dispatch.Gate)
@@ -140,7 +142,27 @@ func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
 	require.Equal(t, "idle", post(false, check)["checkState"])
 	request := map[string]string{"action": "apply", "hostId": "host", "requestId": "paired", "offeredTag": tag}
 	require.Equal(t, "pending", post(false, request)["phase"])
+	for range 100 {
+		rows = append(rows, domain.UpdateBlocker{Kind: "provider", Probe: "unsupported", SessionID: strings.Repeat("s", 128)})
+	}
+	req := httptest.NewRequest("GET", "http://127.0.0.1/api/v1/daemon-update?inspect=1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-AO-Expected-Host-ID", "host")
+	w := httptest.NewRecorder()
+	paired.ServeHTTP(w, req)
+	require.Equal(t, 200, w.Code)
+	require.Greater(t, w.Body.Len(), 16<<10)
+	require.Contains(t, w.Body.String(), `"idleCheckedAt"`)
+	require.Contains(t, w.Body.String(), `"unsupported"`)
+	require.NotContains(t, w.Body.String(), `"decisionAt"`)
 	poll := post(true, daemonupdate.HostMessage{Action: "poll", HostID: "host"})
+	control, err := json.Marshal(poll)
+	require.NoError(t, err)
+	require.Less(t, len(control), 16<<10)
+	require.NotContains(t, poll, "blockers")
+	require.NotContains(t, poll, "idleCheckedAt")
+	require.Equal(t, "pending", poll["phase"])
+	rows = nil
 	require.Equal(t, false, poll["autoUpdateWhenIdle"])
 	require.Equal(t, feed.Targets[0].SHA256, poll["sha256"])
 	msg := daemonupdate.HostMessage{Action: "claim", HostID: "host", Transaction: poll["transaction"].(string), Tag: tag}

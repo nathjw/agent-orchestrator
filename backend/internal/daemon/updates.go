@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
+	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -18,59 +21,78 @@ import (
 type updateActivity struct {
 	reconciled atomic.Bool
 	store      interface {
-		DaemonUpdateBlocker(context.Context) (string, error)
-		DaemonUpdateTerminals(context.Context) ([]string, error)
-		DaemonUpdateChatOwners(context.Context) ([]domain.SessionID, error)
+		DaemonUpdateBlockers(context.Context) ([]domain.UpdateBlocker, error)
+		DaemonUpdateTerminals(context.Context) (map[string]domain.UpdateBlocker, error)
+		DaemonUpdateChatOwners(context.Context) (domain.UpdateOwners, error)
 	}
 	runtime ports.RuntimeChildInspector
-	auth    interface{ ActiveLogins() bool }
-	jobs    interface{ ActiveJobs() bool }
+	auth    interface{ ActiveLogins() []domain.UpdateBlocker }
+	jobs    interface{ ActiveJobs() []domain.UpdateBlocker }
 	chat    interface {
-		UpdateIdle(context.Context, []domain.SessionID) bool
+		UpdateIdle(context.Context, domain.UpdateOwners) []domain.UpdateBlocker
 	}
 }
 
-func (a *updateActivity) blocker(ctx context.Context) string {
-	const unknown = "Activity unknown"
+func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
+	var out []domain.UpdateBlocker
+	appendRows := func(rows ...domain.UpdateBlocker) {
+		now := time.Now().UnixMilli()
+		for _, b := range rows {
+			if b.EvaluatedAt == 0 {
+				b.EvaluatedAt = now
+			}
+			out = append(out, b)
+		}
+	}
+	unknown := func(source string) { appendRows(domain.UpdateBlocker{Kind: "unknown", State: source}) }
 	if !a.reconciled.Load() {
-		return "Startup reconciliation incomplete"
+		appendRows(domain.UpdateBlocker{Kind: "startup"})
 	}
-	reason, err := a.store.DaemonUpdateBlocker(ctx)
+	rows, err := a.store.DaemonUpdateBlockers(ctx)
 	if err != nil {
-		return unknown
+		unknown("database")
+	} else {
+		appendRows(rows...)
 	}
-	if reason != "" {
-		return reason
-	}
-	if a.jobs.ActiveJobs() {
-		return "Install job in progress"
-	}
-	if a.auth.ActiveLogins() {
-		return "Sign-in in progress"
-	}
+	appendRows(a.jobs.ActiveJobs()...)
+	appendRows(a.auth.ActiveLogins()...)
+
+	// Read both inventories before external I/O. Give terminals and providers
+	// separate budgets so a stalled terminal doesn't mask a provider finding.
 	terminals, err := a.store.DaemonUpdateTerminals(ctx)
 	if err != nil {
-		return unknown
-	}
-	for _, id := range terminals {
-		// A retained terminal row may only contain scrollback. A live shell or
-		// TUI cannot be assumed quiet from its last input timestamp.
-		alive, err := a.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: id})
-		if err != nil {
-			return "Terminal activity unknown"
-		}
-		if alive {
-			return "Live terminal or command"
-		}
+		unknown("terminal-inventory")
 	}
 	owners, err := a.store.DaemonUpdateChatOwners(ctx)
 	if err != nil {
-		return unknown
+		unknown("chat-inventory")
 	}
-	if !a.chat.UpdateIdle(ctx, owners) {
-		return "Provider busy or activity unknown"
+	terminalCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var found domain.UpdateFindings
+	for _, id := range slices.Sorted(maps.Keys(terminals)) {
+		b := terminals[id]
+		if terminalCtx.Err() != nil {
+			unknown("terminal-timeout")
+			break
+		}
+		alive, err := a.runtime.IsChildAlive(terminalCtx, ports.RuntimeHandle{ID: id})
+		b.EvaluatedAt = time.Now().UnixMilli()
+		switch {
+		case terminalCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+			b.Kind, b.Probe = "terminal-unknown", "timeout"
+		case err != nil:
+			b.Kind, b.Probe = "terminal-unknown", "probe-error"
+		case alive:
+			b.Kind = "terminal-live"
+		default:
+			continue
+		}
+		found.Add(b)
 	}
-	return ""
+	appendRows(found.Rows...)
+	appendRows(a.chat.UpdateIdle(ctx, owners)...)
+	return out
 }
 
 func startupIdentity(ctx context.Context, store *sqlite.Store, dataDir string, log *slog.Logger) (mobilebridge.Identity, error) {

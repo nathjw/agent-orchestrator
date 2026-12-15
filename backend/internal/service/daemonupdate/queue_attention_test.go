@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
@@ -88,10 +89,20 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	st = reopened
 
+	worker, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, Harness: domain.HarnessCodex,
+		Activity: domain.Activity{State: domain.ActivityExited, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now})
+	require.NoError(t, err)
+	reviewer := domain.Review{ID: "old-review", SessionID: worker.ID, ProjectID: "p", Harness: domain.ReviewerDeepSeek,
+		InterfaceMode: domain.ReviewerInterfaceChat, ReviewerActivityState: domain.ActivityActive, ReviewerLaunchID: "launch", CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, st.UpsertReview(ctx, reviewer))
+	wf, _, err := st.GetTaskWorkflow(ctx, worker.ID)
+	require.NoError(t, err)
+	_, err = taskworkflow.New(st, alreadyExited{}).Run(ctx, taskworkflow.Request{TaskID: worker.ID, RequestID: "legacy-stop", Command: domain.TaskStopAndArchive, ExpectedRevision: wf.Revision})
+	require.NoError(t, err)
 	gate := new(dispatch.Gate)
 	u, err := New(ctx, Config{HostID: "host", Mode: ASB, Installed: Offer{Tag: "v0.1.1"}, Store: st, Gate: gate,
-		Blocker: func(ctx context.Context) string {
-			reason, err := st.DaemonUpdateBlocker(ctx)
+		Blockers: func(ctx context.Context) []domain.UpdateBlocker {
+			reason, err := st.DaemonUpdateBlockers(ctx)
 			require.NoError(t, err)
 			return reason
 		}})
@@ -99,6 +110,26 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	feed := testFeed("v0.1.2")
 	require.NoError(t, u.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
 	claim := HostMessage{HostID: "host", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
+	require.ErrorIs(t, u.Host(ctx, claim), ErrConflict)
+	require.Equal(t, "Review in progress", u.Status().Reason)
+	rows := u.Status().Observation.Blockers
+	require.Len(t, rows, 8)
+	require.Equal(t, "old-review", rows[0].ReviewID)
+	require.True(t, rows[0].Terminated)
+	require.Equal(t, "archived", rows[0].Lifecycle)
+	for i, r := range rows[1:] {
+		require.Equal(t, "queue-attention", r.Kind)
+		require.Equal(t, "running", r.State)
+		require.Equal(t, ids[i], r.ID)
+		require.Equal(t, turns[i], r.TurnID)
+		require.Equal(t, "completed", r.TurnState)
+		require.Equal(t, "cancelled", r.ItemState)
+		require.Equal(t, item.ID, r.ItemID)
+		require.Equal(t, string(orch.ID), r.SessionID)
+		require.True(t, r.Terminated)
+	}
+	reviewer.ReviewerActivityState = domain.ActivityExited
+	require.NoError(t, st.UpsertReview(ctx, reviewer))
 	require.ErrorIs(t, u.Host(ctx, claim), ErrConflict)
 	require.Equal(t, "Job in progress", u.Status().Reason)
 
@@ -139,4 +170,14 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	require.True(t, orch.IsTerminated)
 	require.NoError(t, u.Host(ctx, claim))
 	require.Equal(t, "switching", u.Status().Phase)
+}
+
+// Reproduce the old lifecycle without retiring the reviewer.
+type alreadyExited struct{}
+
+func (alreadyExited) Prepare(context.Context, domain.TaskWorkflow, domain.TaskCommand) (func(), error) {
+	return func() {}, nil
+}
+func (alreadyExited) StopMember(context.Context, domain.TaskOperation, domain.TaskStoppedMember) error {
+	return nil
 }

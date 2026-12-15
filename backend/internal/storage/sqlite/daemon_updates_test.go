@@ -26,7 +26,11 @@ func TestDaemonUpdatesUpgradeAndActivity(t *testing.T) {
 	q := gen.New(db)
 	check := func(want string) {
 		t.Helper()
-		got, err := q.DaemonUpdateBlocker(t.Context())
+		rows, err := q.DaemonUpdateBlockers(t.Context())
+		got := ""
+		if len(rows) > 0 {
+			got = domain.UpdateReason([]domain.UpdateBlocker{{Kind: rows[0].Kind}})
+		}
 		if err != nil || got != want {
 			t.Fatalf("got %q, %v, want %q", got, err, want)
 		}
@@ -53,21 +57,26 @@ func TestDaemonUpdatesUpgradeAndActivity(t *testing.T) {
 	forkExec(t, db, "UPDATE sessions SET runtime_handle_id='tty' WHERE id='lead'")
 	forkExec(t, db, "UPDATE review SET interface_mode='chat', reviewer_handle_id='review-chat:review', provider_conversation_id='chat-id', reviewer_activity_state='idle'")
 	check("")
+	project := domain.ProjectID("p")
+	tty := gen.DaemonUpdateTerminalsRow{HandleID: "tty", Project: "p", Sid: "lead", Agent: "codex", Activity: "idle", Lifecycle: "open"}
+	reviewer := gen.DaemonUpdateTerminalsRow{HandleID: "review-tty", Project: "p", Sid: "lead", Rid: "review", Agent: "codex", Activity: "idle", Lifecycle: "open", Reviewer: "idle"}
+	child := gen.DaemonUpdateChatOwnersRow{Sid: "child", Project: &project, Harness: "codex", ActivityState: "idle"}
 	terminals, err := q.DaemonUpdateTerminals(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, []gen.DaemonUpdateTerminalsRow{{HandleID: "tty"}}, terminals)
+	require.Equal(t, []gen.DaemonUpdateTerminalsRow{tty}, terminals)
 	owners, err := q.DaemonUpdateChatOwners(t.Context())
 	require.NoError(t, err)
-	require.ElementsMatch(t, []domain.SessionID{"child", "review-review"}, owners)
+	require.ElementsMatch(t, []gen.DaemonUpdateChatOwnersRow{child, {Sid: "lead", Project: &project, Harness: "codex", ActivityState: "idle", Lifecycle: "open", Rid: "review", Reviewer: "idle"}}, owners)
 	forkExec(t, db, "UPDATE review SET interface_mode='tui', reviewer_handle_id='review-tty'")
 	terminals, err = q.DaemonUpdateTerminals(t.Context())
 	require.NoError(t, err)
-	require.ElementsMatch(t, []gen.DaemonUpdateTerminalsRow{{HandleID: "tty"}, {HandleID: "review-tty"}}, terminals)
+	require.ElementsMatch(t, []gen.DaemonUpdateTerminalsRow{tty, reviewer}, terminals)
 	forkExec(t, db, "UPDATE review SET reviewer_handle_id=''")
 	terminals, err = q.DaemonUpdateTerminals(t.Context())
 	require.NoError(t, err)
-	require.ElementsMatch(t, []gen.DaemonUpdateTerminalsRow{{HandleID: "tty"}, {HandleID: "review-lead", Missing: 1}}, terminals)
+	reviewer.HandleID, reviewer.Missing = "review-lead", 1
+	require.ElementsMatch(t, []gen.DaemonUpdateTerminalsRow{tty, reviewer}, terminals)
 	owners, err = q.DaemonUpdateChatOwners(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, []domain.SessionID{"child"}, owners)
+	require.Equal(t, []gen.DaemonUpdateChatOwnersRow{child}, owners)
 }

@@ -58,7 +58,7 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 			if offer.Tag == "" {
 				return ErrConflict
 			}
-			st.begin(uuid.NewString(), false)
+			st.begin(uuid.NewString(), false, s.cfg.Now())
 		}
 		if err := s.save(ctx, st, "", ""); err != nil {
 			return err

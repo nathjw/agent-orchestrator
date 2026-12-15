@@ -4836,24 +4836,57 @@ type MemoryFileResponse struct {
 	Content string `json:"content"`
 }
 
+type DaemonUpdateQuery struct {
+	Inspect *string `query:"inspect,omitempty" enum:"1" description:"Refresh idle diagnostics for a waiting request without scheduling discovery or installation."`
+}
+
+// DaemonUpdateBlocker contains only AO identifiers and observed states.
+// Omitted counts additional findings in this category beyond the sample.
+type DaemonUpdateBlocker struct {
+	Kind          string `json:"kind" enum:"startup,task-agent,session,turn,launch,terminal-missing,terminal-input,review-run,reviewer,install,automation,task-operation,interface,account,coordination,queue-attention,queue,runtime-install,login,terminal-live,terminal-unknown,provider,side-chat,dispatch,unknown"`
+	ID            string `json:"id,omitempty"`
+	State         string `json:"state,omitempty"`
+	Probe         string `json:"probe,omitempty" enum:"busy,missing-owner,not-ready,in-flight,inventory-changed,unsupported,timeout,probe-error,unchecked,open,cleanup" description:"Provider, side chat or terminal probe finding, separate from durable lifecycle state."`
+	ProjectID     string `json:"projectId,omitempty"`
+	SessionID     string `json:"sessionId,omitempty"`
+	SessionState  string `json:"sessionState,omitempty"`
+	Terminated    bool   `json:"terminated,omitempty"`
+	Lifecycle     string `json:"lifecycle,omitempty"`
+	ReviewID      string `json:"reviewId,omitempty"`
+	ReviewerState string `json:"reviewerState,omitempty"`
+	Harness       string `json:"harness,omitempty"`
+	TurnID        string `json:"turnId,omitempty"`
+	TurnState     string `json:"turnState,omitempty"`
+	ItemID        string `json:"itemId,omitempty"`
+	ItemState     string `json:"itemState,omitempty"`
+	EvaluatedAt   int64  `json:"evaluatedAt"`
+	Omitted       int64  `json:"omitted,omitempty"`
+}
+
 // DaemonUpdateStatus is specific to the paired machine. Times are Unix milliseconds.
 type DaemonUpdateStatus struct {
-	HostID             string `json:"hostId"`
-	Mode               string `json:"mode" enum:"pinned,systemd,asb"`
-	InstalledTag       string `json:"installedTag"`
-	OfferedTag         string `json:"offeredTag"`
-	CheckedAt          int64  `json:"checkedAt"`
-	CheckError         string `json:"checkError,omitempty"`
-	CheckState         string `json:"checkState,omitempty" enum:"idle,checking,queued"`
-	NextCheckAt        int64  `json:"nextCheckAt,omitempty"`
-	AutoUpdateWhenIdle bool   `json:"autoUpdateWhenIdle"`
-	Phase              string `json:"phase" enum:"idle,pending,deferred,preparing,switching"`
-	Reason             string `json:"reason,omitempty"`
-	RequestID          string `json:"requestId,omitempty"`
-	Automatic          bool   `json:"automatic"`
-	LastResult         string `json:"lastResult,omitempty" enum:"ready,rolled-back,rejected,interrupted,recovery-required,verification-failed,submission-failed,cancelled,failed"`
-	LastTag            string `json:"lastTag,omitempty"`
-	FinishedAt         int64  `json:"finishedAt"`
+	WaitingSince       int64                 `json:"waitingSince,omitempty"`
+	DecisionAt         int64                 `json:"decisionAt,omitempty" description:"Time of the installer decision that supplied reason."`
+	IdleCheckedAt      int64                 `json:"idleCheckedAt,omitempty" description:"Latest idle evaluation, including read-only inspections."`
+	NextIdleRetryAt    int64                 `json:"nextIdleRetryAt,omitempty" description:"Expected systemd retry, absent for external schedulers."`
+	HostTime           int64                 `json:"hostTime,omitempty"`
+	Blockers           []DaemonUpdateBlocker `json:"blockers,omitempty"`
+	HostID             string                `json:"hostId"`
+	Mode               string                `json:"mode" enum:"pinned,systemd,asb"`
+	InstalledTag       string                `json:"installedTag"`
+	OfferedTag         string                `json:"offeredTag"`
+	CheckedAt          int64                 `json:"checkedAt"`
+	CheckError         string                `json:"checkError,omitempty"`
+	CheckState         string                `json:"checkState,omitempty" enum:"idle,checking,queued"`
+	NextCheckAt        int64                 `json:"nextCheckAt,omitempty"`
+	AutoUpdateWhenIdle bool                  `json:"autoUpdateWhenIdle"`
+	Phase              string                `json:"phase" enum:"idle,pending,deferred,preparing,switching"`
+	Reason             string                `json:"reason,omitempty"`
+	RequestID          string                `json:"requestId,omitempty"`
+	Automatic          bool                  `json:"automatic"`
+	LastResult         string                `json:"lastResult,omitempty" enum:"ready,rolled-back,rejected,interrupted,recovery-required,verification-failed,submission-failed,cancelled,failed"`
+	LastTag            string                `json:"lastTag,omitempty"`
+	FinishedAt         int64                 `json:"finishedAt"`
 }
 
 // DaemonUpdateRequest binds consent to the host and displayed stable offer.

@@ -1342,7 +1342,7 @@ func (c *conversation) Terminate() error {
 func (c *conversation) CanHibernate(ctx context.Context) (bool, error) {
 	if c.hibernationCheck == nil {
 		// Interface support alone does not prove provider-owned work is idle.
-		return false, nil
+		return false, ports.ErrIdleCheckUnsupported
 	}
 	c.mu.Lock()
 	id := c.sessionID

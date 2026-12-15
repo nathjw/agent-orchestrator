@@ -14,6 +14,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -49,12 +50,13 @@ type Config struct {
 	Installed    Offer
 	Store        Store
 	Gate         *dispatch.Gate
-	Blocker      func(context.Context) string
+	Blockers     func(context.Context) []domain.UpdateBlocker
 	Installer    Installer
 	Now          func() time.Time
 }
 
 type State struct {
+	HostTime                 int64 `json:"-"`
 	Mode, Current            string
 	Offered, Previous        Offer
 	SubmitFailed             bool
@@ -68,6 +70,19 @@ type State struct {
 	Automatic                bool
 	LastResult, LastTag      string
 	FinishedAt               int64
+	WaitingSince, DecisionAt int64
+	// Live diagnostics are deliberately absent from the durable policy blob.
+	// A restart retains the last installer decision, never a stale live inventory.
+	Observation *Observation `json:"-"`
+}
+
+const idleRetry = time.Minute
+
+func (st State) NextIdleRetryAt() int64 {
+	if st.Mode == Bare && st.Phase == "deferred" && st.DecisionAt != 0 {
+		return st.DecisionAt + idleRetry.Milliseconds()
+	}
+	return 0
 }
 
 func (st State) NextCheckAt() int64 {
@@ -89,16 +104,23 @@ func (st State) pending() bool {
 func (st *State) finish(result string, now time.Time) {
 	st.LastResult, st.LastTag, st.FinishedAt = result, st.Offered.Tag, now.UnixMilli()
 	st.Phase, st.Reason = "idle", ""
+	st.WaitingSince, st.DecisionAt, st.Observation = 0, 0, nil
 	if result == "ready" || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
 		st.Offered = Offer{}
 	}
 }
 
+type Observation struct {
+	IdleCheckedAt int64
+	Blockers      []domain.UpdateBlocker
+}
+
 type Service struct {
-	cfg   Config
-	mu    sync.Mutex
-	state State
-	wake  chan struct{}
+	probing chan struct{}
+	cfg     Config
+	mu      sync.Mutex
+	state   State
+	wake    chan struct{}
 }
 
 func New(ctx context.Context, c Config) (*Service, error) {
@@ -111,7 +133,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if !validTag(c.Installed.Tag) || (c.Mode != ASB && (c.Mode != Bare || c.Installer == nil)) {
 		c.Mode = Pinned
 	}
-	s := &Service{cfg: c, wake: make(chan struct{}, 1)}
+	s := &Service{cfg: c, wake: make(chan struct{}, 1), probing: make(chan struct{}, 1)}
 	raw, err := c.Store.LoadDaemonUpdate(ctx, c.HostID)
 	if err != nil {
 		return nil, err
@@ -153,6 +175,11 @@ func New(ctx context.Context, c Config) (*Service, error) {
 			st.Phase = "idle"
 		}
 	}
+	// A legacy pending transaction has no trustworthy start time. Record
+	// when we first observed it as a lower bound, never use discovery time.
+	if st.pending() && st.WaitingSince == 0 {
+		st.WaitingSince = c.Now().UnixMilli()
+	}
 	st.Mode, st.Current = c.Mode, c.Installed.Tag
 	if err := s.save(ctx, st, "", ""); err != nil {
 		return nil, err
@@ -175,6 +202,7 @@ func (s *Service) Status() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state
+	st.HostTime = s.cfg.Now().UnixMilli()
 	if st.Mode == ASB && st.CheckedAt != 0 && st.CheckError == "" {
 		age := s.cfg.Now().Sub(time.UnixMilli(st.CheckedAt))
 		if age < 0 || age > 8*time.Hour {
@@ -244,7 +272,7 @@ func (s *Service) request(ctx context.Context, host, id, tag string, policy *boo
 		if st.pending() || tag == "" || !stable(tag) || semver.Compare(tag, st.Current) <= 0 {
 			return ErrConflict
 		}
-		st.begin(id, false)
+		st.begin(id, false, s.cfg.Now())
 	} else {
 		st.Auto = *policy
 		if !st.Auto && st.pending() && st.Automatic {
@@ -258,7 +286,8 @@ func (s *Service) request(ctx context.Context, host, id, tag string, policy *boo
 	return nil
 }
 
-func (st *State) begin(id string, auto bool) {
+func (st *State) begin(id string, auto bool, now time.Time) {
+	st.WaitingSince, st.DecisionAt, st.Observation = now.UnixMilli(), 0, nil
 	st.CheckQueued = false
 	st.Phase, st.Reason, st.Automatic = "pending", "", auto
 	st.Transaction = uuid.NewString()
@@ -274,7 +303,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	for ctx.Err() == nil {
 		s.step(ctx)
-		delay := time.Minute
+		delay := idleRetry
 		if s.Status().Phase == "switching" {
 			delay = 3 * time.Second
 		}
@@ -380,23 +409,25 @@ func (s *Service) schedule(ctx context.Context) (State, error) {
 	if st.pending() || st.CheckQueued || st.Checking || !st.Auto || st.CheckError != "" || st.Offered.Tag == "" || tried {
 		return st, nil
 	}
-	st.begin("", true)
+	st.begin("", true, s.cfg.Now())
 	return st, s.save(ctx, st, "", "")
 }
 
 func (s *Service) apply(ctx context.Context, st State) {
-	if reason := s.blocker(ctx); reason != "" {
-		s.deferUpdate(ctx, st.Transaction, reason)
-		return
-	}
-
+	observation := s.evaluate(ctx, false)
 	s.mu.Lock()
 	if !s.state.pending() || s.state.Transaction != st.Transaction {
 		s.mu.Unlock()
 		return
 	}
 	st = s.state
-	st.Phase, st.Reason = "preparing", ""
+	st.record(observation)
+	if st.Reason != "" {
+		_ = s.save(ctx, st, "", "")
+		s.mu.Unlock()
+		return
+	}
+	st.Phase = "preparing"
 	err := s.save(ctx, st, "", "")
 	s.mu.Unlock()
 	if err != nil {
@@ -431,28 +462,58 @@ func (s *Service) apply(ctx context.Context, st State) {
 	}
 }
 
-func (s *Service) blocker(ctx context.Context) string {
-	if s.cfg.Blocker == nil {
-		return "Activity unknown"
-	}
-	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	reason := s.cfg.Blocker(probe)
-	if probe.Err() != nil {
-		return "Activity unknown"
-	}
-	return reason
-}
-
-func (s *Service) deferUpdate(ctx context.Context, tx, reason string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.state
-	if st.Transaction != tx || !st.pending() || st.Phase == "switching" || st.Phase == "deferred" && st.Reason == reason {
+// Inspect refreshes only the observation. It cannot admit a switch, modify
+// the installer's last decision or wake either scheduler.
+func (s *Service) Inspect(ctx context.Context) {
+	st := s.Status()
+	if st.Phase != "pending" && st.Phase != "deferred" {
 		return
 	}
-	st.Phase, st.Reason = "deferred", reason
-	_ = s.save(ctx, st, "", "")
+	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	obs := s.evaluate(probe, false)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() == nil && s.state.Transaction == st.Transaction && s.state.Phase == st.Phase && s.state.DecisionAt == st.DecisionAt && s.state.Observation == st.Observation {
+		s.state.Observation = obs
+	}
+}
+
+func (s *Service) evaluate(ctx context.Context, dispatchBlocked bool) *Observation {
+	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var rows []domain.UpdateBlocker
+	if dispatchBlocked || s.cfg.Gate.Active() {
+		rows = append(rows, domain.UpdateBlocker{Kind: "dispatch", EvaluatedAt: s.cfg.Now().UnixMilli()})
+	}
+	// Waiting behind a concurrent inspection consumes the same budget as
+	// provider I/O. In particular, don't extend an ASB claim's switch fence.
+	select {
+	case s.probing <- struct{}{}:
+		defer func() { <-s.probing }()
+		if s.cfg.Blockers != nil && probe.Err() == nil {
+			rows = append(rows, s.cfg.Blockers(probe)...)
+		}
+	case <-probe.Done():
+	}
+	if s.cfg.Blockers == nil || probe.Err() != nil {
+		rows = append(rows, domain.UpdateBlocker{Kind: "unknown", State: "incomplete"})
+	}
+	at := s.cfg.Now().UnixMilli()
+	for i := range rows {
+		if rows[i].EvaluatedAt == 0 {
+			rows[i].EvaluatedAt = at
+		}
+	}
+	return &Observation{IdleCheckedAt: at, Blockers: rows}
+}
+
+func (st *State) record(obs *Observation) {
+	st.Observation, st.DecisionAt = obs, obs.IdleCheckedAt
+	st.Reason = domain.UpdateReason(obs.Blockers)
+	if st.Reason != "" {
+		st.Phase = "deferred"
+	}
 }
 
 func (s *Service) claimLocked(ctx context.Context) error {
@@ -460,10 +521,10 @@ func (s *Service) claimLocked(ctx context.Context) error {
 	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
 		return ErrConflict
 	}
-	reason := "Dispatch in progress"
-	if s.cfg.Gate.Pause() {
-		reason = s.blocker(ctx)
-		if reason == "" {
+	paused := s.cfg.Gate.Pause()
+	st.record(s.evaluate(ctx, !paused))
+	if paused {
+		if st.Reason == "" {
 			st.Previous, st.SubmitFailed = s.cfg.Installed, false
 			st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
 			if st.Mode == ASB {
@@ -477,7 +538,7 @@ func (s *Service) claimLocked(ctx context.Context) error {
 		}
 		s.cfg.Gate.Resume()
 	}
-	st.Phase, st.Reason = "deferred", reason
+
 	if err := s.save(ctx, st, "", ""); err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -57,7 +58,7 @@ func setup(t *testing.T) (Config, *fakeInstaller) {
 	o, err := testFeed("v1.10.0").selectTarget("v1.10.0")
 	require.NoError(t, err)
 	f := &fakeInstaller{offer: o}
-	return Config{HostID: "host", Mode: Bare, Installed: Offer{Tag: "v1.9.0"}, Store: sqlitetest.MustOpen(t), Gate: new(dispatch.Gate), Blocker: func(context.Context) string { return "" }, Installer: f}, f
+	return Config{HostID: "host", Mode: Bare, Installed: Offer{Tag: "v1.9.0"}, Store: sqlitetest.MustOpen(t), Gate: new(dispatch.Gate), Blockers: func(context.Context) []domain.UpdateBlocker { return nil }, Installer: f}, f
 }
 
 func start(t *testing.T, c Config) *Service {
@@ -95,7 +96,12 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	c, f := setup(t)
 	ctx := t.Context()
 	busy := ""
-	c.Blocker = func(context.Context) string { return busy }
+	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+		if busy != "" {
+			return []domain.UpdateBlocker{{Kind: "task-agent"}}
+		}
+		return nil
+	}
 	s := start(t, c)
 	apply := func(host, id, tag string) error { return s.Request(ctx, host, id, tag, nil) }
 	require.ErrorIs(t, apply("other", "1", f.offer.Tag), ErrConflict)
@@ -105,10 +111,14 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	require.NoError(t, apply("host", "1", f.offer.Tag))
 	require.ErrorIs(t, apply("host", "1", "v1.0.2"), ErrConflict)
 	require.ErrorIs(t, apply("host", "2", f.offer.Tag), ErrConflict)
-	f.stage = func() { busy = "Task agent active" }
+	f.stage = func() { busy = "Task agent active or waiting" }
 	s.step(ctx)
 	require.Equal(t, busy, s.Status().Reason)
 	require.True(t, c.Gate.Enter(), "unsafe attempt must release the fence")
+	s.Inspect(ctx)
+	require.Len(t, s.Status().Observation.Blockers, 2)
+	require.Equal(t, "dispatch", s.Status().Observation.Blockers[0].Kind)
+	require.Equal(t, "task-agent", s.Status().Observation.Blockers[1].Kind)
 	busy = ""
 	f.stage = nil
 	s.step(ctx)
@@ -136,8 +146,13 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 func TestAutoDefersAndAborts(t *testing.T) {
 	c, f := setup(t)
 	ctx := t.Context()
-	blocked := "Unknown terminal"
-	c.Blocker = func(context.Context) string { return blocked }
+	blocked := "Terminal activity unknown"
+	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+		if blocked != "" {
+			return []domain.UpdateBlocker{{Kind: "terminal-unknown"}}
+		}
+		return nil
+	}
 	s := start(t, c)
 	enabled := true
 	require.NoError(t, s.Request(ctx, "host", "opt-in", f.offer.Tag, &enabled))
@@ -554,4 +569,63 @@ func TestCheckNowWakesRunningDaemon(t *testing.T) {
 	<-done
 	require.Equal(t, 2, f.checks)
 	require.Zero(t, f.stages+f.submits)
+}
+
+func TestWaitingRequestObservationsAndRetry(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	now := time.Date(2026, 12, 15, 9, 39, 56, 0, time.FixedZone("Brisbane", 10*60*60))
+	c.Now = func() time.Time { return now }
+	kind := "reviewer"
+	var probes int
+	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+		probes++
+		if kind == "" {
+			return nil
+		}
+		return []domain.UpdateBlocker{{Kind: kind}}
+	}
+	s := start(t, c)
+	discovery := now.UnixMilli()
+	now = now.Add(time.Hour)
+	since := now.UnixMilli()
+	require.NoError(t, s.Request(ctx, "host", "manual", f.offer.Tag, nil))
+	for _, reason := range []string{"reviewer", "reviewer", "coordination"} {
+		kind = reason
+		now = now.Add(time.Minute)
+		s.step(ctx)
+		st := s.Status()
+		require.Equal(t, now.UnixMilli(), st.DecisionAt)
+		require.Equal(t, since, st.WaitingSince)
+		require.Equal(t, now.Add(time.Minute).UnixMilli(), st.NextIdleRetryAt())
+		require.Equal(t, discovery, st.CheckedAt)
+		require.Equal(t, kind, st.Observation.Blockers[0].Kind)
+	}
+	decision := now.UnixMilli()
+	s, err := New(ctx, c)
+	require.NoError(t, err)
+	require.Equal(t, since, s.Status().WaitingSince)
+	require.Equal(t, decision, s.Status().DecisionAt)
+	kind = "session"
+	now = now.Add(time.Second)
+	s.Inspect(ctx)
+	st := s.Status()
+	require.Equal(t, "Job in progress", st.Reason)
+	require.Equal(t, decision, st.DecisionAt)
+	require.Equal(t, now.UnixMilli(), st.Observation.IdleCheckedAt)
+	require.Equal(t, "session", st.Observation.Blockers[0].Kind)
+	kind = ""
+	s.Inspect(ctx)
+	require.Empty(t, s.Status().Observation.Blockers)
+	require.Equal(t, 1, f.checks)
+	require.Zero(t, f.stages)
+	before := probes
+	s.step(ctx)
+	require.Equal(t, before+2, probes)
+	require.Equal(t, 1, f.submits)
+	c.Installed, c.Gate, f.result = f.offer, new(dispatch.Gate), "ready"
+	s = start(t, c)
+	require.Equal(t, "ready", s.Status().LastResult)
+	require.Zero(t, s.Status().WaitingSince)
+	require.Nil(t, s.Status().Observation)
 }

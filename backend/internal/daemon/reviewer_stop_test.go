@@ -157,7 +157,7 @@ func TestTaskStopAndArchiveSettlesReviewerWithoutArchivingHistory(t *testing.T) 
 	probe := &updateProbe{}
 	activity := updateActivity{store: s, chat: chat, jobs: probe, runtime: probe, auth: probe}
 	activity.reconciled.Store(true)
-	require.Equal(t, "Review in progress", activity.blocker(ctx))
+	require.Equal(t, "Review in progress", domain.UpdateReason(activity.blockers(ctx)))
 	launcher := reviewcore.NewLauncher(nil, nil, t.TempDir(), reviewcore.WithReviewerChat(chatLauncher{svc: chat}))
 	m.SetReviewerTerminator(reviewsvc.New(reviewcore.New(reviewcore.Deps{Store: s, Sessions: s, Launcher: launcher}), s))
 	wf, _, err := s.GetTaskWorkflow(ctx, worker.ID)
@@ -174,8 +174,8 @@ func TestTaskStopAndArchiveSettlesReviewerWithoutArchivingHistory(t *testing.T) 
 	owners, err := s.DaemonUpdateChatOwners(ctx)
 	require.NoError(t, err)
 	require.Empty(t, owners)
-	require.True(t, chat.UpdateIdle(ctx, owners))
-	require.Empty(t, activity.blocker(ctx))
+	require.Empty(t, chat.UpdateIdle(ctx, owners))
+	require.Empty(t, domain.UpdateReason(activity.blockers(ctx)))
 }
 
 func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
@@ -201,7 +201,7 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 	probe := &updateProbe{}
 	activity := updateActivity{store: st, chat: chat, jobs: probe, runtime: probe, auth: probe}
 	activity.reconciled.Store(true)
-	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: st, Gate: new(dispatch.Gate), Blocker: activity.blocker})
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: st, Gate: new(dispatch.Gate), Blockers: activity.blockers})
 	require.NoError(t, err)
 	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: "v0.1.2", Version: "0.1.2", Channel: "stable", ReleaseNotes: "Fixture",
 		SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v0.1.2-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
@@ -212,7 +212,7 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 	require.Equal(t, "Review in progress", u.Status().Reason)
 	owners, err := st.DaemonUpdateChatOwners(ctx)
 	require.NoError(t, err)
-	require.False(t, chat.UpdateIdle(ctx, owners))
+	require.NotEmpty(t, chat.UpdateIdle(ctx, owners))
 	var retired domain.Review
 	candidates, err := st.ListStoppedTaskReviewers(ctx)
 	require.NoError(t, err)
@@ -229,7 +229,7 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 			require.Equal(t, retired, saved)
 		}
 	}
-	require.Empty(t, activity.blocker(ctx))
+	require.Empty(t, domain.UpdateReason(activity.blockers(ctx)))
 	require.NoError(t, u.Host(ctx, claim))
 	require.Equal(t, "switching", u.Status().Phase)
 }
@@ -272,12 +272,12 @@ func TestLostReviewerHandleChecksNativePTYBeforeRecoveryAndUpdate(t *testing.T) 
 	activity.reconciled.Store(true)
 	check := func(want string) {
 		t.Helper()
-		require.Equal(t, want, activity.blocker(ctx))
+		require.Equal(t, want, domain.UpdateReason(activity.blockers(ctx)))
 		require.NoError(t, engine.RecoverChatReviewers(ctx))
 		saved, _, err := st.GetReviewByID(ctx, r.ID)
 		require.NoError(t, err)
 		require.Equal(t, want == "", saved.RuntimeReleased())
-		require.Equal(t, want, activity.blocker(ctx))
+		require.Equal(t, want, domain.UpdateReason(activity.blockers(ctx)))
 	}
 	pane.alive = true
 	check("Live terminal or command")

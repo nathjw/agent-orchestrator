@@ -110,7 +110,7 @@ func TestFailedRetriggerAfterRuntimeCreation(t *testing.T) {
 						require.Contains(t, terminals, rt.handle)
 					} else {
 						require.Equal(t, "failed-generation", saved.ControllerGeneration)
-						require.Contains(t, owners, domain.SessionID("review-"+old.ID))
+						require.Contains(t, owners, domain.ReviewConversationOwner(old.ID))
 					}
 					rt.stopErr = nil
 					_, err = engine.TerminateReviewer(ctx, worker.ID, "retry")
@@ -123,7 +123,7 @@ func TestFailedRetriggerAfterRuntimeCreation(t *testing.T) {
 				}
 				owners, err = store.DaemonUpdateChatOwners(ctx)
 				require.NoError(t, err)
-				require.NotContains(t, owners, domain.SessionID("review-"+old.ID))
+				require.NotContains(t, owners, domain.ReviewConversationOwner(old.ID))
 				terminals, err = store.DaemonUpdateTerminals(ctx)
 				require.NoError(t, err)
 				require.NotContains(t, terminals, rt.handle)

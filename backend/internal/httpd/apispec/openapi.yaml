@@ -3186,6 +3186,19 @@ paths:
   /api/v1/daemon-update:
     get:
       operationId: getDaemonUpdate
+      parameters:
+      - description: Refresh idle diagnostics for a waiting request without scheduling
+          discovery or installation.
+        in: query
+        name: inspect
+        schema:
+          description: Refresh idle diagnostics for a waiting request without scheduling
+            discovery or installation.
+          enum:
+          - "1"
+          type:
+          - "null"
+          - string
       responses:
         "200":
           content:
@@ -21942,6 +21955,90 @@ components:
       - createdAt
       - updatedAt
       type: object
+    DaemonUpdateBlocker:
+      properties:
+        evaluatedAt:
+          format: int64
+          type: integer
+        harness:
+          type: string
+        id:
+          type: string
+        itemId:
+          type: string
+        itemState:
+          type: string
+        kind:
+          enum:
+          - startup
+          - task-agent
+          - session
+          - turn
+          - launch
+          - terminal-missing
+          - terminal-input
+          - review-run
+          - reviewer
+          - install
+          - automation
+          - task-operation
+          - interface
+          - account
+          - coordination
+          - queue-attention
+          - queue
+          - runtime-install
+          - login
+          - terminal-live
+          - terminal-unknown
+          - provider
+          - side-chat
+          - dispatch
+          - unknown
+          type: string
+        lifecycle:
+          type: string
+        omitted:
+          format: int64
+          type: integer
+        probe:
+          description: Provider, side chat or terminal probe finding, separate from
+            durable lifecycle state.
+          enum:
+          - busy
+          - missing-owner
+          - not-ready
+          - in-flight
+          - inventory-changed
+          - unsupported
+          - timeout
+          - probe-error
+          - unchecked
+          - open
+          - cleanup
+          type: string
+        projectId:
+          type: string
+        reviewId:
+          type: string
+        reviewerState:
+          type: string
+        sessionId:
+          type: string
+        sessionState:
+          type: string
+        state:
+          type: string
+        terminated:
+          type: boolean
+        turnId:
+          type: string
+        turnState:
+          type: string
+      required:
+      - kind
+      - evaluatedAt
+      type: object
     DaemonUpdateRequest:
       properties:
         action:
@@ -21969,6 +22066,10 @@ components:
           type: boolean
         automatic:
           type: boolean
+        blockers:
+          items:
+            $ref: '#/components/schemas/DaemonUpdateBlocker'
+          type: array
         checkError:
           type: string
         checkState:
@@ -21980,11 +22081,22 @@ components:
         checkedAt:
           format: int64
           type: integer
+        decisionAt:
+          description: Time of the installer decision that supplied reason.
+          format: int64
+          type: integer
         finishedAt:
           format: int64
           type: integer
         hostId:
           type: string
+        hostTime:
+          format: int64
+          type: integer
+        idleCheckedAt:
+          description: Latest idle evaluation, including read-only inspections.
+          format: int64
+          type: integer
         installedTag:
           type: string
         lastResult:
@@ -22010,6 +22122,10 @@ components:
         nextCheckAt:
           format: int64
           type: integer
+        nextIdleRetryAt:
+          description: Expected systemd retry, absent for external schedulers.
+          format: int64
+          type: integer
         offeredTag:
           type: string
         phase:
@@ -22024,6 +22140,9 @@ components:
           type: string
         requestId:
           type: string
+        waitingSince:
+          format: int64
+          type: integer
       required:
       - hostId
       - mode
