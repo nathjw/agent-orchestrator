@@ -14,6 +14,7 @@ func TestTaskTypeUpgrade(t *testing.T) {
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM sessions WHERE task_type='implementation'`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM task_group_memberships`, 0)
+	forkCount(t, db, `SELECT COUNT(*) FROM task_group_memberships WHERE joined_by_seed IS NOT NULL OR prior_revision <> 0 OR rolled_back_revision <> 0`, 0)
 	forkCount(t, db, `SELECT COUNT(*) FROM work_queue_items WHERE task_group_id IS NULL`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM work_queue_items WHERE json_extract(settings_json,'$.taskType')='implementation'`, 1)
 	if _, err := db.Exec(`UPDATE sessions SET task_type='invented' WHERE id='s'`); err == nil {

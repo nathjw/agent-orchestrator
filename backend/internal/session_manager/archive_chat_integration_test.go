@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -632,5 +634,85 @@ func TestTaskGroupRootSpawnAndArchiveKeepSiblingIndependent(t *testing.T) {
 	}
 	if !chat.HasLiveChatController(other.ID) || chat.HasLiveChatController(first.ID) || chat.HasLiveChatController(helper.ID) {
 		t.Fatal("archive crossed the group boundary")
+	}
+}
+
+func TestRelatedTaskWorkspaceFailureAllowsSameRequestRetry(t *testing.T) {
+	ctx := t.Context()
+	m, st, _, ids, _ := archiveChatFixture(t)
+	close(st.proceed)
+	group, err := st.CreateTaskGroup(ctx, "mer", "Feature", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat,
+		ClientRequestID: "related", ClientRequestHash: "related-hash", TaskGroup: &domain.TaskGroupLaunch{Group: domain.TaskGroupRef{ID: group.ID, Revision: 1}, IncludeTaskID: ids[0]}}
+	m.workspace = &fakeWorkspace{createErr: ports.ErrWorkspaceBranchCheckedOutElsewhere}
+	if _, _, _, err = m.Spawn(ctx, cfg); !errors.Is(err, ports.ErrWorkspaceBranchCheckedOutElsewhere) {
+		t.Fatal(err)
+	}
+	source, ok, err := st.GetSession(ctx, ids[0])
+	if err != nil || !ok || source.TaskGroupID != "" || source.TaskGroupRevision != 0 {
+		t.Errorf("source after rollback = %q revision %d, %v", source.TaskGroupID, source.TaskGroupRevision, err)
+	}
+	m.workspace = &fakeWorkspace{path: t.TempDir()}
+	other, _, _, err := m.Spawn(ctx, cfg)
+	if err != nil || other.TaskGroupID != group.ID {
+		t.Fatal("retry", other.ID, err)
+	}
+	source, _, err = st.GetSession(ctx, ids[0])
+	if err != nil || source.TaskGroupID != group.ID || source.TaskGroupRevision <= 1 {
+		t.Fatal("retry reused an observable revision", source.TaskGroupID, source.TaskGroupRevision, err)
+	}
+}
+
+func TestTaskGroupConflictPreservesPreparedDocument(t *testing.T) {
+	ctx := t.Context()
+	m, st, _, _, _ := archiveChatFixture(t)
+	close(st.proceed)
+	project, _, err := st.GetProject(ctx, "mer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &fakeWorkspace{path: t.TempDir()}
+	m.workspace = ws
+	m.runBackground = func(work func()) { work() }
+	token, err := m.PrepareTaskWorkspace(ctx, project)
+	if err != nil || token == "" {
+		t.Fatal(token, err)
+	}
+	m.taskPreparationsMu.Lock()
+	prep := m.taskPreparations[token]
+	expiry := prep.expiryGeneration
+	m.taskPreparationsMu.Unlock()
+	paths, err := m.StageAttachments(ctx, domain.SessionID(token), []ports.SpawnAttachment{{Ext: ".txt", Data: []byte("plan draft")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := st.CreateTaskGroup(ctx, "mer", "Feature", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat,
+		Prompt: "Review " + paths[0], TaskPreparation: token, TaskGroup: &domain.TaskGroupLaunch{Group: domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}}}
+	renamed, err := st.RenameTaskGroup(ctx, "mer", cfg.TaskGroup.Group, "Renamed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := m.Spawn(ctx, cfg); !errors.Is(err, domain.ErrTaskGroupConflict) {
+		t.Fatal("expected conflict", err)
+	}
+	// Simulate a previous timer callback that was already waiting on the claim lock.
+	if err := m.cancelTaskPreparation(ctx, token, prep, expiry); err != nil {
+		t.Fatal(err)
+	}
+	cfg.TaskGroup.Group.Revision = renamed.Revision
+	rec, _, _, err := m.Spawn(ctx, cfg)
+	if err != nil || rec.ID != domain.SessionID(token) || rec.TaskGroupID != g.ID || ws.createCount != 1 || ws.destroyed != 0 {
+		t.Fatalf("prepared %s, launched %s, creates %d, destroys %d, err %v", token, rec.ID, ws.createCount, ws.destroyed, err)
+	}
+	data, err := os.ReadFile(filepath.Join(rec.Metadata.WorkspacePath, paths[0]))
+	if err != nil || string(data) != "plan draft" {
+		t.Fatal(string(data), err)
 	}
 }

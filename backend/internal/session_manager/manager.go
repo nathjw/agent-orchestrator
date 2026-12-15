@@ -1448,10 +1448,17 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
 		if err != nil {
+			m.cleanupArtifactDir(id)
+			if errors.Is(err, domain.ErrTaskGroupConflict) && !prep.promoted {
+				// Promotion rolled back. The composer will retry with paths
+				// relative to this exact preparation, without uploading again.
+				m.cleanupSystemPromptDir(id)
+				m.restoreTaskPreparation(prep)
+				return domain.SessionRecord{}, 0, 0, wrapSpawnStageEarly(ErrSpawnCreate, err)
+			}
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			m.discardClaimedTaskPreparation(cleanupCtx, prep)
 			cancel()
-			m.cleanupArtifactDir(id)
 			if cfg.ClientRequestID != "" {
 				existing, found, lookupErr := m.store.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 				if lookupErr == nil && found {

@@ -121,19 +121,19 @@ func (s *Store) SetTaskGroup(ctx context.Context, p domain.ProjectID, id domain.
 				return err
 			}
 		}
-		return writeMembership(ctx, q, p, id, revision, ref.ID, false)
+		return writeMembership(ctx, q, p, id, revision, ref.ID, "")
 	})
 }
 
-func writeMembership(ctx context.Context, q *gen.Queries, p domain.ProjectID, id domain.SessionID, revision int64, group string, requireEmpty bool) error {
+func writeMembership(ctx context.Context, q *gen.Queries, p domain.ProjectID, id domain.SessionID, revision int64, group string, joinedBy domain.SessionID) error {
 	r, err := q.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}
-	if p == "" || projectIDValue(r.ProjectID) != p || r.Kind != domain.KindWorker || r.TaskParentID.Valid || r.IsTaskPreparation || r.TaskGroupRevision != revision || requireEmpty && r.TaskGroupID != "" {
+	if p == "" || projectIDValue(r.ProjectID) != p || r.Kind != domain.KindWorker || r.TaskParentID.Valid || r.IsTaskPreparation || r.TaskGroupRevision != revision || joinedBy != "" && r.TaskGroupID != "" {
 		return domain.ErrTaskGroupConflict
 	}
-	return q.SaveTaskMembership(ctx, gen.SaveTaskMembershipParams{TaskID: string(id), GroupID: groupColumn(group)})
+	return q.SaveTaskMembership(ctx, gen.SaveTaskMembershipParams{TaskID: string(id), GroupID: groupColumn(group), JoinedBySeed: groupColumn(string(joinedBy))})
 }
 
 func initialTaskGroup(ctx context.Context, q *gen.Queries, id domain.SessionID, rec domain.SessionRecord) error {
@@ -154,11 +154,11 @@ func initialTaskGroup(ctx context.Context, q *gen.Queries, id domain.SessionID, 
 		return err
 	}
 	if launch.IncludeTaskID != "" {
-		if err := writeMembership(ctx, q, rec.ProjectID, launch.IncludeTaskID, launch.IncludeTaskRevision, launch.Group.ID, true); err != nil {
+		if err := writeMembership(ctx, q, rec.ProjectID, launch.IncludeTaskID, launch.IncludeTaskRevision, launch.Group.ID, id); err != nil {
 			return err
 		}
 	}
-	return writeMembership(ctx, q, rec.ProjectID, id, 0, launch.Group.ID, true)
+	return writeMembership(ctx, q, rec.ProjectID, id, 0, launch.Group.ID, "")
 }
 
 func queueGroup(ctx context.Context, q *gen.Queries, p domain.ProjectID, old sql.NullString, change *domain.TaskGroupRef) (sql.NullString, error) {

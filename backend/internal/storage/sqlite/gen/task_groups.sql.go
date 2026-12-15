@@ -164,18 +164,32 @@ func (q *Queries) RetireTaskGroup(ctx context.Context, arg RetireTaskGroupParams
 	return result.RowsAffected()
 }
 
+const rollbackRelatedTaskJoin = `-- name: RollbackRelatedTaskJoin :exec
+UPDATE task_group_memberships
+SET group_id=NULL, joined_by_seed=NULL, rolled_back_revision=revision, revision=prior_revision
+WHERE joined_by_seed=?
+`
+
+func (q *Queries) RollbackRelatedTaskJoin(ctx context.Context, joinedBySeed sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, rollbackRelatedTaskJoin, joinedBySeed)
+	return err
+}
+
 const saveTaskMembership = `-- name: SaveTaskMembership :exec
-INSERT INTO task_group_memberships(task_id,group_id) VALUES(?,?)
-ON CONFLICT(task_id) DO UPDATE SET group_id=excluded.group_id, revision=revision+1
+INSERT INTO task_group_memberships(task_id,group_id,joined_by_seed) VALUES(?,?,?)
+ON CONFLICT(task_id) DO UPDATE SET
+    group_id=excluded.group_id, joined_by_seed=excluded.joined_by_seed,
+    prior_revision=revision, revision=max(revision,rolled_back_revision)+1
 `
 
 type SaveTaskMembershipParams struct {
-	TaskID  string
-	GroupID sql.NullString
+	TaskID       string
+	GroupID      sql.NullString
+	JoinedBySeed sql.NullString
 }
 
 func (q *Queries) SaveTaskMembership(ctx context.Context, arg SaveTaskMembershipParams) error {
-	_, err := q.db.ExecContext(ctx, saveTaskMembership, arg.TaskID, arg.GroupID)
+	_, err := q.db.ExecContext(ctx, saveTaskMembership, arg.TaskID, arg.GroupID, arg.JoinedBySeed)
 	return err
 }
 

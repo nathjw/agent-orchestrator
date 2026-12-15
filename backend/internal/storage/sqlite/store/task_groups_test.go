@@ -213,3 +213,44 @@ func TestTaskGroupIndependentOwnersAndFeedback(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTaskGroupSeedRollbackRespectsManualEdits(t *testing.T) {
+	s, project := queueFixture(t)
+	ctx := t.Context()
+	group := testGroup(t, s, project, "Feature")
+	source, err := s.CreateSession(ctx, sampleRecord(string(project)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskGroup(ctx, project, source.ID, 0, group); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTaskGroup(ctx, project, source.ID, 1, domain.TaskGroupRef{}); err != nil {
+		t.Fatal(err)
+	}
+	seed := sampleRecord(string(project))
+	seed.Metadata = domain.SessionMetadata{}
+	seed.InitialTaskGroup = &domain.TaskGroupLaunch{Group: group, IncludeTaskID: source.ID, IncludeTaskRevision: 2}
+	for attempt := 0; attempt < 3; attempt++ {
+		row, err := s.CreateSession(ctx, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt == 2 {
+			// Explicitly leave and rejoin the same group while the seed is live.
+			if err := s.SetTaskGroup(ctx, project, source.ID, 5, domain.TaskGroupRef{}); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetTaskGroup(ctx, project, source.ID, 6, group); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if removed, err := s.DeleteSession(ctx, row.ID); err != nil || !removed {
+			t.Fatal(removed, err)
+		}
+	}
+	current, _, err := s.GetSession(ctx, source.ID)
+	if err != nil || current.TaskGroupID != group.ID || current.TaskGroupRevision != 7 {
+		t.Fatal(current.TaskGroupID, current.TaskGroupRevision, err)
+	}
+}

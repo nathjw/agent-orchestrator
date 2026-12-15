@@ -1110,9 +1110,12 @@ type TaskGroup struct {
 }
 
 type TaskGroupMembership struct {
-	TaskID   string
-	GroupID  sql.NullString
-	Revision int64
+	TaskID             string
+	GroupID            sql.NullString
+	Revision           int64
+	JoinedBySeed       sql.NullString
+	PriorRevision      int64
+	RolledBackRevision int64
 }
 
 type TaskOperation struct {

@@ -1074,6 +1074,12 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 		return false, nil
 	}
 
+	// Every manual membership edit clears the seed marker, even a move back
+	// to the same group. Only undo the assignment still owned by this seed.
+	if err := q.RollbackRelatedTaskJoin(ctx, sql.NullString{String: string(id), Valid: true}); err != nil {
+		return false, fmt.Errorf("rollback related task join for %s: %w", id, err)
+	}
+
 	// Drop change_log rows for this session id first so the FK doesn't reject
 	// the session DELETE. We do not touch project-level events (session_id IS
 	// NULL) — those belong to the project, not this session. Both this DELETE

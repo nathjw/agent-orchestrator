@@ -19,11 +19,12 @@ const maxTaskPreparationsPerProject = 2
 // modal token. The session row reserves the final id and stays hidden until a
 // spawn claims it.
 type taskPreparation struct {
-	record  domain.SessionRecord
-	project domain.ProjectRecord
-	done    chan struct{}
-	cancel  context.CancelFunc
-	timer   *time.Timer
+	record           domain.SessionRecord
+	project          domain.ProjectRecord
+	done             chan struct{}
+	cancel           context.CancelFunc
+	timer            *time.Timer
+	expiryGeneration uint64
 
 	workspace        ports.WorkspaceInfo
 	workspaceProject *ports.WorkspaceProjectInfo
@@ -159,6 +160,14 @@ func (m *Manager) claimTaskPreparation(token domain.TaskPreparationToken, projec
 	return prep
 }
 
+func (m *Manager) restoreTaskPreparation(prep *taskPreparation) {
+	m.taskPreparationsMu.Lock()
+	defer m.taskPreparationsMu.Unlock()
+	token := domain.TaskPreparationToken(prep.record.ID)
+	m.taskPreparations[token] = prep
+	m.scheduleTaskPreparationCleanup(token, prep)
+}
+
 func (m *Manager) promoteTaskPreparation(ctx context.Context, prep *taskPreparation, rec domain.SessionRecord) (domain.SessionRecord, error) {
 	updated, err := m.store.PromoteTaskPreparation(ctx, prep.record.ID, rec)
 	if err != nil {
@@ -184,13 +193,19 @@ func (m *Manager) awaitTaskPreparation(ctx context.Context, prep *taskPreparatio
 // cancellation is deliberately ignored so closing the modal cannot delete the
 // newly-visible session's worktree.
 func (m *Manager) CancelTaskPreparation(ctx context.Context, token domain.TaskPreparationToken) error {
+	return m.cancelTaskPreparation(ctx, token, nil, 0)
+}
+
+func (m *Manager) cancelTaskPreparation(ctx context.Context, token domain.TaskPreparationToken, expired *taskPreparation, generation uint64) error {
 	token = domain.TaskPreparationToken(strings.TrimSpace(string(token)))
 	if token == "" {
 		return nil
 	}
 	m.taskPreparationsMu.Lock()
 	prep := m.taskPreparations[token]
-	if prep == nil {
+	// Stop cannot retract a callback already waiting for the lock. An old
+	// expiry must not discard a preparation returned to the composer.
+	if prep == nil || expired != nil && (prep != expired || prep.expiryGeneration != generation) {
 		m.taskPreparationsMu.Unlock()
 		return nil
 	}
@@ -221,10 +236,12 @@ func (m *Manager) CancelTaskPreparation(ctx context.Context, token domain.TaskPr
 // uses the same timer so a transient Git or database error never permanently
 // consumes the only cleanup handle.
 func (m *Manager) scheduleTaskPreparationCleanup(token domain.TaskPreparationToken, prep *taskPreparation) {
+	prep.expiryGeneration++
+	generation := prep.expiryGeneration
 	prep.timer = time.AfterFunc(m.taskPreparationTTL, func() {
 		cleanupCtx, cleanupCancel := spawnRollbackContext(m.backgroundContext)
 		defer cleanupCancel()
-		if err := m.CancelTaskPreparation(cleanupCtx, token); err != nil {
+		if err := m.cancelTaskPreparation(cleanupCtx, token, prep, generation); err != nil {
 			m.logger.Warn("task preparation expiry cleanup failed", "sessionID", prep.record.ID, "error", err)
 		}
 	})
