@@ -162,7 +162,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["remote-workspaces", hostId]);
 				invalidate(["project", hostId]);
 				invalidate(["project-config", hostId]);
- if (reconnect) invalidate(["task-groups", hostId]);
+				if (reconnect) {
+					invalidate(["task-groups", hostId]);
+					invalidate(["task-group-costs", hostId]);
+				}
  if (reconnect) invalidate(["project-work-queue", hostId]);
 				if (reconnect) invalidate(["remote-conversation", hostId]);
 				if (reconnect) invalidate(["reviewer-conversation", hostId]);
@@ -198,12 +201,16 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				}
 				const wait = connection.lastRefreshAt + ID_ONLY_WORKSPACE_REFRESH_MS - Date.now();
 				if (wait <= 0) {
+					invalidate(["task-group-costs", hostId]);
 					refreshRemote(hostId);
 					return;
 				}
 				connection.idOnlyTimer ??= setTimeout(() => {
 					connection.idOnlyTimer = undefined;
-					if (!disposed && remoteSources.get(hostId) === connection) refreshRemote(hostId);
+					if (!disposed && remoteSources.get(hostId) === connection) {
+						invalidate(["task-group-costs", hostId]);
+						refreshRemote(hostId);
+					}
 				}, wait);
 			};
 			const connectRemote = (hostId: string) => {
@@ -229,9 +236,23 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; workQueueChanged?: unknown };
+									projectId?: unknown;
+									payload?: {
+										conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown;
+										shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
+										harnessCostsChanged?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
+									};
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
+								if (payload?.harnessCostsChanged === true) {
+									invalidate(["harness-cost-settings", hostId]);
+									invalidate(["task-group-costs", hostId]);
+									return;
+								}
+								const costKey = typeof decoded.projectId === "string" && decoded.projectId
+									? ["task-group-costs", hostId, decoded.projectId] : ["task-group-costs", hostId];
+								if (payload?.taskGroupsChanged === true || payload?.taskGroupChanged === true)
+									invalidate(costKey);
 								if (payload?.taskGroupsChanged === true) { invalidate(["task-groups",hostId]); return; }
         if (payload?.workQueueChanged === true) { invalidate(["project-work-queue",hostId]); return; }
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
@@ -245,6 +266,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
 									conversationOnly = true;
 								} else if (decoded.type === "session_updated" && sessionId && typeof payload?.interfaceTransitionId !== "string") {
+									if (typeof payload?.isTerminated === "boolean") invalidate(costKey);
 									idOnlySessionUpdate = payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
 									// A chat that is starting or waking leaves "connecting" on a
 									// session update; a ready chat learns nothing from an id-only one.

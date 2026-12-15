@@ -654,6 +654,9 @@ it("keeps group disclosure, section counts, human attention and board navigation
 	const user = userEvent.setup();
 	const props = setup({ workspaces: [], activeSessionId: undefined });
 	props.client.setQueryData(["task-groups", "a", "p"], groupList("Export CSV"));
+	props.client.setQueryData(["task-group-costs", "a", "p", 0, undefined], new Map([
+		["csv", { groupId: "csv", taskCount: 5, reportingTaskCount: 2, reportedCostUsd: 17 }],
+	]));
 	const workspaces = [groupProject("a", [
 		csv("Desktop", { displayStatus: "In review", kanbanColumn: "needs_review" }),
 		csv("API", { displayStatus: "Changes requested", kanbanColumn: "validating" }),
@@ -682,6 +685,8 @@ it("keeps group disclosure, section counts, human attention and board navigation
 		await user.click(screen.getByRole("button", { name: section + " (1)" }));
 		expect(screen.getByRole("button", { name: "Open on board · Export CSV · " + section + " (1)" })).toBeVisible();
 	}
+	expect(open).toHaveAccessibleDescription("Group spend · $17");
+	expect(screen.getAllByText("$17")).toHaveLength(1);
 	expect(screen.getByRole("button", { name: "Help text" })).toBeVisible();
 	expect(toggle).toHaveAttribute("aria-expanded", "false");
 	expect(screen.queryByRole("button", { name: /^(Child|History)$/ })).toBeNull();

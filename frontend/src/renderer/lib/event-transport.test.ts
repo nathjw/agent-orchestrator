@@ -227,6 +227,25 @@ describe("createEventTransport", () => {
 		disconnect();
 	});
 
+	it("refreshes group costs for reconnect, membership, lifecycle and host settings", async () => {
+		connectedHostsMock.mockReturnValue(["box-a", "box-b"]);
+		baseUrlForHostMock.mockImplementation(host => `http://127.0.0.1:4000/${host}`);
+		const client = fakeQueryClient();
+		const disconnect = createEventTransport(client).connect();
+		const remote = EventSourceStub.instances.find(source => source.url.includes("/box-a/"))!;
+		remote.emit("cursor", "0");
+		expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["task-group-costs", "box-a"] }, { cancelRefetch: false });
+		for (const payload of [{ taskGroupChanged: true }, { isTerminated: true }, { isTerminated: false }, { harnessCostsChanged: true }]) {
+			await Promise.resolve();
+			vi.mocked(client.invalidateQueries).mockClear();
+			remote.emit("session_updated", JSON.stringify({ type: "session_updated", projectId: "p", sessionId: "s", payload }));
+			const key = payload.harnessCostsChanged ? ["task-group-costs", "box-a"] : ["task-group-costs", "box-a", "p"];
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: key }, { cancelRefetch: false });
+			expect(client.invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["task-group-costs", "box-b"] }, { cancelRefetch: false });
+		}
+		disconnect();
+	});
+
 	it("rate limits id-only remote session updates and refreshes a chat that is not ready", async () => {
 		vi.useFakeTimers();
 		try {
@@ -249,6 +268,7 @@ describe("createEventTransport", () => {
 			await vi.advanceTimersByTimeAsync(5_000);
 			const listRefreshes = vi.mocked(client.invalidateQueries).mock.calls.filter(([filters]) => JSON.stringify(filters) === JSON.stringify({ queryKey: ["remote-workspaces", "box-a"] }));
 			expect(listRefreshes).toHaveLength(1);
+			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["task-group-costs", "box-a"] }, { cancelRefetch: false });
 			disconnect();
 		} finally { vi.useRealTimers(); }
 	});

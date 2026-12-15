@@ -59,6 +59,7 @@ vi.mock("../lib/api-client", () => ({
 	apiErrorMessage: (error: { message?: string }, fallback: string) => error?.message ?? fallback,
 }));
 vi.mock("../lib/host-clients", () => ({
+	connectionRevisionForHost: () => 1,
 	clientForSessionHost: (hostId: string) => ({ GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args) }),
 	clientForHost: (hostId: string) => ({
 		GET: (...args: unknown[]) => mocks.remoteGet(hostId, ...args),
@@ -480,4 +481,64 @@ it("keeps New task disabled for a named filter until its catalog recovers", asyn
 	expect(mocks.requestNewTask).toHaveBeenCalledWith("shared", "box-a", {
 		groupDraft: { draftId: expect.any(String), group: { id: "csv", revision: 7 } },
 	});
+});
+
+it("keeps total spend across filters and loads archived history only on demand", async () => {
+	const summary = { groupId: "csv", taskCount: 2, reportingTaskCount: 1, reportedCostUsd: 17 };
+	const tasks = [
+		{ taskId: "history", displayName: "Prototype", archived: true, reportedCostUsd: 17 },
+		{ taskId: "worker-1", displayName: "API", archived: false, excludedHarnesses: ["opencode"] },
+	];
+	const costs = vi.fn((host: string, path: string) => {
+		const group = host === "box-b" ? { ...summary, reportedCostUsd: 7 } : summary;
+		return { data: { projectId: "shared", groups: [path.includes("{groupId}") ? { ...group, tasks } : group] } };
+	});
+	mocks.remoteGet.mockImplementation(async (host, path) =>
+		path.endsWith("/costs") ? costs(host, path) : { data: { prs: [] } });
+	const { showHost } = groupedBoard();
+	const select = () => fireEvent.change(screen.getByRole("combobox", { name: "Filter by task group" }), { target: { value: "id:csv" } });
+	select();
+	const spend = await screen.findByRole("button", { name: "Group spend · $17.00" });
+	fireEvent.click(screen.getByRole("button", { name: "Completed (1)" }));
+	expect(spend).toBeVisible();
+	expect(costs).toHaveBeenCalledTimes(1);
+	fireEvent.click(spend);
+	expect(await screen.findByText("Tasks reporting USD · 1 of 2")).toBeVisible();
+	expect(screen.getByText("No reported USD")).toBeVisible();
+	expect(screen.getByText("Excluded · opencode")).toBeVisible();
+	expect(costs).toHaveBeenCalledTimes(2);
+	fireEvent.click(screen.getByRole("button", { name: /Prototype/ }));
+	expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({
+		params: { hostId: "box-a", projectId: "shared", sessionId: "history" },
+	}));
+	showHost("box-b");
+	select();
+	expect(await screen.findByRole("button", { name: "Group spend · $7.00" })).toBeVisible();
+	expect(screen.queryByText(/\$17/)).toBeNull();
+});
+
+it("distinguishes missing reports, delayed usage, failures and empty groups", async () => {
+	const { client } = groupedBoard();
+	let amount: number | undefined;
+	let failed = false;
+	mocks.remoteGet.mockImplementation(async (_host, path) => {
+		if (!path.endsWith("/costs")) return { data: { prs: [] } };
+		if (failed) return { error: {} };
+		return { data: { projectId: "shared", groups: [
+			{ groupId: "empty", taskCount: 0, reportingTaskCount: 0, reportedCostUsd: 0 },
+			{ groupId: "csv", taskCount: 2, reportingTaskCount: amount ? 1 : 0, reportedCostUsd: amount },
+		] } };
+	});
+	const filter = screen.getByRole("combobox", { name: "Filter by task group" });
+	fireEvent.change(filter, { target: { value: "id:csv" } });
+	expect(await screen.findByText("Group spend · No reported USD")).toBeVisible();
+	amount = 0.008;
+	await client.invalidateQueries({ queryKey: ["task-group-costs", "box-a"] });
+	expect(await screen.findByText("Group spend · <$0.01")).toBeVisible();
+	fireEvent.change(filter, { target: { value: "id:empty" } });
+	expect(await screen.findByText("Group spend · $0.00")).toBeVisible();
+	failed = true;
+	await client.invalidateQueries({ queryKey: ["task-group-costs", "box-a"] });
+	expect(await screen.findByText("Group spend · Unavailable")).toBeVisible();
+	expect(screen.queryByText(/\$0.00/)).toBeNull();
 });

@@ -67,6 +67,20 @@ export function taskGroupFixture(navigation) {
         }
         return true;
       }
+      if (path === base + "/costs" || path === base + "/release/costs") {
+        const tasks = [
+          { taskId: "smoke-session", displayName: "API", reportedCostUsd: 10, archived: false },
+          { taskId: "desktop", displayName: "Desktop", reportedCostUsd: 7, archived: false },
+          { taskId: "help", displayName: "Help text", excludedHarnesses: ["opencode"], archived: false },
+          { taskId: "format", displayName: "File format", archived: false },
+          { taskId: "history", displayName: "Prototype", reportedCostUsd: 0, archived: true },
+        ];
+        const summary = { groupId: "release", reportedCostUsd: 17, taskCount: tasks.length, reportingTaskCount: 3 };
+        send({ projectId, groups: path === base + "/costs"
+          ? [summary, { groupId: "empty", taskCount: 0, reportingTaskCount: 0, reportedCostUsd: 0 }]
+          : [{ ...summary, tasks }] });
+        return true;
+      }
       if (path === base && req.method === "GET") {
         send({ groups });
         return true;
@@ -110,7 +124,17 @@ export async function verifyTaskGroups({ app, page, expect, evidence, baseline, 
     await expect(filter).toHaveValue("id:release");
     await expect(task("Login fix")).toHaveCount(0);
     await expect(task("Desktop")).toBeVisible();
+    const spend = board.getByRole("button", { name: "Group spend · $17.00" });
+    await expect(spend).toBeVisible();
+    await expect(open).toHaveAccessibleDescription("Group spend · $17");
     await shot("filtered");
+    await spend.press("Enter");
+    const breakdown = page.getByRole("dialog", { name: "Export CSV" });
+    await expect(breakdown.getByText("Excluded · opencode")).toBeVisible();
+    await expect(breakdown.getByText("Archived", { exact: true })).toBeVisible();
+    await shot("breakdown");
+    await page.keyboard.press("Escape");
+    await expect(spend).toBeFocused();
     const scroll = board.getByTestId("board-horizontal-scroll");
     await scroll.evaluate(node => { node.scrollLeft = 40; });
     await task("API").press("Enter");

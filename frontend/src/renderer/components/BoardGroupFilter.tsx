@@ -4,8 +4,9 @@ import { boardLifecycle, type BoardFilters } from "../lib/board-filters";
 import type { WorkspaceSession } from "../types/workspace";
 import type { Group } from "./TaskGroups";
 
-export function BoardGroupFilter({ groups, filters, sessions, empty, loading, failed, retry, change, archive, children }: {
+export function BoardGroupFilter({ groups, filters, sessions, empty, loading, failed, retry, change, archive, spend, children }: {
 	archive: ReactNode;
+	spend?: ReactNode;
 	children: ReactNode;
 	groups: Group[] | null | undefined;
 	filters: BoardFilters;
@@ -52,6 +53,7 @@ export function BoardGroupFilter({ groups, filters, sessions, empty, loading, fa
 					{label} ({count})
 				</button>;
 			})}
+			{spend}
 			{group !== undefined && archive}
 			<div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>
 			{status && <span role="status">{status}</span>}
