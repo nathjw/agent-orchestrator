@@ -2,6 +2,7 @@ package daemonupdate
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +25,7 @@ type fakeInstaller struct {
 	checks, stages, submits, cleans int
 	stage, check                    func()
 	checkErr                        error
-	failure                         error
+	failure, stageErr               error
 	result                          string
 }
 
@@ -40,7 +41,7 @@ func (f *fakeInstaller) Stage(context.Context, Offer, string) error {
 	if f.stage != nil {
 		f.stage()
 	}
-	return nil
+	return f.stageErr
 }
 func (f *fakeInstaller) Submit(context.Context, Offer, string) error  { f.submits++; return f.failure }
 func (f *fakeInstaller) Result(context.Context, Offer, string) string { return f.result }
@@ -731,4 +732,208 @@ func TestASBProbeQueueTimeoutCannotAuthorizeSwitch(t *testing.T) {
 		require.NoError(t, s.Host(ctx, msg))
 		require.False(t, c.Gate.Enter())
 	})
+}
+
+func TestForceEscalatesOnceAndPreservesPolicy(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		t.Run(fmt.Sprintf("auto=%t", auto), func(t *testing.T) {
+			ctx := t.Context()
+			c, f := setup(t)
+			var probes int
+			c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+				probes++
+				report(domain.UpdateBlocker{Kind: "terminal-live"})
+				report(domain.UpdateBlocker{Kind: "turn"})
+				report(domain.UpdateBlocker{Kind: "unknown"})
+			}
+			s := start(t, c)
+			tag := f.offer.Tag
+			idle := s.Status().ForceToken
+			if auto {
+				require.NoError(t, s.Request(ctx, "host", "policy", tag, &auto))
+			} else {
+				require.NoError(t, s.Request(ctx, "host", "apply", tag, nil))
+			}
+			s.step(ctx)
+			before := s.Status()
+			require.Equal(t, "deferred", before.Phase)
+			require.Equal(t, auto, before.Automatic)
+			require.NotEmpty(t, before.ForceToken)
+			require.NotEqual(t, idle, before.ForceToken)
+			require.ErrorIs(t, s.Force(ctx, "host", "x", tag, idle), ErrConflict)
+			require.ErrorIs(t, s.Force(ctx, "other", "x", tag, before.ForceToken), ErrConflict)
+			require.ErrorIs(t, s.Force(ctx, "host", "x", "v2.0.0", before.ForceToken), ErrConflict)
+			require.ErrorIs(t, s.Force(ctx, "host", before.RequestID, tag, before.ForceToken), ErrConflict)
+			require.ErrorIs(t, s.Force(ctx, "host", "x", tag, ""), ErrInvalid)
+			force := func(id string) error { return s.Force(ctx, "host", id, tag, before.ForceToken) }
+			replies := make(chan error, 2)
+			for _, id := range []string{"clientA", "clientB"} {
+				go func() { replies <- force(id) }()
+			}
+			require.ElementsMatch(t, []error{nil, ErrConflict}, []error{<-replies, <-replies})
+			confirmed := s.Status()
+			require.True(t, confirmed.Forced)
+			require.Equal(t, auto, confirmed.Auto)
+			require.False(t, confirmed.Automatic)
+			require.Equal(t, before.Transaction, confirmed.Transaction)
+			require.Equal(t, before.WaitingSince, confirmed.WaitingSince)
+			require.Empty(t, confirmed.ForceToken)
+			require.Empty(t, confirmed.Reason)
+			require.Nil(t, confirmed.Observation)
+			s.Inspect(ctx)
+			c.Gate = new(dispatch.Gate)
+			var err error
+			s, err = New(ctx, c)
+			require.NoError(t, err)
+			require.NoError(t, force(confirmed.RequestID))
+			require.ErrorIs(t, s.Request(ctx, "host", confirmed.RequestID, tag, nil), ErrConflict)
+			require.True(t, c.Gate.Enter())
+			f.failure = errors.New("lost worker reply")
+			s.step(ctx)
+			require.Equal(t, 1, probes)
+			require.Equal(t, 1, f.stages)
+			require.Equal(t, 1, f.submits)
+			require.Equal(t, "switching", s.Status().Phase)
+			require.False(t, c.Gate.Enter())
+			c.Gate.Leave()
+			require.NoError(t, force(confirmed.RequestID))
+			require.ErrorIs(t, force("second"), ErrConflict)
+			f.result = "recovery-required"
+			s.step(ctx)
+			require.False(t, c.Gate.Enter())
+			f.result = "rolled-back"
+			s.step(ctx)
+			require.True(t, c.Gate.Enter())
+			c.Gate.Leave()
+			require.NoError(t, force(confirmed.RequestID))
+			require.ErrorIs(t, force("stale"), ErrConflict)
+			s.step(ctx)
+			require.Equal(t, "rolled-back", s.Status().LastResult)
+			require.False(t, s.Status().Forced)
+			require.Equal(t, auto, s.Status().Auto)
+			require.Equal(t, 1, f.submits)
+		})
+	}
+}
+
+func TestForceAvailableOfferStillRequiresVerification(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	c.Blockers = nil
+	s := start(t, c)
+	token := s.Status().ForceToken
+	f.stageErr = ErrConflict
+	require.NoError(t, s.Force(ctx, "host", "decision", f.offer.Tag, token))
+	s.step(ctx)
+	st := s.Status()
+	require.Equal(t, "verification-failed", st.LastResult)
+	require.Contains(t, st.LastFailure, "release changed")
+	require.NotEqual(t, token, st.ForceToken)
+	require.False(t, st.Forced)
+	require.NoError(t, s.Force(ctx, "host", "decision", f.offer.Tag, token))
+	require.ErrorIs(t, s.Force(ctx, "host", "new", f.offer.Tag, token), ErrConflict)
+	require.NoError(t, s.Request(ctx, "host", "ordinary", f.offer.Tag, nil))
+	s.step(ctx)
+	require.Equal(t, "Activity unknown", s.Status().Reason)
+	require.Equal(t, 1, f.stages)
+	require.Zero(t, f.submits)
+}
+
+func TestForceDuringFirstActivityProbe(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	var s *Service
+	c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+		require.NoError(t, s.Force(ctx, "host", "override", f.offer.Tag, s.Status().ForceToken))
+		report(domain.UpdateBlocker{Kind: "terminal-unknown"})
+	}
+	s = start(t, c)
+	require.NoError(t, s.Request(ctx, "host", "ordinary", f.offer.Tag, nil))
+	s.step(ctx)
+	require.True(t, s.Status().Forced)
+	require.Equal(t, 1, f.submits)
+	require.False(t, c.Gate.Enter())
+}
+
+func TestForceBindsSameTagSelectionAndReportsASBFailure(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	c.Mode, c.Installer = ASB, nil
+	s := start(t, c)
+	feed := testFeed(f.offer.Tag)
+	publish := HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}
+	require.NoError(t, s.Host(ctx, publish))
+	stale := s.Status().ForceToken
+	feed.Targets[0].SHA256 = strings.Repeat("d", 64)
+	require.NoError(t, s.Host(ctx, publish))
+	require.ErrorIs(t, s.Force(ctx, c.HostID, "old", feed.Tag, stale), ErrConflict)
+	token := s.Status().ForceToken
+	require.NoError(t, s.Force(ctx, c.HostID, "fresh", feed.Tag, token))
+	msg := HostMessage{HostID: c.HostID, Action: "result", Tag: feed.Tag, Transaction: s.Status().Transaction, Result: "failed", Failure: "raw host message"}
+	require.ErrorIs(t, s.Host(ctx, msg), ErrInvalid)
+	require.True(t, s.Status().Forced)
+	msg.Failure = "selection"
+	require.NoError(t, s.Host(ctx, msg))
+	require.NoError(t, s.Host(ctx, msg))
+	require.Contains(t, s.Status().LastFailure, "Check for updates again")
+	require.False(t, s.Status().Forced)
+	require.NoError(t, s.Force(ctx, c.HostID, "fresh", feed.Tag, token))
+	require.Equal(t, "idle", s.Status().Phase)
+}
+
+type failFirstResultStore struct {
+	Store
+	writes int
+}
+
+func (s *failFirstResultStore) SaveDaemonUpdate(ctx context.Context, host, raw, id, fp string) error {
+	var st State
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		return err
+	}
+	if st.LastResult != "" {
+		s.writes++
+		if s.writes == 1 {
+			return errors.New("disk full")
+		}
+	}
+	return s.Store.SaveDaemonUpdate(ctx, host, raw, id, fp)
+}
+
+func TestRetryPreparationFailureAfterStoreRecovers(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			ctx := t.Context()
+			c, f := setup(t)
+			store := &failFirstResultStore{Store: c.Store}
+			c.Store = store
+			s := start(t, c)
+			if force {
+				require.NoError(t, s.Force(ctx, c.HostID, "forced", f.offer.Tag, s.Status().ForceToken))
+			} else {
+				require.NoError(t, s.Request(ctx, c.HostID, "manual", f.offer.Tag, nil))
+			}
+			tx := s.Status().Transaction
+			f.stageErr = ErrConflict
+			s.step(ctx)
+			require.Equal(t, 1, store.writes)
+			require.Equal(t, 1, f.cleans, "free staging space even if the result write fails")
+			require.Equal(t, "preparing", s.Status().Phase)
+			f.stageErr = nil // A repeated stage would now succeed and install.
+			s.step(ctx)
+			require.Equal(t, 2, store.writes)
+			require.Equal(t, "idle", s.Status().Phase)
+			require.Equal(t, 1, f.cleans)
+			require.Equal(t, 1, f.stages)
+			require.Zero(t, f.submits)
+			restarted, err := New(ctx, c)
+			require.NoError(t, err)
+			st := restarted.Status()
+			require.Equal(t, tx, st.Transaction)
+			require.Equal(t, "verification-failed", st.LastResult)
+			require.Equal(t, stageFailure(ErrConflict), st.LastFailure)
+			require.False(t, st.Forced)
+			require.NoError(t, restarted.Request(ctx, c.HostID, "later", f.offer.Tag, nil))
+		})
+	}
 }

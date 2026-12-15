@@ -15,6 +15,7 @@ type HostMessage struct {
 	Feed        *Feed  `json:"feed,omitempty"`
 	Transaction string `json:"transaction,omitempty"`
 	Tag         string `json:"tag,omitempty"`
+	Failure     string `json:"failure,omitempty"`
 	Result      string `json:"result,omitempty"`
 }
 
@@ -65,7 +66,7 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 		}
 		s.notify()
 		return nil
-	case "claim", "result":
+	case "staging", "claim", "result":
 		if m.Transaction == "" || m.Transaction != st.Transaction || m.Tag == "" {
 			return ErrConflict
 		}
@@ -75,11 +76,38 @@ func (s *Service) Host(ctx context.Context, m HostMessage) error {
 		if !st.pending() || m.Tag != st.Offered.Tag {
 			return ErrConflict
 		}
+		if m.Action == "staging" {
+			if !st.Forced || st.Phase != "pending" {
+				return ErrConflict
+			}
+			st.Reason = "ASB scheduler picked up the request. Waiting for the host to verify and stage the release."
+			return s.save(ctx, st, "", "")
+		}
 		if m.Action == "claim" {
 			if st.Phase == "switching" {
 				return ErrConflict
 			}
 			return s.claimLocked(ctx)
+		}
+		if m.Failure != "" {
+			if !st.Forced || st.Phase != "pending" || m.Result != "failed" {
+				return ErrConflict
+			}
+			// Only receive fixed categories, never host errors or credentials.
+			var cause string
+			switch m.Failure {
+			case "selection":
+				cause = "ASB could not confirm a current published offer. Check for updates again."
+			case "lookup":
+				cause = "ASB could not fetch the release. Check host GitHub access and release availability."
+			case "changed":
+				cause = "Release metadata changed on ASB. Check for updates again."
+			case "stage":
+				cause = "ASB staging failed. Check bundle verification, guest SSH and disk space."
+			default:
+				return ErrInvalid
+			}
+			return s.finishWithFailureLocked(ctx, m.Result, cause)
 		}
 		switch m.Result {
 		case "ready":

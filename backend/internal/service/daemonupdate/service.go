@@ -68,13 +68,19 @@ type State struct {
 	Auto                     bool
 	Phase, Reason            string
 	RequestID, Transaction   string
-	Automatic                bool
+	Automatic, Forced        bool
+	ForceToken               string
+	LastFailure              string
 	LastResult, LastTag      string
 	FinishedAt               int64
 	WaitingSince, DecisionAt int64
 	// Live diagnostics are deliberately absent from the durable policy blob.
 	// A restart retains the last installer decision, never a stale live inventory.
 	Observation *Observation `json:"-"`
+
+	// A failed preparation can outlive a failed status write. Retain only
+	// the outcome so a retry uses the latest policy for this transaction.
+	preparationResult, preparationFailure string
 }
 
 const idleRetry = time.Minute
@@ -103,8 +109,9 @@ func (st State) pending() bool {
 	return st.Phase == "pending" || st.Phase == "deferred" || st.Phase == "preparing" || st.Phase == "switching"
 }
 func (st *State) finish(result string, now time.Time) {
+	st.preparationResult, st.preparationFailure = "", ""
 	st.LastResult, st.LastTag, st.FinishedAt = result, st.Offered.Tag, now.UnixMilli()
-	st.Phase, st.Reason = "idle", ""
+	st.Phase, st.Reason, st.Forced, st.LastFailure = "idle", "", false, ""
 	st.WaitingSince, st.DecisionAt, st.Observation = 0, 0, nil
 	if result == "ready" || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
 		st.Offered = Offer{}
@@ -191,6 +198,16 @@ func New(ctx context.Context, c Config) (*Service, error) {
 }
 
 func (s *Service) save(ctx context.Context, st State, id, fp string) error {
+	// Consent belongs to one exact selection and waiting transaction. Rotate
+	// even when a failed or cancelled attempt leaves the same tag available.
+	switch {
+	case st.Forced || st.Mode == Pinned || st.Offered.Tag == "" ||
+		(st.Phase != "idle" && st.Phase != "pending" && st.Phase != "deferred"):
+		st.ForceToken = ""
+	case st.ForceToken == "" || st.Offered != s.state.Offered ||
+		st.Transaction != s.state.Transaction || st.pending() != s.state.pending():
+		st.ForceToken = uuid.NewString()
+	}
 	buf, err := json.Marshal(st)
 	if err != nil {
 		return err
@@ -224,32 +241,41 @@ func (s *Service) notify() {
 // Request accepts either a manual update (nil policy) or a policy change.
 // Retries return current state, even if the original offer has since gone.
 func (s *Service) Request(ctx context.Context, host, id, tag string, policy *bool) error {
-	return s.request(ctx, host, id, tag, policy, false)
+	action := "apply"
+	if policy != nil {
+		action = "disable"
+		if *policy {
+			action = "enable"
+		}
+	}
+	return s.request(ctx, host, id, tag, action, "")
+}
+
+// Force consumes the paired user's confirmation for this selection once.
+func (s *Service) Force(ctx context.Context, host, id, tag, token string) error {
+	if token == "" {
+		return ErrInvalid
+	}
+	return s.request(ctx, host, id, tag, "force", token)
 }
 
 // CheckNow queues discovery on the responsible machine. It never creates
 // an installation transaction or changes the idle policy.
 func (s *Service) CheckNow(ctx context.Context, host, id string) error {
-	return s.request(ctx, host, id, "", nil, true)
+	return s.request(ctx, host, id, "", "check", "")
 }
 
-func (s *Service) request(ctx context.Context, host, id, tag string, policy *bool, check bool) error {
+func (s *Service) request(ctx context.Context, host, id, tag, action, token string) error {
 	if !requestPattern.MatchString(id) {
 		return ErrInvalid
 	}
 	if host != s.cfg.HostID {
 		return ErrConflict
 	}
-	action := "apply"
-	if check {
-		action = "check"
-	} else if policy != nil {
-		action = "disable"
-		if *policy {
-			action = "enable"
-		}
-	}
 	fp := action + "/" + tag
+	if action == "force" {
+		fp += "/" + token
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	seen, err := s.cfg.Store.DaemonUpdateRequest(ctx, host, id)
@@ -263,21 +289,35 @@ func (s *Service) request(ctx context.Context, host, id, tag string, policy *boo
 		return ErrConflict
 	}
 	st := s.state
-	if st.Mode == Pinned || st.Phase == "switching" || (!check && st.Offered.Tag != tag) {
+	if st.Mode == Pinned || st.Phase == "switching" || (action != "check" && st.Offered.Tag != tag) {
 		return ErrConflict
 	}
-	if check {
+	switch action {
+	case "check":
 		if st.pending() {
 			return ErrConflict
 		}
 		st.CheckQueued = true
-	} else if policy == nil {
-		if st.pending() || tag == "" || !stable(tag) || semver.Compare(tag, st.Current) <= 0 {
+	case "apply", "force":
+		if !stable(tag) || semver.Compare(tag, st.Current) <= 0 {
 			return ErrConflict
 		}
-		st.begin(id, false, s.cfg.Now())
-	} else {
-		st.Auto = *policy
+		if action == "force" && (token != st.ForceToken || id == st.RequestID || id == st.Transaction) {
+			return ErrConflict
+		}
+		if !st.pending() {
+			st.begin(id, false, s.cfg.Now())
+		} else if action == "force" && (st.Phase == "pending" || st.Phase == "deferred") {
+			// Keep the transaction ASB may already be staging. The explicit
+			// request now owns it, independently of subsequent policy changes.
+			st.RequestID, st.Automatic = id, false
+			st.Phase, st.Reason, st.DecisionAt, st.Observation = "pending", "", 0, nil
+		} else {
+			return ErrConflict
+		}
+		st.Forced = action == "force"
+	case "enable", "disable":
+		st.Auto = action == "enable"
 		if !st.Auto && st.pending() && st.Automatic {
 			st.finish("cancelled", s.cfg.Now())
 		}
@@ -322,6 +362,14 @@ func (s *Service) Run(ctx context.Context) {
 func (s *Service) step(ctx context.Context) {
 	st := s.Status()
 	if st.Mode == Pinned {
+		return
+	}
+	if st.Phase == "preparing" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.state.Transaction == st.Transaction && s.state.preparationResult != "" {
+			_ = s.finishWithFailureLocked(ctx, s.state.preparationResult, s.state.preparationFailure)
+		}
 		return
 	}
 	if st.Phase == "switching" {
@@ -417,14 +465,20 @@ func (s *Service) schedule(ctx context.Context) (State, error) {
 }
 
 func (s *Service) apply(ctx context.Context, st State) {
-	observation := s.evaluate(ctx, false)
+	var observation *Observation
+	if !st.Forced {
+		observation = s.evaluate(ctx, false)
+	}
 	s.mu.Lock()
-	if !s.state.pending() || s.state.Transaction != st.Transaction {
+	if (s.state.Phase != "pending" && s.state.Phase != "deferred") || s.state.Transaction != st.Transaction {
 		s.mu.Unlock()
 		return
 	}
 	st = s.state
-	st.record(observation)
+	// Escalation can race a probe already in progress.
+	if !st.Forced {
+		st.record(observation)
+	}
 	if st.Reason != "" {
 		_ = s.save(ctx, st, "", "")
 		s.mu.Unlock()
@@ -446,11 +500,15 @@ func (s *Service) apply(ctx context.Context, st State) {
 		return
 	}
 	if err != nil {
-		_ = s.finishLocked(ctx, "verification-failed")
+		_ = s.finishWithFailureLocked(ctx, "verification-failed", stageFailure(err))
 		return
 	}
 	if err = s.claimLocked(ctx); err != nil {
-		s.cfg.Installer.Clean(st.Transaction)
+		if s.state.Phase == "preparing" {
+			_ = s.finishWithFailureLocked(ctx, "failed", "Cannot claim maintenance. Check dispatch and daemon storage before retrying.")
+		} else {
+			s.cfg.Installer.Clean(st.Transaction)
+		}
 		return
 	}
 	// Submission and completion are separate. Even a lost reply may mean
@@ -469,7 +527,7 @@ func (s *Service) apply(ctx context.Context, st State) {
 // the installer's last decision or wake either scheduler.
 func (s *Service) Inspect(ctx context.Context) {
 	st := s.Status()
-	if st.Phase != "pending" && st.Phase != "deferred" {
+	if st.Forced || (st.Phase != "pending" && st.Phase != "deferred") {
 		return
 	}
 	probe, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -477,7 +535,7 @@ func (s *Service) Inspect(ctx context.Context) {
 	obs := s.evaluate(probe, false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx.Err() != nil || s.state.Transaction != st.Transaction || s.state.Phase != st.Phase || s.state.DecisionAt != st.DecisionAt {
+	if ctx.Err() != nil || s.state.Forced || s.state.Transaction != st.Transaction || s.state.Phase != st.Phase || s.state.DecisionAt != st.DecisionAt {
 		return
 	}
 	// Probes run serially but can publish in either order after releasing
@@ -544,12 +602,20 @@ func (s *Service) claimLocked(ctx context.Context) error {
 	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
 		return ErrConflict
 	}
-	st.record(s.evaluate(ctx, true))
-	if st.Reason != "" {
-		if err := s.save(ctx, st, "", ""); err != nil {
-			return err
+	if st.Forced {
+		drain, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if !s.cfg.Gate.Takeover(drain) {
+			return ErrConflict
 		}
-		return ErrConflict
+	} else {
+		st.record(s.evaluate(ctx, true))
+		if st.Reason != "" {
+			if err := s.save(ctx, st, "", ""); err != nil {
+				return err
+			}
+			return ErrConflict
+		}
 	}
 	st.Previous, st.SubmitFailed = s.cfg.Installed, false
 	st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
@@ -576,16 +642,30 @@ func (s *Service) requireRecoveryLocked(ctx context.Context) error {
 }
 
 func (s *Service) finishLocked(ctx context.Context, result string) error {
+	return s.finishWithFailureLocked(ctx, result, "")
+}
+
+func (s *Service) finishWithFailureLocked(ctx context.Context, result, failure string) error {
 	st := s.state
 	switching := st.Phase == "switching"
+	preparing := st.Phase == "preparing"
+	if preparing && st.preparationResult == "" {
+		// No worker owns these files. Free space before attempting the
+		// status write, including when staging filled the disk.
+		s.cfg.Installer.Clean(st.Transaction)
+	}
 	st.finish(result, s.cfg.Now())
+	st.LastFailure = failure
 	if err := s.save(ctx, st, "", ""); err != nil {
+		if preparing {
+			s.state.preparationResult, s.state.preparationFailure = result, failure
+		}
 		return err
 	}
 	if switching {
 		s.cfg.Gate.Resume()
 	}
-	if s.cfg.Installer != nil {
+	if !preparing && s.cfg.Installer != nil {
 		s.cfg.Installer.Clean(st.Transaction)
 	}
 	return nil

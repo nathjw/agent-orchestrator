@@ -465,7 +465,7 @@ if (blockerFocus) {
 	const evaluatedAt = Date.parse("2026-12-15T10:10:58+10:00");
 	const owner = { projectId: "smoke-project", sessionState: "exited", terminated: true, evaluatedAt };
 	Object.assign(daemonUpdates, {
-		requestId: "manual", phase: "deferred", reason: "Review in progress", autoUpdateWhenIdle: false,
+		requestId: "manual", phase: "deferred", forceToken: "waiting", reason: "Review in progress", autoUpdateWhenIdle: false,
 		checkedAt: evaluatedAt - 1_862_000, waitingSince: evaluatedAt - 1_800_000, decisionAt: evaluatedAt - 90_000,
 		idleCheckedAt: evaluatedAt, hostTime: evaluatedAt, nextCheckAt: undefined,
 		blockers: [
@@ -498,7 +498,7 @@ const server = createServer(async (req, res) => {
 	if (daemonUpdates && path === "/api/v1/daemon-update") {
 		assert.equal(req.headers["x-ao-expected-host-id"], daemonUpdates.hostId);
 		if (req.method === "POST") {
-			const { hostId, action, offeredTag, requestId } = await readBody(req);
+			const { hostId, action, offeredTag, requestId, forceToken } = await readBody(req);
 			assert.equal(hostId, daemonUpdates.hostId);
 			assert.ok(requestId);
 			if (action === "check") {
@@ -508,6 +508,12 @@ const server = createServer(async (req, res) => {
 				return send(daemonUpdates);
 			}
 			assert.equal(offeredTag, daemonUpdates.offeredTag);
+			if (action === "force") {
+				assert.equal(forceToken, "waiting");
+				assert.equal(daemonUpdates.requestId, "manual");
+				Object.assign(daemonUpdates, { requestId, forced: true, forceToken: undefined, phase: "pending", reason: "" });
+				return send(daemonUpdates);
+			}
 			if (action === "disable-auto") {
 				if (!lostPolicyRequest) {
 					lostPolicyRequest = requestId;
@@ -1347,6 +1353,19 @@ try {
 				await dialog.getByRole("button", { name: "Refresh status" }).click();
 				await expect(dialog).toContainText("No blockers found");
 				await capture("retry");
+				const force = dialog.getByRole("button", { name: "Force update", exact: true });
+				await force.click();
+				const confirm = page.getByRole("dialog", { name: "Force update on ASB smoke?" });
+				await expect(confirm).toContainText("v2.0.0");
+				await confirm.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+				await capture("confirmation");
+				await confirm.getByRole("button", { name: "Cancel" }).click();
+				assert.equal(daemonUpdates.requestId, "manual");
+				await force.click();
+				await confirm.getByRole("button", { name: "Force update" }).click();
+				await expect(dialog).toContainText("next ASB scheduler pass");
+				assert.equal(daemonUpdates.autoUpdateWhenIdle, false);
+				await capture("forced");
 			}
 			assert.deepEqual(errors, []);
 			console.log(JSON.stringify({ scope: "daemon blockers", baseline, evidence, osSandbox: sandbox.enabled }));

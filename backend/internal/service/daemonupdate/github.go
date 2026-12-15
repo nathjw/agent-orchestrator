@@ -149,10 +149,32 @@ func (b *bare) Check(ctx context.Context) (Offer, error) {
 	return sel.offer, err
 }
 
+var errDownload = errors.New("release download failed")
+
+// Keep raw filesystem paths and subprocess output on the host.
+func stageFailure(err error) string {
+	var pathErr *os.PathError
+	switch {
+	case errors.Is(err, ErrConflict):
+		return "The published release changed. Check for updates again before retrying."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Release staging timed out. Check host connectivity and disk performance."
+	case errors.As(err, &pathErr):
+		return "Cannot write staging files. Check disk space and installation permissions."
+	case errors.Is(err, errDownload):
+		return "Release download failed. Check GitHub access and release assets on the host."
+	default:
+		return "Release metadata or archive verification failed. Check the published files and installed verifier."
+	}
+}
+
 func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 	sel, err := resolve(ctx, b.fetch)
 	if err != nil {
-		return err
+		if errors.Is(err, ErrInvalid) {
+			return err
+		}
+		return errors.Join(errDownload, err)
 	}
 	if sel.offer != o {
 		return ErrConflict
@@ -176,7 +198,7 @@ func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 		w := &limitedWriter{file, limit}
 		err = b.fetch(ctx, fmt.Sprintf("/assets/%d", sel.assets[name]), true, w)
 		if err = errors.Join(err, file.Close()); err != nil {
-			return err
+			return errors.Join(errDownload, err)
 		}
 		if name == o.archive() && w.remaining != 0 {
 			return ErrInvalid

@@ -34,17 +34,23 @@ function validBlocker(row: UpdateBlocker) {
 			.every(value => value === undefined || typeof value === "string");
 }
 
+export function canForce(status: UpdateStatus) {
+	return Boolean(status.forceToken && status.offeredTag && !status.forced && status.mode !== "pinned" &&
+		["idle", "pending", "deferred"].includes(status.phase));
+}
+
 function valid(status: UpdateStatus) {
 	return ["systemd", "asb", "pinned"].includes(status.mode) &&
 		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
 		typeof status.installedTag === "string" && typeof status.offeredTag === "string" &&
+		(status.forced === undefined || typeof status.forced === "boolean") &&
 		typeof status.autoUpdateWhenIdle === "boolean" && typeof status.automatic === "boolean" &&
 		(status.checkState === undefined || ["idle", "checking", "queued"].includes(status.checkState)) &&
 		[status.nextCheckAt, status.waitingSince, status.decisionAt, status.hostTime, status.idleCheckedAt, status.nextIdleRetryAt]
 			.every(value => value === undefined || Number.isFinite(value)) &&
 		(status.blockers === undefined || Array.isArray(status.blockers) && status.blockers.every(validBlocker)) &&
 		Number.isFinite(status.checkedAt) && Number.isFinite(status.finishedAt) &&
-		[status.reason, status.checkError, status.requestId, status.lastTag, status.lastResult]
+		[status.reason, status.checkError, status.forceToken, status.lastFailure, status.requestId, status.lastTag, status.lastResult]
 			.every(value => value === undefined || typeof value === "string");
 }
 
@@ -107,10 +113,14 @@ export class DaemonUpdates {
 			return;
 		}
 		if (action === "apply" && (status.phase !== "idle" || !status.offeredTag)) return;
+		if (action === "force" && !canForce(status)) return;
 		const offeredTag = status.offeredTag;
 		const previous = this.uncertain;
 		if (previous && (previous.action !== action || previous.offeredTag !== offeredTag)) return;
-		const body = previous ?? { hostId: this.hostId, action, offeredTag, requestId: crypto.randomUUID() };
+		const body = previous ?? {
+			hostId: this.hostId, action, offeredTag, requestId: crypto.randomUUID(),
+			...(action === "force" && { forceToken: status.forceToken }),
+		};
 		this.uncertain = body;
 		this.publish({ ...this.state, sending: true, feedback: undefined });
 		void this.load(body);
@@ -125,9 +135,11 @@ export class DaemonUpdates {
 	private accept(data: UpdateStatus, acknowledged: boolean) {
 		const pending = this.uncertain;
 		const active = data.phase !== "idle";
-		const applied = pending?.action === "apply" && data.requestId === pending.requestId;
+		const applied = (pending?.action === "apply" || pending?.action === "force") && data.requestId === pending.requestId;
 		if (pending) {
-			const resolved = pending.action === "apply" ? applied || active
+			// A pre-existing pending request does not acknowledge a lost escalation.
+			const resolved = pending.action === "force" ? applied || pending.forceToken !== data.forceToken
+				: pending.action === "apply" ? applied || active
 				: data.autoUpdateWhenIdle === (pending.action === "enable-auto");
 			if (acknowledged || resolved || pending.offeredTag !== data.offeredTag) this.uncertain = undefined;
 		}
