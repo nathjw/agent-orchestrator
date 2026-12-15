@@ -318,11 +318,6 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		if err != nil {
 			return err
 		}
-		if op.Reason == "review_merged" {
-			if err := validateReviewArchive(ctx, q, domain.SessionID(op.TaskID)); err != nil {
-				return err
-			}
-		}
 		if transition.RequireStopped {
 			stopped, err := q.TaskOperationMembersStopped(ctx, gen.TaskOperationMembersStoppedParams{OperationID: id, TaskID: domain.SessionID(op.TaskID)})
 			if err != nil {
@@ -331,23 +326,31 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
 			}
-			if op.Command == string(domain.TaskComplete) {
-				// A sibling can breach after reservation. Once every generation
-				// is confirmed stopped, retire just this completion attempt so
-				// the budget owner can collect its own shutdown evidence. Keep
-				// uncertain stops in recovery and leave the task lifecycle open.
-				blocked, err = q.TaskCostBlocked(ctx, domain.SessionID(op.TaskID))
-				if err != nil {
-					return err
-				}
-				if blocked {
-					_, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{
-						ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed),
-						Error: domain.ErrTaskCostLimitReached.Error(), UpdatedAt: now,
-					})
-					return err
-				}
+		}
+		// A sibling can breach after reservation. Review readiness also
+		// checks the budget, so retire these attempts before that broader
+		// check can strand their ownership. A completed review needs no
+		// further stops to archive. Other transitions must prove every
+		// required generation stopped above before relinquishing ownership.
+		if op.Command == string(domain.TaskComplete) || (op.Command == string(domain.TaskArchive) && op.Reason == "review_merged") {
+			blocked, err = q.TaskCostBlocked(ctx, domain.SessionID(op.TaskID))
+			if err != nil {
+				return err
 			}
+			if blocked {
+				_, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{
+					ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed),
+					Error: domain.ErrTaskCostLimitReached.Error(), UpdatedAt: now,
+				})
+				return err
+			}
+		}
+		if op.Reason == "review_merged" {
+			if err := validateReviewArchive(ctx, q, domain.SessionID(op.TaskID)); err != nil {
+				return err
+			}
+		}
+		if transition.RequireStopped {
 			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
 				if op.Command == string(domain.TaskHold) {
 					// Also invalidate queue snapshots captured while stops were settling.
