@@ -20,6 +20,7 @@ import (
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	reviewsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/review"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
@@ -179,7 +180,7 @@ func TestTaskStopAndArchiveSettlesReviewerWithoutArchivingHistory(t *testing.T) 
 	require.Empty(t, domain.UpdateReason(activity.blockers(ctx)))
 }
 
-func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
+func TestStoppedReviewerUnblocksNormalClaimAfterRestart(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	func() {
 		m, st, _, worker := stoppedReviewFixture(t, dir)
@@ -202,12 +203,11 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 	probe := &updateProbe{}
 	activity := updateActivity{store: st, chat: chat, jobs: probe, runtime: probe, auth: probe}
 	activity.reconciled.Store(true)
-	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: st, Gate: new(dispatch.Gate), Blockers: activity.collectBlockers})
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: st, Gate: new(dispatch.Gate), Blockers: activity.collectBlockers})
 	require.NoError(t, err)
-	feed := guestUpdateFeed()
-	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
-	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
-	require.ErrorIs(t, u.Host(ctx, claim), daemonupdate.ErrConflict)
+	u.Step(ctx)
+	require.NoError(t, u.Request(ctx, "guest", "manual", u.Status().Offered.Tag, nil))
+	u.Step(ctx)
 	require.Equal(t, "Review in progress", u.Status().Reason)
 	owners, err := st.DaemonUpdateChatOwners(ctx)
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 		}
 	}
 	require.Empty(t, domain.UpdateReason(activity.blockers(ctx)))
-	require.NoError(t, u.Host(ctx, claim))
+	u.Step(ctx)
 	require.Equal(t, "switching", u.Status().Phase)
 }
 

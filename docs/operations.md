@@ -30,7 +30,7 @@ Deployment changes a running service and is separate from build validation. Back
 ./deploy-local-daemon.sh --bundle /path/to/bundle.tar.gz
 ```
 
-ASB deployment requires the configured ASB CLI. The local updater supports an **existing** Linux x64 installation under `~/.ao/local-host`, with its service unit and runtime layout already configured; it is not a fresh-install wizard. Its default build can reuse matching runtime inputs or use Docker. A supplied bundle needs its adjacent checksum file.
+Use ASB deployment for pinned development sandboxes only. It cannot replace an Orchestrator-managed installation. The local updater supports an **existing** Linux x64 installation under `~/.ao/local-host`, with its service unit and runtime layout already configured; it is not a fresh-install wizard. Its default build can reuse matching runtime inputs or use Docker. A supplied bundle needs its adjacent checksum file.
 
 The local updater validates the archive and runtime before stopping the daemon, backs up SQLite/settings/pairing state, activates an immutable release, and checks the executable and authenticated endpoint. Automatic rollback is permitted only when schema compatibility matches. A schema-changing failure leaves the service stopped and prints the matching backup path; do not run an older executable against a newer schema.
 
@@ -95,22 +95,21 @@ switches. `recovery-required` or an interrupted phase needs
 refusals and no-ops can leave the prior status intact. A missing worker or
 lost connection alone cannot establish success.
 
-### ASB
+### Persistent sandbox installation
 
-Keep GitHub access and the authoritative deployment receipt on the ASB host.
-Use the Python functions below from trusted tooling. They do not install units.
+The Linux guest runs the same `ao-host.service` and update helper. Its installation
+root is `/data/.config/harness/orchestrator`. The launcher retains the original
+`data/` and `~/.ao/running.json` locations. The authenticated endpoint remains
+available through the existing tunnel. Release discovery and downloads use the
+guest's GitHub CLI. If the guest lacks repository access, the check fails.
 
-- `scripts/release_feed.py` exposes `verify_daemon_download(bundle, tag, sha256, installed=None)`.
-  Pass a `Path`, the selected tag and digest and optionally the current tag for
-  downgrade checks. It returns the verified embedded build identity or raises.
-  Forward the same archive and checksum through the existing ASB bundle path.
-- In the guest, `resources/install/local-daemon.py` exposes
-  `backup_data(data, previous, planned)` for a stopped daemon. Supply absolute
-  data and previous release paths plus a JSON-safe plan without credentials.
-  It returns the integrity-checked backup directory. After ASB starts and
-  checks readiness, call `verify_pairings(data, saved)` with that directory.
-  It raises if the host identity, listener configuration or device credentials
-  changed. ASB owns locking, activation and recovery.
+Upgrade to the matching harness and sandbox CLI after a compatible stable release
+and installer are available. Finish any outstanding host-managed switch with
+the previous CLI first. When idle, open the harness once. It removes the old
+scheduled task, stops the old system service and provisions the user service.
+The installer backs up existing state and verifies pairing. Future launches
+reuse the guest's current release, including after VM recreation with the
+workspace disk retained. Keep local builds pinned in separate sandboxes.
 
 ## Managing daemon updates
 
@@ -130,11 +129,13 @@ only the client.
   the lookup. On a desktop using private downloads, unlock the OS keyring
   and run `gh auth login --hostname github.com`. For public downloads,
   verify network access to GitHub and check API rate limits.
-- **Update now** requests the displayed release from that paired daemon. It
-  waits for idle, as do automatic requests. You can keep using other hosts.
-- **Force update** in a version notice or **Remote hosts** installs the
-  offered version once without waiting for idle. Use it for an available
-  release or a waiting manual or automatic request. Save work first. The
+- **Update when idle** downloads and verifies the displayed version once.
+  The daemon keeps the download while waiting. **Cancel update** withdraws
+  this request and clears the download. The same release then needs a new
+  manual decision. Future releases still follow the saved policy.
+- **Update now** skips the idle check once. Use it for an available
+  release, during download or while waiting for idle. The request reuses any
+  download in progress. Save work first. The
   restart can interrupt running agents, terminals and jobs and lose unsaved
   work. Confirm the host, address and version. **Cancel** sends no request.
   A pending automatic update becomes a manual installation of the same
@@ -142,11 +143,6 @@ only the client.
 - **Auto-update when idle** is off by default. Each daemon saves its own policy
   and can act while the desktop is closed. Turning it off cancels a pending
   automatic attempt before switching. Manual requests are independent.
-- **ASB** checks and deployment depend on the scheduled task on the ASB host.
-  A queued check waits for the next one-minute scheduler pass. Older hosts
-  can ignore the request until their usual check. Upgrade ASB and the guest
-  daemon for on-demand checks. If a request stays queued, verify that task
-  and its deployment log. The client cannot check the scheduler directly.
 - For a pinned build, change the installation on the host. For a missing or
   incompatible API, upgrade to compatible releases. If pairing is required,
   use **Edit** with a new pairing code for that host.
@@ -157,19 +153,19 @@ reported result and running version. If identity changes, check the address
 and restore the original host before reconnecting. After a lost response,
 **Refresh status** reads status. For an unconfirmed policy change, open **Manage**
 and retry with **Auto-update when idle**. For an unconfirmed ordinary request,
-retry with **Update now**. Each retry reuses the original request ID. After
+retry with **Update when idle**. Each retry reuses the original request ID. After
 a rejection, check the refreshed version before deciding again.
 For an unconfirmed force decision, refresh first. If the original offer or
-waiting request is still shown, choose **Force update** and confirm again to
+waiting request is still shown, choose **Update now** and confirm again to
 replay the same decision. A waiting ordinary request alone does not confirm
-escalation. Once forced, follow the scheduler, staging and verification status.
-For a stalled restart or failed rollback, check the host deployment log and
+escalation. Once confirmed, follow download and restart progress.
+For a stalled restart or failed rollback, check the daemon service journal and
 [recovery procedure](release-install.md#recovery) before retrying.
 
 ### When an update has waited 15 minutes
 
 On the first fresh status at or after **15 minutes**, the desktop changes
-the host's version notice to offer **Force update** or **Keep waiting**.
+the host's version notice to offer **Update now** or **Keep waiting**.
 It uses the daemon's clock and the start of the accepted manual or automatic
 request. Changing blockers, deferred retries, brief staging attempts and
 daemon restarts do not restart the clock for that request. If the desktop
@@ -179,35 +175,25 @@ Older hosts without request timing or force support do not show this prompt.
 Choose **Manage** to inspect the latest findings. A long wait measures how
 long installation has been pending. It cannot establish that a reviewer,
 job or receipt is stale. If decisions stop advancing, check the daemon
-service journal or the ASB scheduled task and deployment log. Forcing an
-update still needs a working scheduler.
+service journal. The reminder never delays access to **Update now**.
 
 - **Keep waiting** dismisses the notice for this request on this desktop,
   including after reconnect. Normal retries and policy continue unchanged.
-  **Force update** remains available in **Settings → Remote hosts**. A new
+  **Update now** remains available in **Settings → Remote hosts**. A new
   request for the same version gets its own clock and prompt.
-- **Force update** opens the usual confirmation. Save work before confirming
+- **Update now** opens the usual confirmation. Save work before confirming
   because the restart can interrupt running work. **Cancel** leaves the
   prompt open. The daemon rejects a confirmation for a completed or replaced
   request.
 
 ### Force update prerequisites
 
-Use a desktop with **Force update** and a running, release-managed daemon
+Use a desktop with **Update now** and a running, release-managed daemon
 that returns `forceToken` for the displayed offer. The target release alone
 cannot add this feature to an older running daemon. An older desktop can
 still request ordinary updates. If the daemon lacks support, use its normal
 idle update or the supported host installation procedure to upgrade it first.
 An offline, unpaired or pinned installation cannot be forced from the desktop.
-
-For an ASB guest, keep the host scheduler registered and running. A worker
-with force support reports pickup and clears the five-minute activity delay
-on its next pass, normally within one minute. Earlier workers using the same
-poll and claim protocol can service the guest's reset `pending` transaction
-but omit pickup and detailed failure reports. Check the task and host log
-if progress stalls. Upgrade the ASB worker and register its schedule again
-for full progress reporting. An expired publication (over 24 hours), changed
-release or failed verification still needs a fresh check and manual decision.
 
 Force skips busy, stale and inconclusive activity checks, including the one
 after staging. It does not settle receipts, release holds, restore archived
@@ -249,10 +235,7 @@ duration.
   Review live work and save anything needed before stopping a provider.
   A safely exited provider with ownership released needs no idle probe.
 - **No blockers at this check** means the installer still needs to retry.
-  systemd normally checks again after one minute. ASB polls every minute
-  and can back off a deferred claim for five minutes. The guest cannot know
-  the exact next claim. If the decision stays old, check the scheduled task
-  and deployment log on the ASB host. Refreshing does not bypass backoff.
+  The daemon normally checks again after one minute. **Update now** wakes it immediately.
 
 ## Daemon update API
 
@@ -284,11 +267,10 @@ updates. The primary listener has no device access. The shutdown route stays
 local. Poll `GET /api/v1/daemon-update` on connection, during updates and
 after reconnect. The generated `DaemonUpdateStatus` includes
 
-- `mode` (`systemd`, `asb` or `pinned`), `installedTag`, `offeredTag` (empty
+- `mode` (`systemd` or `pinned`), `installedTag`, `offeredTag` (empty
   without an offer), `checkedAt` (last successful discovery) and optional
-  `checkError`. On failure systemd retains the previous offer for revalidation
-  and ASB withdraws it.
-- `checkState` is `idle`, `checking` on systemd or `queued` for ASB. When
+  `checkError`. A failed check retains the previous offer for revalidation.
+- `checkState` is `idle` or `checking`. When
   present, `nextCheckAt` gives the next scheduled check or retry. A pinned
   installation has no schedule. If `checkState` is missing, the older daemon
   lacks on-demand checks and may include failures in `checkedAt`.
@@ -307,8 +289,7 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   snapshot with no blockers means no blockers were found. Use `reason` alone
   for older daemons. Details are limited to 100 records per category with
   `omitted` counts for overflow. A probe timeout or incomplete inventory
-  defers switching. Only paired device responses include diagnostics. The
-  16 KiB ASB control reply stays compact.
+  defers switching. Only paired device responses include diagnostics.
 - `lastTag`, `lastResult` and `finishedAt` for the last attempt. Times are
   Unix milliseconds, zero when unset. Only `ready` with the expected installed
   tag indicates success. Show rollback, rejection, interrupted or failed
@@ -333,6 +314,10 @@ the transaction and original waiting time and takes the new request ID.
 returns current status even after restart or completion. A changed decision
 needs fresh confirmation. If present, `lastFailure` explains the last failure
 and suggests a host check without exposing subprocess output.
+
+When `canCancel` is true, send `cancel` with the current `forceToken`,
+`offeredTag`, `hostId` and a new `requestId`. A forced installation or a switch
+already in progress cannot be cancelled.
 
 For discovery only, send `action` set to `check` and an empty `offeredTag`.
 Read status for completion. Concurrent checks share a lookup. A pinned host
@@ -368,58 +353,3 @@ switch. During a switch, startup requires the saved host ID in
 `mobile/identity.json` and the original update mode. If either is missing
 or mismatched, restore the matching identity and service configuration before
 restarting. AO keeps the transaction for the next startup.
-
-## ASB host protocol
-
-For a packaged release, preserve `resources/BUILD_INFO.json` next to the
-`daemon/` directory and set `AO_DAEMON_UPDATE_MODE=asb` in the guest service.
-Keep development bundles pinned. ASB owns release access, verification, the
-deployment lock, version receipt, backup, restart and recovery. AO stores the
-offer, policy, request and outcome. No release credentials, service helper or
-network download are needed in the guest.
-
-From the host's local guest integration, send JSON with no browser Origin to
-`POST http://127.0.0.1:<primary-port>/internal/daemon-update`. Read the guest's
-primary port from its run file. The route is blocked on the paired listener.
-Include the expected `hostId` and an `action` on every call. Replies contain
-the device status plus `transaction` and `sha256`.
-
-1. Use `poll` before each scheduled check or recovery. The host scheduler
-   wakes every minute and looks up releases every 30 minutes, retrying
-   failures after 15 minutes. When idle with `checkState` set to `queued`,
-   bypass both timers. A successful `publish` or a `check-failed` report
-   clears the queue. A queued check never authorizes `apply`. With no pending work,
-   use `publish` with `feed` set to the verified stable `ao-daemon.json` object,
-   or null after a successful check with no offer. A pending request freezes
-   its selection. Publishing a new one then returns 409.
-2. For `pending` or `deferred`, hold the ASB deployment lock, verify and stage
-   the exact `offeredTag` and `sha256`. Use `claim` immediately before switching,
-   adding `tag` and the returned `transaction`. For a guest reporting
-   `forced: true`, skip the deferral delay and acknowledge pickup with
-   `staging`, `transaction` and `tag` before staging. This reports progress
-   only. The host cannot set force. If the forced attempt fails before
-   claim, report `result` set to `failed` with a fixed `failure` category
-   (`selection`, `lookup`, `changed` or `stage`). Omit these extensions on
-   older guests. AO gates dispatch on claim and checks idle synchronously
-   unless the paired user already forced this transaction. Only a successful
-   claim for this transaction authorizes one switch. On 409 poll again
-   and honor the reason. Never repeat a switch based on a poll or a lost response.
-3. AO restores a claimed fence across restart. Send `result` with the same
-   `transaction` and `tag` plus `result` set to `ready`, `failed`, `rolled-back`,
-   `interrupted` or `recovery-required`. Send `ready` after verifying readiness
-   and pairings. AO also checks the running tag, commit and schema.
-4. If verification fails after a claim, send `recovery-required`. AO stays in
-   `switching` and keeps dispatch paused. Reconcile under the host lock using
-   the same transaction and offered tag. Send `ready` after verifying the
-   candidate, or `rolled-back`, `failed` or `interrupted` after confirming the
-   original guest is running and activation can no longer proceed. AO rejects
-   those abort results on a different build with HTTP 409. A lost result can
-   be repeated safely. There is no timeout that releases the claim.
-
-For an explicit ASB CLI update, send `apply` with the same verified stable
-feed as `publish`. This creates one manual request without changing automatic
-installation. Stage and claim it exactly as for a paired request. An existing
-request takes precedence. A failed lookup can send `check-failed` while idle
-to withdraw the offer and show a fixed diagnostic without forwarding host
-errors or credentials. Successful publication clears the warning. After
-eight hours without a successful check the status warns about the scheduler.

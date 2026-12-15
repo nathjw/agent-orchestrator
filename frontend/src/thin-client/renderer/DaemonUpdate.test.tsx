@@ -30,7 +30,7 @@ beforeEach(() => {
 	};
 	status = {
 		a: defaults,
-		b: { ...defaults, hostId: "b", mode: "asb", installedTag: "v3.0.0", offeredTag: "", autoUpdateWhenIdle: true },
+		b: { ...defaults, hostId: "b", mode: "systemd", installedTag: "v3.0.0", offeredTag: "", autoUpdateWhenIdle: true },
 	};
 	vi.spyOn(aoBridge.remotes, "list").mockImplementation(async () => saved);
 	vi.spyOn(aoBridge.remotes, "connect").mockImplementation(async (url, hostId) => ({
@@ -82,11 +82,11 @@ const refresh = async () => { act(requestRemoteHostsRefresh); await advance(); }
 const controls = () => within(screen.getByRole("group", { name: /Daemon updates for/ }));
 const notice = () => screen.getByRole("button", { name: "Manage" }).closest<HTMLElement>('[role="status"]')!;
 const click = async (element: HTMLElement) => { fireEvent.click(element); await advance(); };
-const apply = () => controls().getByRole("button", { name: "Update now" });
+const apply = () => controls().getByRole("button", { name: "Update when idle" });
 const swap = () => click(screen.getByRole("button", { name: "Switch host" }));
 
 const interrupted = {
-	mode: "asb", phase: "idle", installedTag: "v0.1.2", lastTag: "v0.1.2", lastResult: "interrupted",
+	mode: "systemd", phase: "idle", installedTag: "v0.1.2", lastTag: "v0.1.2", lastResult: "interrupted",
 	offeredTag: "", finishedAt: 456, checkedAt: 0, checkState: "idle",
 } as const;
 
@@ -95,12 +95,12 @@ it("shows discovery status instead of an interrupted attempt already installed o
 	Object.assign(status.b, interrupted, { installedTag: "v0.1.1" });
 	render(<Desktop />);
 	await advance();
-	expect(screen.getByRole("group")).toHaveTextContent("Daemon v0.1.2 · ASB");
+	expect(screen.getByRole("group")).toHaveTextContent("Daemon v0.1.2");
 	expect(controls().getByRole("status")).toHaveTextContent(/^Waiting for the next release check\.$/);
 	expect(controls().getByRole("switch")).not.toBeChecked();
 	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
 	await swap();
-	expect(controls().getByRole("status")).toHaveTextContent(/v0.1.2 was interrupted.*ASB host scheduler/);
+	expect(controls().getByRole("status")).toHaveTextContent(/v0.1.2 was interrupted.*daemon service journal/);
 	expect(controls().getByRole("switch")).toBeChecked();
 	await swap();
 	status.a.checkedAt = 789;
@@ -112,7 +112,7 @@ it("shows discovery status instead of an interrupted attempt already installed o
 
 it("retires a deferred request on reconnect without announcing success or losing later release information", async () => {
 	saved = [alpha];
-	Object.assign(status.a, { mode: "asb", installedTag: "v0.1.1", offeredTag: "v0.1.2", phase: "deferred", requestId: "manual" });
+	Object.assign(status.a, { mode: "systemd", installedTag: "v0.1.1", offeredTag: "v0.1.2", phase: "deferred", requestId: "manual" });
 	render(<Desktop />);
 	await advance();
 	expect(notice()).toHaveTextContent("Waiting for idle to install v0.1.2");
@@ -132,10 +132,10 @@ it("retires a deferred request on reconnect without announcing success or losing
 	expect(notice()).toHaveTextContent(/^Alpha · Daemon v0.1.3 available\./);
 	expect(controls().getByRole("status")).toHaveTextContent(/^Daemon v0.1.3 available\.$/);
 	expect(apply()).toBeEnabled();
-	Object.assign(status.a, { offeredTag: "", checkError: "ASB release check failed" });
+	Object.assign(status.a, { offeredTag: "", checkError: "Daemon release check failed" });
 	await advance(30_000);
 	expect(controls().getByRole("status")).toHaveTextContent(/^Release status unavailable\.$/);
-	expect(controls().getByText("ASB release check failed")).toBeVisible();
+	expect(controls().getByText("Daemon release check failed")).toBeVisible();
 	expect(notice()).toHaveTextContent(/^Alpha · Release status unavailable\./);
 	expect(decisions).toEqual([]);
 });
@@ -195,9 +195,9 @@ it("keeps decisions, offers, idle policies and progress on their own hosts acros
 	expect(controls().getByRole("switch")).not.toBeChecked();
 	await click(apply());
 	expect(decisions).toEqual([{ hostId: "a", action: "apply", offeredTag: "v2.0.0", requestId: expect.any(String) }]);
-	expect(controls().getByRole("status")).toHaveTextContent("Waiting for idle");
+	expect(controls().getByRole("status")).toHaveTextContent("Preparing to install");
 	await swap();
-	expect(screen.getByRole("group")).toHaveTextContent("Daemon v3.0.0 · ASB");
+	expect(screen.getByRole("group")).toHaveTextContent("Daemon v3.0.0");
 	expect(controls().getByRole("switch")).toBeChecked();
 	await click(controls().getByRole("switch"));
 	expect(decisions[1]).toMatchObject({ hostId: "b", offeredTag: "", action: "disable-auto" });
@@ -208,30 +208,30 @@ it("keeps decisions, offers, idle policies and progress on their own hosts acros
 	expect(screen.getByText(/Busy terminal/).closest('[role="status"]')).toHaveTextContent("Alpha");
 	status.a.phase = "preparing";
 	await advance(2_000);
-	expect(screen.getByText(/Preparing and verifying/)).toBeVisible();
+	expect(screen.getByText(/Downloading and verifying/)).toBeVisible();
 	await swap();
 	expect(controls().getByRole("switch")).not.toBeChecked();
 	expect(decisions).toHaveLength(2);
 });
 
-it("observes automatic ASB updates, absent scheduling, recovery and rollback without submitting an apply", async () => {
-	Object.assign(status.a, { mode: "asb", checkedAt: 0, offeredTag: "" });
+it("observes automatic updates, initial discovery, recovery and rollback without submitting an apply", async () => {
+	Object.assign(status.a, { mode: "systemd", checkedAt: 0, offeredTag: "" });
 	render(<Desktop />);
 	await advance();
-	expect(screen.getByText(/No ASB release check/)).toBeVisible();
+	expect(screen.getByText(/Waiting for the first release check/)).toBeVisible();
 	await click(controls().getByRole("switch"));
 	expect(decisions[0]).toMatchObject({ action: "enable-auto", hostId: "a", offeredTag: "" });
 	expect(controls().getByRole("switch")).toBeChecked();
 	Object.assign(status.a, { checkedAt: 456, automatic: true, offeredTag: "v2.0.0", phase: "pending", requestId: "auto" });
 	await advance(2_000);
-	expect(controls().getByRole("status")).toHaveTextContent("Waiting for the ASB host scheduler");
+	expect(controls().getByRole("status")).toHaveTextContent("Preparing to install");
 	Object.assign(status.a, { phase: "switching", reason: "Recovery required. Dispatch paused." });
 	await advance(2_000);
-	expect(controls().getByRole("status")).toHaveTextContent(/Recovery required.*ASB host scheduler/);
+	expect(controls().getByRole("status")).toHaveTextContent(/Recovery required.*daemon service journal/);
 	expect(controls().getByRole("switch")).toBeDisabled();
 	Object.assign(status.a, { phase: "idle", lastResult: "rolled-back", lastTag: "v2.0.0", finishedAt: 890 });
 	await advance(2_000);
-	expect(controls().getByRole("status")).toHaveTextContent(/rolled back.*deployment log/);
+	expect(controls().getByRole("status")).toHaveTextContent(/rolled back.*service journal/);
 	expect(apply()).toBeEnabled();
 	expect(decisions).toHaveLength(1);
 });
@@ -296,7 +296,7 @@ it("rejects duplicate decisions, reuses an uncertain request ID and refreshes a 
 	expect(controls().getByRole("status")).toHaveTextContent("v2.1.0");
 	expect(notice()).toHaveTextContent("Request rejected");
 	expect(notice()).toHaveTextContent("Daemon v2.1.0 available");
-	await click(within(notice()).getByRole("button", { name: "Update now" }));
+	await click(within(notice()).getByRole("button", { name: "Update when idle" }));
 	expect(decisions[2].requestId).not.toBe(decisions[1].requestId);
 	expect(decisions[2].offeredTag).toBe("v2.1.0");
 });
@@ -316,7 +316,7 @@ it.each([
 	expect(notice()).toHaveTextContent(`Request to ${verb} auto-update unconfirmed`);
 	expect(notice()).toHaveTextContent("Use the switch in Manage to retry");
 	expect(controls().getByRole("alert")).toHaveTextContent(`Request to ${verb} auto-update unconfirmed`);
-	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Update when idle" })).toBeNull();
 	await click(within(notice()).getByRole("button", { name: "Manage" }));
 	await click(controls().getByRole("switch"));
 	expect(decisions).toEqual([decisions[0], decisions[0]]);
@@ -341,7 +341,7 @@ it("ignores late reads across a decision, a replaced address and removal, and de
 	await click(apply());
 	stale.resolve(Response.json({ ...status.a, phase: "idle" }));
 	await advance();
-	expect(controls().getByRole("status")).toHaveTextContent("Waiting for idle");
+	expect(controls().getByRole("status")).toHaveTextContent("Preparing to install");
 	const previous = Promise.withResolvers<Response>();
 	respond.mockReturnValueOnce(previous.promise);
 	await advance(2_000);
@@ -409,15 +409,15 @@ it("fails closed on mismatched or unknown status and never offers a source updat
 	await click(controls().getByRole("button", { name: "Refresh status" }));
 	expect(controls().getByRole("status")).toHaveTextContent("Pinned installation");
 	expect(screen.queryByRole("switch")).toBeNull();
-	expect(screen.queryByText("Update now")).toBeNull();
+	expect(screen.queryByText("Update when idle")).toBeNull();
 });
 
-it("separates status reads from fresh checks and isolates queued ASB work from systemd", async () => {
+it("separates status reads from fresh checks and isolates checks across hosts", async () => {
 	status.a.checkState = status.b.checkState = "idle";
 	respond.mockImplementation(async (id, body) => {
 		if (body) {
 			expect(body).toMatchObject({ action: "check", offeredTag: "", hostId: id });
-			status[id].checkState = id === "a" ? "checking" : "queued";
+			status[id].checkState = "checking";
 		}
 		return Response.json(status[id]);
 	});
@@ -432,14 +432,14 @@ it("separates status reads from fresh checks and isolates queued ASB work from s
 	await swap();
 	expect(check()).toBeEnabled();
 	await click(check());
-	expect(controls().getByRole("status")).toHaveTextContent("Check queued");
+	expect(controls().getByRole("status")).toHaveTextContent("Checking for updates");
 	expect(controls().getByRole("switch")).toBeChecked();
 	expect(check()).toBeDisabled();
 	Object.assign(status.a, { checkState: "idle", offeredTag: "", nextCheckAt: 5000 });
-	Object.assign(status.b, { checkState: "idle", checkError: "ASB release check failed", nextCheckAt: 7000 });
+	Object.assign(status.b, { checkState: "idle", checkError: "Daemon release check failed", nextCheckAt: 7000 });
 	await advance(2000);
 	expect(controls().getByText(/Next retry/)).toBeVisible();
-	expect(controls().getByText(/ASB release check failed/)).toBeVisible();
+	expect(controls().getByText(/Daemon release check failed/)).toBeVisible();
 	await swap();
 	expect(controls().getByRole("status")).toHaveTextContent("Up to date");
 	expect(controls().getByText(/Next check/)).toBeVisible();
@@ -493,7 +493,6 @@ it("inspects concurrent blockers on the managed host and separates the last deci
 	expect(inspections).toEqual(["b"]);
 	const panel = screen.getByRole("group", { name: "Daemon updates for Beta" });
 	expect(panel).toHaveTextContent("Waiting 30 min");
-	expect(panel).toHaveTextContent("ASB polls every minute");
 	expect(panel).toHaveTextContent("No new install decision for 30 min");
 	expect(panel).toHaveTextContent("Blockers at idle check · 9");
 	expect(panel).toHaveTextContent("default-82 · exited · terminated · archived");
@@ -517,7 +516,7 @@ it("inspects concurrent blockers on the managed host and separates the last deci
 	await click(controls().getByRole("button", { name: "Refresh status" }));
 	expect(inspections).toEqual(["b", "b"]);
 	expect(panel).toHaveTextContent("No blockers found at this check");
-	expect(panel).toHaveTextContent("next ASB retry");
+	expect(panel).toHaveTextContent("next daemon retry");
 	expect(panel).not.toHaveTextContent("default-82");
 	expect(decisions).toHaveLength(0);
 });
@@ -546,17 +545,17 @@ it("labels stale idle snapshots, hides links offline and rechecks after reconnec
 	expect(decisions).toHaveLength(0);
 });
 
-const force = () => controls().getByRole("button", { name: "Force update" });
-const confirmForce = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Force update" });
+const force = () => controls().getByRole("button", { name: "Update now" });
+const confirmForce = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Update now" });
 
-it.each(["idle", "pending", "deferred"] as const)("confirms only the displayed host and version for %s updates", async phase => {
+it.each(["idle", "pending", "deferred", "preparing"] as const)("confirms only the displayed host and version for %s updates", async phase => {
 	saved = [alpha];
-	Object.assign(status.a, { phase, mode: "asb", forceToken: "offered", automatic: phase === "pending",
+	Object.assign(status.a, { phase, mode: "systemd", forceToken: "offered", automatic: phase === "pending",
 		autoUpdateWhenIdle: true, requestId: phase === "idle" ? undefined : "existing" });
 	render(<Desktop />);
 	await advance();
-	await click(within(notice()).getByRole("button", { name: "Force update" }));
-	const modal = screen.getByRole("dialog", { name: "Force update on Alpha?" });
+	await click(within(notice()).getByRole("button", { name: "Update now" }));
+	const modal = screen.getByRole("dialog", { name: "Update now on Alpha?" });
 	expect(modal).toHaveTextContent(/v2.0.0.*Alpha.*alpha.test.*agents, terminals and jobs.*Unsaved work/);
 	await click(within(modal).getByRole("button", { name: "Cancel" }));
 	expect(decisions).toEqual([]);
@@ -572,15 +571,15 @@ it.each(["idle", "pending", "deferred"] as const)("confirms only the displayed h
 	await advance();
 	expect(decisions).toEqual([{ hostId: "a", offeredTag: "v2.0.0", action: "force", requestId: expect.any(String), forceToken: "offered" }]);
 	expect(controls().getByRole("switch")).toBeChecked();
-	expect(controls().getByRole("status")).toHaveTextContent(/next ASB scheduler pass/);
-	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
-	status.a.reason = "ASB scheduler picked up the request.";
+	expect(controls().getByRole("status")).toHaveTextContent(/without waiting for idle/);
+	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
+	status.a.phase = "preparing";
 	await advance(2_000);
-	expect(controls().getByRole("status")).toHaveTextContent("ASB scheduler picked up");
+	expect(controls().getByRole("status")).toHaveTextContent("Downloading and verifying");
 	Object.assign(status.a, { phase: "idle", forced: false, lastResult: "failed", lastTag: "v2.0.0", finishedAt: 800,
-		lastFailure: "Release metadata changed on ASB. Check for updates again." });
+		lastFailure: "Release metadata changed. Check for updates again." });
 	await advance(2_000);
-	expect(controls().getByRole("status")).toHaveTextContent(/Release metadata changed on ASB/);
+	expect(controls().getByRole("status")).toHaveTextContent(/Release metadata changed/);
 });
 
 it("keeps an uncertain escalation distinct from the waiting request and verifies a lost success on reconnect", async () => {
@@ -619,7 +618,7 @@ it("withdraws stale confirmations and offers no override for legacy or pinned ho
 	render(<Desktop />);
 	await advance();
 	expect(controls().getByText(/Upgrade the running daemon/)).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
 	status.a.forceToken = "first";
 	await advance(30_000);
 	await click(force());
@@ -630,7 +629,7 @@ it("withdraws stale confirmations and offers no override for legacy or pinned ho
 	status.a.mode = "pinned";
 	await advance(30_000);
 	expect(screen.queryByRole("dialog")).toBeNull();
-	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
 	expect(decisions).toEqual([]);
 });
 
@@ -641,18 +640,18 @@ const waiting = {
 	hostTime: start + 15 * minute, decisionAt: start + 14 * minute, reason: "Review in progress",
 } as const;
 const keep = () => screen.queryByRole("button", { name: "Keep waiting" });
-const forceFromNotice = () => within(notice()).getByRole("button", { name: "Force update" });
+const forceFromNotice = () => within(notice()).getByRole("button", { name: "Update now" });
 
-it("counts ASB backoff and changing blockers on the host clock across the 15 minute boundary", async () => {
+it("counts idle retries and changing blockers on the host clock across the 15 minute boundary", async () => {
 	saved = [alpha];
 	vi.setSystemTime(start + 24 * 60 * minute);
-	Object.assign(status.a, waiting, { mode: "asb", automatic: true, autoUpdateWhenIdle: true,
+	Object.assign(status.a, waiting, { mode: "systemd", automatic: true, autoUpdateWhenIdle: true,
 		decisionAt: start, hostTime: start + 5 * minute });
 	render(<Desktop />);
 	await advance();
 	expect(keep()).toBeNull();
 	expect(notice()).toHaveTextContent("Review in progress");
-	Object.assign(status.a, { decisionAt: start + 10 * minute, hostTime: start + 15 * minute - 1, reason: "Job in progress" });
+	Object.assign(status.a, { decisionAt: start + 14 * minute, hostTime: start + 15 * minute - 1, reason: "Job in progress" });
 	await advance(2_000);
 	expect(keep()).toBeNull();
 	await click(screen.getByLabelText(/Dismiss daemon update/));
@@ -689,7 +688,7 @@ it("remembers Keep waiting per host and request across retries, reconnect and de
 	const prompts = screen.getAllByRole("button", { name: "Keep waiting" });
 	expect(prompts).toHaveLength(2);
 	await click(prompts[0]);
-	expect(notice()).toHaveTextContent(/Beta.*v4.0.0.*Check the ASB scheduled task and deployment log/);
+	expect(notice()).toHaveTextContent(/Beta.*v4.0.0.*Check the daemon service journal/);
 	expect(force()).toBeEnabled();
 	expect(controls().getByRole("switch")).toBeChecked();
 	Object.assign(status.a, { phase: "preparing", forceToken: undefined });
@@ -760,4 +759,13 @@ it("only prompts for timed, force-capable waits and resumes the same clock after
 	];
 	for (const change of excluded) expect(longWaitMs({ ...request, ...change }), JSON.stringify(change)).toBeUndefined();
 	expect(longWaitMs({ ...request, forceToken: "retry", hostTime: start + 16 * minute })).toBe(16 * minute);
+});
+
+it("cancels the displayed request during staging", async () => {
+	saved = [alpha];
+	Object.assign(status.a, { phase: "preparing", forceToken: "token", canCancel: true, requestId: "existing" });
+	render(<Desktop />);
+	await advance();
+	await click(controls().getByRole("button", { name: "Cancel update" }));
+	expect(decisions).toEqual([{ hostId: "a", offeredTag: "v2.0.0", action: "cancel", requestId: expect.any(String), forceToken: "token" }]);
 });

@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -1408,10 +1409,10 @@ func TestUpdateIdleRequiresProviderEvidenceWithoutStoppingIt(t *testing.T) {
 	}
 }
 
-func TestUpdateIdleASBClaimWithLiveProvider(t *testing.T) {
+func TestUpdateIdleClaimWithLiveProvider(t *testing.T) {
 	ctx := t.Context()
 	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
-	cfg := daemonupdate.Config{Mode: daemonupdate.ASB, HostID: "guest", Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: h.st, Gate: new(dispatch.Gate),
+	cfg := daemonupdate.Config{Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, HostID: "guest", Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: h.st, Gate: new(dispatch.Gate),
 		Blockers: func(ctx context.Context, report func(domain.UpdateBlocker)) {
 			owners, err := h.st.DaemonUpdateChatOwners(ctx)
 			require.NoError(t, err)
@@ -1419,27 +1420,22 @@ func TestUpdateIdleASBClaimWithLiveProvider(t *testing.T) {
 		}}
 	service, err := daemonupdate.New(ctx, cfg)
 	require.NoError(t, err)
-	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: "v0.1.2", Version: "0.1.2", Channel: "stable",
-		SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), ReleaseNotes: "Changes",
-		Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v0.1.2-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
-	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
-	require.NoError(t, service.Host(ctx, daemonupdate.HostMessage{Action: "apply", HostID: "guest", Feed: &feed}))
-	claim := daemonupdate.HostMessage{Action: "claim", HostID: "guest", Tag: feed.Tag, Transaction: service.Status().Transaction}
+	service.Step(ctx)
+	require.NoError(t, service.Request(ctx, "guest", "manual", service.Status().Offered.Tag, nil))
 	conv.backgroundErr = ports.ErrIdleCheckUnsupported
-	require.ErrorIs(t, service.Host(ctx, claim), daemonupdate.ErrConflict)
+	service.Step(ctx)
 	require.Equal(t, "unsupported", service.Status().Observation.Blockers[0].Probe)
 	conv.backgroundErr = nil
 	service.Inspect(ctx)
 	require.Empty(t, service.Status().Observation.Blockers)
 	require.Equal(t, "deferred", service.Status().Phase)
-	require.NoError(t, service.Host(ctx, claim))
+	service.Step(ctx)
 	require.Equal(t, "switching", service.Status().Phase)
 	require.Zero(t, conv.calls.Load())
-	cfg.Installed = daemonupdate.Offer{Tag: feed.Tag, Schema: feed.SchemaCompatibility, Commit: feed.SourceCommit}
+	cfg.Installed = daemonupdate.Offer{Tag: service.Status().Offered.Tag}
 	cfg.Gate = new(dispatch.Gate)
 	service, err = daemonupdate.New(ctx, cfg)
 	require.NoError(t, err)
-	claim.Action, claim.Result = "result", "ready"
-	require.NoError(t, service.Host(ctx, claim))
+	service.Step(ctx)
 	require.Equal(t, "ready", service.Status().LastResult)
 }

@@ -4213,6 +4213,6 @@ func daemonUpdateOperations() []operation {
 	responses := []respUnit{{http.StatusOK, controllers.DaemonUpdateStatus{}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}
 	return []operation{
 		{method: http.MethodGet, path: path, id: "getDaemonUpdate", pathParams: []any{controllers.DaemonUpdateQuery{}}, tag: "system", summary: "Read the paired host's daemon update status", resps: responses},
-		{method: http.MethodPost, path: path, id: "requestDaemonUpdate", tag: "system", summary: "Check for releases, request or force the offered daemon update, or change idle update policy", reqBody: controllers.DaemonUpdateRequest{}, resps: append(responses, respUnit{http.StatusBadRequest, envelope.APIError{}}, respUnit{http.StatusConflict, envelope.APIError{}})},
+		{method: http.MethodPost, path: path, id: "requestDaemonUpdate", tag: "system", summary: "Check for releases, request, force or cancel a daemon update, or change idle update policy", reqBody: controllers.DaemonUpdateRequest{}, resps: append(responses, respUnit{http.StatusBadRequest, envelope.APIError{}}, respUnit{http.StatusConflict, envelope.APIError{}})},
 	}
 }

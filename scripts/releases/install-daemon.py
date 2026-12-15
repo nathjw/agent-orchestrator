@@ -22,22 +22,65 @@ def updater():
     return module
 
 
-def launcher(root):
-    return "#!/bin/sh\nset -eu\n" + "\n".join(
+def launcher(root, sandbox=False):
+    shell = "#!/bin/bash -l" if sandbox else "#!/bin/sh"
+    run = Path.home() / ".ao/running.json" if sandbox else root / "running.json"
+    return shell + "\nset -eu\n" + "\n".join(
         f"export {key}={shlex.quote(str(value))}" for key, value in {
-            "AO_DATA_DIR": root / "data", "AO_RUN_FILE": root / "running.json",
+            "AO_DATA_DIR": root / "data", "AO_RUN_FILE": run,
             "AO_ACP_RUNTIME_DIR": root / "current/resources/acp-runtime",
             "AO_TMUX_BINARY": root / "current/resources/tmux/bin/tmux",
         }.items()) + '\nexec ' + shlex.quote(str(root / "current/resources/daemon/ao")) + ' "$@"\n'
 
 
-def unit(root):
+def unit(root, sandbox=False):
+    environment = ""
+    if sandbox:
+        environment = ("WorkingDirectory=/data/workspace\nEnvironmentFile=-/etc/environment\n"
+                       "Environment=AO_PORT=3001 OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1\n"
+                       "Environment=DO_NOT_TRACK=1 OTEL_SDK_DISABLED=true DSH_TELEMETRY_DISABLED=1\n")
+
     access = "gh" if os.getenv("AO_DAEMON_RELEASE_ACCESS") == "gh" else "public"
     executable = str(root / "ao").replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
     return ("[Unit]\nDescription=Agent Orchestrator daemon\nAfter=network.target\n\n"
-            f'[Service]\nType=simple\nEnvironment=AO_DAEMON_RELEASE_ACCESS={access}\nExecStart="{executable}" daemon\n'
+            f'[Service]\nType=simple\n{environment}Environment=AO_DAEMON_RELEASE_ACCESS={access}\nExecStart="{executable}" daemon\n'
             "KillMode=process\nRestart=on-failure\nRestartSec=3\nUMask=0077\n\n"
             "[Install]\nWantedBy=default.target\n")
+
+
+def unit_status(local, service):
+    try:
+        info = local.command(["systemctl", "--user", "show", service, "-p", "LoadState", "-p", "FragmentPath"])
+    except subprocess.CalledProcessError as error:
+        # Some systemd versions return EXIT_PROGRAM_OR_SERVICES_STATUS_UNKNOWN
+        # while still supplying the requested not-found properties.
+        if error.returncode != 4:
+            raise
+        info = error.stdout or ""
+    fields = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
+    return fields
+
+
+def restore_sandbox(local, timeout):
+    """Attach the existing guest installation to a new user manager, offline."""
+    root = local.state_path(local.SANDBOX_ROOT)
+    service = "ao-host.service"
+    with local.deployment_lock(root):
+        release = (root / "current").resolve(strict=True)
+        if release.parent != root / "releases" or (root / service).is_symlink():
+            raise ValueError("Unexpected sandbox installation layout")
+        receipt = local.read_json(release / "resources/local-install.json")
+        local.installed_release(release, receipt["tag"], receipt["bundleSHA256"], False)
+        fields = unit_status(local, service)
+        if fields.get("LoadState") == "not-found" and not fields.get("FragmentPath"):
+            local.command(["systemctl", "--user", "link", root / service])
+            local.command(["systemctl", "--user", "daemon-reload"])
+        previous, _, active = local.preflight(root, service)
+        if previous != release:
+            raise ValueError("Active release changed during startup")
+        if not active:
+            local.command(["systemctl", "--user", "enable", "--now", service])
+        local.wait_ready(root, service, release, timeout)
 
 
 def install(args, local):
@@ -46,6 +89,8 @@ def install(args, local):
     if args.update:
         return local.update_release(args.root, args.service, args.bundle, *request, timeout=args.timeout, adopt=args.adopt)
     root = local.state_path(args.root)
+    sandbox = root == local.SANDBOX_ROOT and getattr(args, "sandbox", False)
+    saved = None
     if any(ord(c) < 32 for c in str(root)):
         raise ValueError("Installation path must not contain control characters")
     if not re.fullmatch(r"ao-[A-Za-z0-9_.-]+\.service", args.service):
@@ -63,39 +108,54 @@ def install(args, local):
             if local.installed_release(previous, *request, adopt=False) == request[0]:
                 print("Already installed: " + request[0])
                 return
-    if root.is_symlink() or root.exists():
+    if sandbox:
+        if not root.is_dir() or root.is_symlink() or any((root / name).is_symlink() or
+                (root / name).exists() for name in ("current", "ao", "releases", args.service, "update-status.json")):
+            raise ValueError("Refusing to overwrite an existing sandbox installation")
+        local.state_path(root / "data")
+        if (root / "data/ao.db").is_symlink():
+            raise ValueError("Unexpected sandbox database path")
+    elif root.is_symlink() or root.exists():
         raise ValueError("Fresh installation requires a new directory; use --update for an existing service")
     if not args.foreground:
         # Refuse to replace a service belonging to another installation.
-        try:
-            info = local.command(["systemctl", "--user", "show", args.service, "-p", "LoadState", "-p", "FragmentPath"])
-        except subprocess.CalledProcessError as error:
-            # Some systemd versions return EXIT_PROGRAM_OR_SERVICES_STATUS_UNKNOWN
-            # while still supplying the requested not-found properties.
-            if error.returncode != 4:
-                raise
-            info = error.stdout or ""
-        fields = dict(line.split("=", 1) for line in info.splitlines() if "=" in line)
+        fields = unit_status(local, args.service)
         if fields.get("LoadState") != "not-found" or fields.get("FragmentPath"):
             raise ValueError("Service already exists or could not be checked; choose a different --service")
     root.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Validate executable/runtime and checksum before claiming an installation directory.
-    with tempfile.TemporaryDirectory(prefix=".ao-install-", dir=root.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix=".ao-install-", dir=root if sandbox else root.parent) as temporary:
         stage = Path(temporary)
         payload = stage / "payload"
         payload.mkdir(mode=0o700)
-        metadata, _ = local.stage_release(args.bundle, payload, *request)
+        installed = None
+        if sandbox:
+            previous = Path.home() / ".ao/host/current/resources/BUILD_INFO.json"
+            if previous.exists():
+                installed = local.read_json(previous)["tag"]
+        metadata, _ = local.stage_release(args.bundle, payload, *request, installed=installed)
         relative = Path("releases") / metadata["sourceCommit"]
         (stage / "releases").mkdir(mode=0o700)
         payload.rename(stage / relative)
         (stage / "data").mkdir(mode=0o700)
         release = root / relative
         local.switch(stage, release)
-        (stage / "ao").write_text(launcher(root))
+        (stage / "ao").write_text(launcher(root, sandbox))
         (stage / "ao").chmod(0o700)
         if not args.foreground:
-            (stage / args.service).write_text(unit(root))
-        stage.rename(root)
+            (stage / args.service).write_text(unit(root, sandbox))
+        if sandbox:
+            # The workspace disk already contains the paired daemon's data.
+            # Publish the unit last so a partial copy cannot be started.
+            data = root / "data"
+            data.mkdir(mode=0o700, exist_ok=True)
+            if (data / "ao.db").exists():
+                saved = local.backup_data(data, Path.home() / ".ao/host/current", request)
+                local.write_json(root / "update-status.json", {"phase": "starting", "tag": request[0], "backup": str(saved)})
+            for name in ("releases", "current", "ao", args.service):
+                (stage / name).rename(root / name)
+        else:
+            stage.rename(root)
     wrapper = root / "ao"
     if args.foreground:
         print(f"Installed. Run in your supervisor: {shlex.quote(str(wrapper))} daemon")
@@ -108,6 +168,9 @@ def install(args, local):
         local.command(["systemctl", "--user", "daemon-reload"])
         local.command(["systemctl", "--user", "enable", "--now", args.service])
         local.wait_ready(root, args.service, release, args.timeout)
+        if saved:
+            local.verify_pairings(root / "data", saved)
+            local.write_json(root / "update-status.json", {"phase": "ready", "tag": request[0], "backup": str(saved)})
     except BaseException as error:
         if linked:
             try:
@@ -116,12 +179,16 @@ def install(args, local):
                 pass
         raise ValueError(f"Installation retained at {root}; service startup failed: {error}") from error
     print(f"Installed {args.service}. CLI: {wrapper}")
-    print(f"Pair this host: {shlex.quote(str(wrapper))} remote-host enable --loopback-only; {shlex.quote(str(wrapper))} remote-host pair")
+    if not sandbox:
+        print(f"Pair this host: {shlex.quote(str(wrapper))} remote-host enable --loopback-only; {shlex.quote(str(wrapper))} remote-host pair")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--bundle", required=True, type=Path, help="downloaded archive with adjacent checksum, manifest and ao-daemon.json")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--restore-sandbox", action="store_true", help="open an existing sandbox installation")
+    source.add_argument("--bundle", type=Path, help="downloaded archive with adjacent checksum, manifest and ao-daemon.json")
+    parser.add_argument("--sandbox", action="store_true", help="install in the persistent sandbox home")
     parser.add_argument("--root", type=Path, default=Path.home() / ".ao/local-host")
     parser.add_argument("--service", default="ao-host.service")
     parser.add_argument("--foreground", action="store_true", help="install without touching systemd; your supervisor starts the daemon")
@@ -135,8 +202,17 @@ def main(argv=None):
     if not 0 < args.timeout <= 300:
         parser.error("--timeout must be between 0 and 300 seconds")
     os.umask(0o077)
-    args.bundle = args.bundle.expanduser().resolve()
     local = updater()
+    if args.restore_sandbox:
+        if args.update or args.foreground or args.sandbox:
+            parser.error("--restore-sandbox only opens an existing sandbox installation")
+        local.prerequisites()
+        return restore_sandbox(local, args.timeout)
+    args.bundle = args.bundle.expanduser().resolve()
+    if args.sandbox:
+        if args.update or args.foreground or args.service != "ao-host.service":
+            parser.error("--sandbox requires a fresh ao-host.service installation")
+        args.root = local.SANDBOX_ROOT
     local.prerequisites(args.foreground)
     install(args, local)
 

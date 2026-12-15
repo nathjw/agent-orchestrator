@@ -19,18 +19,16 @@ function policyRetry(feedback: Snapshot["feedback"]) {
 
 function feedbackText(feedback: Snapshot["feedback"], inSettings = false) {
 	if (feedback === "rejected") return "Request rejected. Review the refreshed status before retrying.";
-	if (feedback === "force") return "Force request unconfirmed. Choose Force update to review and retry.";
-	if (feedback === "apply") return "Update request unconfirmed. Choose Update now to retry.";
+	if (feedback === "force") return "Force request unconfirmed. Choose Update now to review and retry.";
+	if (feedback === "apply") return "Update request unconfirmed. Choose Update when idle to retry.";
+	if (feedback === "cancel") return "Cancellation unconfirmed. Choose Cancel update to retry.";
 	if (!feedback) return "";
 	const action = feedback === "enable-auto" ? "enable" : "disable";
 	const where = inSettings ? "the switch" : "the switch in Manage";
 	return `Request to ${action} auto-update unconfirmed. Use ${where} to retry.`;
 }
 
-function advice(status: UpdateStatus) {
-	return status.mode === "asb" ? "Check the ASB host scheduler and deployment log."
-		: "Check ~/.ao/local-host/update-status.json and the service journal on the host.";
-}
+const advice = "Check update-status.json and the daemon service journal on the host.";
 
 // A separate deployment can install the target without verifying the interrupted request.
 function interruptedTargetInstalled(host: DaemonHost, { status, fresh, expected }: Snapshot) {
@@ -46,9 +44,9 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 	if (lastResult === "ready") {
 		return expected && installedTag === expected && lastTag === expected
 			? `Verified daemon ${installedTag} is running.`
-			: `Could not verify ${expected || "the update"}. Running ${installedTag || "an unknown version"}. ${advice(status)}`;
+			: `Could not verify ${expected || "the update"}. Running ${installedTag || "an unknown version"}. ${advice}`;
 	}
-	if (lastResult === "cancelled") return "Automatic update cancelled.";
+	if (lastResult === "cancelled") return "Update cancelled.";
 	const results = {
 		"rolled-back": "rolled back",
 		"verification-failed": "failed verification",
@@ -58,7 +56,7 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 		interrupted: "was interrupted",
 		failed: "failed",
 	};
-	return `Update ${lastTag ?? ""} ${results[lastResult] ?? "has an unknown result"}. ${status.lastFailure || advice(status)}`;
+	return `Update ${lastTag ?? ""} ${results[lastResult] ?? "has an unknown result"}. ${status.lastFailure || advice}`;
 }
 
 function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
@@ -68,7 +66,7 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	if (host.failureReason === "unauthorized") return unauthorized;
 	if (host.status !== "connected" || !fresh) {
 		if (status?.phase === "switching" && (!error || error === unavailable))
-			return `Reconnecting after requested restart for ${status.offeredTag}. ${advice(status)}`;
+			return `Reconnecting after requested restart for ${status.offeredTag}. ${advice}`;
 		if (host.status === "offline") return "Host offline. Reconnecting automatically…";
 		return error || "Checking daemon version…";
 	}
@@ -77,29 +75,22 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	if (status.mode === "pinned") return "Pinned installation. Manage releases on the host.";
 	const tag = status.offeredTag;
 	if (status.forced && status.phase === "pending") {
-		if (status.mode === "asb") {
-			const progress = status.reason || "Waiting for the next ASB scheduler pass (normally within a minute).";
-			return `Force update to ${tag} requested. ${progress} If delayed, check the scheduled task and ASB version.`;
-		}
-		return `Force update to ${tag} queued. Idle checks will be skipped.`;
+		return `Installing ${tag} without waiting for idle.`;
 	}
 	switch (status.phase) {
-		case "pending": return status.mode === "asb"
-			? `Waiting for the ASB host scheduler to stage ${tag}. Check the scheduled task if this persists.`
-			: `Waiting for idle to install ${tag}.`;
+		case "pending": return `Preparing to install ${tag} when idle.`;
 		case "deferred": {
 			if (!status.decisionAt) return `Waiting for idle to install ${tag}. ${status.reason ?? ""}`;
-			if (status.idleCheckedAt && !status.blockers?.length) return `Waiting for the next ${status.mode === "asb" ? "ASB" : "daemon"} retry for ${tag}.`;
+			if (status.idleCheckedAt && !status.blockers?.length) return `Waiting for the next daemon retry for ${tag}.`;
 			if (inSettings) return `Waiting for idle to install ${tag}.`;
 			return `Waiting for idle to install ${tag}. Last decision · ${status.reason ?? "Deferred"}`;
 		}
-		case "preparing": return `Preparing and verifying ${tag}…`;
+		case "preparing": return `Downloading and verifying ${tag}…${status.forced ? " Installing without waiting for idle." : ""}`;
 		case "switching":
-			if (status.reason?.startsWith("Recovery required")) return `${status.reason} ${advice(status)}`;
+			if (status.reason?.startsWith("Recovery required")) return `${status.reason} ${advice}`;
 			return `Restart requested for ${tag}. ${status.reason ?? "Waiting for verification."}`;
 	}
 	if (status.checkState === "checking") return "Checking for updates on the daemon host…";
-	if (status.checkState === "queued") return "Check queued for the next ASB host scheduler pass. If it stays queued, verify the scheduled task and upgrade ASB.";
 	const available = tag ? `Daemon ${tag} available.` :
 		status.checkedAt > status.finishedAt ? "Up to date. No newer compatible stable release." : "";
 	const installed = interruptedTargetInstalled(host, state);
@@ -109,8 +100,6 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	if (installed) return available || "Waiting for the next release check.";
 	if (showResult) return [result, available].filter(Boolean).join(" ");
 	if (available) return available;
-	if (status.mode === "asb" && !status.checkedAt)
-		return "No ASB release check reported. Check the scheduled task on the ASB host.";
 	return result || (status.checkedAt ? "Up to date. No newer compatible stable release." : "Waiting for the first release check.");
 }
 
@@ -119,7 +108,7 @@ export function ForceUpdate({ host, updates }: Props) {
 	const { status, fresh, sending, feedback } = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const [confirmation, setConfirmation] = useState<string>();
 	if (!status || !canForce(status) || host.status !== "connected" || !fresh ||
-		host.hostId !== status.hostId || policyRetry(feedback) || feedback === "apply") return null;
+		host.hostId !== status.hostId || policyRetry(feedback) || feedback === "apply" || feedback === "cancel") return null;
 	const key = JSON.stringify([host.hostId, host.url, host.revision, status.requestId, status.offeredTag, status.forceToken]);
 	const confirm = () => {
 		if (confirmation !== key) return;
@@ -128,22 +117,24 @@ export function ForceUpdate({ host, updates }: Props) {
 	};
 	return <>
 		<Button variant="destructive-ghost" size="sm" disabled={sending}
-			onClick={() => setConfirmation(key)}>Force update</Button>
+			onClick={() => setConfirmation(key)}>Update now</Button>
 		<ConfirmDialog open={confirmation === key} onOpenChange={open => { if (!open) setConfirmation(undefined); }}
-			title={`Force update on ${host.label}?`}
+			title={`Update now on ${host.label}?`}
 			description={`Install daemon ${status.offeredTag} on ${host.label} (${host.url}) without waiting for idle? The restart can interrupt running agents, terminals and jobs. Unsaved work may be lost. This applies once and leaves Auto-update when idle unchanged.`}
-			confirmLabel="Force update" cancelLabel="Cancel" destructive confirmDisabled={sending} onConfirm={confirm} />
+			confirmLabel="Update now" cancelLabel="Cancel" destructive confirmDisabled={sending} onConfirm={confirm} />
 	</>;
 }
 
 function InstallActions({ host, updates, state }: Props & { state: Snapshot }) {
 	const { status, sending, feedback, fresh } = state;
 	if (!status?.offeredTag || status.mode === "pinned" || policyRetry(feedback)) return null;
-	const disabled = !fresh || host.status !== "connected" || sending || status.checkState === "checking" || status.checkState === "queued";
+	const disabled = !fresh || host.status !== "connected" || sending || status.checkState === "checking";
 	return <>
 		{status.phase === "idle" && feedback !== "force" &&
-			<Button size="sm" disabled={disabled} onClick={() => updates.request("apply", status)}>Update now</Button>}
+			<Button size="sm" disabled={disabled} onClick={() => updates.request("apply", status)}>Update when idle</Button>}
 		<ForceUpdate host={host} updates={updates} />
+		{status.canCancel && status.forceToken && feedback !== "force" &&
+			<Button variant="quiet" size="sm" disabled={disabled} onClick={() => updates.request("cancel", status)}>Cancel update</Button>}
 	</>;
 }
 
@@ -203,17 +194,17 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 	useEffect(() => {
 		if (inspectRequest && updates.snapshot().fresh) updates.refresh();
 	}, [updates, inspectRequest, host.revision]);
-	const checking = status?.checkState === "checking" || status?.checkState === "queued";
+	const checking = status?.checkState === "checking";
 	const disabled = !connected || !fresh || Boolean(sending) || status?.phase === "switching";
 	return (
 		<div role="group" aria-label={`Daemon updates for ${host.label}`} className="w-full space-y-2 border-t border-border pt-2 text-xs">
 			{status && <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
 				<span className="mr-auto">
-					{fresh && connected ? "Daemon" : "Last seen"} {status.installedTag || "version unknown"}{status.mode === "asb" && " · ASB"}
+					{fresh && connected ? "Daemon" : "Last seen"} {status.installedTag || "version unknown"}
 				</span>
 				{status.mode !== "pinned" && <label className="flex items-center gap-3">
 					Auto-update when idle
-					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled || feedback === "apply" || feedback === "force"}
+					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled || feedback === "apply" || feedback === "force" || feedback === "cancel"}
 						onCheckedChange={enabled => updates.request(enabled ? "enable-auto" : "disable-auto", status)} />
 				</label>}
 				<InstallActions host={host} updates={updates} state={state} />
@@ -235,7 +226,7 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 			</div>
 			{connected && fresh && status?.offeredTag && !status.forceToken && !status.forced &&
 				(status.phase === "idle" || waiting) && status.mode !== "pinned" &&
-				<p className="text-muted-foreground">Upgrade the running daemon on the host to enable Force update.</p>}
+				<p className="text-muted-foreground">Upgrade the running daemon on the host to enable Update now.</p>}
 			{connected && fresh && !checking && status?.checkError && <p className="text-warning">{status.checkError}</p>}
 			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedbackText(feedback, true)}</p>}
 		</div>

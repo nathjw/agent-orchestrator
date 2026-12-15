@@ -67,7 +67,7 @@ func start(t *testing.T, c Config) *Service {
 	t.Helper()
 	s, err := New(t.Context(), c)
 	require.NoError(t, err)
-	s.step(t.Context())
+	s.Step(t.Context())
 	return s
 }
 
@@ -83,7 +83,7 @@ func TestChecksWithoutClientsAndPins(t *testing.T) {
 	require.Equal(t, 1, f.checks)
 	now = now.Add(time.Second)
 	f.offer.Tag = "v1.0.0"
-	s.step(t.Context())
+	s.Step(t.Context())
 	require.Equal(t, 2, f.checks)
 	require.Empty(t, s.Status().Offered)
 	require.Zero(t, f.stages)
@@ -113,7 +113,7 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	require.ErrorIs(t, apply("host", "1", "v1.0.2"), ErrConflict)
 	require.ErrorIs(t, apply("host", "2", f.offer.Tag), ErrConflict)
 	f.stage = func() { busy = "Task agent active or waiting" }
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, busy, s.Status().Reason)
 	require.True(t, c.Gate.Enter(), "unsafe attempt must release the fence")
 	s.Inspect(ctx)
@@ -122,11 +122,11 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	require.Equal(t, "task-agent", s.Status().Observation.Blockers[1].Kind)
 	busy = ""
 	f.stage = nil
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, "Dispatch in progress", s.Status().Reason)
 	require.Zero(t, f.submits)
 	c.Gate.Leave()
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, "switching", s.Status().Phase)
 	require.False(t, c.Gate.Enter())
 	require.Equal(t, 1, f.submits)
@@ -135,7 +135,7 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	s = start(t, c)
 	require.False(t, c.Gate.Enter(), "restart alone cannot confirm success")
 	f.result = "ready"
-	s.step(ctx)
+	s.Step(ctx)
 	require.True(t, c.Gate.Enter())
 	c.Gate.Leave()
 	require.Equal(t, "ready", s.Status().LastResult)
@@ -160,21 +160,21 @@ func TestAutoDefersAndAborts(t *testing.T) {
 	require.True(t, s.Status().Automatic)
 	require.Equal(t, "deferred", s.Status().Phase)
 	require.Equal(t, blocked, s.Status().Reason)
-	require.Zero(t, f.stages)
+	require.Equal(t, 1, f.stages)
 	blocked = ""
 	f.failure = errors.New("wrapper exited after systemd accepted the job")
-	s.step(ctx)
-	s.step(ctx) // The named unit is still active.
+	s.Step(ctx)
+	s.Step(ctx) // The named unit is still active.
 	require.Equal(t, "switching", s.Status().Phase)
 	require.False(t, c.Gate.Enter())
 	require.Zero(t, f.cleans)
 	f.result = "interrupted" // Worker gone and no switch.
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, 1, f.cleans)
 	require.Equal(t, "submission-failed", s.Status().LastResult)
 	require.True(t, c.Gate.Enter())
 	c.Gate.Leave()
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, 1, f.submits, "avoid automatic retry loops")
 	enabled = false
 	require.NoError(t, s.Request(ctx, "host", "opt-out", f.offer.Tag, &enabled))
@@ -192,7 +192,7 @@ func TestInterruptedStageDoesNotResubmit(t *testing.T) {
 	stopped, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f.stage = cancel
-	s.step(stopped)
+	s.Step(stopped)
 	require.Zero(t, f.submits)
 	s = start(t, c)
 	require.Equal(t, "interrupted", s.Status().LastResult)
@@ -200,38 +200,6 @@ func TestInterruptedStageDoesNotResubmit(t *testing.T) {
 	require.Equal(t, "idle", s.Status().Phase)
 	require.True(t, c.Gate.Enter())
 	c.Gate.Leave()
-}
-
-func TestASBExclusiveHandoff(t *testing.T) {
-	c, f := setup(t)
-	c.Mode = ASB
-	ctx := t.Context()
-	s := start(t, c)
-	feed := testFeed(f.offer.Tag)
-	msg := HostMessage{HostID: "host", Action: "publish", Feed: &feed}
-	require.NoError(t, s.Host(ctx, msg))
-	require.NoError(t, s.Request(ctx, "host", "manual", feed.Tag, nil))
-	s.step(ctx)
-	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
-	msg = HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
-	require.True(t, c.Gate.Enter())
-	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
-	c.Gate.Leave()
-	require.NoError(t, s.Host(ctx, msg))
-	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
-	msg.Action, msg.Result = "result", "ready"
-	require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
-	require.False(t, c.Gate.Enter())
-	c.Gate = new(dispatch.Gate)
-	c.Installed = f.offer
-	s = start(t, c)
-	require.False(t, c.Gate.Enter())
-	require.NoError(t, s.Host(ctx, msg))
-	require.NoError(t, s.Host(ctx, msg))
-	require.True(t, c.Gate.Enter())
-	c.Gate.Leave()
-	require.Equal(t, "ready", s.Status().LastResult)
-	require.Zero(t, f.checks+f.stages+f.submits)
 }
 
 type workerInstaller struct {
@@ -266,8 +234,8 @@ echo ActiveState=$UNIT
 			tx := s.Status().Transaction
 			t.Setenv("TX", tx)
 			t.Setenv("UNIT", "active")
-			s.step(ctx)
-			s.step(ctx)
+			s.Step(ctx)
+			s.Step(ctx)
 			require.False(t, c.Gate.Enter())
 			require.Zero(t, f.cleans)
 			status := func(phase string) {
@@ -303,7 +271,7 @@ echo ActiveState=$UNIT
 				c.Gate = new(dispatch.Gate)
 				s = start(t, c)
 			} else {
-				s.step(ctx)
+				s.Step(ctx)
 			}
 			require.Equal(t, outcome, s.Status().LastResult)
 			require.True(t, c.Gate.Enter())
@@ -311,136 +279,6 @@ echo ActiveState=$UNIT
 			require.Equal(t, 1, f.cleans)
 		})
 	}
-}
-
-func claimedASB(t *testing.T) (Config, HostMessage, Offer) {
-	t.Helper()
-	c, f := setup(t)
-	c.Mode, c.Installer = ASB, nil
-	ctx := t.Context()
-	s := start(t, c)
-	feed := testFeed(f.offer.Tag)
-	require.NoError(t, s.Host(ctx, HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}))
-	require.NoError(t, s.Request(ctx, c.HostID, "manual", feed.Tag, nil))
-	m := HostMessage{HostID: c.HostID, Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
-	require.NoError(t, s.Host(ctx, m))
-	require.False(t, c.Gate.Enter())
-	m.Action = "result"
-	return c, m, f.offer
-}
-
-func TestASBRecoveryKeepsClaim(t *testing.T) {
-	for _, result := range []string{"rolled-back", "failed", "interrupted", "ready"} {
-		t.Run(result, func(t *testing.T) {
-			ctx := t.Context()
-			c, m, candidate := claimedASB(t)
-			original := c.Installed
-			c.Installed, c.Gate = candidate, new(dispatch.Gate)
-			s := start(t, c)
-			m.Result = "recovery-required"
-			require.NoError(t, s.Host(ctx, m))
-			require.NoError(t, s.Host(ctx, m))
-			require.False(t, c.Gate.Enter())
-			require.Equal(t, "switching", s.Status().Phase)
-			require.Contains(t, s.Status().Reason, "Recovery required")
-			require.Empty(t, s.Status().LastResult)
-			m.Result = result
-			if result != "ready" {
-				require.ErrorIs(t, s.Host(ctx, m), ErrConflict)
-				require.False(t, c.Gate.Enter())
-				c.Installed, c.Gate = original, new(dispatch.Gate)
-				c.Installed.Commit = strings.Repeat("f", 40)
-				s = start(t, c)
-				require.ErrorIs(t, s.Host(ctx, m), ErrConflict, "same tag but different build")
-				require.False(t, c.Gate.Enter())
-				c.Installed, c.Gate = original, new(dispatch.Gate)
-				s = start(t, c)
-				require.Equal(t, m.Transaction, s.Status().Transaction)
-				require.False(t, c.Gate.Enter())
-			}
-			require.NoError(t, s.Host(ctx, m))
-			require.NoError(t, s.Host(ctx, m))
-			require.Equal(t, result, s.Status().LastResult)
-			require.True(t, c.Gate.Enter())
-			c.Gate.Leave()
-		})
-	}
-}
-
-func TestASBClaimSurvivesModeMismatch(t *testing.T) {
-	c, m, candidate := claimedASB(t)
-	c.Mode, c.Installed, c.Gate = Pinned, candidate, new(dispatch.Gate)
-	_, err := New(t.Context(), c)
-	require.Error(t, err)
-	c.Mode, c.Installed = ASB, Offer{}
-	_, err = New(t.Context(), c)
-	require.Error(t, err)
-	c.Installed = candidate
-	s := start(t, c)
-	require.Equal(t, m.Transaction, s.Status().Transaction)
-	require.False(t, c.Gate.Enter())
-	m.Result = "ready"
-	require.NoError(t, s.Host(t.Context(), m))
-	require.True(t, c.Gate.Enter())
-	c.Gate.Leave()
-}
-
-func TestASBHostCLIAndCheckFailures(t *testing.T) {
-	c, _ := setup(t)
-	now := time.Unix(12345, 0)
-	c.Mode, c.Installer, c.Now = ASB, nil, func() time.Time { return now }
-	s := start(t, c)
-	feed := testFeed("v2.0.0")
-	send := func(action string, f *Feed) error {
-		return s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: action, Feed: f})
-	}
-	require.NoError(t, send("publish", &feed))
-	require.Equal(t, "idle", s.Status().Phase)
-	now = now.Add(9 * time.Hour)
-	require.Contains(t, s.Status().CheckError, "stale")
-	require.NoError(t, send("check-failed", nil))
-	require.Contains(t, s.Status().CheckError, "GitHub")
-	require.Empty(t, s.Status().Offered)
-	require.ErrorIs(t, send("apply", nil), ErrConflict)
-	require.NoError(t, send("apply", &feed))
-	st := s.Status()
-	require.Empty(t, st.CheckError)
-	require.False(t, st.Auto)
-	require.False(t, st.Automatic)
-	require.Equal(t, "pending", st.Phase)
-	require.ErrorIs(t, send("apply", &feed), ErrConflict)
-	require.ErrorIs(t, send("check-failed", nil), ErrConflict)
-	require.NoError(t, s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: "claim", Tag: feed.Tag, Transaction: st.Transaction}))
-	require.False(t, c.Gate.Enter())
-}
-
-func TestASBAutoWithoutClientAfterRestart(t *testing.T) {
-	c, _ := setup(t)
-	c.Mode, c.Installer = ASB, nil
-	s := start(t, c)
-	enabled := true
-	require.NoError(t, s.Request(t.Context(), c.HostID, "opt-in", "", &enabled))
-	// No device participates after the policy is saved.
-	s = start(t, c)
-	feed := testFeed("v2.0.0")
-	require.NoError(t, s.Host(t.Context(), HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}))
-	s.step(t.Context())
-	st := s.Status()
-	require.True(t, st.Automatic)
-	require.Equal(t, st.Transaction, st.RequestID)
-	msg := HostMessage{HostID: c.HostID, Action: "claim", Tag: feed.Tag, Transaction: st.Transaction}
-	require.NoError(t, s.Host(t.Context(), msg))
-	require.False(t, c.Gate.Enter())
-	c.Gate = new(dispatch.Gate)
-	c.Installed = st.Offered
-	s = start(t, c)
-	msg.Action, msg.Result = "result", "ready"
-	require.NoError(t, s.Host(t.Context(), msg))
-	require.True(t, c.Gate.Enter())
-	c.Gate.Leave()
-	s.step(t.Context())
-	require.Equal(t, "idle", s.Status().Phase)
-	require.Equal(t, "ready", s.Status().LastResult)
 }
 
 func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
@@ -460,7 +298,7 @@ func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
 		require.NoError(t, s.CheckNow(ctx, c.HostID, "while-checking"))
 	}
 	f.checkErr = errors.New("private diagnostics")
-	s.step(ctx)
+	s.Step(ctx)
 	f.check = nil
 	st := s.Status()
 	require.Equal(t, first, st.CheckedAt)
@@ -476,7 +314,7 @@ func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
 	require.Equal(t, 2, f.checks)
 	require.Equal(t, first, s.Status().CheckedAt)
 	now = now.Add(time.Millisecond)
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, 3, f.checks)
 	f.checkErr = nil
 	f.offer.Tag = "v2.0.0"
@@ -497,35 +335,6 @@ func TestCheckNowCoalescesAndPreservesSuccess(t *testing.T) {
 	require.Zero(t, other.Status().NextCheckAt())
 }
 
-func TestASBQueuedCheckFailureAndRecovery(t *testing.T) {
-	c, f := setup(t)
-	now := time.Unix(12345, 0)
-	c.Mode, c.Now = ASB, func() time.Time { return now }
-	ctx := t.Context()
-	s := start(t, c)
-	feed := testFeed(f.offer.Tag)
-	publish := HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}
-	require.NoError(t, s.Host(ctx, publish))
-	first := s.Status().CheckedAt
-	now = now.Add(time.Minute)
-	require.NoError(t, s.CheckNow(ctx, c.HostID, "force"))
-	s = start(t, c)
-	require.True(t, s.Status().CheckQueued)
-	require.NoError(t, s.Host(ctx, HostMessage{HostID: c.HostID, Action: "check-failed"}))
-	st := s.Status()
-	require.False(t, st.CheckQueued)
-	require.Equal(t, first, st.CheckedAt)
-	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), st.NextCheckAt())
-	require.NoError(t, s.CheckNow(ctx, c.HostID, "retry"))
-	require.NoError(t, s.Host(ctx, publish))
-	s.step(ctx)
-	st = s.Status()
-	require.False(t, st.CheckQueued || st.Auto || st.pending())
-	require.Equal(t, now.UnixMilli(), st.CheckedAt)
-	require.Empty(t, st.CheckError)
-	require.Zero(t, f.checks+f.stages+f.submits)
-}
-
 func TestLegacyFailureIsNotASuccess(t *testing.T) {
 	c, f := setup(t)
 	now := time.Unix(12345, 0)
@@ -537,7 +346,7 @@ func TestLegacyFailureIsNotASuccess(t *testing.T) {
 	require.Equal(t, now.Add(15*time.Minute).UnixMilli(), s.Status().NextCheckAt())
 	require.Zero(t, f.checks)
 	now = now.Add(15 * time.Minute)
-	s.step(t.Context())
+	s.Step(t.Context())
 	require.Equal(t, 1, f.checks)
 	require.Equal(t, now.UnixMilli(), s.Status().CheckedAt)
 }
@@ -592,7 +401,7 @@ func TestWaitingRequestObservationsAndRetry(t *testing.T) {
 	for _, reason := range []string{"reviewer", "reviewer", "coordination"} {
 		kind = reason
 		now = now.Add(time.Minute)
-		s.step(ctx)
+		s.Step(ctx)
 		st := s.Status()
 		require.Equal(t, now.UnixMilli(), st.DecisionAt)
 		require.Equal(t, since, st.WaitingSince)
@@ -617,10 +426,10 @@ func TestWaitingRequestObservationsAndRetry(t *testing.T) {
 	s.Inspect(ctx)
 	require.Empty(t, s.Status().Observation.Blockers)
 	require.Equal(t, 1, f.checks)
-	require.Zero(t, f.stages)
+	require.Equal(t, 1, f.stages)
 	before := probes
-	s.step(ctx)
-	require.Equal(t, before+2, probes)
+	s.Step(ctx)
+	require.Equal(t, before+1, probes)
 	require.Equal(t, 1, f.submits)
 	c.Installed, c.Gate, f.result = f.offer, new(dispatch.Gate), "ready"
 	s = start(t, c)
@@ -649,7 +458,7 @@ func TestOverlappingInspectionsPublishInProbeOrder(t *testing.T) {
 		ctx := t.Context()
 		s := start(t, c)
 		require.NoError(t, s.Request(ctx, "host", "manual", f.offer.Tag, nil))
-		s.step(ctx)
+		s.Step(ctx)
 		decision := s.Status()
 		require.Equal(t, "deferred", decision.Phase)
 		go s.Inspect(ctx)
@@ -667,13 +476,12 @@ func TestOverlappingInspectionsPublishInProbeOrder(t *testing.T) {
 		require.Equal(t, decision.Reason, got.Reason)
 		require.Equal(t, decision.DecisionAt, got.DecisionAt)
 		require.Equal(t, decision.Phase, got.Phase)
-		require.Zero(t, f.stages)
+		require.Equal(t, 1, f.stages, "inspections must reuse the verified download")
 	})
 }
 
-func TestASBClaimWaitsForInspectionBeforePausing(t *testing.T) {
+func TestClaimWaitsForInspectionBeforePausing(t *testing.T) {
 	c, f := setup(t)
-	c.Mode = ASB
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		var calls int
@@ -689,12 +497,11 @@ func TestASBClaimWaitsForInspectionBeforePausing(t *testing.T) {
 		ctx := t.Context()
 		s := start(t, c)
 		feed := testFeed(f.offer.Tag)
-		require.NoError(t, s.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
-		msg := HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
+		require.NoError(t, s.Request(ctx, "host", "manual", feed.Tag, nil))
 		go s.Inspect(ctx)
 		synctest.Wait()
-		done := make(chan error, 1)
-		go func() { done <- s.Host(ctx, msg) }()
+		done := make(chan struct{})
+		go func() { s.Step(ctx); close(done) }()
 		synctest.Wait()
 		if c.Gate.Enter() {
 			c.Gate.Leave()
@@ -702,34 +509,32 @@ func TestASBClaimWaitsForInspectionBeforePausing(t *testing.T) {
 			t.Error("claim paused dispatch while waiting for inspection")
 		}
 		close(release)
-		require.NoError(t, <-done)
+		<-done
 		require.Equal(t, 2, calls)
 		require.Equal(t, "switching", s.Status().Phase)
 		require.False(t, c.Gate.Enter())
 	})
 }
 
-func TestASBProbeQueueTimeoutCannotAuthorizeSwitch(t *testing.T) {
+func TestProbeQueueTimeoutCannotAuthorizeSwitch(t *testing.T) {
 	c, f := setup(t)
-	c.Mode = ASB
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		s := start(t, c)
 		feed := testFeed(f.offer.Tag)
-		require.NoError(t, s.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
+		require.NoError(t, s.Request(ctx, "host", "manual", feed.Tag, nil))
 		s.Inspect(ctx)
 		previous := s.Status().Observation
 		require.NotNil(t, previous)
 		s.probing <- struct{}{} // Hold the slot beyond both deadlines.
 		s.Inspect(ctx)
 		require.Same(t, previous, s.Status().Observation)
-		msg := HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
-		require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+		s.Step(ctx)
 		<-s.probing
 		require.Equal(t, "Activity unknown", s.Status().Reason)
 		require.True(t, c.Gate.Enter())
 		c.Gate.Leave()
-		require.NoError(t, s.Host(ctx, msg))
+		s.Step(ctx)
 		require.False(t, c.Gate.Enter())
 	})
 }
@@ -754,7 +559,7 @@ func TestForceEscalatesOnceAndPreservesPolicy(t *testing.T) {
 			} else {
 				require.NoError(t, s.Request(ctx, "host", "apply", tag, nil))
 			}
-			s.step(ctx)
+			s.Step(ctx)
 			before := s.Status()
 			require.Equal(t, "deferred", before.Phase)
 			require.Equal(t, auto, before.Automatic)
@@ -789,7 +594,7 @@ func TestForceEscalatesOnceAndPreservesPolicy(t *testing.T) {
 			require.ErrorIs(t, s.Request(ctx, "host", confirmed.RequestID, tag, nil), ErrConflict)
 			require.True(t, c.Gate.Enter())
 			f.failure = errors.New("lost worker reply")
-			s.step(ctx)
+			s.Step(ctx)
 			require.Equal(t, 1, probes)
 			require.Equal(t, 1, f.stages)
 			require.Equal(t, 1, f.submits)
@@ -799,15 +604,15 @@ func TestForceEscalatesOnceAndPreservesPolicy(t *testing.T) {
 			require.NoError(t, force(confirmed.RequestID))
 			require.ErrorIs(t, force("second"), ErrConflict)
 			f.result = "recovery-required"
-			s.step(ctx)
+			s.Step(ctx)
 			require.False(t, c.Gate.Enter())
 			f.result = "rolled-back"
-			s.step(ctx)
+			s.Step(ctx)
 			require.True(t, c.Gate.Enter())
 			c.Gate.Leave()
 			require.NoError(t, force(confirmed.RequestID))
 			require.ErrorIs(t, force("stale"), ErrConflict)
-			s.step(ctx)
+			s.Step(ctx)
 			require.Equal(t, "rolled-back", s.Status().LastResult)
 			require.False(t, s.Status().Forced)
 			require.Equal(t, auto, s.Status().Auto)
@@ -824,7 +629,7 @@ func TestForceAvailableOfferStillRequiresVerification(t *testing.T) {
 	token := s.Status().ForceToken
 	f.stageErr = ErrConflict
 	require.NoError(t, s.Force(ctx, "host", "decision", f.offer.Tag, token))
-	s.step(ctx)
+	s.Step(ctx)
 	st := s.Status()
 	require.Equal(t, "verification-failed", st.LastResult)
 	require.Contains(t, st.LastFailure, "release changed")
@@ -832,10 +637,11 @@ func TestForceAvailableOfferStillRequiresVerification(t *testing.T) {
 	require.False(t, st.Forced)
 	require.NoError(t, s.Force(ctx, "host", "decision", f.offer.Tag, token))
 	require.ErrorIs(t, s.Force(ctx, "host", "new", f.offer.Tag, token), ErrConflict)
+	f.stageErr = nil
 	require.NoError(t, s.Request(ctx, "host", "ordinary", f.offer.Tag, nil))
-	s.step(ctx)
+	s.Step(ctx)
 	require.Equal(t, "Activity unknown", s.Status().Reason)
-	require.Equal(t, 1, f.stages)
+	require.Equal(t, 2, f.stages)
 	require.Zero(t, f.submits)
 }
 
@@ -849,36 +655,10 @@ func TestForceDuringFirstActivityProbe(t *testing.T) {
 	}
 	s = start(t, c)
 	require.NoError(t, s.Request(ctx, "host", "ordinary", f.offer.Tag, nil))
-	s.step(ctx)
+	s.Step(ctx)
 	require.True(t, s.Status().Forced)
 	require.Equal(t, 1, f.submits)
 	require.False(t, c.Gate.Enter())
-}
-
-func TestForceBindsSameTagSelectionAndReportsASBFailure(t *testing.T) {
-	ctx := t.Context()
-	c, f := setup(t)
-	c.Mode, c.Installer = ASB, nil
-	s := start(t, c)
-	feed := testFeed(f.offer.Tag)
-	publish := HostMessage{HostID: c.HostID, Action: "publish", Feed: &feed}
-	require.NoError(t, s.Host(ctx, publish))
-	stale := s.Status().ForceToken
-	feed.Targets[0].SHA256 = strings.Repeat("d", 64)
-	require.NoError(t, s.Host(ctx, publish))
-	require.ErrorIs(t, s.Force(ctx, c.HostID, "old", feed.Tag, stale), ErrConflict)
-	token := s.Status().ForceToken
-	require.NoError(t, s.Force(ctx, c.HostID, "fresh", feed.Tag, token))
-	msg := HostMessage{HostID: c.HostID, Action: "result", Tag: feed.Tag, Transaction: s.Status().Transaction, Result: "failed", Failure: "raw host message"}
-	require.ErrorIs(t, s.Host(ctx, msg), ErrInvalid)
-	require.True(t, s.Status().Forced)
-	msg.Failure = "selection"
-	require.NoError(t, s.Host(ctx, msg))
-	require.NoError(t, s.Host(ctx, msg))
-	require.Contains(t, s.Status().LastFailure, "Check for updates again")
-	require.False(t, s.Status().Forced)
-	require.NoError(t, s.Force(ctx, c.HostID, "fresh", feed.Tag, token))
-	require.Equal(t, "idle", s.Status().Phase)
 }
 
 type failFirstResultStore struct {
@@ -915,12 +695,12 @@ func TestRetryPreparationFailureAfterStoreRecovers(t *testing.T) {
 			}
 			tx := s.Status().Transaction
 			f.stageErr = ErrConflict
-			s.step(ctx)
+			s.Step(ctx)
 			require.Equal(t, 1, store.writes)
 			require.Equal(t, 1, f.cleans, "free staging space even if the result write fails")
 			require.Equal(t, "preparing", s.Status().Phase)
 			f.stageErr = nil // A repeated stage would now succeed and install.
-			s.step(ctx)
+			s.Step(ctx)
 			require.Equal(t, 2, store.writes)
 			require.Equal(t, "idle", s.Status().Phase)
 			require.Equal(t, 1, f.cleans)
@@ -934,6 +714,80 @@ func TestRetryPreparationFailureAfterStoreRecovers(t *testing.T) {
 			require.Equal(t, stageFailure(ErrConflict), st.LastFailure)
 			require.False(t, st.Forced)
 			require.NoError(t, restarted.Request(ctx, c.HostID, "later", f.offer.Tag, nil))
+		})
+	}
+}
+
+func TestGuestMigrationKeepsPolicyButDropsLegacyRequest(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	old := State{Mode: "asb", Current: c.Installed.Tag, Phase: "deferred", Auto: true, Offered: f.offer, RequestID: "legacy"}
+	raw, err := json.Marshal(old)
+	require.NoError(t, err)
+	require.NoError(t, c.Store.SaveDaemonUpdate(ctx, c.HostID, string(raw), "", ""))
+	s, err := New(ctx, c)
+	require.NoError(t, err)
+	require.True(t, s.Status().Auto)
+	require.Equal(t, "idle", s.Status().Phase)
+	require.Equal(t, "interrupted", s.Status().LastResult)
+	require.Empty(t, s.Status().Offered.Tag)
+	require.Empty(t, s.Status().ForceToken)
+}
+
+func TestForceDoesNotFollowReplacedOffer(t *testing.T) {
+	ctx := t.Context()
+	c, f := setup(t)
+	s := start(t, c)
+	old := s.Status().ForceToken
+	f.offer.SHA256 = strings.Repeat("d", 64)
+	require.NoError(t, s.CheckNow(ctx, c.HostID, "refresh"))
+	s.Step(ctx)
+	require.NotEqual(t, old, s.Status().ForceToken)
+	require.ErrorIs(t, s.Force(ctx, c.HostID, "confirm", f.offer.Tag, old), ErrConflict)
+	require.Zero(t, f.stages)
+}
+
+func TestStageOnceAndEscalateOrCancel(t *testing.T) {
+	for _, action := range []string{"force", "cancel", "wait"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			c, f := setup(t)
+			c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+				report(domain.UpdateBlocker{Kind: "session"})
+			}
+			s := start(t, c)
+			enabled := true
+			require.NoError(t, s.Request(ctx, "host", "enable", f.offer.Tag, &enabled))
+			f.stage = func() {
+				st := s.Status()
+				require.Equal(t, "preparing", st.Phase)
+				require.NotEmpty(t, st.ForceToken)
+				switch action {
+				case "force":
+					require.NoError(t, s.Force(ctx, "host", "override", f.offer.Tag, st.ForceToken))
+				case "cancel":
+					require.NoError(t, s.Cancel(ctx, "host", "cancel", f.offer.Tag, st.ForceToken))
+				}
+			}
+			s.Step(ctx)
+			s.Step(ctx)
+			if action == "wait" {
+				require.Equal(t, "deferred", s.Status().Phase)
+				token := s.Status().ForceToken
+				require.ErrorIs(t, s.Cancel(ctx, "host", "stale", f.offer.Tag, "other"), ErrConflict)
+				require.NoError(t, s.Cancel(ctx, "host", "cancel", f.offer.Tag, token))
+				require.NoError(t, s.Cancel(ctx, "host", "cancel", f.offer.Tag, token))
+				s.Step(ctx)
+			}
+			require.Equal(t, 1, f.stages)
+			require.True(t, s.Status().Auto)
+			if action == "force" {
+				require.Equal(t, 1, f.submits)
+			} else {
+				require.Zero(t, f.submits)
+				require.Equal(t, "cancelled", s.Status().LastResult)
+				require.Equal(t, 1, f.cleans)
+			}
 		})
 	}
 }

@@ -116,10 +116,11 @@ release, add `--version TAG` before the closing `)`. The `v0.1.0-rc.3` preview
 supports fresh installs only.
 
 Use **Settings → Remote hosts → Check for updates now** for a paired daemon.
-Systemd checks on the daemon host. ASB queues discovery for the next host
-scheduler pass. Both check every 30 minutes and retry failures after 15
-minutes. **Refresh status** reads status only. Use **Update now** to request
-installation or enable **Auto-update when idle** for that host.
+The daemon checks every 30 minutes and retries failures after 15 minutes.
+**Refresh status** reads status only. **Update when idle** stages this release
+and waits for idle. **Update now** confirms a restart even during active work
+and can take over a waiting request. **Auto-update when idle** applies to future
+releases on that host.
 
 New service installations with managed updates remember the download mode.
 Updates preserve the existing service configuration. See
@@ -142,7 +143,7 @@ without the helper support fresh installation only.
 
 Use `--foreground` on a fresh install for an external supervisor. Run
 `~/.ao/local-host/ao daemon` under that supervisor and manage updates there.
-ASB uses the same archive with its [own deployment path](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md).
+Sandbox guests use the [same user service and updater](operations.md#persistent-sandbox-installation) under `/data/.config/harness/orchestrator`. Use that root for recovery.
 
 ### Recovery
 

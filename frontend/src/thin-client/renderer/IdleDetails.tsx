@@ -56,11 +56,11 @@ export function elapsed(ms: number) {
 	return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
-export function schedulerWarning({ mode, hostTime, waitingSince, decisionAt }: UpdateStatus) {
+export function schedulerWarning({ hostTime, waitingSince, decisionAt }: UpdateStatus) {
 	if (!hostTime || !waitingSince) return;
 	const age = hostTime - (decisionAt || waitingSince);
-	if (age <= (mode === "asb" ? 360_000 : 120_000)) return;
-	const advice = mode === "asb" ? "Check the ASB scheduled task and deployment log." : "Check the daemon service journal on the host.";
+	if (age <= 120_000) return;
+	const advice = "Check the daemon service journal on the host.";
 	return `No new install decision for ${elapsed(age)}. ${advice}`;
 }
 
@@ -116,9 +116,8 @@ function Finding({ rows, hostId, navigation }: { rows: UpdateBlocker[]; hostId: 
 
 export function IdleDetails({ status, current, navigation }: { status: UpdateStatus; current: boolean; navigation?: UpdateNavigation }) {
 	const { hostId, checkedAt, waitingSince, hostTime, idleCheckedAt, decisionAt, nextIdleRetryAt, blockers = [] } = status;
-	const asb = status.mode === "asb";
 	const age = hostTime && idleCheckedAt ? hostTime - idleCheckedAt : undefined;
-	const stale = age !== undefined && (age < 0 || age > (asb ? 360_000 : 120_000));
+	const stale = age !== undefined && (age < 0 || age > 120_000);
 	const warning = current && schedulerWarning(status);
 	const omitted = blockers.reduce((n, row) => n + (row.omitted ?? 0), 0);
 	return (
@@ -130,7 +129,6 @@ export function IdleDetails({ status, current, navigation }: { status: UpdateSta
 				<span>Idle check · {idleCheckedAt ? timestamp(idleCheckedAt) : "No current snapshot"}</span>
 				{nextIdleRetryAt && <span>Expected idle retry · {timestamp(nextIdleRetryAt)}</span>}
 			</div>
-			{asb && <p>ASB polls every minute and may wait five minutes after a deferral. The host scheduler sets the next retry.</p>}
 			{warning && <p className="text-warning">{warning}</p>}
 			{(!current || stale) && <p className="text-warning">Last known findings may be stale. {current ? "Refresh status to check again." : "Reconnect to refresh."}</p>}
 			{idleCheckedAt && !blockers.length && <p>No blockers found at this check. The installer must check again before switching.</p>}

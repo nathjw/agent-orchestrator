@@ -3272,8 +3272,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Check for releases, request or force the offered daemon update, or
-        change idle update policy
+      summary: Check for releases, request, force or cancel a daemon update, or change
+        idle update policy
       tags:
       - system
   /api/v1/desktop/sessions/{sessionId}/artifacts:
@@ -22046,12 +22046,13 @@ components:
           - check
           - apply
           - force
+          - cancel
           - enable-auto
           - disable-auto
           type: string
         forceToken:
-          description: Required only for force. Echo the token displayed with the
-            confirmed release.
+          description: Required for force and cancel. Echo the token displayed with
+            the confirmed release.
           type: string
         hostId:
           type: string
@@ -22075,13 +22076,14 @@ components:
           items:
             $ref: '#/components/schemas/DaemonUpdateBlocker'
           type: array
+        canCancel:
+          type: boolean
         checkError:
           type: string
         checkState:
           enum:
           - idle
           - checking
-          - queued
           type: string
         checkedAt:
           format: int64
@@ -22132,13 +22134,12 @@ components:
           enum:
           - pinned
           - systemd
-          - asb
           type: string
         nextCheckAt:
           format: int64
           type: integer
         nextIdleRetryAt:
-          description: Expected systemd retry, absent for external schedulers.
+          description: Expected time of the next idle check.
           format: int64
           type: integer
         offeredTag:

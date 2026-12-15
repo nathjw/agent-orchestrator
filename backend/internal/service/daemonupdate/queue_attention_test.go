@@ -108,7 +108,7 @@ func archivedUpdate(t *testing.T, force bool) {
 	_, err = taskworkflow.New(st, alreadyExited{}).Run(ctx, taskworkflow.Request{TaskID: worker.ID, RequestID: "legacy-stop", Command: domain.TaskStopAndArchive, ExpectedRevision: wf.Revision})
 	require.NoError(t, err)
 	gate := new(dispatch.Gate)
-	u, err := New(ctx, Config{HostID: "host", Mode: ASB, Installed: Offer{Tag: "v0.1.1"}, Store: st, Gate: gate,
+	u, err := New(ctx, Config{HostID: "host", Mode: Bare, Installer: &fakeInstaller{offer: Offer{Tag: "v2.0.0"}}, Installed: Offer{Tag: "v0.1.1"}, Store: st, Gate: gate,
 		Blockers: func(ctx context.Context, report func(domain.UpdateBlocker)) {
 			reason, err := st.DaemonUpdateBlockers(ctx)
 			require.NoError(t, err)
@@ -117,10 +117,9 @@ func archivedUpdate(t *testing.T, force bool) {
 			}
 		}})
 	require.NoError(t, err)
-	feed := testFeed("v0.1.2")
-	require.NoError(t, u.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
-	claim := HostMessage{HostID: "host", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
-	require.ErrorIs(t, u.Host(ctx, claim), ErrConflict)
+	u.Step(ctx)
+	require.NoError(t, u.Request(ctx, "host", "manual", u.Status().Offered.Tag, nil))
+	u.Step(ctx)
 	require.Equal(t, "Review in progress", u.Status().Reason)
 	rows := u.Status().Observation.Blockers
 	require.Len(t, rows, 8)
@@ -141,8 +140,8 @@ func archivedUpdate(t *testing.T, force bool) {
 	if force {
 		before, err := st.DaemonUpdateBlockers(ctx)
 		require.NoError(t, err)
-		require.NoError(t, u.Force(ctx, "host", "confirmed", feed.Tag, u.Status().ForceToken))
-		require.NoError(t, u.Host(ctx, claim))
+		require.NoError(t, u.Force(ctx, "host", "confirmed", u.Status().Offered.Tag, u.Status().ForceToken))
+		u.Step(ctx)
 		require.False(t, gate.Enter())
 		after, err := st.DaemonUpdateBlockers(ctx)
 		require.NoError(t, err)
@@ -151,7 +150,7 @@ func archivedUpdate(t *testing.T, force bool) {
 	}
 	reviewer.ReviewerActivityState = domain.ActivityExited
 	require.NoError(t, st.UpsertReview(ctx, reviewer))
-	require.ErrorIs(t, u.Host(ctx, claim), ErrConflict)
+	u.Step(ctx)
 	require.Equal(t, "Job in progress", u.Status().Reason)
 
 	q := workqueue.New(workqueue.Deps{Store: st})
@@ -189,7 +188,7 @@ func archivedUpdate(t *testing.T, force bool) {
 	orch, _, err = st.GetSession(ctx, orch.ID)
 	require.NoError(t, err)
 	require.True(t, orch.IsTerminated)
-	require.NoError(t, u.Host(ctx, claim))
+	u.Step(ctx)
 	require.Equal(t, "switching", u.Status().Phase)
 }
 

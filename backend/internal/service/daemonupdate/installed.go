@@ -53,17 +53,20 @@ func detectAt(ctx context.Context, c *Config, version, commit, dataDir, runFile,
 	}
 	c.Installed = Offer{Tag: build.Tag, Commit: commit, Schema: build.SchemaCompatibility}
 	switch os.Getenv("AO_DAEMON_UPDATE_MODE") {
-	case ASB:
-		c.Mode = ASB
-		return
 	case "", Bare:
 	default:
 		return
 	}
 	home, err := os.UserHomeDir()
 	root := filepath.Join(home, ".ao", "local-host")
+	expectedRun := filepath.Join(root, "running.json")
+	const sandboxRoot = "/data/.config/harness/orchestrator"
+	if dataDir == sandboxRoot+"/data" {
+		root = sandboxRoot
+		expectedRun = filepath.Join(home, ".ao", "running.json")
+	}
 	if err != nil || os.Getenv("INVOCATION_ID") == "" ||
-		dataDir != filepath.Join(root, "data") || runFile != filepath.Join(root, "running.json") {
+		dataDir != filepath.Join(root, "data") || runFile != expectedRun {
 		return
 	}
 	current, err := filepath.EvalSymlinks(filepath.Join(root, "current"))

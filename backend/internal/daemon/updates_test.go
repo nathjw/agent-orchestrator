@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate/updatetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -138,7 +139,7 @@ func TestDaemonUpdateStartupRequiresClaimedIdentity(t *testing.T) {
 	path := mobilebridge.IdentityPath(dir)
 	identity, err := os.ReadFile(path)
 	require.NoError(t, err)
-	st := daemonupdate.State{Mode: daemonupdate.ASB, Phase: "switching", Transaction: uuid.NewString()}
+	st := daemonupdate.State{Mode: daemonupdate.Bare, Phase: "switching", Transaction: uuid.NewString()}
 	data, err := json.Marshal(st)
 	require.NoError(t, err)
 	require.NoError(t, store.SaveDaemonUpdate(ctx, original.HostID, string(data), "", ""))
@@ -164,7 +165,7 @@ func TestDaemonUpdateStartupRequiresClaimedIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original, restored)
 	gate := new(dispatch.Gate)
-	s, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: restored.HostID, Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.1.0"}, Store: store, Gate: gate})
+	s, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: restored.HostID, Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v1.1.0"}, Store: store, Gate: gate})
 	require.NoError(t, err)
 	require.Equal(t, st.Transaction, s.Status().Transaction)
 	require.False(t, gate.Enter())
@@ -220,13 +221,6 @@ func TestDaemonUpdateMixedFindingsAndExitedReview(t *testing.T) {
 	require.Empty(t, a.blockers(ctx))
 }
 
-func guestUpdateFeed() daemonupdate.Feed {
-	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: "v0.1.2", Version: "0.1.2", Channel: "stable", ReleaseNotes: "Fixture",
-		SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v0.1.2-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
-	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
-	return feed
-}
-
 type stalledUpdateChat struct {
 	started, release chan struct{}
 }
@@ -240,7 +234,7 @@ func (p stalledUpdateChat) UpdateIdle(ctx context.Context, _ domain.UpdateOwners
 	report(domain.UpdateBlocker{Kind: "provider", Probe: "busy"})
 }
 
-func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
+func TestDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	p := &updateProbe{reason: "Review in progress"}
@@ -248,14 +242,13 @@ func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
 	a := updateActivity{store: p, jobs: p, auth: p, runtime: p, chat: chat}
 	a.reconciled.Store(true)
 	gate := new(dispatch.Gate)
-	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
 		Store: sqlitetest.MustOpen(t), Gate: gate, Blockers: a.collectBlockers})
 	require.NoError(t, err)
-	feed := guestUpdateFeed()
-	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
-	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
-	done := make(chan error, 1)
-	go func() { done <- u.Host(ctx, claim) }()
+	u.Step(ctx)
+	require.NoError(t, u.Request(ctx, "guest", "manual", u.Status().Offered.Tag, nil))
+	done := make(chan struct{})
+	go func() { u.Step(ctx); close(done) }()
 	select {
 	case <-chat.started:
 	case <-ctx.Done():
@@ -263,7 +256,7 @@ func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
 	}
 	admitted := gate.Enter()
 	close(chat.release)
-	require.ErrorIs(t, <-done, daemonupdate.ErrConflict)
+	<-done
 	require.True(t, admitted, "known review blocker should reopen dispatch before provider I/O")
 	gate.Leave()
 	st := u.Status()
@@ -273,7 +266,7 @@ func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
 	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
 }
 
-func TestForcedASBClaimWithLiveTerminalAndBusyChat(t *testing.T) {
+func TestForcedClaimWithLiveTerminalAndBusyChat(t *testing.T) {
 	ctx := t.Context()
 	p := &updateProbe{alive: true}
 	chat := stalledUpdateChat{make(chan struct{}), make(chan struct{})}
@@ -281,20 +274,19 @@ func TestForcedASBClaimWithLiveTerminalAndBusyChat(t *testing.T) {
 	activity := updateActivity{store: p, jobs: p, auth: p, runtime: p, chat: chat}
 	activity.reconciled.Store(true)
 	gate := new(dispatch.Gate)
-	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.Bare, Installer: updatetest.Installer{}, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
 		Store: sqlitetest.MustOpen(t), Gate: gate, Blockers: activity.collectBlockers})
 	require.NoError(t, err)
-	feed := guestUpdateFeed()
-	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
-	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
-	require.ErrorIs(t, u.Host(ctx, claim), daemonupdate.ErrConflict)
+	u.Step(ctx)
+	require.NoError(t, u.Request(ctx, "guest", "manual", u.Status().Offered.Tag, nil))
+	u.Step(ctx)
 	st := u.Status()
 	require.Len(t, st.Observation.Blockers, 2)
 	require.Equal(t, "terminal-live", st.Observation.Blockers[0].Kind)
 	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
-	require.NoError(t, u.Force(ctx, "guest", "confirm", feed.Tag, st.ForceToken))
-	require.NoError(t, u.Host(ctx, claim))
+	require.NoError(t, u.Force(ctx, "guest", "confirm", u.Status().Offered.Tag, st.ForceToken))
+	u.Step(ctx)
 	require.False(t, gate.Enter())
-	require.ErrorIs(t, u.Host(ctx, claim), daemonupdate.ErrConflict)
+	u.Step(ctx)
 	require.True(t, p.alive)
 }

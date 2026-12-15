@@ -37,7 +37,7 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		var in DaemonUpdateRequest
 		r.Body = http.MaxBytesReader(w, r.Body, 4096)
-		if !decodeUpdate(r, &in) || in.HostID != c.HostID || (in.ForceToken != "" && in.Action != "force") {
+		if !decodeUpdate(r, &in) || in.HostID != c.HostID || (in.ForceToken != "" && in.Action != "force" && in.Action != "cancel") {
 			updateError(w, r, daemonupdate.ErrInvalid)
 			return
 		}
@@ -49,6 +49,8 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 			} else {
 				err = c.Service.CheckNow(r.Context(), in.HostID, in.RequestID)
 			}
+		case "cancel":
+			err = c.Service.Cancel(r.Context(), in.HostID, in.RequestID, in.OfferedTag, in.ForceToken)
 		case "force":
 			err = c.Service.Force(r.Context(), in.HostID, in.RequestID, in.OfferedTag, in.ForceToken)
 		case "apply":
@@ -68,8 +70,8 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 		c.Service.Inspect(r.Context())
 	}
 	st := c.Service.Status()
-	// Device-only diagnostics. The loopback ASB control envelope is capped at 16 KiB.
 	status := c.status(st)
+	status.CanCancel = !st.Forced && (st.Phase == "pending" || st.Phase == "preparing" || st.Phase == "deferred")
 	status.ForceToken, status.LastFailure = st.ForceToken, st.LastFailure
 	status.WaitingSince, status.DecisionAt, status.HostTime = st.WaitingSince, st.DecisionAt, st.HostTime
 	status.NextIdleRetryAt = st.NextIdleRetryAt()
@@ -84,40 +86,13 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 
 func (c DaemonUpdateController) status(st daemonupdate.State) DaemonUpdateStatus {
 	checkState := "idle"
-	if st.Checking || st.CheckQueued && st.Mode == daemonupdate.Bare {
+	if st.Checking || st.CheckQueued {
 		checkState = "checking"
-	} else if st.CheckQueued {
-		checkState = "queued"
 	}
 	return DaemonUpdateStatus{CheckState: checkState, NextCheckAt: st.NextCheckAt(),
 		HostID: c.HostID, Mode: st.Mode, InstalledTag: st.Current, OfferedTag: st.Offered.Tag,
 		CheckedAt: st.CheckedAt, CheckError: st.CheckError, AutoUpdateWhenIdle: st.Auto, Phase: st.Phase, Reason: st.Reason, RequestID: st.RequestID,
 		Forced: st.Forced, Automatic: st.Automatic, LastResult: st.LastResult, LastTag: st.LastTag, FinishedAt: st.FinishedAt}
-}
-
-// Host is mounted only under the physical loopback control surface.
-func (c DaemonUpdateController) Host(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if c.Service == nil || requestscope.IsLAN(r.Context()) || c.Service.Status().Mode != daemonupdate.ASB {
-		envelope.WriteAPIError(w, r, 404, "not_found", "NOT_FOUND", "Not found", nil)
-		return
-	}
-	var msg daemonupdate.HostMessage
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if !decodeUpdate(r, &msg) {
-		updateError(w, r, daemonupdate.ErrInvalid)
-		return
-	}
-	if err := c.Service.Host(r.Context(), msg); err != nil {
-		updateError(w, r, err)
-		return
-	}
-	st := c.Service.Status()
-	envelope.WriteJSON(w, http.StatusOK, struct {
-		DaemonUpdateStatus
-		Transaction string `json:"transaction"`
-		SHA256      string `json:"sha256"`
-	}{c.status(st), st.Transaction, st.Offered.SHA256})
 }
 
 func updateError(w http.ResponseWriter, r *http.Request, err error) {

@@ -26,13 +26,14 @@ access.add_argument("--public", action="store_const", dest="access", const="publ
 access.add_argument("--gh", action="store_const", dest="access", const="gh",
                     help="download with an authenticated GitHub CLI")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--sandbox", action="store_true", help="provision the persistent Linux sandbox service")
 mode.add_argument("--update", action="store_true", help="update the existing systemd user service")
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
 mode.add_argument("--foreground", action="store_true", help="install without systemd")
 args = parser.parse_args()
 if sys.version_info < (3, 12) or platform.system() != "Linux" or platform.machine() != "x86_64":
     parser.error("Linux x64 with Python 3.12+ required")
-if args.adopt and args.foreground:
+if args.adopt and (args.foreground or args.sandbox):
     parser.error("--adopt requires an existing systemd user service")
 if args.adopt:
     args.update = True
@@ -74,7 +75,7 @@ class GitHub:
         path = f"repos/{PUBLISHER}/releases{endpoint}"
         accept = "application/octet-stream" if output else "application/vnd.github+json"
         if self.private:
-            args = ["gh", "api", "--hostname", "github.com", path, "-H", "Accept: " + accept]
+            args = ["gh", "api", path, "--hostname", "github.com", "-H", "Accept: " + accept]
         else:
             args = ["curl", "-q", "-fsSL", "--proto", "=https", "-H", "Accept: " + accept,
                     "https://api.github.com/" + path]
@@ -195,6 +196,8 @@ def install():
             and info == {k: v for k, v in manifest.items() if k not in ("archive", "sha256", "size")},
             "Daemon build identity mismatch")
     options = ["--update"] if args.update else ["--foreground"] if args.foreground else []
+    if args.sandbox:
+        options.append("--sandbox")
     if args.adopt:
         options.append("--adopt")
     # Pass the selection to new service installs without adding a flag that

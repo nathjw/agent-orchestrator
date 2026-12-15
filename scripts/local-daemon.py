@@ -25,6 +25,13 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 
 
+SANDBOX_ROOT = Path("/data/.config/harness/orchestrator")
+
+
+def run_file(root):
+    return Path.home() / ".ao/running.json" if root == SANDBOX_ROOT else root / "running.json"
+
+
 def digest(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
@@ -87,6 +94,10 @@ def service_action(service, action):
 
 def state_path(path):
     path = path.expanduser().absolute()
+    if path in (SANDBOX_ROOT, SANDBOX_ROOT / "data"):
+        if path.resolve() != path:
+            raise ValueError("Refusing redirected sandbox installation paths")
+        return path
     if not path.resolve().is_relative_to((Path.home() / ".ao").resolve()):
         raise ValueError("Local daemon state must be beneath ~/.ao")
     return path
@@ -127,13 +138,13 @@ def preflight(root, service):
         status = json.loads(command([root / "ao", "status", "--json"], timeout=10))
         if (status.get("state") != "ready" or not status.get("pid") or status.get("pid") != int(unit.get("MainPID", "0"))
                 or Path(status.get("dataDir", "")).resolve() != (root / "data").resolve()
-                or Path(status.get("runFile", "")).resolve() != (root / "running.json").resolve()
+                or Path(status.get("runFile", "")).resolve() != run_file(root).resolve()
                 or Path(status.get("executablePath", "")).resolve() != (previous / "resources/daemon/ao").resolve()):
             raise ValueError("Cannot confirm this service owns the expected data/run paths and release; stop it before retrying")
     config = root / "data/mobile/config.json"
     if config.exists():
         paired = read_json(config)
-        if paired.get("enabled") and not paired.get("loopbackOnly"):
+        if root != SANDBOX_ROOT and paired.get("enabled") and not paired.get("loopbackOnly"):
             raise ValueError("The existing paired-host endpoint must be loopback-only")
     return previous, metadata, unit.get("ActiveState") == "active"
 
@@ -320,7 +331,7 @@ def probe_paired_host(root):
     config = read_json(path)
     if not config.get("enabled"):
         return None
-    if not config.get("loopbackOnly"):
+    if root != SANDBOX_ROOT and not config.get("loopbackOnly"):
         raise ValueError("Paired-host endpoint is no longer strictly loopback-only")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     base = "http://127.0.0.1:" + str(config["lastPort"])
@@ -358,7 +369,7 @@ def wait_ready(root, service, release, timeout):
             pid = int(unit.get("MainPID", "0"))
             if (unit.get("ActiveState") == "active" and status.get("state") == "ready" and pid > 0 and status.get("pid") == pid
                     and Path(status.get("dataDir", "")).resolve() == (root / "data").resolve()
-                    and Path(status.get("runFile", "")).resolve() == (root / "running.json").resolve()
+                    and Path(status.get("runFile", "")).resolve() == run_file(root).resolve()
                     and Path(status["executablePath"]).resolve() == (release / "resources/daemon/ao").resolve()
                     and digest(Path("/proc") / str(pid) / "exe") == expected):
                 paired = probe_paired_host(root)
