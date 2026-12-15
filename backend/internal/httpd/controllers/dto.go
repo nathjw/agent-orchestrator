@@ -4724,6 +4724,11 @@ type SetTaskAutoMergeRequest struct {
 // DeliverPlanningResultRequest explicitly records final planning evidence.
 type DeliverPlanningResultRequest = domain.PlanningDelivery
 
+// SwitchToImplementationRequest promotes an open Planning task once.
+type SwitchToImplementationRequest struct {
+	ExpectedRevision int64 `json:"expectedRevision" minimum:"1"`
+}
+
 // ReviewSettingsRequest updates only the review-specific archive preference.
 type ReviewSettingsRequest struct {
 	ExpectedRevision   int64 `json:"expectedRevision"`

@@ -448,6 +448,16 @@ PR or completion of proposed implementation work to release its lane after
 accepted settlement. Reopen a completed task before a later planning cycle;
 old results remain historical and do not satisfy that cycle's delivery.
 
+## Switch a Planning task to Implementation
+
+A human can run `ao session workflow SESSION implement` on a directly created,
+open Planning task once its agents are idle and pending work has settled. This
+one-way change preserves the checkout and conversation, keeps prior results as
+history and enables implementation settings. It starts no work and grants no
+publication or merge authority. Scoped agent clients cannot change the workflow.
+After a switch, check `taskType` with `ao session get SESSION --json` and follow
+the current assignment. Planning delivery no longer applies.
+
 ## Put unfinished work on hold
 
 `ao session workflow SESSION hold` confirms a stop for all task agents and keeps

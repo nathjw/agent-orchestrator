@@ -272,6 +272,7 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions/{sessionId}/workflow", c.taskWorkflow)
 	r.Patch("/sessions/{sessionId}/workflow/review-settings", c.reviewSettings)
 	r.Post("/sessions/{sessionId}/workflow", c.taskCommand)
+	r.Post("/sessions/{sessionId}/workflow/implement", c.switchToImplementation)
 	r.Post("/sessions/{sessionId}/workflow/deliver", c.deliverPlanningResult)
 	r.Post("/sessions/{sessionId}/workflow/recover", c.recoverTaskOperation)
 	r.Post("/sessions/{sessionId}/kill", c.kill)

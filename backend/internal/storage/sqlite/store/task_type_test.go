@@ -191,3 +191,122 @@ func TestPreparedReviewKeepsWorkspaceAndInitialSettings(t *testing.T) {
 		t.Fatal("lost initial review", wf)
 	}
 }
+
+func TestSwitchToImplementationKeepsTaskAndHistory(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "p")
+	rec := sampleRecord("p")
+	rec.TaskType, rec.AutoInjectCI, rec.AutoInjectReview = domain.TaskPlanning, false, false
+	rec.RequestedOutput, rec.Activity.State = "plan", domain.ActivityWaitingInput
+	rec.Metadata.Prompt = "Design the workflow"
+	root, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.TaskParentID, rec.Activity.State = root.ID, domain.ActivityIdle
+	child, err := s.CreateSession(ctx, rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddSessionArtifacts(ctx, root.ID, []domain.SessionArtifactRegistration{{Path: "plan.md"}}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	input := planningDelivery(t, s, root.ID, domain.PlanningReference{Kind: "artifact", Reference: "plan.md"})
+	before, err := s.DeliverPlanningResult(ctx, root.ID, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SwitchToImplementation(ctx, child.ID, before.Revision); !errors.Is(err, domain.ErrTaskTypeIneligible) {
+		t.Fatal("child changed workflow", err)
+	}
+	if err := s.SwitchToImplementation(ctx, root.ID, before.Revision+1); !errors.Is(err, domain.ErrTaskChanged) {
+		t.Fatal("stale revision", err)
+	}
+	if err := s.SwitchToImplementation(ctx, root.ID, before.Revision); err != nil {
+		t.Fatal(err)
+	}
+	after := taskWorkflow(t, s, root.ID)
+	if after.Lifecycle != domain.TaskOpen || after.Epoch != before.Epoch+1 || after.Revision <= before.Revision || after.OutputReady || len(after.PlanningResults) != 1 || after.PlanningResults[0].ID != before.PlanningResults[0].ID || after.PlanningResults[0].Current {
+		t.Fatalf("workflow: %+v", after)
+	}
+	for _, old := range []domain.SessionRecord{root, child} {
+		got, found, err := s.GetSession(ctx, old.ID)
+		if err != nil || !found || got.TaskType != domain.TaskImplementation || got.Metadata.Prompt != old.Metadata.Prompt || got.Metadata.WorkspacePath != old.Metadata.WorkspacePath || got.Activity.State != old.Activity.State || got.TaskParentID != old.TaskParentID || got.RequestedOutput != "" || got.AutoReviewEnabled || got.AutoInjectCI || got.AutoInjectReview {
+			t.Fatalf("session: %+v %v", got, err)
+		}
+	}
+	if err := s.SwitchToImplementation(ctx, root.ID, after.Revision); !errors.Is(err, domain.ErrTaskTypeIneligible) {
+		t.Fatal("repeated switch", err)
+	}
+	input.RequestID = "new"
+	if _, err := s.DeliverPlanningResult(ctx, root.ID, input); !errors.Is(err, domain.ErrTaskTypeIneligible) {
+		t.Fatal("allowed planning delivery", err)
+	}
+	if _, err := s.SetSessionAutoReview(ctx, root.ID, true, time.Now()); err != nil {
+		t.Fatal("auto review still blocked", err)
+	}
+	if _, err := s.SetTaskAutoMerge(ctx, root.ID, true, 0); err != nil {
+		t.Fatal("auto merge still blocked", err)
+	}
+}
+
+func TestSwitchToImplementationGuards(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	seedProject(t, s, "p")
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"busy", domain.ErrTaskUnsettled},
+		{"review", domain.ErrTaskTypeIneligible},
+		{"operation", domain.ErrTaskOperationActive},
+		{"cost", domain.ErrTaskCostLimitReached},
+		{"queue", domain.ErrWorkQueueConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := sampleRecord("p")
+			rec.TaskType, rec.AutoInjectCI, rec.AutoInjectReview = domain.TaskPlanning, false, false
+			rec.Activity.State = domain.ActivityExited
+			switch tc.name {
+			case "busy":
+				rec.Activity.State = domain.ActivityActive
+			case "review":
+				rec.TaskType = domain.TaskPRReview
+			case "queue":
+				rec.ClientRequestID = "work:" + domain.WorkQueueLeadRequestID("item")
+				if err := s.EnsureWorkQueue(ctx, "p", "lane", time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				settings := queueSettings()
+				settings.TaskType = domain.TaskPlanning
+				if _, err := s.CreateWorkQueueItem(ctx, domain.WorkQueueItem{ID: "item", CreationHash: "hash", ProjectID: "p", LaneID: "lane", Prompt: "Plan", Settings: settings, CreatedAt: time.Now()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root, err := s.CreateSession(ctx, rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch tc.name {
+			case "operation":
+				if _, _, err := s.BeginTaskOperation(ctx, root.ID, "hold", domain.TaskHold, "", taskWorkflow(t, s, root.ID).Revision, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			case "cost":
+				limit := int64(0)
+				if _, err := s.SetTaskCostLimit(ctx, root.ID, &limit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := taskWorkflow(t, s, root.ID)
+			if err := s.SwitchToImplementation(ctx, root.ID, before.Revision); !errors.Is(err, tc.want) {
+				t.Fatalf("switch: %v, want %v", err, tc.want)
+			}
+			if after := taskWorkflow(t, s, root.ID); after.Revision != before.Revision {
+				t.Fatal("mutated workflow", after)
+			}
+		})
+	}
+}

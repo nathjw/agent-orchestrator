@@ -2,6 +2,8 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { InspectorSection } from "@aoagents/product-ui";
+import { Button } from "./ui/button";
+import { useSwitchToImplementation } from "../hooks/useSwitchToImplementation";
 import { useTaskWorkflow } from "../hooks/useTaskWorkflow";
 import { taskProgress } from "../lib/task-presentation";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -39,10 +41,17 @@ function PlanningArtifactLink({ sessionId, projectId, hostId, artifactId, path }
 export function PlanningResults({ session, compact = false }: { session: WorkspaceSession; compact?: boolean }) {
 	const { t } = useTranslation();
 	const query = useTaskWorkflow(session.id, session.hostId);
+	const switchWorkflow = useSwitchToImplementation(session);
 	const results = query.data?.planningResults ?? [];
 	const visibleResults = compact ? results.slice(0, 1) : results;
 	const content = <div className="space-y-2 text-xs" aria-label={t("taskPresentation.planningResults")}>
 		<p className="font-medium">{taskProgress(session, query.data, t)}</p>
+		{!compact && switchWorkflow ? <>
+			<Button type="button" size="sm" variant="secondary" disabled={switchWorkflow.disabled} onClick={switchWorkflow.onSelect}>
+				{switchWorkflow.label}
+			</Button>
+			{switchWorkflow.description ? <p className="text-muted-foreground">{switchWorkflow.description}</p> : null}
+		</> : null}
 		{query.isError ? <p role="status" className="text-warning">{t("taskPresentation.resultsUnavailable")}</p> : null}
 		{visibleResults.map(result => <div key={result.id} className="space-y-1">
 			<p className="break-words">{result.summary}</p>

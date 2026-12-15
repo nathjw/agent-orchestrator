@@ -147,3 +147,39 @@ func TestPlanningDeliveryHTTPRetriesAfterCompletionAndHolds(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchToImplementationHTTP(t *testing.T) {
+	st := sqlitetest.MustOpen(t)
+	now := time.Now()
+	root, err := st.CreateSession(t.Context(), domain.SessionRecord{Kind: domain.KindWorker, TaskType: domain.TaskPlanning, Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: st})
+	router := httpd.NewRouterWithControl(config.Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, httpd.APIDeps{Sessions: svc}, httpd.ControlDeps{})
+	post := func(body string, status int, code string) {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+string(root.ID)+"/workflow/implement", strings.NewReader(body)))
+		if rr.Code != status || !strings.Contains(rr.Body.String(), code) {
+			t.Fatalf("switch: status=%d body=%s; want %d %s", rr.Code, rr.Body.String(), status, code)
+		}
+	}
+	before, err := svc.TaskWorkflow(t.Context(), root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(`{}`, http.StatusBadRequest, "INVALID_TASK_REVISION")
+	post(`{"expectedRevision":1,"autoMerge":true}`, http.StatusBadRequest, "INVALID_TASK_REVISION")
+	post(`{"expectedRevision":999}`, http.StatusConflict, "TASK_CHANGED")
+	body, err := json.Marshal(map[string]int64{"expectedRevision": before.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(string(body), http.StatusOK, `"lifecycle":"open"`)
+	post(string(body), http.StatusBadRequest, "TASK_TYPE_INELIGIBLE")
+	got, ok, err := st.GetSession(t.Context(), root.ID)
+	if err != nil || !ok || !got.TaskType.Eligibility().ImplementationReview {
+		t.Fatal(got.TaskType, err)
+	}
+}

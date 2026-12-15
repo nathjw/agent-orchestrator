@@ -5,6 +5,11 @@ dependencies, verification and risks. A PR is not required. Do not implement or
 publish merely because the plan describes implementation. Draft work proposals
 remain subject to human approval.
 
+If the user has moved on to implementation, check the saved `taskType` with
+`ao session get SESSION --json`. Once it is `implementation`, planning delivery
+no longer applies. Follow the new assignment and read `ao guide pr-workflow`
+before PR work. The switch alone grants no permission to publish or merge.
+
 Before reporting ready for acceptance, explicitly deliver the final result:
 
 ```sh

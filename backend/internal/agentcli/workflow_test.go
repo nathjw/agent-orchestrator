@@ -64,6 +64,8 @@ func TestWorkflowScopedTransportAuthorization(t *testing.T) {
 				{"archived delivery", "archived", "archived", "POST", "workflow/deliver", false},
 				{"stopped delivery", "stopped", "stopped", "POST", "workflow/deliver", false},
 				{"stopped read", "stopped", "stopped", "GET", "workflow", true},
+				{"worker cannot change workflow", "lead", "lead", "POST", "workflow/implement", false},
+				{"orchestrator cannot change workflow", "orchestrator", "lead", "POST", "workflow/implement", false},
 				{"lifecycle mutation", "lead", "lead", "POST", "workflow", false},
 				{"orchestrator lifecycle mutation", "orchestrator", "lead", "POST", "workflow", false},
 				{"recovery", "lead", "lead", "POST", "workflow/recover", false},

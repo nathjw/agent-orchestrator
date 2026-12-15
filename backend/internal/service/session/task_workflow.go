@@ -83,3 +83,25 @@ func (s *Service) DeliverPlanningResult(ctx context.Context, id domain.SessionID
 	}
 	return result, toAPIError(err)
 }
+
+// SwitchToImplementation changes the saved workflow without dispatching a turn.
+func (s *Service) SwitchToImplementation(ctx context.Context, id domain.SessionID, revision int64) (domain.TaskWorkflow, error) {
+	writer, ok := s.store.(interface {
+		SwitchToImplementation(context.Context, domain.SessionID, int64) error
+	})
+	if !ok {
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_WORKFLOW_UNAVAILABLE", "Workflow changes are unavailable", nil)
+	}
+	err := writer.SwitchToImplementation(ctx, id, revision)
+	switch {
+	case errors.Is(err, ports.ErrSessionNotFound):
+		return domain.TaskWorkflow{}, apierr.NotFound("TASK_NOT_FOUND", "Unknown worker task")
+	case errors.Is(err, domain.ErrWorkQueueConflict):
+		return domain.TaskWorkflow{}, apierr.Conflict("WORK_QUEUE_CONFLICT", "Queue tasks keep the workflow chosen at admission", nil)
+	case errors.Is(err, domain.ErrTaskUnsettled):
+		return domain.TaskWorkflow{}, apierr.Conflict("TASK_UNSETTLED", "Wait for all task agents to be idle and finish pending work before switching", nil)
+	case err != nil:
+		return domain.TaskWorkflow{}, toAPIError(err)
+	}
+	return s.TaskWorkflow(ctx, id)
+}
