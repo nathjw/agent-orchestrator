@@ -264,7 +264,7 @@ func Run(version, commit string) (retErr error) {
 	activity := &updateActivity{store: store}
 	var updates *daemonupdate.Service
 	if hostIdentity.HostID != "" {
-		updateConfig := daemonupdate.Config{HostID: hostIdentity.HostID, Gate: gate, Store: store, Blocker: activity.blocker}
+		updateConfig := daemonupdate.Config{HostID: hostIdentity.HostID, Gate: gate, Store: store, Blockers: activity.collectBlockers}
 		daemonupdate.Detect(ctx, &updateConfig, version, commit, cfg.DataDir, cfg.RunFilePath)
 		updates, err = daemonupdate.New(ctx, updateConfig)
 		if err != nil {

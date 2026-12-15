@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
@@ -32,24 +34,40 @@ type updateProbe struct {
 	err        error
 }
 
-func (p *updateProbe) DaemonUpdateBlocker(context.Context) (string, error) { return p.reason, nil }
-func (p *updateProbe) DaemonUpdateTerminals(context.Context) ([]string, error) {
-	return []string{"review-tty"}, nil
+func (p *updateProbe) DaemonUpdateBlockers(context.Context) ([]domain.UpdateBlocker, error) {
+	if p.reason != "" {
+		return []domain.UpdateBlocker{{Kind: "reviewer"}}, nil
+	}
+	return nil, nil
 }
-func (p *updateProbe) DaemonUpdateChatOwners(context.Context) ([]domain.SessionID, error) {
+func (p *updateProbe) DaemonUpdateTerminals(context.Context) (map[string]domain.UpdateBlocker, error) {
+	return map[string]domain.UpdateBlocker{"review-tty": {ID: "review-tty"}}, nil
+}
+func (p *updateProbe) DaemonUpdateChatOwners(context.Context) (domain.UpdateOwners, error) {
 	return nil, nil
 }
 func (p *updateProbe) IsChildAlive(context.Context, ports.RuntimeHandle) (bool, error) {
 	return p.alive, p.err
 }
-func (p *updateProbe) ActiveLogins() bool                                  { return false }
-func (p *updateProbe) ActiveJobs() bool                                    { return p.job }
-func (p *updateProbe) UpdateIdle(context.Context, []domain.SessionID) bool { return true }
+func (p *updateProbe) ActiveLogins() []domain.UpdateBlocker { return nil }
+func (p *updateProbe) ActiveJobs() []domain.UpdateBlocker {
+	if p.job {
+		return []domain.UpdateBlocker{{Kind: "runtime-install"}}
+	}
+	return nil
+}
+func (p *updateProbe) UpdateIdle(context.Context, domain.UpdateOwners, func(domain.UpdateBlocker)) {}
+
+func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
+	var found domain.UpdateFindings
+	a.collectBlockers(ctx, found.Add)
+	return found.Rows
+}
 
 func TestDaemonUpdateFailClosed(t *testing.T) {
 	p := &updateProbe{}
 	a := updateActivity{store: p, chat: p, jobs: p, runtime: p, auth: p}
-	check := func(want string) { t.Helper(); require.Equal(t, want, a.blocker(t.Context())) }
+	check := func(want string) { t.Helper(); require.Equal(t, want, domain.UpdateReason(a.blockers(t.Context()))) }
 	check("Startup reconciliation incomplete")
 	a.reconciled.Store(true)
 	p.reason = "Review in progress"
@@ -60,6 +78,15 @@ func TestDaemonUpdateFailClosed(t *testing.T) {
 	p.job = false
 	p.err = errors.New("transport lost")
 	check("Terminal activity unknown")
+	p.job = true
+	p.reason = "Review in progress"
+	rows := a.blockers(t.Context())
+	require.Len(t, rows, 3)
+	require.Equal(t, "reviewer", rows[0].Kind)
+	require.Equal(t, "runtime-install", rows[1].Kind)
+	require.Equal(t, "probe-error", rows[2].Probe)
+	require.NotContains(t, fmt.Sprint(rows), "transport lost")
+	p.job, p.reason = false, ""
 	p.err = nil
 	p.alive = true
 	check("Live terminal or command")
@@ -90,12 +117,12 @@ func TestDaemonUpdateWaitsForBackgroundLogin(t *testing.T) {
 	p := &updateProbe{}
 	a := updateActivity{store: p, jobs: p, runtime: p, chat: p, auth: auth}
 	a.reconciled.Store(true)
-	require.Equal(t, "Sign-in in progress", a.blocker(t.Context()))
+	require.Equal(t, "Sign-in in progress", domain.UpdateReason(a.blockers(t.Context())))
 	var login agentauth.LoginSnapshot
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &login))
 	_, err := auth.CancelLogin(t.Context(), "codex", login.ID)
 	require.NoError(t, err)
-	require.Empty(t, a.blocker(t.Context()))
+	require.Empty(t, domain.UpdateReason(a.blockers(t.Context())))
 }
 
 func TestDaemonUpdateStartupRequiresClaimedIdentity(t *testing.T) {
@@ -155,4 +182,93 @@ func TestDaemonUpdateStartupFallbackWithoutSwitch(t *testing.T) {
 	id, err := startupIdentity(t.Context(), store, dir, slog.Default())
 	require.NoError(t, err)
 	require.Empty(t, id.HostID)
+}
+
+func TestDaemonUpdateMixedFindingsAndExitedReview(t *testing.T) {
+	ctx := t.Context()
+	_, st, chat, worker := stoppedReviewFixture(t, t.TempDir())
+	now := time.Now()
+	review := domain.Review{ID: "saved-review", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerDeepSeek,
+		InterfaceMode: domain.ReviewerInterfaceChat, ReviewerActivityState: domain.ActivityIdle, ProviderConversationID: "private-native-id",
+		CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, st.UpsertReview(ctx, review))
+	worker.Activity.State = domain.ActivityActive
+	require.NoError(t, st.UpdateSession(ctx, worker))
+	p := &updateProbe{job: true}
+	a := updateActivity{store: st, jobs: p, auth: p, runtime: p, chat: chat}
+	a.reconciled.Store(true)
+	rows := a.blockers(ctx)
+	require.Equal(t, "Agent turn active or pending", domain.UpdateReason(rows))
+	require.Len(t, rows, 4)
+	require.Equal(t, "runtime-install", rows[1].Kind)
+	worker, _, err := st.GetSession(ctx, worker.ID)
+	require.NoError(t, err)
+	worker.Activity.State = domain.ActivityExited
+	require.NoError(t, st.UpdateSession(ctx, worker))
+	p.job = false
+	rows = a.blockers(ctx)
+	require.Len(t, rows, 1)
+	b := rows[0]
+	require.Equal(t, "missing-owner", b.Probe)
+	require.Equal(t, "idle", b.ReviewerState)
+	require.Equal(t, "saved-review", b.ReviewID)
+	require.Equal(t, string(worker.ID), b.SessionID)
+	require.Equal(t, string(review.Harness), b.Harness)
+	require.NotContains(t, fmt.Sprint(b), "private-native-id")
+	review.ReviewerActivityState = domain.ActivityExited
+	require.NoError(t, st.UpsertReview(ctx, review))
+	require.Empty(t, a.blockers(ctx))
+}
+
+func guestUpdateFeed() daemonupdate.Feed {
+	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: "v0.1.2", Version: "0.1.2", Channel: "stable", ReleaseNotes: "Fixture",
+		SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v0.1.2-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
+	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
+	return feed
+}
+
+type stalledUpdateChat struct {
+	started, release chan struct{}
+}
+
+func (p stalledUpdateChat) UpdateIdle(ctx context.Context, _ domain.UpdateOwners, report func(domain.UpdateBlocker)) {
+	close(p.started)
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+	}
+	report(domain.UpdateBlocker{Kind: "provider", Probe: "busy"})
+}
+
+func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := &updateProbe{reason: "Review in progress"}
+	chat := stalledUpdateChat{make(chan struct{}), make(chan struct{})}
+	a := updateActivity{store: p, jobs: p, auth: p, runtime: p, chat: chat}
+	a.reconciled.Store(true)
+	gate := new(dispatch.Gate)
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
+		Store: sqlitetest.MustOpen(t), Gate: gate, Blockers: a.collectBlockers})
+	require.NoError(t, err)
+	feed := guestUpdateFeed()
+	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
+	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
+	done := make(chan error, 1)
+	go func() { done <- u.Host(ctx, claim) }()
+	select {
+	case <-chat.started:
+	case <-ctx.Done():
+		t.Fatal("provider probe did not start")
+	}
+	admitted := gate.Enter()
+	close(chat.release)
+	require.ErrorIs(t, <-done, daemonupdate.ErrConflict)
+	require.True(t, admitted, "known review blocker should reopen dispatch before provider I/O")
+	gate.Leave()
+	st := u.Status()
+	require.Equal(t, "deferred", st.Phase)
+	require.Equal(t, p.reason, st.Reason)
+	require.Len(t, st.Observation.Blockers, 2)
+	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
 }

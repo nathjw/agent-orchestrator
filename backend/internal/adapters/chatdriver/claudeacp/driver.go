@@ -230,7 +230,7 @@ func claudeCanHibernate(ctx context.Context, conn *acpsdk.ClientSideConnection, 
 	if err != nil {
 		var requestErr *acpsdk.RequestError
 		if errors.As(err, &requestErr) && requestErr.Code == -32601 {
-			return false, nil // An unpatched bridge cannot prove background work ended.
+			return false, ports.ErrIdleCheckUnsupported
 		}
 		return false, err
 	}

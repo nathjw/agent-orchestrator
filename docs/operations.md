@@ -155,6 +155,42 @@ a rejection, check the refreshed version before deciding again.
 For a stalled restart or failed rollback, check the host deployment log and
 [recovery procedure](release-install.md#recovery) before retrying.
 
+### Inspect a waiting update
+
+Open **Settings → Remote hosts** or choose **Manage** in the version notice.
+Manage brings that host to the top. Expand a finding to see record IDs, its
+evaluation time and available session or queue links. Archived sessions open
+on the same host. **Refresh status** checks current activity without sending
+a Chat message, looking up releases, starting installation or changing policy.
+A disconnected host shows its last snapshot with navigation disabled.
+
+The request clock starts when the daemon accepts or schedules installation.
+It continues across restarts and changes of reason. A request inherited from
+an older daemon can only be timed from first observation. Times use the
+desktop time zone. Release discovery can predate the request. The install
+decision and the latest idle check can also differ. A session active at a
+later inspection does not explain an earlier decision. A repeated deferral
+advances the decision time even when the reason stays the same. Neither a
+coordination record's update time nor the release timestamp measures work
+duration.
+
+- **Review or queue work** can outlive the owning session. Check the reviewer
+  separately from its archived worker. A running coordination request can
+  refer to a completed turn on a terminated owner and a cancelled item.
+  Inspect those records before deciding whether any work needs to stop.
+- **Chat providers** may report background work after a turn settles.
+  A missing controller, pending operation, open side chat, inventory change,
+  failed or unsupported check cannot establish idle. An idle reviewer with
+  a saved conversation can still require a controller. DeepSeek Harness and
+  OpenCode v2 currently lack native background inventory through ACP.
+  Review live work and save anything needed before stopping a provider.
+  A safely exited provider with ownership released needs no idle probe.
+- **No blockers at this check** means the installer still needs to retry.
+  systemd normally checks again after one minute. ASB polls every minute
+  and can back off a deferred claim for five minutes. The guest cannot know
+  the exact next claim. If the decision stays old, check the scheduled task
+  and deployment log on the ASB host. Refreshing does not bypass backoff.
+
 ## Daemon update API
 
 The packaged Linux x64 `ao-host.service` checks at startup when due and every
@@ -196,6 +232,20 @@ after reconnect. The generated `DaemonUpdateStatus` includes
 - `autoUpdateWhenIdle` (off by default), `requestId`, `automatic` and `phase`
   (`idle`, `pending`, `deferred`, `preparing` or `switching`). Display `reason`
   when deferred or switching. The old connection can disappear while switching.
+- `waitingSince` and `decisionAt` persist per installation request. Use
+  `hostTime` for elapsed time and `nextIdleRetryAt` for the expected systemd
+  retry. These are independent of the discovery schedule.
+- `GET /api/v1/daemon-update?inspect=1` refreshes the in-memory idle snapshot
+  for a pending or deferred request. Overlapping inspections publish in probe
+  order. An inspection that times out waiting for its turn leaves the previous
+  snapshot and its timestamp intact. Plain GET reads the latest snapshot.
+  `idleCheckedAt` dates that evaluation and each `blockers` record has an
+  `evaluatedAt`. A missing snapshot after restart is unknown. An evaluated
+  snapshot with no blockers means no blockers were found. Use `reason` alone
+  for older daemons. Details are limited to 100 records per category with
+  `omitted` counts for overflow. A probe timeout or incomplete inventory
+  defers switching. Only paired device responses include diagnostics. The
+  16 KiB ASB control reply stays compact.
 - `lastTag`, `lastResult` and `finishedAt` for the last attempt. Times are
   Unix milliseconds, zero when unset. Only `ready` with the expected installed
   tag indicates success. Show rollback, rejection, interrupted or failed
@@ -221,8 +271,11 @@ turns, task agents, jobs, background sign-ins, reviews, terminal children and
 provider inventories. Chat reviewers use the provider check, and TUI reviewers
 use the terminal check.
 Live terminals, open side chats and inconclusive probes defer the update.
-AO pauses dispatch and checks again after staging. A deferral releases dispatch
-and retries. A failed automatic attempt needs a manual retry or a newer tag.
+After staging, AO waits for any running inspection with dispatch open, then
+pauses dispatch for the final idle check. The first blocker reopens dispatch
+immediately, even while AO collects the remaining diagnostics. The scheduler
+retries a deferred update. A failed automatic attempt needs a manual retry or
+a newer tag.
 
 AO passes its own UUID via `--transaction` to the installed helper. The
 transient unit is `ao-update-<uuid>.service`. Inspect its user journal and

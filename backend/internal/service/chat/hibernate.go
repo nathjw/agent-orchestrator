@@ -219,7 +219,7 @@ func (s *Service) HibernateChat(ctx context.Context, id domain.SessionID) (bool,
 	// while allowing new views, sends and explicit Kill to proceed.
 	release := controller.beginOperation()
 	gate.unlock()
-	ready, err := hibernator.CanHibernate(ctx)
+	ready, err := ports.CanHibernate(ctx, hibernator)
 	release()
 	if err != nil || !ready {
 		if err != nil {

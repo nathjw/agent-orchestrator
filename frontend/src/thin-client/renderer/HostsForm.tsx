@@ -1,3 +1,4 @@
+import type { UpdateNavigation } from "./IdleDetails";
 import { useState, type FormEvent } from "react";
 import { aoBridge } from "../../renderer/lib/bridge";
 import type { DaemonHost } from "./daemon-updates";
@@ -9,7 +10,7 @@ import { MoreVertical, Square } from "../../renderer/components/app-icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../renderer/components/ui/dropdown-menu";
 import { useAgentStopStore } from "../../renderer/stores/agent-stop-store";
 
-export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: DaemonHost[]; onSaved: () => void; embedded?: boolean }) {
+export function HostsForm({ hosts, navigation, onSaved, embedded = false }: { hosts: DaemonHost[]; navigation?: UpdateNavigation; onSaved: () => void; embedded?: boolean }) {
 	const [label, setLabel] = useState("");
 	const [url, setUrl] = useState("");
 	const [password, setPassword] = useState("");
@@ -90,7 +91,7 @@ export function HostsForm({ hosts, onSaved, embedded = false }: { hosts: DaemonH
 					<DropdownMenu><DropdownMenuTrigger asChild><Button variant="quiet" size="icon-sm" aria-label={`Actions for ${host.label}`}><MoreVertical aria-hidden="true" /></Button></DropdownMenuTrigger>
 						<DropdownMenuContent align="end"><DropdownMenuItem disabled={host.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "host", hostId: host.hostId, label: host.label })}><Square aria-hidden="true" />Stop all host agents</DropdownMenuItem></DropdownMenuContent>
 					</DropdownMenu>
-					{host.updates && <DaemonUpdateControls host={host} updates={host.updates} />}
+					{host.updates && <DaemonUpdateControls host={host} navigation={navigation} updates={host.updates} />}
 				</div>
 			))}
 			<form className="flex flex-col gap-3" onSubmit={(event) => void save(event)}>

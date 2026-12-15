@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Button } from "../../renderer/components/ui/button";
+import { IdleDetails, type UpdateNavigation } from "./IdleDetails";
 import { CheckTimes } from "./UpdateChecks";
 import { Switch } from "../../renderer/components/ui/switch";
 import { X } from "../../renderer/components/app-icons";
@@ -47,7 +48,7 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 	return `Update ${lastTag ?? ""} ${results[lastResult] ?? "has an unknown result"}. ${advice(status)}`;
 }
 
-function describe(host: DaemonHost, state: Snapshot) {
+function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	const { status, fresh, error, sending, expected, completed } = state;
 	if (host.failureReason === "identity") return identityChanged;
 	if (host.failureReason === "incompatible") return incompatible;
@@ -66,7 +67,12 @@ function describe(host: DaemonHost, state: Snapshot) {
 		case "pending": return status.mode === "asb"
 			? `Waiting for the ASB host scheduler to stage ${tag}. Check the scheduled task if this persists.`
 			: `Waiting for idle to install ${tag}.`;
-		case "deferred": return `Waiting for idle to install ${tag}. ${status.reason ?? ""}`;
+		case "deferred": {
+			if (!status.decisionAt) return `Waiting for idle to install ${tag}. ${status.reason ?? ""}`;
+			if (status.idleCheckedAt && !status.blockers?.length) return `Waiting for the next ${status.mode === "asb" ? "ASB" : "daemon"} retry for ${tag}.`;
+			if (inSettings) return `Waiting for idle to install ${tag}.`;
+			return `Waiting for idle to install ${tag}. Last decision · ${status.reason ?? "Deferred"}`;
+		}
 		case "preparing": return `Preparing and verifying ${tag}…`;
 		case "switching":
 			if (status.reason?.startsWith("Recovery required")) return `${status.reason} ${advice(status)}`;
@@ -119,10 +125,15 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 	);
 }
 
-export function DaemonUpdateControls({ host, updates }: Props) {
+export function DaemonUpdateControls({ host, updates, navigation }: Props & { navigation?: UpdateNavigation }) {
 	const state = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const { status, sending, fresh, feedback } = state;
 	const connected = host.status === "connected";
+	const waiting = status?.phase === "pending" || status?.phase === "deferred";
+	const inspectRequest = connected && fresh && waiting && status.waitingSince ? status.requestId : undefined;
+	useEffect(() => {
+		if (inspectRequest && updates.snapshot().fresh) updates.refresh();
+	}, [updates, inspectRequest, host.revision]);
 	const checking = status?.checkState === "checking" || status?.checkState === "queued";
 	const disabled = !connected || !fresh || Boolean(sending) || status?.phase === "switching";
 	return (
@@ -139,12 +150,13 @@ export function DaemonUpdateControls({ host, updates }: Props) {
 				{!policyRetry(feedback) && <Apply updates={updates} status={status} disabled={disabled} />}
 			</div>}
 			<div className="flex items-center gap-2 text-muted-foreground">
-				<p className="min-w-0 flex-1 break-words" role="status">{describe(host, state)}</p>
+				<p className="min-w-0 flex-1 break-words" role="status">{describe(host, state, true)}</p>
 				{connected && <Button variant="quiet" size="xs" disabled={sending} onClick={updates.refresh}>Refresh status</Button>}
 			</div>
 			<div className="flex flex-wrap items-center gap-2">
-				{status && status.mode !== "pinned" && <div className="mr-auto">
-					{status.checkState ? <CheckTimes checkedAt={status.checkedAt} nextCheckAt={status.nextCheckAt}
+				{status && status.mode !== "pinned" && <div className={waiting ? "w-full min-w-0" : "mr-auto"}>
+					{waiting && status.waitingSince ? <IdleDetails status={status} current={Boolean(fresh && connected)} navigation={navigation} />
+						: status.checkState ? <CheckTimes checkedAt={status.checkedAt} nextCheckAt={status.nextCheckAt}
 						retry={Boolean(status.checkError)} /> : <p>Upgrade this daemon for on-demand checks and scheduling details.</p>}
 					{status.offeredTag && (checking || !fresh || !connected) && <p>Last offered {status.offeredTag}</p>}
 				</div>}

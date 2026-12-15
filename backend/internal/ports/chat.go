@@ -1293,6 +1293,20 @@ type ChatProviderTerminator interface {
 	Terminate() error
 }
 
+// ErrIdleCheckUnsupported distinguishes an unavailable native inventory from
+// an affirmative report of background work.
+var ErrIdleCheckUnsupported = errors.New("provider idle check unsupported")
+
+// CanHibernate retains the ordinary hibernation policy for providers without
+// native inventory. Update diagnostics consume the more precise error directly.
+func CanHibernate(ctx context.Context, probe ChatProviderHibernator) (bool, error) {
+	ready, err := probe.CanHibernate(ctx)
+	if errors.Is(err, ErrIdleCheckUnsupported) {
+		return false, nil
+	}
+	return ready, err
+}
+
 // ChatProviderHibernator stops the controller and provider process while
 // retaining the native conversation for a later Resume.
 type ChatProviderHibernator interface {

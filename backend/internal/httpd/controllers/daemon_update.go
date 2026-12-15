@@ -62,7 +62,21 @@ func (c DaemonUpdateController) device(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, c.status(c.Service.Status()))
+	if r.Method == http.MethodGet && r.URL.Query().Get("inspect") == "1" {
+		c.Service.Inspect(r.Context())
+	}
+	st := c.Service.Status()
+	// Device-only diagnostics. The loopback ASB control envelope is capped at 16 KiB.
+	status := c.status(st)
+	status.WaitingSince, status.DecisionAt, status.HostTime = st.WaitingSince, st.DecisionAt, st.HostTime
+	status.NextIdleRetryAt = st.NextIdleRetryAt()
+	if obs := st.Observation; obs != nil {
+		status.IdleCheckedAt = obs.IdleCheckedAt
+		for _, row := range obs.Blockers {
+			status.Blockers = append(status.Blockers, DaemonUpdateBlocker(row))
+		}
+	}
+	envelope.WriteJSON(w, http.StatusOK, status)
 }
 
 func (c DaemonUpdateController) status(st daemonupdate.State) DaemonUpdateStatus {

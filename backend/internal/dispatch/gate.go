@@ -68,3 +68,10 @@ func (g *Gate) Wait(ctx context.Context) error {
 		return nil
 	}
 }
+
+// Active reports admitted operations without pausing dispatch for diagnostics.
+func (g *Gate) Active() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.active != 0
+}

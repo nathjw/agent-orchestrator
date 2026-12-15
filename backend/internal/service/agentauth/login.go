@@ -981,25 +981,28 @@ func (s *Service) pruneOperationsLocked(agentID string) {
 	}
 }
 
-// ActiveLogins includes startup and cleanup. A cancelled operation can
-// still own a child process until the waiter signals completion.
-func (s *Service) ActiveLogins() bool {
+// ActiveLogins includes startup and cleanup. Only expose operation identity.
+func (s *Service) ActiveLogins() []domain.UpdateBlocker {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.terminalStarts) != 0 {
-		return true
+	var out domain.UpdateFindings
+	for agent := range s.terminalStarts {
+		out.Add(domain.UpdateBlocker{Kind: "login", Harness: agent, State: "starting"})
 	}
 	for _, op := range s.operations {
+		state := op.snapshot.Status
 		if op.cleanupFailed {
-			return true
+			state = "cleanup failed"
+		} else {
+			select {
+			case <-op.done:
+				continue
+			default:
+			}
 		}
-		select {
-		case <-op.done:
-		default:
-			return true
-		}
+		out.Add(domain.UpdateBlocker{Kind: "login", ID: op.snapshot.ID, Harness: op.snapshot.AgentID, State: state})
 	}
-	return false
+	return out.Rows
 }
 
 // Login returns an operation only when it belongs to the selected harness.

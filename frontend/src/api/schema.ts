@@ -7420,6 +7420,33 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        DaemonUpdateBlocker: {
+            /** Format: int64 */
+            evaluatedAt: number;
+            harness?: string;
+            id?: string;
+            itemId?: string;
+            itemState?: string;
+            /** @enum {string} */
+            kind: "startup" | "task-agent" | "session" | "turn" | "launch" | "terminal-missing" | "terminal-input" | "review-run" | "reviewer" | "install" | "automation" | "task-operation" | "interface" | "account" | "coordination" | "queue-attention" | "queue" | "runtime-install" | "login" | "terminal-live" | "terminal-unknown" | "provider" | "side-chat" | "dispatch" | "unknown";
+            lifecycle?: string;
+            /** Format: int64 */
+            omitted?: number;
+            /**
+             * @description Provider, side chat or terminal probe finding, separate from durable lifecycle state.
+             * @enum {string}
+             */
+            probe?: "busy" | "missing-owner" | "not-ready" | "in-flight" | "inventory-changed" | "unsupported" | "timeout" | "probe-error" | "unchecked" | "open" | "cleanup";
+            projectId?: string;
+            reviewId?: string;
+            reviewerState?: string;
+            sessionId?: string;
+            sessionState?: string;
+            state?: string;
+            terminated?: boolean;
+            turnId?: string;
+            turnState?: string;
+        };
         DaemonUpdateRequest: {
             /** @enum {string} */
             action: "check" | "apply" | "enable-auto" | "disable-auto";
@@ -7430,14 +7457,27 @@ export interface components {
         DaemonUpdateStatus: {
             autoUpdateWhenIdle: boolean;
             automatic: boolean;
+            blockers?: components["schemas"]["DaemonUpdateBlocker"][];
             checkError?: string;
             /** @enum {string} */
             checkState?: "idle" | "checking" | "queued";
             /** Format: int64 */
             checkedAt: number;
+            /**
+             * Format: int64
+             * @description Time of the installer decision that supplied reason.
+             */
+            decisionAt?: number;
             /** Format: int64 */
             finishedAt: number;
             hostId: string;
+            /** Format: int64 */
+            hostTime?: number;
+            /**
+             * Format: int64
+             * @description Latest idle evaluation, including read-only inspections.
+             */
+            idleCheckedAt?: number;
             installedTag: string;
             /** @enum {string} */
             lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
@@ -7446,11 +7486,18 @@ export interface components {
             mode: "pinned" | "systemd" | "asb";
             /** Format: int64 */
             nextCheckAt?: number;
+            /**
+             * Format: int64
+             * @description Expected systemd retry, absent for external schedulers.
+             */
+            nextIdleRetryAt?: number;
             offeredTag: string;
             /** @enum {string} */
             phase: "idle" | "pending" | "deferred" | "preparing" | "switching";
             reason?: string;
             requestId?: string;
+            /** Format: int64 */
+            waitingSince?: number;
         };
         DegradedProject: {
             id: string;
@@ -14861,7 +14908,10 @@ export interface operations {
     };
     getDaemonUpdate: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Refresh idle diagnostics for a waiting request without scheduling discovery or installation. */
+                inspect?: "1" | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;

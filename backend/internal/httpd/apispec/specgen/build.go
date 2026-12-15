@@ -747,6 +747,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersGuideListResponse":                "GuideListResponse",
 	"ControllersGuideResponse":                    "GuideResponse",
 	"ControllersGuideTopicParam":                  "GuideTopicParam",
+	"ControllersDaemonUpdateBlocker":              "DaemonUpdateBlocker",
 	"ControllersDaemonUpdateRequest":              "DaemonUpdateRequest",
 	"ControllersDaemonUpdateStatus":               "DaemonUpdateStatus",
 	"ControllersIdentityResponse":                 "IdentityResponse",
@@ -4211,7 +4212,7 @@ func daemonUpdateOperations() []operation {
 	const path = "/api/v1/daemon-update"
 	responses := []respUnit{{http.StatusOK, controllers.DaemonUpdateStatus{}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}}
 	return []operation{
-		{method: http.MethodGet, path: path, id: "getDaemonUpdate", tag: "system", summary: "Read the paired host's daemon update status", resps: responses},
+		{method: http.MethodGet, path: path, id: "getDaemonUpdate", pathParams: []any{controllers.DaemonUpdateQuery{}}, tag: "system", summary: "Read the paired host's daemon update status", resps: responses},
 		{method: http.MethodPost, path: path, id: "requestDaemonUpdate", tag: "system", summary: "Check for releases, request the offered daemon update or change idle update policy", reqBody: controllers.DaemonUpdateRequest{}, resps: append(responses, respUnit{http.StatusBadRequest, envelope.APIError{}}, respUnit{http.StatusConflict, envelope.APIError{}})},
 	}
 }

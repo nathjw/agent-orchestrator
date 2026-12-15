@@ -456,10 +456,26 @@ const taskPresentation = process.env.AO_THIN_SMOKE_TASK_PRESENTATION_ONLY === "1
 const bulkArchive = process.env.AO_THIN_SMOKE_BULK_ARCHIVE_ONLY === "1" ? bulkArchiveFixture() : undefined;
 let daemonRestarting = false;
 let lostPolicyRequest;
-const daemonUpdates = process.env.AO_THIN_SMOKE_DAEMON_UPDATE_ONLY === "1" && {
+const blockerFocus = process.env.AO_THIN_SMOKE_DAEMON_BLOCKERS_ONLY === "1";
+const daemonUpdates = (blockerFocus || process.env.AO_THIN_SMOKE_DAEMON_UPDATE_ONLY === "1") && {
 	hostId: "smoke-asb", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "asb",
 	checkState: "idle", nextCheckAt: Date.now() + 1_800_000, checkedAt: Date.now(), finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: true,
 };
+if (blockerFocus) {
+	const evaluatedAt = Date.parse("2026-12-15T10:10:58+10:00");
+	const owner = { projectId: "smoke-project", sessionState: "exited", terminated: true, evaluatedAt };
+	Object.assign(daemonUpdates, {
+		requestId: "manual", phase: "deferred", reason: "Review in progress", autoUpdateWhenIdle: false,
+		checkedAt: evaluatedAt - 1_862_000, waitingSince: evaluatedAt - 1_800_000, decisionAt: evaluatedAt - 90_000,
+		idleCheckedAt: evaluatedAt, hostTime: evaluatedAt, nextCheckAt: undefined,
+		blockers: [
+			{ ...owner, kind: "reviewer", sessionId: "smoke-82", lifecycle: "archived", harness: "deepseek-harness", reviewId: "review-82", reviewerState: "active" },
+			...Array.from({ length: 7 }, (_, i) => ({ ...owner, kind: "queue-attention", sessionId: "smoke-47", state: "running",
+				id: `queue-attention-smoke-54-${i}`, turnId: `turn-${i}`, turnState: "completed", itemId: "wq-smoke-54", itemState: "cancelled" })),
+			{ kind: "provider", sessionId: "smoke-120", harness: "opencode-v2", probe: "unsupported", evaluatedAt },
+		],
+	});
+}
 const server = createServer(async (req, res) => {
 	const path = new URL(req.url, "http://host").pathname;
 	requests.push([req.method, path]);
@@ -1225,7 +1241,7 @@ try {
 		await expect(page.getByRole("heading", { name: "Connect to a remote host", exact: true })).toBeVisible();
 		await openSettings();
 		await page.screenshot({ path: join(evidence, "empty-host-appearance.png") });
-		if (daemonUpdates && process.env.AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE !== "1") {
+		if (daemonUpdates && !blockerFocus && process.env.AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE !== "1") {
 			await openSettings("Client updates");
 			await expect(page.getByText(/Unmanaged installation/)).toBeVisible();
 			await expect(page.getByRole("button", { name: "Check for updates now" })).toBeDisabled();
@@ -1314,6 +1330,28 @@ try {
 		const baseline = process.env.AO_THIN_SMOKE_DAEMON_UPDATE_BASELINE === "1";
 		const capture = name => page.screenshot({ path: join(evidence, `daemon-${name}-${baseline ? "before" : "after"}.png`) });
 		await expect(page.getByRole("button", { name: "Host settings for ASB smoke" })).toBeVisible();
+		if (blockerFocus) {
+			const manage = page.getByRole("button", { name: "Manage", exact: true });
+			await expect(manage).toBeVisible();
+			await capture("waiting");
+			await manage.click();
+			const dialog = page.getByRole("dialog", { name: "Remote hosts" });
+			await expect(dialog).toContainText("Review in progress");
+			await dialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+			await capture("blockers");
+			if (!baseline) {
+				await dialog.getByText(/Queue attention/).click();
+				await expect(dialog.getByText(/Turn turn-6/)).toBeVisible();
+				await capture("expanded");
+				daemonUpdates.blockers = [];
+				await dialog.getByRole("button", { name: "Refresh status" }).click();
+				await expect(dialog).toContainText("No blockers found");
+				await capture("retry");
+			}
+			assert.deepEqual(errors, []);
+			console.log(JSON.stringify({ scope: "daemon blockers", baseline, evidence, osSandbox: sandbox.enabled }));
+			return;
+		}
 		if (!baseline) await expect(page.getByRole("status").filter({ hasText: "ASB smoke · Daemon v2.0.0 available" })).toBeVisible();
 		await capture("notice");
 		if (baseline) await openSettings("Remote hosts");

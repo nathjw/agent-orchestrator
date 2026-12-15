@@ -2066,7 +2066,7 @@ func (s *Service) RetireIdleReviewChat(ctx context.Context, reviewID string) (bo
 	release := controller.beginOperation()
 	controller.sendMu.Unlock()
 	unlockGate()
-	ready, err := hibernator.CanHibernate(ctx)
+	ready, err := ports.CanHibernate(ctx, hibernator)
 	release()
 	if err != nil || !ready {
 		if err != nil {
