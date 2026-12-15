@@ -213,6 +213,8 @@ func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testi
 	s := sqlitetest.MustOpenAt(t, dir)
 	seedProject(t, s, "mer")
 	parent := sampleRecord("mer")
+	group := testGroup(t, s, "mer", "Delivery")
+	parent.InitialTaskGroup = &domain.TaskGroupLaunch{Group: group}
 	parent.Metadata.WorkspacePath = t.TempDir()
 	parent, err := s.CreateSession(ctx, parent)
 	if err != nil {
@@ -249,6 +251,9 @@ func TestTaskAgentHistorySurvivesReopenAndPreventsAutomaticParentExpiry(t *testi
 		t.Fatal(err)
 	}
 	defer func() { _ = reopened.Close() }()
+	if root, found, err := reopened.GetSession(ctx, parent.ID); err != nil || !found || root.TaskGroupID != group.ID || root.TaskGroupRevision != 1 {
+		t.Fatal("lost group after restart", root.TaskGroupID, err)
+	}
 	saved, found, err := reopened.GetSession(ctx, child.ID)
 	if err != nil || !found || !saved.TaskAgentLocked || !saved.TaskAgentArchived || saved.TaskAgentTerminalOutput != "kept across daemon replacement" {
 		t.Fatalf("reopened facts = %+v %v %v", saved, found, err)

@@ -1956,6 +1956,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{projectId}/task-groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List project task groups */
+        get: operations["listTaskGroups"];
+        put?: never;
+        /** Create a named group once */
+        post: operations["createTaskGroup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/task-groups/{groupId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename a task group */
+        put: operations["renameTaskGroup"];
+        post?: never;
+        /** Delete an empty task group */
+        delete: operations["deleteTaskGroup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{projectId}/tasks/{sessionId}/group": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Move or ungroup one root task */
+        put: operations["setTaskGroup"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{projectId}/work-queue": {
         parameters: {
             query?: never;
@@ -6798,6 +6851,9 @@ export interface components {
             taskAgentStopPending?: boolean;
             taskCostLimitReached?: boolean;
             taskEligibility: components["schemas"]["TaskEligibility"];
+            taskGroupId?: string;
+            /** Format: int64 */
+            taskGroupRevision?: number;
             /** @enum {string} */
             taskLifecycle?: "open" | "on_hold" | "completed" | "archived";
             taskOperationId?: string;
@@ -7395,6 +7451,10 @@ export interface components {
         CreateReportResponse: {
             id: string;
         };
+        CreateTaskGroupRequest: {
+            clientRequestId: string;
+            name: string;
+        };
         CueDefinitionRequest: {
             /** @description Shell command for a command cue. At most 4096 bytes; cleared when saving agent cues. */
             command?: string;
@@ -7537,6 +7597,7 @@ export interface components {
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             review?: components["schemas"]["DomainReviewLaunch"];
+            taskGroup?: components["schemas"]["TaskGroupLaunch"];
             taskPreparation?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -8664,6 +8725,11 @@ export interface components {
             ok: boolean;
             sessionId: string;
         };
+        RenameTaskGroupRequest: {
+            name: string;
+            /** Format: int64 */
+            revision: number;
+        };
         ReorderQueuedConversationTurnsRequest: {
             turnIds: string[];
         };
@@ -9505,6 +9571,10 @@ export interface components {
         SetTaskCostLimitRequest: {
             maxCostUsd: null | number;
         };
+        SetTaskGroupRequest: {
+            group: null | components["schemas"]["TaskGroupRef"];
+            revision: null | number;
+        };
         SetTurnAutoResumeRequest: {
             enabled: null | boolean;
         };
@@ -9754,6 +9824,7 @@ export interface components {
             /** @enum {string} */
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             review?: components["schemas"]["DomainReviewLaunch"];
+            taskGroup?: components["schemas"]["TaskGroupLaunch"];
             taskParentId?: string;
             /** @enum {string} */
             taskType?: "implementation" | "planning" | "pr_review";
@@ -10011,6 +10082,30 @@ export interface components {
             implementationReview: boolean;
             requestedPrReview: boolean;
             requiresPr: boolean;
+        };
+        TaskGroup: {
+            id: string;
+            name: string;
+            projectId: string;
+            /** Format: int64 */
+            revision: number;
+        };
+        TaskGroupActionResponse: {
+            ok: boolean;
+        };
+        TaskGroupLaunch: {
+            group: components["schemas"]["TaskGroupRef"];
+            includeTaskId?: string;
+            /** Format: int64 */
+            includeTaskRevision?: number;
+        };
+        TaskGroupRef: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+        };
+        TaskGroupsResponse: {
+            groups: components["schemas"]["TaskGroup"][];
         };
         TaskReviewer: {
             agentConfig: components["schemas"]["AgentConfig"];
@@ -10329,6 +10424,7 @@ export interface components {
             /** Format: int64 */
             revision?: number;
             settings?: components["schemas"]["WorkQueueSettings"];
+            taskGroup?: components["schemas"]["TaskGroupRef"];
             title: string;
         };
         WorkQueueDependency: {
@@ -10401,6 +10497,7 @@ export interface components {
             startedAt?: null | string;
             /** @enum {string} */
             state: "pending" | "in_progress" | "completed";
+            taskGroupId?: string;
             title?: string;
             /** Format: date-time */
             updatedAt: string;
@@ -10417,6 +10514,7 @@ export interface components {
             /** Format: int64 */
             revision?: number;
             settings?: components["schemas"]["WorkQueueSettings"];
+            taskGroup?: components["schemas"]["TaskGroupRef"];
             title?: string;
         };
         WorkQueueItemResponse: {
@@ -10463,6 +10561,7 @@ export interface components {
             state: "pending" | "in_progress" | "completed";
             taskAgentCount: number;
             taskEligibility: components["schemas"]["TaskEligibility"];
+            taskGroupId?: string;
             /** @enum {string} */
             taskType: "implementation" | "planning" | "pr_review";
             title?: string;
@@ -17503,6 +17602,359 @@ export interface operations {
             };
             /** @description Request Entity Too Large */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    listTaskGroups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGroupsResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    createTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTaskGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGroup"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    renameTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameTaskGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGroup"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    deleteTaskGroup: {
+        parameters: {
+            query: {
+                revision: number;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGroupActionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setTaskGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTaskGroupRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGroupActionResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

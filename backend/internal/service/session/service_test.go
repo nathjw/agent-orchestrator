@@ -6075,3 +6075,13 @@ func TestForkAncestryIsReadOnlyInListAndDetail(t *testing.T) {
 		t.Fatalf("fork = %+v", fork)
 	}
 }
+
+func TestTaskGroupHelperCannotClaimPR(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["lead"] = domain.SessionRecord{ID: "lead", ProjectID: "p", Kind: domain.KindWorker, TaskGroupID: "ship"}
+	st.sessions["helper"] = domain.SessionRecord{ID: "helper", ProjectID: "p", Kind: domain.KindTaskAgent, TaskParentID: "lead"}
+	_, err := NewWithDeps(Deps{Store: st}).ClaimPR(t.Context(), "helper", "7", ClaimPROptions{})
+	if !errors.Is(err, ErrSessionNotClaimable) {
+		t.Fatal(err)
+	}
+}

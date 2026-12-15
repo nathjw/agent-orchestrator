@@ -685,3 +685,51 @@ func TestNewWorkItemRequiresTitle(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskGroupQueueDraftMoveApprovalAndAdmission(t *testing.T) {
+	s, st, rt := fixture(t)
+	ctx := t.Context()
+	group, err := st.CreateTaskGroup(ctx, "p", "Shipment", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := true
+	in := ItemInput{Title: "API", LaneID: view(t, s).Lanes[0].ID, ClientRequestID: "api", Prompt: "Ship the API", Draft: &draft, TaskGroup: &domain.TaskGroupRef{ID: group.ID, Revision: group.Revision}}
+	i, err := s.Create(ctx, "p", in)
+	if err != nil || i.TaskGroupID != group.ID || view(t, s).Items[0].TaskGroupID != group.ID {
+		t.Fatal(i.TaskGroupID, err)
+	}
+	in.TaskGroup = nil
+	if _, err = s.Create(ctx, "p", in); err == nil {
+		t.Fatal("changed group replay accepted")
+	}
+	lane, err := s.AddLane(ctx, "p", "Desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Move(ctx, "p", i.ID, lane.ID, "", i.Revision); err != nil {
+		t.Fatal(err)
+	}
+	start(t, s)
+	sweep(t, s, 3)
+	i = read(t, s, i.ID)
+	if !i.Draft || i.TaskGroupID != group.ID || i.LaneID != lane.ID || rt.launches != 0 {
+		t.Fatal("move approved or ungrouped draft", i)
+	}
+	in.Revision, in.LaneID = i.Revision, lane.ID
+	draft = false
+	i, err = s.Edit(ctx, "p", i.ID, in)
+	if err != nil || i.TaskGroupID != group.ID {
+		t.Fatal(i.TaskGroupID, err)
+	}
+	sweep(t, s, 6)
+	i = read(t, s, i.ID)
+	if i.TaskGroupID != group.ID || rt.launches != 1 {
+		t.Fatal(i.TaskGroupID, rt.launches)
+	}
+	in.TaskGroup = &domain.TaskGroupRef{}
+	in.Revision = i.Revision
+	if _, err = s.Edit(ctx, "p", i.ID, in); err == nil {
+		t.Fatal("changed admitted assignment")
+	}
+}

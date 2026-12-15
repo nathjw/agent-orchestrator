@@ -1045,6 +1045,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err := cfg.TaskType.ValidateAutomation(cfg.AutoReviewOverride != nil && *cfg.AutoReviewOverride, cfg.AutoMergeEnabled, false, false); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
+	if cfg.TaskGroup != nil && (cfg.ProjectID == "" || cfg.Kind != domain.KindWorker || cfg.TaskParentID != "") {
+		return domain.SessionRecord{}, 0, 0, domain.ErrTaskGroupConflict
+	}
 	if err := domain.ValidateMaxCost(cfg.MaxCostUSD); err != nil {
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -6372,6 +6375,7 @@ func seedRecord(cfg ports.SpawnConfig, projectConfig domain.ProjectConfig, now t
 		TaskType:             cfg.TaskType.WithDefault(),
 		TerminateOnPRMerge:   cfg.TaskParentID == "" && cfg.TaskType == domain.TaskPRReview,
 		AutoMergeEnabled:     cfg.AutoMergeEnabled,
+		InitialTaskGroup:     cfg.TaskGroup,
 		MaxCostUSD:           cfg.MaxCostUSD,
 		ProjectID:            cfg.ProjectID,
 		TaskParentID:         cfg.TaskParentID,

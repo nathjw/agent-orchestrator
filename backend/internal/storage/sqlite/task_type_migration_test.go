@@ -13,6 +13,8 @@ func TestTaskTypeUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM sessions WHERE task_type='implementation'`, 1)
+	forkCount(t, db, `SELECT COUNT(*) FROM task_group_memberships`, 0)
+	forkCount(t, db, `SELECT COUNT(*) FROM work_queue_items WHERE task_group_id IS NULL`, 1)
 	forkCount(t, db, `SELECT COUNT(*) FROM work_queue_items WHERE json_extract(settings_json,'$.taskType')='implementation'`, 1)
 	if _, err := db.Exec(`UPDATE sessions SET task_type='invented' WHERE id='s'`); err == nil {
 		t.Fatal("invalid task type persisted")

@@ -194,6 +194,9 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 		return domain.SessionRecord{}, false, fmt.Errorf("insert session %s: %w", rec.ID, err)
 	}
+	if err := initialTaskGroup(ctx, q, rec.ID, rec); err != nil {
+		return domain.SessionRecord{}, false, err
+	}
 	if rec.InitialReviewPR != nil {
 		if rec.TaskType != domain.TaskPRReview || rec.TaskParentID != "" {
 			return domain.SessionRecord{}, false, domain.ErrTaskTypeIneligible
@@ -424,6 +427,11 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		})
 		if err != nil {
 			return false, fmt.Errorf("promote task preparation %s: %w", id, err)
+		}
+		if rows > 0 {
+			if err := initialTaskGroup(ctx, q, id, rec); err != nil {
+				return false, err
+			}
 		}
 		if rows > 0 && rec.InitialReviewPR != nil {
 			if rec.TaskType != domain.TaskPRReview || rec.TaskParentID != "" {
@@ -1428,6 +1436,8 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		TaskLifecycle:               domain.TaskLifecycle(row.TaskLifecycle),
 		TaskCostLimitReached:        row.TaskCostLimitReached != 0,
 		TaskOperationID:             row.TaskOperationID,
+		TaskGroupID:                 row.TaskGroupID,
+		TaskGroupRevision:           row.TaskGroupRevision,
 		TaskParentID:                domain.SessionID(row.TaskParentID.String),
 		TaskAgentLocked:             row.TaskAgentLocked,
 		TaskAgentArchived:           row.TaskAgentArchived,

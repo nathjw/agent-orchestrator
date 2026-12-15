@@ -39,6 +39,7 @@ type APIDeps struct {
 	Sessions           controllers.SessionService
 	SessionInsights    controllers.SessionInsightsService
 	TaskAutoMerge      controllers.TaskAutoMergeStore
+	TaskGroups         controllers.TaskGroupStore
 	TaskBudgets        *taskbudget.Service
 	ArtifactVersions   controllers.ArtifactVersionService
 	Automations        controllers.AutomationService
@@ -174,6 +175,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			MemorySettings:   deps.Settings,
 			Insights:         deps.SessionInsights,
 			AutoMerge:        deps.TaskAutoMerge,
+			TaskGroups:       deps.TaskGroups,
 			Budgets:          deps.TaskBudgets,
 			Projects:         deps.Projects,
 			Activity:         deps.Activity,

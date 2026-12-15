@@ -22,6 +22,11 @@ func followupFixture(t *testing.T, change ...func(*domain.WorkQueueSettings)) (*
 
 func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
 	t.Helper()
+	return followupFixtureWithGroup(t, outcome, false, change...)
+}
+
+func followupFixtureWithGroup(t *testing.T, outcome string, grouped bool, change ...func(*domain.WorkQueueSettings)) (*Service, *sqlite.Store, *fakeRuntime, domain.WorkQueueItem) {
+	t.Helper()
 	s, st, rt := fixture(t)
 	settings := settingsFixture()
 	settings.AutoMerge = true
@@ -30,7 +35,17 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	for _, f := range change {
 		f(&settings)
 	}
-	i, err := s.Create(t.Context(), "p", ItemInput{Title: "Test work", ClientRequestID: "repeat", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
+	var group *domain.TaskGroupRef
+	var launch *domain.TaskGroupLaunch
+	if grouped {
+		g, err := st.CreateTaskGroup(t.Context(), "p", "Shipment", "group")
+		if err != nil {
+			t.Fatal(err)
+		}
+		group = &domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}
+		launch = &domain.TaskGroupLaunch{Group: *group, SavedAssignment: true}
+	}
+	i, err := s.Create(t.Context(), "p", ItemInput{TaskGroup: group, Title: "Test work", ClientRequestID: "repeat", LaneID: view(t, s).Lanes[0].ID, Prompt: "Implement", Settings: &settings})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +55,7 @@ func followupFixtureRoot(t *testing.T, outcome string, change ...func(*domain.Wo
 	if _, err := s.Launch(t.Context(), i.ID, i.Attempt, "orchestrator"); err != nil {
 		t.Fatal(err)
 	}
-	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{ProjectID: "p", Kind: domain.KindWorker, Mode: settings.Mode, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
+	lead, err := st.CreateSession(t.Context(), domain.SessionRecord{InitialTaskGroup: launch, ProjectID: "p", Kind: domain.KindWorker, Mode: settings.Mode, Harness: domain.HarnessCodex, ClientRequestCommitted: true, Metadata: domain.SessionMetadata{WorkspacePath: t.TempDir()},
 		ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(i.ID), CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	if err != nil {
 		t.Fatal(err)
@@ -117,8 +132,11 @@ func followupPR(t *testing.T, st *sqlite.Store, i domain.WorkQueueItem, number i
 }
 
 func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
-	s, st, rt, initial := followupFixture(t)
+	s, st, rt, initial := followupFixtureWithGroup(t, "completed", true)
 	i := initial
+	if err := st.SetTaskGroup(t.Context(), "p", i.LeadSessionID, 1, domain.TaskGroupRef{}); err != nil {
+		t.Fatal(err)
+	}
 	for cycle := 2; cycle <= 4; cycle++ {
 		rt.ready[i.ID], rt.merged[i.ID] = false, false
 		pr := followupPR(t, st, i, cycle)
@@ -131,6 +149,10 @@ func TestCompletedAutoMergeItemRepeatsPRCyclesInSameLead(t *testing.T) {
 		}
 		if i.LeadSessionID != initial.LeadSessionID || i.Attempt != initial.Attempt || i.DispatchID != initial.DispatchID || !reflect.DeepEqual(i.Settings, initial.Settings) {
 			t.Fatal("follow-up replaced saved execution identity", i)
+		}
+		lead, found, err := st.GetSession(t.Context(), i.LeadSessionID)
+		if err != nil || !found || lead.TaskGroupID != "" || i.TaskGroupID == "" || i.TaskGroupID != initial.TaskGroupID {
+			t.Fatal("follow-up changed assignment or reapplied membership", i.TaskGroupID, lead.TaskGroupID, err)
 		}
 		before := rt.merges
 		sweep(t, s, 3)

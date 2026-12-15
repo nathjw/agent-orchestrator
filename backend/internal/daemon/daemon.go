@@ -1108,6 +1108,7 @@ func Run(version, commit string) (retErr error) {
 		Installer:           systemInstall,
 		Sessions:            sessionSvc,
 		TaskAutoMerge:       taskMergeSvc.Store,
+		TaskGroups:          store,
 		TaskBudgets:         budgetSvc,
 		SessionInsights:     wireSessionInsights(store, sessMgr, chatSvc),
 		Automations:         automationSvc,
