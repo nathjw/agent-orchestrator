@@ -219,7 +219,8 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 	return taskExecutionWrite(ctx, s, domain.SessionID(work.TargetSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
 		// The queue intent and this dispatch reservation share the writer
 		// transaction. A slow informational send must never delay saving Stop.
-		if project, notice := domain.WorkQueueStateNoticeProject(coordinationFromGen(work)); notice {
+		w := coordinationFromGen(work)
+		if project, notice := domain.WorkQueueStateNoticeProject(w); notice {
 			current, err := q.GetWorkQueueStateNotice(ctx, string(project))
 			if errors.Is(err, sql.ErrNoRows) {
 				return false, nil
@@ -231,9 +232,45 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 				return false, nil
 			}
 		}
+		if item, notice := domain.WorkQueueAttentionItem(w); notice {
+			if admitted, err := admitQueueAttention(ctx, q, item, w.TargetSessionID); err != nil || !admitted {
+				return false, err
+			}
+		}
 		n, err := q.BeginCoordinationDispatch(ctx, gen.BeginCoordinationDispatchParams{ID: id, TargetMode: string(mode), TargetLaunchID: launch, DispatchStartedAt: timeToNullTime(now)})
 		return n > 0, err
 	})
+}
+
+// AdmitQueueAttentionRecovery checks the existing Chat dispatch under the same
+// writer lock as cancellation. Preserve its original intent and uncertain state.
+func (s *Store) AdmitQueueAttentionRecovery(ctx context.Context, id string, target domain.SessionID) (bool, error) {
+	return taskExecutionWrite(ctx, s, target, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		row, err := q.GetCoordinationWork(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		w := coordinationFromGen(row)
+		item, ok := domain.WorkQueueAttentionItem(w)
+		if !ok || w.TargetSessionID != target || w.Phase != "dispatching" || w.TargetMode != domain.SessionModeChat {
+			return false, nil
+		}
+		return admitQueueAttention(ctx, q, item, target)
+	})
+}
+
+// The orchestrator is outside the lead shutdown lease. A cancellation can
+// win after Process's last hold check on either a new or recovered delivery.
+func admitQueueAttention(ctx context.Context, q *gen.Queries, item string, target domain.SessionID) (bool, error) {
+	i, err := attentionOwner(ctx, q, item, target)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	held, err := queueItemHeld(ctx, q, i)
+	return !held, err
 }
 
 // DeferCoordinationDispatch requeues only work not yet accepted by its provider.
@@ -487,10 +524,11 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 	message := ""
 	if outcome != "completed" {
 		message = "Native turn " + outcome
-	}
-	if outcome != "completed" {
+		// A matching native end is conclusive for notices. Interrupted
+		// lead work still needs to wait for a possible queue continuation.
+		_, notice := domain.WorkQueueAttentionItem(coordinationFromGen(w))
 		held, err := queueRequestHeld(ctx, q, id)
-		if err != nil || held {
+		if err != nil || held && !notice {
 			return err
 		}
 	}

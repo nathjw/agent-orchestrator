@@ -283,7 +283,6 @@ JOIN coordination_work_requests w ON w.id = ?1
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
 WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
- OR substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
  OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
@@ -991,6 +990,67 @@ func (q *Queries) ListScheduledWorkQueues(ctx context.Context) ([]ProjectWorkQue
 			&i.Error,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnfinishedQueueAttention = `-- name: ListUnfinishedQueueAttention :many
+SELECT id, request_hash, caller_session_id, operation, payload_json, target_session_id, target_mode, phase, target_turn_id, target_launch_id, target_native_id, target_provider_turn_id, outcome, result_excerpt, error_message, wake_state, wake_error, created_at, updated_at, accepted_at, completed_at, wake_accepted_at, dispatch_started_at, dispatch_message, wake_suppressed, message_metadata_json FROM coordination_work_requests
+WHERE id >= 'queue-attention-' || ?1 || '-'
+ AND id < 'queue-attention-' || ?1 || '.'
+ AND length(id) = length('queue-attention-' || ?1 || '-') + 24
+ AND phase <> 'finished' AND wake_state = 'unavailable'
+ AND operation = 'send' AND caller_session_id = target_session_id
+`
+
+// Restrict cancellation to one ID range. The store checks the exact producer,
+// item and boundary before settling anything, including overlapping item IDs.
+func (q *Queries) ListUnfinishedQueueAttention(ctx context.Context, itemID sql.NullString) ([]CoordinationWorkRequest, error) {
+	rows, err := q.db.QueryContext(ctx, listUnfinishedQueueAttention, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CoordinationWorkRequest{}
+	for rows.Next() {
+		var i CoordinationWorkRequest
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestHash,
+			&i.CallerSessionID,
+			&i.Operation,
+			&i.PayloadJson,
+			&i.TargetSessionID,
+			&i.TargetMode,
+			&i.Phase,
+			&i.TargetTurnID,
+			&i.TargetLaunchID,
+			&i.TargetNativeID,
+			&i.TargetProviderTurnID,
+			&i.Outcome,
+			&i.ResultExcerpt,
+			&i.ErrorMessage,
+			&i.WakeState,
+			&i.WakeError,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.AcceptedAt,
+			&i.CompletedAt,
+			&i.WakeAcceptedAt,
+			&i.DispatchStartedAt,
+			&i.DispatchMessage,
+			&i.WakeSuppressed,
+			&i.MessageMetadataJson,
 		); err != nil {
 			return nil, err
 		}

@@ -231,12 +231,16 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 		}
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Failure escalated for manual intervention", s.d.Now().UTC())
 	}
-	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
-		w.Phase != "finished"
-	if i.State == "completed" && !followup {
-		return i.CancelRequested, nil
-	}
 	if i.State == "completed" {
+		// Attention can outlive a successful item even without auto-merge.
+		// Keep its unfinished receipts subject to Stop and pause observation.
+		_, attention := domain.WorkQueueAttentionItem(w)
+		if i.Outcome == "cancelled" || i.CancelRequested {
+			return true, nil
+		}
+		if w.Phase == "finished" || !i.Settings.AutoMerge && !attention {
+			return false, nil
+		}
 		_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)
 		if err != nil {
 			return false, err

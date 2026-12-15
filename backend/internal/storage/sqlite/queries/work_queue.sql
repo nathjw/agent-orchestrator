@@ -145,12 +145,21 @@ JOIN coordination_work_requests w ON w.id = sqlc.arg(request_id)
 LEFT JOIN sessions caller ON caller.id = w.caller_session_id
 LEFT JOIN sessions target ON target.id = w.target_session_id
 WHERE i.dispatch_id = w.id OR w.id = 'queue-lead-' || i.id
- OR substr(w.id,1,length('queue-attention-' || i.id || '-')) = 'queue-attention-' || i.id || '-'
  OR caller.id = i.lead_session_id OR target.id = i.lead_session_id
  OR caller.task_parent_id = i.lead_session_id OR target.task_parent_id = i.lead_session_id
  OR caller.client_request_id = 'work:queue-lead-' || i.id
  OR target.client_request_id = 'work:queue-lead-' || i.id
 ORDER BY length(i.id) DESC LIMIT 1;
+
+-- name: ListUnfinishedQueueAttention :many
+-- Restrict cancellation to one ID range. The store checks the exact producer,
+-- item and boundary before settling anything, including overlapping item IDs.
+SELECT * FROM coordination_work_requests
+WHERE id >= 'queue-attention-' || sqlc.arg(item_id) || '-'
+ AND id < 'queue-attention-' || sqlc.arg(item_id) || '.'
+ AND length(id) = length('queue-attention-' || sqlc.arg(item_id) || '-') + 24
+ AND phase <> 'finished' AND wake_state = 'unavailable'
+ AND operation = 'send' AND caller_session_id = target_session_id;
 
 -- name: ListWorkQueueOwnedRequests :many
 SELECT w.* FROM coordination_work_requests w

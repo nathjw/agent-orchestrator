@@ -14,7 +14,7 @@ import (
 
 // WorkQueueItemForRequest includes startup receipts and work in child tabs.
 func (s *Store) WorkQueueItemForRequest(ctx context.Context, id string) (domain.WorkQueueItem, bool, error) {
-	r, err := s.qr.FindWorkQueueItemForRequest(ctx, id)
+	r, err := findWorkQueueItemForRequest(ctx, s.qr, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.WorkQueueItem{}, false, nil
 	}
@@ -23,6 +23,40 @@ func (s *Store) WorkQueueItemForRequest(ctx context.Context, id string) (domain.
 	}
 	out, err := itemFromGen(r)
 	return out, err == nil, err
+}
+
+func findWorkQueueItemForRequest(ctx context.Context, q *gen.Queries, id string) (gen.WorkQueueItem, error) {
+	rest, notice := strings.CutPrefix(id, "queue-attention-")
+	if !notice {
+		return q.FindWorkQueueItemForRequest(ctx, id)
+	}
+	row, err := q.GetCoordinationWork(ctx, id)
+	if err != nil {
+		return gen.WorkQueueItem{}, err
+	}
+	w := coordinationFromGen(row)
+	if item, ok := domain.WorkQueueAttentionItem(w); ok {
+		return attentionOwner(ctx, q, item, w.TargetSessionID)
+	}
+	// Preserve the delivery fence on older short-boundary notices. These
+	// are never eligible for automatic settlement based on the prefix.
+	if n := strings.LastIndexByte(rest, '-'); n > 0 && len(rest[n+1:]) < 24 && w.Operation == "send" && w.CallerSessionID == w.TargetSessionID {
+		if m := w.MessageMetadata; m != nil && m.SourceKind == domain.MessageSourceQueue && m.WorkItemID != "" && strings.HasPrefix(rest, m.WorkItemID+"-") {
+			return attentionOwner(ctx, q, m.WorkItemID, w.TargetSessionID)
+		}
+		if w.MessageMetadata == nil && w.WakeState == "pending" {
+			return q.GetWorkQueueItem(ctx, rest[:n])
+		}
+	}
+	return q.FindWorkQueueItemForRequest(ctx, id)
+}
+
+func attentionOwner(ctx context.Context, q *gen.Queries, item string, target domain.SessionID) (gen.WorkQueueItem, error) {
+	i, err := q.GetWorkQueueItem(ctx, item)
+	if err == nil && i.OrchestratorID != string(target) {
+		return gen.WorkQueueItem{}, sql.ErrNoRows
+	}
+	return i, err
 }
 
 // ListWorkQueueOwnedRequests includes joins targeted at the lead by its caller.
@@ -110,18 +144,22 @@ func (s *Store) ForwardWorkQueueContinuation(ctx context.Context, id string) err
 }
 
 func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, error) {
-	item, err := q.FindWorkQueueItemForRequest(ctx, id)
+	item, err := findWorkQueueItemForRequest(ctx, q, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
+	return queueItemHeld(ctx, q, item)
+}
+
+func queueItemHeld(ctx context.Context, q *gen.Queries, item gen.WorkQueueItem) (bool, error) {
 	queue, err := q.GetProjectWorkQueue(ctx, item.ProjectID)
 	if err != nil {
 		return false, err
 	}
-	if !queue.Running || item.CancelRequested || item.Phase == "paused" || item.Phase == "stopping" || strings.HasPrefix(item.Error, "Manual intervention required: ") {
+	if !queue.Running || item.CancelRequested || item.Outcome == "cancelled" || item.Phase == "paused" || item.Phase == "stopping" || strings.HasPrefix(item.Error, "Manual intervention required: ") {
 		return true, nil
 	}
 	if item.State == "completed" {
@@ -150,6 +188,17 @@ func (s *Store) CancelWorkQueueRequests(ctx context.Context, item string, now ti
 				return err
 			}
 			if err := q.SuppressWorkQueueCallback(ctx, w.ID); err != nil {
+				return err
+			}
+		}
+		// Orchestrator self-sends are not lead work. They must never enter
+		// the shutdown, resume, readiness or progress-boundary lists.
+		notices, err := q.ListUnfinishedQueueAttention(ctx, sql.NullString{String: item, Valid: true})
+		if err != nil {
+			return err
+		}
+		for _, row := range notices {
+			if err := reconcileQueueAttention(ctx, q, row, item, now); err != nil {
 				return err
 			}
 		}
@@ -255,4 +304,61 @@ func (s *Store) InvalidateWorkQueueFollowupCancellation(ctx context.Context, ite
 	defer s.writeMu.Unlock()
 	n, err := s.qw.InvalidateWorkQueueFollowupCancellation(ctx, gen.InvalidateWorkQueueFollowupCancellationParams{ItemID: item.ID, Generation: generation, Revision: item.Revision, LeadSessionID: string(item.LeadSessionID)})
 	return n > 0, err
+}
+
+// ReconcileWorkQueueAttention rereads the receipt under the writer lock so a
+// stale sweep cannot cancel a newly accepted input or overwrite a prior repair.
+func (s *Store) ReconcileWorkQueueAttention(ctx context.Context, id string, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.inTx(ctx, "observe held queue attention", func(q *gen.Queries) error {
+		row, err := q.GetCoordinationWork(ctx, id)
+		if err != nil || row.Phase == "finished" {
+			return err
+		}
+		return reconcileQueueAttention(ctx, q, row, "", now)
+	})
+}
+
+func reconcileQueueAttention(ctx context.Context, q *gen.Queries, row gen.CoordinationWorkRequest, cancelling string, now time.Time) error {
+	w := coordinationFromGen(row)
+	item, ok := domain.WorkQueueAttentionItem(w)
+	if !ok || cancelling != "" && item != cancelling {
+		return nil
+	}
+	i, err := attentionOwner(ctx, q, item, w.TargetSessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil || w.TargetMode == domain.SessionModeTUI && w.Phase != "pending" {
+		return err
+	}
+	// Use exactly the accepted turn, or the delivery key if acceptance
+	// raced the hold. CoordinationChatTurn follows batch promotions.
+	args := gen.CoordinationChatTurnParams{SessionID: w.TargetSessionID, TurnID: w.TargetTurnID}
+	if w.TargetTurnID == "" {
+		args.ClientMessageID = domain.CoordinationWorkDeliveryID(w.ID)
+	}
+	turn, excerpt, found, err := coordinationChatTurnResult(q.CoordinationChatTurn(ctx, args))
+	if err != nil {
+		return err
+	}
+	var outcome, message string
+	if found {
+		if w.Phase != "running" {
+			if _, err := q.AcceptCoordinationChatTurn(ctx, gen.AcceptCoordinationChatTurnParams{ID: w.ID, TargetTurnID: turn.ID, AcceptedAt: now}); err != nil {
+				return err
+			}
+		}
+		outcome, message = domain.CoordinationChatOutcome(turn)
+	} else if w.Phase == "pending" && w.AcceptedAt == nil && w.TargetTurnID == "" && (cancelling != "" || i.CancelRequested || i.Outcome == "cancelled") {
+		outcome, message = "cancelled", "Work item cancelled"
+	}
+	// No evidence for a dispatching/running request is inconclusive. The
+	// orchestrator was never covered by the lead's shutdown confirmation.
+	if outcome == "" {
+		return nil
+	}
+	_, err = q.FinishCoordinationWork(ctx, coordinationFinishParams(w.ID, outcome, excerpt, message, now))
+	return err
 }

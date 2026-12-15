@@ -119,3 +119,15 @@ func CoordinationWakeID(deliveryID string) (string, bool) {
 	id, found := strings.CutPrefix(deliveryID, "work-wake:")
 	return id, found && ValidCoordinationRequestID(id)
 }
+
+// CoordinationChatOutcome maps a proven turn end to the durable receipt.
+// Queued and running turns have no outcome, even if their session has exited.
+func CoordinationChatOutcome(turn ConversationTurn) (outcome, message string) {
+	if ValidCoordinationOutcome(string(turn.State)) {
+		return string(turn.State), turn.ErrorMessage
+	}
+	if turn.State == TurnStateRecovered {
+		return "delivery_unknown", "The requested turn ended, but recovered provider history did not prove its outcome. Inspect its history before requesting more work."
+	}
+	return "", ""
+}

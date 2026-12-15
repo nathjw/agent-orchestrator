@@ -109,10 +109,12 @@ type Store interface {
 	GetSessionByClientRequestID(context.Context, string) (domain.SessionRecord, bool, error)
 	ReserveCoordinationWork(context.Context, domain.CoordinationWork) (domain.CoordinationWork, bool, error)
 	GetCoordinationWork(context.Context, string) (domain.CoordinationWork, bool, error)
+	ReconcileWorkQueueAttention(context.Context, string, time.Time) error
 	ListCoordinationWorkByCaller(context.Context, domain.SessionID, int) ([]domain.CoordinationWork, error)
 	ListOutstandingCoordinationWork(context.Context, int) ([]domain.CoordinationWork, error)
 	SetCoordinationTarget(context.Context, string, domain.SessionID, domain.SessionMode, time.Time) (bool, error)
 	BeginCoordinationDispatch(context.Context, string, domain.SessionMode, string, time.Time) (bool, error)
+	AdmitQueueAttentionRecovery(context.Context, string, domain.SessionID) (bool, error)
 	DeferCoordinationDispatch(context.Context, string, time.Time) error
 	AcceptCoordinationChatTurn(context.Context, string, string, time.Time) error
 	FinishCoordinationWork(context.Context, string, string, string, string, time.Time) error
@@ -527,6 +529,11 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	if s.d.HoldWork != nil {
 		held, err := s.d.HoldWork(ctx, w)
 		if err != nil || held {
+			// A hold fences delivery and paused lead continuations. It need
+			// not prevent recording an orchestrator notice's exact result.
+			if _, notice := domain.WorkQueueAttentionItem(w); err == nil && notice && w.Phase != "finished" {
+				return s.d.Store.ReconcileWorkQueueAttention(ctx, w.ID, s.d.Now().UTC())
+			}
 			return err
 		}
 	}
@@ -735,6 +742,11 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 		if err != nil || !started {
 			return err
 		}
+	} else if _, notice := domain.WorkQueueAttentionItem(w); notice {
+		admitted, err := s.d.Store.AdmitQueueAttentionRecovery(ctx, w.ID, w.TargetSessionID)
+		if err != nil || !admitted {
+			return err
+		}
 	}
 	key := domain.CoordinationWorkDeliveryID(w.ID)
 	if w.Operation == "steer" {
@@ -819,11 +831,8 @@ func (s *Service) observeChat(ctx context.Context, w domain.CoordinationWork) (b
 			return true, err
 		}
 	}
-	if domain.ValidCoordinationOutcome(string(turn.State)) {
-		return true, s.finish(ctx, w, string(turn.State), excerpt, turn.ErrorMessage)
-	}
-	if turn.State == domain.TurnStateRecovered {
-		return true, s.finish(ctx, w, "delivery_unknown", excerpt, "The requested turn ended, but recovered provider history did not prove its outcome. Inspect its history before requesting more work.")
+	if outcome, message := domain.CoordinationChatOutcome(turn); outcome != "" {
+		return true, s.finish(ctx, w, outcome, excerpt, message)
 	}
 	return true, nil
 }

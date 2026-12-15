@@ -370,3 +370,30 @@ func BenchmarkIdleFollowupOwners(b *testing.B) {
 		})
 	}
 }
+
+func TestAttentionRecoveryUsesOutstandingAndPointLookups(t *testing.T) {
+	db := idleDB(t)
+	idleHistory(t, db, 200)
+	id := "queue-attention-item-000-" + strings.Repeat("a", 24)
+	idleRequest(t, db, id, "orch", "orch", "running", "", "unavailable", "")
+	plan := idlePlan(t, db, idleQuery(t, "coordination.sql", "ListOutstandingCoordinationWork"), 100)
+	if !strings.Contains(plan, "coordination_work_pending") {
+		t.Fatal("sweep scanned settled history", plan)
+	}
+	for _, lookup := range []struct {
+		file, name, key string
+	}{
+		{"coordination.sql", "GetCoordinationWork", id},
+		{"work_queue.sql", "GetWorkQueueItem", "item-000"},
+	} {
+		plan = idlePlan(t, db, idleQuery(t, lookup.file, lookup.name), lookup.key)
+		if !strings.Contains(plan, "SEARCH") || strings.Contains(plan, "SCAN") {
+			t.Fatal(lookup.name, plan)
+		}
+	}
+	plan = idlePlan(t, db, idleQuery(t, "work_queue.sql", "ListUnfinishedQueueAttention"),
+		sql.Named("item_id", "item-000"))
+	if !strings.Contains(plan, "SEARCH coordination_work_requests") {
+		t.Fatal("cancellation did not use ID range", plan)
+	}
+}
