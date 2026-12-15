@@ -96,6 +96,30 @@ checks run first. If the group cannot be loaded, **New task** stays disabled.
 Retry loading groups or switch to **All groups** to see the rest of the
 project and start an ungrouped task.
 
+### Group spend
+
+The first visible sidebar heading for a group shows one lifetime total in USD. The
+task count beside it still belongs to that section. Select **Group spend**
+on the filtered board or in a member’s inspector to see each task’s amount
+and open its history. Search, filters and folded sections leave the total
+unchanged.
+
+Adding or moving a task transfers its entire history to its current group.
+Choosing **Ungrouped** removes that contribution. Unlimited, held, completed,
+archived and reopened tasks all count. Each lead contributes once, including
+retained helpers and all review rounds, even archived helpers and supporting
+reviewers. Pending queue items have no spend of their own. A retry, follow-up
+or additional PR on the same task adds no second entry.
+
+The host applies the same [harness settings and reporting rules](#task-cost-limits)
+as individual task limits. Only provider-reported USD counts. Estimates and
+other currencies are excluded. The breakdown lists excluded harnesses and
+how many tasks have reported USD. A subtotal can change as reports arrive,
+and even a task with reports may have gaps. **No reported USD** means no
+eligible reading yet. An empty group shows $0.00. **Unavailable** means the
+desktop could not read the total. Group spend is informational and leaves
+each task’s individual limit unchanged.
+
 ## On hold
 
 Put an unfinished task **On hold** from its task menu to stop its agents and

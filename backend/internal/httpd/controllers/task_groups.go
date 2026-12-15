@@ -15,6 +15,7 @@ import (
 )
 
 type TaskGroupStore interface {
+	TaskGroupCosts(context.Context, domain.ProjectID, string) ([]domain.TaskGroupCost, error)
 	ListTaskGroups(context.Context, domain.ProjectID) ([]domain.TaskGroup, error)
 	CreateTaskGroup(context.Context, domain.ProjectID, string, string) (domain.TaskGroup, error)
 	RenameTaskGroup(context.Context, domain.ProjectID, domain.TaskGroupRef, string) (domain.TaskGroup, error)
@@ -29,7 +30,7 @@ func groupReply(w http.ResponseWriter, r *http.Request, out any, err error) {
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		err = apierr.NotFound("TASK_GROUP_TARGET_MISSING", "Project or task not found")
+		err = apierr.NotFound("TASK_GROUP_TARGET_MISSING", "Project, task or group not found")
 	case errors.Is(err, domain.ErrTaskGroupConflict):
 		err = apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
 	case errors.Is(err, domain.ErrTaskGroupInUse):
@@ -93,4 +94,14 @@ func (c *SessionsController) membership(w http.ResponseWriter, r *http.Request) 
 	}
 	err := c.TaskGroups.SetTaskGroup(r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), sessionID(r), *in.Revision, *in.Group)
 	groupReply(w, r, TaskGroupActionResponse{OK: true}, err)
+}
+
+func (c *SessionsController) groupCosts(w http.ResponseWriter, r *http.Request) {
+	if c.TaskGroups == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	p := domain.ProjectID(chi.URLParam(r, "projectId"))
+	groups, err := c.TaskGroups.TaskGroupCosts(r.Context(), p, chi.URLParam(r, "groupId"))
+	groupReply(w, r, TaskGroupCostsResponse{ProjectID: p, Groups: groups}, err)
 }

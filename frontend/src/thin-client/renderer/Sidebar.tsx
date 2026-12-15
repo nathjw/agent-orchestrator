@@ -6,6 +6,7 @@ import { Package } from "../../renderer/components/app-icons";
 import { useQueries } from "@tanstack/react-query";
 import { isArchivedSession } from "../../renderer/lib/standalone-archive";
 import { taskGroupsQuery } from "../../renderer/components/TaskGroups";
+import { groupCostsQuery, GroupSpendLabel } from "../../renderer/components/TaskGroupSpend";
 import { ProjectSessions } from "./project-sessions";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -159,8 +160,12 @@ export function ThinSidebar(props: Props) {
 	const catalogs = useQueries({ queries: grouped.map(workspace =>
 		taskGroupsQuery(workspace.hostId!, workspace.id, hosts.some(host =>
 			host.hostId === workspace.hostId && host.status === "connected"))) });
+	const costs = useQueries({ queries: grouped.map(workspace =>
+		groupCostsQuery(workspace.hostId!, workspace.id, hosts.some(host =>
+			host.hostId === workspace.hostId && host.status === "connected"))) });
 	const names = new Map(grouped.map((workspace, index) => [
 		JSON.stringify([workspace.hostId, workspace.id]), {
+			costs: costs[index],
 			byId: new Map(catalogs[index]?.data?.map(group => [group.id, group.name])),
 			fallback: t(catalogs[index]?.isLoading ? "common.loading" : "taskGroup.unavailable"),
 		},
@@ -309,6 +314,9 @@ export function ThinSidebar(props: Props) {
 						</SidebarMenuSubItem>
 						<ProjectSessions scope={key} choices={collapsed} toggle={toggle}
 							names={catalog?.byId} groupFallback={catalog?.fallback}
+							spend={catalog && item.status === "connected" ? id =>
+								<GroupSpendLabel compact loading={catalog.costs.isLoading}
+									cost={catalog.costs.isError ? undefined : catalog.costs.data?.get(id)} /> : undefined}
 							activeGroup={boardActive ? props.activeGroup : undefined}
 							onGroup={item.status === "connected" ? (id) => props.onProject(workspace.id, item.hostId, id) : undefined}
 							queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}

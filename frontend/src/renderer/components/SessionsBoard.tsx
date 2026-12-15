@@ -1,3 +1,4 @@
+import { TaskGroupSpend } from "./TaskGroupSpend";
 import { BoardGroupFilter } from "./BoardGroupFilter";
 import { groupRef, useTaskGroups } from "./TaskGroups";
 import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-filters";
@@ -322,7 +323,8 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 					empty={activeSessions.length > 0 && boardSessions.length === 0}
 					loading={catalog.isLoading} failed={catalog.isError}
 					retry={connected ? () => void catalog.refetch() : undefined}
-					change={changeFilters} archive={archiveButton}>
+					change={changeFilters} archive={archiveButton}
+					spend={hostId && selectedGroup && <TaskGroupSpend hostId={hostId} group={selectedGroup} />}>
 					{taskFilters}
 				</BoardGroupFilter>}
 			{connected && remoteProjectQuery.isPending && <p role="status" className="px-4 py-3 text-xs">{t("common.loading")}</p>}

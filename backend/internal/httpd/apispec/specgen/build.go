@@ -166,6 +166,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DomainTaskGroupLaunch":                                "TaskGroupLaunch",
 	"ControllersCreateTaskGroupRequest":                    "CreateTaskGroupRequest",
 	"ControllersRenameTaskGroupRequest":                    "RenameTaskGroupRequest",
+	"DomainTaskGroupCost":                                  "TaskGroupCost",
+	"DomainTaskGroupCostMember":                            "TaskGroupCostMember",
+	"ControllersTaskGroupCostsResponse":                    "TaskGroupCostsResponse",
 	"ControllersTaskGroupsResponse":                        "TaskGroupsResponse",
 	"ControllersSetTaskGroupRequest":                       "SetTaskGroupRequest",
 	"ControllersTaskGroupActionResponse":                   "TaskGroupActionResponse",
@@ -4163,6 +4166,8 @@ func taskGroupOperations() []operation {
 	base := "/api/v1/projects/{projectId}/task-groups"
 	return []operation{
 		makeOp("GET", base, "listTaskGroups", "List project task groups", project, nil, controllers.TaskGroupsResponse{}, 200),
+		makeOp("GET", base+"/costs", "listTaskGroupCosts", "Reported lifetime USD by project task group", project, nil, controllers.TaskGroupCostsResponse{}, 200),
+		makeOp("GET", base+"/{groupId}/costs", "getTaskGroupCosts", "Reported lifetime USD by member task", group, nil, controllers.TaskGroupCostsResponse{}, 200),
 		makeOp("POST", base, "createTaskGroup", "Create a named group once", project, controllers.CreateTaskGroupRequest{}, domain.TaskGroup{}, 200),
 		makeOp("PUT", base+"/{groupId}", "renameTaskGroup", "Rename a task group", group, controllers.RenameTaskGroupRequest{}, domain.TaskGroup{}, 200),
 		makeOp("DELETE", base+"/{groupId}", "deleteTaskGroup", "Delete an empty task group", append(group, controllers.WorkQueueDeleteQuery{}), nil, controllers.TaskGroupActionResponse{}, 200),

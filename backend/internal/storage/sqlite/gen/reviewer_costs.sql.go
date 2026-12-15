@@ -7,8 +7,6 @@ package gen
 
 import (
 	"context"
-
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const listReviewUsageBindings = `-- name: ListReviewUsageBindings :many
@@ -65,9 +63,8 @@ func (q *Queries) SetReviewUsageCursor(ctx context.Context, arg SetReviewUsageCu
 
 const taskReportedReviewTranscriptCosts = `-- name: TaskReportedReviewTranscriptCosts :many
 SELECT b.harness,b.review_id,b.native_id,CAST(SUM(e.cost_nanos)/1000000000.0 AS REAL) AS amount
-FROM review_reported_cost_events e JOIN review_usage_bindings b ON b.id=e.binding_id
-JOIN review r ON r.id=b.review_id JOIN sessions s ON s.id=r.session_id
-WHERE s.id=?1 OR s.task_parent_id=?1
+FROM review_usage_bindings b CROSS JOIN review_reported_cost_events e ON b.id=e.binding_id
+WHERE b.review_id IN (SELECT value FROM json_each(?1))
 GROUP BY b.harness,b.review_id,b.native_id
 `
 
@@ -78,8 +75,8 @@ type TaskReportedReviewTranscriptCostsRow struct {
 	Amount   float64
 }
 
-func (q *Queries) TaskReportedReviewTranscriptCosts(ctx context.Context, taskID domain.SessionID) ([]TaskReportedReviewTranscriptCostsRow, error) {
-	rows, err := q.db.QueryContext(ctx, taskReportedReviewTranscriptCosts, taskID)
+func (q *Queries) TaskReportedReviewTranscriptCosts(ctx context.Context, reviews interface{}) ([]TaskReportedReviewTranscriptCostsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskReportedReviewTranscriptCosts, reviews)
 	if err != nil {
 		return nil, err
 	}

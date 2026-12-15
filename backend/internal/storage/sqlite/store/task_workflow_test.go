@@ -186,6 +186,9 @@ func TestTaskLifecycleCompleteArchiveRestoreReopen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if costs, err := s.TaskGroupCosts(t.Context(), "task", group.ID); err != nil || len(costs) != 1 || len(costs[0].Tasks) == 0 || costs[0].Tasks[0].TaskID != rec.ID {
+			t.Fatal(command, costs, err)
+		}
 		if saved, _, err := s.GetSession(t.Context(), rec.ID); err != nil || saved.TaskGroupID != group.ID {
 			t.Fatal(command, saved.TaskGroupID, err)
 		}

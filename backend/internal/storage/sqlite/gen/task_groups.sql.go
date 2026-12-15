@@ -8,6 +8,8 @@ package gen
 import (
 	"context"
 	"database/sql"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const createTaskGroup = `-- name: CreateTaskGroup :one
@@ -191,6 +193,59 @@ type SaveTaskMembershipParams struct {
 func (q *Queries) SaveTaskMembership(ctx context.Context, arg SaveTaskMembershipParams) error {
 	_, err := q.db.ExecContext(ctx, saveTaskMembership, arg.TaskID, arg.GroupID, arg.JoinedBySeed)
 	return err
+}
+
+const taskGroupCostRoots = `-- name: TaskGroupCostRoots :many
+SELECT g.id AS group_id, s.id AS task_id, s.display_name, s.is_terminated
+FROM task_groups g
+JOIN task_group_memberships m ON m.group_id=g.id
+JOIN sessions s ON s.id=m.task_id AND s.project_id=g.project_id
+WHERE g.project_id=?1 AND NOT g.retired
+ AND (?2='' OR g.id=?2)
+ AND s.kind='worker' AND s.task_parent_id IS NULL
+ORDER BY g.id,s.id
+`
+
+type TaskGroupCostRootsParams struct {
+	ProjectID string
+	GroupID   interface{}
+}
+
+type TaskGroupCostRootsRow struct {
+	GroupID      string
+	TaskID       domain.SessionID
+	DisplayName  string
+	IsTerminated bool
+}
+
+// Membership is unique per root. Queue entries and task policy rows are
+// deliberately absent, including for tasks with no budget or usage yet.
+func (q *Queries) TaskGroupCostRoots(ctx context.Context, arg TaskGroupCostRootsParams) ([]TaskGroupCostRootsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskGroupCostRoots, arg.ProjectID, arg.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskGroupCostRootsRow{}
+	for rows.Next() {
+		var i TaskGroupCostRootsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.TaskID,
+			&i.DisplayName,
+			&i.IsTerminated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const taskGroupRequest = `-- name: TaskGroupRequest :one

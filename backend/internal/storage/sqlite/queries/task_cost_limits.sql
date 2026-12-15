@@ -32,6 +32,12 @@ SELECT * FROM harness_cost_settings;
 INSERT INTO harness_cost_settings(harness,counts_towards_limit) VALUES(?,?)
 ON CONFLICT(harness) DO UPDATE SET counts_towards_limit=excluded.counts_towards_limit;
 
+-- name: TaskCostOwners :many
+SELECT s.id, CAST(COALESCE(s.task_parent_id,s.id) AS TEXT) AS root_id, r.id AS review_id
+FROM sessions s LEFT JOIN review r ON r.session_id=s.id
+WHERE s.id IN (SELECT value FROM json_each(sqlc.arg(roots)))
+ OR s.task_parent_id IN (SELECT value FROM json_each(sqlc.arg(roots)));
+
 -- Reported provider counters are cumulative per native conversation. Restores
 -- reuse the same counter; source epochs do not represent another charge.
 -- name: TaskReportedConversationCosts :many
@@ -41,15 +47,15 @@ SELECT samples.harness,
 FROM conversation_usage_samples samples
 LEFT JOIN conversation_branches branch ON branch.id=samples.branch_id
 WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT NULL
- AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id)))
- OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT review.id FROM review JOIN sessions ON sessions.id=review.session_id WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))))
+ AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(sessions))))
+ OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(sqlc.arg(reviews)))))
 GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id;
 
 -- Only prices explicitly reported by a provider qualify. Token-derived pricing
 -- has a different pricing_version and is intentionally excluded.
 -- name: TaskReportedTranscriptCosts :many
 SELECT b.harness,b.session_id,b.native_root_id,CAST(SUM(e.estimated_cost_nanos)/1000000000.0 AS REAL) AS amount
-FROM model_usage_events e JOIN usage_bindings b ON b.id=e.binding_id
-WHERE b.session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=sqlc.arg(task_id) OR sessions.task_parent_id=sqlc.arg(task_id))
+FROM usage_bindings b CROSS JOIN model_usage_events e ON b.id=e.binding_id
+WHERE b.session_id IN (SELECT value FROM json_each(sqlc.arg(sessions)))
  AND e.pricing_version IN ('opencode:reported','grok:reported') AND e.estimated_cost_nanos IS NOT NULL
 GROUP BY b.harness,b.session_id,b.native_root_id;

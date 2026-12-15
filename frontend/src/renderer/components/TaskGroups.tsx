@@ -7,6 +7,7 @@ import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../types/workspace";
 import { Pencil, Plus, Trash2 } from "@/components/app-icons";
 import { Button } from "./ui/button";
+import { TaskGroupSpend } from "./TaskGroupSpend";
 import { Input } from "./ui/input";
 
 export type Group = components["schemas"]["TaskGroup"];
@@ -91,6 +92,7 @@ type PickerProps = Scope & {
   disabled?: boolean;
   onChange: (group: GroupRef) => void | Promise<void>;
   onEditing?: (busy: boolean) => void;
+  existingTask?: boolean;
   includeTask?: string;
   needsConfirmation?: boolean;
   onContinueWithoutSource?: () => void;
@@ -111,6 +113,7 @@ function ScopedPicker({
   disabled,
   onChange,
   onEditing,
+  existingTask,
   includeTask,
   needsConfirmation,
   onContinueWithoutSource,
@@ -313,6 +316,10 @@ function ScopedPicker({
           </>
         )}
       </div>
+      {existingTask && selected && <TaskGroupSpend hostId={hostId} group={selected} />}
+      {(existingTask || (includeTask && !onContinueWithoutSource)) && (
+        <p className="text-muted-foreground">{t("taskGroup.transfer")}</p>
+      )}
       {includeTask && (onContinueWithoutSource ? (
         <button type="button" disabled={disabled || busy} className="text-primary underline" onClick={onContinueWithoutSource}>
           {t("taskGroup.continueWithout", { id: includeTask })}
@@ -360,13 +367,17 @@ export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
       key={sessionId}
       hostId={hostId}
       projectId={projectId}
+      existingTask
       savedId={session.taskGroupId}
       onChange={async (group) => {
         const result = await clientForSessionHost(hostId).PUT("/api/v1/projects/{projectId}/tasks/{sessionId}/group", {
           params: { path: { projectId, sessionId } },
           body: { group, revision: session.taskGroupRevision ?? 0 },
         });
-        await cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+        await Promise.all([
+          cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
+          cache.invalidateQueries({ queryKey: ["task-group-costs", hostId, projectId] }),
+        ]);
         if (result.error) throw new Error(t("taskGroup.failed"));
       }}
     />

@@ -4910,6 +4910,10 @@ type TaskGroupIDParam struct {
 type TaskGroupsResponse struct {
 	Groups []domain.TaskGroup `json:"groups"`
 }
+type TaskGroupCostsResponse struct {
+	ProjectID domain.ProjectID       `json:"projectId"`
+	Groups    []domain.TaskGroupCost `json:"groups"`
+}
 type CreateTaskGroupRequest struct {
 	Name            string `json:"name" maxLength:"120"`
 	ClientRequestID string `json:"clientRequestId" maxLength:"128"`

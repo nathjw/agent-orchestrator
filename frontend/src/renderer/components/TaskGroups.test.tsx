@@ -3,15 +3,18 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskGroupEditor, TaskGroupPicker, canGroup } from "./TaskGroups";
+import { groupCostsQuery } from "./TaskGroupSpend";
 import type { WorkspaceSession } from "../types/workspace";
 
-const api = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn(), DELETE: vi.fn(), host: vi.fn() }));
+const api = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn(), DELETE: vi.fn(), revision: 1, host: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({
+  connectionRevisionForHost: () => api.revision,
   clientForSessionHost: (id: string) => {
     api.host(id);
     return api;
   },
 }));
+vi.mock("../hooks/useHostConnection", () => ({ useConnectedHosts: () => ["alpha"] }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({ workspaceQueryKeyForHost: (id: string) => ["remote-workspaces", id] }));
 
 const group = { id: "one", projectId: "p", name: "Launch", revision: 4 };
@@ -19,6 +22,7 @@ const root = { id: "lead", workspaceId: "p", hostId: "alpha", taskGroupRevision:
 const props = { hostId: "alpha", projectId: "p" };
 beforeEach(() => {
   vi.resetAllMocks();
+  api.revision = 1;
   api.GET.mockResolvedValue({ data: { groups: [group] } });
 });
 afterEach(cleanup);
@@ -109,4 +113,17 @@ it("keeps unsupported hosts ungrouped", async () => {
   await waitFor(() => expect(api.GET).toHaveBeenCalled());
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(api.PUT).not.toHaveBeenCalled();
+});
+
+
+it("rejects spend from a previous connection to the same host", async () => {
+  const client = new QueryClient();
+  const request = groupCostsQuery("alpha", "p", true);
+  api.GET.mockResolvedValueOnce({ data: { projectId: "p", groups: [] } });
+  const result = client.fetchQuery(request);
+  api.revision++;
+  await expect(result).rejects.toThrow("Group costs unavailable");
+  expect(client.getQueryData(request.queryKey)).toBeUndefined();
+  expect(groupCostsQuery("alpha", "p", true).queryKey).not.toEqual(request.queryKey);
+  client.clear();
 });

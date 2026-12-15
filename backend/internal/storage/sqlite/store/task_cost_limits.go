@@ -3,9 +3,14 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"math/big"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -146,56 +151,120 @@ func (s *Store) SetHarnessCostSetting(ctx context.Context, h domain.AgentHarness
 }
 
 func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) (float64, error) {
-	settings, err := q.ListHarnessCostSettings(ctx)
+	costs, err := reportedTaskCosts(ctx, q, []domain.SessionID{id})
 	if err != nil {
 		return 0, err
+	}
+	return reportedUSD(costs[id].amount)
+}
+
+type taskCost struct {
+	amount   *big.Rat
+	excluded []string
+}
+
+// Convert only the final sum to the storage/API representation. A total
+// just below a whole-dollar cap must stay below it even when the nearest
+// float would round up to the cap.
+func reportedUSD(amount *big.Rat) (float64, error) {
+	if amount == nil {
+		return 0, nil
+	}
+	usd, exact := amount.Float64()
+	if math.IsInf(usd, 0) {
+		return 0, errors.New("invalid reported cost")
+	}
+	if !exact && usd == math.Trunc(usd) && amount.Cmp(new(big.Rat).SetFloat64(usd)) < 0 {
+		usd = math.Nextafter(usd, 0)
+	}
+	return usd, nil
+}
+
+// Policy checks and group reads share the same owner expansion, eligibility
+// and native-source reconciliation. Bind arrays as JSON to keep both query
+// count and parameter count constant across arbitrarily large projects.
+func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.SessionID) (map[domain.SessionID]taskCost, error) {
+	costs := make(map[domain.SessionID]taskCost, len(ids))
+	if len(ids) == 0 {
+		return costs, nil
+	}
+	settings, err := q.ListHarnessCostSettings(ctx)
+	if err != nil {
+		return nil, err
 	}
 	excluded := map[string]bool{}
 	for _, r := range settings {
 		excluded[r.Harness] = !r.CountsTowardsLimit
 	}
-	samples, err := q.TaskReportedConversationCosts(ctx, id)
+
+	roots, _ := json.Marshal(ids)
+	owners, err := q.TaskCostOwners(ctx, string(roots))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	// Same native source can be exposed by both Chat and transcript ingestion.
-	// Keep the larger cumulative measurement, rather than counting it twice.
-	type key struct{ h, kind, owner, native string }
+	sessions, reviews := map[string]domain.SessionID{}, map[string]domain.SessionID{}
+	for _, o := range owners {
+		sessions[string(o.ID)] = domain.SessionID(o.RootID)
+		if o.ReviewID.Valid {
+			reviews[o.ReviewID.String] = domain.SessionID(o.RootID)
+		}
+	}
+	sessionIDs, _ := json.Marshal(slices.Collect(maps.Keys(sessions)))
+	reviewIDs, _ := json.Marshal(slices.Collect(maps.Keys(reviews)))
+	samples, err := q.TaskReportedConversationCosts(ctx, gen.TaskReportedConversationCostsParams{Sessions: string(sessionIDs), Reviews: string(reviewIDs)})
+	if err != nil {
+		return nil, err
+	}
+	// The same native source can be exposed by Chat and transcript ingestion.
+	type key struct{ harness, kind, owner, native string }
 	amounts := map[key]float64{}
 	for _, r := range samples {
-		if !excluded[r.Harness] {
-			k := key{r.Harness, r.OwnerKind, r.OwnerID, r.NativeID}
-			amounts[k] = max(amounts[k], r.Amount)
-		}
+		k := key{r.Harness, r.OwnerKind, r.OwnerID, r.NativeID}
+		amounts[k] = max(amounts[k], r.Amount)
 	}
-	native, err := q.TaskReportedTranscriptCosts(ctx, id)
+	native, err := q.TaskReportedTranscriptCosts(ctx, string(sessionIDs))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, r := range native {
-		if !excluded[string(r.Harness)] {
-			k := key{string(r.Harness), "session", string(r.SessionID), r.NativeRootID}
-			amounts[k] = max(amounts[k], r.Amount)
-		}
+		k := key{string(r.Harness), "session", string(r.SessionID), r.NativeRootID}
+		amounts[k] = max(amounts[k], r.Amount)
 	}
-	reviews, err := q.TaskReportedReviewTranscriptCosts(ctx, id)
+	transcripts, err := q.TaskReportedReviewTranscriptCosts(ctx, string(reviewIDs))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	for _, r := range reviews {
-		if !excluded[r.Harness] {
-			k := key{r.Harness, "review", r.ReviewID, r.NativeID}
-			amounts[k] = max(amounts[k], r.Amount)
+	for _, r := range transcripts {
+		k := key{r.Harness, "review", r.ReviewID, r.NativeID}
+		amounts[k] = max(amounts[k], r.Amount)
+	}
+	// Use each reading's shortest round-trip decimal representation. Exact
+	// addition preserves sub-cent readings and is independent of map order.
+	for k, value := range amounts {
+		root := sessions[k.owner]
+		if k.kind == "review" {
+			root = reviews[k.owner]
 		}
+		c := costs[root]
+		if excluded[k.harness] {
+			if !slices.Contains(c.excluded, k.harness) {
+				c.excluded = append(c.excluded, k.harness)
+				slices.Sort(c.excluded)
+			}
+		} else {
+			reading, ok := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
+			if !ok || reading.Sign() < 0 {
+				return nil, errors.New("invalid reported task cost")
+			}
+			if c.amount == nil {
+				c.amount = reading
+			} else {
+				c.amount.Add(c.amount, reading)
+			}
+		}
+		costs[root] = c
 	}
-	total := 0.0
-	for _, v := range amounts {
-		total += v
-	}
-	if math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
-		return 0, errors.New("invalid reported task cost")
-	}
-	return total, nil
+	return costs, nil
 }
 
 // Budget polling and policy edits must not wait for a durable lifecycle owner.

@@ -319,6 +319,7 @@ export function HarnessCostSetting({
     },
     onSuccess: (data) => {
       cache.setQueryData(key, data);
+      void cache.invalidateQueries({ queryKey: ["task-group-costs", hostId] });
     },
   });
   const counts =
