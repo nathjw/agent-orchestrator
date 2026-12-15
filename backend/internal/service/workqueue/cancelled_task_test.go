@@ -58,15 +58,20 @@ func TestCancelledQueueTaskRequiresExplicitReopen(t *testing.T) {
 	if err := manager.ReopenTaskForResume(ctx, id); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
 		t.Fatalf("background resume released cancellation: %v", err)
 	}
-	req := taskworkflow.Request{TaskID: id, RequestID: "manual-reopen", Command: domain.TaskReopen, ExpectedRevision: task.Revision - 1}
-	if _, err := manager.ApplyTaskCommand(ctx, req); !errors.Is(err, domain.ErrTaskChanged) {
+	req := taskworkflow.Request{TaskID: id, RequestID: "manual-reopen", Command: domain.TaskReopen, ExpectedRevision: task.Revision}
+	if _, err := manager.ApplyTaskCommand(ctx, req); !errors.Is(err, domain.ErrTaskAgentReadOnly) {
+		t.Fatalf("reopen without human authority: %v", err)
+	}
+	manual := taskworkflow.WithCancelledLeadReopen(ctx, id)
+	req.ExpectedRevision--
+	if _, err := manager.ApplyTaskCommand(manual, req); !errors.Is(err, domain.ErrTaskChanged) {
 		t.Fatalf("stale reopen: %v", err)
 	}
 	if rec, _, err := st.GetSession(ctx, id); err != nil || !rec.WorkQueueHeld {
 		t.Fatalf("history or stale command released cancellation: %+v %v", rec, err)
 	}
 	req.ExpectedRevision = task.Revision
-	reopened, err := manager.ApplyTaskCommand(ctx, req)
+	reopened, err := manager.ApplyTaskCommand(manual, req)
 	if err != nil || reopened.Lifecycle != domain.TaskOpen || reopened.Epoch != task.Epoch+1 {
 		t.Fatalf("explicit reopen: %+v %v", reopened, err)
 	}

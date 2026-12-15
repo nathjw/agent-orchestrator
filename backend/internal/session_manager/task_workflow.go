@@ -26,14 +26,11 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if rec.TaskParentID != "" {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	// ReleaseHold leaves queue intent alone. An explicit Reopen can release
-	// a settled cancellation. Resume also serves internal callers, so it
-	// requires the human request identified at the HTTP boundary.
-	if request.Command == domain.TaskReopen && rec.WorkQueueHeld {
-		if !rec.WorkQueueCancelled || request.Reason == "explicit_resume" && !taskworkflow.CancelledLeadReopen(ctx, rec.ID) {
-			return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
-		}
-		ctx = taskworkflow.WithCancelledLeadReopen(ctx, rec.ID)
+	// Both workflow Reopen and Resume require explicit recovery authority
+	// from the HTTP boundary. A command reason never grants it.
+	if request.Command == domain.TaskReopen && rec.WorkQueueHeld &&
+		(!rec.WorkQueueCancelled || !taskworkflow.CancelledLeadReopen(ctx, rec.ID)) {
+		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
 	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly

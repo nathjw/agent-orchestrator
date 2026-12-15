@@ -90,8 +90,8 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 				return
 			}
 			// Closed task input must not prevent explicit lifecycle commands.
-			// Only a human Resume may reopen a cancelled lead after shutdown
-			// has settled. The workflow validates and commits the release.
+			// Only a human Resume or Reopen can release a settled cancellation.
+			// The workflow checks the decoded command before using this scope.
 			// Delivery must reach its atomic saved-receipt check even after a
 			// hold or completion. New deliveries still validate lifecycle, cost,
 			// queue, stop and pause guards in the store before writing evidence.
@@ -106,7 +106,9 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 					return
 				}
 				resume := len(parts) == 5 && parts[4] == "resume-agent"
-				recoverLead := resume && rec.WorkQueueCancelled && caller.From(r.Context()) == "" && !rec.TaskCostLimitReached
+				workflow := len(parts) == 5 && parts[4] == "workflow"
+				recoverLead := (resume || workflow) && rec.WorkQueueCancelled && !rec.TaskCostLimitReached &&
+					!caller.HasAgentScope(r.Context()) && caller.From(r.Context()) == ""
 				resumeHeld := resume && (rec.WorkQueueHeld && !recoverLead || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
 				closedReview := rec.IsTerminated || rec.TaskLifecycle == domain.TaskArchived || rec.TaskLifecycle == domain.TaskCompleted
 				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && (!archiveReview || closedReview) && !resumeHeld && (!deleteHistory || !rec.WorkQueueHeld) {
