@@ -160,6 +160,8 @@
 	"taskGroup.related": "Neue zugehörige Aufgabe",
 	"taskGroup.include": "Gruppe wählen oder erstellen. {{id}} wird beim Start dieser Aufgabe hinzugefügt.",
 	"taskGroup.choose": "Gruppe für die zugehörige Aufgabe wählen.",
+	"taskGroup.sourceMissing": "Die ursprüngliche Aufgabe existiert nicht mehr.",
+	"taskGroup.continueWithout": "Ohne {{id}} fortfahren",
 	"taskGroup.changed": "Gruppe geändert. Auswahl prüfen.",
 	"taskGroup.accept": "Aktuelle Gruppe verwenden",
 	"taskGroup.failed": "Speichern fehlgeschlagen. Änderungen prüfen und erneut versuchen.",

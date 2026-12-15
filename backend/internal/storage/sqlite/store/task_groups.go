@@ -127,6 +127,11 @@ func (s *Store) SetTaskGroup(ctx context.Context, p domain.ProjectID, id domain.
 
 func writeMembership(ctx context.Context, q *gen.Queries, p domain.ProjectID, id domain.SessionID, revision int64, group string, joinedBy domain.SessionID) error {
 	r, err := q.GetSession(ctx, id)
+	// An included source can disappear while the related draft is open.
+	// Refuse promotion without consuming its prepared workspace.
+	if joinedBy != "" && errors.Is(err, sql.ErrNoRows) {
+		return domain.ErrTaskGroupConflict
+	}
 	if err != nil {
 		return err
 	}

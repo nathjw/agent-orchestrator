@@ -667,12 +667,27 @@ func TestRelatedTaskWorkspaceFailureAllowsSameRequestRetry(t *testing.T) {
 }
 
 func TestTaskGroupConflictPreservesPreparedDocument(t *testing.T) {
+	t.Run("renamed group", func(t *testing.T) { checkPreparedDocumentRetry(t, false) })
+	t.Run("deleted source", func(t *testing.T) { checkPreparedDocumentRetry(t, true) })
+}
+
+func checkPreparedDocumentRetry(t *testing.T, deleteSource bool) {
 	ctx := t.Context()
 	m, st, _, _, _ := archiveChatFixture(t)
 	close(st.proceed)
 	project, _, err := st.GetProject(ctx, "mer")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var source domain.SessionID
+	if deleteSource {
+		seed := seedRecord(ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex}, project.Config, m.clock())
+		seed.IsTerminated = true
+		root, err := st.CreateSession(ctx, seed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = root.ID
 	}
 	ws := &fakeWorkspace{path: t.TempDir()}
 	m.workspace = ws
@@ -695,9 +710,16 @@ func TestTaskGroupConflictPreservesPreparedDocument(t *testing.T) {
 	}
 	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeChat,
 		Prompt: "Review " + paths[0], TaskPreparation: token, TaskGroup: &domain.TaskGroupLaunch{Group: domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}}}
-	renamed, err := st.RenameTaskGroup(ctx, "mer", cfg.TaskGroup.Group, "Renamed")
-	if err != nil {
-		t.Fatal(err)
+	cfg.TaskGroup.IncludeTaskID = source
+	if deleteSource {
+		if deleted, err := st.DeleteTerminatedSession(ctx, source); err != nil || !deleted {
+			t.Fatal("delete source while draft is open", deleted, err)
+		}
+	} else {
+		g, err = st.RenameTaskGroup(ctx, "mer", cfg.TaskGroup.Group, "Renamed")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, _, _, err := m.Spawn(ctx, cfg); !errors.Is(err, domain.ErrTaskGroupConflict) {
 		t.Fatal("expected conflict", err)
@@ -706,7 +728,8 @@ func TestTaskGroupConflictPreservesPreparedDocument(t *testing.T) {
 	if err := m.cancelTaskPreparation(ctx, token, prep, expiry); err != nil {
 		t.Fatal(err)
 	}
-	cfg.TaskGroup.Group.Revision = renamed.Revision
+	cfg.TaskGroup.IncludeTaskID = ""
+	cfg.TaskGroup.Group.Revision = g.Revision
 	rec, _, _, err := m.Spawn(ctx, cfg)
 	if err != nil || rec.ID != domain.SessionID(token) || rec.TaskGroupID != g.ID || ws.createCount != 1 || ws.destroyed != 0 {
 		t.Fatalf("prepared %s, launched %s, creates %d, destroys %d, err %v", token, rec.ID, ws.createCount, ws.destroyed, err)

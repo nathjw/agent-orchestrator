@@ -200,10 +200,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const [editingGroup, setEditingGroup] = useState(false);
 	const groupScope = JSON.stringify([hostId, projectId, taskParentId, related?.draftId]);
 	const [choice, setChoice] = useState<{ scope: string; group: GroupRef }>();
-	const [review, setReview] = useState<{ scope: string; source: RelatedTask; pending: boolean }>();
+	const [review, setReview] = useState<{ scope: string; source: RelatedTask | null; pending: boolean }>();
 	const refreshed = review?.scope === groupScope ? review : undefined;
 	const routeSource = related && related.hostId === hostId && related.projectId === projectId ? related : undefined;
-	const source = refreshed?.source ?? routeSource;
+	const missingSource = refreshed?.pending && refreshed.source === null;
+	const source = refreshed && !missingSource ? refreshed.source : routeSource;
 	const group = choice?.scope === groupScope ? choice.group : source?.group;
 	const includeTask = source && !source.group ? source.sourceId : undefined;
 	const taskGroup: GroupLaunch | undefined = group?.id ? {
@@ -670,7 +671,8 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = refreshed?.pending ? t("taskGroup.changed")
+	const remoteLoadError = missingSource ? t("taskGroup.sourceMissing")
+		: refreshed?.pending ? t("taskGroup.changed")
 		: includeTask && !taskGroup ? t("taskGroup.choose")
 		: !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
@@ -842,11 +844,12 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 					message = t("taskGroup.changed");
 					const selection = replay ? replay.taskGroup : taskGroup;
 					const updated = await refreshGroupSelection(queryClient, { hostId, projectId },
-						selection?.includeTaskId === source?.sourceId ? source : undefined,
+						source && selection?.includeTaskId === source.sourceId ? source : undefined,
 					).catch(() => undefined);
-					if (updated && selection) {
+					if (updated !== undefined && selection) {
+						if (updated === null) message = t("taskGroup.sourceMissing");
 						setReview({ scope: groupScope, pending: true, source: updated });
-						setChoice({ scope: groupScope, group: updated.group ?? selection.group });
+						setChoice({ scope: groupScope, group: updated?.group ?? selection.group });
 					}
 				} else if (err.code === "UNSUPPORTED_MODEL") {
 					if (!modelTouched && catalogDefaultOption) {
@@ -995,6 +998,10 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		groupControl: hostId && projectId && !isStandalone && !taskParentId ? {
 			hostId, projectId, value: group, includeTask, onEditing: setEditingGroup,
 			needsConfirmation: refreshed?.pending,
+			onContinueWithoutSource: missingSource ? () => {
+				setReview({ scope: groupScope, source: null, pending: false });
+				setError(undefined);
+			} : undefined,
 			onChange: (group: GroupRef) => {
 				if (refreshed) setReview({ ...refreshed, pending: false });
 				setChoice({ scope: groupScope, group });

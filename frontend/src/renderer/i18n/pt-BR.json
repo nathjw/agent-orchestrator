@@ -160,6 +160,8 @@
 	"taskGroup.related": "Nova tarefa relacionada",
 	"taskGroup.include": "Escolha ou crie um grupo. {{id}} entrará no grupo ao iniciar esta tarefa.",
 	"taskGroup.choose": "Escolha um grupo para a tarefa relacionada.",
+	"taskGroup.sourceMissing": "A tarefa original não existe mais.",
+	"taskGroup.continueWithout": "Continuar sem {{id}}",
 	"taskGroup.changed": "O grupo mudou. Confira sua seleção.",
 	"taskGroup.accept": "Usar grupo atual",
 	"taskGroup.failed": "Não foi possível salvar o grupo. Confira as alterações e tente novamente.",

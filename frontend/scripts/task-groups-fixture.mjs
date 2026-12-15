@@ -5,6 +5,7 @@ export function taskGroupFixture() {
   const projectId = "smoke-project";
   const groups = [{ id: "release", projectId, name: "December release", revision: 1 }];
   const membership = { taskGroupId: "release", taskGroupRevision: 1 };
+  let sourceDeleted = false;
   return {
     membership,
     async handle(req, path, send) {
@@ -15,20 +16,31 @@ export function taskGroupFixture() {
         send({ ok: true });
         return true;
       }
+      if (sourceDeleted && path === "/api/v1/sessions/smoke-session" && req.method === "GET") {
+        send({ code: "SESSION_NOT_FOUND", message: "Unknown session" }, 404);
+        return true;
+      }
       if (path === "/api/v1/orchestrators/delegate" && req.method === "POST") {
         let raw = "";
         for await (const chunk of req) raw += chunk;
         const { taskGroup, brief } = JSON.parse(raw);
         assert.equal(brief, "Plan this feature");
-        assert.equal(taskGroup.includeTaskId, "smoke-session");
         assert.equal(taskGroup.group.id, "release");
+        if (sourceDeleted) {
+          assert.equal(taskGroup.includeTaskId, undefined);
+          assert.equal(taskGroup.includeTaskRevision, undefined);
+          send({ workerId: "smoke-terminal" });
+          return true;
+        }
+        assert.equal(taskGroup.includeTaskId, "smoke-session");
         assert.equal(taskGroup.includeTaskRevision, membership.taskGroupRevision);
         if (membership.taskGroupRevision === 2) {
           // Another client grouped then cleared the source after the composer opened.
           membership.taskGroupRevision += 2;
           send({ code: "TASK_GROUP_CHANGED", message: "The source changed." }, 409);
         } else {
-          send({ workerId: "smoke-session" });
+          sourceDeleted = true;
+          send({ code: "TASK_GROUP_CHANGED", message: "The source is gone." }, 409);
         }
         return true;
       }
@@ -106,7 +118,16 @@ export async function verifyTaskGroups({ page, expect, evidence, baseline }) {
     await shot("conflict");
     await accept.click();
     await composer.press("Enter");
-    await expect(page).toHaveURL(/session\/smoke-session$/);
+    const without = page.getByRole("button", { name: "Continue without smoke-session" });
+    await expect(without).toBeEnabled();
+    await expect(composer).toContainText("Plan this feature");
+    await expect(group).toBeDisabled();
+    await shot("deleted-source");
+    await without.press("Enter");
+    await expect(group).toBeEnabled();
+    await expect(group).toHaveValue("release");
+    await composer.press("Enter");
+    await expect(page).toHaveURL(/session\/smoke-terminal$/);
   }
   await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
   await page.getByRole("button", { name: "Work item", exact: true }).click();

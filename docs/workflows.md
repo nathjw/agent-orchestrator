@@ -56,7 +56,9 @@ no task settings.
   composer before submitting leaves the source unchanged. If another person
   changes membership while you write, review the refreshed selection and
   choose **Use current group** or select another group before resubmitting.
-  The composer keeps your brief and staged documents during this retry.
+  If the original task was deleted, choose **Continue without** that task
+  to keep the selected group for the new root alone. Review and send the
+  brief again when ready. The composer keeps the brief and staged files.
 - In the work queue, choose the group on a draft or pending item. Drafts still
   need human approval. The saved choice belongs only to that item. Admission
   applies it once to the lead. Later edits in the inspector survive retries

@@ -2981,16 +2981,21 @@ describe("related launch recovery", () => {
 	let launch: ReturnType<typeof useTaskLaunch>;
 	let preflight: "offline" | "500" | undefined;
 	let currentGroup: string | undefined;
+	let sourceStatus: number | undefined;
 	const delegates = () => h.remotePost.mock.calls.filter(([path]) => path.endsWith("/delegate"));
 	beforeEach(async () => {
 		preflight = undefined;
 		currentGroup = undefined;
+		sourceStatus = undefined;
 		h.agentCatalog = { agents: [agentReadiness("codex", "Codex")] };
 		h.remoteGet.mockImplementation(async (path: string) => {
 			if (path.endsWith("/task-groups")) {
 				if (preflight === "offline") throw new TypeError("offline");
 				if (preflight) return { error: { message: "unavailable" }, response: { status: 500 } };
 				return { data: { groups: [group, other] } };
+			}
+			if (path === "/api/v1/sessions/{sessionId}" && sourceStatus) {
+				return { error: { message: "Unavailable" }, response: { status: sourceStatus } };
 			}
 			if (path === "/api/v1/sessions/{sessionId}") return { data: { session: {
 				id: "old", projectId: group.projectId, kind: "worker", taskGroupId: currentGroup, taskGroupRevision: 4,
@@ -3031,6 +3036,37 @@ describe("related launch recovery", () => {
 		h.remotePost.mockResolvedValue({ data: { workerId: "created" } });
 		await act(async () => { await launch.launch("Brief", options); });
 		expect(delegates()[1]).toEqual(delegates()[0]);
+	});
+
+	it("requires explicit consent to continue without a deleted source and keeps the prepared draft", async () => {
+		const brief = "Review .ao/attachments/plan.txt";
+		const replay = launch.launchSnapshot();
+		sourceStatus = 404;
+		await act(async () => {
+			await expect(launch.launch(brief, { replay })).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(launch.canSubmit).toBe(false);
+		expect(screen.getByRole("combobox")).toBeDisabled();
+		expect(delegates()).toHaveLength(1);
+		expect(replay.taskGroup?.includeTaskId).toBe("old");
+		await userEvent.click(screen.getByRole("button", { name: "Continue without old" }));
+		await waitFor(() => expect(launch.canSubmit).toBe(true));
+		expect(delegates()).toHaveLength(1);
+		expect(screen.getByRole("combobox")).toHaveValue(group.id);
+		h.remotePost.mockResolvedValue({ data: { workerId: "new" } });
+		await act(async () => { await launch.launch(brief); });
+		const request = delegates()[1][1].body;
+		expect(request).toMatchObject({ brief, taskPreparation: "token" });
+		expect(request.taskGroup).toEqual({ group: { id: group.id, revision: group.revision } });
+	});
+
+	it("does not offer to drop a source after a transient lookup failure", async () => {
+		sourceStatus = 500;
+		await act(async () => {
+			await expect(launch.launch("Brief")).rejects.toMatchObject({ code: "TASK_GROUP_CHANGED" });
+		});
+		expect(screen.queryByRole("button", { name: "Continue without old" })).toBeNull();
+		expect(launch.launchSnapshot().taskGroup?.includeTaskId).toBe("old");
 	});
 
 	it.each([undefined, "plan"])("confirms the refreshed source relationship (%s) before resubmitting", async (id) => {

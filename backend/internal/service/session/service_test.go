@@ -3782,6 +3782,12 @@ func TestToSpawnAPIErrorMapsSpawnStageSentinels(t *testing.T) {
 			"SPAWN_CANCELLED",
 		},
 		{
+			"deleted related source wins over seed creation stage",
+			fmt.Errorf("spawn: %w: %w", sessionmanager.ErrSpawnCreate, domain.ErrTaskGroupConflict),
+			apierr.KindConflict,
+			"TASK_GROUP_CHANGED",
+		},
+		{
 			"branch sentinel wins over workspace stage",
 			fmt.Errorf("spawn mer-1: %w: %w", sessionmanager.ErrWorkspaceCreate, ports.ErrWorkspaceBranchNotFetched),
 			apierr.KindInvalid,

@@ -70,9 +70,12 @@ export async function refreshGroupSelection(
     retry: false,
   });
   if (!groups || !source) return;
-  const { data } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
+  const { data, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
     params: { path: { sessionId: source.sourceId } },
   });
+  // Only a definitive absence lets the user remove the source from this launch.
+  // A failed refresh leaves the original selection intact.
+  if (response?.status === 404) return null;
   const current = data?.session;
   if (current?.id !== source.sourceId || current.projectId !== projectId || current.taskParentId) return;
   const assigned = groups.find((entry) => entry.id === current.taskGroupId);
@@ -88,6 +91,7 @@ type PickerProps = Scope & {
   onEditing?: (busy: boolean) => void;
   includeTask?: string;
   needsConfirmation?: boolean;
+  onContinueWithoutSource?: () => void;
   className?: string;
 };
 
@@ -107,6 +111,7 @@ function ScopedPicker({
   onEditing,
   includeTask,
   needsConfirmation,
+  onContinueWithoutSource,
   className,
 }: PickerProps) {
   const { t } = useTranslation();
@@ -188,7 +193,7 @@ function ScopedPicker({
       );
     return null;
   }
-  const blocked = busy || disabled;
+  const blocked = busy || disabled || !!onContinueWithoutSource;
   return (
     <div className={["min-w-0 space-y-1 text-xs", className].join(" ")}>
       <div className="flex flex-wrap items-center gap-1">
@@ -306,8 +311,14 @@ function ScopedPicker({
           </>
         )}
       </div>
-      {includeTask && <p className="text-muted-foreground">{t("taskGroup.include", { id: includeTask })}</p>}
-      {changed && !edit && (
+      {includeTask && (onContinueWithoutSource ? (
+        <button type="button" disabled={disabled || busy} className="text-primary underline" onClick={onContinueWithoutSource}>
+          {t("taskGroup.continueWithout", { id: includeTask })}
+        </button>
+      ) : (
+        <p className="text-muted-foreground">{t("taskGroup.include", { id: includeTask })}</p>
+      ))}
+      {changed && !edit && !onContinueWithoutSource && (
         <p role="alert" className={needsConfirmation && selected ? "text-primary" : "text-destructive"}>
           {(!needsConfirmation || !selected) && t("taskGroup.changed")}{" "}
           {selected && (

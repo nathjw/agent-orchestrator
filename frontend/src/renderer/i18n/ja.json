@@ -160,6 +160,8 @@
 	"taskGroup.related": "関連タスクを新規作成",
 	"taskGroup.include": "グループを選択または作成してください。このタスクの開始時に {{id}} も追加されます。",
 	"taskGroup.choose": "関連タスクのグループを選択してください。",
+	"taskGroup.sourceMissing": "元のタスクは存在しません。",
+	"taskGroup.continueWithout": "{{id}} を含めずに続行",
 	"taskGroup.changed": "グループが変更されました。選択を確認してください。",
 	"taskGroup.accept": "現在のグループを使用",
 	"taskGroup.failed": "保存できませんでした。変更を確認して再試行してください。",

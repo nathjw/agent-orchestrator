@@ -160,6 +160,8 @@
 	"taskGroup.related": "新建相关任务",
 	"taskGroup.include": "选择或创建任务组。启动本任务时会将 {{id}} 一并加入。",
 	"taskGroup.choose": "请为相关任务选择任务组。",
+	"taskGroup.sourceMissing": "原任务已不存在。",
+	"taskGroup.continueWithout": "不包含 {{id}}，继续操作",
 	"taskGroup.changed": "任务组已更改，请检查所选项。",
 	"taskGroup.accept": "使用当前任务组",
 	"taskGroup.failed": "无法保存任务组。请检查变更后重试。",

@@ -160,6 +160,8 @@
 	"taskGroup.related": "Nouvelle tâche associée",
 	"taskGroup.include": "Choisissez ou créez un groupe. {{id}} y sera ajouté au démarrage de cette tâche.",
 	"taskGroup.choose": "Choisissez un groupe pour la tâche associée.",
+	"taskGroup.sourceMissing": "La tâche d’origine n’existe plus.",
+	"taskGroup.continueWithout": "Continuer sans {{id}}",
 	"taskGroup.changed": "Ce groupe a changé. Vérifiez votre sélection.",
 	"taskGroup.accept": "Utiliser le groupe actuel",
 	"taskGroup.failed": "Enregistrement impossible. Vérifiez les modifications et réessayez.",
