@@ -55,8 +55,21 @@ func TestTaskGroupHTTP(t *testing.T) {
 	call("PUT", task, `{"revision":0}`, 400)
 	call("PUT", task, `{"revision":0,"group":{"id":"`+g.ID+`","revision":1}}`, 409)
 	call("PUT", task, `{"revision":0,"group":{"id":"`+g.ID+`","revision":2}}`, 200)
+	call("GET", "task-groups/unknown/costs", "", 404)
+	var summary controllers.TaskGroupCostsResponse
+	response := call("GET", "task-groups/costs", "", 200)
+	if json.Unmarshal([]byte(response), &summary) != nil || summary.ProjectID != "p" || len(summary.Groups) != 1 || summary.Groups[0].TaskCount != 1 || summary.Groups[0].ReportedCostUSD != nil || summary.Groups[0].Tasks != nil {
+		t.Fatal(response)
+	}
+	detail := call("GET", path+"/costs", "", 200)
+	if !strings.Contains(detail, `"taskId":"`+string(rec.ID)+`"`) || strings.Contains(detail, "reportedCostUsd") {
+		t.Fatal(detail)
+	}
 	call("DELETE", path+"?revision=2", "", 409)
 	call("PUT", task, `{"revision":1,"group":{"id":"","revision":0}}`, 200)
+	if empty := call("GET", path+"/costs", "", 200); !strings.Contains(empty, `"reportedCostUsd":0`) {
+		t.Fatal(empty)
+	}
 	call("DELETE", path+"?revision=1", "", 409)
 	call("DELETE", path+"?revision=2", "", 200)
 	call("POST", "task-groups", create, 409)

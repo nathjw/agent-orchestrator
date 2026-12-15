@@ -47,3 +47,22 @@ func TaskGroupName(input string) (name, key string, err error) {
 	key = cases.Fold().String(norm.NFKC.String(strings.Join(strings.Fields(name), " ")))
 	return name, key, nil
 }
+
+// TaskGroupCost is a snapshot of current membership, independent of policy.
+// An empty group has a known zero. A nonempty group without any eligible
+// readings has no amount. Otherwise the amount is the known subtotal.
+type TaskGroupCost struct {
+	GroupID            string                `json:"groupId"`
+	ReportedCostUSD    *float64              `json:"reportedCostUsd,omitempty"`
+	TaskCount          int                   `json:"taskCount"`
+	ReportingTaskCount int                   `json:"reportingTaskCount"`
+	Tasks              []TaskGroupCostMember `json:"tasks,omitempty"`
+}
+
+type TaskGroupCostMember struct {
+	TaskID            SessionID `json:"taskId"`
+	DisplayName       string    `json:"displayName"`
+	Archived          bool      `json:"archived"`
+	ReportedCostUSD   *float64  `json:"reportedCostUsd,omitempty"`
+	ExcludedHarnesses []string  `json:"excludedHarnesses,omitempty"`
+}

@@ -192,6 +192,8 @@ type SessionsController struct {
 func (c *SessionsController) Register(r chi.Router) {
 	r.Get("/sessions", c.list)
 	r.Get("/projects/{projectId}/task-groups", c.groups)
+	r.Get("/projects/{projectId}/task-groups/costs", c.groupCosts)
+	r.Get("/projects/{projectId}/task-groups/{groupId}/costs", c.groupCosts)
 	r.Post("/projects/{projectId}/task-groups", c.groups)
 	r.Put("/projects/{projectId}/task-groups/{groupId}", c.groups)
 	r.Delete("/projects/{projectId}/task-groups/{groupId}", c.groups)

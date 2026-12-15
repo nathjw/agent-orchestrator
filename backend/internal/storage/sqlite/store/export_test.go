@@ -5,3 +5,6 @@ func (s *Store) HoldWriterForTest() func() {
 	s.writeMu.Lock()
 	return s.writeMu.Unlock
 }
+
+// TaskGroupCostsForTest lets a query-counting DBTX observe the complete read.
+var TaskGroupCostsForTest = taskGroupCosts

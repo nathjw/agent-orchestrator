@@ -31,3 +31,15 @@ ON CONFLICT(task_id) DO UPDATE SET
 UPDATE task_group_memberships
 SET group_id=NULL, joined_by_seed=NULL, rolled_back_revision=revision, revision=prior_revision
 WHERE joined_by_seed=?;
+
+-- Membership is unique per root. Queue entries and task policy rows are
+-- deliberately absent, including for tasks with no budget or usage yet.
+-- name: TaskGroupCostRoots :many
+SELECT g.id AS group_id, s.id AS task_id, s.display_name, s.is_terminated
+FROM task_groups g
+JOIN task_group_memberships m ON m.group_id=g.id
+JOIN sessions s ON s.id=m.task_id AND s.project_id=g.project_id
+WHERE g.project_id=sqlc.arg(project_id) AND NOT g.retired
+ AND (sqlc.arg(group_id)='' OR g.id=sqlc.arg(group_id))
+ AND s.kind='worker' AND s.task_parent_id IS NULL
+ORDER BY g.id,s.id;

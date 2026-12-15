@@ -186,6 +186,42 @@ func (q *Queries) SetTaskCostLimit(ctx context.Context, arg SetTaskCostLimitPara
 	return err
 }
 
+const taskCostOwners = `-- name: TaskCostOwners :many
+SELECT s.id, CAST(COALESCE(s.task_parent_id,s.id) AS TEXT) AS root_id, r.id AS review_id
+FROM sessions s LEFT JOIN review r ON r.session_id=s.id
+WHERE s.id IN (SELECT value FROM json_each(?1))
+ OR s.task_parent_id IN (SELECT value FROM json_each(?1))
+`
+
+type TaskCostOwnersRow struct {
+	ID       domain.SessionID
+	RootID   string
+	ReviewID sql.NullString
+}
+
+func (q *Queries) TaskCostOwners(ctx context.Context, roots interface{}) ([]TaskCostOwnersRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskCostOwners, roots)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskCostOwnersRow{}
+	for rows.Next() {
+		var i TaskCostOwnersRow
+		if err := rows.Scan(&i.ID, &i.RootID, &i.ReviewID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const taskReportedConversationCosts = `-- name: TaskReportedConversationCosts :many
 SELECT samples.harness,
  CAST(COALESCE(NULLIF(branch.provider_conversation_id,''),NULLIF(samples.branch_id,''),samples.conversation_id) AS TEXT) AS native_id,
@@ -193,10 +229,15 @@ SELECT samples.harness,
 FROM conversation_usage_samples samples
 LEFT JOIN conversation_branches branch ON branch.id=samples.branch_id
 WHERE samples.cost_reported=1 AND samples.currency='USD' AND samples.cost IS NOT NULL
- AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1))
- OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT review.id FROM review JOIN sessions ON sessions.id=review.session_id WHERE sessions.id=?1 OR sessions.task_parent_id=?1)))
+ AND ((samples.owner_kind='session' AND samples.owner_id IN (SELECT value FROM json_each(?1)))
+ OR (samples.owner_kind='review' AND samples.owner_id IN (SELECT value FROM json_each(?2))))
 GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id
 `
+
+type TaskReportedConversationCostsParams struct {
+	Sessions interface{}
+	Reviews  interface{}
+}
 
 type TaskReportedConversationCostsRow struct {
 	Harness   string
@@ -208,8 +249,8 @@ type TaskReportedConversationCostsRow struct {
 
 // Reported provider counters are cumulative per native conversation. Restores
 // reuse the same counter; source epochs do not represent another charge.
-func (q *Queries) TaskReportedConversationCosts(ctx context.Context, taskID domain.SessionID) ([]TaskReportedConversationCostsRow, error) {
-	rows, err := q.db.QueryContext(ctx, taskReportedConversationCosts, taskID)
+func (q *Queries) TaskReportedConversationCosts(ctx context.Context, arg TaskReportedConversationCostsParams) ([]TaskReportedConversationCostsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskReportedConversationCosts, arg.Sessions, arg.Reviews)
 	if err != nil {
 		return nil, err
 	}
@@ -239,8 +280,8 @@ func (q *Queries) TaskReportedConversationCosts(ctx context.Context, taskID doma
 
 const taskReportedTranscriptCosts = `-- name: TaskReportedTranscriptCosts :many
 SELECT b.harness,b.session_id,b.native_root_id,CAST(SUM(e.estimated_cost_nanos)/1000000000.0 AS REAL) AS amount
-FROM model_usage_events e JOIN usage_bindings b ON b.id=e.binding_id
-WHERE b.session_id IN (SELECT sessions.id FROM sessions WHERE sessions.id=?1 OR sessions.task_parent_id=?1)
+FROM usage_bindings b CROSS JOIN model_usage_events e ON b.id=e.binding_id
+WHERE b.session_id IN (SELECT value FROM json_each(?1))
  AND e.pricing_version IN ('opencode:reported','grok:reported') AND e.estimated_cost_nanos IS NOT NULL
 GROUP BY b.harness,b.session_id,b.native_root_id
 `
@@ -254,8 +295,8 @@ type TaskReportedTranscriptCostsRow struct {
 
 // Only prices explicitly reported by a provider qualify. Token-derived pricing
 // has a different pricing_version and is intentionally excluded.
-func (q *Queries) TaskReportedTranscriptCosts(ctx context.Context, taskID domain.SessionID) ([]TaskReportedTranscriptCostsRow, error) {
-	rows, err := q.db.QueryContext(ctx, taskReportedTranscriptCosts, taskID)
+func (q *Queries) TaskReportedTranscriptCosts(ctx context.Context, sessions interface{}) ([]TaskReportedTranscriptCostsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskReportedTranscriptCosts, sessions)
 	if err != nil {
 		return nil, err
 	}

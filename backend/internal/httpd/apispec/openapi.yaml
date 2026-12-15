@@ -5353,6 +5353,109 @@ paths:
       summary: Rename a task group
       tags:
       - projects
+  /api/v1/projects/{projectId}/task-groups/{groupId}/costs:
+    get:
+      operationId: getTaskGroupCosts
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: groupId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskGroupCostsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Reported lifetime USD by member task
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/task-groups/costs:
+    get:
+      operationId: listTaskGroupCosts
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskGroupCostsResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Reported lifetime USD by project task group
+      tags:
+      - projects
   /api/v1/projects/{projectId}/tasks/{sessionId}/group:
     put:
       operationId: setTaskGroup
@@ -28963,6 +29066,60 @@ components:
           type: boolean
       required:
       - ok
+      type: object
+    TaskGroupCost:
+      properties:
+        groupId:
+          type: string
+        reportedCostUsd:
+          type:
+          - "null"
+          - number
+        reportingTaskCount:
+          type: integer
+        taskCount:
+          type: integer
+        tasks:
+          items:
+            $ref: '#/components/schemas/TaskGroupCostMember'
+          type: array
+      required:
+      - groupId
+      - taskCount
+      - reportingTaskCount
+      type: object
+    TaskGroupCostMember:
+      properties:
+        archived:
+          type: boolean
+        displayName:
+          type: string
+        excludedHarnesses:
+          items:
+            type: string
+          type: array
+        reportedCostUsd:
+          type:
+          - "null"
+          - number
+        taskId:
+          type: string
+      required:
+      - taskId
+      - displayName
+      - archived
+      type: object
+    TaskGroupCostsResponse:
+      properties:
+        groups:
+          items:
+            $ref: '#/components/schemas/TaskGroupCost'
+          type: array
+        projectId:
+          type: string
+      required:
+      - projectId
+      - groups
       type: object
     TaskGroupLaunch:
       properties:
