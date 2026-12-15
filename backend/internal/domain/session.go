@@ -438,6 +438,9 @@ type SessionRecord struct {
 	// WorkQueueHeld is derived from queue intent, never stored as session status.
 	WorkQueueHeld  bool `json:"-"`
 	WorkQueueOwned bool `json:"-"`
+	// Only a settled cancellation of the original assignment permits a manual
+	// reopen. A pending stop or cancelled follow-up still owns execution.
+	WorkQueueCancelled bool `json:"-"`
 	// Terminal output is read through the task-agent history route, not every list.
 	TaskAgentTerminalOutput     string    `json:"-"`
 	TaskAgentTerminalGeneration string    `json:"-"`

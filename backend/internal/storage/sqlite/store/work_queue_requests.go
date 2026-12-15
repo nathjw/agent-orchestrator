@@ -28,7 +28,17 @@ func (s *Store) WorkQueueItemForRequest(ctx context.Context, id string) (domain.
 func findWorkQueueItemForRequest(ctx context.Context, q *gen.Queries, id string) (gen.WorkQueueItem, error) {
 	rest, notice := strings.CutPrefix(id, "queue-attention-")
 	if !notice {
-		return q.FindWorkQueueItemForRequest(ctx, id)
+		item, err := q.FindWorkQueueItemForRequest(ctx, id)
+		if err != nil || item.Outcome != "cancelled" || item.CancelRequested || id == item.DispatchID || id == domain.WorkQueueLeadRequestID(item.ID) {
+			return item, err
+		}
+		// A released assignment is immutable. Its last update marks the
+		// boundary between retained receipts and new, manually requested work.
+		work, err := q.GetCoordinationWork(ctx, id)
+		if err == nil && work.CreatedAt.After(item.UpdatedAt) {
+			return gen.WorkQueueItem{}, sql.ErrNoRows
+		}
+		return item, err
 	}
 	row, err := q.GetCoordinationWork(ctx, id)
 	if err != nil {

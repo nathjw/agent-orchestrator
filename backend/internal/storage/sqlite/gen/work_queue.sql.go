@@ -1303,6 +1303,27 @@ func (q *Queries) RecordWorkQueueDraftMutation(ctx context.Context, arg RecordWo
 	return err
 }
 
+const releaseCancelledQueueLead = `-- name: ReleaseCancelledQueueLead :execrows
+UPDATE work_queue_items SET cancel_requested=FALSE,revision=revision+1,updated_at=?1
+WHERE lead_session_id=?2 AND state='completed' AND phase='completed'
+ AND outcome='cancelled' AND cancel_requested=TRUE
+`
+
+type ReleaseCancelledQueueLeadParams struct {
+	Now    time.Time
+	TaskID string
+}
+
+// Release manual input only. The cancelled outcome, receipts and completed
+// lane remain terminal, including for dependency and PR-cycle admission.
+func (q *Queries) ReleaseCancelledQueueLead(ctx context.Context, arg ReleaseCancelledQueueLeadParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, releaseCancelledQueueLead, arg.Now, arg.TaskID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const renameWorkQueueLane = `-- name: RenameWorkQueueLane :execrows
 UPDATE work_queue_lanes SET name=? WHERE id=? AND project_id=? AND completed=FALSE
 `

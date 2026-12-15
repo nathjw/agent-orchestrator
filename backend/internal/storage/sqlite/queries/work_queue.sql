@@ -111,6 +111,13 @@ UPDATE work_queue_items SET original_lane_id=CASE WHEN sqlc.arg(state)='complete
  state=sqlc.arg(state),phase=sqlc.arg(phase),outcome=sqlc.arg(outcome),error=sqlc.arg(error),lead_session_id=sqlc.arg(lead_session_id),orchestrator_id=sqlc.arg(orchestrator_id),attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=sqlc.arg(dispatch_accepted),cancel_requested=sqlc.arg(cancel_requested),resume_generation=sqlc.arg(resume_generation),runtime_failures=sqlc.arg(runtime_failures),revision=revision+1,updated_at=sqlc.arg(updated_at),started_at=sqlc.arg(started_at),completed_at=sqlc.arg(completed_at)
 WHERE work_queue_items.id=sqlc.arg(id) AND state<>'completed' AND revision=sqlc.arg(revision);
 
+-- name: ReleaseCancelledQueueLead :execrows
+-- Release manual input only. The cancelled outcome, receipts and completed
+-- lane remain terminal, including for dependency and PR-cycle admission.
+UPDATE work_queue_items SET cancel_requested=FALSE,revision=revision+1,updated_at=sqlc.arg(now)
+WHERE lead_session_id=sqlc.arg(task_id) AND state='completed' AND phase='completed'
+ AND outcome='cancelled' AND cancel_requested=TRUE;
+
 -- name: ReopenWorkQueueItemForPR :execrows
 -- Successful auto-merge items have no open PRs at completion. A new tracked PR
 -- admits another cycle on the same lead, without replaying its launch request.
