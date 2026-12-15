@@ -764,9 +764,35 @@ func (w *breachWorkspace) Create(ctx context.Context, cfg ports.WorkspaceConfig)
 	return ws, err
 }
 
-func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
+type breachChatLauncher struct {
+	integrationChatLauncher
+	beforeStart func()
+}
+
+func (l *breachChatLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatStarted, error) {
+	if hook := l.beforeStart; hook != nil {
+		l.beforeStart = nil
+		hook()
+	}
+	return l.integrationChatLauncher.StartChat(ctx, cfg)
+}
+
+func TestGroupBudgetDuringQueuedProvisioning(t *testing.T) {
+	t.Run("chat admission", func(t *testing.T) { checkQueuedProvisioningBreach(t, domain.SessionModeChat, true) })
+	for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
+		t.Run(string(mode), func(t *testing.T) { checkQueuedProvisioningBreach(t, mode, false) })
+	}
+}
+
+func checkQueuedProvisioningBreach(t *testing.T, mode domain.SessionMode, atAdmission bool) {
 	ctx := t.Context()
-	m, st, _, _, _ := archiveChatFixture(t)
+	var launched []*archiveChatConversation
+	m, st, chat, ids, _ := archiveChatFixture(t, func(i int, c *archiveChatConversation) ports.ChatConversation {
+		if i >= 2 {
+			launched = append(launched, c)
+		}
+		return c
+	})
 	close(st.proceed)
 	check := func(err error) {
 		t.Helper()
@@ -791,8 +817,8 @@ func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
 	ref.Revision++
 	check(st.EnsureWorkQueue(ctx, "mer", "one", now))
 	_, err = st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
-		ID: "tui", CreationHash: "hash", ProjectID: "mer", LaneID: "one", Prompt: "Start", TaskGroupChange: &ref,
-		Settings: domain.WorkQueueSettings{Mode: domain.SessionModeTUI, Lead: domain.RoleOverride{
+		ID: "queued", CreationHash: "hash", ProjectID: "mer", LaneID: "one", Prompt: "Start", TaskGroupChange: &ref,
+		Settings: domain.WorkQueueSettings{Mode: mode, Lead: domain.RoleOverride{
 			Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "fixture", Permissions: domain.PermissionModeAuto},
 		}}, CreatedAt: now,
 	})
@@ -812,9 +838,18 @@ func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
 			Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"},
 		}))
 	}}
+	if atAdmission {
+		m.chat = &breachChatLauncher{integrationChatLauncher{chat}, ws.breach}
+		ws.breach = func() {}
+	}
+	_, _, err = st.ReserveCoordinationWork(ctx, domain.CoordinationWork{
+		ID: domain.WorkQueueLeadRequestID("queued"), RequestHash: "same", CallerSessionID: ids[0], Operation: "spawn",
+		PayloadJSON: `{"spawn":{"deferInitialPrompt":true,"prompt":"Start"}}`, CreatedAt: now, WakeState: "unavailable",
+	})
+	check(err)
 	m.workspace = ws
-	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI,
-		ClientRequestID: "work:queue-lead-tui", ClientRequestHash: "same", TaskGroup: &domain.TaskGroupLaunch{Group: ref, SavedAssignment: true}}
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: mode,
+		ClientRequestID: "work:queue-lead-queued", ClientRequestHash: "same", TaskGroup: &domain.TaskGroupLaunch{Group: ref, SavedAssignment: true}}
 	_, _, _, err = m.Spawn(ctx, cfg)
 	if !errors.Is(err, domain.ErrTaskCostLimitReached) {
 		t.Fatalf("spawn: %v", err)
@@ -822,10 +857,10 @@ func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
 	lead, found, err := st.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
 	check(err)
 	rt := m.runtime.(*fakeRuntime)
-	if !found || !lead.ClientRequestCommitted || lead.Metadata.WorkspacePath != ws.path || lead.Activity.State != domain.ActivityExited || ws.destroyed != 0 || rt.created != 0 {
+	if !found || !lead.ClientRequestCommitted || lead.Metadata.WorkspacePath != ws.path || lead.Activity.State != domain.ActivityExited || ws.destroyed != 0 || rt.created+len(launched) != 0 {
 		t.Fatalf("unresumable lead %s committed=%v path=%q activity=%s destroyed=%d launches=%d", lead.ID, lead.ClientRequestCommitted, lead.Metadata.WorkspacePath, lead.Activity.State, ws.destroyed, rt.created)
 	}
-	item, ok, err := st.GetWorkQueueItem(ctx, "tui")
+	item, ok, err := st.GetWorkQueueItem(ctx, "queued")
 	if err != nil || !ok || item.Phase != "paused" || item.Attempt != "attempt" || item.RuntimeFailures != 0 {
 		t.Fatal("lost queue reservation", item.Phase, item.Attempt, item.RuntimeFailures, err)
 	}
@@ -846,19 +881,33 @@ func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
 	}
 	refresh()
 	check(st.SetTaskGroupLimit(ctx, "mer", ref, nil))
-	if _, err := m.ResumeAgentWithMode(ctx, lead.ID); !errors.Is(err, domain.ErrTaskAgentReadOnly) || rt.created != 0 {
+	if _, err := m.ResumeAgentWithMode(ctx, lead.ID); !errors.Is(err, domain.ErrTaskAgentReadOnly) || rt.created+len(launched) != 0 {
 		t.Fatal("expected resume admission to remain closed", err)
 	}
 	refresh()
 	check(st.ResumeTaskGroup(ctx, "mer", ref))
-	if rt.created != 0 {
+	if rt.created+len(launched) != 0 {
 		t.Fatal("spontaneous launch")
 	}
 	_, err = m.ResumeAgentWithMode(ctx, lead.ID)
 	check(err)
 	same, _, _, err := m.Spawn(ctx, cfg)
 	check(err)
-	if same.ID != lead.ID || rt.created != 1 || ws.createCount != 1 {
+	if same.ID != lead.ID || rt.created+len(launched) != 1 || ws.createCount != 1 {
 		t.Fatal("duplicate lead or workspace", same.ID, rt.created, ws.createCount)
+	}
+	work, ok, err := st.GetCoordinationWork(ctx, domain.WorkQueueLeadRequestID("queued"))
+	if err != nil || !ok || work.Phase != "finished" || work.Outcome != "interrupted" || work.TargetSessionID != lead.ID {
+		t.Fatal("deferred input was not cancelled", work.Phase, work.Outcome, err)
+	}
+	if mode == domain.SessionModeChat {
+		if len(launched) != 1 || !chat.HasLiveChatController(lead.ID) {
+			t.Fatal("expected one live Chat controller")
+		}
+		launched[0].mu.Lock()
+		defer launched[0].mu.Unlock()
+		if len(launched[0].sent) != 0 {
+			t.Fatal("interrupted input replayed")
+		}
 	}
 }

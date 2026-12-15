@@ -70,10 +70,10 @@ func (s *Store) CommitClientRequestSession(ctx context.Context, id domain.Sessio
 	})
 }
 
-// ParkQueuedTUI retains a never-launched queue lead across a budget stop.
+// ParkQueuedLead retains a never-launched queue lead across a budget stop.
 // Commit the request and the workspace together. A retry must find the same
 // exited lead and must never recreate a controller or deliver the old prompt.
-func (s *Store) ParkQueuedTUI(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error {
+func (s *Store) ParkQueuedLead(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error {
 	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
 		row, err := q.GetSession(ctx, id)
 		if err != nil {
@@ -81,8 +81,9 @@ func (s *Store) ParkQueuedTUI(ctx context.Context, id domain.SessionID, request 
 		}
 		rec := rowToRecord(row)
 		if !strings.HasPrefix(request, "work:queue-lead-") || row.ClientRequestID != request || row.ClientRequestCommitted ||
-			rec.Mode != domain.SessionModeTUI || !rec.TaskCostLimitReached || rec.Metadata.RuntimeHandleID != "" ||
-			rec.Metadata.RuntimeLaunchID != "" || rec.IsTerminated || metadata.WorkspacePath == "" {
+			!rec.TaskCostLimitReached || rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" ||
+			rec.Metadata.ControllerGeneration != "" || rec.Metadata.ProviderConversationID != "" ||
+			rec.IsTerminated || metadata.WorkspacePath == "" {
 			return domain.ErrSessionChanged
 		}
 		rec.Metadata.WorkspacePath, rec.Metadata.WorkspaceRepoPath, rec.Metadata.Branch = metadata.WorkspacePath, metadata.WorkspaceRepoPath, metadata.Branch

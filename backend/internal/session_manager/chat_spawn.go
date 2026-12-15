@@ -272,7 +272,22 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	queuedLead := !in.promptQueued && in.cfg.TaskGroup != nil && in.cfg.TaskGroup.SavedAssignment
+	parkQueuedLead := func() error {
+		// A synchronous queue launch has no provider conversation yet.
+		// Preserve the workspace and request for an explicit first start.
+		cleanupCtx, cancel := spawnRollbackContext(ctx)
+		defer cancel()
+		meta := domain.SessionMetadata{
+			WorkspacePath: in.workspace.Path, WorkspaceRepoPath: in.workspace.RepoPath, Branch: in.workspace.Branch,
+			DiffBaseSHA: diffBaseSHA, DiffBaseRef: diffBaseRef, Model: agentConfig.Model, Effort: agentConfig.Effort,
+		}
+		return errors.Join(domain.ErrTaskCostLimitReached, m.store.ParkQueuedLead(cleanupCtx, id, in.cfg.ClientRequestID, meta, m.clock()))
+	}
 	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		if queuedLead && errors.Is(err, domain.ErrTaskCostLimitReached) {
+			return domain.SessionRecord{}, parkQueuedLead()
+		}
 		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
 		return domain.SessionRecord{}, err
 	}
@@ -355,6 +370,11 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, completionErr)
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
+		}
+		// The Chat service checks execution again under its controller gate.
+		// A budget breach there must preserve the same unlaunched reservation.
+		if queuedLead && errors.Is(err, domain.ErrTaskAgentReadOnly) && errors.Is(m.checkLaunchBudget(ctx, id), domain.ErrTaskCostLimitReached) {
+			return domain.SessionRecord{}, parkQueuedLead()
 		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
