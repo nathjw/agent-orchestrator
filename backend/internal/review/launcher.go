@@ -109,6 +109,9 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
+	// ClearedHandleID is the exact pane successfully destroyed before
+	// Create. It can differ from both the old native handle and the new pane.
+	ClearedHandleID      string
 	ControllerGeneration string
 	StopConfirmed        bool
 	HandleID             string
@@ -641,15 +644,6 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		}
 	}
 	handleID := reviewerSpecHandleID(spec)
-	// The reviewer handle is stable per worker, so a still-live pane from a
-	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
-	// worse, keep serving under its old harness. Destroy any stale pane on this
-	// handle first so the reviewer always (re)launches under spec.Harness's
-	// sandbox/permissions/env — which are applied only here at Create, never by
-	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
-	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
-	}
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
@@ -673,6 +667,12 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
 		argv = append(supervisorArgv, argv...)
 	}
+	// Replacing a stable name displaces only that backend. On a hybrid
+	// runtime this removes tmux but leaves a prefixed native pane untouched.
+	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
+		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
+	}
+	launch := LaunchResult{ClearedHandleID: handleID, LaunchID: strings.TrimSpace(spec.LaunchID)}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
 		WorkspacePath: workingDirectory,
@@ -680,13 +680,20 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
+		// A failed Create can still leave a pane behind. Preserve the
+		// runtime's own handle and cleanup evidence for Stop.
+		var effect ports.RuntimeEffectError
+		if errors.As(err, &effect) && effect.EffectOutcome() != ports.RuntimeEffectNone {
+			launch.HandleID = effect.PossibleHandle().ID
+			launch.StopConfirmed = effect.CleanupOutcome() == ports.RuntimeCleanupSucceeded
+		}
+		return launch, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
 	}
 	agentSessionID := strings.TrimSpace(cmd.AgentSessionID)
 	if agentSessionID == "" {
 		agentSessionID = strings.TrimSpace(spec.AgentSessionID)
 	}
-	launch := LaunchResult{HandleID: handle.ID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: agentSessionID, NativeResumed: nativeResumed}
+	launch.HandleID, launch.AgentSessionID, launch.NativeResumed = handle.ID, agentSessionID, nativeResumed
 	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
 		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
 			return l.stopFailedPane(ctx, launch, fmt.Errorf("reviewer prompt readiness: %w", err))

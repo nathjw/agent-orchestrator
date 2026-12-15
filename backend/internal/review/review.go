@@ -734,6 +734,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	previousHandleID := reviewRow.ReviewerHandleID
 	previousAgentSessionID := reviewRow.AgentSessionID
 	previousLaunchID := reviewRow.ReviewerLaunchID
+	replacingPane := previousHandleID != "" && !modeChanging && selectedMode == domain.ReviewerInterfaceTUI
 	deferInitialMessage := modeChanging && previousHandleID != ""
 	handleID := ""
 	previousStopped := false
@@ -761,7 +762,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if replacement.HandleID != "" {
 			// Keep the replacement visible to Stop until shutdown is confirmed.
 			var restore *domain.Review
-			if hasReview && (previousReview.RuntimeReleased() || previousReview.IsArchived || modeChanging) {
+			if hasReview && (previousReview.RuntimeReleased() || previousReview.IsArchived || modeChanging || replacingPane) {
 				restore = &previousReview
 			}
 			cause = errors.Join(cause, e.recordFailedLaunch(ctx, workerID, reviewID, replacement, restore))
@@ -782,8 +783,20 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				cause = errors.Join(cause, fmt.Errorf("rollback review row: %w", rollbackErr))
 			}
 		}
-		if previousStopped {
-			cause = markFailed(restarted, cause)
+		if previousStopped && !errors.Is(cause, domain.ErrTaskChanged) {
+			if replacingPane {
+				// A new head can leave work from the prior head outside
+				// restarted. Only fail unfinished passes captured for this pane.
+				var displaced []domain.ReviewRun
+				for _, run := range runs {
+					if run.ReviewID == reviewID && run.Status == domain.ReviewRunRunning && run.Verdict == domain.VerdictNone && run.ParentRunID == "" {
+						displaced = append(displaced, run)
+					}
+				}
+				cause = markFailed(displaced, cause)
+			} else {
+				cause = markFailed(restarted, cause)
+			}
 		}
 		return failRuns(0, cause)
 	}
@@ -862,6 +875,17 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			// SetReviewInterfaceMode retains the old Chat controller fence
 			// until that controller finishes its own shutdown.
 			replacement.ControllerGeneration = reviewRow.ControllerGeneration
+			// A failed fallback on another backend has not displaced the
+			// original reviewer. Only the exact cleared or reused pane has.
+			if replacingPane && (previousHandleID == replacement.ClearedHandleID || previousHandleID == replacement.HandleID) {
+				previousStopped = true
+				if err != nil && replacement.HandleID == "" {
+					// Create failed without a replacement. Settle the cleared
+					// pane under the same launch fence as a failed first prompt.
+					replacement.HandleID = replacement.ClearedHandleID
+					replacement.StopConfirmed = true
+				}
+			}
 		}
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(fmt.Errorf("launch reviewer: %w", err))
@@ -921,7 +945,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		return TriggerResult{}, err
 	}
-	if hasConfigOverride && previousHandleID != "" && previousHandleID != handleID {
+	if hasConfigOverride && !previousStopped && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
 			if modeChanging {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("destroy previous reviewer: %w", err))
