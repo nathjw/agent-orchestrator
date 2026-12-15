@@ -114,6 +114,7 @@ type Store interface {
 	ListOutstandingCoordinationWork(context.Context, int) ([]domain.CoordinationWork, error)
 	SetCoordinationTarget(context.Context, string, domain.SessionID, domain.SessionMode, time.Time) (bool, error)
 	BeginCoordinationDispatch(context.Context, string, domain.SessionMode, string, time.Time) (bool, error)
+	AdmitQueueAttentionRecovery(context.Context, string, domain.SessionID) (bool, error)
 	DeferCoordinationDispatch(context.Context, string, time.Time) error
 	AcceptCoordinationChatTurn(context.Context, string, string, time.Time) error
 	FinishCoordinationWork(context.Context, string, string, string, string, time.Time) error
@@ -739,6 +740,11 @@ func (s *Service) dispatch(ctx context.Context, w domain.CoordinationWork, input
 	if !recovering {
 		started, err := s.d.Store.BeginCoordinationDispatch(ctx, w.ID, mode, target.Metadata.RuntimeLaunchID, s.d.Now().UTC())
 		if err != nil || !started {
+			return err
+		}
+	} else if _, notice := domain.WorkQueueAttentionItem(w); notice {
+		admitted, err := s.d.Store.AdmitQueueAttentionRecovery(ctx, w.ID, w.TargetSessionID)
+		if err != nil || !admitted {
 			return err
 		}
 	}

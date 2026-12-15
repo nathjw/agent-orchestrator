@@ -175,22 +175,79 @@ func TestAttentionCancellationDuringDelivery(t *testing.T) {
 }
 
 func TestAttentionCancellationWinsBeforeDispatchIntent(t *testing.T) {
-	ctx := t.Context()
-	s, st, rt, _, delivery, i := attentionDeliveryFixture(t)
-	id := reserveAttention(t, rt, i, 1)
-	// Save cancellation after the final service check, before the writer CAS.
-	var c *coordination.Service
-	c = coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
-		held, err := s.HoldWork(ctx, w)
-		if !held && c.QueueRequestInFlight(w.ID) {
-			require.NoError(t, s.Cancel(ctx, i.ProjectID, i.ID, i.Revision))
-		}
-		return held, err
-	}})
-	require.NoError(t, c.Process(ctx, id))
-	require.NoError(t, c.RunOnce(ctx))
-	require.Equal(t, "cancelled", attentionWork(t, st, id).Outcome)
-	require.Zero(t, delivery.calls)
+	for _, phase := range []string{"pending", "dispatching"} {
+		t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			s, st, rt, _, delivery, i := attentionDeliveryFixture(t)
+			id := reserveAttention(t, rt, i, 1)
+			if phase == "dispatching" {
+				begun, err := st.BeginCoordinationDispatch(ctx, id, domain.SessionModeChat, "", time.Now())
+				require.NoError(t, err)
+				require.True(t, begun)
+			}
+			prior := attentionWork(t, st, id)
+			// Save cancellation after the final service check, before writer admission.
+			var c *coordination.Service
+			c = coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
+				held, err := s.HoldWork(ctx, w)
+				if !held && c.QueueRequestInFlight(w.ID) {
+					require.NoError(t, s.Cancel(ctx, i.ProjectID, i.ID, i.Revision))
+				}
+				return held, err
+			}})
+			require.NoError(t, c.Process(ctx, id))
+			require.True(t, read(t, s, i.ID).CancelRequested)
+			require.NoError(t, c.RunOnce(ctx))
+			require.Zero(t, delivery.calls)
+			w := attentionWork(t, st, id)
+			if phase == "dispatching" {
+				require.Equal(t, prior.DispatchStartedAt, w.DispatchStartedAt)
+				require.Equal(t, "dispatching", w.Phase)
+				require.Nil(t, w.AcceptedAt)
+				require.Nil(t, w.CompletedAt)
+			} else {
+				require.Equal(t, "cancelled", w.Outcome)
+			}
+		})
+	}
+}
+
+func TestStoppedQueueObservesAttentionAfterSuccessfulCompletion(t *testing.T) {
+	for _, state := range []domain.TurnState{domain.TurnStateInterrupted, domain.TurnStateCancelled} {
+		t.Run(string(state), func(t *testing.T) {
+			ctx := t.Context()
+			s, st, rt, c, delivery, i := attentionDeliveryFixture(t)
+			require.False(t, i.Settings.AutoMerge)
+			id := reserveAttention(t, rt, i, 1)
+			require.NoError(t, c.Process(ctx, id))
+			require.Equal(t, "running", attentionWork(t, st, id).Phase)
+			now := time.Now().UTC()
+			i.State, i.Phase, i.Outcome, i.CompletedAt = "completed", "completed", "completed", &now
+			i.Error = ""
+			require.NoError(t, st.UpdateWorkQueueItem(ctx, i))
+			lead, _, err := st.GetSession(ctx, i.LeadSessionID)
+			require.NoError(t, err)
+			lead.Activity.State = domain.ActivityExited
+			require.NoError(t, st.UpdateSession(ctx, lead))
+			stopQueue(t, s)
+			require.NoError(t, st.SettleTurn(ctx, delivery.conversation, "attention-provider-turn", state, "", now))
+			reason, err := st.DaemonUpdateBlocker(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "Job in progress", reason)
+			for range 2 {
+				require.NoError(t, c.RunOnce(ctx))
+				w := attentionWork(t, st, id)
+				require.Equal(t, string(state), w.Outcome)
+				require.NotNil(t, w.CompletedAt)
+			}
+			reason, err = st.DaemonUpdateBlocker(ctx)
+			require.NoError(t, err)
+			require.Empty(t, reason)
+			require.Equal(t, 1, delivery.calls)
+			require.Equal(t, "completed", read(t, s, i.ID).Outcome)
+			require.False(t, view(t, s).Queue.Running)
+		})
+	}
 }
 
 func TestManualHoldObservesAttentionWithoutReplaying(t *testing.T) {

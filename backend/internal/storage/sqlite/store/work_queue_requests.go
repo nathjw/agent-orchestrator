@@ -151,6 +151,10 @@ func queueRequestHeld(ctx context.Context, q *gen.Queries, id string) (bool, err
 	if err != nil {
 		return false, err
 	}
+	return queueItemHeld(ctx, q, item)
+}
+
+func queueItemHeld(ctx context.Context, q *gen.Queries, item gen.WorkQueueItem) (bool, error) {
 	queue, err := q.GetProjectWorkQueue(ctx, item.ProjectID)
 	if err != nil {
 		return false, err

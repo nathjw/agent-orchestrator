@@ -23,6 +23,10 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	require.NoError(t, st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}))
 	require.NoError(t, st.EnsureWorkQueue(ctx, "p", "lane", now))
+	queue, _, err := st.GetWorkQueue(ctx, "p")
+	require.NoError(t, err)
+	queue, err = st.SetWorkQueueRunning(ctx, "p", queue.Revision, true, "ready", now)
+	require.NoError(t, err)
 	orch, err := st.CreateSession(ctx, domain.SessionRecord{ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat,
 		Harness: domain.HarnessCodex, Activity: domain.Activity{State: domain.ActivityIdle}, CreatedAt: now, UpdatedAt: now})
 	require.NoError(t, err)
@@ -73,6 +77,8 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	item.CompletedAt, item.UpdatedAt = &now, now
 	item.Error = "Manual intervention required: separate input failed"
 	require.NoError(t, st.UpdateWorkQueueItem(ctx, item))
+	_, err = st.SetWorkQueueRunning(ctx, "p", queue.Revision, false, "ready", now)
+	require.NoError(t, err)
 	orch, _, err = st.GetSession(ctx, orch.ID)
 	require.NoError(t, err)
 	orch.Activity.State, orch.IsTerminated = domain.ActivityExited, true
@@ -125,7 +131,7 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "cancelled", saved.Outcome)
 	require.Equal(t, item.Error, saved.Error)
-	queue, _, err := st.GetWorkQueue(ctx, "p")
+	queue, _, err = st.GetWorkQueue(ctx, "p")
 	require.NoError(t, err)
 	require.False(t, queue.Running)
 	orch, _, err = st.GetSession(ctx, orch.ID)
