@@ -37,16 +37,18 @@ func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store per
 
 func persistentChatHostKeepSet(records []domain.SessionRecord, reviews []domain.Review) map[string]struct{} {
 	keep := make(map[string]struct{})
-	liveSessions := make(map[domain.SessionID]bool, len(records))
+	knownSessions := make(map[domain.SessionID]bool, len(records))
 	for _, rec := range records {
-		liveSessions[rec.ID] = !rec.IsTerminated
+		knownSessions[rec.ID] = true
 		if rec.IsTerminated || rec.HibernatedAt != nil || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
 			continue
 		}
 		keep[string(rec.ID)] = struct{}{}
 	}
 	for _, review := range reviews {
-		if liveSessions[review.SessionID] && !review.IsArchived {
+		// Reviewers own their provider independently of the worker. Leave
+		// unknown hosts for explicit teardown or fenced idle retirement.
+		if knownSessions[review.SessionID] && !review.IsArchived && !review.RuntimeReleased() {
 			keep["review-"+review.ID] = struct{}{}
 		}
 	}

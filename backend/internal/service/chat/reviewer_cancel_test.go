@@ -26,6 +26,9 @@ func TestStopReviewerWithoutControllerConfirmsPersistentHostShutdown(t *testing.
 		},
 	})
 	owner := domain.ReviewConversationOwner("saved-review")
+	if err := chatsvc.New(chatsvc.Options{}).StopForOwner(t.Context(), owner); !errors.Is(err, ports.ErrChatRecoveryInconclusive) {
+		t.Fatalf("accepted missing stop evidence: %v", err)
+	}
 	if err := svc.StopForOwner(t.Context(), owner); !errors.Is(err, hostErr) {
 		t.Fatalf("unconfirmed host shutdown = %v, want %v", err, hostErr)
 	}

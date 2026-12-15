@@ -74,9 +74,9 @@ type RestoreReviewResponse struct {
 	Runs             []domain.ReviewRun         `json:"runs"`
 }
 
-// KillReviewResponse is the body of reviewer session kill (200).
+// KillReviewResponse retains pass history even when the worker is closed.
 type KillReviewResponse struct {
-	ReviewerHandleID string                     `json:"reviewerHandleId"`
+	ReviewerHandleID string                     `json:"reviewerHandleId" description:"Empty after reviewer archival. The worker lifecycle is unchanged."`
 	ReviewerHarness  domain.ReviewerHarness     `json:"reviewerHarness,omitempty"`
 	Reviews          []reviewcore.PRReviewState `json:"reviews"`
 	Runs             []domain.ReviewRun         `json:"runs"`

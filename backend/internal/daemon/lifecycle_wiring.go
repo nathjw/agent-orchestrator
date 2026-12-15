@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/container/dockerreap"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
@@ -376,6 +377,9 @@ func startSession(ctx context.Context, gate *dispatch.Gate, cfg config.Config, r
 	}
 	reviewerChat, _ := chat.(reviewcore.ReviewerChatController)
 	reviewEngine := reviewcore.New(reviewcore.Deps{
+		ChatHostAbsent: func(id string) bool {
+			return reviewerChat != nil && !reviewerChat.ReviewChatAlive(id) && persistenthost.Absent(cfg.DataDir, "review-"+id)
+		},
 		FeedbackCheck: func(ctx context.Context, pr domain.PullRequest) error {
 			if scmProvider == nil {
 				return checkReviewFeedback(ctx, nil, pr)

@@ -1015,7 +1015,10 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 	if handleID == "" {
 		return nil
 	}
-	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
+	if reviewID, ok := reviewerChatID(handleID); ok {
+		if l.chat == nil {
+			return ports.ErrChatRecoveryInconclusive
+		}
 		return l.chat.StopReviewChat(ctx, reviewID)
 	}
 	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})

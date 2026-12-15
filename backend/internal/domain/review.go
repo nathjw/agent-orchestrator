@@ -175,3 +175,28 @@ type ReviewerHandle struct {
 	Harness   ReviewerHarness
 	HandleID  string
 }
+
+// SameRuntime compares durable ownership across a potentially blocking probe
+// or stop. Hooks may legitimately change activity and native IDs in that time.
+func (r Review) SameRuntime(other Review) bool {
+	return r.ID == other.ID && r.SessionID == other.SessionID && r.IsArchived == other.IsArchived &&
+		r.InterfaceMode == other.InterfaceMode && r.ReviewerHandleID == other.ReviewerHandleID &&
+		r.ReviewerLaunchID == other.ReviewerLaunchID && r.ControllerGeneration == other.ControllerGeneration &&
+		r.ProviderConversationID == other.ProviderConversationID
+}
+
+// RuntimeReleased describes a saved reviewer surface with no current runtime.
+func (r Review) RuntimeReleased() bool {
+	return r.ReviewerActivityState == ActivityExited && r.ReviewerHandleID == "" && r.ControllerGeneration == ""
+}
+
+// ReviewerStop captures the ownership observed before external shutdown.
+// Automatic retirement must never abandon turns or cancel passes.
+type ReviewerStop struct {
+	Reviews         []Review
+	CancelRuns      []ReviewRun
+	Reason          string
+	Archive         bool
+	IdleOnly        bool
+	RecoverTaskStop bool
+}

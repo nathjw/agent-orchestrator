@@ -221,24 +221,6 @@ func (s *Store) ListRecoverableChatReviews(ctx context.Context) ([]domain.Review
 	return out, nil
 }
 
-// ClearReviewerHandle removes all persisted terminal handles for a worker
-// after a hard reviewer pane teardown.
-func (s *Store) ClearReviewerHandle(ctx context.Context, id domain.SessionID) error {
-	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		return struct{}{}, q.ClearReviewerHandle(ctx, id)
-	})
-	return err
-}
-
-// ClearReviewerHandleByHarness removes only the runtime handle for one
-// reviewer harness, preserving its native agent session id for later restore.
-func (s *Store) ClearReviewerHandleByHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness) error {
-	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		return struct{}{}, q.ClearReviewerHandleByHarness(ctx, gen.ClearReviewerHandleByHarnessParams{SessionID: id, Harness: harness})
-	})
-	return err
-}
-
 // UpdateReviewAgentSessionID records engine-owned reviewer native session
 // metadata without applying the reviewer-hook launch generation fence.
 func (s *Store) UpdateReviewAgentSessionID(ctx context.Context, id, agentSessionID string) (bool, error) {

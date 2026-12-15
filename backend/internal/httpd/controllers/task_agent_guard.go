@@ -95,14 +95,17 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 			// queue, stop and pause guards in the store before writing evidence.
 			lifecycleCommand := r.Method == http.MethodPost && ((len(parts) == 5 && (parts[4] == "workflow" || parts[4] == "archive-completed" || parts[4] == "restore" || parts[4] == "resume-agent")) || (len(parts) == 6 && parts[4] == "workflow" && (parts[5] == "recover" || parts[5] == "deliver")))
 			deleteHistory := r.Method == http.MethodDelete && len(parts) == 4
-			if lifecycleCommand || deleteHistory {
+			// Reviewer archival only stops owners and retains their history.
+			archiveReview := r.Method == http.MethodPost && len(parts) == 6 && parts[4] == "reviews" && parts[5] == "kill"
+			if lifecycleCommand || deleteHistory || archiveReview {
 				rec, readErr := c.Svc.GetRecord(r.Context(), domain.SessionID(id))
 				if readErr != nil {
 					envelope.WriteError(w, r, readErr)
 					return
 				}
 				resumeHeld := len(parts) == 5 && parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
-				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && !resumeHeld && (!deleteHistory || !rec.WorkQueueHeld) {
+				closedReview := rec.IsTerminated || rec.TaskLifecycle == domain.TaskArchived || rec.TaskLifecycle == domain.TaskCompleted
+				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && (!archiveReview || closedReview) && !resumeHeld && (!deleteHistory || !rec.WorkQueueHeld) {
 					next.ServeHTTP(w, r)
 					return
 				}

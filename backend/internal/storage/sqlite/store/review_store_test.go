@@ -546,7 +546,11 @@ func TestReviewUpsertReusesRowAndRunRoundTrip(t *testing.T) {
 	if got.ReviewerActivityState != domain.ActivityIdle {
 		t.Fatalf("matching launch update changed activity state = %q, want idle", got.ReviewerActivityState)
 	}
-	if err := s.ClearReviewerHandle(ctx, rec.ID); err != nil {
+	owners, err := s.ListReviewsBySession(ctx, rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleReviewerStop(ctx, rec.ID, domain.ReviewerStop{Reviews: owners}, now); err != nil {
 		t.Fatalf("clear reviewer handle: %v", err)
 	}
 	got, ok, err = s.GetReviewBySessionAndHarness(ctx, rec.ID, domain.ReviewerHarness("greptile"))
@@ -729,7 +733,11 @@ func TestSettleReviewChatWorkClearsOrphanedEpoch(t *testing.T) {
 		t.Fatalf("upsert approval: %v", err)
 	}
 
-	if err := s.SettleReviewChatWork(ctx, review.ID, now.Add(time.Minute)); err != nil {
+	owner, _, err := s.GetReviewByID(ctx, review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleReviewerStop(ctx, session.ID, domain.ReviewerStop{Reviews: []domain.Review{owner}}, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.GetReviewByID(ctx, review.ID)

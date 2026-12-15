@@ -100,14 +100,31 @@ func (f *fakeStore) SetReviewInterfaceMode(_ context.Context, id string, mode do
 	}
 	return updated, nil
 }
-func (f *fakeStore) SettleReviewChatWork(_ context.Context, reviewID string, _ time.Time) error {
-	f.settledReviewIDs = append(f.settledReviewIDs, reviewID)
-	for harness, review := range f.reviews {
-		if review.ID == reviewID {
-			review.ControllerGeneration = ""
-			f.reviews[harness] = review
-			f.review = &review
+func (f *fakeStore) ListStoppedTaskReviewers(context.Context) ([]domain.Review, error) {
+	return nil, nil
+}
+func (f *fakeStore) SettleReviewerStop(ctx context.Context, id domain.SessionID, stop domain.ReviewerStop, now time.Time) error {
+	for _, r := range stop.Reviews {
+		if f.review != nil {
+			copy := *f.review
+			f.review = &copy
 		}
+		if r.InterfaceMode == domain.ReviewerInterfaceChat {
+			f.settledReviewIDs = append(f.settledReviewIDs, r.ID)
+		}
+		f.mutateReview(r.Harness, func(row *domain.Review) {
+			row.ReviewerActivityState = domain.ActivityExited
+			row.ControllerGeneration, row.ReviewerHandleID = "", ""
+			row.UpdatedAt = now
+			if stop.Archive {
+				row.IsArchived = true
+				row.ReviewerLaunchID = ""
+			}
+		})
+	}
+	if len(stop.CancelRuns) > 0 {
+		_, err := f.CancelRunningReviewRunsBySession(ctx, id, stop.Reason)
+		return err
 	}
 	return nil
 }
@@ -167,32 +184,6 @@ func (f *fakeStore) ListReviewsBySession(_ context.Context, _ domain.SessionID) 
 		return nil, nil
 	}
 	return []domain.Review{*f.review}, nil
-}
-func (f *fakeStore) ClearReviewerHandle(_ context.Context, id domain.SessionID) error {
-	if f.review != nil && f.review.SessionID == id {
-		f.review.ReviewerHandleID = ""
-	}
-	for harness, review := range f.reviews {
-		if review.SessionID == id {
-			review.ReviewerHandleID = ""
-			f.reviews[harness] = review
-		}
-	}
-	return nil
-}
-func (f *fakeStore) ClearReviewerHandleByHarness(_ context.Context, _ domain.SessionID, harness domain.ReviewerHarness) error {
-	if f.review != nil && f.review.Harness == harness {
-		f.review.ReviewerHandleID = ""
-	}
-	if f.reviews != nil {
-		review, ok := f.reviews[harness]
-		if !ok {
-			return nil
-		}
-		review.ReviewerHandleID = ""
-		f.reviews[harness] = review
-	}
-	return nil
 }
 func (f *fakeStore) InsertReviewRun(_ context.Context, r domain.ReviewRun) error {
 	if f.insertErr != nil {
@@ -822,7 +813,7 @@ func TestTriggerFailedDeferredReviewerNotificationRestoresPreviousSurface(t *tes
 		t.Fatal("expected deferred notification failure")
 	}
 	got := store.reviews[domain.ReviewerCodex]
-	if got.InterfaceMode != old.InterfaceMode || got.ReviewerHandleID != old.ReviewerHandleID || got.ProviderConversationID != old.ProviderConversationID || got.ControllerGeneration != "" || got.ReviewerActivityState != domain.ActivityExited {
+	if got.InterfaceMode != old.InterfaceMode || !got.RuntimeReleased() || got.ProviderConversationID != old.ProviderConversationID || got.AgentSessionID != old.AgentSessionID {
 		t.Fatalf("previous surface was not restored: got=%+v want=%+v", got, old)
 	}
 	if launcher.destroyCalls != 2 || store.runs[0].Status != domain.ReviewRunFailed {
@@ -2112,7 +2103,7 @@ func TestTriggerConfigOverrideRollbackUpsertFailureKeepsReplacementHandleTracked
 	store := &fakeStore{
 		review:        &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},
 		upsertErr:     errors.New("rollback failed"),
-		upsertErrCall: 4,
+		upsertErrCall: 3,
 		runs: []domain.ReviewRun{{
 			ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1",
 			Harness: domain.ReviewerClaudeCode,
@@ -2163,7 +2154,7 @@ func TestTriggerConfigOverrideFinalUpsertFailurePreservesStoredReviewerHandle(t 
 	store := &fakeStore{
 		review:        &domain.Review{ID: "rev-1", SessionID: "mer-1", Harness: domain.ReviewerClaudeCode, ReviewerHandleID: "review-mer-1", AgentSessionID: "native-reviewer-1"},
 		upsertErr:     errors.New("write failed"),
-		upsertErrCall: 3,
+		upsertErrCall: 2,
 		runs: []domain.ReviewRun{{
 			ID: "run-1", SessionID: "mer-1", PRURL: "https://github.com/o/r/pull/1", TargetSHA: "sha1",
 			Harness: domain.ReviewerClaudeCode,
@@ -3225,28 +3216,6 @@ func TestExplicitRerunStartsFreshPassAndReusesAnActivePass(t *testing.T) {
 	}
 }
 
-func (f *fakeStore) ArchiveReviewsBySession(_ context.Context, id domain.SessionID, now time.Time) error {
-	for harness, review := range f.reviews {
-		if review.SessionID == id {
-			review.IsArchived = true
-			review.ReviewerHandleID = ""
-			review.ControllerGeneration = ""
-			review.ReviewerLaunchID = ""
-			review.ReviewerActivityState = domain.ActivityExited
-			review.UpdatedAt = now
-			f.reviews[harness] = review
-		}
-	}
-	if f.review != nil && f.review.SessionID == id {
-		f.review.IsArchived = true
-		f.review.ReviewerHandleID = ""
-		f.review.ControllerGeneration = ""
-		f.review.ReviewerLaunchID = ""
-		f.review.ReviewerActivityState = domain.ActivityExited
-	}
-	return nil
-}
-
 func TestArchiveReviewerHidesSurfaceAndPreservesHistoryUntilNewReview(t *testing.T) {
 	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceChat, domain.ReviewerInterfaceTUI} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -3371,6 +3340,15 @@ func TestTriggerAlreadyReviewedHeadKeepsReviewerArchived(t *testing.T) {
 			}
 			launcher := &fakeLauncher{interfaceMode: mode, handle: "new-pane"}
 			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if _, err := engine.TerminateReviewer(ctx, worker.ID, "stop"); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := trigger(ctx, engine, worker.ID, review.Harness, domain.AgentConfig{}); err != nil || result.Created {
+				t.Fatalf("unexpected retrigger: %+v %v", result, err)
+			}
+			if saved, _, err := store.GetReviewByID(ctx, review.ID); err != nil || !saved.RuntimeReleased() || saved.IsArchived {
+				t.Fatalf("no-op trigger changed stopped reviewer: %+v %v", saved, err)
+			}
 			if err := engine.ArchiveReviewer(ctx, worker.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -3388,6 +3366,33 @@ func TestTriggerAlreadyReviewedHeadKeepsReviewerArchived(t *testing.T) {
 			list, err := engine.List(ctx, worker.ID)
 			if err != nil || list.ReviewerSurface.ReviewID != "" || list.Runs[0].Body != run.Body {
 				t.Fatalf("subsequent list reopened reviewer or lost verdict: %+v, %v", list, err)
+			}
+		})
+	}
+}
+
+func TestFailedRetriggerDoesNotReactivateStoppedReviewer(t *testing.T) {
+	for _, mode := range []domain.ReviewerInterfaceMode{domain.ReviewerInterfaceChat, domain.ReviewerInterfaceTUI} {
+		t.Run(string(mode), func(t *testing.T) {
+			ctx := t.Context()
+			store := newSQLiteReviewStore(t)
+			worker := liveWorker()
+			worker.ReviewerHarness = domain.ReviewerCodex
+			seedReviewWorker(t, store, worker)
+			now := time.Now().UTC()
+			old := domain.Review{ID: "rev-1", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex,
+				InterfaceMode: mode, ReviewerLaunchID: "stopped", ReviewerActivityState: domain.ActivityExited, CreatedAt: now, UpdatedAt: now}
+			if err := store.UpsertReview(ctx, old); err != nil {
+				t.Fatal(err)
+			}
+			launcher := &fakeLauncher{interfaceMode: mode, spawnErr: errors.New("launch failed")}
+			engine := newEngineForTest(store, fakeSessions{rec: worker, ok: true}, prAt("sha1"), fakeProjects{}, launcher)
+			if _, err := trigger(ctx, engine, worker.ID, old.Harness, domain.AgentConfig{}); err == nil {
+				t.Fatal("expected launch failure")
+			}
+			saved, _, err := store.GetReviewByID(ctx, old.ID)
+			if err != nil || !saved.RuntimeReleased() || saved.IsArchived || saved.ReviewerLaunchID != old.ReviewerLaunchID {
+				t.Fatalf("failed trigger reactivated stopped reviewer: %+v, %v", saved, err)
 			}
 		})
 	}

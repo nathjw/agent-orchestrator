@@ -50,7 +50,7 @@ const daemonUpdateChatOwners = `-- name: DaemonUpdateChatOwners :many
 SELECT id AS owner FROM sessions WHERE NOT is_terminated AND session_mode = 'chat'
  AND hibernated_at IS NULL AND activity_state <> 'exited'
 UNION SELECT 'review-' || id FROM review WHERE NOT is_archived AND interface_mode = 'chat'
- AND provider_conversation_id <> '' AND reviewer_activity_state <> 'exited'
+ AND (controller_generation <> '' OR (provider_conversation_id <> '' AND reviewer_activity_state <> 'exited'))
 `
 
 func (q *Queries) DaemonUpdateChatOwners(ctx context.Context) ([]domain.SessionID, error) {
@@ -109,8 +109,13 @@ SELECT handle_id FROM shell_terminals
 UNION SELECT runtime_handle_id FROM sessions WHERE NOT is_terminated AND runtime_handle_id <> ''
  AND session_mode <> 'chat' AND (runtime_launch_id = '' OR runtime_released_launch_id <> runtime_launch_id)
 UNION SELECT reviewer_handle_id FROM review WHERE interface_mode = 'tui' AND reviewer_handle_id <> ''
+UNION SELECT 'review-' || CASE WHEN slot = '' THEN session_id ELSE id END FROM review
+ WHERE NOT is_archived AND interface_mode = 'tui' AND reviewer_handle_id = ''
+ AND reviewer_launch_id <> '' AND reviewer_activity_state <> 'exited'
 `
 
+// A legacy handle clear can leave an idle pane outside the normal inventory.
+// Probe the stable reviewer pane until its absence has been established.
 func (q *Queries) DaemonUpdateTerminals(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, daemonUpdateTerminals)
 	if err != nil {

@@ -522,13 +522,12 @@ func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []d
 		}
 		// Idle retirement or a daemon restart can leave a saved conversation
 		// without a handle. Confirm typed host shutdown before archival anyway.
-		if err := e.stopReviewChatWork(ctx, row); err != nil {
-			return err
+		if !row.RuntimeReleased() {
+			if err := e.launcher.Destroy(ctx, reviewerChatHandlePrefix+row.ID); err != nil {
+				return err
+			}
 		}
-		row.IsArchived, row.ReviewerActivityState = true, domain.ActivityExited
-		row.ReviewerHandleID = ""
-		row.UpdatedAt = e.clock()
-		if err := e.store.UpsertReview(ctx, row); err != nil {
+		if err := e.releaseReviewer(ctx, row, true); err != nil {
 			return err
 		}
 	}

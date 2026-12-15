@@ -2172,7 +2172,10 @@ func (s *Service) stopOwnerController(ctx context.Context, owner domain.Conversa
 				}
 			}
 		}
-		if owner.Kind == domain.ConversationOwnerReview && s.stopProviderHost != nil {
+		if owner.Kind == domain.ConversationOwnerReview {
+			if s.stopProviderHost == nil {
+				return ports.ErrChatRecoveryInconclusive
+			}
 			return s.stopProviderHost(ctx, providerHostID(StartConfig{Owner: owner}))
 		}
 		return nil
