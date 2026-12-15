@@ -442,3 +442,91 @@ it("labels stale idle snapshots, hides links offline and rechecks after reconnec
 	expect(inspections).toEqual(["a", "a"]);
 	expect(decisions).toHaveLength(0);
 });
+
+const force = () => controls().getByRole("button", { name: "Force update" });
+const confirmForce = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Force update" });
+
+it.each(["idle", "pending", "deferred"] as const)("confirms only the displayed host and version for %s updates", async phase => {
+	saved = [alpha];
+	Object.assign(status.a, { phase, mode: "asb", forceToken: "offered", automatic: phase === "pending",
+		autoUpdateWhenIdle: true, requestId: phase === "idle" ? undefined : "existing" });
+	render(<Desktop />);
+	await advance();
+	await click(within(notice()).getByRole("button", { name: "Force update" }));
+	const modal = screen.getByRole("dialog", { name: "Force update on Alpha?" });
+	expect(modal).toHaveTextContent(/v2.0.0.*Alpha.*alpha.test.*agents, terminals and jobs.*Unsaved work/);
+	await click(within(modal).getByRole("button", { name: "Cancel" }));
+	expect(decisions).toEqual([]);
+	expect(status.a.phase).toBe(phase);
+	await click(force());
+	respond.mockImplementationOnce(async (id, body) => {
+		Object.assign(status[id], { phase: "pending", automatic: false, requestId: body!.requestId, forced: true, forceToken: undefined });
+		return Response.json(status[id]);
+	});
+	const submit = confirmForce();
+	fireEvent.click(submit);
+	fireEvent.click(submit);
+	await advance();
+	expect(decisions).toEqual([{ hostId: "a", offeredTag: "v2.0.0", action: "force", requestId: expect.any(String), forceToken: "offered" }]);
+	expect(controls().getByRole("switch")).toBeChecked();
+	expect(controls().getByRole("status")).toHaveTextContent(/next ASB scheduler pass/);
+	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
+	status.a.reason = "ASB scheduler picked up the request.";
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent("ASB scheduler picked up");
+	Object.assign(status.a, { phase: "idle", forced: false, lastResult: "failed", lastTag: "v2.0.0", finishedAt: 800,
+		lastFailure: "Release metadata changed on ASB. Check for updates again." });
+	await advance(2_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/Release metadata changed on ASB/);
+});
+
+it("keeps an uncertain escalation distinct from the waiting request and verifies a lost success on reconnect", async () => {
+	saved = [alpha];
+	Object.assign(status.a, { phase: "deferred", requestId: "old", forceToken: "waiting" });
+	render(<Desktop />);
+	await advance();
+	await click(force());
+	respond.mockRejectedValueOnce(Error("network"));
+	await click(confirmForce());
+	await advance(15_000);
+	expect(controls().getByRole("alert")).toHaveTextContent("Force request unconfirmed");
+	await click(force());
+	respond.mockImplementationOnce(async (id, body) => {
+		Object.assign(status[id], { requestId: body!.requestId, forced: true, forceToken: undefined, phase: "switching" });
+		throw Error("lost after commit");
+	});
+	await click(confirmForce());
+	expect(decisions).toEqual([decisions[0], decisions[0]]);
+	await advance(15_000);
+	expect(controls().queryByRole("alert")).toBeNull();
+	expect(controls().getByRole("status")).toHaveTextContent("Restart requested");
+	vi.mocked(aoBridge.remotes.connect).mockRejectedValueOnce(Error("offline"));
+	await advance(15_000);
+	Object.assign(status.a, { forced: false, phase: "idle", finishedAt: 700, lastTag: "v2.0.0", lastResult: "ready", offeredTag: "" });
+	await advance(15_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Could not verify v2.0.0");
+	status.a.installedTag = "v2.0.0";
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent("Verified daemon v2.0.0 is running");
+	expect(decisions).toHaveLength(2);
+});
+
+it("withdraws stale confirmations and offers no override for legacy or pinned hosts", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByText(/Upgrade the running daemon/)).toBeVisible();
+	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
+	status.a.forceToken = "first";
+	await advance(30_000);
+	await click(force());
+	status.a.forceToken = "replacement";
+	await advance(30_000);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	await click(force());
+	status.a.mode = "pinned";
+	await advance(30_000);
+	expect(screen.queryByRole("dialog")).toBeNull();
+	expect(screen.queryByRole("button", { name: "Force update" })).toBeNull();
+	expect(decisions).toEqual([]);
+});

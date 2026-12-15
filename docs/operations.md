@@ -130,8 +130,15 @@ only the client.
   the lookup. On a desktop using private downloads, unlock the OS keyring
   and run `gh auth login --hostname github.com`. For public downloads,
   verify network access to GitHub and check API rate limits.
-- **Update now** requests the displayed release from that paired daemon. Both
-  manual and automatic requests wait for idle. You can keep using other hosts.
+- **Update now** requests the displayed release from that paired daemon. It
+  waits for idle, as do automatic requests. You can keep using other hosts.
+- **Force update** in a version notice or **Remote hosts** installs the
+  offered version once without waiting for idle. Use it for an available
+  release or a waiting manual or automatic request. Save work first. The
+  restart can interrupt running agents, terminals and jobs and lose unsaved
+  work. Confirm the host, address and version. **Cancel** sends no request.
+  A pending automatic update becomes a manual installation of the same
+  release. The saved idle policy stays unchanged. No timer forces an update.
 - **Auto-update when idle** is off by default. Each daemon saves its own policy
   and can act while the desktop is closed. Turning it off cancels a pending
   automatic attempt before switching. Manual requests are independent.
@@ -149,11 +156,42 @@ The desktop reconnects using the saved pairing and verifies the daemon's
 reported result and running version. If identity changes, check the address
 and restore the original host before reconnecting. After a lost response,
 **Refresh status** reads status. For an unconfirmed policy change, open **Manage**
-and retry with **Auto-update when idle**. For an unconfirmed installation,
+and retry with **Auto-update when idle**. For an unconfirmed ordinary request,
 retry with **Update now**. Each retry reuses the original request ID. After
 a rejection, check the refreshed version before deciding again.
+For an unconfirmed force decision, refresh first. If the original offer or
+waiting request is still shown, choose **Force update** and confirm again to
+replay the same decision. A waiting ordinary request alone does not confirm
+escalation. Once forced, follow the scheduler, staging and verification status.
 For a stalled restart or failed rollback, check the host deployment log and
 [recovery procedure](release-install.md#recovery) before retrying.
+
+### Force update prerequisites
+
+Use a desktop with **Force update** and a running, release-managed daemon
+that returns `forceToken` for the displayed offer. The target release alone
+cannot add this feature to an older running daemon. An older desktop can
+still request ordinary updates. If the daemon lacks support, use its normal
+idle update or the supported host installation procedure to upgrade it first.
+An offline, unpaired or pinned installation cannot be forced from the desktop.
+
+For an ASB guest, keep the host scheduler registered and running. A worker
+with force support reports pickup and clears the five-minute activity delay
+on its next pass, normally within one minute. Earlier workers using the same
+poll and claim protocol can service the guest's reset `pending` transaction
+but omit pickup and detailed failure reports. Check the task and host log
+if progress stalls. Upgrade the ASB worker and register its schedule again
+for full progress reporting. An expired publication (over 24 hours), changed
+release or failed verification still needs a fresh check and manual decision.
+
+Force skips busy, stale and inconclusive activity checks, including the one
+after staging. It does not settle receipts, release holds, restore archived
+tasks or mark agents stopped. At takeover the daemon blocks new dispatch,
+allows up to two seconds for admitted operations to drain, then proceeds
+even if work remains. The installer stops the service before backup. The
+ordinary identity, deployment lock, backup, readiness, pairing and rollback
+checks still apply. During a switch or recovery, wait for verification or
+follow host recovery instructions. A second installation cannot start.
 
 ### Inspect a waiting update
 
@@ -260,13 +298,24 @@ concurrent switch returns 409. Refresh before another decision.
 {"hostId":"h_example","requestId":"3c1fa5ca-08b1-48a3-a4de-90e842e6c696","offeredTag":"v1.2.3","action":"apply"}
 ```
 
+For an explicit force confirmation send `action` set to `force`, a new
+`requestId`, the displayed `hostId` and `offeredTag`, and the exact
+`forceToken` from that paired status. The token identifies the selection and
+waiting transaction, including a replacement offer with the same tag.
+It is consumed atomically with the request fingerprint. An escalation keeps
+the transaction and original waiting time and takes the new request ID.
+`forced` is true only during that attempt. A replay of the identical body
+returns current status even after restart or completion. A changed decision
+needs fresh confirmation. If present, `lastFailure` explains the last failure
+and suggests a host check without exposing subprocess output.
+
 For discovery only, send `action` set to `check` and an empty `offeredTag`.
 Read status for completion. Concurrent checks share a lookup. A pinned host
 or active installation rejects a check with 409. No release URL, installer
 argument or credential is accepted.
 
 Use `enable-auto` or `disable-auto` with the displayed offer (empty if none)
-to change the host policy. A manual request also waits for idle. AO checks
+to change the host policy. For ordinary manual and automatic requests AO checks
 turns, task agents, jobs, background sign-ins, reviews, terminal children and
 provider inventories. Chat reviewers use the provider check, and TUI reviewers
 use the terminal check.
@@ -320,10 +369,16 @@ the device status plus `transaction` and `sha256`.
    its selection. Publishing a new one then returns 409.
 2. For `pending` or `deferred`, hold the ASB deployment lock, verify and stage
    the exact `offeredTag` and `sha256`. Use `claim` immediately before switching,
-   adding `tag` and the returned `transaction`. AO gates dispatch and checks
-   idle synchronously. Only a successful claim for this transaction authorizes
-   one switch. On 409 poll again and honor the reason. Never repeat a switch
-   based on a poll or a lost response.
+   adding `tag` and the returned `transaction`. For a guest reporting
+   `forced: true`, skip the deferral delay and acknowledge pickup with
+   `staging`, `transaction` and `tag` before staging. This reports progress
+   only. The host cannot set force. If the forced attempt fails before
+   claim, report `result` set to `failed` with a fixed `failure` category
+   (`selection`, `lookup`, `changed` or `stage`). Omit these extensions on
+   older guests. AO gates dispatch on claim and checks idle synchronously
+   unless the paired user already forced this transaction. Only a successful
+   claim for this transaction authorizes one switch. On 409 poll again
+   and honor the reason. Never repeat a switch based on a poll or a lost response.
 3. AO restores a claimed fence across restart. Send `result` with the same
    `transaction` and `tag` plus `result` set to `ready`, `failed`, `rolled-back`,
    `interrupted` or `recovery-required`. Send `ready` after verifying readiness

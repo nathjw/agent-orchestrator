@@ -1,10 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
 import { IdleDetails, type UpdateNavigation } from "./IdleDetails";
 import { CheckTimes } from "./UpdateChecks";
 import { Switch } from "../../renderer/components/ui/switch";
 import { X } from "../../renderer/components/app-icons";
-import { identityChanged, incompatible, unauthorized, unavailable, type DaemonHost, type DaemonUpdates, type UpdateStatus } from "./daemon-updates";
+import { canForce, identityChanged, incompatible, unauthorized, unavailable, type DaemonHost, type DaemonUpdates, type UpdateStatus } from "./daemon-updates";
 
 type Props = { host: DaemonHost; updates: DaemonUpdates };
 type Snapshot = ReturnType<DaemonUpdates["snapshot"]>;
@@ -15,6 +16,7 @@ function policyRetry(feedback: Snapshot["feedback"]) {
 
 function feedbackText(feedback: Snapshot["feedback"], inSettings = false) {
 	if (feedback === "rejected") return "Request rejected. Review the refreshed status before retrying.";
+	if (feedback === "force") return "Force request unconfirmed. Choose Force update to review and retry.";
 	if (feedback === "apply") return "Update request unconfirmed. Choose Update now to retry.";
 	if (!feedback) return "";
 	const action = feedback === "enable-auto" ? "enable" : "disable";
@@ -45,7 +47,7 @@ function outcome(status: UpdateStatus, expected = status.lastTag) {
 		interrupted: "was interrupted",
 		failed: "failed",
 	};
-	return `Update ${lastTag ?? ""} ${results[lastResult] ?? "has an unknown result"}. ${advice(status)}`;
+	return `Update ${lastTag ?? ""} ${results[lastResult] ?? "has an unknown result"}. ${status.lastFailure || advice(status)}`;
 }
 
 function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
@@ -63,6 +65,13 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	if (sending) return "Sending request…";
 	if (status.mode === "pinned") return "Pinned installation. Manage releases on the host.";
 	const tag = status.offeredTag;
+	if (status.forced && status.phase === "pending") {
+		if (status.mode === "asb") {
+			const progress = status.reason || "Waiting for the next ASB scheduler pass (normally within a minute).";
+			return `Force update to ${tag} requested. ${progress} If delayed, check the scheduled task and ASB version.`;
+		}
+		return `Force update to ${tag} queued. Idle checks will be skipped.`;
+	}
 	switch (status.phase) {
 		case "pending": return status.mode === "asb"
 			? `Waiting for the ASB host scheduler to stage ${tag}. Check the scheduled task if this persists.`
@@ -92,9 +101,37 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	return result || (status.checkedAt ? "Up to date. No newer compatible stable release." : "Waiting for the first release check.");
 }
 
-function Apply({ updates, status, disabled }: { updates: DaemonUpdates; status: UpdateStatus; disabled: boolean }) {
-	if (!status.offeredTag || status.mode === "pinned" || status.phase !== "idle") return null;
-	return <Button size="sm" disabled={disabled || status.checkState === "checking" || status.checkState === "queued"} onClick={() => updates.request("apply", status)}>Update now</Button>;
+// Shared by settings, update notices and any future long-wait prompt.
+export function ForceUpdate({ host, updates }: Props) {
+	const { status, fresh, sending, feedback } = useSyncExternalStore(updates.subscribe, updates.snapshot);
+	const [confirmation, setConfirmation] = useState<string>();
+	if (!status || !canForce(status) || host.status !== "connected" || !fresh ||
+		host.hostId !== status.hostId || policyRetry(feedback) || feedback === "apply") return null;
+	const key = JSON.stringify([host.hostId, host.url, host.revision, status.offeredTag, status.forceToken]);
+	const confirm = () => {
+		if (confirmation !== key) return;
+		setConfirmation(undefined);
+		updates.request("force", status);
+	};
+	return <>
+		<Button variant="destructive-ghost" size="sm" disabled={sending}
+			onClick={() => setConfirmation(key)}>Force update</Button>
+		<ConfirmDialog open={confirmation === key} onOpenChange={open => { if (!open) setConfirmation(undefined); }}
+			title={`Force update on ${host.label}?`}
+			description={`Install daemon ${status.offeredTag} on ${host.label} (${host.url}) without waiting for idle? The restart can interrupt running agents, terminals and jobs. Unsaved work may be lost. This applies once and leaves Auto-update when idle unchanged.`}
+			confirmLabel="Force update" cancelLabel="Cancel" destructive confirmDisabled={sending} onConfirm={confirm} />
+	</>;
+}
+
+function InstallActions({ host, updates, state }: Props & { state: Snapshot }) {
+	const { status, sending, feedback, fresh } = state;
+	if (!status?.offeredTag || status.mode === "pinned" || policyRetry(feedback)) return null;
+	const disabled = !fresh || host.status !== "connected" || sending || status.checkState === "checking" || status.checkState === "queued";
+	return <>
+		{status.phase === "idle" && feedback !== "force" &&
+			<Button size="sm" disabled={disabled} onClick={() => updates.request("apply", status)}>Update now</Button>}
+		<ForceUpdate host={host} updates={updates} />
+	</>;
 }
 
 export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onManage: () => void }) {
@@ -116,7 +153,7 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 	return (
 		<div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-1 text-xs" role="status">
 			<span className="min-w-0 flex-1 break-words"><strong>{host.label}</strong> · {message}</span>
-			{fresh && host.status === "connected" && !policyRetry(feedback) && <Apply updates={updates} status={status} disabled={Boolean(sending)} />}
+			{fresh && host.status === "connected" && <InstallActions host={host} updates={updates} state={state} />}
 			<Button variant="quiet" size="sm" onClick={onManage}>Manage</Button>
 			<Button variant="quiet" size="icon-sm" aria-label={`Dismiss daemon update for ${host.label}`} onClick={() => setDismissed(key)}>
 				<X aria-hidden="true" />
@@ -129,7 +166,7 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 	const state = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const { status, sending, fresh, feedback } = state;
 	const connected = host.status === "connected";
-	const waiting = status?.phase === "pending" || status?.phase === "deferred";
+	const waiting = !status?.forced && (status?.phase === "pending" || status?.phase === "deferred");
 	const inspectRequest = connected && fresh && waiting && status.waitingSince ? status.requestId : undefined;
 	useEffect(() => {
 		if (inspectRequest && updates.snapshot().fresh) updates.refresh();
@@ -144,10 +181,10 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 				</span>
 				{status.mode !== "pinned" && <label className="flex items-center gap-3">
 					Auto-update when idle
-					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled || feedback === "apply"}
+					<Switch checked={status.autoUpdateWhenIdle} disabled={disabled || feedback === "apply" || feedback === "force"}
 						onCheckedChange={enabled => updates.request(enabled ? "enable-auto" : "disable-auto", status)} />
 				</label>}
-				{!policyRetry(feedback) && <Apply updates={updates} status={status} disabled={disabled} />}
+				<InstallActions host={host} updates={updates} state={state} />
 			</div>}
 			<div className="flex items-center gap-2 text-muted-foreground">
 				<p className="min-w-0 flex-1 break-words" role="status">{describe(host, state, true)}</p>
@@ -164,6 +201,9 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 					disabled={disabled || !status || status.mode === "pinned" || status.phase !== "idle" || status.checkState !== "idle" || Boolean(feedback && feedback !== "rejected")}
 					onClick={() => status && updates.request("check", status)}>Check for updates now</Button>
 			</div>
+			{connected && fresh && status?.offeredTag && !status.forceToken && !status.forced &&
+				(status.phase === "idle" || waiting) && status.mode !== "pinned" &&
+				<p className="text-muted-foreground">Upgrade the running daemon on the host to enable Force update.</p>}
 			{connected && fresh && !checking && status?.checkError && <p className="text-warning">{status.checkError}</p>}
 			{connected && fresh && feedback && <p role="alert" className="text-warning">{feedbackText(feedback, true)}</p>}
 		</div>
