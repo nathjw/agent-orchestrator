@@ -459,6 +459,11 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		return fmt.Errorf("start target provider: %w", restore(err))
 	}
 	source.completeBranchHandoff()
+	if usage, ok := s.activity.(interface {
+		ChatProviderSwitched(context.Context, domain.SessionID, string)
+	}); ok {
+		usage.ChatProviderSwitched(operationCtx, id, record.Metadata.RuntimeLaunchID)
+	}
 	abortSource = false
 	s.log.Info("provider switch timing", "session", id, "mode", "chat",
 		"source", source.harness, "target", request.TargetHarness,

@@ -127,13 +127,7 @@ func (i *Ingestor) ingestSQLite(
 		return result, nil
 	}
 	if (source.BindingState == domain.UsageBindingComplete || source.BindingState == domain.UsageBindingPartial) && progressed {
-		if _, err := i.store.UpdateUsageBindingState(
-			ctx,
-			source.Source.BindingID,
-			domain.UsageBindingFinalizing,
-			"",
-			now,
-		); err != nil {
+		if err := i.store.RefinalizeSettledUsageBinding(ctx, source.Source.BindingID, now); err != nil {
 			return result, err
 		}
 		source.BindingState = domain.UsageBindingFinalizing

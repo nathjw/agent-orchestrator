@@ -94,6 +94,40 @@ func (s *Store) FinalizeUsageBindingsForSessionLaunch(
 	return out, nil
 }
 
+// FinalizeStrandedUsageBindings claims a bounded batch of open bindings whose
+// durable owner has stopped or switched providers.
+func (s *Store) FinalizeStrandedUsageBindings(ctx context.Context, limit int64, at time.Time) ([]domain.UsageBindingRecord, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.FinalizeStrandedUsageBindings(ctx, gen.FinalizeStrandedUsageBindingsParams{RowLimit: limit, FinalizedAt: timeOrNow(at)})
+	if err != nil {
+		return nil, fmt.Errorf("finalize stranded usage bindings: %w", err)
+	}
+	out := make([]domain.UsageBindingRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, usageBindingFromGen(row))
+	}
+	return out, nil
+}
+
+// RefinalizeSettledUsageBinding admits a late read only while the binding is still settled.
+func (s *Store) RefinalizeSettledUsageBinding(ctx context.Context, id int64, at time.Time) error {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.RefinalizeSettledUsageBinding(ctx, gen.RefinalizeSettledUsageBindingParams{ID: id, UpdatedAt: timeOrNow(at)})
+	if err != nil {
+		return fmt.Errorf("refinalize usage binding %d: %w", id, err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("%w: binding %d no longer settled", domain.ErrUsageSourceRevisionConflict, id)
+	}
+	return nil
+}
+
 // UpdateUsageBindingState updates only the binding lifecycle/error state.
 func (s *Store) UpdateUsageBindingState(ctx context.Context, id int64, state domain.UsageBindingState, lastErrorCode string, at time.Time) (bool, error) {
 	s.writeMu.Lock()

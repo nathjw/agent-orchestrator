@@ -39,6 +39,23 @@ sends `standard`. Missing access or an incompatible selected model returns an
 error rather than silently claiming Daybreak is active. Terminal sessions keep
 Codex's own `/daybreak` command. See [Codex's Daybreak integration guide](https://help.openai.com/en/articles/20001607-using-daybreak-in-codex-cli).
 
+### Usage after handoff and stop
+
+AO tracks a usage binding per session, harness and native conversation. For
+transcripts, database sources and snapshots, `active` means collection is open.
+It says nothing about process liveness. Claude uses JSONL transcripts. DeepSeek
+reads assistant replies from `session.v4.jsonl.zstd` by sequence number. Chat's
+current context and cost samples are separate from these accounting events.
+
+A confirmed stop or a committed switch to another Chat harness moves open
+bindings to `finalizing`. The ingestor reads from the saved cursor and waits for
+a stable end before settling as `complete` or, with anomalies, `partial`.
+Missing sources remain eligible for discovery or retry. Startup and periodic
+reconciliation also pick up stranded open bindings for exited sessions with a
+termination or completed/archived task, and for superseded Chat harnesses.
+Restoring a task reveals its records. Resuming the provider continues collection
+from its existing cursor.
+
 ### DeepSeek worker permissions
 
 DSH Chat and Terminal use the same policy for workers and shared-checkout task

@@ -238,14 +238,71 @@ func (q *Queries) ExistsUsageSourceByArtifactPath(ctx context.Context, artifactP
 	return column_1, err
 }
 
+const finalizeStrandedUsageBindings = `-- name: FinalizeStrandedUsageBindings :many
+UPDATE usage_bindings
+SET state = 'finalizing', updated_at = ?1
+WHERE id IN (
+    SELECT b.id FROM usage_bindings b
+    JOIN sessions s ON s.id = b.session_id
+    WHERE b.state IN ('active', 'discovering')
+      AND (
+          (s.activity_state = 'exited' AND (s.is_terminated = 1 OR EXISTS (
+              SELECT 1 FROM task_workflows t
+              WHERE t.task_id = COALESCE(s.task_parent_id, s.id)
+                AND t.lifecycle IN ('archived', 'completed')
+          )))
+          OR (s.session_mode = 'chat' AND s.harness <> b.harness
+              AND s.controller_generation <> '' AND s.provider_conversation_id <> '')
+      )
+    ORDER BY b.id LIMIT ?2
+)
+RETURNING id, session_id, harness, native_root_id, initial_model_id, state, last_error_code, updated_at, provider_hint
+`
+
+type FinalizeStrandedUsageBindingsParams struct {
+	FinalizedAt time.Time
+	RowLimit    int64
+}
+
+// Test ownership in the write itself. An exited controller alone may be a
+// disconnected Chat. A committed cross-harness switch retires the old provider
+// even while the new one is live. Never infer a stop from a binding's age.
+func (q *Queries) FinalizeStrandedUsageBindings(ctx context.Context, arg FinalizeStrandedUsageBindingsParams) ([]UsageBinding, error) {
+	rows, err := q.db.QueryContext(ctx, finalizeStrandedUsageBindings, arg.FinalizedAt, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []UsageBinding{}
+	for rows.Next() {
+		var i UsageBinding
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.Harness,
+			&i.NativeRootID,
+			&i.InitialModelID,
+			&i.State,
+			&i.LastErrorCode,
+			&i.UpdatedAt,
+			&i.ProviderHint,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finalizeUsageBindingsForSessionLaunch = `-- name: FinalizeUsageBindingsForSessionLaunch :many
 UPDATE usage_bindings
 SET state = 'finalizing',
-    last_error_code = CASE
-        WHEN usage_bindings.last_error_code = 'codex_source_budget_exceeded'
-        THEN usage_bindings.last_error_code
-        ELSE ''
-    END,
     updated_at = ?1
 WHERE usage_bindings.session_id = ?2
   AND EXISTS (
@@ -255,6 +312,20 @@ WHERE usage_bindings.session_id = ?2
         AND sessions.runtime_launch_id = ?3
         AND sessions.revision = ?4
         AND sessions.is_terminated = 0
+        AND (
+            usage_bindings.state IN ('active', 'discovering')
+            OR (usage_bindings.state = 'partial'
+                AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
+                AND EXISTS (SELECT 1 FROM usage_sources us
+                            WHERE us.binding_id = usage_bindings.id AND us.state <> 'complete'))
+            -- A live runtime may have appended after an earlier session-end hook.
+            -- Recheck only its own root, never a settled predecessor on task stop.
+            OR (sessions.activity_state <> 'exited' AND usage_bindings.state = 'complete'
+                AND usage_bindings.harness = sessions.harness
+                AND usage_bindings.native_root_id = CASE
+                    WHEN sessions.session_mode = 'chat' AND sessions.provider_conversation_id <> ''
+                    THEN sessions.provider_conversation_id ELSE sessions.agent_session_id END)
+        )
   )
 RETURNING id, session_id, harness, native_root_id, initial_model_id, state, last_error_code, updated_at, provider_hint
 `
@@ -1273,6 +1344,25 @@ func (q *Queries) PromoteInferredUsageEventToObserved(ctx context.Context, arg P
 		arg.ExpectedUsageSourceID,
 		arg.ExpectedBillingProviderID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const refinalizeSettledUsageBinding = `-- name: RefinalizeSettledUsageBinding :execrows
+UPDATE usage_bindings SET state = 'finalizing', updated_at = ?1
+WHERE id = ?2 AND state IN ('complete', 'partial')
+`
+
+type RefinalizeSettledUsageBindingParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+// A delayed read of a settled source must not end a concurrent resume.
+func (q *Queries) RefinalizeSettledUsageBinding(ctx context.Context, arg RefinalizeSettledUsageBindingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, refinalizeSettledUsageBinding, arg.UpdatedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

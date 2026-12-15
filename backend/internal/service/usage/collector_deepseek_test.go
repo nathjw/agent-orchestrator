@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestCollectorBindsDeepSeekSessionLogs(t *testing.T) {
@@ -58,5 +60,54 @@ func TestCollectorBindsDeepSeekSessionLogs(t *testing.T) {
 				t.Fatalf("sources = %+v, err=%v", sources, err)
 			}
 		})
+	}
+}
+
+func TestCollectorRepairsOnlyStrandedOpenBindings(t *testing.T) {
+	ctx := t.Context()
+	st := collectorTestStore(t)
+	now := time.Now().UTC()
+	archived := collectorTestChatSession(t, st, domain.HarnessDeepSeek, "missing", false)
+	live := collectorTestChatSession(t, st, domain.HarnessDeepSeek, "live", false)
+	current := seedCollectorUsageBinding(t, st, live, "live", domain.UsageBindingActive, now, "")
+	missing := seedCollectorUsageBinding(t, st, archived, "missing", domain.UsageBindingDiscovering, now, domain.UsageErrorSourceDiscoveryPending)
+	broken := seedCollectorUsageBinding(t, st, archived, "broken", domain.UsageBindingActive, now, "")
+	complete := seedCollectorUsageBinding(t, st, archived, "older", domain.UsageBindingComplete, now, "")
+	partial := seedCollectorUsageBinding(t, st, archived, "old-partial", domain.UsageBindingPartial, now, domain.UsageErrorMalformedJSONL)
+	root := t.TempDir()
+	retry := now.Add(time.Minute)
+	source, err := st.InsertUsageSource(ctx, domain.UsageSourceRecord{
+		BindingID: broken.ID, Kind: domain.UsageSourceDeepSeekSession, NativeSessionID: broken.NativeRootID,
+		ArtifactPath: filepath.Join(root, "repo", "broken", deepseekSessionLogName), FileIdentity: deepseekSnapshotIdentity,
+		ByteOffset: 42, State: domain.UsageSourceError, FailureCount: 3, LastErrorCode: domain.UsageErrorArtifactMissing,
+		NextRetryAt: &retry, UpdatedAt: now,
+	})
+	mustNoError(t, err)
+	mustNoError(t, sqlitetest.ArchiveTask(ctx, st, archived.ID))
+	collector := NewCollector(st, SourceRoots{DeepSeekSessions: root}, nil)
+	for range 4 {
+		mustNoError(t, collector.ReconcileSources(ctx, 1))
+	}
+	for _, original := range []domain.UsageBindingRecord{current, complete, partial, missing, broken} {
+		got, ok, err := st.GetUsageBinding(ctx, original.SessionID, original.Harness, original.NativeRootID)
+		mustNoError(t, err)
+		if !ok {
+			t.Fatal("lost binding")
+		}
+		if original.ID == missing.ID || original.ID == broken.ID {
+			if got.ID != original.ID || got.State != domain.UsageBindingFinalizing || got.LastErrorCode != domain.UsageErrorSourceDiscoveryPending {
+				t.Fatalf("missing evidence: %+v", got)
+			}
+			if changed, err := st.CompleteUsageBindingIfSettled(ctx, got.ID, now); err != nil || changed {
+				t.Fatalf("settled missing data: %v %v", changed, err)
+			}
+		} else if got != original {
+			t.Fatalf("changed unrelated row: %+v -> %+v", original, got)
+		}
+	}
+	got, _, err := st.GetUsageSourceForIngestion(ctx, source.ID)
+	mustNoError(t, err)
+	if !reflect.DeepEqual(got.Source, source) {
+		t.Fatalf("lost source diagnostics: %+v -> %+v", source, got.Source)
 	}
 }

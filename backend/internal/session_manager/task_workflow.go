@@ -223,7 +223,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	}
 	// Persist only the confirmed generation's exit. Task lifecycle remains open
 	// until all receipts and remaining work pass the atomic commit validation.
-	_, err = m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
+	stopped, err := m.mutateSession(ctx, rec.ID, func(current *domain.SessionRecord) (bool, error) {
 		if current.Metadata.RuntimeLaunchID != member.RuntimeLaunchID || current.Metadata.ControllerGeneration != member.ControllerGeneration {
 			return false, domain.ErrTaskChanged
 		}
@@ -238,6 +238,7 @@ func (e taskWorkflowEffects) StopMember(ctx context.Context, op domain.TaskOpera
 	if err != nil {
 		return err
 	}
+	m.finalizeStoppedUsage(ctx, stopped)
 	if rec.TaskParentID != "" {
 		if store, ok := m.store.(taskAgentStore); ok {
 			return store.SetTaskAgentStopPending(ctx, rec.ID, false)

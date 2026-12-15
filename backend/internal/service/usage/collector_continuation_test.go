@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 const continuationNativeB = "6d19d8df-continuation"
@@ -221,5 +222,21 @@ func TestCollectorContinuationDiscoveryIgnoresSessionIdFilenameMismatch(t *testi
 	sources := continuationBindingIDs(t, store, session.ID)
 	if _, ok := sources[continuationNativeB]; ok {
 		t.Fatalf("filename/sessionId mismatch must not mint a binding; bindings=%v", sources)
+	}
+}
+
+func TestStrandedClaudeBindingDoesNotClaimWorkspaceReuse(t *testing.T) {
+	ctx := t.Context()
+	st := collectorTestStore(t)
+	root, workspace := t.TempDir(), t.TempDir()
+	session := seedContinuationSession(t, st, root, workspace, "original")
+	seedCollectorUsageBinding(t, st, session, "original", domain.UsageBindingActive, time.Now().UTC(), "")
+	mustNoError(t, sqlitetest.ArchiveTask(ctx, st, session.ID))
+	writeUsageFixture(t, filepath.Join(root, "encoded-worktree", "unrelated.jsonl"),
+		`{"type":"user","sessionId":"unrelated","cwd":"`+workspace+`"}`+"\n")
+	collector := NewCollector(st, SourceRoots{ClaudeProjects: root}, nil)
+	mustNoError(t, collector.ReconcileSources(ctx, -1))
+	if ids := continuationBindingIDs(t, st, session.ID); len(ids) != 1 || ids["original"] != 1 {
+		t.Fatalf("expected only the bound native root, got %v", ids)
 	}
 }

@@ -1837,6 +1837,27 @@ func (m *Manager) reapSessionContainers(ctx context.Context, id domain.SessionID
 	}
 }
 
+// FinalizeStoppedUsage handles confirmed stops that retain the session. The
+// caller supplies the post-exit revision, including the Chat controller fence.
+func (m *Manager) FinalizeStoppedUsage(ctx context.Context, stopped domain.SessionRecord) {
+	if stopped.IsTerminated || stopped.Activity.State != domain.ActivityExited {
+		return
+	}
+	m.mu.Lock()
+	finalizer := m.usageFinalizer
+	m.mu.Unlock()
+	finalizeSessionUsage(ctx, stopped.ID, stopped.Metadata.RuntimeLaunchID, stopped.Revision, finalizer)
+}
+
+// ChatProviderSwitched registers the committed native target. Chat handoff
+// publishes its own controller boundary without going through MarkSpawned.
+func (m *Manager) ChatProviderSwitched(ctx context.Context, id domain.SessionID, launchID string) {
+	m.mu.Lock()
+	reactivator := m.usageReactivator
+	m.mu.Unlock()
+	reactivateSessionUsage(ctx, id, launchID, reactivator)
+}
+
 func finalizeSessionUsage(
 	ctx context.Context,
 	id domain.SessionID,
