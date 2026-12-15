@@ -164,6 +164,8 @@ export type ArchiveModalRequest = {
 	/** The project it starts scoped to; unset shows every project on the host. */
 	projectId?: string;
 	hostId?: string;
+	/** Scope a board archive to the selected group (empty for ungrouped). */
+	group?: string;
 	/** Prefills the search. */
 	query?: string;
 	/**

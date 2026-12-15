@@ -3,6 +3,7 @@ import {
 	forwardRef,
 	type HTMLAttributes,
 	type ReactNode,
+	type Ref,
 } from "react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
@@ -124,6 +125,7 @@ export type SessionsBoardGridViewProps<
 	TSession extends BoardSessionPresentation = BoardSessionPresentation,
 > = {
 	columns: KanbanColumnView[];
+	scrollRefs?: Partial<Record<KanbanColumn | "horizontal", Ref<HTMLDivElement>>>;
 	labels: BoardColumnLabels;
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
@@ -131,6 +133,7 @@ export type SessionsBoardGridViewProps<
 
 export function SessionsBoardGridView<TSession extends BoardSessionPresentation>({
 	columns,
+	scrollRefs,
 	labels,
 	renderSessionCard,
 	sessions,
@@ -145,6 +148,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 	return (
 		<div
+			ref={scrollRefs?.horizontal}
 			className="board-horizontal-scrollbar h-full overflow-x-auto overflow-y-hidden"
 			data-testid="board-horizontal-scroll"
 		>
@@ -156,6 +160,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 				{columns.map((column) => (
 					<BoardColumnView
 						column={column}
+						scrollRef={scrollRefs?.[column.column]}
 						key={column.column}
 						labels={labels}
 						renderSessionCard={renderSessionCard}
@@ -169,11 +174,13 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 
 function BoardColumnView<TSession extends BoardSessionPresentation>({
 	column,
+	scrollRef,
 	labels,
 	renderSessionCard,
 	sessions,
 }: {
 	column: KanbanColumnView;
+	scrollRef?: Ref<HTMLDivElement>;
 	labels: BoardColumnLabels;
 	renderSessionCard: (session: TSession) => ReactNode;
 	sessions: TSession[];
@@ -201,7 +208,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 				</span>
 				<span className="ml-auto tabular-nums text-xs leading-none text-passive">{ordered.length}</span>
 			</div>
-			<div className="board-scrollbar min-h-0 flex-1 overflow-y-auto pl-3 pr-2 pb-3 pt-3">
+			<div ref={scrollRef} className="board-scrollbar min-h-0 flex-1 overflow-y-auto pl-3 pr-2 pb-3 pt-3">
 				<div className="flex min-h-full flex-col gap-2.5">
 					{ordered.map((session) => (
 						<Fragment key={session.id}>{renderSessionCard(session)}</Fragment>

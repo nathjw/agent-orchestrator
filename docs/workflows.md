@@ -72,6 +72,28 @@ Holding, completing, archiving, restoring or reopening a task keeps its membersh
 and leaves sibling tasks alone. Standalone sessions and Orchestrators have no
 group picker. Older daemons can continue launching ungrouped tasks.
 
+### Follow a group
+
+In the sidebar, use the arrow beside a group to fold or expand its tasks.
+Select the name to open the project board filtered to that group. Each heading
+counts only the tasks in its section. The red indicator counts active tasks
+that need attention, such as a request for input or changes. A task in review
+alone does not add to that count. Search by task or group name. Search and
+selection reveal folded rows temporarily. The desktop remembers your choices
+separately for each host, project, group and section.
+
+On the board, choose **All groups**, **Ungrouped** or a group name. Cards
+keep their own columns and PRs. The task type and **Hide on-hold tasks**
+filters still apply. The group counts cover all its current tasks. Select a
+count to narrow the board to that section and select it again to clear it.
+**On hold** temporarily shows held cards even if you normally hide them.
+**Archived sessions** opens the group's history without restoring anything.
+Use **Back** after opening a task to return to the filtered board.
+
+With a named group selected, **New task** opens a blank composer with that
+group selected, including when it has no tasks yet. Switch to **All groups**
+to see the rest of the project.
+
 ## On hold
 
 Put an unfinished task **On hold** from its task menu to stop its agents and

@@ -9,16 +9,14 @@ import { Pencil, Plus, Trash2 } from "@/components/app-icons";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
-type Group = components["schemas"]["TaskGroup"];
+export type Group = components["schemas"]["TaskGroup"];
 export type GroupRef = components["schemas"]["TaskGroupRef"];
 export type GroupLaunch = components["schemas"]["TaskGroupLaunch"];
 type Scope = { hostId: string; projectId: string };
-export type RelatedTask = Scope & {
-  sourceId: string;
-  sourceRevision: number;
-  group?: GroupRef;
-  draftId: string;
-};
+export type RelatedTask = Scope & { draftId: string } & (
+  | { sourceId: string; sourceRevision: number; group?: GroupRef }
+  | { sourceId?: never; sourceRevision?: never; group: GroupRef }
+);
 
 export function canGroup(session?: WorkspaceSession) {
   return Boolean(
@@ -43,13 +41,17 @@ export async function loadTaskGroups(hostId: string, projectId: string) {
   return data.groups.filter((group) => group.projectId === projectId);
 }
 
-export function useTaskGroups(hostId: string, projectId: string, enabled = true) {
-  return useQuery({
+export function taskGroupsQuery(hostId: string, projectId: string, enabled = true) {
+  return {
     queryKey: groupsKey(hostId, projectId),
     enabled: enabled && !!hostId && !!projectId && projectId !== STANDALONE_WORKSPACE_ID,
     retry: false,
     queryFn: () => loadTaskGroups(hostId, projectId),
-  });
+  };
+}
+
+export function useTaskGroups(hostId: string, projectId: string, enabled = true) {
+  return useQuery(taskGroupsQuery(hostId, projectId, enabled));
 }
 
 export function groupRef({ id, revision }: Group): GroupRef {
@@ -69,7 +71,7 @@ export async function refreshGroupSelection(
     staleTime: 0,
     retry: false,
   });
-  if (!groups || !source) return;
+  if (!groups || !source?.sourceId) return;
   const { data, response } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
     params: { path: { sessionId: source.sourceId } },
   });

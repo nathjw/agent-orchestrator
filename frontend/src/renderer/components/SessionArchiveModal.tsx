@@ -89,6 +89,7 @@ function searchText(session: WorkspaceSession): string {
  */
 export function SessionArchiveModal({
 	connected,
+	groupName,
 	hostId,
 	initialQuery,
 	onCloseAutoFocus,
@@ -100,6 +101,7 @@ export function SessionArchiveModal({
 	sessions,
 }: {
 	connected: boolean;
+	groupName?: string;
 	hostId?: string;
 	/** The search each request starts from. */
 	initialQuery?: string;
@@ -453,6 +455,7 @@ export function SessionArchiveModal({
 			>
 				<div className="contents" onKeyDown={onBodyKeyDown} ref={bodyRef}>
 					<CommandBar>
+						{groupName && <span title={groupName} className="max-w-48 truncate text-xs font-medium">{groupName}</span>}
 						<Search className="size-icon-base shrink-0 text-muted-foreground" aria-hidden="true" />
 						<input
 							aria-activedescendant={activeSession ? cellId(activeSession) : undefined}

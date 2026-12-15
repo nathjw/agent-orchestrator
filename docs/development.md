@@ -127,6 +127,12 @@ copy the smoke runner and `task-groups-fixture.mjs` to the base checkout and add
 `AO_THIN_SMOKE_TASK_GROUPS_BASELINE=1`. Set `AO_THIN_SMOKE_EVIDENCE_DIR` to
 choose where to save screenshots and video.
 
+For sidebar and board navigation use
+`AO_THIN_SMOKE_GROUP_NAVIGATION=1 npm --prefix frontend run thin:smoke`
+in the same isolated setup. It checks the 220 px sidebar, keyboard disclosure,
+group filtering, Back and composer preselection. Use the same baseline and
+evidence flags above for matching captures.
+
 ## Memory management fixture
 
 In a separate checkout with its own `npm ci`, run `npm --prefix frontend run

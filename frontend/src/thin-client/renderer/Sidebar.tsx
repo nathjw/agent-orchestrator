@@ -3,8 +3,11 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../../rende
 import { taskTypeLabels } from "../../renderer/hooks/useTaskTypes";
 import { TaskTypeBadge } from "../../renderer/components/TaskTypeBadge";
 import { Package } from "../../renderer/components/app-icons";
+import { useQueries } from "@tanstack/react-query";
+import { isArchivedSession } from "../../renderer/lib/standalone-archive";
+import { taskGroupsQuery } from "../../renderer/components/TaskGroups";
 import { ProjectSessions } from "./project-sessions";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	Bot,
@@ -74,7 +77,8 @@ type Props = {
 	onPanel: (panel: ThinPanel, hostId?: string) => void;
 	settingsOpen: boolean;
 	onSettings: () => void;
-	onProject: (projectId: string, hostId: string) => void;
+	onProject: (projectId: string, hostId: string, group?: string) => void;
+	activeGroup?: string;
 	activeQueue?: string;
 	onQueue?: (projectId: string, hostId: string) => void;
 	activeArtifacts?: string;
@@ -134,53 +138,80 @@ export function ThinSidebar(props: Props) {
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [search, setSearch] = useState("");
 	const query = search.trim().toLocaleLowerCase();
+	const content = useRef<HTMLDivElement>(null);
+	const beforeSearch = useRef<number | undefined>(undefined);
+	const searching = Boolean(query);
+	useLayoutEffect(() => {
+		if (!content.current || beforeSearch.current === undefined) return;
+		content.current.scrollTop = searching ? 0 : beforeSearch.current;
+		if (!searching) beforeSearch.current = undefined;
+	}, [searching]);
 	// Never let an unscoped workspace become a local navigation target.
 	const workspaces = props.workspaces.filter(
 		(workspace) =>
 			workspace.hostId &&
 			hosts.some((item) => item.hostId === workspace.hostId && item.failureReason !== "unauthorized"),
 	);
+	// Membership is projected on roots. Only subscribe to the catalog for
+	// projects that need names, including while a project is folded.
+	const grouped = workspaces.filter(workspace => !standalone(workspace) &&
+		workspace.sessions.some(row => row.taskGroupId && !row.taskParentId && !isArchivedSession(row)));
+	const catalogs = useQueries({ queries: grouped.map(workspace =>
+		taskGroupsQuery(workspace.hostId!, workspace.id, hosts.some(host =>
+			host.hostId === workspace.hostId && host.status === "connected"))) });
+	const names = new Map(grouped.map((workspace, index) => [
+		JSON.stringify([workspace.hostId, workspace.id]), {
+			byId: new Map(catalogs[index]?.data?.map(group => [group.id, group.name])),
+			fallback: t(catalogs[index]?.isLoading ? "common.loading" : "taskGroup.unavailable"),
+		},
+	]));
 	const filtered = workspaces.flatMap((workspace) => {
 		if (!query || workspace.name.toLocaleLowerCase().includes(query)) return [workspace];
-		const sessions = workspace.sessions.filter((session) => session.title.toLocaleLowerCase().includes(query));
+		const catalog = names.get(JSON.stringify([workspace.hostId, workspace.id]));
+		const sessions = workspace.sessions.filter(session => !session.taskParentId && !isArchivedSession(session) && (
+			session.title.toLocaleLowerCase().includes(query) ||
+			(session.taskGroupId && catalog?.byId.get(session.taskGroupId)?.toLocaleLowerCase().includes(query))
+		));
 		return sessions.length ? [{ ...workspace, sessions }] : [];
 	});
 	const activeWorkspace = workspaces.find(
 		(item) =>
 			item.hostId === activeHostId &&
-			(item.id === activeProjectId || item.sessions.some((session) => session.id === activeSessionId)),
+			(activeProjectId ? item.id === activeProjectId : item.sessions.some((session) => session.id === activeSessionId)),
 	);
 	const activeWorkspaceKey = activeWorkspace ? JSON.stringify([activeWorkspace.hostId, activeWorkspace.id]) : undefined;
 	const activeSection = (activeProjectId && activeProjectId !== STANDALONE_WORKSPACE_ID) || (activeWorkspace && !standalone(activeWorkspace))
 		? "projects" : "sessions";
-	const navigationKey = JSON.stringify([activeHostId, activeProjectId, activeSessionId, props.activeArtifacts, props.activeQueue]);
+	const navigationKey = JSON.stringify([activeHostId, activeProjectId, activeSessionId, props.activeArtifacts, props.activeQueue, props.activeGroup]);
+	const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
 	const previousNavigation = useRef(navigationKey);
-	useEffect(() => {
-		// Restore saved choices on startup; only a new route reveals its ancestors.
+	useLayoutEffect(() => {
+		// Reveal only on route changes, without rewriting saved preferences.
 		if (previousNavigation.current === navigationKey) return;
 		previousNavigation.current = navigationKey;
-		if (!activeHostId) return;
-		setCollapsed((previous) => {
-			const next = new Set(previous);
-			next.delete(`host:${activeHostId}`);
-			if (activeSection === "sessions") next.delete(`sessions:${activeHostId}`);
-			if (activeWorkspaceKey) next.delete(activeWorkspaceKey);
-			if (activeProjectId) next.delete(JSON.stringify([activeHostId, activeProjectId]));
-			return next;
-		});
+		const next = new Set<string>();
+		if (activeHostId) {
+			next.add(`host:${activeHostId}`);
+			if (activeSection === "sessions") next.add(`sessions:${activeHostId}`);
+			if (activeWorkspaceKey) next.add(activeWorkspaceKey);
+			if (activeProjectId) next.add(JSON.stringify([activeHostId, activeProjectId]));
+		}
+		setRevealed(next);
 	}, [navigationKey, activeHostId, activeProjectId, activeWorkspaceKey, activeSection]);
+	const isOpen = (key: string) => searching || revealed.has(key) || !collapsed.has(key);
 	const renderSession = (workspace: WorkspaceSummary, session: WorkspaceSession, children?: ReactNode) => (
 		<RemoteSessionRow
 			key={session.id}
 			session={{ ...session, hostId: workspace.hostId }}
-			active={!panel && activeHostId === workspace.hostId && activeSessionId === session.id}
+			active={!panel && activeHostId === workspace.hostId && (!activeProjectId || workspace.id === activeProjectId) && activeSessionId === session.id}
 			onOpen={() => props.onSession(workspace.id, session.id, workspace.hostId!)}
 			children={children}
 		/>
 	);
 	const renderProject = (item: RemoteHost, workspace: WorkspaceSummary) => {
 		const key = JSON.stringify([item.hostId, workspace.id]);
-		const expanded = query ? true : !collapsed.has(key);
+		const expanded = isOpen(key);
+		const catalog = names.get(key);
 		const boardActive =
 			!panel && activeHostId === item.hostId && activeProjectId === workspace.id &&
 			!activeSessionId && !props.activeQueue && !props.activeArtifacts;
@@ -266,18 +297,22 @@ export function ThinSidebar(props: Props) {
 								aria-label={`Board in ${workspace.name} on ${item.label}`}
 								disabled={item.status !== "connected"}
 								onClick={() => props.onProject(workspace.id, item.hostId)}
-								aria-current={boardActive ? "page" : undefined}
+								aria-current={boardActive && !props.activeGroup ? "page" : undefined}
 								className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,
 									"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",
-									boardActive ? "text-foreground" : "text-muted-foreground hover:text-foreground")}
+									boardActive && !props.activeGroup ? "text-foreground" : "text-muted-foreground hover:text-foreground")}
 							>
-								<NavRowHighlight active={boardActive} />
+								<NavRowHighlight active={boardActive && !props.activeGroup} />
 								<span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><LayoutDashboard aria-hidden="true" className="size-icon-md" /></span>
 								<span className="relative z-[1]">Board</span>
 							</button>
 						</SidebarMenuSubItem>
-						<ProjectSessions queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
-							selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+						<ProjectSessions scope={key} choices={collapsed} toggle={toggle}
+							names={catalog?.byId} groupFallback={catalog?.fallback}
+							activeGroup={boardActive ? props.activeGroup : undefined}
+							onGroup={item.status === "connected" ? (id) => props.onProject(workspace.id, item.hostId, id) : undefined}
+							queueItem={<SidebarMenuSubItem><button type="button" aria-label={`Work queue in ${workspace.name} on ${item.label}`} disabled={item.status!=="connected"} onClick={()=>props.onQueue?.(workspace.id,item.hostId)} aria-current={props.activeQueue===workspace.id&&activeHostId===item.hostId?"page":undefined} className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS,"flex h-8 w-full items-center gap-1.5 rounded-lg px-1.5 text-left text-sm disabled:opacity-50",props.activeQueue===workspace.id&&activeHostId===item.hostId?"text-foreground":"text-muted-foreground hover:text-foreground")}><NavRowHighlight active={props.activeQueue===workspace.id&&activeHostId===item.hostId}/><span className="relative z-[1] inline-flex w-5 shrink-0 justify-center"><Columns2 className="size-icon-md"/></span><span className="relative z-[1]">Work queue</span></button></SidebarMenuSubItem>} artifactsItem={<SidebarMenuSubItem><ArtifactNavRow active={props.activeArtifacts===workspace.id && activeHostId===item.hostId} onOpen={() => props.onArtifacts?.(workspace.id,item.hostId)} disabled={item.status!=="connected"} label={`Artifacts in ${workspace.name} on ${item.label}`} /></SidebarMenuSubItem>} sessions={workspace.sessions} searching={Boolean(query)}
+							selectedId={workspace.hostId === activeHostId && (!activeProjectId || workspace.id === activeProjectId) ? activeSessionId : undefined}
 							completedActions={<DropdownMenu>
 								<DropdownMenuTrigger asChild>
 									<Button size="icon-xs" variant="quiet"
@@ -299,11 +334,22 @@ export function ThinSidebar(props: Props) {
 			</SidebarMenuItem>
 		);
 	};
-	const toggle = (key: string) => setCollapsed((previous) => {
-		const next = new Set(previous);
-		next.has(key) ? next.delete(key) : next.add(key);
-		return next;
-	});
+	const toggle = (key: string) => {
+		if (searching) return;
+		if (revealed.has(key)) {
+			setRevealed(previous => {
+				const next = new Set(previous);
+				next.delete(key);
+				return next;
+			});
+			if (collapsed.has(key)) return;
+		}
+		setCollapsed((previous) => {
+			const next = new Set(previous);
+			next.has(key) ? next.delete(key) : next.add(key);
+			return next;
+		});
+	};
 	return (
 		<div ref={scope} className="contents">
 			<SidebarRoot
@@ -349,7 +395,10 @@ export function ThinSidebar(props: Props) {
 							aria-label="Search projects and sessions"
 							placeholder="Search projects and sessions"
 							value={search}
-							onChange={(event) => setSearch(event.target.value)}
+							onChange={(event) => {
+								if (!searching && event.target.value.trim()) beforeSearch.current = content.current?.scrollTop;
+								setSearch(event.target.value);
+							}}
 							onKeyDown={(event) => {
 								if (event.key === "Escape") {
 									setSearch("");
@@ -359,14 +408,14 @@ export function ThinSidebar(props: Props) {
 						/>
 					)}
 				</SidebarHeader>
-				<SidebarContent className="scrollbar-none gap-3 px-2">
+				<SidebarContent ref={content} className="scrollbar-none gap-3 px-2">
 					{hosts.map((item) => {
 						const hostWorkspaces = filtered.filter((workspace) => workspace.hostId === item.hostId);
 						const projects = hostWorkspaces.filter((workspace) => !standalone(workspace));
 						const scratchpads = hostWorkspaces.filter(standalone);
-						const expanded = Boolean(query) || !collapsed.has(`host:${item.hostId}`);
+						const expanded = isOpen(`host:${item.hostId}`);
 						const hasProjects = workspaces.some((workspace) => workspace.hostId === item.hostId && !standalone(workspace));
-						const sessionsOpen = Boolean(query) || !collapsed.has(`sessions:${item.hostId}`);
+						const sessionsOpen = isOpen(`sessions:${item.hostId}`);
 						const status = item.status === "connected" ? "Connected"
 							: item.status === "connecting" ? "Connecting…"
 							: item.failureReason === "restart" ? "Reconnecting after update"
@@ -446,9 +495,9 @@ export function ThinSidebar(props: Props) {
 														onOpen={() => props.onArtifacts?.(STANDALONE_WORKSPACE_ID, item.hostId)} disabled={item.status !== "connected"} label={`Standalone artifacts on ${item.label}`} />
 												</SidebarMenuSubItem></SidebarMenuSub></SidebarMenuItem>
 												{scratchpads.map((workspace) => <SidebarMenuItem key={workspace.id}>
-													<SidebarMenuSub className="mx-0 border-0 px-0"><ProjectSessions
+													<SidebarMenuSub className="mx-0 border-0 px-0"><ProjectSessions scope={JSON.stringify([item.hostId, workspace.id])} choices={collapsed} toggle={toggle}
                                                         sessions={workspace.sessions} searching={Boolean(query)}
-                                                        selectedId={workspace.hostId === activeHostId ? activeSessionId : undefined}
+                                                        selectedId={workspace.hostId === activeHostId && (!activeProjectId || workspace.id === activeProjectId) ? activeSessionId : undefined}
                                                         renderSession={(session, children) => renderSession(workspace, session, children)}
                                                     /></SidebarMenuSub>
 												</SidebarMenuItem>)}
@@ -512,6 +561,12 @@ function RemoteSessionRow({
 	onOpen: () => void;
 }) {
 	const markRead = useSessionReadStore((state) => state.markRead);
+	const row = useRef<HTMLButtonElement>(null);
+	// Follow a deliberate selection or move, without jumping during ordinary
+	// activity updates while someone is reading a different part of the list.
+	useLayoutEffect(() => {
+		if (active) row.current?.scrollIntoView?.({ block: "nearest" });
+	}, [active, session.taskGroupId, session.taskLifecycle]);
 	const indicator = session.hasActiveTaskAgent ? "working" : getSessionRowIndicator(session);
 	const dot = getSessionStatusDotView(session);
 	const orchestrator = session.kind === "orchestrator";
@@ -525,6 +580,7 @@ function RemoteSessionRow({
 			<ContextMenuTrigger asChild>
 			<button
 				type="button"
+				ref={row}
 				aria-label={session.title}
                 title={session.title}
                 aria-description={orchestrator ? undefined : `Task type: ${taskTypeLabels[session.taskType ?? "implementation"]}`}

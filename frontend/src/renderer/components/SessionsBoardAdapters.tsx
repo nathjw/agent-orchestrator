@@ -113,6 +113,7 @@ export function sessionsBoardLabels(t: TFunction): BoardColumnLabels {
 }
 
 export function BoardSessionCardAdapter({
+	groupName,
 	memory,
 	memoryTone,
 	onOpen,
@@ -121,6 +122,7 @@ export function BoardSessionCardAdapter({
 	onTerminate,
 	session,
 }: {
+	groupName?: string;
 	/** Live reading of the session's process tree, for the card's resource chip. */
 	memory?: SessionMemoryReading;
 	/** Colour for the chip; neutral unless this card is part of the fix. */
@@ -134,6 +136,7 @@ export function BoardSessionCardAdapter({
 }) {
 	return (
 		<DesktopSessionCard
+			groupName={groupName}
 			memory={memory}
 			memoryTone={memoryTone}
 			onOpen={onOpen}
@@ -221,6 +224,7 @@ export function ArchivedSessionCardAdapter({
 }
 
 function DesktopSessionCard({
+	groupName,
 	action,
 	branchAction,
 	compact = false,
@@ -239,6 +243,7 @@ function DesktopSessionCard({
 	session,
 	still = false,
 }: {
+	groupName?: string;
 	action?: ReactNode;
 	branchAction?: ReactNode;
 	compact?: boolean;
@@ -330,7 +335,12 @@ function DesktopSessionCard({
 
 	const card = (
 		<SessionCardView
-            tag={<TaskTypeBadge type={session.taskType} />}
+			tag={<>
+				<TaskTypeBadge type={session.taskType} />
+				{groupName && <span className="ml-2 truncate text-xs font-medium text-muted-foreground" title={groupName}>
+					{groupName}
+				</span>}
+			</>}
 			pullRequests={prGroups.stacks.length > 0 ? <TaskPRStacks groups={prGroups} compact /> : undefined}
 			action={action}
 			artifacts={

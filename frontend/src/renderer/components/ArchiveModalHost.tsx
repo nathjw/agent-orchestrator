@@ -1,3 +1,6 @@
+import { useTranslation } from "react-i18next";
+import { useTaskGroups } from "./TaskGroups";
+import { inTaskGroup } from "../lib/board-filters";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -28,9 +31,13 @@ export function ArchiveModalHost() {
 
 function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalRequest }) {
 	const navigate = useNavigate();
-	const { hostId, projectId } = request;
+	const { t } = useTranslation();
+	const { hostId, projectId, group } = request;
 	const connectedHosts = useConnectedHosts();
 	const connected = !hostId || connectedHosts.includes(hostId);
+	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", open && connected && Boolean(group));
+	const groupName = group === undefined ? undefined : group === "" ? t("taskGroup.none")
+		: catalog.data?.find(entry => entry.id === group)?.name ?? t("taskGroup.unavailable");
 	// Enabled and subscribed only while open. This stays mounted after the first
 	// open, and an enabled observer would keep the cloud lists' own poll timers
 	// (5 s, 15 s) running beside the shell's for the rest of the app's life.
@@ -40,8 +47,9 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 
 	const liveSessions = useMemo(() => {
 		const scoped = projectId ? (workspaces ?? []).filter((workspace) => workspace.id === projectId) : workspaces ?? [];
-		return archivedNewestFirst(scoped);
-	}, [projectId, workspaces]);
+		const rows = archivedNewestFirst(scoped);
+		return group === undefined ? rows : rows.filter(row => inTaskGroup(row, group));
+	}, [projectId, workspaces, group]);
 	// Closing keeps the last list on screen: disabled, the cloud part of the
 	// workspace list can drop out, and the exit animation would show it empty.
 	const shownSessionsRef = useRef(liveSessions);
@@ -85,13 +93,14 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 		<SessionArchiveModal
 			connected={connected}
 			hostId={hostId}
+			groupName={groupName}
 			initialQuery={request.query}
 			onCloseAutoFocus={onCloseAutoFocus}
 			onOpenChange={onOpenChange}
 			onOpenSession={openSession}
 			open={open}
 			requestId={request.nonce}
-			resetKey={refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" })}
+			resetKey={JSON.stringify([refKey({ host: hostId ?? LOCAL_HOST, id: projectId ?? "all" }), group])}
 			sessions={sessions}
 		/>
 	);
