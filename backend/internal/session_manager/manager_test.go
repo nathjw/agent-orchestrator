@@ -137,6 +137,12 @@ func (f *fakeStore) GetSessionByClientRequestID(_ context.Context, id string) (d
 	}
 	return domain.SessionRecord{}, false, nil
 }
+func (f *fakeStore) ParkQueuedTUI(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error {
+	rec := f.sessions[id]
+	rec.Metadata, rec.Activity.State, rec.UpdatedAt = metadata, domain.ActivityExited, now
+	f.sessions[id] = rec
+	return f.CommitClientRequestSession(ctx, id)
+}
 func (f *fakeStore) CommitClientRequestSession(_ context.Context, id domain.SessionID) error {
 	rec := f.sessions[id]
 	rec.ClientRequestCommitted = true

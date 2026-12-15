@@ -638,6 +638,12 @@ func TestTaskGroupRootSpawnAndArchiveKeepSiblingIndependent(t *testing.T) {
 }
 
 func TestRelatedTaskWorkspaceFailureAllowsSameRequestRetry(t *testing.T) {
+	t.Run("unlimited", func(t *testing.T) { checkRelatedRetry(t, nil) })
+	cap := int64(50)
+	t.Run("capped", func(t *testing.T) { checkRelatedRetry(t, &cap) })
+}
+
+func checkRelatedRetry(t *testing.T, limit *int64) {
 	ctx := t.Context()
 	m, st, _, ids, _ := archiveChatFixture(t)
 	close(st.proceed)
@@ -645,8 +651,15 @@ func TestRelatedTaskWorkspaceFailureAllowsSameRequestRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ref := domain.TaskGroupRef{ID: group.ID, Revision: group.Revision}
+	if limit != nil {
+		if err := st.SetTaskGroupLimit(ctx, "mer", ref, limit); err != nil {
+			t.Fatal(err)
+		}
+		ref.Revision++
+	}
 	cfg := ports.SpawnConfig{ProjectID: "mer", Harness: domain.HarnessCodex, Kind: domain.KindWorker, RequestedMode: domain.SessionModeChat,
-		ClientRequestID: "related", ClientRequestHash: "related-hash", TaskGroup: &domain.TaskGroupLaunch{Group: domain.TaskGroupRef{ID: group.ID, Revision: 1}, IncludeTaskID: ids[0]}}
+		ClientRequestID: "related", ClientRequestHash: "related-hash", TaskGroup: &domain.TaskGroupLaunch{Group: ref, IncludeTaskID: ids[0]}}
 	m.workspace = &fakeWorkspace{createErr: ports.ErrWorkspaceBranchCheckedOutElsewhere}
 	if _, _, _, err = m.Spawn(ctx, cfg); !errors.Is(err, ports.ErrWorkspaceBranchCheckedOutElsewhere) {
 		t.Fatal(err)
@@ -737,5 +750,115 @@ func checkPreparedDocumentRetry(t *testing.T, deleteSource bool) {
 	data, err := os.ReadFile(filepath.Join(rec.Metadata.WorkspacePath, paths[0]))
 	if err != nil || string(data) != "plan draft" {
 		t.Fatal(string(data), err)
+	}
+}
+
+type breachWorkspace struct {
+	*fakeWorkspace
+	breach func()
+}
+
+func (w *breachWorkspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
+	ws, err := w.fakeWorkspace.Create(ctx, cfg)
+	w.breach()
+	return ws, err
+}
+
+func TestGroupBudgetDuringQueuedTUIProvisioning(t *testing.T) {
+	ctx := t.Context()
+	m, st, _, _, _ := archiveChatFixture(t)
+	close(st.proceed)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := st.CreateTaskGroup(ctx, "mer", "Queued", "queued")
+	check(err)
+	ref := domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}
+	now := time.Now()
+	peer, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI,
+		Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: now, UpdatedAt: now,
+		InitialTaskGroup: &domain.TaskGroupLaunch{Group: ref},
+	})
+	check(err)
+	conv, err := st.CreateConversation(ctx, "peer", domain.ConversationScopeSession, "mer", peer.ID, now)
+	check(err)
+	limit := int64(1)
+	check(st.SetTaskGroupLimit(ctx, "mer", ref, &limit))
+	ref.Revision++
+	check(st.EnsureWorkQueue(ctx, "mer", "one", now))
+	_, err = st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: "tui", CreationHash: "hash", ProjectID: "mer", LaneID: "one", Prompt: "Start", TaskGroupChange: &ref,
+		Settings: domain.WorkQueueSettings{Mode: domain.SessionModeTUI, Lead: domain.RoleOverride{
+			Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "fixture", Permissions: domain.PermissionModeAuto},
+		}}, CreatedAt: now,
+	})
+	check(err)
+	queue, _, err := st.GetWorkQueue(ctx, "mer")
+	check(err)
+	_, err = st.SetWorkQueueRunning(ctx, "mer", queue.Revision, true, "ready", now)
+	check(err)
+	if _, ok, err := st.ClaimWorkQueueItem(ctx, "mer", "attempt", "dispatch", now); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	ws := &breachWorkspace{fakeWorkspace: &fakeWorkspace{path: t.TempDir()}, breach: func() {
+		amount := 1.0
+		check(st.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{
+			ID: "late", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(peer.ID),
+			Harness: domain.HarnessCodex, ControllerGeneration: "gen", SampledAt: now, CostReported: true,
+			Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"},
+		}))
+	}}
+	m.workspace = ws
+	cfg := ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex, RequestedMode: domain.SessionModeTUI,
+		ClientRequestID: "work:queue-lead-tui", ClientRequestHash: "same", TaskGroup: &domain.TaskGroupLaunch{Group: ref, SavedAssignment: true}}
+	_, _, _, err = m.Spawn(ctx, cfg)
+	if !errors.Is(err, domain.ErrTaskCostLimitReached) {
+		t.Fatalf("spawn: %v", err)
+	}
+	lead, found, err := st.GetSessionByClientRequestID(ctx, cfg.ClientRequestID)
+	check(err)
+	rt := m.runtime.(*fakeRuntime)
+	if !found || !lead.ClientRequestCommitted || lead.Metadata.WorkspacePath != ws.path || lead.Activity.State != domain.ActivityExited || ws.destroyed != 0 || rt.created != 0 {
+		t.Fatalf("unresumable lead %s committed=%v path=%q activity=%s destroyed=%d launches=%d", lead.ID, lead.ClientRequestCommitted, lead.Metadata.WorkspacePath, lead.Activity.State, ws.destroyed, rt.created)
+	}
+	item, ok, err := st.GetWorkQueueItem(ctx, "tui")
+	if err != nil || !ok || item.Phase != "paused" || item.Attempt != "attempt" || item.RuntimeFailures != 0 {
+		t.Fatal("lost queue reservation", item.Phase, item.Attempt, item.RuntimeFailures, err)
+	}
+	for _, id := range []domain.SessionID{lead.ID, peer.ID} {
+		results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: id})
+		check(err)
+		for _, result := range results {
+			check(result.Err)
+		}
+		b, err := st.ShutdownBudget(ctx, id)
+		check(err)
+		check(st.ConfirmTaskCostStop(ctx, b))
+	}
+	refresh := func() {
+		costs, err := st.TaskGroupCosts(ctx, "mer", g.ID)
+		check(err)
+		ref.Revision = costs[0].Revision
+	}
+	refresh()
+	check(st.SetTaskGroupLimit(ctx, "mer", ref, nil))
+	if _, err := m.ResumeAgentWithMode(ctx, lead.ID); !errors.Is(err, domain.ErrTaskAgentReadOnly) || rt.created != 0 {
+		t.Fatal("expected resume admission to remain closed", err)
+	}
+	refresh()
+	check(st.ResumeTaskGroup(ctx, "mer", ref))
+	if rt.created != 0 {
+		t.Fatal("spontaneous launch")
+	}
+	_, err = m.ResumeAgentWithMode(ctx, lead.ID)
+	check(err)
+	same, _, _, err := m.Spawn(ctx, cfg)
+	check(err)
+	if same.ID != lead.ID || rt.created != 1 || ws.createCount != 1 {
+		t.Fatal("duplicate lead or workspace", same.ID, rt.created, ws.createCount)
 	}
 }

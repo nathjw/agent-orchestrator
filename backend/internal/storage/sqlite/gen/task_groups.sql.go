@@ -452,6 +452,33 @@ func (q *Queries) RecordBudgetStoppedAgents(ctx context.Context, arg RecordBudge
 	return err
 }
 
+const relatedTaskJoins = `-- name: RelatedTaskJoins :many
+SELECT task_id FROM task_group_memberships WHERE joined_by_seed=?
+`
+
+func (q *Queries) RelatedTaskJoins(ctx context.Context, joinedBySeed sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, relatedTaskJoins, joinedBySeed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var task_id string
+		if err := rows.Scan(&task_id); err != nil {
+			return nil, err
+		}
+		items = append(items, task_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseGroupLimit = `-- name: ReleaseGroupLimit :exec
 UPDATE task_groups SET cost_held=FALSE,revision=revision+1,
  resume_required=EXISTS(SELECT 1 FROM task_group_stops WHERE group_id=task_groups.id)
@@ -516,21 +543,6 @@ func (q *Queries) RequestGroupStops(ctx context.Context, id string) error {
 	return err
 }
 
-const resolveGroupNotice = `-- name: ResolveGroupNotice :exec
-UPDATE notifications SET resolved_at=?1
-WHERE source_key='group-cost:'||CAST(?2 AS TEXT) AND resolved_at IS NULL
-`
-
-type ResolveGroupNoticeParams struct {
-	Now      sql.NullTime
-	BreachID string
-}
-
-func (q *Queries) ResolveGroupNotice(ctx context.Context, arg ResolveGroupNoticeParams) error {
-	_, err := q.db.ExecContext(ctx, resolveGroupNotice, arg.Now, arg.BreachID)
-	return err
-}
-
 const resumeGroup = `-- name: ResumeGroup :execrows
 UPDATE task_groups SET resume_required=FALSE,revision=revision+1
 WHERE project_id=? AND id=? AND revision=? AND NOT cost_held AND resume_required
@@ -585,11 +597,16 @@ func (q *Queries) ReviewUsageOwner(ctx context.Context, id int64) (string, error
 const rollbackRelatedTaskJoin = `-- name: RollbackRelatedTaskJoin :exec
 UPDATE task_group_memberships
 SET group_id=NULL, joined_by_seed=NULL, rolled_back_revision=revision, revision=prior_revision
-WHERE joined_by_seed=? AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=task_group_memberships.group_id AND (g.max_cost_usd IS NOT NULL OR g.cost_held OR g.resume_required))
+WHERE joined_by_seed=? AND task_id=?
 `
 
-func (q *Queries) RollbackRelatedTaskJoin(ctx context.Context, joinedBySeed sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, rollbackRelatedTaskJoin, joinedBySeed)
+type RollbackRelatedTaskJoinParams struct {
+	JoinedBySeed sql.NullString
+	TaskID       string
+}
+
+func (q *Queries) RollbackRelatedTaskJoin(ctx context.Context, arg RollbackRelatedTaskJoinParams) error {
+	_, err := q.db.ExecContext(ctx, rollbackRelatedTaskJoin, arg.JoinedBySeed, arg.TaskID)
 	return err
 }
 

@@ -305,6 +305,7 @@ func (s *Store) ConfirmTaskMemberStopped(ctx context.Context, member domain.Task
 // CommitTaskOperation atomically verifies evidence, changes lifecycle and releases ownership.
 func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int64, now time.Time) (domain.TaskWorkflow, error) {
 	var result domain.TaskWorkflow
+	var blocked bool
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
 		if op.Phase != string(domain.TaskOperationCommitting) {
 			return errors.New("task operation is not committing")
@@ -329,6 +330,23 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			}
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
+			}
+			if op.Command == string(domain.TaskComplete) {
+				// A sibling can breach after reservation. Once every generation
+				// is confirmed stopped, retire just this completion attempt so
+				// the budget owner can collect its own shutdown evidence. Keep
+				// uncertain stops in recovery and leave the task lifecycle open.
+				blocked, err = q.TaskCostBlocked(ctx, domain.SessionID(op.TaskID))
+				if err != nil {
+					return err
+				}
+				if blocked {
+					_, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{
+						ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed),
+						Error: domain.ErrTaskCostLimitReached.Error(), UpdatedAt: now,
+					})
+					return err
+				}
 			}
 			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
 				if op.Command == string(domain.TaskHold) {
@@ -413,6 +431,9 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		}
 		return reviewWorkflow(ctx, q, &result)
 	})
+	if err == nil && blocked {
+		return result, domain.ErrTaskCostLimitReached
+	}
 	return result, err
 }
 

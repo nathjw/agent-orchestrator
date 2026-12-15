@@ -378,3 +378,70 @@ func TestGroupBudgetUsageUnavailableStillStops(t *testing.T) {
 		t.Fatal("recovery did not wait for a person", b, err)
 	}
 }
+
+type budgetEvents struct{ events []domain.NotificationEvent }
+
+func (p *budgetEvents) Publish(_ context.Context, event domain.NotificationEvent) error {
+	p.events = append(p.events, event)
+	return nil
+}
+
+func TestGroupBudgetResolutionPublished(t *testing.T) {
+	for _, scanner := range []bool{false, true} {
+		t.Run(fmt.Sprint("scanner=", scanner), func(t *testing.T) {
+			s, p := queueFixture(t)
+			ctx := t.Context()
+			g := testGroup(t, s, p, "Notice")
+			rec := sampleRecord(string(p))
+			rec.InitialTaskGroup = &domain.TaskGroupLaunch{Group: g}
+			_, err := s.CreateSession(ctx, rec)
+			mustNoError(t, err)
+			zero := int64(0)
+			mustNoError(t, s.SetTaskGroupLimit(ctx, p, g, &zero))
+			pub := &budgetEvents{}
+			svc := taskbudget.Service{Store: s, Notifications: notify.New(notify.Deps{Store: s, Publisher: pub}), Stop: func(context.Context, domain.SessionID) error { return nil }}
+			scan := func() { mustNoError(t, svc.Reconcile(ctx)); mustNoError(t, svc.Wait(ctx)) }
+			if !scanner {
+				scan()
+			}
+			costs, err := s.TaskGroupCosts(ctx, p, g.ID)
+			mustNoError(t, err)
+			g.Revision = costs[0].Revision
+			mustNoError(t, s.SetTaskGroupLimit(ctx, p, g, nil))
+			scan()
+			scan()
+			scan()
+			if len(pub.events) != 2 || pub.events[0].Kind != domain.NotificationCreated || pub.events[1].Kind != domain.NotificationResolved || pub.events[0].Record.ID != pub.events[1].Record.ID || !pub.events[1].Record.Resolved() {
+				t.Fatalf("unexpected events: %+v", pub.events)
+			}
+		})
+	}
+}
+
+func TestGroupBudgetSeedRollbackPreservesLateCharge(t *testing.T) {
+	s, source, conv := seededChatConversation(t)
+	ctx, p := t.Context(), source.ProjectID
+	g := testGroup(t, s, p, "Feature")
+	limit := int64(50)
+	mustNoError(t, s.SetTaskGroupLimit(ctx, p, g, &limit))
+	g.Revision++
+	seed := sampleRecord(string(p))
+	seed.Metadata = domain.SessionMetadata{}
+	seed.InitialTaskGroup = &domain.TaskGroupLaunch{Group: g, IncludeTaskID: source.ID}
+	row, err := s.CreateSession(ctx, seed)
+	mustNoError(t, err)
+	amount := 1.0
+	mustNoError(t, s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{
+		ID: "late", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(source.ID),
+		Harness: domain.HarnessClaudeCode, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true,
+		Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"},
+	}))
+	if deleted, err := s.DeleteSession(ctx, row.ID); err != nil || !deleted {
+		t.Fatal(deleted, err)
+	}
+	costs, err := s.TaskGroupCosts(ctx, p, g.ID)
+	mustNoError(t, err)
+	if costs[0].TaskCount != 1 || costs[0].Tasks[0].TaskID != source.ID || costs[0].ReportedCostUSD == nil || *costs[0].ReportedCostUSD != 1 {
+		t.Fatal("source charge lost", costs)
+	}
+}

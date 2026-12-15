@@ -27,10 +27,13 @@ ON CONFLICT(task_id) DO UPDATE SET
     group_id=excluded.group_id, joined_by_seed=excluded.joined_by_seed,
     prior_revision=revision, revision=max(revision,rolled_back_revision)+1;
 
+-- name: RelatedTaskJoins :many
+SELECT task_id FROM task_group_memberships WHERE joined_by_seed=?;
+
 -- name: RollbackRelatedTaskJoin :exec
 UPDATE task_group_memberships
 SET group_id=NULL, joined_by_seed=NULL, rolled_back_revision=revision, revision=prior_revision
-WHERE joined_by_seed=? AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=task_group_memberships.group_id AND (g.max_cost_usd IS NOT NULL OR g.cost_held OR g.resume_required));
+WHERE joined_by_seed=? AND task_id=?;
 
 -- Membership is unique per root. Queue entries and task policy rows are
 -- deliberately absent, including for tasks with no budget or usage yet.
@@ -90,10 +93,6 @@ SELECT * FROM task_groups g WHERE g.cost_held AND NOT EXISTS
 
 -- name: GroupNoticeCurrent :one
 SELECT EXISTS(SELECT 1 FROM task_groups WHERE cost_held AND 'group-cost:'||breach_id=CAST(sqlc.arg(source_key) AS TEXT));
-
--- name: ResolveGroupNotice :exec
-UPDATE notifications SET resolved_at=sqlc.arg(now)
-WHERE source_key='group-cost:'||CAST(sqlc.arg(breach_id) AS TEXT) AND resolved_at IS NULL;
 
 -- name: GroupBlocked :one
 SELECT EXISTS(SELECT 1 FROM task_groups WHERE id=? AND (cost_held OR resume_required));

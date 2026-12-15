@@ -357,6 +357,7 @@ type Store interface {
 	CreateClientRequestSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
 	CommitClientRequestSession(ctx context.Context, id domain.SessionID) error
+	ParkQueuedTUI(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error
 	UpdateSession(ctx context.Context, rec domain.SessionRecord) error
 	UpdateSessionModel(ctx context.Context, id domain.SessionID, model string) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
@@ -1771,6 +1772,18 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		}
 	}
 	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		if errors.Is(err, domain.ErrTaskCostLimitReached) && cfg.TaskGroup != nil && cfg.TaskGroup.SavedAssignment {
+			// The queue already owns this identity. Preserve the prepared
+			// workspace for manual resume without accepting any initial input.
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			defer cancel()
+			meta := domain.SessionMetadata{WorkspacePath: ws.Path, WorkspaceRepoPath: ws.RepoPath,
+				Branch: ws.Branch, Model: resolvedModelForMetadata(cfg.Harness, agentConfig, adapterConfig), Effort: agentConfig.Effort}
+			if projectKind == domain.ProjectKindSingleRepo {
+				meta.DiffBaseSHA, meta.DiffBaseRef = resolveSpawnDiffBase(cleanupCtx, ws.Path, ws.BaseRef)
+			}
+			return domain.SessionRecord{}, 0, 0, errors.Join(err, m.store.ParkQueuedTUI(cleanupCtx, id, cfg.ClientRequestID, meta, m.clock()))
+		}
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 		return domain.SessionRecord{}, 0, 0, err
 	}
@@ -3904,7 +3917,14 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 			return RestoreResult{}, fmt.Errorf("resume agent %s: hibernation state changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec, false)
+	// An interrupted queue reservation may own a ready workspace without
+	// ever having launched. Only its first explicit resume can start a
+	// promptless TUI. Every successful terminal launch records a launch ID.
+	firstQueueLaunch := mode == domain.SessionModeTUI && rec.ClientRequestCommitted &&
+		strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-") &&
+		rec.Metadata.RuntimeLaunchID == "" && rec.Metadata.RuntimeHandleID == "" &&
+		rec.Metadata.AgentSessionID == "" && rec.Metadata.Prompt == "" && !rec.NeedsImportResume()
+	result, err = m.resumeAgentRecordWithReservedGeneration(ctx, "resume agent", rec, firstQueueLaunch, false, "")
 	return result, err
 }
 

@@ -427,6 +427,18 @@ func notificationsFromGen(rows []gen.Notification) []domain.NotificationRecord {
 	return out
 }
 
+func (s *Store) ResolveReleasedGroupNotices(ctx context.Context, at time.Time) ([]domain.NotificationRecord, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.ResolveReleasedGroupNotices(ctx, nullTime(at))
+	if err != nil {
+		return nil, err
+	}
+	return notificationsFromGen(rows), nil
+}
+
 func (s *Store) ResolveTaskBudgetNotices(ctx context.Context, id domain.SessionID, at time.Time) ([]domain.NotificationRecord, error) {
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return nil, err

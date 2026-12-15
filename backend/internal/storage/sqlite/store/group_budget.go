@@ -50,10 +50,9 @@ func observeGroup(ctx context.Context, q *gen.Queries, g gen.TaskGroup) error {
 	if !g.CostHeld || cost.PendingStops > 0 {
 		return nil
 	}
-	if err = q.ReleaseGroupLimit(ctx, g.ID); err != nil {
-		return err
-	}
-	return q.ResolveGroupNotice(ctx, gen.ResolveGroupNoticeParams{BreachID: g.BreachID, Now: sql.NullTime{Valid: true, Time: time.Now().UTC()}})
+	// The notification manager resolves released breaches after commit so
+	// subscribers receive the same event as for other lifecycle resolutions.
+	return q.ReleaseGroupLimit(ctx, g.ID)
 }
 
 func observeOwnerGroup(ctx context.Context, q *gen.Queries, kind, id string) error {

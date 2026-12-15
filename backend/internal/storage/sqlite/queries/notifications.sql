@@ -223,6 +223,15 @@ SET dismissed_at = CURRENT_TIMESTAMP,
 WHERE id = ?
   AND dismissed_at IS NULL;
 
+-- A correction can commit before the last stop, or a new breach can
+-- supersede the old one before publication. Match the exact active breach.
+-- name: ResolveReleasedGroupNotices :many
+UPDATE notifications SET resolved_at=?
+WHERE resolved_at IS NULL AND type='needs_input' AND source_key LIKE 'group-cost:%'
+AND NOT EXISTS (SELECT 1 FROM task_groups g WHERE g.cost_held
+ AND notifications.source_key='group-cost:'||g.breach_id)
+RETURNING *;
+
 -- name: ResolveTaskBudgetNotices :many
 UPDATE notifications SET resolved_at=sqlc.arg(resolved_at)
 WHERE session_id=sqlc.arg(session_id) AND source_key LIKE 'task-cost:%' AND resolved_at IS NULL

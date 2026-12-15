@@ -89,6 +89,11 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		s.dispatch(ctx, b.TaskID)
 	}
 	if s.Notifications != nil {
+		// Both policy edits and scanner-confirmed shutdowns can release a
+		// breach. Resolve only committed releases under the publication barrier.
+		err = errors.Join(err, s.Notifications.Resolve(ctx, ports.NotificationResolution{
+			Type: domain.NotificationNeedsInput, ReleasedGroupBudgets: true,
+		}))
 		notices, readErr := s.Store.GroupCostNotices(ctx)
 		err = errors.Join(err, readErr)
 		for _, notice := range notices {
