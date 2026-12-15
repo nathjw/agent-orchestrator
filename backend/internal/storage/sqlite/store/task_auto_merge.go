@@ -38,7 +38,7 @@ func (s *Store) TaskAutoMerge(ctx context.Context, id domain.SessionID) (domain.
 			state = "off"
 		} else if i.Outcome == "completed" {
 			state = "merged"
-		} else if i.CancelRequested || i.Phase == "blocked" || i.Phase == "paused" || i.Phase == "stopping" {
+		} else if i.Outcome == "cancelled" || i.CancelRequested || i.Phase == "blocked" || i.Phase == "paused" || i.Phase == "stopping" {
 			state = "blocked"
 		}
 		return domain.TaskAutoMerge{TaskID: id, Enabled: i.Settings.AutoMerge, Revision: i.Revision, Owner: "queue", State: state, Reason: reason}, nil

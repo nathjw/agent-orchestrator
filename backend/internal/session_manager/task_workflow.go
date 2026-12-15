@@ -26,10 +26,10 @@ func (m *Manager) ApplyTaskCommand(ctx context.Context, request taskworkflow.Req
 	if rec.TaskParentID != "" {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
-	// Releasing a task hold changes lifecycle only. A retained queue pause must
-	// keep fencing execution, but cannot prevent the release needed for queue
-	// restoration to discard that pause without replaying interrupted work.
-	if request.Command == domain.TaskReopen && rec.WorkQueueHeld {
+	// Both workflow Reopen and Resume require explicit recovery authority
+	// from the HTTP boundary. A command reason never grants it.
+	if request.Command == domain.TaskReopen && rec.WorkQueueHeld &&
+		(!rec.WorkQueueCancelled || !taskworkflow.CancelledLeadReopen(ctx, rec.ID)) {
 		return domain.TaskWorkflow{}, domain.ErrTaskAgentReadOnly
 	}
 	if (request.Command == domain.TaskReopen || request.Command == domain.TaskReleaseHold) && (rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending) {
@@ -303,7 +303,8 @@ func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) 
 	if rec.Kind == domain.KindOrchestrator {
 		return nil
 	}
-	if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending || rec.WorkQueueHeld {
+	recoverLead := rec.WorkQueueCancelled && taskworkflow.CancelledLeadReopen(ctx, id)
+	if rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending || rec.WorkQueueHeld && !recoverLead {
 		return domain.ErrTaskAgentReadOnly
 	}
 	task, err := m.taskState(ctx, id)
@@ -315,9 +316,12 @@ func (m *Manager) ReopenTaskForResume(ctx context.Context, id domain.SessionID) 
 		if task.Operation != nil {
 			return domain.ErrTaskOperationActive
 		}
-		return nil
-	case domain.TaskArchived:
-		return domain.ErrTaskExecutionClosed
+		if !recoverLead {
+			return nil
+		}
+		// An open task can still have a cancelled assignment. Use the same
+		// revision-checked operation without starting another delivery epoch.
+		fallthrough
 	case domain.TaskCompleted:
 		_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: task.TaskID, RequestID: uuid.NewString(), Command: domain.TaskReopen, Reason: "explicit_resume", ExpectedRevision: task.Revision})
 		return err

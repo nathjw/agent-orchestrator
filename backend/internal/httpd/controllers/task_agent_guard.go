@@ -7,8 +7,10 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 // TaskAgentMutationGuard covers the whole session API, including commands owned
@@ -88,8 +90,8 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 				return
 			}
 			// Closed task input must not prevent explicit lifecycle commands.
-			// Resume still respects queue/agent holds; only completion's execution
-			// fence can be reopened here. The workflow validates the transition.
+			// Only a human Resume or Reopen can release a settled cancellation.
+			// The workflow checks the decoded command before using this scope.
 			// Delivery must reach its atomic saved-receipt check even after a
 			// hold or completion. New deliveries still validate lifecycle, cost,
 			// queue, stop and pause guards in the store before writing evidence.
@@ -103,9 +105,16 @@ func (c *SessionsController) TaskAgentMutationGuard(next http.Handler) http.Hand
 					envelope.WriteError(w, r, readErr)
 					return
 				}
-				resumeHeld := len(parts) == 5 && parts[4] == "resume-agent" && (rec.WorkQueueHeld || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
+				resume := len(parts) == 5 && parts[4] == "resume-agent"
+				workflow := len(parts) == 5 && parts[4] == "workflow"
+				recoverLead := (resume || workflow) && rec.WorkQueueCancelled && !rec.TaskCostLimitReached &&
+					!caller.HasAgentScope(r.Context()) && caller.From(r.Context()) == ""
+				resumeHeld := resume && (rec.WorkQueueHeld && !recoverLead || rec.TaskAgentLocked || rec.TaskAgentArchived || rec.TaskAgentStopPending)
 				closedReview := rec.IsTerminated || rec.TaskLifecycle == domain.TaskArchived || rec.TaskLifecycle == domain.TaskCompleted
 				if rec.TaskParentID == "" && rec.Kind == domain.KindWorker && (!archiveReview || closedReview) && !resumeHeld && (!deleteHistory || !rec.WorkQueueHeld) {
+					if recoverLead {
+						r = r.WithContext(taskworkflow.WithCancelledLeadReopen(r.Context(), rec.ID))
+					}
 					next.ServeHTTP(w, r)
 					return
 				}

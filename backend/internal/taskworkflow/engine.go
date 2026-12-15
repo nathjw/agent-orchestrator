@@ -41,6 +41,19 @@ type Effects interface {
 	StopMember(context.Context, domain.TaskOperation, domain.TaskStoppedMember) error
 }
 
+type cancelledLeadKey struct{}
+
+// WithCancelledLeadReopen binds explicit recovery to a single cancelled lead.
+// Ordinary runtime wakes and queue restoration must never opt in.
+func WithCancelledLeadReopen(ctx context.Context, id domain.SessionID) context.Context {
+	return context.WithValue(ctx, cancelledLeadKey{}, id)
+}
+
+// CancelledLeadReopen reports whether this request may release the lead.
+func CancelledLeadReopen(ctx context.Context, id domain.SessionID) bool {
+	return id != "" && ctx.Value(cancelledLeadKey{}) == id
+}
+
 // Request binds an explicit command to a task revision and retry identity.
 type Request struct {
 	TaskID           domain.SessionID

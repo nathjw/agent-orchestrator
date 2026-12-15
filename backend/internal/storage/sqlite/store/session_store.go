@@ -1302,6 +1302,8 @@ func (s *Store) GetSession(ctx context.Context, id domain.SessionID) (domain.Ses
 		}
 		if found {
 			rec.WorkQueueOwned = true
+			rec.WorkQueueCancelled = item.CancelRequested && item.State == "completed" && item.Phase == "completed" &&
+				item.Outcome == "cancelled" && item.LeadSessionID == rec.ID
 			queue, _, err := s.GetWorkQueue(ctx, item.ProjectID)
 			if err != nil {
 				return domain.SessionRecord{}, false, err

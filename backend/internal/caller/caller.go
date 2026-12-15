@@ -54,6 +54,12 @@ func WithAgentScope(ctx context.Context, session, project string) context.Contex
 	return context.WithValue(ctx, agentScopeKey{}, agentScope{session, project})
 }
 
+// HasAgentScope identifies the agent transport even without a caller header.
+func HasAgentScope(ctx context.Context) bool {
+	_, ok := ctx.Value(agentScopeKey{}).(agentScope)
+	return ok
+}
+
 // AgentScopeMatches verifies transport identity independently of caller headers.
 func AgentScopeMatches(ctx context.Context, session, project string) bool {
 	scope, ok := ctx.Value(agentScopeKey{}).(agentScope)

@@ -2,17 +2,21 @@ package controllers
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/coordination"
 	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	workqueuesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/workqueue"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -173,5 +177,75 @@ func TestWorkQueuePublicResumeWaitsForCapturedOwnerRestoration(t *testing.T) {
 	completed, _, err := st.GetWorkQueueItem(t.Context(), item.ID)
 	if err != nil || completed.State != "completed" || completed.Outcome != "completed" || !completed.CompletedAt.Equal(now) {
 		t.Error("pause/resume rewrote successful history", completed, err)
+	}
+}
+
+func TestCancelledQueueLeadWorkflowReopenRequiresHumanRequest(t *testing.T) {
+	ctx := t.Context()
+	st := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := st.UpsertProject(ctx, domain.ProjectRecord{ID: "p", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureWorkQueue(ctx, "p", "lane", now); err != nil {
+		t.Fatal(err)
+	}
+	item, err := st.CreateWorkQueueItem(ctx, domain.WorkQueueItem{
+		ID: "cancelled", CreationHash: "hash", ProjectID: "p", LaneID: "lane", Prompt: "Test", CreatedAt: now,
+		Settings: domain.WorkQueueSettings{Mode: domain.SessionModeChat, Lead: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "test", Permissions: domain.PermissionModeAuto}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lead, err := st.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "p", Kind: domain.KindWorker, Mode: domain.SessionModeChat, ClientRequestID: "work:" + domain.WorkQueueLeadRequestID(item.ID),
+		Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item.State, item.Phase, item.Outcome = "completed", "completed", "cancelled"
+	item.LeadSessionID, item.CompletedAt, item.CancelRequested = lead.ID, &now, true
+	if err := st.UpdateWorkQueueItem(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	manager := sessionmanager.New(sessionmanager.Deps{Store: st, DataDir: t.TempDir()})
+	svc := sessionsvc.NewWithDeps(sessionsvc.Deps{Store: st, Manager: manager})
+	c := SessionsController{Svc: svc}
+	r := chi.NewRouter()
+	r.Use(caller.Middleware, c.TaskAgentMutationGuard)
+	r.Route("/api/v1", c.Register)
+	task, err := svc.TaskWorkflow(ctx, lead.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"command":"reopen","requestId":"reopen-lead","expectedRevision":%d}`, task.Revision)
+	for _, tc := range []struct {
+		name                    string
+		scoped, header, allowed bool
+	}{
+		{"scoped agent", true, true, false},
+		{"scope without header", true, false, false},
+		{"session caller", false, true, false},
+		{"manual reopen", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+string(lead.ID)+"/workflow", strings.NewReader(body))
+			if tc.scoped {
+				req = req.WithContext(caller.WithAgentScope(req.Context(), "orchestrator", "p"))
+			}
+			if tc.header {
+				req.Header.Set(caller.Header, "orchestrator")
+			}
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if tc.allowed && w.Code != http.StatusOK || !tc.allowed && (w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "TASK_AGENT_READ_ONLY")) {
+				t.Errorf("reopen status=%d body=%s", w.Code, w.Body.String())
+			}
+			got, found, err := st.GetWorkQueueItem(ctx, item.ID)
+			if err != nil || !found || got.CancelRequested == tc.allowed || got.Outcome != "cancelled" {
+				t.Fatalf("cancelRequested=%v outcome=%q err=%v", got.CancelRequested, got.Outcome, err)
+			}
+		})
 	}
 }

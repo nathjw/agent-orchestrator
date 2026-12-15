@@ -10,7 +10,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 type taskAgentHTTPService struct {
@@ -143,4 +145,35 @@ func (s *taskAgentHTTPService) TaskAgentMutationAllowed(context.Context, domain.
 		return domain.ErrTaskAgentReadOnly
 	}
 	return nil
+}
+
+func TestCancelledQueueLeadResumeRequiresHumanRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, actor string
+		allow             bool
+	}{
+		{"desktop or user CLI", "resume-agent", "", true},
+		{"scoped agent", "resume-agent", "orchestrator", false},
+		{"ordinary input", "send", "", false},
+		{"history only", "restore", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &taskAgentHTTPService{record: domain.SessionRecord{ID: "lead", Kind: domain.KindWorker, TaskLifecycle: domain.TaskCompleted, WorkQueueHeld: true, WorkQueueCancelled: true}}
+			c := SessionsController{Svc: svc}
+			called := false
+			h := caller.Middleware(c.TaskAgentMutationGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if taskworkflow.CancelledLeadReopen(r.Context(), "lead") != (tc.path == "resume-agent") || taskworkflow.CancelledLeadReopen(r.Context(), "other") {
+					t.Fatal("wrong cancellation release scope")
+				}
+			})))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/lead/"+tc.path, nil)
+			req.Header.Set(caller.Header, tc.actor)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if called != tc.allow || !called && w.Code != http.StatusConflict {
+				t.Fatalf("called=%v status=%d", called, w.Code)
+			}
+		})
+	}
 }

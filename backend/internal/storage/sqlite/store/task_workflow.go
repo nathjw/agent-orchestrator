@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 func taskWorkflowFromRow(r gen.TaskWorkflow) domain.TaskWorkflow {
@@ -87,6 +88,10 @@ func (s *Store) ListActiveTaskOperations(ctx context.Context) ([]domain.TaskOper
 	return result, nil
 }
 
+// Reserved operation reason, never accepted from a caller. Store the decision
+// at reservation so retrying an older reopen cannot release a later Stop.
+const reopenCancelledLead = "reopen_cancelled_queue_lead"
+
 // BeginTaskOperation records intent before external effects. Exact retries
 // recover the same operation. Revision covers changes by additional agents too.
 func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, requestID string, command domain.TaskCommand, reason string, expectedRevision int64, now time.Time) (domain.TaskOperation, bool, error) {
@@ -144,6 +149,21 @@ func (s *Store) BeginTaskOperation(ctx context.Context, id domain.SessionID, req
 			if err := validateTaskCompletion(ctx, q, domain.SessionID(row.TaskID), reason); err != nil {
 				return err
 			}
+		}
+		if command == domain.TaskReopen && reason == reopenCancelledLead {
+			return domain.ErrTaskRequestConflict
+		}
+		if command == domain.TaskReopen && taskworkflow.CancelledLeadReopen(ctx, id) {
+			// A concurrent request may already have released the lead. Reject
+			// stale intent before acquiring durable operation ownership.
+			item, err := q.FindWorkQueueItemForSession(ctx, id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if !item.CancelRequested || item.LeadSessionID != row.TaskID || item.State != "completed" || item.Phase != "completed" || item.Outcome != "cancelled" {
+				return domain.ErrTaskChanged
+			}
+			reason = reopenCancelledLead
 		}
 		op, err := q.InsertTaskOperation(ctx, gen.InsertTaskOperationParams{ID: uuid.NewString(), TaskID: row.TaskID, RequestID: requestID, RequestHash: hash, Command: string(command), Epoch: row.Epoch, Reason: reason, CreatedAt: now, UpdatedAt: now})
 		if err != nil {
@@ -352,6 +372,15 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		if op.Command == string(domain.TaskComplete) && !transition.Noop {
 			if err := validateTaskCompletion(ctx, q, domain.SessionID(op.TaskID), op.Reason); err != nil {
 				return err
+			}
+		}
+		if op.Command == string(domain.TaskReopen) && op.Reason == reopenCancelledLead {
+			n, err := q.ReleaseCancelledQueueLead(ctx, gen.ReleaseCancelledQueueLeadParams{TaskID: op.TaskID, Now: now})
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return domain.ErrTaskChanged
 			}
 		}
 		if !transition.Noop {
