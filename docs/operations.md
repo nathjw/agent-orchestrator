@@ -111,6 +111,14 @@ The installer backs up existing state and verifies pairing. Future launches
 reuse the guest's current release, including after VM recreation with the
 workspace disk retained. Keep local builds pinned in separate sandboxes.
 
+If initial startup fails, the installer checks that the new service is stopped
+and unlinked. Before a start attempt, or with a matching database schema, it
+restores the original pairing and removes the failed installation. The harness
+can then restart a previously active system service. The backup stays in
+`data/private-update-backups`. If the installer cannot confirm a safe rollback,
+check `update-status.json` and the [recovery procedure](release-install.md#recovery)
+before restarting either service.
+
 ## Managing daemon updates
 
 For the desktop, open **Settings → Client updates** even if no host is paired.

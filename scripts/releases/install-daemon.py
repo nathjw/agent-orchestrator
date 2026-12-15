@@ -50,7 +50,8 @@ def unit(root, sandbox=False):
 
 def unit_status(local, service):
     try:
-        info = local.command(["systemctl", "--user", "show", service, "-p", "LoadState", "-p", "FragmentPath"])
+        info = local.command(["systemctl", "--user", "show", service, "-p", "LoadState", "-p", "FragmentPath",
+                              "-p", "ActiveState", "-p", "MainPID"])
     except subprocess.CalledProcessError as error:
         # Some systemd versions return EXIT_PROGRAM_OR_SERVICES_STATUS_UNKNOWN
         # while still supplying the requested not-found properties.
@@ -81,6 +82,33 @@ def restore_sandbox(local, timeout):
         if not active:
             local.command(["systemctl", "--user", "enable", "--now", service])
         local.wait_ready(root, service, release, timeout)
+
+
+def rollback_sandbox(local, root, service, saved, compatible):
+    # A failed link can also mean another unit appeared. Never stop that
+    # unit or permit the legacy daemon to race an unconfirmed shutdown.
+    fields = unit_status(local, service)
+    if (fields.get("LoadState") != "not-found" or fields.get("FragmentPath")
+            or fields.get("ActiveState") not in ("inactive", "failed") or fields.get("MainPID") != "0"):
+        raise ValueError("Cannot confirm the guest service is stopped and unlinked")
+    if not compatible:
+        raise ValueError("The previous database schema is different or unknown")
+
+    # Keep the live compatible database. Restore the pre-migration pairing
+    # if the candidate rewrote it before failing verification.
+    data = root / "data"
+    for name in ("mobile/config.json", "mobile/identity.json", "mobile/access-devices.json"):
+        source, target = saved / name, data / name
+        if source.is_file() and (not target.exists() or target.read_bytes() != source.read_bytes()):
+            local.write_json(target, local.read_json(source))
+    local.verify_pairings(data, saved)
+
+    # These paths were absent before installation. Clear the status marker
+    # last so an interrupted rollback cannot allow a legacy restart.
+    with tempfile.TemporaryDirectory(prefix=".ao-rollback-", dir=root) as temporary:
+        for name in (service, "ao", "current", "releases"):
+            (root / name).rename(Path(temporary) / name)
+    (root / "update-status.json").unlink()
 
 
 def install(args, local):
@@ -128,11 +156,15 @@ def install(args, local):
         stage = Path(temporary)
         payload = stage / "payload"
         payload.mkdir(mode=0o700)
-        installed = None
+        installed = previous_schema = None
         if sandbox:
-            previous = Path.home() / ".ao/host/current/resources/BUILD_INFO.json"
-            if previous.exists():
-                installed = local.read_json(previous)["tag"]
+            previous = Path.home() / ".ao/host/current/resources"
+            if (previous / "BUILD_INFO.json").exists():
+                build = local.read_json(previous / "BUILD_INFO.json")
+                installed = build["tag"]
+                previous_schema = build.get("schemaCompatibility")
+            elif (previous / "asb-bundle.json").exists():
+                previous_schema = local.read_json(previous / "asb-bundle.json").get("compatibility")
         metadata, _ = local.stage_release(args.bundle, payload, *request, installed=installed)
         relative = Path("releases") / metadata["sourceCommit"]
         (stage / "releases").mkdir(mode=0o700)
@@ -161,22 +193,33 @@ def install(args, local):
         print(f"Installed. Run in your supervisor: {shlex.quote(str(wrapper))} daemon")
         return
     service = root / args.service
-    linked = False
+    linked = start_attempted = False
     try:
         local.command(["systemctl", "--user", "link", service])
         linked = True
         local.command(["systemctl", "--user", "daemon-reload"])
+        start_attempted = True
         local.command(["systemctl", "--user", "enable", "--now", args.service])
         local.wait_ready(root, args.service, release, args.timeout)
         if saved:
             local.verify_pairings(root / "data", saved)
             local.write_json(root / "update-status.json", {"phase": "ready", "tag": request[0], "backup": str(saved)})
     except BaseException as error:
-        if linked:
-            try:
+        try:
+            if linked:
                 local.command(["systemctl", "--user", "disable", "--now", args.service])
-            except Exception:
-                pass
+            if saved:
+                # enable --now can start the process even if the command fails.
+                compatible = not start_attempted or previous_schema == metadata["compatibility"]
+                rollback_sandbox(local, root, args.service, saved, compatible)
+        except Exception as recovery:
+            if saved:
+                local.write_json(root / "update-status.json", {"phase": "recovery-required", "tag": request[0],
+                                                              "backup": str(saved), "error": str(recovery)})
+                raise ValueError(f"Sandbox migration failed: {error}. Check backup {saved} before restarting: {recovery}") from recovery
+            raise ValueError(f"Installation retained at {root}; service startup failed: {error}. Cleanup failed: {recovery}") from recovery
+        if saved:
+            raise ValueError(f"Sandbox migration rolled back. Backup retained at {saved}. Startup failed: {error}") from error
         raise ValueError(f"Installation retained at {root}; service startup failed: {error}") from error
     print(f"Installed {args.service}. CLI: {wrapper}")
     if not sandbox:
