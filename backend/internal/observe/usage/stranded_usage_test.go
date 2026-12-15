@@ -100,17 +100,40 @@ func TestStrandedDeepSeekUsageAcrossRestart(t *testing.T) {
 	}
 }
 
-type resumeBeforeLateRead struct {
+type beforeSourceReactivation struct {
 	*sqlite.Store
-	collector *usagesvc.Collector
-	session   domain.SessionRecord
+	before func() error
 }
 
-func (s resumeBeforeLateRead) RefinalizeSettledUsageBinding(ctx context.Context, source domain.UsageSourceRecord, at time.Time) error {
-	if err := s.collector.ReactivateSession(ctx, s.session.ID, s.session.Metadata.RuntimeLaunchID); err != nil {
+func (s beforeSourceReactivation) ReactivateUsageSource(ctx context.Context, id int64, at time.Time) (bool, error) {
+	if err := s.before(); err != nil {
+		return false, err
+	}
+	return s.Store.ReactivateUsageSource(ctx, id, at)
+}
+
+type resumeOnLateRead struct {
+	*sqlite.Store
+	session      domain.SessionRecord
+	duringResume bool
+}
+
+func (s resumeOnLateRead) RefinalizeSettledUsageBinding(ctx context.Context, source domain.UsageSourceRecord, at time.Time) error {
+	refinalize := func() error {
+		return s.Store.RefinalizeSettledUsageBinding(ctx, source, at)
+	}
+	if s.duringResume {
+		// Pause resume just before the first source write. Let the delayed
+		// read commit refinalization, then finish resume before it writes its cursor.
+		paused := beforeSourceReactivation{s.Store, refinalize}
+		collector := usagesvc.NewCollector(paused, usagesvc.SourceRoots{}, nil)
+		return collector.ReactivateSession(ctx, s.session.ID, s.session.Metadata.RuntimeLaunchID)
+	}
+	collector := usagesvc.NewCollector(s.Store, usagesvc.SourceRoots{}, nil)
+	if err := collector.ReactivateSession(ctx, s.session.ID, s.session.Metadata.RuntimeLaunchID); err != nil {
 		return err
 	}
-	return s.Store.RefinalizeSettledUsageBinding(ctx, source, at)
+	return refinalize()
 }
 
 func TestLateSnapshotCannotFinalizeResumedBinding(t *testing.T) {
@@ -121,8 +144,7 @@ func TestLateSnapshotCannotFinalizeResumedBinding(t *testing.T) {
 	mustNoError(t, err)
 	_, err = st.MarkUsageSourceState(ctx, source.ID, domain.UsageSourceComplete, "", nil, now)
 	mustNoError(t, err)
-	collector := usagesvc.NewCollector(st, usagesvc.SourceRoots{}, nil)
-	ingestor := NewIngestor(resumeBeforeLateRead{st, collector, session}, IngestorConfig{})
+	ingestor := NewIngestor(resumeOnLateRead{Store: st, session: session}, IngestorConfig{})
 	_, err = ingestor.Ingest(ctx, source.ID)
 	if !errors.Is(err, domain.ErrUsageSourceRevisionConflict) {
 		t.Fatalf("stale read: %v", err)
@@ -137,6 +159,11 @@ func TestLateSnapshotCannotFinalizeResumedBinding(t *testing.T) {
 }
 
 func TestLateCodexReadCannotFinalizeResumedBudgetBinding(t *testing.T) {
+	t.Run("after resume", func(t *testing.T) { testLateCodexRead(t, false) })
+	t.Run("before first source write", func(t *testing.T) { testLateCodexRead(t, true) })
+}
+
+func testLateCodexRead(t *testing.T, duringResume bool) {
 	ctx := t.Context()
 	st, src, path, now := seedCodexIngestionSource(t, t.TempDir())
 	original, _, err := st.GetUsageSourceForIngestion(ctx, src.ID)
@@ -149,15 +176,14 @@ func TestLateCodexReadCannotFinalizeResumedBudgetBinding(t *testing.T) {
 	mustNoError(t, err)
 	appendJSONLRecord(t, path, []byte(`{"type":"session_meta","payload":{"id":"codex-root","model_provider":"openai"}}`))
 	appendJSONLRecord(t, path, codexTokenLine("2026-07-01T10:00:00Z", 100, 60, 0, 20, 5))
-	collector := usagesvc.NewCollector(st, usagesvc.SourceRoots{}, nil)
-	stale := NewIngestor(resumeBeforeLateRead{st, collector, session}, IngestorConfig{})
+	stale := NewIngestor(resumeOnLateRead{Store: st, session: session, duringResume: duringResume}, IngestorConfig{})
 	_, err = stale.Ingest(ctx, src.ID)
 	if !errors.Is(err, domain.ErrUsageSourceRevisionConflict) {
 		t.Fatalf("stale read: %v", err)
 	}
 	got, _, err := st.GetUsageSourceForIngestion(ctx, src.ID)
 	mustNoError(t, err)
-	if got.BindingState != domain.UsageBindingPartial || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset != 0 {
+	if got.BindingState != domain.UsageBindingPartial || !got.BudgetOpen || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset != 0 {
 		t.Errorf("resume overwritten by stale read: %+v", got)
 	}
 	fresh := NewIngestor(st, IngestorConfig{})
@@ -165,7 +191,7 @@ func TestLateCodexReadCannotFinalizeResumedBudgetBinding(t *testing.T) {
 	mustNoError(t, err)
 	got, _, err = st.GetUsageSourceForIngestion(ctx, src.ID)
 	mustNoError(t, err)
-	if got.BindingState != domain.UsageBindingPartial || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset == 0 || result.RetryAt != nil {
+	if got.BindingState != domain.UsageBindingPartial || !got.BudgetOpen || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset == 0 || result.RetryAt != nil {
 		t.Fatalf("fresh read ended live collection: %+v", got)
 	}
 	assertTokenAggregate(t, st, session.ID, 120)

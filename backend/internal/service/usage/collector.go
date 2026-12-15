@@ -2372,13 +2372,18 @@ func (c *Collector) settleFinalizingBinding(ctx context.Context, bindingID int64
 }
 
 func (c *Collector) reactivateBinding(ctx context.Context, binding domain.UsageBindingRecord, now time.Time) (bool, error) {
-	state := domain.UsageBindingActive
-	errorCode := ""
 	if binding.LastErrorCode == domain.UsageErrorCodexSourceBudgetExceeded {
-		errorCode = binding.LastErrorCode
-		state = domain.UsageBindingPartial
+		// A budget-limited binding is partial both before and after resume.
+		// Once a source is open, late reads cannot restart finalization.
+		// Write partial last so resume also wins against earlier reads.
+		changed, err := c.reactivateLatestSources(ctx, binding.ID, now, false)
+		if err != nil {
+			return false, err
+		}
+		_, err = c.store.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingPartial, binding.LastErrorCode, now)
+		return changed, err
 	}
-	if _, err := c.store.UpdateUsageBindingState(ctx, binding.ID, state, errorCode, now); err != nil {
+	if _, err := c.store.UpdateUsageBindingState(ctx, binding.ID, domain.UsageBindingActive, "", now); err != nil {
 		return false, err
 	}
 	return c.reactivateLatestSources(ctx, binding.ID, now, false)
