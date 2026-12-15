@@ -85,6 +85,108 @@ const click = async (element: HTMLElement) => { fireEvent.click(element); await 
 const apply = () => controls().getByRole("button", { name: "Update now" });
 const swap = () => click(screen.getByRole("button", { name: "Switch host" }));
 
+const interrupted = {
+	mode: "asb", phase: "idle", installedTag: "v0.1.2", lastTag: "v0.1.2", lastResult: "interrupted",
+	offeredTag: "", finishedAt: 456, checkedAt: 0, checkState: "idle",
+} as const;
+
+it("shows discovery status instead of an interrupted attempt already installed on first connection", async () => {
+	Object.assign(status.a, interrupted);
+	Object.assign(status.b, interrupted, { installedTag: "v0.1.1" });
+	render(<Desktop />);
+	await advance();
+	expect(screen.getByRole("group")).toHaveTextContent("Daemon v0.1.2 · ASB");
+	expect(controls().getByRole("status")).toHaveTextContent(/^Waiting for the next release check\.$/);
+	expect(controls().getByRole("switch")).not.toBeChecked();
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	await swap();
+	expect(controls().getByRole("status")).toHaveTextContent(/v0.1.2 was interrupted.*ASB host scheduler/);
+	expect(controls().getByRole("switch")).toBeChecked();
+	await swap();
+	status.a.checkedAt = 789;
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Up to date\./);
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	expect(decisions).toEqual([]);
+});
+
+it("retires a deferred request on reconnect without announcing success or losing later release information", async () => {
+	saved = [alpha];
+	Object.assign(status.a, { mode: "asb", installedTag: "v0.1.1", offeredTag: "v0.1.2", phase: "deferred", requestId: "manual" });
+	render(<Desktop />);
+	await advance();
+	expect(notice()).toHaveTextContent("Waiting for idle to install v0.1.2");
+	vi.mocked(aoBridge.remotes.connect).mockRejectedValueOnce(Error("offline"));
+	await advance(15_000);
+	expect(notice()).toHaveTextContent("Host offline");
+	Object.assign(status.a, interrupted);
+	await advance(15_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Waiting for the next release check\.$/);
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	status.a.checkedAt = 789;
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Up to date\./);
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	status.a.offeredTag = "v0.1.3";
+	await advance(30_000);
+	expect(notice()).toHaveTextContent(/^Alpha · Daemon v0.1.3 available\./);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Daemon v0.1.3 available\.$/);
+	expect(apply()).toBeEnabled();
+	Object.assign(status.a, { offeredTag: "", checkError: "ASB release check failed" });
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Release status unavailable\.$/);
+	expect(controls().getByText("ASB release check failed")).toBeVisible();
+	expect(notice()).toHaveTextContent(/^Alpha · Release status unavailable\./);
+	expect(decisions).toEqual([]);
+});
+
+it("requires a fresh matching host and version to quiet a previously announced interruption", async () => {
+	saved = [alpha];
+	render(<Desktop />);
+	await advance();
+	Object.assign(status.a, interrupted, { installedTag: "v0.1.1" });
+	await advance(30_000);
+	expect(notice()).toHaveTextContent("Update v0.1.2 was interrupted");
+	respond.mockResolvedValueOnce(Response.json({ ...status.a, ...interrupted, hostId: "b" }));
+	await advance(30_000);
+	expect(notice()).toHaveTextContent("Host identity changed");
+	expect(screen.getByRole("group")).toHaveTextContent("Last seen v0.1.1");
+	status.a.installedTag = "";
+	await advance(15_000);
+	expect(notice()).toHaveTextContent("Update v0.1.2 was interrupted");
+	status.a.installedTag = "v0.1.2";
+	await click(controls().getByRole("button", { name: "Refresh status" }));
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	// Discovery before the interruption doesn't establish current availability.
+	Object.assign(status.a, { mode: "systemd", checkedAt: 123 });
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent(/^Waiting for the next release check\.$/);
+	expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
+	expect(decisions).toEqual([]);
+});
+
+it("keeps a conflicting expected target across refreshes even if the reported interrupted tag is installed", async () => {
+	status.a.phase = "deferred";
+	render(<Desktop />);
+	await advance();
+	Object.assign(status.a, interrupted);
+	await advance(2_000);
+	expect(notice()).toHaveTextContent("was interrupted");
+	await advance(30_000);
+	expect(controls().getByRole("status")).toHaveTextContent("was interrupted");
+});
+
+it.each([
+	["rolled-back", "rolled back"], ["verification-failed", "failed verification"], ["recovery-required", "requires recovery"],
+] as const)("retains %s warnings even when the installed version matches", async (lastResult, message) => {
+	render(<Desktop />);
+	await advance();
+	Object.assign(status.a, interrupted, { lastResult });
+	await advance(30_000);
+	expect(notice()).toHaveTextContent(message);
+	expect(controls().getByRole("status")).toHaveTextContent(message);
+});
+
 it("keeps decisions, offers, idle policies and progress on their own hosts across navigation", async () => {
 	render(<Desktop />);
 	await advance();
