@@ -1230,7 +1230,7 @@ export interface paths {
         /** Read the paired host's daemon update status */
         get: operations["getDaemonUpdate"];
         put?: never;
-        /** Check for releases, request the offered daemon update or change idle update policy */
+        /** Check for releases, request or force the offered daemon update, or change idle update policy */
         post: operations["requestDaemonUpdate"];
         delete?: never;
         options?: never;
@@ -7449,7 +7449,9 @@ export interface components {
         };
         DaemonUpdateRequest: {
             /** @enum {string} */
-            action: "check" | "apply" | "enable-auto" | "disable-auto";
+            action: "check" | "apply" | "force" | "enable-auto" | "disable-auto";
+            /** @description Required only for force. Echo the token displayed with the confirmed release. */
+            forceToken?: string;
             hostId: string;
             offeredTag: string;
             requestId: string;
@@ -7470,6 +7472,10 @@ export interface components {
             decisionAt?: number;
             /** Format: int64 */
             finishedAt: number;
+            /** @description Opaque confirmation token for the current offer and request. Absent if force is unavailable. */
+            forceToken?: string;
+            /** @description A one-time manual override is active for this installation. */
+            forced?: boolean;
             hostId: string;
             /** Format: int64 */
             hostTime?: number;
@@ -7479,6 +7485,8 @@ export interface components {
              */
             idleCheckedAt?: number;
             installedTag: string;
+            /** @description Safe diagnostic for the last failed attempt. */
+            lastFailure?: string;
             /** @enum {string} */
             lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
             lastTag?: string;

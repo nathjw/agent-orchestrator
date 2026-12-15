@@ -4865,6 +4865,9 @@ type DaemonUpdateBlocker struct {
 
 // DaemonUpdateStatus is specific to the paired machine. Times are Unix milliseconds.
 type DaemonUpdateStatus struct {
+	Forced             bool                  `json:"forced,omitempty" description:"A one-time manual override is active for this installation."`
+	ForceToken         string                `json:"forceToken,omitempty" description:"Opaque confirmation token for the current offer and request. Absent if force is unavailable."`
+	LastFailure        string                `json:"lastFailure,omitempty" description:"Safe diagnostic for the last failed attempt."`
 	WaitingSince       int64                 `json:"waitingSince,omitempty"`
 	DecisionAt         int64                 `json:"decisionAt,omitempty" description:"Time of the installer decision that supplied reason."`
 	IdleCheckedAt      int64                 `json:"idleCheckedAt,omitempty" description:"Latest idle evaluation, including read-only inspections."`
@@ -4894,5 +4897,6 @@ type DaemonUpdateRequest struct {
 	HostID     string `json:"hostId"`
 	RequestID  string `json:"requestId"`
 	OfferedTag string `json:"offeredTag"`
-	Action     string `json:"action" enum:"check,apply,enable-auto,disable-auto"`
+	Action     string `json:"action" enum:"check,apply,force,enable-auto,disable-auto"`
+	ForceToken string `json:"forceToken,omitempty" description:"Required only for force. Echo the token displayed with the confirmed release."`
 }

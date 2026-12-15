@@ -80,6 +80,12 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 	check(lan.handler, path, token, policy, "", "host", 200)
 	require.True(t, svc.Status().Auto)
 	check(lan.handler, path, token, strings.Replace(policy, "enable-auto", "disable-auto", 1), "", "host", 409)
+	const force = `{"hostId":"host","action":"force","offeredTag":"v2.0.0","requestId":"force","forceToken":"stale"}`
+	check(router, path, token, force, "", "host", 403)
+	check(lan.handler, path, "shared", force, "", "host", 403)
+	check(lan.handler, path, token, force, "", "other", 421)
+	check(lan.handler, path, token, force, "", "host", 409)
+	check(lan.handler, path, token, strings.Replace(force, "forceToken", "unexpected", 1), "", "host", 400)
 	require.True(t, gate.Pause())
 	check(lan.handler, "/api/v1/sessions", token, "{}", "", "host", 503)
 	check(lan.handler, path, token, "", "", "host", 200)
@@ -90,6 +96,14 @@ func TestDaemonUpdatePairedDeviceAndLocalBoundaries(t *testing.T) {
 }
 
 func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
+	pairedASBUpdate(t, false)
+}
+
+func TestPairedASBForceRetainsDevice(t *testing.T) {
+	pairedASBUpdate(t, true)
+}
+
+func pairedASBUpdate(t *testing.T, force bool) {
 	ctx := t.Context()
 	devices, err := mobilebridge.LoadAccessDevices(mobilebridge.AccessDevicesPath(t.TempDir()))
 	require.NoError(t, err)
@@ -166,7 +180,20 @@ func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
 	require.NotContains(t, poll, "blockers")
 	require.NotContains(t, poll, "idleCheckedAt")
 	require.Equal(t, "pending", poll["phase"])
-	rows = nil
+	require.NotContains(t, poll, "forceToken")
+	if force {
+		var status map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+		request = map[string]string{"hostId": "host", "action": "force", "offeredTag": tag, "requestId": "force", "forceToken": status["forceToken"].(string)}
+		require.Equal(t, true, post(false, request)["forced"])
+		restart()
+		require.Equal(t, true, post(false, request)["forced"])
+		pickup := post(true, daemonupdate.HostMessage{HostID: "host", Action: "staging", Transaction: poll["transaction"].(string), Tag: tag})
+		require.Contains(t, pickup["reason"], "ASB scheduler")
+		require.Equal(t, true, pickup["forced"])
+	} else {
+		rows = nil
+	}
 	require.Equal(t, false, poll["autoUpdateWhenIdle"])
 	require.Equal(t, feed.Targets[0].SHA256, poll["sha256"])
 	msg := daemonupdate.HostMessage{Action: "claim", HostID: "host", Transaction: poll["transaction"].(string), Tag: tag}

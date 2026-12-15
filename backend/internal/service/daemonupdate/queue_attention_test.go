@@ -18,6 +18,14 @@ import (
 )
 
 func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
+	archivedUpdate(t, false)
+}
+
+func TestForceLeavesArchivedReviewerAndQueueReceiptsIntact(t *testing.T) {
+	archivedUpdate(t, true)
+}
+
+func archivedUpdate(t *testing.T, force bool) {
 	ctx, dir, now := t.Context(), t.TempDir(), time.Now().UTC()
 	st, err := sqlitetest.Open(dir)
 	require.NoError(t, err)
@@ -129,6 +137,17 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 		require.Equal(t, item.ID, r.ItemID)
 		require.Equal(t, string(orch.ID), r.SessionID)
 		require.True(t, r.Terminated)
+	}
+	if force {
+		before, err := st.DaemonUpdateBlockers(ctx)
+		require.NoError(t, err)
+		require.NoError(t, u.Force(ctx, "host", "confirmed", feed.Tag, u.Status().ForceToken))
+		require.NoError(t, u.Host(ctx, claim))
+		require.False(t, gate.Enter())
+		after, err := st.DaemonUpdateBlockers(ctx)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+		return
 	}
 	reviewer.ReviewerActivityState = domain.ActivityExited
 	require.NoError(t, st.UpsertReview(ctx, reviewer))

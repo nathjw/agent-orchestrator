@@ -3272,8 +3272,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Check for releases, request the offered daemon update or change idle
-        update policy
+      summary: Check for releases, request or force the offered daemon update, or
+        change idle update policy
       tags:
       - system
   /api/v1/desktop/sessions/{sessionId}/artifacts:
@@ -22045,8 +22045,13 @@ components:
           enum:
           - check
           - apply
+          - force
           - enable-auto
           - disable-auto
+          type: string
+        forceToken:
+          description: Required only for force. Echo the token displayed with the
+            confirmed release.
           type: string
         hostId:
           type: string
@@ -22088,6 +22093,13 @@ components:
         finishedAt:
           format: int64
           type: integer
+        forceToken:
+          description: Opaque confirmation token for the current offer and request.
+            Absent if force is unavailable.
+          type: string
+        forced:
+          description: A one-time manual override is active for this installation.
+          type: boolean
         hostId:
           type: string
         hostTime:
@@ -22098,6 +22110,9 @@ components:
           format: int64
           type: integer
         installedTag:
+          type: string
+        lastFailure:
+          description: Safe diagnostic for the last failed attempt.
           type: string
         lastResult:
           enum:

@@ -272,3 +272,29 @@ func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
 	require.Len(t, st.Observation.Blockers, 2)
 	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
 }
+
+func TestForcedASBClaimWithLiveTerminalAndBusyChat(t *testing.T) {
+	ctx := t.Context()
+	p := &updateProbe{alive: true}
+	chat := stalledUpdateChat{make(chan struct{}), make(chan struct{})}
+	close(chat.release)
+	activity := updateActivity{store: p, jobs: p, auth: p, runtime: p, chat: chat}
+	activity.reconciled.Store(true)
+	gate := new(dispatch.Gate)
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
+		Store: sqlitetest.MustOpen(t), Gate: gate, Blockers: activity.collectBlockers})
+	require.NoError(t, err)
+	feed := guestUpdateFeed()
+	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
+	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
+	require.ErrorIs(t, u.Host(ctx, claim), daemonupdate.ErrConflict)
+	st := u.Status()
+	require.Len(t, st.Observation.Blockers, 2)
+	require.Equal(t, "terminal-live", st.Observation.Blockers[0].Kind)
+	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
+	require.NoError(t, u.Force(ctx, "guest", "confirm", feed.Tag, st.ForceToken))
+	require.NoError(t, u.Host(ctx, claim))
+	require.False(t, gate.Enter())
+	require.ErrorIs(t, u.Host(ctx, claim), daemonupdate.ErrConflict)
+	require.True(t, p.alive)
+}
