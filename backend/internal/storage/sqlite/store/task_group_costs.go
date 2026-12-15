@@ -3,8 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"math"
+	"math/big"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -41,7 +40,7 @@ func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, gro
 			continue
 		}
 		index[g.ID] = len(out)
-		out = append(out, domain.TaskGroupCost{GroupID: g.ID, ReportedCostUSD: new(float64)})
+		out = append(out, domain.TaskGroupCost{GroupID: g.ID})
 	}
 	if groupID != "" && len(out) == 0 {
 		return nil, sql.ErrNoRows
@@ -58,32 +57,40 @@ func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, gro
 	if err != nil {
 		return nil, err
 	}
+	totals := make([]big.Rat, len(out))
 	for _, m := range members {
-		g := &out[index[m.GroupID]]
+		i := index[m.GroupID]
+		g := &out[i]
 		g.TaskCount++
 		c := costs[m.TaskID]
-		if c.reported {
+		if c.amount != nil {
 			g.ReportingTaskCount++
-			*g.ReportedCostUSD += c.amount
-			if math.IsInf(*g.ReportedCostUSD, 0) {
-				return nil, errors.New("invalid reported group cost")
-			}
+			totals[i].Add(&totals[i], c.amount)
 		}
 		if groupID != "" {
 			member := domain.TaskGroupCostMember{TaskID: m.TaskID, DisplayName: strings.TrimSpace(m.DisplayName), Archived: m.IsTerminated, ExcludedHarnesses: c.excluded}
 			if member.DisplayName == "" {
 				member.DisplayName = string(m.TaskID)
 			}
-			if c.reported {
-				member.ReportedCostUSD = &c.amount
+			if c.amount != nil {
+				usd, err := reportedUSD(c.amount)
+				if err != nil {
+					return nil, err
+				}
+				member.ReportedCostUSD = &usd
 			}
 			g.Tasks = append(g.Tasks, member)
 		}
 	}
 	for i, g := range out {
 		if g.TaskCount > 0 && g.ReportingTaskCount == 0 {
-			out[i].ReportedCostUSD = nil
+			continue
 		}
+		usd, err := reportedUSD(&totals[i])
+		if err != nil {
+			return nil, err
+		}
+		out[i].ReportedCostUSD = &usd
 	}
 	return out, nil
 }

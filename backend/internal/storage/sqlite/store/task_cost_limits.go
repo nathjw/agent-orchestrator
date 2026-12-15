@@ -1,7 +1,6 @@
 package store
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,8 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -152,13 +152,32 @@ func (s *Store) SetHarnessCostSetting(ctx context.Context, h domain.AgentHarness
 
 func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) (float64, error) {
 	costs, err := reportedTaskCosts(ctx, q, []domain.SessionID{id})
-	return costs[id].amount, err
+	if err != nil {
+		return 0, err
+	}
+	return reportedUSD(costs[id].amount)
 }
 
 type taskCost struct {
-	amount   float64
-	reported bool
+	amount   *big.Rat
 	excluded []string
+}
+
+// Convert only the final sum to the storage/API representation. A total
+// just below a whole-dollar cap must stay below it even when the nearest
+// float would round up to the cap.
+func reportedUSD(amount *big.Rat) (float64, error) {
+	if amount == nil {
+		return 0, nil
+	}
+	usd, exact := amount.Float64()
+	if math.IsInf(usd, 0) {
+		return 0, errors.New("invalid reported cost")
+	}
+	if !exact && usd == math.Trunc(usd) && amount.Cmp(new(big.Rat).SetFloat64(usd)) < 0 {
+		usd = math.Nextafter(usd, 0)
+	}
+	return usd, nil
 }
 
 // Policy checks and group reads share the same owner expansion, eligibility
@@ -219,12 +238,9 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 		k := key{r.Harness, "review", r.ReviewID, r.NativeID}
 		amounts[k] = max(amounts[k], r.Amount)
 	}
-	// Keep the addition order stable across repeated reads, including at a cap.
-	keys := slices.Collect(maps.Keys(amounts))
-	slices.SortFunc(keys, func(a, b key) int {
-		return cmp.Or(strings.Compare(a.kind, b.kind), strings.Compare(a.owner, b.owner), strings.Compare(a.harness, b.harness), strings.Compare(a.native, b.native))
-	})
-	for _, k := range keys {
+	// Use each reading's shortest round-trip decimal representation. Exact
+	// addition preserves sub-cent readings and is independent of map order.
+	for k, value := range amounts {
 		root := sessions[k.owner]
 		if k.kind == "review" {
 			root = reviews[k.owner]
@@ -233,12 +249,17 @@ func reportedTaskCosts(ctx context.Context, q *gen.Queries, ids []domain.Session
 		if excluded[k.harness] {
 			if !slices.Contains(c.excluded, k.harness) {
 				c.excluded = append(c.excluded, k.harness)
+				slices.Sort(c.excluded)
 			}
 		} else {
-			c.reported = true
-			c.amount += amounts[k]
-			if math.IsNaN(c.amount) || math.IsInf(c.amount, 0) || c.amount < 0 {
+			reading, ok := new(big.Rat).SetString(strconv.FormatFloat(value, 'f', -1, 64))
+			if !ok || reading.Sign() < 0 {
 				return nil, errors.New("invalid reported task cost")
+			}
+			if c.amount == nil {
+				c.amount = reading
+			} else {
+				c.amount.Add(c.amount, reading)
 			}
 		}
 		costs[root] = c

@@ -214,3 +214,45 @@ func TestTaskGroupCostsOverlappingChatAndTranscript(t *testing.T) {
 		t.Fatal(result, err)
 	}
 }
+
+func TestTaskGroupCostExactDollarHold(t *testing.T) {
+	s, lead, conv := seededChatConversation(t)
+	ctx := t.Context()
+	group := testGroup(t, s, lead.ProjectID, "Boundary")
+	mustNoError(t, s.SetTaskGroup(ctx, lead.ProjectID, lead.ID, 0, group))
+	limit := int64(1)
+	_, err := s.SetTaskCostLimit(ctx, lead.ID, &limit)
+	mustNoError(t, err)
+	add := func(id, native string, usd float64) {
+		t.Helper()
+		mustNoError(t, s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{
+			ID: id, ConversationID: conv.ID, Owner: domain.SessionConversationOwner(lead.ID),
+			BranchID: native, Harness: lead.Harness, ControllerGeneration: "gen", SampledAt: testNow,
+			CostReported: true, Usage: domain.ConversationUsage{Cost: &usd, Currency: "USD"},
+		}))
+	}
+	check := func(want float64, held bool) {
+		t.Helper()
+		holds, err := s.ReconcileTaskCostLimits(ctx)
+		mustNoError(t, err)
+		budget, err := s.TaskCostLimit(ctx, lead.ID)
+		mustNoError(t, err)
+		if budget.ReportedCostUSD != want || budget.Reached != held || budget.StopPending != held || (len(holds) > 0) != held {
+			t.Errorf("want $%.17g held=%t, got %+v with holds %+v", want, held, budget, holds)
+		}
+		groups, err := s.TaskGroupCosts(ctx, lead.ProjectID, group.ID)
+		mustNoError(t, err)
+		if *groups[0].ReportedCostUSD != want || *groups[0].Tasks[0].ReportedCostUSD != want {
+			t.Errorf("want $%.17g, got group $%.17g and member $%.17g", want, *groups[0].ReportedCostUSD, *groups[0].Tasks[0].ReportedCostUSD)
+		}
+	}
+	add("first", "a", 0.70)
+	add("second", "b", 0.20)
+	add("below", "c", 0.099999999)
+	check(0.999999999, false)
+	// The exact decimal sum here would round up to 1 as a float64.
+	add("almost", "c", 0.09999999999999999)
+	check(math.Nextafter(1, 0), false)
+	add("exact", "c", 0.10)
+	check(1, true)
+}
