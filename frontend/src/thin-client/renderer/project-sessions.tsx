@@ -136,10 +136,10 @@ function TaskGroupRows({ id, rows, props, section, label }: {
 	</SidebarMenuSubItem>;
 }
 
-function SectionRows({ props, section, rows, label }: {
+function SectionRows({ props, section, rows, label, disclosure }: {
 	props: ProjectSessionsProps; section: Section; rows: WorkspaceSession[]; label: string;
+	disclosure?: ReturnType<typeof useDisclosure>;
 }) {
-	const { open, button } = useDisclosure(props, JSON.stringify(["section", props.scope, section]), rows, false);
 	// Emit a group at the first member's position. Ungrouped rows keep their
 	// relative order and share a fork forest, even across intervening groups.
 	const grouped = new Map<string, WorkspaceSession[]>();
@@ -157,7 +157,8 @@ function SectionRows({ props, section, rows, label }: {
 		return <TaskGroupRows key={JSON.stringify(["group", row.taskGroupId])}
 			id={row.taskGroupId} rows={members} props={props} section={section} label={label} />;
 	});
-	if (section === "active") return content;
+	if (!disclosure) return content;
+	const { open, button } = disclosure;
 	return <SidebarMenuSubItem>
 		<div className="flex items-center gap-0.5 pr-1">
 			<button type="button" {...button}
@@ -174,9 +175,11 @@ function SectionRows({ props, section, rows, label }: {
 export function ProjectSessions(props: ProjectSessionsProps) {
 	const { t } = useTranslation();
 	const groups = projectSessionGroups(props.sessions);
-	// One lifetime total, on the first section containing this group.
+	const onHold = useDisclosure(props, JSON.stringify(["section", props.scope, "onHold"]), groups.onHold, false);
+	const completed = useDisclosure(props, JSON.stringify(["section", props.scope, "completed"]), groups.completed, false);
+	// A collapsed section has no headings. A collapsed group still has one.
 	const active = new Set(groups.active.map(row => row.taskGroupId));
-	const held = new Set(groups.onHold.map(row => row.taskGroupId));
+	const held = new Set(onHold.open ? groups.onHold.map(row => row.taskGroupId) : []);
 	const heldProps = { ...props, spend: (id: string) => !active.has(id) && props.spend?.(id) };
 	const completedProps = { ...props, spend: (id: string) => !held.has(id) && heldProps.spend(id) };
 	return <>
@@ -184,7 +187,7 @@ export function ProjectSessions(props: ProjectSessionsProps) {
 		{props.artifactsItem}
 		{[...forkRows(groups.orchestrators, props.renderSession).values()]}
 		<SectionRows props={props} section="active" label={t("taskGroup.active")} rows={groups.active} />
-		{groups.onHold.length > 0 && <SectionRows props={heldProps} section="onHold" label={t("taskGroup.onHold")} rows={groups.onHold} />}
-		{groups.completed.length > 0 && <SectionRows props={completedProps} section="completed" label={t("taskPresentation.completed")} rows={groups.completed} />}
+		{groups.onHold.length > 0 && <SectionRows props={heldProps} disclosure={onHold} section="onHold" label={t("taskGroup.onHold")} rows={groups.onHold} />}
+		{groups.completed.length > 0 && <SectionRows props={completedProps} disclosure={completed} section="completed" label={t("taskPresentation.completed")} rows={groups.completed} />}
 	</>;
 }

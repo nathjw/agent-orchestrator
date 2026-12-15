@@ -98,7 +98,7 @@ project and start an ungrouped task.
 
 ### Group spend
 
-The first sidebar heading for a group shows one lifetime total in USD. The
+The first visible sidebar heading for a group shows one lifetime total in USD. The
 task count beside it still belongs to that section. Select **Group spend**
 on the filtered board or in a member’s inspector to see each task’s amount
 and open its history. Search, filters and folded sections leave the total
