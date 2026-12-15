@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TaskGroupEditor, TaskGroupPicker, canGroup } from "./TaskGroups";
-import { groupCostsQuery } from "./TaskGroupSpend";
+import { groupCostsQuery, TaskGroupSpend } from "./TaskGroupSpend";
 import type { WorkspaceSession } from "../types/workspace";
 
 const api = vi.hoisted(() => ({ GET: vi.fn(), PUT: vi.fn(), POST: vi.fn(), DELETE: vi.fn(), revision: 1, host: vi.fn() }));
@@ -84,7 +84,13 @@ it("fences inspector moves and clear on the selected root and exposes conflicts"
     </QueryClientProvider>
   );
   const { rerender } = render(view(root));
-  await user.selectOptions(await screen.findByRole("combobox", { name: "Task group" }), "one");
+  await screen.findByRole("combobox", { name: "Task group" });
+  api.GET.mockResolvedValueOnce({ data: { taskUsd: 20, projectedUsd: 50, wouldHold: true } });
+  await user.selectOptions(screen.getByRole("combobox"), "one");
+  expect(await screen.findByRole("alert")).toHaveTextContent("all teams");
+  expect(screen.getByText(/Task history/)).toHaveTextContent("$20.00 · Group after move $50.00");
+  expect(api.PUT).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
   expect(api.PUT).toHaveBeenCalledWith("/api/v1/projects/{projectId}/tasks/{sessionId}/group", {
     params: { path: { projectId: "p", sessionId: "lead" } },
     body: { revision: 2, group: { id: "one", revision: 4 } },
@@ -126,4 +132,41 @@ it("rejects spend from a previous connection to the same host", async () => {
   expect(client.getQueryData(request.queryKey)).toBeUndefined();
   expect(groupCostsQuery("alpha", "p", true).queryKey).not.toEqual(request.queryKey);
   client.clear();
+});
+
+it("edits the host group cap, shows shutdown and requires explicit recovery", async () => {
+  const user = userEvent.setup();
+  const cache = new QueryClient();
+  let budget = { revision: 4, maxCostUsd: null as number | null, pendingStops: 0, reached: false, resumeRequired: false };
+  api.GET.mockImplementation(async () => ({
+    data: { projectId: "p", groups: [{ groupId: "one", taskCount: 0, reportedCostUsd: 0, reportingTaskCount: 0, ...budget }] },
+  }));
+  api.PUT.mockImplementation(async () => {
+    budget = { revision: 6, maxCostUsd: 0, reached: true, pendingStops: 2, resumeRequired: false };
+    return { data: { ok: true } };
+  });
+  api.POST.mockResolvedValue({ data: { ok: true } });
+  render(<QueryClientProvider client={cache}><TaskGroupSpend hostId="alpha" group={group} /></QueryClientProvider>);
+  await user.click(await screen.findByRole("button", { name: /Group spend · \$0.00/ }));
+  await user.click(await screen.findByRole("checkbox", { name: "Unlimited" }));
+  const input = screen.getByLabelText("Group limit (USD)");
+  await user.clear(input);
+  await user.type(input, "1.5");
+  const save = screen.getByRole("button", { name: "Save cost limit" });
+  expect(save).toBeDisabled();
+  await user.clear(input);
+  await user.type(input, "0");
+  expect(await screen.findByRole("alert")).toHaveTextContent("all teams");
+  await user.click(save);
+  expect(api.PUT).toHaveBeenCalledWith("/api/v1/projects/{projectId}/task-groups/{groupId}/cost-limit", {
+    params: { path: { projectId: "p", groupId: "one" } }, body: { revision: 4, maxCostUsd: 0 },
+  });
+  await screen.findByText(/Teams still stopping · 2/);
+  budget = { revision: 8, maxCostUsd: null, reached: false, pendingStops: 0, resumeRequired: true };
+  await cache.invalidateQueries();
+  expect(api.POST).not.toHaveBeenCalled();
+  await user.click(await screen.findByRole("button", { name: "Allow resumption" }));
+  await waitFor(() => expect(api.POST).toHaveBeenCalledWith(expect.stringContaining("/resume"), {
+    params: { path: { projectId: "p", groupId: "one" } }, body: { revision: 8 },
+  }));
 });

@@ -1074,6 +1074,9 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 		return false, nil
 	}
 
+	if err := protectGroupHistory(ctx, q, id); err != nil {
+		return false, err
+	}
 	// Every manual membership edit clears the seed marker, even a move back
 	// to the same group. Only undo the assignment still owned by this seed.
 	if err := q.RollbackRelatedTaskJoin(ctx, sql.NullString{String: string(id), Valid: true}); err != nil {
@@ -1158,6 +1161,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	if _, _, ok, err := deletableTerminatedSession(ctx, s.readDB, id); err != nil || !ok {
 		return false, err
 	}
+	if err := protectGroupHistory(ctx, s.qr, id); err != nil {
+		return false, err
+	}
 	for _, query := range sessionDeleteDrains {
 		if err := s.drainSessionRows(ctx, query, id); err != nil {
 			return false, fmt.Errorf("delete session %s: clear history: %w", id, err)
@@ -1177,6 +1183,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	}
 	projectID, num, ok, err := deletableTerminatedSession(ctx, tx, id)
 	if err != nil || !ok {
+		return false, err
+	}
+	if err := protectGroupHistory(ctx, s.qw.WithTx(tx), id); err != nil {
 		return false, err
 	}
 	if err := s.prepareTaskAgentDeletion(ctx, tx, id); err != nil {

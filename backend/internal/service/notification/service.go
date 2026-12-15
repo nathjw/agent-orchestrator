@@ -268,6 +268,10 @@ func (m *Manager) notificationFromRecord(ctx context.Context, rec domain.Notific
 }
 
 func targetForRecord(rec domain.NotificationRecord) Target {
+	if breach, ok := strings.CutPrefix(rec.SourceKey, "group-cost:"); ok {
+		id, _, _ := strings.Cut(breach, ":")
+		return Target{Kind: TargetTaskGroup, GroupID: id}
+	}
 	if rec.Type == domain.NotificationWorkQueueStartFailed || rec.Type == domain.NotificationWorkQueueFailed {
 		return Target{Kind: TargetWorkQueue}
 	}

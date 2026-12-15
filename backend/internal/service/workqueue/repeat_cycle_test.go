@@ -399,3 +399,26 @@ func TestFollowupUsesAvailableLaneAfterOriginalLaneDeleted(t *testing.T) {
 		t.Fatal("follow-up ownership lost", got)
 	}
 }
+
+func TestGroupBudgetBlocksPRFollowupAdmission(t *testing.T) {
+	s, st, rt, i := followupFixtureWithGroup(t, "completed", true)
+	rt.ready[i.ID], rt.merged[i.ID] = false, false
+	followupPR(t, st, i, 2)
+	zero := int64(0)
+	if err := st.SetTaskGroupLimit(t.Context(), "p", domain.TaskGroupRef{ID: i.TaskGroupID, Revision: 1}, &zero); err != nil {
+		t.Fatal(err)
+	}
+	q, _, err := st.GetWorkQueue(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := read(t, s, i.ID)
+	if admitted, err := st.ReopenWorkQueueItemForPR(t.Context(), current, q.Generation, time.Now()); err != nil || admitted {
+		t.Fatal(admitted, err)
+	}
+	sweep(t, s, 3)
+	got := read(t, s, i.ID)
+	if got.State != "completed" || got.RuntimeFailures != 0 || got.Attempt != i.Attempt || got.LeadSessionID != i.LeadSessionID {
+		t.Fatal(got)
+	}
+}

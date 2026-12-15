@@ -40,8 +40,9 @@ type NotificationIntent struct {
 // PRURL wins when set (a PR-scoped notification can outlive its session's
 // activity churn); otherwise the resolution is scoped to SessionID.
 type NotificationResolution struct {
-	Type       domain.NotificationType
-	SessionID  domain.SessionID
-	PRURL      string
-	ResolvedAt time.Time
+	TaskBudgetOnly bool
+	Type           domain.NotificationType
+	SessionID      domain.SessionID
+	PRURL          string
+	ResolvedAt     time.Time
 }

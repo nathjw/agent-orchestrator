@@ -314,3 +314,36 @@ func TestTaskCostBlockedLeadDoesNotDelayReviewers(t *testing.T) {
 		t.Fatalf("unconfirmed lead lost pending: %+v %v", budget, err)
 	}
 }
+
+func TestGroupBudgetOnlyStopsTeamAndReviewers(t *testing.T) {
+	ctx := t.Context()
+	m, st, chat, ids, _ := archiveChatFixture(t)
+	g, err := st.CreateTaskGroup(ctx, "mer", "Feature", "budget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}
+	if err = st.SetTaskGroup(ctx, "mer", ids[0], 0, ref); err != nil {
+		t.Fatal(err)
+	}
+	zero := int64(0)
+	if err = st.SetTaskGroupLimit(ctx, "mer", ref, &zero); err != nil {
+		t.Fatal(err)
+	}
+	reviewer := &signalledBudgetReviewer{stopped: make(chan struct{})}
+	m.SetReviewerTerminator(reviewer)
+	results, err := m.StopAgents(ctx, StopAgentsSelection{Scope: "task", SessionID: ids[0]})
+	if err != nil || len(results) != 2 {
+		t.Fatal(results, err)
+	}
+	for _, result := range results {
+		if result.Err != nil || chat.HasLiveChatController(result.SessionID) {
+			t.Fatal("controller still active", result)
+		}
+	}
+	select {
+	case <-reviewer.stopped:
+	default:
+		t.Fatal("review panel was not stopped")
+	}
+}

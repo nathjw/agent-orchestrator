@@ -456,6 +456,9 @@ func (s *Service) DeleteLane(ctx context.Context, project domain.ProjectID, id s
 }
 func invalid(err error) error { return apierr.Invalid("INVALID_WORK_QUEUE", err.Error(), nil) }
 func changed(err error) error {
+	if errors.Is(err, domain.ErrTaskGroupBudget) {
+		return apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
+	}
 	if errors.Is(err, domain.ErrTaskGroupConflict) {
 		return apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
 	}

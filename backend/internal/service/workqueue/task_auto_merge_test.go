@@ -217,6 +217,9 @@ func TestDirectAutoMergeGuardsAndRecovery(t *testing.T) {
 		{"terminated", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
 			s.rec.IsTerminated = true
 		}},
+		{"group budget reached during provider refresh", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, m *directMerger) {
+			m.before = func() { s.rec.TaskCostLimitReached = true }
+		}},
 		{"cost hold", func(_ *TaskMergeService, s *directMergeStore, _ *readySessions, _ *directMerger) {
 			s.rec.TaskCostLimitReached = true
 		}},

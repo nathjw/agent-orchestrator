@@ -71,6 +71,17 @@ func TestTaskGroupHTTP(t *testing.T) {
 		t.Fatal(empty)
 	}
 	call("DELETE", path+"?revision=1", "", 409)
-	call("DELETE", path+"?revision=2", "", 200)
+	limit := path + "/cost-limit"
+	for _, body := range []string{`{"revision":2}`, `{"maxCostUsd":0}`, `{"revision":2,"maxCostUsd":-1}`, `{"revision":2,"maxCostUsd":0.5}`, `{"revision":2,"maxCostUsd":1000000001}`} {
+		call("PUT", limit, body, 400)
+	}
+	call("PUT", limit, `{"revision":2,"maxCostUsd":0}`, 200)
+	call("PUT", limit, `{"revision":2,"maxCostUsd":null}`, 409)
+	call("POST", path+"/resume", `{"revision":4}`, 409)
+	if preview := call("GET", path+"/preview/"+string(rec.ID), "", 200); !strings.Contains(preview, `"wouldHold":true`) {
+		t.Fatal(preview)
+	}
+	call("PUT", limit, `{"revision":4,"maxCostUsd":null}`, 200)
+	call("DELETE", path+"?revision=6", "", 200)
 	call("POST", "task-groups", create, 409)
 }

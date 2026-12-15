@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -280,6 +281,7 @@ func notificationResponse(n notificationsvc.Notification) NotificationResponse {
 		ReviewAutoInject: n.ReviewAutoInject,
 		Target: NotificationTarget{
 			Kind:      string(n.Target.Kind),
+			GroupID:   n.Target.GroupID,
 			SessionID: string(n.Target.SessionID),
 			PRURL:     n.Target.PRURL,
 		},
@@ -303,6 +305,10 @@ func notificationResponseFromRecord(rec domain.NotificationRecord) NotificationR
 }
 
 func notificationTargetFromRecord(rec domain.NotificationRecord) NotificationTarget {
+	if breach, ok := strings.CutPrefix(rec.SourceKey, "group-cost:"); ok {
+		id, _, _ := strings.Cut(breach, ":")
+		return NotificationTarget{Kind: "task_group", GroupID: id}
+	}
 	if rec.PRURL != "" {
 		return NotificationTarget{Kind: "pr", SessionID: string(rec.SessionID), PRURL: rec.PRURL}
 	}

@@ -566,6 +566,9 @@ func (s *Store) ApplyUsageChunk(
 			return err
 		}
 		if insertedEvent {
+			if err := observeOwnerGroup(ctx, q, "session", string(source.SessionID)); err != nil {
+				return err
+			}
 			return q.TouchUsageBinding(ctx, gen.TouchUsageBindingParams{
 				UpdatedAt: timeOrNow(nextState.UpdatedAt),
 				ID:        source.BindingID,

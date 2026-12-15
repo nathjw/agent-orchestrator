@@ -3,10 +3,12 @@ package controllers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
@@ -15,6 +17,9 @@ import (
 )
 
 type TaskGroupStore interface {
+	SetTaskGroupLimit(context.Context, domain.ProjectID, domain.TaskGroupRef, *int64) error
+	ResumeTaskGroup(context.Context, domain.ProjectID, domain.TaskGroupRef) error
+	PreviewTaskGroup(context.Context, domain.ProjectID, string, domain.SessionID) (domain.TaskGroupPreview, error)
 	TaskGroupCosts(context.Context, domain.ProjectID, string) ([]domain.TaskGroupCost, error)
 	ListTaskGroups(context.Context, domain.ProjectID) ([]domain.TaskGroup, error)
 	CreateTaskGroup(context.Context, domain.ProjectID, string, string) (domain.TaskGroup, error)
@@ -31,6 +36,8 @@ func groupReply(w http.ResponseWriter, r *http.Request, out any, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		err = apierr.NotFound("TASK_GROUP_TARGET_MISSING", "Project, task or group not found")
+	case errors.Is(err, domain.ErrTaskGroupBudget):
+		err = apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskGroupConflict):
 		err = apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
 	case errors.Is(err, domain.ErrTaskGroupInUse):
@@ -104,4 +111,42 @@ func (c *SessionsController) groupCosts(w http.ResponseWriter, r *http.Request) 
 	p := domain.ProjectID(chi.URLParam(r, "projectId"))
 	groups, err := c.TaskGroups.TaskGroupCosts(r.Context(), p, chi.URLParam(r, "groupId"))
 	groupReply(w, r, TaskGroupCostsResponse{ProjectID: p, Groups: groups}, err)
+}
+
+func (c *SessionsController) groupBudget(w http.ResponseWriter, r *http.Request) {
+	if c.TaskGroups == nil {
+		apispec.NotImplemented(w, r, r.Method, r.URL.Path)
+		return
+	}
+	ctx, p, id := r.Context(), domain.ProjectID(chi.URLParam(r, "projectId")), chi.URLParam(r, "groupId")
+	if r.Method == http.MethodGet {
+		preview, err := c.TaskGroups.PreviewTaskGroup(ctx, p, id, sessionID(r))
+		groupReply(w, r, preview, err)
+		return
+	}
+	if caller.HasAgentScope(ctx) || caller.From(ctx) != "" {
+		envelope.WriteAPIError(w, r, http.StatusForbidden, "forbidden", "HUMAN_REQUIRED", "A person must change the group budget or allow resumption", nil)
+		return
+	}
+	var err error
+	if r.Method == http.MethodPut {
+		var raw struct {
+			Revision   int64           `json:"revision"`
+			MaxCostUSD json.RawMessage `json:"maxCostUsd"`
+		}
+		var in SetGroupLimitRequest
+		if decodeJSONStrict(r, &raw) != nil || raw.Revision < 1 || json.Unmarshal(raw.MaxCostUSD, &in.MaxCostUSD) != nil || domain.ValidateMaxCost(in.MaxCostUSD) != nil {
+			envelope.WriteError(w, r, apierr.Invalid("INVALID_COST_LIMIT", "Enter a whole USD amount or null for unlimited and the current revision", nil))
+			return
+		}
+		err = c.TaskGroups.SetTaskGroupLimit(ctx, p, domain.TaskGroupRef{ID: id, Revision: raw.Revision}, in.MaxCostUSD)
+	} else {
+		var in ResumeGroupRequest
+		if decodeJSONStrict(r, &in) != nil || in.Revision < 1 {
+			invalidGroupRequest(w, r)
+			return
+		}
+		err = c.TaskGroups.ResumeTaskGroup(ctx, p, domain.TaskGroupRef{ID: id, Revision: in.Revision})
+	}
+	groupReply(w, r, TaskGroupActionResponse{OK: true}, err)
 }

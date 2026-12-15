@@ -1449,7 +1449,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
 		if err != nil {
 			m.cleanupArtifactDir(id)
-			if errors.Is(err, domain.ErrTaskGroupConflict) && !prep.promoted {
+			if (errors.Is(err, domain.ErrTaskGroupConflict) || errors.Is(err, domain.ErrTaskGroupBudget)) && !prep.promoted {
 				// Promotion rolled back. The composer will retry with paths
 				// relative to this exact preparation, without uploading again.
 				m.cleanupSystemPromptDir(id)
@@ -1769,6 +1769,10 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 			}
 		}
+	}
+	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, err
 	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
@@ -4215,6 +4219,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		WorkspacePath: launchPath,
 		Argv:          argv,
 		Env:           env,
+	}
+	if err := m.checkLaunchBudget(ctx, rec.ID); err != nil {
+		return RestoreResult{}, err
 	}
 	var handle ports.RuntimeHandle
 	if restartHandle == nil {

@@ -6,6 +6,7 @@ export function taskGroupFixture(navigation) {
   const groups = [{ id: "release", projectId, name: navigation ? "Export CSV" : "December release", revision: 1 }];
   const membership = { taskGroupId: "release", taskGroupRevision: 1 };
   let sourceDeleted = false;
+  let policy = { revision: 1 };
   let overflow = false;
   return {
     membership,
@@ -67,6 +68,26 @@ export function taskGroupFixture(navigation) {
         }
         return true;
       }
+      if (path === base + "/release/cost-limit" && req.method === "PUT") {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const { maxCostUsd, revision } = JSON.parse(raw);
+        assert.equal(revision, policy.revision);
+        policy = maxCostUsd === null
+          ? { revision: revision + 1, resumeRequired: true }
+          : { revision: revision + 1, maxCostUsd, reached: true, pendingStops: 2 };
+        send({ ok: true });
+        return true;
+      }
+      if (path === base + "/release/resume" && req.method === "POST") {
+        policy = { revision: policy.revision + 1 };
+        send({ ok: true });
+        return true;
+      }
+      if (path === base + "/release/preview/smoke-session") {
+        send({ taskUsd: 10, projectedUsd: 17, wouldHold: false });
+        return true;
+      }
       if (path === base + "/costs" || path === base + "/release/costs") {
         const tasks = [
           { taskId: "smoke-session", displayName: "API", reportedCostUsd: 10, archived: false },
@@ -75,7 +96,7 @@ export function taskGroupFixture(navigation) {
           { taskId: "format", displayName: "File format", archived: false },
           { taskId: "history", displayName: "Prototype", reportedCostUsd: 0, archived: true },
         ];
-        const summary = { groupId: "release", reportedCostUsd: 17, taskCount: tasks.length, reportingTaskCount: 3 };
+        const summary = { ...policy, groupId: "release", reportedCostUsd: 17, taskCount: tasks.length, reportingTaskCount: 3 };
         send({ projectId, groups: path === base + "/costs"
           ? [summary, { groupId: "empty", taskCount: 0, reportingTaskCount: 0, reportedCostUsd: 0 }]
           : [{ ...summary, tasks }] });
@@ -133,6 +154,24 @@ export async function verifyTaskGroups({ app, page, expect, evidence, baseline, 
     await expect(breakdown.getByText("Excluded · opencode")).toBeVisible();
     await expect(breakdown.getByText("Archived", { exact: true })).toBeVisible();
     await shot("breakdown");
+    if (process.env.AO_THIN_SMOKE_GROUP_BUDGET === "1") {
+      const unlimited = breakdown.getByRole("checkbox", { name: "Unlimited" });
+      const save = breakdown.getByRole("button", { name: "Save cost limit" });
+      await unlimited.uncheck();
+      await breakdown.getByLabel("Group limit (USD)").fill("17");
+      await expect(breakdown.getByRole("alert")).toContainText("all teams");
+      await shot("limit");
+      await save.click();
+      await expect(breakdown.getByRole("alert")).toContainText("Teams still stopping");
+      await shot("stopping");
+      await unlimited.check();
+      await save.click();
+      const resume = breakdown.getByRole("button", { name: "Allow resumption" });
+      await expect(resume).toBeVisible();
+      await shot("recovery");
+      await resume.click();
+      await expect(resume).toHaveCount(0);
+    }
     await page.keyboard.press("Escape");
     await expect(spend).toBeFocused();
     const scroll = board.getByTestId("board-horizontal-scroll");

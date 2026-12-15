@@ -20,6 +20,16 @@ const (
 	stopFailureDetail = "\nStop failed: "
 )
 
+func budgetBlocked(ctx context.Context, store any, id string) (bool, error) {
+	reader, ok := store.(interface {
+		QueueBudgetBlocked(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	return reader.QueueBudgetBlocked(ctx, id)
+}
+
 // SetRunning saves user intent before any asynchronous process operation.
 // Stop remains authoritative even when a second client has a stale revision.
 func (s *Service) SetRunning(ctx context.Context, project domain.ProjectID, revision int64, running bool) (domain.ProjectWorkQueue, error) {
@@ -135,6 +145,11 @@ func (s *Service) Launch(ctx context.Context, id, attempt string, caller domain.
 	if i.Phase != "starting" && i.Phase != "running" {
 		return i, apierr.Conflict("WORK_QUEUE_LAUNCH_FENCED", "This work item cannot be started", nil)
 	}
+	if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil {
+		return i, err
+	} else if held {
+		return i, apierr.Conflict("WORK_QUEUE_BUDGET_HELD", "Resolve the budget hold before starting this assignment", nil)
+	}
 	work, err := s.d.Runtime.Launch(ctx, i)
 	if err != nil {
 		return i, err
@@ -203,6 +218,9 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 			}
 		}
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Startup is managed directly by the daemon", s.d.Now().UTC())
+	}
+	if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil || held {
+		return true, err
 	}
 	if historicalRootFailure(i, w) {
 		return true, s.d.Store.SetCoordinationWakeState(ctx, w.ID, "unavailable", "Historical delivered task failure; do not replay", s.d.Now().UTC())
@@ -402,6 +420,13 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 	}
 	changedAny := false
 	for _, i := range followups {
+		if q.Running && !i.CancelRequested {
+			if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil {
+				return changedAny, err
+			} else if held {
+				continue
+			}
+		}
 		current, observed, err := s.observeFailedInputs(ctx, i)
 		if err != nil {
 			return changedAny, err
@@ -437,6 +462,13 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 		if i.State != "in_progress" {
 			continue
 		}
+		if q.Running && !i.CancelRequested && i.Phase != "stopping" {
+			if held, err := budgetBlocked(ctx, s.d.Store, i.ID); err != nil {
+				return changedAny, err
+			} else if held {
+				continue
+			}
+		}
 		// Callback-free queue inputs disappear from coordination's outstanding
 		// list after completion. Observe their durable failures before readiness or
 		// active-lead progress can clear attention or release the lane.
@@ -468,7 +500,14 @@ func (s *Service) Reconcile(ctx context.Context, project domain.ProjectID) (bool
 			if errors.Is(err, domain.ErrWorkQueueConflict) || ctx.Err() != nil {
 				return changedAny, err
 			}
-			if errors.Is(err, errRecoveryPending) {
+			if !shutdown {
+				if held, readErr := budgetBlocked(ctx, s.d.Store, i.ID); readErr != nil {
+					return changedAny, readErr
+				} else if held {
+					continue
+				}
+			}
+			if errors.Is(err, errRecoveryPending) || errors.Is(err, domain.ErrTaskCostLimitReached) || errors.Is(err, domain.ErrTaskGroupBudget) {
 				// A local wait must skip success-reset logic and allow other lanes.
 				continue
 			}
@@ -582,7 +621,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	// An indefinite hold owns its lane without entering queue stop/resume or
 	// turning the intentional interruption into a permanent startup failure.
 	if found && q.Running && !i.CancelRequested && i.Phase != "stopping" &&
-		(lead.TaskLifecycle == domain.TaskOnHold || lead.TaskOperationID != "") {
+		(lead.TaskCostLimitReached || lead.TaskLifecycle == domain.TaskOnHold || lead.TaskOperationID != "") {
 		if i.Phase == "starting" {
 			root, found, err := s.d.Runtime.Work(ctx, domain.WorkQueueLeadRequestID(i.ID))
 			if err != nil {
@@ -683,10 +722,14 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				}
 			}
 			i.Phase = "starting"
-			i.Attempt = s.d.NewID()
-			i.DispatchID = "queue-start-" + i.Attempt
-			i.DispatchAccepted = false
-			i.OrchestratorID = ""
+			// A group hold can park a reservation before its lead exists.
+			// Continue that same attempt only after explicit release.
+			if i.LastTaskHoldAt == nil || i.TaskGroupID == "" {
+				i.Attempt = s.d.NewID()
+				i.DispatchID = "queue-start-" + i.Attempt
+				i.DispatchAccepted = false
+				i.OrchestratorID = ""
+			}
 			return s.saveRestoration(ctx, i)
 		}
 		if err := s.d.Runtime.Resume(ctx, i, q.Generation); err != nil {

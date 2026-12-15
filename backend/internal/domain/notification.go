@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -152,7 +153,7 @@ func (r NotificationRecord) Validate() error {
 	if r.Title == "" || r.CreatedAt.IsZero() {
 		return ErrInvalidNotificationRecord
 	}
-	if r.Type == NotificationWorkQueueStartFailed || r.Type == NotificationWorkQueueFailed {
+	if r.Type == NotificationWorkQueueStartFailed || r.Type == NotificationWorkQueueFailed || (r.Type == NotificationNeedsInput && strings.HasPrefix(r.SourceKey, "group-cost:")) {
 		if r.ProjectID == "" || r.SourceKey == "" {
 			return ErrInvalidNotificationRecord
 		}

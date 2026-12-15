@@ -92,7 +92,7 @@ type PickerProps = Scope & {
   disabled?: boolean;
   onChange: (group: GroupRef) => void | Promise<void>;
   onEditing?: (busy: boolean) => void;
-  existingTask?: boolean;
+  existingTask?: string;
   includeTask?: string;
   needsConfirmation?: boolean;
   onContinueWithoutSource?: () => void;
@@ -129,6 +129,11 @@ function ScopedPicker({
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<GroupRef>();
+  const select = async (next: GroupRef) => {
+    if (existingTask && next.id && next.id !== savedId) setPending(next);
+    else await onChange(next);
+  };
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -187,7 +192,7 @@ function ScopedPicker({
         throw new Error(t(result.response?.status === 400 ? "taskGroup.invalid" : "taskGroup.failed"));
       await refresh();
       if (!mounted.current) return;
-      if (edit.kind === "new" || value?.id === result.data.id) await onChange(groupRef(result.data));
+      if (edit.kind === "new" || value?.id === result.data.id) await select(groupRef(result.data));
     });
   if (!groups && !edit && !id && !includeTask) {
     if (query.isError)
@@ -258,7 +263,7 @@ function ScopedPicker({
                     setError(t("taskGroup.changed"));
                     return;
                   }
-                  void run(async () => onChange(next ? groupRef(next) : { id: "", revision: 0 }));
+                  void run(async () => select(next ? groupRef(next) : { id: "", revision: 0 }));
                 }}
               >
                 <option value="" disabled={!!includeTask}>
@@ -316,6 +321,15 @@ function ScopedPicker({
           </>
         )}
       </div>
+      {existingTask && pending && <div className="space-y-1">
+        <p>{groups?.find(g => g.id === pending.id)?.name}</p>
+        <GroupPreview hostId={hostId} projectId={projectId} groupId={pending.id} sessionId={existingTask}
+          confirm={() => void run(async () => { await onChange(pending); setPending(undefined); })} />
+        <Button type="button" size="sm" variant="ghost" onClick={() => setPending(undefined)}>{t("confirm.cancel")}</Button>
+      </div>}
+      {includeTask && selected && !onContinueWithoutSource && (
+        <GroupPreview hostId={hostId} projectId={projectId} groupId={selected.id} sessionId={includeTask} />
+      )}
       {existingTask && selected && <TaskGroupSpend hostId={hostId} group={selected} />}
       {(existingTask || (includeTask && !onContinueWithoutSource)) && (
         <p className="text-muted-foreground">{t("taskGroup.transfer")}</p>
@@ -356,6 +370,34 @@ function ScopedPicker({
   );
 }
 
+function GroupPreview({ hostId, projectId, sessionId, groupId, confirm }: Scope & {
+  sessionId: string;
+  groupId: string;
+  confirm?: () => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const preview = useQuery({
+    queryKey: ["task-group-costs", hostId, projectId, "preview", groupId, sessionId],
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await clientForSessionHost(hostId).GET(
+        "/api/v1/projects/{projectId}/task-groups/{groupId}/preview/{sessionId}",
+        { params: { path: { projectId, groupId, sessionId } }, signal },
+      );
+      if (error || !data || !Number.isFinite(data.projectedUsd)) throw new Error(t("taskGroup.costFailed"));
+      return data;
+    },
+  });
+  const usd = new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD" });
+  if (preview.isError) return <p role="alert">{t("taskGroup.costFailed")}</p>;
+  if (!preview.data) return <p>{t("common.loading")}</p>;
+  return <div className="space-y-1">
+    <p>{t("taskGroup.preview", { amount: usd.format(preview.data.taskUsd), total: usd.format(preview.data.projectedUsd) })}</p>
+    {preview.data.wouldHold && <p className="text-error" role="alert">{t("taskGroup.warning")}</p>}
+    {confirm && <Button type="button" size="sm" variant="secondary" onClick={confirm}>{t("confirm.confirm")}</Button>}
+  </div>;
+}
+
 export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
   const cache = useQueryClient();
   const { t } = useTranslation();
@@ -364,10 +406,10 @@ export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
   return (
     <TaskGroupPicker
       className="px-3 py-2"
-      key={sessionId}
+      key={JSON.stringify([hostId, projectId, sessionId, session.taskGroupRevision])}
       hostId={hostId}
       projectId={projectId}
-      existingTask
+      existingTask={sessionId}
       savedId={session.taskGroupId}
       onChange={async (group) => {
         const result = await clientForSessionHost(hostId).PUT("/api/v1/projects/{projectId}/tasks/{sessionId}/group", {
@@ -378,7 +420,7 @@ export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
           cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
           cache.invalidateQueries({ queryKey: ["task-group-costs", hostId, projectId] }),
         ]);
-        if (result.error) throw new Error(t("taskGroup.failed"));
+        if (result.error) throw new Error(t(result.error.code === "TASK_GROUP_BUDGET" ? "taskGroup.protected" : "taskGroup.failed"));
       }}
     />
   );

@@ -18,6 +18,7 @@ export function TaskCostLimitField({
   compact = false,
   inline = false,
   hideLabel = false,
+  label,
 }: {
   value: number | null | undefined;
   onChange: (value: number | null) => void;
@@ -26,6 +27,7 @@ export function TaskCostLimitField({
   compact?: boolean;
   inline?: boolean;
   hideLabel?: boolean;
+  label?: string;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -54,7 +56,7 @@ export function TaskCostLimitField({
         htmlFor={id}
         className={compact || inline || hideLabel ? "sr-only" : "font-medium"}
       >
-        {t("taskCost.label")}
+        {label ?? t("taskCost.label")}
       </label>
       <div
         className={
@@ -65,7 +67,7 @@ export function TaskCostLimitField({
       >
         {inline ? (
           <span aria-hidden="true" className="shrink-0">
-            {t("taskCost.label")}
+            {label ?? t("taskCost.label")}
           </span>
         ) : null}
         {compact ? (
@@ -194,6 +196,11 @@ export function TaskCostLimitEditor({
         <p className="text-xs text-muted-foreground">
           {t("taskCost.spend", { amount: budget.reportedCostUsd.toFixed(2) })}
         </p>
+        {(budget.groupReached || budget.groupResumeRequired) && (
+          <p role="alert" className="text-sm text-error">
+            {t(budget.groupReached ? "taskGroup.held" : "taskGroup.recovery")}
+          </p>
+        )}
         {budget.reached ? (
           <p role="alert" className="text-sm text-error">
             {t(budget.stopPending ? "taskCost.stopping" : "taskCost.reached")}

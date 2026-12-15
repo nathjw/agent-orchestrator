@@ -272,6 +272,10 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		return domain.SessionRecord{}, err
+	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -593,6 +597,9 @@ func (m *Manager) resumeChatController(
 		}
 		target := awakeTargets[0]
 		awakeTarget = &target
+	}
+	if err := m.checkLaunchBudget(ctx, rec.ID); err != nil {
+		return RestoreResult{}, err
 	}
 	var completionErr error
 	_, err = m.chat.StartChat(ctx, ChatStart{

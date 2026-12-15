@@ -339,7 +339,8 @@ func (q *Queries) ReviewArchiveStopped(ctx context.Context, taskID domain.Sessio
 }
 
 const reviewRequestHeld = `-- name: ReviewRequestHeld :one
-SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=?1 OR s.task_parent_id=?1)
+SELECT EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=?1)
+ OR EXISTS(SELECT 1 FROM sessions s WHERE (s.id=?1 OR s.task_parent_id=?1)
  AND (task_agent_locked=1 OR task_agent_stop_pending=1))
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id=?1 AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM work_queue_items w JOIN project_work_queues p ON p.project_id=w.project_id
@@ -350,7 +351,7 @@ SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=?1 OR s.task_parent_id=?1)
       WHERE pause.item_id=w.id ORDER BY pause.generation DESC LIMIT 1),0)=1)))) AS held
 `
 
-func (q *Queries) ReviewRequestHeld(ctx context.Context, taskID domain.SessionID) (sql.NullBool, error) {
+func (q *Queries) ReviewRequestHeld(ctx context.Context, taskID string) (sql.NullBool, error) {
 	row := q.db.QueryRowContext(ctx, reviewRequestHeld, taskID)
 	var held sql.NullBool
 	err := row.Scan(&held)
@@ -361,7 +362,7 @@ const reviewSettlementHeld = `-- name: ReviewSettlementHeld :one
 SELECT EXISTS(SELECT 1 FROM sessions WHERE (id=?1 OR task_parent_id=?1)
  AND (task_agent_stop_pending=1 OR task_agent_locked=1 OR
  (is_terminated=0 AND task_agent_archived=0 AND activity_state IN ('active','blocked','waiting_input'))))
- OR EXISTS(SELECT 1 FROM task_cost_limits WHERE task_id=?1 AND reached=1) AS held
+ OR EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=?1) AS held
 `
 
 func (q *Queries) ReviewSettlementHeld(ctx context.Context, taskID domain.SessionID) (sql.NullBool, error) {

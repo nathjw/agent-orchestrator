@@ -96,6 +96,9 @@ func (s *Store) DeleteTaskGroup(ctx context.Context, p domain.ProjectID, ref dom
 		if err := checkGroup(ctx, q, p, ref); err != nil {
 			return err
 		}
+		if err := requireGroupOpen(ctx, q, ref.ID); err != nil {
+			return err
+		}
 		n, err := q.RetireTaskGroup(ctx, gen.RetireTaskGroupParams{ProjectID: string(p), ID: ref.ID, Revision: ref.Revision})
 		if err == nil && n != 1 {
 			return domain.ErrTaskGroupInUse
@@ -121,7 +124,10 @@ func (s *Store) SetTaskGroup(ctx context.Context, p domain.ProjectID, id domain.
 				return err
 			}
 		}
-		return writeMembership(ctx, q, p, id, revision, ref.ID, "")
+		if err := writeMembership(ctx, q, p, id, revision, ref.ID, ""); err != nil {
+			return err
+		}
+		return observeOwnerGroup(ctx, q, "session", string(id))
 	})
 }
 
@@ -137,6 +143,14 @@ func writeMembership(ctx context.Context, q *gen.Queries, p domain.ProjectID, id
 	}
 	if p == "" || projectIDValue(r.ProjectID) != p || r.Kind != domain.KindWorker || r.TaskParentID.Valid || r.IsTaskPreparation || r.TaskGroupRevision != revision || joinedBy != "" && r.TaskGroupID != "" {
 		return domain.ErrTaskGroupConflict
+	}
+	if group != r.TaskGroupID {
+		if err := protectGroupHistory(ctx, q, id); err != nil {
+			return err
+		}
+		if err := requireGroupOpen(ctx, q, group); err != nil {
+			return err
+		}
 	}
 	return q.SaveTaskMembership(ctx, gen.SaveTaskMembershipParams{TaskID: string(id), GroupID: groupColumn(group), JoinedBySeed: groupColumn(string(joinedBy))})
 }
@@ -163,12 +177,25 @@ func initialTaskGroup(ctx context.Context, q *gen.Queries, id domain.SessionID, 
 			return err
 		}
 	}
-	return writeMembership(ctx, q, rec.ProjectID, id, 0, launch.Group.ID, "")
+	if err := writeMembership(ctx, q, rec.ProjectID, id, 0, launch.Group.ID, ""); err != nil {
+		return err
+	}
+	if err := observeOwnerGroup(ctx, q, "session", string(id)); err != nil {
+		return err
+	}
+	// A related source may itself use up the entire remaining budget. Roll
+	// the launch back together with its tentative source membership.
+	return requireGroupOpen(ctx, q, launch.Group.ID)
 }
 
 func queueGroup(ctx context.Context, q *gen.Queries, p domain.ProjectID, old sql.NullString, change *domain.TaskGroupRef) (sql.NullString, error) {
 	if change == nil {
 		return old, nil
+	}
+	if old.Valid && old.String != change.ID {
+		if err := requireGroupOpen(ctx, q, old.String); err != nil {
+			return old, err
+		}
 	}
 	if *change == (domain.TaskGroupRef{}) {
 		return sql.NullString{}, nil

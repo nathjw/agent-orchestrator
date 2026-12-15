@@ -2648,7 +2648,8 @@ type NotificationIDParam struct {
 
 // NotificationTarget is the dashboard navigation target for a notification.
 type NotificationTarget struct {
-	Kind      string `json:"kind" enum:"session,pr,work_queue"`
+	Kind      string `json:"kind" enum:"session,pr,work_queue,task_group"`
+	GroupID   string `json:"groupId,omitempty"`
 	SessionID string `json:"sessionId"`
 	PRURL     string `json:"prUrl,omitempty"`
 }
@@ -4925,6 +4926,13 @@ type RenameTaskGroupRequest struct {
 type SetTaskGroupRequest struct {
 	Revision *int64               `json:"revision" minimum:"0"`
 	Group    *domain.TaskGroupRef `json:"group"`
+}
+type SetGroupLimitRequest struct {
+	Revision   int64  `json:"revision" minimum:"1"`
+	MaxCostUSD *int64 `json:"maxCostUsd" minimum:"0" maximum:"1000000000"`
+}
+type ResumeGroupRequest struct {
+	Revision int64 `json:"revision" minimum:"1"`
 }
 type TaskGroupActionResponse struct {
 	OK bool `json:"ok"`

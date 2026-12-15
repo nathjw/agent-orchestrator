@@ -15,12 +15,16 @@ func ValidateMaxCost(limit *int64) error {
 
 // TaskCostLimit retains cumulative reported spend and durable shutdown intent.
 type TaskCostLimit struct {
-	TaskID          SessionID `json:"taskId"`
-	MaxCostUSD      *int64    `json:"maxCostUsd" minimum:"0" maximum:"1000000000"`
-	ReportedCostUSD float64   `json:"reportedCostUsd"`
-	Reached         bool      `json:"reached"`
-	StopPending     bool      `json:"stopPending"`
-	Revision        int64     `json:"revision"`
+	// GroupStopID is a shutdown receipt token, never an individual policy.
+	GroupStopID         string    `json:"-"`
+	GroupReached        bool      `json:"groupReached,omitempty"`
+	GroupResumeRequired bool      `json:"groupResumeRequired,omitempty"`
+	TaskID              SessionID `json:"taskId"`
+	MaxCostUSD          *int64    `json:"maxCostUsd" minimum:"0" maximum:"1000000000"`
+	ReportedCostUSD     float64   `json:"reportedCostUsd"`
+	Reached             bool      `json:"reached"`
+	StopPending         bool      `json:"stopPending"`
+	Revision            int64     `json:"revision"`
 }
 
 // HarnessCostSetting belongs to this daemon host, never desktop-local state.

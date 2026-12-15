@@ -29,8 +29,22 @@ func (s *Service) CancelTaskAgentWork(ctx context.Context, id domain.SessionID) 
 // The persistent host uses the same SQLite store. This final dispatch check
 // survives daemon replacement and also protects automatic queue draining.
 func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
+	id := c.sessionID
 	if c.reviewID != "" {
-		return nil
+		owner, ok := c.store.(interface {
+			GetReviewByID(context.Context, string) (domain.Review, bool, error)
+		})
+		if !ok {
+			return nil
+		}
+		review, found, err := owner.GetReviewByID(ctx, c.reviewID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ports.ErrSessionNotFound
+		}
+		id = review.SessionID
 	}
 	reader, ok := c.store.(interface {
 		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
@@ -38,7 +52,7 @@ func (c *Controller) taskAgentExecutionAllowed(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	rec, found, err := reader.GetSession(ctx, c.sessionID)
+	rec, found, err := reader.GetSession(ctx, id)
 	if err != nil {
 		return err
 	}

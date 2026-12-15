@@ -122,6 +122,17 @@ func (m *Manager) StopAgents(ctx context.Context, selection StopAgentsSelection)
 	return results, nil
 }
 
+func (m *Manager) checkLaunchBudget(ctx context.Context, id domain.SessionID) error {
+	rec, err := m.getRecord(ctx, id)
+	if err != nil {
+		return err
+	}
+	if rec.TaskCostLimitReached {
+		return domain.ErrTaskCostLimitReached
+	}
+	return nil
+}
+
 // The durable budget hold already fences wakes and new owners, so sessions and
 // reviewers can stop independently without the user-stop caller-first ordering.
 func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]StopAgentResult, error) {
@@ -149,7 +160,15 @@ func (m *Manager) stopCostHeldTask(ctx context.Context, id domain.SessionID) ([]
 			})
 		}
 		if !rec.IsTerminated {
-			run("session:"+string(rec.ID), func(stopCtx context.Context) error { _, err := m.exitAgent(stopCtx, rec.ID, true); return err })
+			run("session:"+string(rec.ID), func(stopCtx context.Context) error {
+				if rec.ProvisionState.IsProvisioning() {
+					if err := m.cancelAsyncChatSpawn(stopCtx, rec.ID); err != nil {
+						return err
+					}
+				}
+				_, err := m.exitAgent(stopCtx, rec.ID, true)
+				return err
+			})
 		}
 		if rec.TaskParentID == "" {
 			run("reviewers:"+string(rec.ID), func(stopCtx context.Context) error { return m.terminateReviewer(stopCtx, rec.ID, "Cost limit reached") })

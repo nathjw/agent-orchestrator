@@ -9,6 +9,8 @@ type TargetKind string
 const (
 	// TargetSession navigates to a session detail view.
 	TargetSession TargetKind = "session"
+	// TargetTaskGroup opens the group budget on the project board.
+	TargetTaskGroup TargetKind = "task_group"
 	// TargetWorkQueue navigates to the owning project work queue.
 	TargetWorkQueue TargetKind = "work_queue"
 	// TargetPR navigates to a pull request view.
@@ -17,6 +19,7 @@ const (
 
 // Target is the service-facing navigation metadata for a notification.
 type Target struct {
+	GroupID   string
 	Kind      TargetKind
 	SessionID domain.SessionID
 	PRURL     string

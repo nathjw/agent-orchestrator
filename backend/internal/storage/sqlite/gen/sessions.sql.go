@@ -197,7 +197,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
-    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
+    CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE sessions.id = ?
 `
 
@@ -412,7 +412,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
-    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
+    CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE sessions.automation_run_id = ?
 `
 
@@ -807,7 +807,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
-    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
+    CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
 FROM sessions ORDER BY project_id, num
 `
 
@@ -1127,7 +1127,7 @@ SELECT sessions.id, sessions.project_id, sessions.num, sessions.issue_id, sessio
     CAST(COALESCE((SELECT root.task_type FROM sessions root WHERE root.id=COALESCE(sessions.task_parent_id,sessions.id)), 'implementation') AS TEXT) AS task_type,
     CAST(COALESCE((SELECT lifecycle FROM task_workflows WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)), '') AS TEXT) AS task_lifecycle,
     CAST(COALESCE((SELECT task_operations.id FROM task_operations WHERE task_operations.task_id=COALESCE(sessions.task_parent_id,sessions.id) AND task_operations.phase NOT IN ('succeeded','failed','cancelled')), '') AS TEXT) AS task_operation_id,
-    CAST(COALESCE((SELECT reached FROM task_cost_limits WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)),0) AS INTEGER) AS task_cost_limit_reached
+    CAST(EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(sessions.task_parent_id,sessions.id)) AS INTEGER) AS task_cost_limit_reached
 FROM sessions WHERE sessions.project_id IS ? ORDER BY num
 `
 

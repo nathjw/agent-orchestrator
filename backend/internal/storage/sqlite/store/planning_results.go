@@ -117,12 +117,8 @@ func validatePlanningCompletion(ctx context.Context, q *gen.Queries, id domain.S
 	if !held.Valid || held.Bool {
 		return domain.ErrTaskUnsettled
 	}
-	budget, err := q.GetTaskCostLimit(ctx, id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := requireBudgetOpen(ctx, q, id); err != nil {
 		return err
-	}
-	if err == nil && budget.Reached {
-		return domain.ErrTaskCostLimitReached
 	}
 	return nil
 }

@@ -252,7 +252,7 @@ func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionR
 	if err := e.store.UpsertReview(ctx, *row); err != nil {
 		return err
 	}
-	launch, err := e.launcher.Spawn(ctx, spec)
+	launch, err := e.guardedSpawn(ctx, spec)
 	if err != nil {
 		if launch.HandleID != "" {
 			err = errors.Join(err, e.recordFailedLaunch(ctx, worker.ID, row.ID, launch, nil))
@@ -459,7 +459,7 @@ func (e *Engine) advanceReviewPanel(ctx context.Context, store panelStore, root 
 		// as its durable, idempotent Chat dispatch identity.
 		snapshot.Main.LaunchID = main.ReviewerLaunchID
 		if main.InterfaceMode == domain.ReviewerInterfaceChat || e.launcher.Reusable(main.Harness) {
-			launchErr = e.launcher.Notify(ctx, main.ReviewerHandleID, snapshot.Main)
+			launchErr = e.guardedNotify(ctx, main.ReviewerHandleID, snapshot.Main)
 		} else {
 			launchErr = e.launcher.Destroy(ctx, main.ReviewerHandleID)
 			if launchErr == nil {

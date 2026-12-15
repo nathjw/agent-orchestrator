@@ -621,6 +621,11 @@ func (s *Service) Process(ctx context.Context, id string) error {
 		}
 		child, _, _, err := s.d.Spawner.Spawn(ctx, cfg)
 		if err != nil {
+			if input.Spawn.QueueGroupID != "" && s.d.HoldWork != nil {
+				if held, checkErr := s.d.HoldWork(ctx, w); checkErr != nil || held {
+					return checkErr
+				}
+			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

@@ -45,7 +45,7 @@ import {
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
 import { useUiStore } from "../stores/ui-store";
-import { useNavigateToSession } from "../lib/navigate-to-session";
+import { projectNavigateTarget, useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
@@ -78,6 +78,10 @@ function useNotificationTargetNavigation(
 	const navigateToSession = useNavigateToSession();
 	const openSession = useCallback(
 		(notification: NotificationDTO, hostId: HostId = LOCAL_HOST) => {
+			if (notification.target.kind === "task_group" && notification.projectId && notification.target.groupId) {
+				void navigate({ ...projectNavigateTarget(notification.projectId, hostId), search: { group: notification.target.groupId } });
+				return;
+			}
 			if (notification.target.kind === "work_queue") {
 				if (hostId !== LOCAL_HOST && notification.projectId) {
 					if (onOpenQueue) onOpenQueue(notification.projectId, hostId);
@@ -874,7 +878,8 @@ const NotificationItem = memo(function NotificationItem({
 	const Icon = notificationIcon(notification.type);
 	const sessionId = notification.target.sessionId || notification.sessionId;
 	const canOpenQueue = notification.target.kind === "work_queue" && Boolean(notification.projectId);
-	const canOpenSession = canOpenQueue || (Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore));
+	const canOpenGroup = notification.target.kind === "task_group" && Boolean(notification.projectId && notification.target.groupId);
+	const canOpenSession = canOpenGroup || canOpenQueue || (Boolean(sessionId) && sessionsReady && (!terminated || !offerRestore));
 	const copy = notificationCopy(notification, sessionName);
 	const titleLink = notificationPRTitleLink(notification, copy.title);
 	const showSessionMeta = Boolean(sessionName) && !notificationMentions(copy, sessionName ?? "");
@@ -903,7 +908,7 @@ const NotificationItem = memo(function NotificationItem({
 				role={canOpenSession ? "button" : undefined}
 				tabIndex={canOpenSession ? 0 : undefined}
 				// Row actions set title="" so this native tooltip does not show over them.
-				title={canOpenQueue ? t("notify.openWorkQueue") : canOpenSession ? t("notify.openSessionTitle") : undefined}
+				title={canOpenGroup ? t("taskGroup.label") : canOpenQueue ? t("notify.openWorkQueue") : canOpenSession ? t("notify.openSessionTitle") : undefined}
 			>
 				<div
 					className={cn(
