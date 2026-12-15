@@ -218,6 +218,7 @@ type collectorStore interface {
 	GetUsageBinding(context.Context, domain.SessionID, domain.AgentHarness, string) (domain.UsageBindingRecord, bool, error)
 	ListUsageBindingsForSession(context.Context, domain.SessionID) ([]domain.UsageBindingRecord, error)
 	FinalizeUsageBindingsForSessionLaunch(context.Context, domain.SessionID, string, int64, time.Time) ([]domain.UsageBindingRecord, error)
+	FinalizeUsageBindingsForChatSwitch(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner, time.Time) ([]domain.UsageBindingRecord, error)
 	FinalizeStrandedUsageBindings(context.Context, int64, time.Time) ([]domain.UsageBindingRecord, error)
 	ListUsageDiscoveryBindings(context.Context, int64, int64) ([]domain.UsageBindingRecord, error)
 	ListUsageBindingsForCodexParent(context.Context, string) ([]domain.UsageBindingRecord, error)
@@ -386,13 +387,29 @@ func (c *Collector) ReactivateSession(
 		return err
 	}
 	defer c.mu.Release(1)
-	return c.reactivateSessionLocked(ctx, sessionID, expectedRuntimeLaunchID)
+	return c.reactivateSessionLocked(ctx, sessionID, expectedRuntimeLaunchID, nil)
+}
+
+// SwitchChatProvider retires the outgoing roots synchronously, including when
+// the new provider has no supported usage source. The normal inventory pass
+// still owns discovery and ingestion.
+func (c *Collector) SwitchChatProvider(ctx context.Context, id domain.SessionID, source domain.AgentHarness, target domain.SessionControllerOwner) error {
+	if err := c.mu.Acquire(ctx, 1); err != nil {
+		return err
+	}
+	defer c.mu.Release(1)
+	now := c.now().UTC()
+	bindings, err := c.store.FinalizeUsageBindingsForChatSwitch(ctx, id, source, target, now)
+	defer c.notifySourceInventory(true)
+	return errors.Join(err, c.prepareFinalReads(ctx, bindings, now),
+		c.reactivateSessionLocked(ctx, id, target.RuntimeLaunchID, &target))
 }
 
 func (c *Collector) reactivateSessionLocked(
 	ctx context.Context,
 	sessionID domain.SessionID,
 	expectedRuntimeLaunchID string,
+	expectedOwner *domain.SessionControllerOwner,
 ) error {
 	session, ok, err := c.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -403,6 +420,11 @@ func (c *Collector) reactivateSessionLocked(
 	}
 	if session.IsTerminated || session.Activity.State == domain.ActivityExited || session.Metadata.RuntimeLaunchID != expectedRuntimeLaunchID ||
 		!SupportedHarness(session.Harness) {
+		return nil
+	}
+	if expectedOwner != nil && (session.Mode != domain.SessionModeChat || session.Harness != expectedOwner.Harness ||
+		session.Metadata.ProviderConversationID != expectedOwner.ProviderConversationID ||
+		session.Metadata.ControllerGeneration != expectedOwner.ControllerGeneration) {
 		return nil
 	}
 
@@ -435,7 +457,9 @@ func (c *Collector) reactivateSessionLocked(
 	} else {
 		return nil
 	}
-	c.notifySourceInventory(true)
+	if expectedOwner == nil {
+		c.notifySourceInventory(true)
+	}
 	return nil
 }
 

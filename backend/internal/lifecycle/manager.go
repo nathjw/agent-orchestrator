@@ -1849,13 +1849,19 @@ func (m *Manager) FinalizeStoppedUsage(ctx context.Context, stopped domain.Sessi
 	finalizeSessionUsage(ctx, stopped.ID, stopped.Metadata.RuntimeLaunchID, stopped.Revision, finalizer)
 }
 
-// ChatProviderSwitched registers the committed native target. Chat handoff
-// publishes its own controller boundary without going through MarkSpawned.
-func (m *Manager) ChatProviderSwitched(ctx context.Context, id domain.SessionID, launchID string) {
+// ChatProviderSwitched passes the committed cross-harness boundary to
+// accounting. Chat switches bypass the usual MarkSpawned launch path.
+func (m *Manager) ChatProviderSwitched(ctx context.Context, id domain.SessionID, source domain.AgentHarness, target domain.SessionControllerOwner) {
 	m.mu.Lock()
-	reactivator := m.usageReactivator
+	collector, ok := m.usageFinalizer.(interface {
+		SwitchChatProvider(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner) error
+	})
 	m.mu.Unlock()
-	reactivateSessionUsage(ctx, id, launchID, reactivator)
+	if ok {
+		if err := collector.SwitchChatProvider(ctx, id, source, target); err != nil {
+			slog.Default().Warn("lifecycle: update usage after Chat switch", "session", id, "err", err)
+		}
+	}
 }
 
 func finalizeSessionUsage(

@@ -1912,3 +1912,29 @@ func TestUsageStoreRejectsUnknownHarnessAndKind(t *testing.T) {
 		t.Fatal("InsertUsageSource accepted an unknown source kind")
 	}
 }
+
+func TestRefinalizeRequiresObservedSourceRevision(t *testing.T) {
+	ctx := t.Context()
+	st := newTestStore(t)
+	session := seedUsageSession(t, st, domain.HarnessCodex)
+	now := time.Unix(1700000000, 0).UTC()
+	binding := mustUpsertUsageBinding(t, st, session, now, domain.UsageBindingRecord{
+		NativeRootID: "thread", State: domain.UsageBindingPartial, LastErrorCode: domain.UsageErrorCodexSourceBudgetExceeded,
+	})
+	src := mustInsertUsageSource(t, st, now, domain.UsageSourceRecord{
+		BindingID: binding.ID, NativeSessionID: "thread", Kind: domain.UsageSourceCodexRollout,
+		ArtifactPath: filepath.Join(t.TempDir(), "rollout.jsonl"), State: domain.UsageSourceComplete,
+	})
+	// A later pass can settle again, leaving both state labels unchanged.
+	_, err := st.MarkUsageSourceState(ctx, src.ID, domain.UsageSourceComplete, "", nil, now.Add(time.Second))
+	mustNoError(t, err)
+	if err := st.RefinalizeSettledUsageBinding(ctx, src, now.Add(2*time.Second)); !errors.Is(err, domain.ErrUsageSourceRevisionConflict) {
+		t.Fatalf("stale revision: %v", err)
+	}
+	current, _, err := st.GetUsageSourceForIngestion(ctx, src.ID)
+	mustNoError(t, err)
+	if current.BindingState != domain.UsageBindingPartial || !current.Settled() {
+		t.Fatalf("stale update reopened binding: %+v", current)
+	}
+	mustNoError(t, st.RefinalizeSettledUsageBinding(ctx, current.Source, now.Add(3*time.Second)))
+}

@@ -94,6 +94,27 @@ func (s *Store) FinalizeUsageBindingsForSessionLaunch(
 	return out, nil
 }
 
+// FinalizeUsageBindingsForChatSwitch only retires the outgoing harness while
+// the expected Chat controller owns the session.
+func (s *Store) FinalizeUsageBindingsForChatSwitch(ctx context.Context, id domain.SessionID, source domain.AgentHarness, target domain.SessionControllerOwner, at time.Time) ([]domain.UsageBindingRecord, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.FinalizeUsageBindingsForChatSwitch(ctx, gen.FinalizeUsageBindingsForChatSwitchParams{
+		SessionID: id, SourceHarness: source, TargetHarness: target.Harness, TargetNativeID: target.ProviderConversationID,
+		TargetGeneration: target.ControllerGeneration, FinalizedAt: timeOrNow(at),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("finalize usage bindings for Chat switch %s: %w", id, err)
+	}
+	out := make([]domain.UsageBindingRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, usageBindingFromGen(row))
+	}
+	return out, nil
+}
+
 // FinalizeStrandedUsageBindings claims a bounded batch of open bindings whose
 // durable owner has stopped or switched providers.
 func (s *Store) FinalizeStrandedUsageBindings(ctx context.Context, limit int64, at time.Time) ([]domain.UsageBindingRecord, error) {
@@ -113,17 +134,20 @@ func (s *Store) FinalizeStrandedUsageBindings(ctx context.Context, limit int64, 
 }
 
 // RefinalizeSettledUsageBinding admits a late read only while the binding is still settled.
-func (s *Store) RefinalizeSettledUsageBinding(ctx context.Context, id int64, at time.Time) error {
+func (s *Store) RefinalizeSettledUsageBinding(ctx context.Context, source domain.UsageSourceRecord, at time.Time) error {
+	id := source.BindingID
 	if err := s.writeMu.LockContext(ctx); err != nil {
 		return err
 	}
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.RefinalizeSettledUsageBinding(ctx, gen.RefinalizeSettledUsageBindingParams{ID: id, UpdatedAt: timeOrNow(at)})
+	rows, err := s.qw.RefinalizeSettledUsageBinding(ctx, gen.RefinalizeSettledUsageBindingParams{
+		ID: id, UpdatedAt: timeOrNow(at), SourceID: source.ID, SourceRevision: source.UpdatedAt, SourceState: source.State,
+	})
 	if err != nil {
 		return fmt.Errorf("refinalize usage binding %d: %w", id, err)
 	}
 	if rows == 0 {
-		return fmt.Errorf("%w: binding %d no longer settled", domain.ErrUsageSourceRevisionConflict, id)
+		return fmt.Errorf("%w: binding %d or source changed", domain.ErrUsageSourceRevisionConflict, id)
 	}
 	return nil
 }
@@ -656,6 +680,7 @@ func usageSourceContextFromGen(row gen.GetUsageSourceWithBindingAndSessionRow) d
 		InitialModelID: row.InitialModelID,
 		ProviderHint:   row.ProviderHint,
 		BindingState:   row.BindingState,
+		BudgetOpen:     row.BudgetOpen != 0,
 	}
 }
 

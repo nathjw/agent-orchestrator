@@ -2313,3 +2313,33 @@ func TestCollectorUnlimitedPassIncludesEarlierBinding(t *testing.T) {
 		t.Fatalf("unlimited pass skipped the earlier binding: sources=%d want=1", len(sources))
 	}
 }
+
+func TestChatUsageHandoffRequiresCommittedTarget(t *testing.T) {
+	ctx := t.Context()
+	st := collectorTestStore(t)
+	session := collectorTestChatSession(t, st, domain.HarnessDeepSeek, "new-thread", false)
+	session.Metadata.ControllerGeneration = "current"
+	mustNoError(t, st.UpdateSession(ctx, session))
+	old, err := st.UpsertUsageBinding(ctx, domain.UsageBindingRecord{
+		SessionID: session.ID, Harness: domain.HarnessClaudeCode, NativeRootID: "old-thread", State: domain.UsageBindingActive,
+	})
+	mustNoError(t, err)
+	collector := NewCollector(st, SourceRoots{DeepSeekSessions: t.TempDir()}, nil)
+	for _, field := range []string{"controller", "native", "harness"} {
+		target := session.ControllerOwner()
+		switch field {
+		case "controller":
+			target.ControllerGeneration = "replaced"
+		case "native":
+			target.ProviderConversationID = "other-thread"
+		case "harness":
+			target.Harness = domain.HarnessCodex
+		}
+		mustNoError(t, collector.SwitchChatProvider(ctx, session.ID, old.Harness, target))
+		got, err := st.ListUsageBindingsForSession(ctx, session.ID)
+		mustNoError(t, err)
+		if len(got) != 1 || got[0] != old {
+			t.Fatalf("stale %s changed bindings: %+v", field, got)
+		}
+	}
+}

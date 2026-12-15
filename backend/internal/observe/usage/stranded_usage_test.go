@@ -106,11 +106,11 @@ type resumeBeforeLateRead struct {
 	session   domain.SessionRecord
 }
 
-func (s resumeBeforeLateRead) RefinalizeSettledUsageBinding(ctx context.Context, id int64, at time.Time) error {
+func (s resumeBeforeLateRead) RefinalizeSettledUsageBinding(ctx context.Context, source domain.UsageSourceRecord, at time.Time) error {
 	if err := s.collector.ReactivateSession(ctx, s.session.ID, s.session.Metadata.RuntimeLaunchID); err != nil {
 		return err
 	}
-	return s.Store.RefinalizeSettledUsageBinding(ctx, id, at)
+	return s.Store.RefinalizeSettledUsageBinding(ctx, source, at)
 }
 
 func TestLateSnapshotCannotFinalizeResumedBinding(t *testing.T) {
@@ -134,4 +134,77 @@ func TestLateSnapshotCannotFinalizeResumedBinding(t *testing.T) {
 	}
 	ingestAllWatchable(ctx, t, st, ingestor)
 	assertTokenAggregate(t, st, session.ID, 15556+137+15807+90)
+}
+
+func TestLateCodexReadCannotFinalizeResumedBudgetBinding(t *testing.T) {
+	ctx := t.Context()
+	st, src, path, now := seedCodexIngestionSource(t, t.TempDir())
+	original, _, err := st.GetUsageSourceForIngestion(ctx, src.ID)
+	mustNoError(t, err)
+	session, _, err := st.GetSession(ctx, original.SessionID)
+	mustNoError(t, err)
+	_, err = st.UpdateUsageBindingState(ctx, src.BindingID, domain.UsageBindingPartial, domain.UsageErrorCodexSourceBudgetExceeded, now)
+	mustNoError(t, err)
+	_, err = st.MarkUsageSourceState(ctx, src.ID, domain.UsageSourceComplete, "", nil, now)
+	mustNoError(t, err)
+	appendJSONLRecord(t, path, []byte(`{"type":"session_meta","payload":{"id":"codex-root","model_provider":"openai"}}`))
+	appendJSONLRecord(t, path, codexTokenLine("2026-07-01T10:00:00Z", 100, 60, 0, 20, 5))
+	collector := usagesvc.NewCollector(st, usagesvc.SourceRoots{}, nil)
+	stale := NewIngestor(resumeBeforeLateRead{st, collector, session}, IngestorConfig{})
+	_, err = stale.Ingest(ctx, src.ID)
+	if !errors.Is(err, domain.ErrUsageSourceRevisionConflict) {
+		t.Fatalf("stale read: %v", err)
+	}
+	got, _, err := st.GetUsageSourceForIngestion(ctx, src.ID)
+	mustNoError(t, err)
+	if got.BindingState != domain.UsageBindingPartial || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset != 0 {
+		t.Errorf("resume overwritten by stale read: %+v", got)
+	}
+	fresh := NewIngestor(st, IngestorConfig{})
+	result, err := fresh.Ingest(ctx, src.ID)
+	mustNoError(t, err)
+	got, _, err = st.GetUsageSourceForIngestion(ctx, src.ID)
+	mustNoError(t, err)
+	if got.BindingState != domain.UsageBindingPartial || got.Source.State != domain.UsageSourceActive || got.Source.ByteOffset == 0 || result.RetryAt != nil {
+		t.Fatalf("fresh read ended live collection: %+v", got)
+	}
+	assertTokenAggregate(t, st, session.ID, 120)
+}
+
+func TestRecoveredClaudeSubagentWaitsForMain(t *testing.T) {
+	ctx := t.Context()
+	now := time.Now().UTC()
+	st, session := seedUsageTestSession(t, t.TempDir(), "usage", domain.HarnessClaudeCode, domain.ActivityIdle, "main", now)
+	roots := usagesvc.SourceRoots{ClaudeProjects: t.TempDir()}
+	dir := filepath.Join(roots.ClaudeProjects, "project")
+	sub := filepath.Join(dir, "main", "subagents", "agent-sub.jsonl")
+	message := func(id string) string {
+		return `{"type":"assistant","uuid":"` + id + `","message":{"id":"` + id + `","model":"claude-x","stop_reason":"end_turn","usage":{"input_tokens":8,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}}` + "\n"
+	}
+	writeLine(t, sub, message("child"))
+	collector := usagesvc.NewCollector(st, roots, nil)
+	mustNoError(t, collector.RecordHook(ctx, session.ID, usagesvc.HookSignal{Harness: session.Harness, Event: "subagent-stop", NativeSessionID: "main", SubagentID: "sub", SubagentTranscriptPath: sub}))
+	mustNoError(t, sqlitetest.ArchiveTask(ctx, st, session.ID))
+	ingestor := NewIngestor(st, IngestorConfig{Clock: func() time.Time { return now }})
+	settle := func() domain.UsageBindingRecord {
+		t.Helper()
+		mustNoError(t, collector.ReconcileSources(ctx, -1))
+		ingestAllWatchable(ctx, t, st, ingestor)
+		now = now.Add(time.Minute)
+		ingestAllWatchable(ctx, t, st, ingestor)
+		binding, _, err := st.GetUsageBinding(ctx, session.ID, session.Harness, "main")
+		mustNoError(t, err)
+		return binding
+	}
+	pending := settle()
+	if pending.State != domain.UsageBindingFinalizing || pending.LastErrorCode != domain.UsageErrorSourceDiscoveryPending {
+		t.Errorf("missing main was settled: %+v", pending)
+	}
+	assertTokenAggregate(t, st, session.ID, 10)
+	writeLine(t, filepath.Join(dir, "main.jsonl"), message("parent"))
+	if got := settle(); got.State != domain.UsageBindingComplete || got.LastErrorCode != "" {
+		t.Fatalf("late main: %+v", got)
+	}
+	settle()
+	assertTokenAggregate(t, st, session.ID, 20)
 }

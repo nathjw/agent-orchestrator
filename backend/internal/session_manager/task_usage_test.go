@@ -23,8 +23,17 @@ import (
 )
 
 func TestChatTaskStopFinalizesUsage(t *testing.T) {
-	for _, first := range []domain.AgentHarness{domain.HarnessDeepSeek, domain.HarnessClaudeCode} {
-		t.Run(string(first), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		first, secondTarget domain.AgentHarness
+	}{
+		{"direct", domain.HarnessDeepSeek, ""},
+		{"handoff", domain.HarnessClaudeCode, ""},
+		{"rapid return", domain.HarnessClaudeCode, domain.HarnessClaudeCode},
+		{"unmetered target", domain.HarnessClaudeCode, domain.HarnessCopilot},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := tc.first
 			ctx := t.Context()
 			check := func(err error) {
 				t.Helper()
@@ -47,8 +56,9 @@ func TestChatTaskStopFinalizesUsage(t *testing.T) {
 			collector := usage.NewCollector(st, roots, nil)
 			life := lifecycle.New(st, nil)
 			life.SetUsageFinalizer(collector)
+			check(os.WriteFile(filepath.Join(roots.ClaudeProjects, "repo", "fresh-claude.jsonl"), nil, 0600))
 			drivers := integrationChatRegistry{}
-			for harness, id := range map[domain.AgentHarness]string{domain.HarnessClaudeCode: "claude-thread", domain.HarnessDeepSeek: "dsh-thread"} {
+			for harness, id := range map[domain.AgentHarness]string{domain.HarnessClaudeCode: "claude-thread", domain.HarnessDeepSeek: "dsh-thread", domain.HarnessCopilot: "unmetered"} {
 				create := func() ports.ChatConversation { return newIntegrationChatConversation(id) }
 				drivers[harness] = integrationChatDriver{harness: harness, start: create, resume: create}
 			}
@@ -72,6 +82,26 @@ func TestChatTaskStopFinalizesUsage(t *testing.T) {
 			check(err)
 			if first == domain.HarnessClaudeCode {
 				check(chat.SwitchProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessDeepSeek, IdempotencyKey: "switch"}))
+			}
+			if tc.secondTarget != "" {
+				// Return to a fresh Claude thread (or an unsupported usage target)
+				// without giving asynchronous discovery a chance to retire either owner.
+				drivers[domain.HarnessClaudeCode] = integrationChatDriver{harness: domain.HarnessClaudeCode, start: func() ports.ChatConversation { return newIntegrationChatConversation("fresh-claude") }}
+				check(chat.SwitchProvider(ctx, rec.ID, domain.ProviderSwitchRequest{TargetHarness: tc.secondTarget, IdempotencyKey: "switch-again"}))
+				assertBinding := func(h domain.AgentHarness, id string, want domain.UsageBindingState) {
+					t.Helper()
+					b, ok, err := st.GetUsageBinding(ctx, rec.ID, h, id)
+					check(err)
+					if !ok || b.State != want {
+						t.Errorf("%s binding = %+v, want %s", id, b, want)
+					}
+				}
+				assertBinding(first, "claude-thread", domain.UsageBindingFinalizing)
+				assertBinding(domain.HarnessDeepSeek, "dsh-thread", domain.UsageBindingFinalizing)
+				if tc.secondTarget == domain.HarnessClaudeCode {
+					assertBinding(first, "fresh-claude", domain.UsageBindingActive)
+				}
+				return
 			}
 			now := time.Now().UTC()
 			ingestor := pipeline.NewIngestor(st, pipeline.IngestorConfig{Clock: func() time.Time { return now }})

@@ -439,6 +439,13 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		if err := s.store.CommitProviderSwitch(operationCtx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity); err != nil {
 			return ControllerCommit{}, err
 		}
+		// The controller gate still serializes switches. Retire the outgoing
+		// harness before another switch can return to it under a new native ID.
+		if usage, ok := s.activity.(interface {
+			ChatProviderSwitched(context.Context, domain.SessionID, domain.AgentHarness, domain.SessionControllerOwner)
+		}); ok {
+			usage.ChatProviderSwitched(operationCtx, id, source.harness, targetRecord.ControllerOwner())
+		}
 		committed := started.Conversation
 		committed.ActiveBranchID = started.ProviderBoundary.ID
 		committed.SessionID = id
@@ -459,11 +466,6 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		return fmt.Errorf("start target provider: %w", restore(err))
 	}
 	source.completeBranchHandoff()
-	if usage, ok := s.activity.(interface {
-		ChatProviderSwitched(context.Context, domain.SessionID, string)
-	}); ok {
-		usage.ChatProviderSwitched(operationCtx, id, record.Metadata.RuntimeLaunchID)
-	}
 	abortSource = false
 	s.log.Info("provider switch timing", "session", id, "mode", "chat",
 		"source", source.harness, "target", request.TargetHarness,

@@ -50,9 +50,14 @@ current context and cost samples are separate from these accounting events.
 A confirmed stop or a committed switch to another Chat harness moves open
 bindings to `finalizing`. The ingestor reads from the saved cursor and waits for
 a stable end before settling as `complete` or, with anomalies, `partial`.
-Missing sources remain eligible for discovery or retry. Startup and periodic
-reconciliation also pick up stranded open bindings for exited sessions with a
-termination or completed/archived task, and for superseded Chat harnesses.
+Missing sources remain eligible for discovery or retry. Claude subagent logs
+alone cannot settle a binding while the main transcript is missing. Codex
+bindings that reach the source limit stay `partial` even during collection, so
+AO checks whether their admitted sources have finished.
+
+Startup and periodic reconciliation pick up stranded open bindings for
+terminated sessions that have exited, exited members of completed or archived
+tasks, and superseded Chat harnesses.
 Restoring a task reveals its records. Resuming the provider continues collection
 from its existing cursor.
 
