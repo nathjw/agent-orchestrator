@@ -45,8 +45,8 @@ type Launcher interface {
 	// have been created. On failure the engine's Trigger() calls failRuns() to
 	// mark those rows as failed, matching the existing Spawn failure semantics.
 	Preflight(ctx context.Context, harness domain.ReviewerHarness, workspacePath string, mode ...domain.ReviewerInterfaceMode) error
-	// live pane (stable per worker, reused across passes) plus any native agent
-	// session id known at launch time.
+	// Spawn returns the created runtime even on a post-create error. Only
+	// StopConfirmed allows that failed launch to be released.
 	Spawn(ctx context.Context, spec LaunchSpec) (LaunchResult, error)
 	// RestoreTerminal launches an idle reviewer pane for a worker that already
 	// has review history, without creating or starting a new review run.
@@ -109,9 +109,11 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
-	HandleID       string
-	LaunchID       string
-	AgentSessionID string
+	ControllerGeneration string
+	StopConfirmed        bool
+	HandleID             string
+	LaunchID             string
+	AgentSessionID       string
 	// NativeResumed reports whether the launch resumed the provider-native
 	// conversation instead of falling back to a fresh reviewer process.
 	NativeResumed bool
@@ -140,8 +142,8 @@ type ReviewerChatStart struct {
 type ReviewerChatController interface {
 	SupportsReviewChat(domain.AgentHarness) bool
 	PreflightReviewChat(context.Context, domain.AgentHarness) error
-	StartReviewChat(context.Context, ReviewerChatStart) (string, error)
-	RestoreReviewChat(context.Context, ReviewerChatStart) (string, error)
+	StartReviewChat(context.Context, ReviewerChatStart) (LaunchResult, error)
+	RestoreReviewChat(context.Context, ReviewerChatStart) (LaunchResult, error)
 	SendReviewChat(context.Context, string, string, string) error
 	ReviewChatAlive(string) bool
 	InterruptReviewChat(context.Context, string) error
@@ -582,15 +584,17 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		return LaunchResult{}, err
 	}
 	start.Env["AO_REVIEW_TASK_PROMPT_ROOT"] = inv.TaskPromptRoot
+	var launch LaunchResult
 	if restore {
-		providerID, err = l.chat.RestoreReviewChat(ctx, start)
+		launch, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {
-		providerID, err = l.chat.StartReviewChat(ctx, start)
+		launch, err = l.chat.StartReviewChat(ctx, start)
 	}
-	if err != nil {
-		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
+	if err == nil || launch.ControllerGeneration != "" {
+		launch.HandleID = reviewerChatHandlePrefix + spec.ReviewSessionID
+		launch.LaunchID = strings.TrimSpace(spec.LaunchID)
 	}
-	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
+	return launch, agentlaunch.RedactError(err, spec.ProjectEnv)
 }
 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {
@@ -678,19 +682,30 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 	if err != nil {
 		return LaunchResult{}, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
 	}
-	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
-		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer prompt readiness: %w", err)
-		}
-		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer initial message: %w", err)
-		}
-	}
 	agentSessionID := strings.TrimSpace(cmd.AgentSessionID)
 	if agentSessionID == "" {
 		agentSessionID = strings.TrimSpace(spec.AgentSessionID)
 	}
-	return LaunchResult{HandleID: handle.ID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: agentSessionID, NativeResumed: nativeResumed}, nil
+	launch := LaunchResult{HandleID: handle.ID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: agentSessionID, NativeResumed: nativeResumed}
+	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
+		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
+			return l.stopFailedPane(ctx, launch, fmt.Errorf("reviewer prompt readiness: %w", err))
+		}
+		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
+			return l.stopFailedPane(ctx, launch, fmt.Errorf("reviewer initial message: %w", err))
+		}
+	}
+	return launch, nil
+}
+
+func (l *agentLauncher) stopFailedPane(ctx context.Context, launch LaunchResult, cause error) (LaunchResult, error) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := l.runtime.Destroy(cleanup, ports.RuntimeHandle{ID: launch.HandleID}); err != nil {
+		return launch, errors.Join(cause, fmt.Errorf("stop failed reviewer pane: %w", err))
+	}
+	launch.StopConfirmed = true
+	return launch, cause
 }
 
 func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle) error {

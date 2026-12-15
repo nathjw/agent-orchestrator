@@ -889,17 +889,17 @@ func (c chatLauncher) PreflightReviewChat(ctx context.Context, harness domain.Ag
 	return c.svc.PreflightChat(ctx, harness, ports.PermissionModeAuto)
 }
 
-func (c chatLauncher) StartReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart) (string, error) {
+func (c chatLauncher) StartReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart) (reviewcore.LaunchResult, error) {
 	return c.startReviewChat(ctx, cfg, true)
 }
 
-func (c chatLauncher) RestoreReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart) (string, error) {
+func (c chatLauncher) RestoreReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart) (reviewcore.LaunchResult, error) {
 	return c.startReviewChat(ctx, cfg, false)
 }
 
-func (c chatLauncher) startReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart, sendPrompt bool) (string, error) {
+func (c chatLauncher) startReviewChat(ctx context.Context, cfg reviewcore.ReviewerChatStart, sendPrompt bool) (reviewcore.LaunchResult, error) {
 	if err := c.waitForPersistentHostReconcile(ctx); err != nil {
-		return "", err
+		return reviewcore.LaunchResult{}, err
 	}
 	owner := domain.ReviewConversationOwner(cfg.ReviewID)
 	permissions := ports.PermissionModeAuto
@@ -913,16 +913,20 @@ func (c chatLauncher) startReviewChat(ctx context.Context, cfg reviewcore.Review
 	}
 	started, err := c.svc.StartChat(ctx, chatsvc.StartConfig{Owner: owner, SessionID: cfg.WorkerID, ProjectID: cfg.ProjectID, Kind: domain.KindWorker, Harness: cfg.Harness, DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, Model: cfg.Model, Effort: cfg.Effort, Permissions: permissions, SystemPrompt: cfg.SystemPrompt, ProviderConversationID: cfg.ProviderConversationID})
 	if err != nil {
-		return "", err
+		return reviewcore.LaunchResult{}, err
 	}
+	launch := reviewcore.LaunchResult{AgentSessionID: started.ProviderConversationID, ControllerGeneration: started.ControllerGeneration}
 	if !sendPrompt || strings.TrimSpace(cfg.Prompt) == "" {
-		return started.ProviderConversationID, nil
+		return launch, nil
 	}
 	if _, err := c.svc.SendForOwner(ctx, owner, ports.ChatUserMessage{Text: cfg.Prompt, Origin: domain.MessageOriginDaemon, ClientMessageID: reviewcore.BatchMessageID(cfg.BatchID)}); err != nil {
-		_ = c.svc.StopForOwner(context.Background(), owner)
-		return "", err
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		stopErr := c.svc.StopReviewGeneration(cleanup, cfg.ReviewID, started.ControllerGeneration)
+		launch.StopConfirmed = stopErr == nil
+		return launch, errors.Join(err, stopErr)
 	}
-	return started.ProviderConversationID, nil
+	return launch, nil
 }
 
 func (c chatLauncher) SendReviewChat(ctx context.Context, reviewID, message, batchID string) error {

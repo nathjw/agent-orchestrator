@@ -3,17 +3,21 @@ package daemon
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/dispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/daemonupdate"
@@ -228,4 +232,108 @@ func TestStoppedReviewerUnblocksNormalASBClaimAfterRestart(t *testing.T) {
 	require.Empty(t, activity.blocker(ctx))
 	require.NoError(t, u.Host(ctx, claim))
 	require.Equal(t, "switching", u.Status().Phase)
+}
+
+type missingPaneProbe struct {
+	reviewcore.Launcher
+	native string
+	alive  bool
+	err    error
+}
+
+func (p *missingPaneProbe) Alive(_ context.Context, handle, _ string) (bool, error) {
+	if handle == p.native {
+		return p.alive, p.err
+	}
+	return false, nil
+}
+
+func (p *missingPaneProbe) IsChildAlive(ctx context.Context, handle ports.RuntimeHandle) (bool, error) {
+	return p.Alive(ctx, handle.ID, "")
+}
+
+func TestLostReviewerHandleChecksNativePTYBeforeRecoveryAndUpdate(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("hybrid runtime")
+	}
+	ctx := t.Context()
+	m, st, chat, worker := stoppedReviewFixture(t, t.TempDir())
+	now := time.Now().UTC()
+	r := domain.Review{ID: "missing-pane", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerKimi, InterfaceMode: domain.ReviewerInterfaceTUI, ReviewerLaunchID: "launch", ReviewerActivityState: domain.ActivityIdle, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, st.UpsertReview(ctx, r))
+	wf, _, err := st.GetTaskWorkflow(ctx, worker.ID)
+	require.NoError(t, err)
+	_, err = m.ApplyTaskCommand(ctx, taskworkflow.Request{TaskID: worker.ID, RequestID: "legacy-stop", Command: domain.TaskStopAndArchive, ExpectedRevision: wf.Revision})
+	require.NoError(t, err)
+	pane := &missingPaneProbe{native: "ptyhost-v1:review-" + string(worker.ID)}
+	engine := reviewcore.New(reviewcore.Deps{Store: st, Sessions: st, Launcher: pane})
+	probe := &updateProbe{}
+	activity := updateActivity{store: st, chat: chat, jobs: probe, runtime: pane, auth: probe}
+	activity.reconciled.Store(true)
+	check := func(want string) {
+		t.Helper()
+		require.Equal(t, want, activity.blocker(ctx))
+		require.NoError(t, engine.RecoverChatReviewers(ctx))
+		saved, _, err := st.GetReviewByID(ctx, r.ID)
+		require.NoError(t, err)
+		require.Equal(t, want == "", saved.RuntimeReleased())
+		require.Equal(t, want, activity.blocker(ctx))
+	}
+	pane.alive = true
+	check("Live terminal or command")
+	pane.alive, pane.err = false, ports.ErrRuntimeProbeInconclusive
+	check("Terminal activity unknown")
+	pane.err = nil
+	check("")
+}
+
+type failedPromptProvider struct {
+	reviewerApprovalProbe
+	ports.ChatConversation
+	events   chan ports.ChatEvent
+	closeErr error
+}
+
+func (p *failedPromptProvider) Driver(domain.AgentHarness) (ports.ChatDriver, error) { return p, nil }
+func (p *failedPromptProvider) Start(context.Context, ports.ChatStartConfig) (ports.ChatConversation, error) {
+	return p, nil
+}
+func (p *failedPromptProvider) ProviderConversationID() string { return "provider" }
+func (p *failedPromptProvider) Capabilities() ports.ChatCapabilities {
+	caps, _ := p.Probe(context.Background())
+	return caps
+}
+func (p *failedPromptProvider) Events() <-chan ports.ChatEvent { return p.events }
+func (p *failedPromptProvider) Close() error                   { close(p.events); return p.closeErr }
+
+func TestReviewerChatLaunchReportsInitialSendCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stopErr error
+	}{{"stopped", nil}, {"unconfirmed", errors.New("stop failed")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			_, st, _, worker := stoppedReviewFixture(t, t.TempDir())
+			now := time.Now().UTC()
+			r := domain.Review{ID: "failed-send", SessionID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat, ReviewerLaunchID: "attempt", ReviewerActivityState: domain.ActivityActive, CreatedAt: now, UpdatedAt: now}
+			require.NoError(t, st.UpsertReview(ctx, r))
+			provider := &failedPromptProvider{events: make(chan ports.ChatEvent), closeErr: tc.stopErr}
+			svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Drivers: provider, NewID: uuid.NewString, Log: slog.New(slog.DiscardHandler)})
+			t.Cleanup(func() { svc.StopAll(context.Background()) })
+			// This invalid first message fails in SendForOwner after StartChat
+			// has published a real controller and claimed its SQLite generation.
+			result, err := (chatLauncher{svc: svc}).StartReviewChat(ctx, reviewcore.ReviewerChatStart{
+				ReviewID: r.ID, WorkerID: worker.ID, ProjectID: worker.ProjectID, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(), Prompt: "/clear",
+			})
+			require.ErrorIs(t, err, chatsvc.ErrChatResetCommand)
+			if tc.stopErr != nil {
+				require.ErrorIs(t, err, tc.stopErr)
+			}
+			require.Equal(t, tc.stopErr == nil, result.StopConfirmed)
+			saved, _, err := st.GetReviewByID(ctx, r.ID)
+			require.NoError(t, err)
+			require.NotEmpty(t, result.ControllerGeneration)
+			require.Equal(t, saved.ControllerGeneration, result.ControllerGeneration)
+		})
+	}
 }

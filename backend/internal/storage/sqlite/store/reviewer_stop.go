@@ -102,3 +102,39 @@ func releaseReviewer(ctx context.Context, q *gen.Queries, expected domain.Review
 	}
 	return q.ReleaseReviewer(ctx, gen.ReleaseReviewerParams{ID: r.ID, Archive: stop.Archive || r.IsArchived, UpdatedAt: now})
 }
+
+// RecordFailedReviewerLaunch retains the actual handle for retry when cleanup
+// fails. Otherwise release and roll back under the same ownership check so a
+// later launch cannot be overwritten between those two writes.
+func (s *Store) RecordFailedReviewerLaunch(ctx context.Context, id domain.SessionID, failed domain.ReviewerLaunchFailure, now time.Time) error {
+	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error {
+		return verifyTaskMutation(ctx, q, id)
+	}, func(ctx context.Context, q *gen.Queries) (bool, error) {
+		row, err := q.GetReviewByID(ctx, failed.ReviewID)
+		if err != nil {
+			return false, err
+		}
+		r := reviewFromReview(row)
+		if r.SessionID != id || r.IsArchived || failed.LaunchID == "" || r.ReviewerLaunchID != failed.LaunchID ||
+			r.ControllerGeneration != failed.ControllerGeneration || failed.HandleID == "" ||
+			(r.InterfaceMode == domain.ReviewerInterfaceChat) != (failed.ControllerGeneration != "") {
+			return false, domain.ErrTaskChanged
+		}
+		if !failed.StopConfirmed {
+			r.ReviewerHandleID = failed.HandleID
+			r.ReviewerActivityState = domain.ActivityActive
+			return restoreReviewLaunchState(ctx, q, r, now)
+		}
+		if err := releaseReviewer(ctx, q, r, domain.ReviewerStop{}, now); err != nil {
+			return false, err
+		}
+		if prior := failed.Restore; prior != nil {
+			if prior.SessionID != id || prior.ID != r.ID {
+				return false, domain.ErrTaskChanged
+			}
+			return restoreReviewLaunchState(ctx, q, *prior, now)
+		}
+		return true, nil
+	})
+	return err
+}

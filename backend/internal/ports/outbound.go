@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -245,6 +246,18 @@ type RuntimeConfig struct {
 // the concrete runtime adapter.
 type RuntimeHandle struct {
 	ID string
+}
+
+// NativePTYHandlePrefix distinguishes direct hosts from tmux on hybrid runtimes.
+const NativePTYHandlePrefix = "ptyhost-v1:"
+
+// MissingRuntimeHandles enumerates possible routes only when the original
+// opaque handle was lost. A known handle always belongs to one backend.
+func MissingRuntimeHandles(id string) []string {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		return []string{id, NativePTYHandlePrefix + id}
+	}
+	return []string{id}
 }
 
 // SupervisedProcessRef identifies the AO-owned supervisor belonging to one

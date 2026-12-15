@@ -245,6 +245,9 @@ func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionR
 	}
 	launch, err := e.launcher.Spawn(ctx, spec)
 	if err != nil {
+		if launch.HandleID != "" {
+			err = errors.Join(err, e.recordFailedLaunch(ctx, worker.ID, row.ID, launch, nil))
+		}
 		return err
 	}
 	row.ReviewerHandleID, row.AgentSessionID = launch.HandleID, launch.AgentSessionID

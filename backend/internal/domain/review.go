@@ -200,3 +200,14 @@ type ReviewerStop struct {
 	IdleOnly        bool
 	RecoverTaskStop bool
 }
+
+// ReviewerLaunchFailure records a runtime created before the initial message
+// failed. Restore may only be applied once shutdown of this launch is proven.
+type ReviewerLaunchFailure struct {
+	ReviewID             string
+	LaunchID             string
+	HandleID             string
+	ControllerGeneration string
+	StopConfirmed        bool
+	Restore              *Review
+}

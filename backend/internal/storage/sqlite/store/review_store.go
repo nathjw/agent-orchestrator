@@ -103,15 +103,19 @@ func (s *Store) RestoreReviewLaunchState(ctx context.Context, review domain.Revi
 	}
 
 	return taskExecutionWrite(ctx, s, review.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
-		n, err := q.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
-			PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
-			AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
-			ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
-			ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
-			UpdatedAt: now, ID: review.ID,
-		})
-		return n > 0, err
+		return restoreReviewLaunchState(ctx, q, review, now)
 	})
+}
+
+func restoreReviewLaunchState(ctx context.Context, q *gen.Queries, review domain.Review, now time.Time) (bool, error) {
+	n, err := q.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
+		PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
+		AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
+		ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
+		ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
+		UpdatedAt: now, ID: review.ID,
+	})
+	return n > 0, err
 }
 
 // GetReviewBySession returns the latest review row for a worker session,

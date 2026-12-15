@@ -15,7 +15,7 @@ import (
 // Handles written before the direct-host rollout have no prefix and therefore
 // remain permanently routed to tmux. The version leaves room for a future host
 // protocol migration without guessing from session metadata.
-const directHandlePrefix = "ptyhost-v1:"
+const directHandlePrefix = ports.NativePTYHandlePrefix
 
 // routedBackend captures the capabilities the daemon conditionally consumes.
 // Both tmux and the detached PTY host provide them; keeping them on the router

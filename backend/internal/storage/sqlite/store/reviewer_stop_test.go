@@ -177,3 +177,24 @@ func TestLegacyTerminalStopRejectsLaunchlessHook(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, applied)
 }
+
+func TestFailedReviewerLaunchCannotRetireReplacement(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	seedProject(t, s, "legacy")
+	worker, review := legacyReviewer(t, s, domain.ReviewerInterfaceChat)
+	failed := domain.ReviewerLaunchFailure{ReviewID: review.ID, LaunchID: review.ReviewerLaunchID, HandleID: "review-chat:" + review.ID, ControllerGeneration: review.ControllerGeneration}
+	for _, next := range []struct{ launch, generation string }{{"launch", "other-generation"}, {"other-launch", "generation"}} {
+		review.ReviewerLaunchID, review.ControllerGeneration = next.launch, next.generation
+		require.NoError(t, s.UpsertReview(ctx, review))
+		before, _, err := s.GetReviewByID(ctx, review.ID)
+		require.NoError(t, err)
+		for _, confirmed := range []bool{false, true} {
+			failed.StopConfirmed = confirmed
+			require.ErrorIs(t, s.RecordFailedReviewerLaunch(ctx, worker.ID, failed, time.Now()), domain.ErrTaskChanged)
+			after, _, err := s.GetReviewByID(ctx, review.ID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		}
+	}
+}

@@ -234,3 +234,30 @@ func TestSidebarReviewCancelKeepsChatUsableAndWorkerIsolated(t *testing.T) {
 		t.Fatal("Archive teardown must close only the reviewer")
 	}
 }
+
+func TestFailedReviewerPromptStopsOnlyClaimedGeneration(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	now := time.Now().UTC()
+	owner := domain.ReviewConversationOwner("failed-prompt")
+	if err := st.UpsertReview(ctx, domain.Review{ID: owner.ID, SessionID: testSession, ProjectID: testProject,
+		Harness: domain.ReviewerCodex, InterfaceMode: domain.ReviewerInterfaceChat, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	var ids atomic.Uint64
+	svc := chatsvc.New(chatsvc.Options{Store: st, Sessions: st, Reader: fullSnapshotReader(st), Log: slog.New(slog.DiscardHandler),
+		NewID:   func() string { return fmt.Sprintf("failed-prompt-%d", ids.Add(1)) },
+		Drivers: fakeRegistry{driver: fakeDriver{conv: provider}}})
+	t.Cleanup(func() { svc.StopAll(context.Background()) })
+	started, err := svc.StartChat(ctx, chatsvc.StartConfig{Owner: owner, SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex, WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.StopReviewGeneration(ctx, owner.ID, "old-generation"); !errors.Is(err, ports.ErrChatRecoveryInconclusive) || provider.terminated.Load() {
+		t.Fatalf("stale cleanup touched replacement: %v", err)
+	}
+	if err := svc.StopReviewGeneration(ctx, owner.ID, started.ControllerGeneration); err != nil || !provider.terminated.Load() {
+		t.Fatalf("stop claimed generation: %v", err)
+	}
+}

@@ -371,14 +371,14 @@ func (c sqliteReviewChatController) SupportsReviewChat(domain.AgentHarness) bool
 func (c sqliteReviewChatController) PreflightReviewChat(context.Context, domain.AgentHarness) error {
 	return nil
 }
-func (c sqliteReviewChatController) StartReviewChat(ctx context.Context, cfg ReviewerChatStart) (string, error) {
+func (c sqliteReviewChatController) StartReviewChat(ctx context.Context, cfg ReviewerChatStart) (LaunchResult, error) {
 	if c.started != nil {
 		*c.started = cfg
 	}
 	_, err := c.store.CreateReviewConversation(ctx, "review-conversation", cfg.ReviewID, cfg.ProjectID, cfg.WorkerID, time.Now().UTC())
-	return "provider-conversation", err
+	return LaunchResult{AgentSessionID: "provider-conversation"}, err
 }
-func (c sqliteReviewChatController) RestoreReviewChat(ctx context.Context, cfg ReviewerChatStart) (string, error) {
+func (c sqliteReviewChatController) RestoreReviewChat(ctx context.Context, cfg ReviewerChatStart) (LaunchResult, error) {
 	return c.StartReviewChat(ctx, cfg)
 }
 func (sqliteReviewChatController) SendReviewChat(context.Context, string, string, string) error {
@@ -3486,4 +3486,8 @@ func (f *fakeStore) SetReviewLaunchConfig(_ context.Context, id, launchID string
 		return true, nil
 	}
 	return false, nil
+}
+
+func (f *fakeStore) RecordFailedReviewerLaunch(_ context.Context, _ domain.SessionID, _ domain.ReviewerLaunchFailure, _ time.Time) error {
+	return errors.New("unexpected partial runtime in fake store")
 }

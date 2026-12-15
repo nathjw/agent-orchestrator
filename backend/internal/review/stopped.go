@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -16,12 +17,14 @@ func (e *Engine) releaseReviewer(ctx context.Context, r domain.Review, archive b
 // Probe the whole pane, not just an old supervised launch within it.
 func (e *Engine) confirmPaneAbsent(ctx context.Context, r domain.Review) error {
 	handle := reviewerSpecHandleID(LaunchSpec{WorkerID: r.SessionID, ReviewSessionID: r.ID, ReviewerSlot: r.Slot})
-	alive, err := e.launcher.Alive(ctx, handle, "")
-	if err != nil {
-		return err
-	}
-	if alive {
-		return fmt.Errorf("reviewer pane %s is still live: %w", handle, ports.ErrRuntimeProbeInconclusive)
+	for _, candidate := range ports.MissingRuntimeHandles(handle) {
+		alive, err := e.launcher.Alive(ctx, candidate, "")
+		if err != nil {
+			return err
+		}
+		if alive {
+			return fmt.Errorf("reviewer pane %s is still live: %w", candidate, ports.ErrRuntimeProbeInconclusive)
+		}
 	}
 	return nil
 }
@@ -61,4 +64,14 @@ func (e *Engine) recoverStoppedReviewer(ctx context.Context, r domain.Review) er
 		return nil
 	}
 	return e.store.SettleReviewerStop(ctx, r.SessionID, domain.ReviewerStop{Reviews: []domain.Review{r}, RecoverTaskStop: true}, e.clock())
+}
+
+func (e *Engine) recordFailedLaunch(ctx context.Context, workerID domain.SessionID, reviewID string, launch LaunchResult, restore *domain.Review) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return e.store.RecordFailedReviewerLaunch(cleanup, workerID, domain.ReviewerLaunchFailure{
+		ReviewID: reviewID, LaunchID: launch.LaunchID, HandleID: launch.HandleID,
+		ControllerGeneration: launch.ControllerGeneration,
+		StopConfirmed:        launch.StopConfirmed, Restore: restore,
+	}, e.clock())
 }

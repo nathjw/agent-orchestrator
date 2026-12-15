@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -46,7 +47,19 @@ func (s *Store) DaemonUpdateBlocker(ctx context.Context) (string, error) {
 	return s.qr.DaemonUpdateBlocker(ctx)
 }
 func (s *Store) DaemonUpdateTerminals(ctx context.Context) ([]string, error) {
-	return s.qr.DaemonUpdateTerminals(ctx)
+	rows, err := s.qr.DaemonUpdateTerminals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var handles []string
+	for _, row := range rows {
+		if row.Missing != 0 {
+			handles = append(handles, ports.MissingRuntimeHandles(row.HandleID)...)
+		} else {
+			handles = append(handles, row.HandleID)
+		}
+	}
+	return handles, nil
 }
 func (s *Store) DaemonUpdateChatOwners(ctx context.Context) ([]domain.SessionID, error) {
 	return s.qr.DaemonUpdateChatOwners(ctx)
