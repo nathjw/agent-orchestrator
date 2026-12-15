@@ -39,6 +39,23 @@ export function canForce(status: UpdateStatus) {
 		["idle", "pending", "deferred"].includes(status.phase));
 }
 
+export function waitingForIdle(status: UpdateStatus) {
+	return !status.forced && (status.phase === "pending" || status.phase === "deferred");
+}
+
+const longWaitThresholdMs = 15 * 60_000;
+
+// Both timestamps come from this daemon. Decisions, inspections and even
+// the force token can change during one request without resetting its age.
+export function longWaitMs(status: UpdateStatus): number | undefined {
+	const { requestId, waitingSince, hostTime, decisionAt, idleCheckedAt } = status;
+	if (!waitingForIdle(status) || !canForce(status) || !requestId ||
+		!waitingSince || waitingSince < 0 || !hostTime ||
+		(decisionAt ?? 0) > hostTime || (idleCheckedAt ?? 0) > hostTime) return undefined;
+	const duration = hostTime - waitingSince;
+	return duration >= longWaitThresholdMs ? duration : undefined;
+}
+
 function valid(status: UpdateStatus) {
 	return ["systemd", "asb", "pinned"].includes(status.mode) &&
 		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
@@ -93,6 +110,7 @@ export class DaemonUpdates {
 		void this.load();
 		return () => {
 			this.revision = undefined;
+			this.publish({ ...this.state, fresh: false });
 			window.clearTimeout(this.timer);
 			this.flight?.abort();
 		};

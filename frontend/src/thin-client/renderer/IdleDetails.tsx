@@ -49,11 +49,19 @@ const timestamp = new Intl.DateTimeFormat(undefined, {
 	month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 }).format;
 
-function elapsed(ms: number) {
+export function elapsed(ms: number) {
 	if (ms < 0) return "Host clock changed";
 	const minutes = Math.floor(ms / 60_000);
 	if (!minutes) return "<1 min";
 	return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+export function schedulerWarning({ mode, hostTime, waitingSince, decisionAt }: UpdateStatus) {
+	if (!hostTime || !waitingSince) return;
+	const age = hostTime - (decisionAt || waitingSince);
+	if (age <= (mode === "asb" ? 360_000 : 120_000)) return;
+	const advice = mode === "asb" ? "Check the ASB scheduled task and deployment log." : "Check the daemon service journal on the host.";
+	return `No new install decision for ${elapsed(age)}. ${advice}`;
 }
 
 function groupFindings(rows: UpdateBlocker[]) {
@@ -111,7 +119,7 @@ export function IdleDetails({ status, current, navigation }: { status: UpdateSta
 	const asb = status.mode === "asb";
 	const age = hostTime && idleCheckedAt ? hostTime - idleCheckedAt : undefined;
 	const stale = age !== undefined && (age < 0 || age > (asb ? 360_000 : 120_000));
-	const schedulerAge = hostTime && waitingSince ? hostTime - (decisionAt ?? waitingSince) : 0;
+	const warning = current && schedulerWarning(status);
 	const omitted = blockers.reduce((n, row) => n + (row.omitted ?? 0), 0);
 	return (
 		<div className="space-y-2 [overflow-wrap:anywhere]">
@@ -123,9 +131,7 @@ export function IdleDetails({ status, current, navigation }: { status: UpdateSta
 				{nextIdleRetryAt && <span>Expected idle retry · {timestamp(nextIdleRetryAt)}</span>}
 			</div>
 			{asb && <p>ASB polls every minute and may wait five minutes after a deferral. The host scheduler sets the next retry.</p>}
-			{current && asb && schedulerAge > 360_000 && <p className="text-warning">
-				No new install decision for {elapsed(schedulerAge)}. Check the ASB scheduled task and deployment log.
-			</p>}
+			{warning && <p className="text-warning">{warning}</p>}
 			{(!current || stale) && <p className="text-warning">Last known findings may be stale. {current ? "Refresh status to check again." : "Reconnect to refresh."}</p>}
 			{idleCheckedAt && !blockers.length && <p>No blockers found at this check. The installer must check again before switching.</p>}
 			{blockers.length > 0 && <div>

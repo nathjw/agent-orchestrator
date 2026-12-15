@@ -1,11 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
-import { IdleDetails, type UpdateNavigation } from "./IdleDetails";
+import { elapsed, IdleDetails, schedulerWarning, type UpdateNavigation } from "./IdleDetails";
 import { CheckTimes } from "./UpdateChecks";
 import { Switch } from "../../renderer/components/ui/switch";
 import { X } from "../../renderer/components/app-icons";
-import { canForce, identityChanged, incompatible, unauthorized, unavailable, type DaemonHost, type DaemonUpdates, type UpdateStatus } from "./daemon-updates";
+import {
+	canForce, identityChanged, incompatible, longWaitMs, unauthorized, unavailable, waitingForIdle,
+	type DaemonHost, type DaemonUpdates, type UpdateStatus,
+} from "./daemon-updates";
 
 type Props = { host: DaemonHost; updates: DaemonUpdates };
 type Snapshot = ReturnType<DaemonUpdates["snapshot"]>;
@@ -101,13 +104,13 @@ function describe(host: DaemonHost, state: Snapshot, inSettings = false) {
 	return result || (status.checkedAt ? "Up to date. No newer compatible stable release." : "Waiting for the first release check.");
 }
 
-// Shared by settings, update notices and any future long-wait prompt.
+// The daemon atomically revalidates the displayed token against the offer and transaction.
 export function ForceUpdate({ host, updates }: Props) {
 	const { status, fresh, sending, feedback } = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const [confirmation, setConfirmation] = useState<string>();
 	if (!status || !canForce(status) || host.status !== "connected" || !fresh ||
 		host.hostId !== status.hostId || policyRetry(feedback) || feedback === "apply") return null;
-	const key = JSON.stringify([host.hostId, host.url, host.revision, status.offeredTag, status.forceToken]);
+	const key = JSON.stringify([host.hostId, host.url, host.revision, status.requestId, status.offeredTag, status.forceToken]);
 	const confirm = () => {
 		if (confirmation !== key) return;
 		setConfirmation(undefined);
@@ -137,6 +140,11 @@ function InstallActions({ host, updates, state }: Props & { state: Snapshot }) {
 export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onManage: () => void }) {
 	const state = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const [dismissed, setDismissed] = useState("");
+	// Retain only the last dismissed request per host, never its force token.
+	const storageKey = `ao.thin.daemon-wait.${host.hostId}`;
+	const [keptWaiting, setKeptWaiting] = useState(() => {
+		try { return localStorage.getItem(storageKey); } catch { return null; }
+	});
 	useEffect(() => {
 		if (host.status === "connected" && host.revision !== undefined) return updates.watch(host.revision);
 		return undefined;
@@ -146,18 +154,31 @@ export function DaemonUpdateNotice({ host, updates, onManage }: Props & { onMana
 	const active = status.phase !== "idle";
 	const offered = status.offeredTag && host.status === "connected" && (fresh || state.error);
 	if (!active && !completed && !feedback && !offered && !sending) return null;
-	const message = [describe(host, state), fresh && host.status === "connected" && feedbackText(feedback)]
-		.filter(Boolean).join(" ");
+	const current = fresh && host.status === "connected" && host.hostId === status.hostId;
+	const canPrompt = current && !sending && !feedback;
+	if (canPrompt && waitingForIdle(status) && keptWaiting === status.requestId) return null;
+	const duration = canPrompt && longWaitMs(status);
+	const message = [describe(host, state), current && feedbackText(feedback)].filter(Boolean).join(" ");
 	const key = [host.url, status.offeredTag, status.requestId, status.phase, status.finishedAt, message].join("|");
-	if (dismissed === key) return null;
+	if (!duration && dismissed === key) return null;
+	const keepWaiting = () => {
+		if (!status.requestId) return;
+		setKeptWaiting(status.requestId);
+		try { localStorage.setItem(storageKey, status.requestId); } catch { /* Dismiss for this window. */ }
+	};
 	return (
-		<div className="flex items-center gap-2 border-b border-border bg-surface px-4 py-1 text-xs" role="status">
-			<span className="min-w-0 flex-1 break-words"><strong>{host.label}</strong> · {message}</span>
-			{fresh && host.status === "connected" && <InstallActions host={host} updates={updates} state={state} />}
+		<div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-1 text-xs" role="status">
+			<span className="min-w-0 flex-1 basis-56 break-words"><strong>{host.label}</strong> · {duration ? <>
+				<strong>Daemon {status.offeredTag} has waited {elapsed(duration)}.</strong>{" "}
+				{schedulerWarning(status) || (status.reason ? `Last decision · ${status.reason}.` : "Waiting for idle.")}{" "}
+				Forcing a restart can interrupt work.
+			</> : message}</span>
+			{current && <InstallActions host={host} updates={updates} state={state} />}
+			{duration && <Button variant="secondary" size="sm" onClick={keepWaiting}>Keep waiting</Button>}
 			<Button variant="quiet" size="sm" onClick={onManage}>Manage</Button>
-			<Button variant="quiet" size="icon-sm" aria-label={`Dismiss daemon update for ${host.label}`} onClick={() => setDismissed(key)}>
+			{!duration && <Button variant="quiet" size="icon-sm" aria-label={`Dismiss daemon update for ${host.label}`} onClick={() => setDismissed(key)}>
 				<X aria-hidden="true" />
-			</Button>
+			</Button>}
 		</div>
 	);
 }
@@ -166,7 +187,7 @@ export function DaemonUpdateControls({ host, updates, navigation }: Props & { na
 	const state = useSyncExternalStore(updates.subscribe, updates.snapshot);
 	const { status, sending, fresh, feedback } = state;
 	const connected = host.status === "connected";
-	const waiting = !status?.forced && (status?.phase === "pending" || status?.phase === "deferred");
+	const waiting = status && waitingForIdle(status);
 	const inspectRequest = connected && fresh && waiting && status.waitingSince ? status.requestId : undefined;
 	useEffect(() => {
 		if (inspectRequest && updates.snapshot().fresh) updates.refresh();
