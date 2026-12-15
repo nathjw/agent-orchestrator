@@ -56,8 +56,12 @@ func (p *updateProbe) ActiveJobs() []domain.UpdateBlocker {
 	}
 	return nil
 }
-func (p *updateProbe) UpdateIdle(context.Context, domain.UpdateOwners) []domain.UpdateBlocker {
-	return nil
+func (p *updateProbe) UpdateIdle(context.Context, domain.UpdateOwners, func(domain.UpdateBlocker)) {}
+
+func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
+	var found domain.UpdateFindings
+	a.collectBlockers(ctx, found.Add)
+	return found.Rows
 }
 
 func TestDaemonUpdateFailClosed(t *testing.T) {
@@ -214,4 +218,57 @@ func TestDaemonUpdateMixedFindingsAndExitedReview(t *testing.T) {
 	review.ReviewerActivityState = domain.ActivityExited
 	require.NoError(t, st.UpsertReview(ctx, review))
 	require.Empty(t, a.blockers(ctx))
+}
+
+func guestUpdateFeed() daemonupdate.Feed {
+	feed := daemonupdate.Feed{FormatVersion: 1, Publisher: "nathanw-io/agent-orchestrator", Component: "daemon", Tag: "v0.1.2", Version: "0.1.2", Channel: "stable", ReleaseNotes: "Fixture",
+		SourceCommit: strings.Repeat("a", 40), SchemaCompatibility: "ao-sqlite-" + strings.Repeat("b", 40), Targets: []daemonupdate.Target{{Target: "daemon-linux-x64", Archive: "ao-daemon-v0.1.2-linux-x64.tar.gz", Size: 42, SHA256: strings.Repeat("c", 64)}}}
+	feed.APICompatibility.Min, feed.APICompatibility.Max = 1, 1
+	return feed
+}
+
+type stalledUpdateChat struct {
+	started, release chan struct{}
+}
+
+func (p stalledUpdateChat) UpdateIdle(ctx context.Context, _ domain.UpdateOwners, report func(domain.UpdateBlocker)) {
+	close(p.started)
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+	}
+	report(domain.UpdateBlocker{Kind: "provider", Probe: "busy"})
+}
+
+func TestASBDeferredClaimAllowsDispatchDuringDiagnostics(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := &updateProbe{reason: "Review in progress"}
+	chat := stalledUpdateChat{make(chan struct{}), make(chan struct{})}
+	a := updateActivity{store: p, jobs: p, auth: p, runtime: p, chat: chat}
+	a.reconciled.Store(true)
+	gate := new(dispatch.Gate)
+	u, err := daemonupdate.New(ctx, daemonupdate.Config{HostID: "guest", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v0.1.1"},
+		Store: sqlitetest.MustOpen(t), Gate: gate, Blockers: a.collectBlockers})
+	require.NoError(t, err)
+	feed := guestUpdateFeed()
+	require.NoError(t, u.Host(ctx, daemonupdate.HostMessage{HostID: "guest", Action: "apply", Feed: &feed}))
+	claim := daemonupdate.HostMessage{HostID: "guest", Action: "claim", Transaction: u.Status().Transaction, Tag: feed.Tag}
+	done := make(chan error, 1)
+	go func() { done <- u.Host(ctx, claim) }()
+	select {
+	case <-chat.started:
+	case <-ctx.Done():
+		t.Fatal("provider probe did not start")
+	}
+	admitted := gate.Enter()
+	close(chat.release)
+	require.ErrorIs(t, <-done, daemonupdate.ErrConflict)
+	require.True(t, admitted, "known review blocker should reopen dispatch before provider I/O")
+	gate.Leave()
+	st := u.Status()
+	require.Equal(t, "deferred", st.Phase)
+	require.Equal(t, p.reason, st.Reason)
+	require.Len(t, st.Observation.Blockers, 2)
+	require.Equal(t, "busy", st.Observation.Blockers[1].Probe)
 }

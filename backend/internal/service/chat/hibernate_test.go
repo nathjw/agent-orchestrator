@@ -1384,7 +1384,11 @@ func TestUpdateIdleRequiresProviderEvidenceWithoutStoppingIt(t *testing.T) {
 	owners, err := h.st.DaemonUpdateChatOwners(t.Context())
 	require.NoError(t, err)
 	require.Contains(t, owners, domain.SessionConversationOwner(testSession))
-	idle := func() bool { return len(h.svc.UpdateIdle(t.Context(), owners)) == 0 }
+	idle := func() bool {
+		var found domain.UpdateFindings
+		h.svc.UpdateIdle(t.Context(), owners, found.Add)
+		return len(found.Rows) == 0
+	}
 	if !idle() {
 		t.Fatal("settled conversation did not report idle")
 	}
@@ -1398,7 +1402,8 @@ func TestUpdateIdleRequiresProviderEvidenceWithoutStoppingIt(t *testing.T) {
 		t.Fatal("unknown provider was considered idle")
 	}
 	conv.backgroundErr = nil
-	if len(h.svc.UpdateIdle(t.Context(), domain.UpdateOwners{domain.SessionConversationOwner("other"): {}})) == 0 || conv.calls.Load() != 0 {
+	owners = domain.UpdateOwners{domain.SessionConversationOwner("other"): {}}
+	if idle() || conv.calls.Load() != 0 {
 		t.Fatal("missing controller or provider stop")
 	}
 }
@@ -1407,10 +1412,10 @@ func TestUpdateIdleASBClaimWithLiveProvider(t *testing.T) {
 	ctx := t.Context()
 	h, conv := settledHibernationHarness(t, domain.TurnStateCompleted)
 	cfg := daemonupdate.Config{Mode: daemonupdate.ASB, HostID: "guest", Installed: daemonupdate.Offer{Tag: "v0.1.1"}, Store: h.st, Gate: new(dispatch.Gate),
-		Blockers: func(ctx context.Context) []domain.UpdateBlocker {
+		Blockers: func(ctx context.Context, report func(domain.UpdateBlocker)) {
 			owners, err := h.st.DaemonUpdateChatOwners(ctx)
 			require.NoError(t, err)
-			return h.svc.UpdateIdle(ctx, owners)
+			h.svc.UpdateIdle(ctx, owners, report)
 		}}
 	service, err := daemonupdate.New(ctx, cfg)
 	require.NoError(t, err)

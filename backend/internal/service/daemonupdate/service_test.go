@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -58,7 +59,7 @@ func setup(t *testing.T) (Config, *fakeInstaller) {
 	o, err := testFeed("v1.10.0").selectTarget("v1.10.0")
 	require.NoError(t, err)
 	f := &fakeInstaller{offer: o}
-	return Config{HostID: "host", Mode: Bare, Installed: Offer{Tag: "v1.9.0"}, Store: sqlitetest.MustOpen(t), Gate: new(dispatch.Gate), Blockers: func(context.Context) []domain.UpdateBlocker { return nil }, Installer: f}, f
+	return Config{HostID: "host", Mode: Bare, Installed: Offer{Tag: "v1.9.0"}, Store: sqlitetest.MustOpen(t), Gate: new(dispatch.Gate), Blockers: func(context.Context, func(domain.UpdateBlocker)) {}, Installer: f}, f
 }
 
 func start(t *testing.T, c Config) *Service {
@@ -96,11 +97,10 @@ func TestRequestRaceAndRecovery(t *testing.T) {
 	c, f := setup(t)
 	ctx := t.Context()
 	busy := ""
-	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+	c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
 		if busy != "" {
-			return []domain.UpdateBlocker{{Kind: "task-agent"}}
+			report(domain.UpdateBlocker{Kind: "task-agent"})
 		}
-		return nil
 	}
 	s := start(t, c)
 	apply := func(host, id, tag string) error { return s.Request(ctx, host, id, tag, nil) }
@@ -147,11 +147,10 @@ func TestAutoDefersAndAborts(t *testing.T) {
 	c, f := setup(t)
 	ctx := t.Context()
 	blocked := "Terminal activity unknown"
-	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+	c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
 		if blocked != "" {
-			return []domain.UpdateBlocker{{Kind: "terminal-unknown"}}
+			report(domain.UpdateBlocker{Kind: "terminal-unknown"})
 		}
-		return nil
 	}
 	s := start(t, c)
 	enabled := true
@@ -578,12 +577,11 @@ func TestWaitingRequestObservationsAndRetry(t *testing.T) {
 	c.Now = func() time.Time { return now }
 	kind := "reviewer"
 	var probes int
-	c.Blockers = func(context.Context) []domain.UpdateBlocker {
+	c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
 		probes++
-		if kind == "" {
-			return nil
+		if kind != "" {
+			report(domain.UpdateBlocker{Kind: kind})
 		}
-		return []domain.UpdateBlocker{{Kind: kind}}
 	}
 	s := start(t, c)
 	discovery := now.UnixMilli()
@@ -628,4 +626,109 @@ func TestWaitingRequestObservationsAndRetry(t *testing.T) {
 	require.Equal(t, "ready", s.Status().LastResult)
 	require.Zero(t, s.Status().WaitingSince)
 	require.Nil(t, s.Status().Observation)
+}
+
+func TestOverlappingInspectionsPublishInProbeOrder(t *testing.T) {
+	c, f := setup(t)
+	synctest.Test(t, func(t *testing.T) {
+		first, second := make(chan struct{}), make(chan struct{})
+		var calls int
+		c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+			calls++
+			switch calls {
+			case 1:
+				report(domain.UpdateBlocker{Kind: "reviewer"})
+			case 2:
+				<-first
+				report(domain.UpdateBlocker{Kind: "turn"})
+			default:
+				<-second
+			}
+		}
+		ctx := t.Context()
+		s := start(t, c)
+		require.NoError(t, s.Request(ctx, "host", "manual", f.offer.Tag, nil))
+		s.step(ctx)
+		decision := s.Status()
+		require.Equal(t, "deferred", decision.Phase)
+		go s.Inspect(ctx)
+		synctest.Wait()
+		go s.Inspect(ctx)
+		synctest.Wait() // Both captured the same decision before the first probe finished.
+		close(first)
+		synctest.Wait()
+		require.Equal(t, "turn", s.Status().Observation.Blockers[0].Kind)
+		close(second)
+		synctest.Wait()
+		got := s.Status()
+		require.Equal(t, 3, calls)
+		require.Empty(t, got.Observation.Blockers)
+		require.Equal(t, decision.Reason, got.Reason)
+		require.Equal(t, decision.DecisionAt, got.DecisionAt)
+		require.Equal(t, decision.Phase, got.Phase)
+		require.Zero(t, f.stages)
+	})
+}
+
+func TestASBClaimWaitsForInspectionBeforePausing(t *testing.T) {
+	c, f := setup(t)
+	c.Mode = ASB
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var calls int
+		c.Blockers = func(_ context.Context, report func(domain.UpdateBlocker)) {
+			calls++
+			if calls == 1 {
+				<-release
+			} else if c.Gate.Enter() {
+				c.Gate.Leave()
+				t.Error("final idle check ran with dispatch open")
+			}
+		}
+		ctx := t.Context()
+		s := start(t, c)
+		feed := testFeed(f.offer.Tag)
+		require.NoError(t, s.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
+		msg := HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
+		go s.Inspect(ctx)
+		synctest.Wait()
+		done := make(chan error, 1)
+		go func() { done <- s.Host(ctx, msg) }()
+		synctest.Wait()
+		if c.Gate.Enter() {
+			c.Gate.Leave()
+		} else {
+			t.Error("claim paused dispatch while waiting for inspection")
+		}
+		close(release)
+		require.NoError(t, <-done)
+		require.Equal(t, 2, calls)
+		require.Equal(t, "switching", s.Status().Phase)
+		require.False(t, c.Gate.Enter())
+	})
+}
+
+func TestASBProbeQueueTimeoutCannotAuthorizeSwitch(t *testing.T) {
+	c, f := setup(t)
+	c.Mode = ASB
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		s := start(t, c)
+		feed := testFeed(f.offer.Tag)
+		require.NoError(t, s.Host(ctx, HostMessage{HostID: "host", Action: "apply", Feed: &feed}))
+		s.Inspect(ctx)
+		previous := s.Status().Observation
+		require.NotNil(t, previous)
+		s.probing <- struct{}{} // Hold the slot beyond both deadlines.
+		s.Inspect(ctx)
+		require.Same(t, previous, s.Status().Observation)
+		msg := HostMessage{HostID: "host", Action: "claim", Transaction: s.Status().Transaction, Tag: feed.Tag}
+		require.ErrorIs(t, s.Host(ctx, msg), ErrConflict)
+		<-s.probing
+		require.Equal(t, "Activity unknown", s.Status().Reason)
+		require.True(t, c.Gate.Enter())
+		c.Gate.Leave()
+		require.NoError(t, s.Host(ctx, msg))
+		require.False(t, c.Gate.Enter())
+	})
 }

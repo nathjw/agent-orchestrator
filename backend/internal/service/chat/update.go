@@ -14,11 +14,10 @@ import (
 
 // UpdateIdle reports every obstacle to proving quiescence. Only an empty
 // inventory permits an update. Never start, reconnect or stop a provider here.
-func (s *Service) UpdateIdle(ctx context.Context, expected domain.UpdateOwners) []domain.UpdateBlocker {
-	var found domain.UpdateFindings
+func (s *Service) UpdateIdle(ctx context.Context, expected domain.UpdateOwners, report func(domain.UpdateBlocker)) {
 	add := func(b domain.UpdateBlocker, kind, state string) {
 		b.Kind, b.Probe, b.EvaluatedAt = kind, state, time.Now().UnixMilli()
-		found.Add(b)
+		report(b)
 	}
 	if m := s.sides; m != nil {
 		m.mu.Lock()
@@ -75,7 +74,6 @@ func (s *Service) UpdateIdle(ctx context.Context, expected domain.UpdateOwners) 
 		add(domain.UpdateBlocker{}, "provider", "inventory-changed")
 	}
 	s.mu.RUnlock()
-	return found.Rows
 }
 
 func (c *Controller) updateIdle(ctx context.Context) string {

@@ -30,9 +30,14 @@ func TestUpdateIdleDiagnosesLiveControllers(t *testing.T) {
 	owner := domain.SessionConversationOwner("worker")
 	c := &Controller{sessionID: "worker", state: ports.ChatControllerReady}
 	s := &Service{ownerControllers: map[domain.ConversationOwner]*Controller{owner: c}}
+	inspect := func() []domain.UpdateBlocker {
+		var found domain.UpdateFindings
+		s.UpdateIdle(t.Context(), nil, found.Add)
+		return found.Rows
+	}
 	check := func(state string) {
 		t.Helper()
-		rows := s.UpdateIdle(t.Context(), nil)
+		rows := inspect()
 		require.Len(t, rows, 1)
 		require.Equal(t, state, rows[0].Probe)
 		require.Equal(t, "worker", rows[0].SessionID)
@@ -43,7 +48,7 @@ func TestUpdateIdleDiagnosesLiveControllers(t *testing.T) {
 		c.harness = h
 		c.conv = idleProvider{check: func(context.Context) (bool, error) { return false, ports.ErrIdleCheckUnsupported }}
 		check("unsupported")
-		require.Equal(t, string(h), s.UpdateIdle(t.Context(), nil)[0].Harness)
+		require.Equal(t, string(h), inspect()[0].Harness)
 	}
 	c.conv = nil
 	check("unsupported")
@@ -60,7 +65,7 @@ func TestUpdateIdleDiagnosesLiveControllers(t *testing.T) {
 	c.conv = idleProvider{check: func(context.Context) (bool, error) { return false, context.DeadlineExceeded }}
 	check("timeout")
 	c.conv = idleProvider{check: func(context.Context) (bool, error) { return true, nil }}
-	require.Empty(t, s.UpdateIdle(t.Context(), nil))
+	require.Empty(t, inspect())
 	s.sides = &sideManager{store: idleSides{}}
 	check("open")
 	s.sides = nil
@@ -70,7 +75,7 @@ func TestUpdateIdleDiagnosesLiveControllers(t *testing.T) {
 		s.mu.Unlock()
 		return true, nil
 	}}
-	rows := s.UpdateIdle(t.Context(), nil)
+	rows := inspect()
 	require.Len(t, rows, 1)
 	require.Equal(t, "inventory-changed", rows[0].Probe)
 }

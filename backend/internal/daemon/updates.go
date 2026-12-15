@@ -29,19 +29,18 @@ type updateActivity struct {
 	auth    interface{ ActiveLogins() []domain.UpdateBlocker }
 	jobs    interface{ ActiveJobs() []domain.UpdateBlocker }
 	chat    interface {
-		UpdateIdle(context.Context, domain.UpdateOwners) []domain.UpdateBlocker
+		UpdateIdle(context.Context, domain.UpdateOwners, func(domain.UpdateBlocker))
 	}
 }
 
-func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
-	var out []domain.UpdateBlocker
+func (a *updateActivity) collectBlockers(ctx context.Context, report func(domain.UpdateBlocker)) {
 	appendRows := func(rows ...domain.UpdateBlocker) {
 		now := time.Now().UnixMilli()
 		for _, b := range rows {
 			if b.EvaluatedAt == 0 {
 				b.EvaluatedAt = now
 			}
-			out = append(out, b)
+			report(b)
 		}
 	}
 	unknown := func(source string) { appendRows(domain.UpdateBlocker{Kind: "unknown", State: source}) }
@@ -69,7 +68,6 @@ func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
 	}
 	terminalCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	var found domain.UpdateFindings
 	for _, id := range slices.Sorted(maps.Keys(terminals)) {
 		b := terminals[id]
 		if terminalCtx.Err() != nil {
@@ -88,11 +86,9 @@ func (a *updateActivity) blockers(ctx context.Context) []domain.UpdateBlocker {
 		default:
 			continue
 		}
-		found.Add(b)
+		report(b)
 	}
-	appendRows(found.Rows...)
-	appendRows(a.chat.UpdateIdle(ctx, owners)...)
-	return out
+	a.chat.UpdateIdle(ctx, owners, report)
 }
 
 func startupIdentity(ctx context.Context, store *sqlite.Store, dataDir string, log *slog.Logger) (mobilebridge.Identity, error) {

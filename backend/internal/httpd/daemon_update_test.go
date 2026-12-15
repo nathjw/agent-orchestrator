@@ -96,7 +96,11 @@ func TestPairedASBManualUpdateRetainsDevice(t *testing.T) {
 	_, token, err := devices.Issue("desktop", "linux", time.Now())
 	require.NoError(t, err)
 	var rows []domain.UpdateBlocker
-	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blockers: func(context.Context) []domain.UpdateBlocker { return rows }}
+	cfg := daemonupdate.Config{HostID: "host", Mode: daemonupdate.ASB, Installed: daemonupdate.Offer{Tag: "v1.0.0"}, Store: sqlitetest.MustOpen(t), Blockers: func(_ context.Context, report func(domain.UpdateBlocker)) {
+		for _, row := range rows {
+			report(row)
+		}
+	}}
 	var primary, paired http.Handler
 	restart := func() {
 		cfg.Gate = new(dispatch.Gate)

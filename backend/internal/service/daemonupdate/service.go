@@ -50,9 +50,10 @@ type Config struct {
 	Installed    Offer
 	Store        Store
 	Gate         *dispatch.Gate
-	Blockers     func(context.Context) []domain.UpdateBlocker
-	Installer    Installer
-	Now          func() time.Time
+	// Report each finding synchronously as soon as it is known.
+	Blockers  func(ctx context.Context, report func(domain.UpdateBlocker))
+	Installer Installer
+	Now       func() time.Time
 }
 
 type State struct {
@@ -111,16 +112,18 @@ func (st *State) finish(result string, now time.Time) {
 }
 
 type Observation struct {
+	sequence      uint64
 	IdleCheckedAt int64
 	Blockers      []domain.UpdateBlocker
 }
 
 type Service struct {
-	probing chan struct{}
-	cfg     Config
-	mu      sync.Mutex
-	state   State
-	wake    chan struct{}
+	probing       chan struct{}
+	probeSequence uint64 // protected by the probing slot, independent of the wall clock
+	cfg           Config
+	mu            sync.Mutex
+	state         State
+	wake          chan struct{}
 }
 
 func New(ctx context.Context, c Config) (*Service, error) {
@@ -474,38 +477,58 @@ func (s *Service) Inspect(ctx context.Context) {
 	obs := s.evaluate(probe, false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx.Err() == nil && s.state.Transaction == st.Transaction && s.state.Phase == st.Phase && s.state.DecisionAt == st.DecisionAt && s.state.Observation == st.Observation {
+	if ctx.Err() != nil || s.state.Transaction != st.Transaction || s.state.Phase != st.Phase || s.state.DecisionAt != st.DecisionAt {
+		return
+	}
+	// Probes run serially but can publish in either order after releasing
+	// the slot. A request that timed out in the queue has no observation.
+	if obs.sequence != 0 && (s.state.Observation == nil || obs.sequence > s.state.Observation.sequence) {
 		s.state.Observation = obs
 	}
 }
 
-func (s *Service) evaluate(ctx context.Context, dispatchBlocked bool) *Observation {
+// A clear claim transfers the paused gate to the installer. Once any source
+// blocks the switch, remaining diagnostics can safely run with dispatch open.
+func (s *Service) evaluate(ctx context.Context, claim bool) *Observation {
 	probe, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var rows []domain.UpdateBlocker
-	if dispatchBlocked || s.cfg.Gate.Active() {
-		rows = append(rows, domain.UpdateBlocker{Kind: "dispatch", EvaluatedAt: s.cfg.Now().UnixMilli()})
+	var obs Observation
+	var found domain.UpdateFindings
+	paused := false
+	report := func(b domain.UpdateBlocker) {
+		if paused {
+			s.cfg.Gate.Resume()
+			paused = false
+		}
+		if b.EvaluatedAt == 0 {
+			b.EvaluatedAt = s.cfg.Now().UnixMilli()
+		}
+		found.Add(b)
 	}
-	// Waiting behind a concurrent inspection consumes the same budget as
-	// provider I/O. In particular, don't extend an ASB claim's switch fence.
 	select {
 	case s.probing <- struct{}{}:
 		defer func() { <-s.probing }()
+		if probe.Err() != nil {
+			break
+		}
+		s.probeSequence++
+		obs.sequence = s.probeSequence
+		if claim {
+			paused = s.cfg.Gate.Pause()
+		}
+		if (claim && !paused) || (!claim && s.cfg.Gate.Active()) {
+			report(domain.UpdateBlocker{Kind: "dispatch"})
+		}
 		if s.cfg.Blockers != nil && probe.Err() == nil {
-			rows = append(rows, s.cfg.Blockers(probe)...)
+			s.cfg.Blockers(probe, report)
 		}
 	case <-probe.Done():
 	}
 	if s.cfg.Blockers == nil || probe.Err() != nil {
-		rows = append(rows, domain.UpdateBlocker{Kind: "unknown", State: "incomplete"})
+		report(domain.UpdateBlocker{Kind: "unknown", State: "incomplete"})
 	}
-	at := s.cfg.Now().UnixMilli()
-	for i := range rows {
-		if rows[i].EvaluatedAt == 0 {
-			rows[i].EvaluatedAt = at
-		}
-	}
-	return &Observation{IdleCheckedAt: at, Blockers: rows}
+	obs.IdleCheckedAt, obs.Blockers = s.cfg.Now().UnixMilli(), found.Rows
+	return &obs
 }
 
 func (st *State) record(obs *Observation) {
@@ -521,28 +544,23 @@ func (s *Service) claimLocked(ctx context.Context) error {
 	if !stable(st.Offered.Tag) || semver.Compare(st.Offered.Tag, st.Current) <= 0 {
 		return ErrConflict
 	}
-	paused := s.cfg.Gate.Pause()
-	st.record(s.evaluate(ctx, !paused))
-	if paused {
-		if st.Reason == "" {
-			st.Previous, st.SubmitFailed = s.cfg.Installed, false
-			st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
-			if st.Mode == ASB {
-				st.Reason = "Waiting for the ASB host to report the result"
-			}
-			if err := s.save(ctx, st, "", ""); err != nil {
-				s.cfg.Gate.Resume()
-				return err
-			}
-			return nil
+	st.record(s.evaluate(ctx, true))
+	if st.Reason != "" {
+		if err := s.save(ctx, st, "", ""); err != nil {
+			return err
 		}
-		s.cfg.Gate.Resume()
+		return ErrConflict
 	}
-
+	st.Previous, st.SubmitFailed = s.cfg.Installed, false
+	st.Phase, st.Reason = "switching", "Waiting for the update helper to confirm the result"
+	if st.Mode == ASB {
+		st.Reason = "Waiting for the ASB host to report the result"
+	}
 	if err := s.save(ctx, st, "", ""); err != nil {
+		s.cfg.Gate.Resume()
 		return err
 	}
-	return ErrConflict
+	return nil
 }
 
 // Recovery is an intermediate state. Keep the claim and gate until the

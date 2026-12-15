@@ -101,10 +101,12 @@ func TestCancelledAttentionUnblocksUpdateAfterRestart(t *testing.T) {
 	require.NoError(t, err)
 	gate := new(dispatch.Gate)
 	u, err := New(ctx, Config{HostID: "host", Mode: ASB, Installed: Offer{Tag: "v0.1.1"}, Store: st, Gate: gate,
-		Blockers: func(ctx context.Context) []domain.UpdateBlocker {
+		Blockers: func(ctx context.Context, report func(domain.UpdateBlocker)) {
 			reason, err := st.DaemonUpdateBlockers(ctx)
 			require.NoError(t, err)
-			return reason
+			for _, row := range reason {
+				report(row)
+			}
 		}})
 	require.NoError(t, err)
 	feed := testFeed("v0.1.2")

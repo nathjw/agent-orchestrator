@@ -236,7 +236,9 @@ after reconnect. The generated `DaemonUpdateStatus` includes
   `hostTime` for elapsed time and `nextIdleRetryAt` for the expected systemd
   retry. These are independent of the discovery schedule.
 - `GET /api/v1/daemon-update?inspect=1` refreshes the in-memory idle snapshot
-  for a pending or deferred request. Plain GET reads the latest snapshot.
+  for a pending or deferred request. Overlapping inspections publish in probe
+  order. An inspection that times out waiting for its turn leaves the previous
+  snapshot and its timestamp intact. Plain GET reads the latest snapshot.
   `idleCheckedAt` dates that evaluation and each `blockers` record has an
   `evaluatedAt`. A missing snapshot after restart is unknown. An evaluated
   snapshot with no blockers means no blockers were found. Use `reason` alone
@@ -269,8 +271,11 @@ turns, task agents, jobs, background sign-ins, reviews, terminal children and
 provider inventories. Chat reviewers use the provider check, and TUI reviewers
 use the terminal check.
 Live terminals, open side chats and inconclusive probes defer the update.
-AO pauses dispatch and checks again after staging. A deferral releases dispatch
-and retries. A failed automatic attempt needs a manual retry or a newer tag.
+After staging, AO waits for any running inspection with dispatch open, then
+pauses dispatch for the final idle check. The first blocker reopens dispatch
+immediately, even while AO collects the remaining diagnostics. The scheduler
+retries a deferred update. A failed automatic attempt needs a manual retry or
+a newer tag.
 
 AO passes its own UUID via `--transaction` to the installed helper. The
 transient unit is `ao-update-<uuid>.service`. Inspect its user journal and
