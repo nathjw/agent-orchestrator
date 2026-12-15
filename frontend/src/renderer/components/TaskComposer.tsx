@@ -4,7 +4,7 @@ import { useTaskTypes, workflowFields, workflowValid, type WorkflowDraft } from 
 import { QueueRole } from "../../thin-client/renderer/WorkItemSettingsFields";
 import { MemoryOptIn } from "./MemoryOptIn";
 import { TaskAutoMergeField } from "./TaskAutoMerge";
-import { TaskGroupPicker, loadTaskGroups, type GroupLaunch, type GroupRef, type RelatedTask } from "./TaskGroups";
+import { TaskGroupPicker, refreshGroupSelection, loadTaskGroups, type GroupLaunch, type GroupRef, type RelatedTask } from "./TaskGroups";
 import { TaskCostLimitField } from "./TaskCostLimit";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -152,6 +152,8 @@ export type TaskLaunchOptions = {
 	clientRequestId?: string;
 	/** Send exactly this request instead of the current picks, e.g. a retry of a send whose response was lost. */
 	replay?: LaunchReplay;
+	/** An earlier POST may already have created a task with this exact selection. */
+	retryPending?: boolean;
 	/** Files to upload with the task, in place of the ones this hook holds. */
 	attachments?: FileAttachmentPayload[];
 };
@@ -198,7 +200,10 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	const [editingGroup, setEditingGroup] = useState(false);
 	const groupScope = JSON.stringify([hostId, projectId, taskParentId, related?.draftId]);
 	const [choice, setChoice] = useState<{ scope: string; group: GroupRef }>();
-	const source = related && related.hostId === hostId && related.projectId === projectId ? related : undefined;
+	const [review, setReview] = useState<{ scope: string; source: RelatedTask; pending: boolean }>();
+	const refreshed = review?.scope === groupScope ? review : undefined;
+	const routeSource = related && related.hostId === hostId && related.projectId === projectId ? related : undefined;
+	const source = refreshed?.source ?? routeSource;
 	const group = choice?.scope === groupScope ? choice.group : source?.group;
 	const includeTask = source && !source.group ? source.sourceId : undefined;
 	const taskGroup: GroupLaunch | undefined = group?.id ? {
@@ -207,6 +212,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	} : undefined;
 	useEffect(() => {
 		setChoice(undefined);
+		setReview(undefined);
 		setEditingGroup(false);
 	}, [groupScope]);
 	useEffect(() => {
@@ -276,10 +282,11 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 		async (input: CreateTaskInput): Promise<string> => {
 			try {
 				// A downgraded daemon may ignore unknown launch fields. Verify support even on replay.
-				if (input.taskGroup && (!hostId || !await loadTaskGroups(hostId, input.projectId))) {
+				// A failed support check is definitive. The delegate POST has not been attempted.
+				if (input.taskGroup && (!hostId || !await loadTaskGroups(hostId, input.projectId).catch(() => null))) {
 					throw new TaskCreateError(t("taskGroup.failed"), "TASK_GROUP_UNAVAILABLE");
 				}
-				const { data, error } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
+				const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/orchestrators/delegate", {
 					headers: input.attachments?.length ? { "X-AO-Attachment-Upload": "1" } : undefined,
 					body: {
 						clientRequestId: input.clientRequestId,
@@ -306,6 +313,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 						apiErrorMessage(error, t("newTask.unableToStart")),
 						apiErrorCode(error),
 						error.details,
+						response?.status,
 					);
 				}
 				if (!data?.workerId) throw new Error(t("newTask.noSession"));
@@ -647,7 +655,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
-		!editingGroup &&
+		!editingGroup && !refreshed?.pending &&
 		hostConnected &&
 		Boolean(projectId) &&
 		(!usesChatPermissions || !permissionDiscovery.isPending) &&
@@ -662,7 +670,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	// Scratchpad never reads a project, but its disabled query still sees an entry
 	// another view cached under the same key, so that entry's error is not its own.
 	const projectError = isStandalone ? undefined : projectQuery.error;
-	const remoteLoadError = includeTask && !taskGroup ? t("taskGroup.choose") : !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
+	const remoteLoadError = refreshed?.pending ? t("taskGroup.changed")
+		: includeTask && !taskGroup ? t("taskGroup.choose")
+		: !hostId ? (projectError instanceof Error ? projectError.message : standaloneAgentError) : !hostConnected ? t("remote.hostOffline") :
 		[projectError, agentsQuery.error].find((cause): cause is Error => cause instanceof Error)?.message ?? settingsError ??
 			(agentsQuery.isSuccess && !agentCatalog?.agents.some(isLaunchableAgent) ? t("remote.noReadyAgent") : standaloneAgentError);
 	const refreshSelectedModels = useCallback(async () => {
@@ -710,7 +720,7 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 	useEffect(() => () => clearAttachments(), [clearAttachments]);
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, retryPending, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || !costValid || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
 
 		setIsSubmitting(true);
@@ -826,7 +836,19 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
 			if (submittedPreparation && taskPreparationRef.current !== submittedPreparation) cancelTaskPreparation(submittedPreparation, hostId);
 			let message = err instanceof Error ? err.message : t("newTask.unableToStart");
 			if (err instanceof TaskCreateError) {
-				if (err.code === "UNSUPPORTED_MODEL") {
+				if (err.code === "TASK_GROUP_CHANGED" && err.status === 409 && !retryPending && hostId && projectId) {
+					// Only a definitive refusal may replace the route snapshot. An
+					// uncertain send still owns its original request ID and selection.
+					message = t("taskGroup.changed");
+					const selection = replay ? replay.taskGroup : taskGroup;
+					const updated = await refreshGroupSelection(queryClient, { hostId, projectId },
+						selection?.includeTaskId === source?.sourceId ? source : undefined,
+					).catch(() => undefined);
+					if (updated && selection) {
+						setReview({ scope: groupScope, pending: true, source: updated });
+						setChoice({ scope: groupScope, group: updated.group ?? selection.group });
+					}
+				} else if (err.code === "UNSUPPORTED_MODEL") {
 					if (!modelTouched && catalogDefaultOption) {
 						if (catalogUsesModes) setMode(catalogDefaultOption);
 						else setModel(catalogDefaultOption);
@@ -972,7 +994,9 @@ export function useTaskLaunch({ projectId, hostId, taskParentId, taskAgentName, 
   autoMerge: taskParentId || (type !== "implementation" && !eligibility?.autoMerge) ? undefined : { value: autoMerge, onChange: setAutoMerge },
 		groupControl: hostId && projectId && !isStandalone && !taskParentId ? {
 			hostId, projectId, value: group, includeTask, onEditing: setEditingGroup,
+			needsConfirmation: refreshed?.pending,
 			onChange: (group: GroupRef) => {
+				if (refreshed) setReview({ ...refreshed, pending: false });
 				setChoice({ scope: groupScope, group });
 				setError(undefined);
 			},

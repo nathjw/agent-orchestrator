@@ -9,6 +9,29 @@ export function taskGroupFixture() {
     membership,
     async handle(req, path, send) {
       const base = "/api/v1/projects/smoke-project/task-groups";
+      if (path === "/api/v1/projects/smoke-project/tasks/smoke-session/group" && req.method === "PUT") {
+        delete membership.taskGroupId;
+        membership.taskGroupRevision++;
+        send({ ok: true });
+        return true;
+      }
+      if (path === "/api/v1/orchestrators/delegate" && req.method === "POST") {
+        let raw = "";
+        for await (const chunk of req) raw += chunk;
+        const { taskGroup, brief } = JSON.parse(raw);
+        assert.equal(brief, "Plan this feature");
+        assert.equal(taskGroup.includeTaskId, "smoke-session");
+        assert.equal(taskGroup.group.id, "release");
+        assert.equal(taskGroup.includeTaskRevision, membership.taskGroupRevision);
+        if (membership.taskGroupRevision === 2) {
+          // Another client grouped then cleared the source after the composer opened.
+          membership.taskGroupRevision += 2;
+          send({ code: "TASK_GROUP_CHANGED", message: "The source changed." }, 409);
+        } else {
+          send({ workerId: "smoke-session" });
+        }
+        return true;
+      }
       if (path === base && req.method === "GET") {
         send({ groups });
         return true;
@@ -63,6 +86,27 @@ export async function verifyTaskGroups({ page, expect, evidence, baseline }) {
     await shot("create");
     await page.getByRole("textbox", { name: "Group name" }).press("Enter");
     await expect(group).toHaveValue("new");
+
+    await page.evaluate(() => {
+      window.location.hash = "/host/smoke-asb/project/smoke-project/session/smoke-session";
+    });
+    await expect(group).toHaveValue("release");
+    await group.selectOption("");
+    await expect(group).toHaveValue("");
+    await page.getByRole("button", { name: "Smoke agent", exact: true }).first().click({ button: "right" });
+    await related.click();
+    await expect(group).toHaveValue("");
+    await group.selectOption("release");
+    await composer.fill("Plan this feature");
+    await composer.press("Enter");
+    const accept = page.getByRole("button", { name: "Use current group" });
+    await expect(accept).toBeEnabled();
+    await expect(page.getByText("This group changed. Review your selection.", { exact: true })).toHaveCount(1);
+    await expect(composer).toContainText("Plan this feature");
+    await shot("conflict");
+    await accept.click();
+    await composer.press("Enter");
+    await expect(page).toHaveURL(/session\/smoke-session$/);
   }
   await page.getByRole("button", { name: "Work queue in Smoke project on ASB smoke", exact: true }).click();
   await page.getByRole("button", { name: "Work item", exact: true }).click();

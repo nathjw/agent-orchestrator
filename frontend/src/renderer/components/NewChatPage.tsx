@@ -304,7 +304,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			const replay = saved?.replay ?? launch.launchSnapshot();
 			setLaunched(settings);
 			writePendingLaunch(hostKey, { clientMessageId, projectId: target.projectId, replay, settings, ...(taskAgent ? { taskAgentName: agentName } : {}) });
-			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments });
+			const sessionId = await launch.launch(text, { clientRequestId: clientMessageId, replay, attachments, retryPending: Boolean(saved) });
 			resolveLaunch(clientMessageId);
 			await openSession(sessionId, brief, settings, replay.mode ?? launch.effectiveInterface, target);
 		} catch (error) {
@@ -396,7 +396,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		</div>
 	) : pendingLaunch && refusedRetry ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{refusedRetry}</p>
-	) : task.remoteLoadError && task.remoteLoadError !== reportedLoadError ? (
+	) : task.remoteLoadError && !task.groupControl?.needsConfirmation && task.remoteLoadError !== reportedLoadError ? (
 		<p role="alert" className="px-1 text-xs text-destructive">{task.remoteLoadError}</p>
 	) : typeof task.modelWarning === "string" ? (
 		<div className="flex items-center gap-2 px-1">

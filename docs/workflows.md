@@ -53,7 +53,10 @@ no task settings.
 - **New related task** in a task's menu opens a blank project composer with
   the current group selected. From an ungrouped task, choose or create a group
   for both tasks. The source joins when the new root is created. Leaving the
-  composer before submitting leaves the source unchanged.
+  composer before submitting leaves the source unchanged. If another person
+  changes membership while you write, review the refreshed selection and
+  choose **Use current group** or select another group before resubmitting.
+  The composer keeps your brief and staged documents during this retry.
 - In the work queue, choose the group on a draft or pending item. Drafts still
   need human approval. The saved choice belongs only to that item. Admission
   applies it once to the lead. Later edits in the inspector survive retries

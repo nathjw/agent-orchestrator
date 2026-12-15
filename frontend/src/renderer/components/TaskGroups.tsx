@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
@@ -56,6 +56,30 @@ export function groupRef({ id, revision }: Group): GroupRef {
   return { id, revision };
 }
 
+// A conflict can reflect either a renamed group or an intervening edit on the
+// source. Refresh both before offering a new choice, without touching the draft.
+export async function refreshGroupSelection(
+  cache: QueryClient,
+  { hostId, projectId }: Scope,
+  source?: RelatedTask,
+) {
+  const groups = await cache.fetchQuery({
+    queryKey: groupsKey(hostId, projectId),
+    queryFn: () => loadTaskGroups(hostId, projectId),
+    staleTime: 0,
+    retry: false,
+  });
+  if (!groups || !source) return;
+  const { data } = await clientForSessionHost(hostId).GET("/api/v1/sessions/{sessionId}", {
+    params: { path: { sessionId: source.sourceId } },
+  });
+  const current = data?.session;
+  if (current?.id !== source.sourceId || current.projectId !== projectId || current.taskParentId) return;
+  const assigned = groups.find((entry) => entry.id === current.taskGroupId);
+  if (current.taskGroupId && !assigned) return;
+  return { ...source, sourceRevision: current.taskGroupRevision ?? 0, group: assigned && groupRef(assigned) };
+}
+
 type PickerProps = Scope & {
   savedId?: string;
   value?: GroupRef;
@@ -63,6 +87,7 @@ type PickerProps = Scope & {
   onChange: (group: GroupRef) => void | Promise<void>;
   onEditing?: (busy: boolean) => void;
   includeTask?: string;
+  needsConfirmation?: boolean;
   className?: string;
 };
 
@@ -81,6 +106,7 @@ function ScopedPicker({
   onChange,
   onEditing,
   includeTask,
+  needsConfirmation,
   className,
 }: PickerProps) {
   const { t } = useTranslation();
@@ -103,7 +129,7 @@ function ScopedPicker({
   useEffect(() => {
     onEditing?.(!!edit || busy);
   }, [onEditing, edit, busy]);
-  const changed = Boolean(id && groups && (!selected || (value && value.revision !== selected.revision)));
+  const changed = needsConfirmation || Boolean(id && groups && (!selected || (value && value.revision !== selected.revision)));
   const refresh = () => cache.invalidateQueries({ queryKey: groupsKey(hostId, projectId) });
   const start = (next?: Edit) => {
     setName(next?.kind === "rename" ? next.target.name : "");
@@ -282,8 +308,8 @@ function ScopedPicker({
       </div>
       {includeTask && <p className="text-muted-foreground">{t("taskGroup.include", { id: includeTask })}</p>}
       {changed && !edit && (
-        <p role="alert" className="text-destructive">
-          {t("taskGroup.changed")}{" "}
+        <p role="alert" className={needsConfirmation && selected ? "text-primary" : "text-destructive"}>
+          {(!needsConfirmation || !selected) && t("taskGroup.changed")}{" "}
           {selected && (
             <button
               type="button"
