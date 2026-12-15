@@ -221,7 +221,7 @@ func TestAutoMergeFollowupRequiresItsOwnCurrentHeadReview(t *testing.T) {
 }
 
 func TestAutoMergeFencesAfterFreshSCMReads(t *testing.T) {
-	for _, kind := range []string{"stop", "cancel", "epoch", "archive", "ownership", "head", "agent activity", "review changed"} {
+	for _, kind := range []string{"stop", "cancel", "epoch", "archive", "ownership", "head", "agent activity", "review changed", "group budget"} {
 		t.Run(kind, func(t *testing.T) {
 			r, st, _, scm := autoMergeFixture(t)
 			scm.beforeRead = func() {
@@ -244,6 +244,8 @@ func TestAutoMergeFencesAfterFreshSCMReads(t *testing.T) {
 					st.prs[p.URL] = p
 				case "agent activity":
 					st.agents[0].Activity.State = domain.ActivityActive
+				case "group budget":
+					scm.sessions.task.TaskCostLimitReached = true
 				case "review changed":
 					st.reviews[0].Verdict = domain.VerdictChangesRequested
 				}

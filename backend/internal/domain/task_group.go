@@ -11,6 +11,7 @@ import (
 )
 
 var (
+	ErrTaskGroupBudget   = errors.New("group budget protects this work. Raise or remove the group limit and finish shutdown before moving or removing it")
 	ErrTaskGroupConflict = errors.New("task group or membership changed, is unavailable, or belongs to another project")
 	ErrTaskGroupName     = errors.New("choose a unique task group name of 1–120 characters")
 	ErrTaskGroupInUse    = errors.New("task group changed or is still referenced by a task or work item")
@@ -52,11 +53,22 @@ func TaskGroupName(input string) (name, key string, err error) {
 // An empty group has a known zero. A nonempty group without any eligible
 // readings has no amount. Otherwise the amount is the known subtotal.
 type TaskGroupCost struct {
+	Revision           int64                 `json:"revision,omitempty"`
+	MaxCostUSD         *int64                `json:"maxCostUsd,omitempty"`
+	Reached            bool                  `json:"reached,omitempty"`
+	PendingStops       int                   `json:"pendingStops,omitempty"`
+	ResumeRequired     bool                  `json:"resumeRequired,omitempty"`
 	GroupID            string                `json:"groupId"`
 	ReportedCostUSD    *float64              `json:"reportedCostUsd,omitempty"`
 	TaskCount          int                   `json:"taskCount"`
 	ReportingTaskCount int                   `json:"reportingTaskCount"`
 	Tasks              []TaskGroupCostMember `json:"tasks,omitempty"`
+}
+
+type TaskGroupPreview struct {
+	TaskUSD      float64 `json:"taskUsd"`
+	ProjectedUSD float64 `json:"projectedUsd"`
+	WouldHold    bool    `json:"wouldHold"`
 }
 
 type TaskGroupCostMember struct {

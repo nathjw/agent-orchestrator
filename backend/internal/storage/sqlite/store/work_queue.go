@@ -481,6 +481,15 @@ func (s *Store) UpdateWorkQueueItem(ctx context.Context, item domain.WorkQueueIt
 		return queueChanged(n, err)
 	}
 	return s.inTx(ctx, "update queue workflow", func(q *gen.Queries) error {
+		if item.Outcome == "completed" {
+			held, err := q.QueueBudgetBlocked(ctx, item.ID)
+			if err != nil {
+				return err
+			}
+			if held {
+				return domain.ErrWorkQueueConflict
+			}
+		}
 		if item.Outcome == "completed" && item.LeadSessionID != "" {
 			rec, err := q.GetSession(ctx, item.LeadSessionID)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {

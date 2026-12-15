@@ -1693,6 +1693,8 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("TASK_UNSETTLED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskDeliveryUnaccepted):
 		return apierr.Conflict("TASK_DELIVERY_UNACCEPTED", err.Error(), nil)
+	case errors.Is(err, domain.ErrTaskGroupBudget):
+		return apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskCostLimitReached):
 		return apierr.Conflict("TASK_COST_LIMIT_REACHED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskExecutionClosed):
@@ -1912,6 +1914,9 @@ func mapSessionError(err error) error {
 // preflight) still win via toAPIError. Already-mapped *apierr.Error values are
 // returned as-is so callers can map raw or pre-mapped errors.
 func toSpawnAPIError(err error) error {
+	if errors.Is(err, domain.ErrTaskGroupBudget) {
+		return apierr.Conflict("TASK_GROUP_BUDGET", err.Error(), nil)
+	}
 	if errors.Is(err, domain.ErrTaskGroupConflict) {
 		return apierr.Conflict("TASK_GROUP_CHANGED", domain.ErrTaskGroupConflict.Error(), nil)
 	}

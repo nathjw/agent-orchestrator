@@ -5353,6 +5353,66 @@ paths:
       summary: Rename a task group
       tags:
       - projects
+  /api/v1/projects/{projectId}/task-groups/{groupId}/cost-limit:
+    put:
+      operationId: setTaskGroupLimit
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: groupId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetGroupLimitRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskGroupActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Replace a shared whole USD limit
+      tags:
+      - projects
   /api/v1/projects/{projectId}/task-groups/{groupId}/costs:
     get:
       operationId: getTaskGroupCosts
@@ -5405,6 +5465,127 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Reported lifetime USD by member task
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/task-groups/{groupId}/preview/{sessionId}:
+    get:
+      operationId: previewTaskGroup
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: groupId
+        required: true
+        schema:
+          type: string
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskGroupPreview'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Preview full historical spend after attaching a task
+      tags:
+      - projects
+  /api/v1/projects/{projectId}/task-groups/{groupId}/resume:
+    post:
+      operationId: resumeTaskGroup
+      parameters:
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: groupId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeGroupRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskGroupActionResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Allow explicit resumption after group shutdown
       tags:
       - projects
   /api/v1/projects/{projectId}/task-groups/costs:
@@ -24806,11 +24987,14 @@ components:
       type: object
     NotificationTarget:
       properties:
+        groupId:
+          type: string
         kind:
           enum:
           - session
           - pr
           - work_queue
+          - task_group
           type: string
         prUrl:
           type: string
@@ -25815,6 +25999,15 @@ components:
       - sessionId
       - resumeMode
       - session
+      type: object
+    ResumeGroupRequest:
+      properties:
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+      - revision
       type: object
     RetryTurnResponse:
       properties:
@@ -27563,6 +27756,22 @@ components:
       required:
       - title
       type: object
+    SetGroupLimitRequest:
+      properties:
+        maxCostUsd:
+          maximum: 1e+09
+          minimum: 0
+          type:
+          - "null"
+          - integer
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+      - revision
+      - maxCostUsd
+      type: object
     SetHarnessCostSettingRequest:
       properties:
         countsTowardsLimit:
@@ -28992,6 +29201,10 @@ components:
       type: object
     TaskCostLimitResponse:
       properties:
+        groupReached:
+          type: boolean
+        groupResumeRequired:
+          type: boolean
         maxCostUsd:
           maximum: 1e+09
           minimum: 0
@@ -29071,11 +29284,24 @@ components:
       properties:
         groupId:
           type: string
+        maxCostUsd:
+          type:
+          - "null"
+          - integer
+        pendingStops:
+          type: integer
+        reached:
+          type: boolean
         reportedCostUsd:
           type:
           - "null"
           - number
         reportingTaskCount:
+          type: integer
+        resumeRequired:
+          type: boolean
+        revision:
+          format: int64
           type: integer
         taskCount:
           type: integer
@@ -29132,6 +29358,21 @@ components:
           type: integer
       required:
       - group
+      type: object
+    TaskGroupPreview:
+      properties:
+        projectedUsd:
+          format: double
+          type: number
+        taskUsd:
+          format: double
+          type: number
+        wouldHold:
+          type: boolean
+      required:
+      - taskUsd
+      - projectedUsd
+      - wouldHold
       type: object
     TaskGroupRef:
       properties:

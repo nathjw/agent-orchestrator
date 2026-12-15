@@ -19,3 +19,17 @@ func TestTaskGroupCostUpgrade(t *testing.T) {
 	forkExec(t, db, "INSERT INTO harness_cost_settings VALUES('grok',0)")
 	forkCount(t, db, "SELECT COUNT(*) FROM change_log WHERE json_extract(payload,'$.harnessCostsChanged')=1", 2)
 }
+
+func TestTaskGroupLimitUpgrade(t *testing.T) {
+	db := openForkBaselineTestDB(t)
+	if err := goose.UpTo(db, "migrations", 20261215114426498); err != nil {
+		t.Fatal(err)
+	}
+	forkExec(t, db, "INSERT INTO projects(id,path,registered_at) VALUES('budget','/budget',CURRENT_TIMESTAMP)")
+	forkExec(t, db, "INSERT INTO task_groups(id,project_id,name,name_key,request_id,original_name) SELECT 'g',id,'A','a','r','A' FROM projects LIMIT 1")
+	if err := goose.Up(db, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	forkCount(t, db, "SELECT COUNT(*) FROM task_groups WHERE max_cost_usd IS NULL AND NOT cost_held AND NOT resume_required", 1)
+	forkCount(t, db, "SELECT COUNT(*) FROM task_group_stops", 0)
+}

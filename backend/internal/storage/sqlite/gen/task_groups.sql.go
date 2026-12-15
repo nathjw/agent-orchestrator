@@ -12,9 +12,79 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const breachGroup = `-- name: BreachGroup :exec
+UPDATE task_groups SET cost_held=TRUE, breach_id=?,revision=revision+1
+WHERE id=? AND NOT cost_held
+`
+
+type BreachGroupParams struct {
+	BreachID string
+	ID       string
+}
+
+func (q *Queries) BreachGroup(ctx context.Context, arg BreachGroupParams) error {
+	_, err := q.db.ExecContext(ctx, breachGroup, arg.BreachID, arg.ID)
+	return err
+}
+
+const budgetGroupForOwner = `-- name: BudgetGroupForOwner :one
+SELECT g.id, g.project_id, g.name, g.name_key, g.request_id, g.original_name, g.revision, g.retired, g.max_cost_usd, g.cost_held, g.resume_required, g.breach_id FROM task_groups g JOIN task_group_memberships m ON g.id=m.group_id
+JOIN sessions s ON m.task_id=COALESCE(s.task_parent_id,s.id)
+WHERE g.max_cost_usd IS NOT NULL AND s.id=CASE WHEN CAST(?1 AS TEXT)='review'
+ THEN (SELECT session_id FROM review WHERE review.id=CAST(?2 AS TEXT)) ELSE CAST(?2 AS TEXT) END
+`
+
+type BudgetGroupForOwnerParams struct {
+	OwnerKind string
+	OwnerID   string
+}
+
+func (q *Queries) BudgetGroupForOwner(ctx context.Context, arg BudgetGroupForOwnerParams) (TaskGroup, error) {
+	row := q.db.QueryRowContext(ctx, budgetGroupForOwner, arg.OwnerKind, arg.OwnerID)
+	var i TaskGroup
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.NameKey,
+		&i.RequestID,
+		&i.OriginalName,
+		&i.Revision,
+		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
+	)
+	return i, err
+}
+
+const clearGroupStops = `-- name: ClearGroupStops :exec
+DELETE FROM task_group_stops WHERE group_id=?1 AND pending=FALSE
+`
+
+func (q *Queries) ClearGroupStops(ctx context.Context, groupID string) error {
+	_, err := q.db.ExecContext(ctx, clearGroupStops, groupID)
+	return err
+}
+
+const confirmGroupStop = `-- name: ConfirmGroupStop :exec
+UPDATE task_group_stops SET pending=FALSE WHERE task_id=? AND breach_id=? AND pending
+`
+
+type ConfirmGroupStopParams struct {
+	TaskID   string
+	BreachID string
+}
+
+func (q *Queries) ConfirmGroupStop(ctx context.Context, arg ConfirmGroupStopParams) error {
+	_, err := q.db.ExecContext(ctx, confirmGroupStop, arg.TaskID, arg.BreachID)
+	return err
+}
+
 const createTaskGroup = `-- name: CreateTaskGroup :one
 INSERT INTO task_groups(id,project_id,name,name_key,request_id,original_name)
-VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id, project_id, name, name_key, request_id, original_name, revision, retired
+VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id
 `
 
 type CreateTaskGroupParams struct {
@@ -45,12 +115,50 @@ func (q *Queries) CreateTaskGroup(ctx context.Context, arg CreateTaskGroupParams
 		&i.OriginalName,
 		&i.Revision,
 		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
 	)
 	return i, err
 }
 
+const currentBudgetStoppedAgents = `-- name: CurrentBudgetStoppedAgents :many
+SELECT b.session_id, b.runtime_launch_id, b.controller_generation, b.breach_id FROM budget_stopped_agents b JOIN sessions s ON s.id=b.session_id
+WHERE (s.id=?1 OR s.task_parent_id=?1)
+ AND s.runtime_launch_id=b.runtime_launch_id AND s.controller_generation=b.controller_generation
+`
+
+func (q *Queries) CurrentBudgetStoppedAgents(ctx context.Context, taskID domain.SessionID) ([]BudgetStoppedAgent, error) {
+	rows, err := q.db.QueryContext(ctx, currentBudgetStoppedAgents, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BudgetStoppedAgent{}
+	for rows.Next() {
+		var i BudgetStoppedAgent
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.RuntimeLaunchID,
+			&i.ControllerGeneration,
+			&i.BreachID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getTaskGroup = `-- name: GetTaskGroup :one
-SELECT id, project_id, name, name_key, request_id, original_name, revision, retired FROM task_groups WHERE project_id=? AND id=? AND NOT retired
+SELECT id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id FROM task_groups WHERE project_id=? AND id=? AND NOT retired
 `
 
 type GetTaskGroupParams struct {
@@ -70,12 +178,176 @@ func (q *Queries) GetTaskGroup(ctx context.Context, arg GetTaskGroupParams) (Tas
 		&i.OriginalName,
 		&i.Revision,
 		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
 	)
 	return i, err
 }
 
+const groupBlocked = `-- name: GroupBlocked :one
+SELECT EXISTS(SELECT 1 FROM task_groups WHERE id=? AND (cost_held OR resume_required))
+`
+
+func (q *Queries) GroupBlocked(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, groupBlocked, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const groupForTask = `-- name: GroupForTask :one
+SELECT g.id, g.project_id, g.name, g.name_key, g.request_id, g.original_name, g.revision, g.retired, g.max_cost_usd, g.cost_held, g.resume_required, g.breach_id FROM task_groups g JOIN task_group_memberships m ON m.group_id=g.id
+JOIN sessions s ON m.task_id=COALESCE(s.task_parent_id,s.id) WHERE s.id=?
+`
+
+func (q *Queries) GroupForTask(ctx context.Context, id domain.SessionID) (TaskGroup, error) {
+	row := q.db.QueryRowContext(ctx, groupForTask, id)
+	var i TaskGroup
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.Name,
+		&i.NameKey,
+		&i.RequestID,
+		&i.OriginalName,
+		&i.Revision,
+		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
+	)
+	return i, err
+}
+
+const groupNoticeCurrent = `-- name: GroupNoticeCurrent :one
+SELECT EXISTS(SELECT 1 FROM task_groups WHERE cost_held AND 'group-cost:'||breach_id=CAST(?1 AS TEXT))
+`
+
+func (q *Queries) GroupNoticeCurrent(ctx context.Context, sourceKey string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, groupNoticeCurrent, sourceKey)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const listBudgetGroups = `-- name: ListBudgetGroups :many
+SELECT id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id FROM task_groups WHERE NOT retired AND (max_cost_usd IS NOT NULL OR cost_held)
+`
+
+func (q *Queries) ListBudgetGroups(ctx context.Context) ([]TaskGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listBudgetGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskGroup{}
+	for rows.Next() {
+		var i TaskGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.NameKey,
+			&i.RequestID,
+			&i.OriginalName,
+			&i.Revision,
+			&i.Retired,
+			&i.MaxCostUsd,
+			&i.CostHeld,
+			&i.ResumeRequired,
+			&i.BreachID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupNotices = `-- name: ListGroupNotices :many
+SELECT id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id FROM task_groups g WHERE g.cost_held AND NOT EXISTS
+ (SELECT 1 FROM notifications n WHERE n.source_key='group-cost:'||g.breach_id)
+`
+
+func (q *Queries) ListGroupNotices(ctx context.Context) ([]TaskGroup, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupNotices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskGroup{}
+	for rows.Next() {
+		var i TaskGroup
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.NameKey,
+			&i.RequestID,
+			&i.OriginalName,
+			&i.Revision,
+			&i.Retired,
+			&i.MaxCostUsd,
+			&i.CostHeld,
+			&i.ResumeRequired,
+			&i.BreachID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listGroupStops = `-- name: ListGroupStops :many
+SELECT task_id, group_id, breach_id, pending FROM task_group_stops WHERE pending
+`
+
+func (q *Queries) ListGroupStops(ctx context.Context) ([]TaskGroupStop, error) {
+	rows, err := q.db.QueryContext(ctx, listGroupStops)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskGroupStop{}
+	for rows.Next() {
+		var i TaskGroupStop
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.GroupID,
+			&i.BreachID,
+			&i.Pending,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskGroups = `-- name: ListTaskGroups :many
-SELECT id, project_id, name, name_key, request_id, original_name, revision, retired FROM task_groups WHERE project_id=? AND NOT retired ORDER BY name_key,id
+SELECT id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id FROM task_groups WHERE project_id=? AND NOT retired ORDER BY name_key,id
 `
 
 func (q *Queries) ListTaskGroups(ctx context.Context, projectID string) ([]TaskGroup, error) {
@@ -96,6 +368,10 @@ func (q *Queries) ListTaskGroups(ctx context.Context, projectID string) ([]TaskG
 			&i.OriginalName,
 			&i.Revision,
 			&i.Retired,
+			&i.MaxCostUsd,
+			&i.CostHeld,
+			&i.ResumeRequired,
+			&i.BreachID,
 		); err != nil {
 			return nil, err
 		}
@@ -110,9 +386,114 @@ func (q *Queries) ListTaskGroups(ctx context.Context, projectID string) ([]TaskG
 	return items, nil
 }
 
+const parkGroupStarts = `-- name: ParkGroupStarts :exec
+UPDATE work_queue_items SET phase='paused',revision=revision+1,last_task_hold_at=?1
+WHERE phase='starting' AND NOT cancel_requested AND
+ COALESCE((SELECT COALESCE(m.group_id,'') FROM sessions s LEFT JOIN task_group_memberships m ON s.id=m.task_id
+ WHERE s.client_request_id='work:queue-lead-'||work_queue_items.id),task_group_id)=?2
+`
+
+type ParkGroupStartsParams struct {
+	Now     sql.NullTime
+	GroupID sql.NullString
+}
+
+// Free the project's single startup slot without releasing the lane, attempt
+// or stable request identity. Admission is rechecked on explicit resumption.
+func (q *Queries) ParkGroupStarts(ctx context.Context, arg ParkGroupStartsParams) error {
+	_, err := q.db.ExecContext(ctx, parkGroupStarts, arg.Now, arg.GroupID)
+	return err
+}
+
+const pendingGroupStop = `-- name: PendingGroupStop :one
+SELECT CAST(COALESCE((SELECT breach_id FROM task_group_stops WHERE task_id=? AND pending),'') AS TEXT)
+`
+
+func (q *Queries) PendingGroupStop(ctx context.Context, taskID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, pendingGroupStop, taskID)
+	var column_1 string
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const queueBudgetBlocked = `-- name: QueueBudgetBlocked :one
+SELECT EXISTS(SELECT 1 FROM work_queue_items i
+ LEFT JOIN sessions unbound ON i.lead_session_id='' AND unbound.client_request_id='work:queue-lead-'||i.id
+ WHERE i.id=? AND CASE
+ WHEN i.lead_session_id<>'' OR unbound.id IS NOT NULL THEN EXISTS(
+   SELECT 1 FROM task_cost_holds WHERE task_id=COALESCE(NULLIF(i.lead_session_id,''),unbound.id))
+ ELSE EXISTS(SELECT 1 FROM task_groups g WHERE g.id=i.task_group_id AND (g.cost_held OR g.resume_required)) END)
+`
+
+// Between spawn and binding the stable request ID already identifies the
+// actual lead. Its current membership supersedes the original assignment.
+func (q *Queries) QueueBudgetBlocked(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRowContext(ctx, queueBudgetBlocked, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const recordBudgetStoppedAgents = `-- name: RecordBudgetStoppedAgents :exec
+INSERT INTO budget_stopped_agents(session_id,runtime_launch_id,controller_generation,breach_id)
+ SELECT id,runtime_launch_id,controller_generation,?1 FROM sessions
+ WHERE id=?2 OR task_parent_id=?2
+ ON CONFLICT(session_id) DO UPDATE SET runtime_launch_id=excluded.runtime_launch_id,
+ controller_generation=excluded.controller_generation,breach_id=excluded.breach_id
+`
+
+type RecordBudgetStoppedAgentsParams struct {
+	BreachID string
+	TaskID   domain.SessionID
+}
+
+func (q *Queries) RecordBudgetStoppedAgents(ctx context.Context, arg RecordBudgetStoppedAgentsParams) error {
+	_, err := q.db.ExecContext(ctx, recordBudgetStoppedAgents, arg.BreachID, arg.TaskID)
+	return err
+}
+
+const relatedTaskJoins = `-- name: RelatedTaskJoins :many
+SELECT task_id FROM task_group_memberships WHERE joined_by_seed=?
+`
+
+func (q *Queries) RelatedTaskJoins(ctx context.Context, joinedBySeed sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, relatedTaskJoins, joinedBySeed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var task_id string
+		if err := rows.Scan(&task_id); err != nil {
+			return nil, err
+		}
+		items = append(items, task_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const releaseGroupLimit = `-- name: ReleaseGroupLimit :exec
+UPDATE task_groups SET cost_held=FALSE,revision=revision+1,
+ resume_required=EXISTS(SELECT 1 FROM task_group_stops WHERE group_id=task_groups.id)
+ OR EXISTS(SELECT 1 FROM work_queue_items WHERE task_group_id=task_groups.id AND state='in_progress')
+WHERE task_groups.id=? AND cost_held AND NOT EXISTS(SELECT 1 FROM task_group_stops WHERE group_id=task_groups.id AND pending)
+`
+
+func (q *Queries) ReleaseGroupLimit(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, releaseGroupLimit, id)
+	return err
+}
+
 const renameTaskGroup = `-- name: RenameTaskGroup :one
 UPDATE OR IGNORE task_groups SET name=?,name_key=?,revision=revision+1
-WHERE project_id=? AND id=? AND revision=? AND NOT retired RETURNING id, project_id, name, name_key, request_id, original_name, revision, retired
+WHERE project_id=? AND id=? AND revision=? AND NOT retired RETURNING id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id
 `
 
 type RenameTaskGroupParams struct {
@@ -141,8 +522,44 @@ func (q *Queries) RenameTaskGroup(ctx context.Context, arg RenameTaskGroupParams
 		&i.OriginalName,
 		&i.Revision,
 		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
 	)
 	return i, err
+}
+
+const requestGroupStops = `-- name: RequestGroupStops :exec
+INSERT INTO task_group_stops(task_id,group_id,breach_id)
+ SELECT m.task_id,g.id,g.breach_id FROM task_group_memberships m
+ JOIN task_groups g ON g.id=m.group_id WHERE g.id=? AND g.cost_held
+ ON CONFLICT(task_id) DO UPDATE SET pending=TRUE,breach_id=excluded.breach_id
+ WHERE task_group_stops.breach_id<>excluded.breach_id
+`
+
+func (q *Queries) RequestGroupStops(ctx context.Context, id string) error {
+	_, err := q.db.ExecContext(ctx, requestGroupStops, id)
+	return err
+}
+
+const resumeGroup = `-- name: ResumeGroup :execrows
+UPDATE task_groups SET resume_required=FALSE,revision=revision+1
+WHERE project_id=? AND id=? AND revision=? AND NOT cost_held AND resume_required
+`
+
+type ResumeGroupParams struct {
+	ProjectID string
+	ID        string
+	Revision  int64
+}
+
+func (q *Queries) ResumeGroup(ctx context.Context, arg ResumeGroupParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, resumeGroup, arg.ProjectID, arg.ID, arg.Revision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const retireTaskGroup = `-- name: RetireTaskGroup :execrows
@@ -166,14 +583,30 @@ func (q *Queries) RetireTaskGroup(ctx context.Context, arg RetireTaskGroupParams
 	return result.RowsAffected()
 }
 
+const reviewUsageOwner = `-- name: ReviewUsageOwner :one
+SELECT review_id FROM review_usage_bindings WHERE id=?
+`
+
+func (q *Queries) ReviewUsageOwner(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, reviewUsageOwner, id)
+	var review_id string
+	err := row.Scan(&review_id)
+	return review_id, err
+}
+
 const rollbackRelatedTaskJoin = `-- name: RollbackRelatedTaskJoin :exec
 UPDATE task_group_memberships
 SET group_id=NULL, joined_by_seed=NULL, rolled_back_revision=revision, revision=prior_revision
-WHERE joined_by_seed=?
+WHERE joined_by_seed=? AND task_id=?
 `
 
-func (q *Queries) RollbackRelatedTaskJoin(ctx context.Context, joinedBySeed sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, rollbackRelatedTaskJoin, joinedBySeed)
+type RollbackRelatedTaskJoinParams struct {
+	JoinedBySeed sql.NullString
+	TaskID       string
+}
+
+func (q *Queries) RollbackRelatedTaskJoin(ctx context.Context, arg RollbackRelatedTaskJoinParams) error {
+	_, err := q.db.ExecContext(ctx, rollbackRelatedTaskJoin, arg.JoinedBySeed, arg.TaskID)
 	return err
 }
 
@@ -195,8 +628,44 @@ func (q *Queries) SaveTaskMembership(ctx context.Context, arg SaveTaskMembership
 	return err
 }
 
+const setGroupLimit = `-- name: SetGroupLimit :execrows
+UPDATE task_groups SET max_cost_usd=?,revision=revision+1
+WHERE project_id=? AND id=? AND revision=? AND NOT retired
+`
+
+type SetGroupLimitParams struct {
+	MaxCostUsd sql.NullInt64
+	ProjectID  string
+	ID         string
+	Revision   int64
+}
+
+func (q *Queries) SetGroupLimit(ctx context.Context, arg SetGroupLimitParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setGroupLimit,
+		arg.MaxCostUsd,
+		arg.ProjectID,
+		arg.ID,
+		arg.Revision,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const taskCostBlocked = `-- name: TaskCostBlocked :one
+SELECT EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=(SELECT COALESCE(task_parent_id,id) FROM sessions WHERE id=?))
+`
+
+func (q *Queries) TaskCostBlocked(ctx context.Context, id domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskCostBlocked, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const taskGroupCostRoots = `-- name: TaskGroupCostRoots :many
-SELECT g.id AS group_id, s.id AS task_id, s.display_name, s.is_terminated
+SELECT g.id AS group_id, s.id AS task_id, s.display_name, s.is_terminated, CAST(EXISTS(SELECT 1 FROM task_group_stops WHERE task_id=s.id AND pending) AS INTEGER) AS pending
 FROM task_groups g
 JOIN task_group_memberships m ON m.group_id=g.id
 JOIN sessions s ON s.id=m.task_id AND s.project_id=g.project_id
@@ -216,6 +685,7 @@ type TaskGroupCostRootsRow struct {
 	TaskID       domain.SessionID
 	DisplayName  string
 	IsTerminated bool
+	Pending      int64
 }
 
 // Membership is unique per root. Queue entries and task policy rows are
@@ -234,6 +704,7 @@ func (q *Queries) TaskGroupCostRoots(ctx context.Context, arg TaskGroupCostRoots
 			&i.TaskID,
 			&i.DisplayName,
 			&i.IsTerminated,
+			&i.Pending,
 		); err != nil {
 			return nil, err
 		}
@@ -249,7 +720,7 @@ func (q *Queries) TaskGroupCostRoots(ctx context.Context, arg TaskGroupCostRoots
 }
 
 const taskGroupRequest = `-- name: TaskGroupRequest :one
-SELECT id, project_id, name, name_key, request_id, original_name, revision, retired FROM task_groups WHERE project_id=? AND request_id=?
+SELECT id, project_id, name, name_key, request_id, original_name, revision, retired, max_cost_usd, cost_held, resume_required, breach_id FROM task_groups WHERE project_id=? AND request_id=?
 `
 
 type TaskGroupRequestParams struct {
@@ -269,6 +740,10 @@ func (q *Queries) TaskGroupRequest(ctx context.Context, arg TaskGroupRequestPara
 		&i.OriginalName,
 		&i.Revision,
 		&i.Retired,
+		&i.MaxCostUsd,
+		&i.CostHeld,
+		&i.ResumeRequired,
+		&i.BreachID,
 	)
 	return i, err
 }

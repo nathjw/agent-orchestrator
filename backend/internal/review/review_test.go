@@ -3505,3 +3505,24 @@ func (f *fakeStore) RecordFailedReviewerLaunch(ctx context.Context, id domain.Se
 	_, err := f.RestoreReviewLaunchState(ctx, row, now)
 	return err
 }
+
+type budgetPreflight struct {
+	*fakeLauncher
+	sessions *fakeSessions
+}
+
+func (l budgetPreflight) Preflight(context.Context, domain.ReviewerHarness, string, ...domain.ReviewerInterfaceMode) error {
+	l.preflighted = true
+	l.sessions.rec.TaskCostLimitReached = true
+	return nil
+}
+
+func TestGroupBudgetDuringReviewerPreflight(t *testing.T) {
+	sessions := &fakeSessions{rec: liveWorker(), ok: true}
+	launcher := budgetPreflight{&fakeLauncher{}, sessions}
+	engine := newEngineForTest(&fakeStore{}, sessions, prAt("sha"), fakeProjects{}, launcher)
+	_, err := trigger(t.Context(), engine, "mer-1", domain.ReviewerClaudeCode, domain.AgentConfig{})
+	if err == nil || !launcher.preflighted || launcher.spawned || launcher.notified {
+		t.Fatalf("review escaped group stop: %v %+v", err, launcher.fakeLauncher)
+	}
+}

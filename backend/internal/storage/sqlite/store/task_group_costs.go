@@ -26,6 +26,42 @@ func (s *Store) TaskGroupCosts(ctx context.Context, p domain.ProjectID, groupID 
 }
 
 func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, groupID string) ([]domain.TaskGroupCost, error) {
+	return groupCostsIncluding(ctx, q, p, groupID, "")
+}
+
+func (s *Store) PreviewTaskGroup(ctx context.Context, p domain.ProjectID, groupID string, id domain.SessionID) (domain.TaskGroupPreview, error) {
+	var result domain.TaskGroupPreview
+	tx, err := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	q := s.qr.WithTx(tx)
+	r, err := q.GetSession(ctx, id)
+	if err != nil {
+		return result, err
+	}
+	if projectIDValue(r.ProjectID) != p || r.Kind != domain.KindWorker || r.TaskParentID.Valid || r.IsTaskPreparation {
+		return result, domain.ErrTaskGroupConflict
+	}
+	costs, err := groupCostsIncluding(ctx, q, p, groupID, id)
+	if err != nil {
+		return result, err
+	}
+	cost := costs[0]
+	for _, task := range cost.Tasks {
+		if task.TaskID == id && task.ReportedCostUSD != nil {
+			result.TaskUSD = *task.ReportedCostUSD
+		}
+	}
+	if cost.ReportedCostUSD != nil {
+		result.ProjectedUSD = *cost.ReportedCostUSD
+	}
+	result.WouldHold = cost.Reached || cost.ResumeRequired || cost.MaxCostUSD != nil && result.ProjectedUSD >= float64(*cost.MaxCostUSD)
+	return result, tx.Commit()
+}
+
+func groupCostsIncluding(ctx context.Context, q *gen.Queries, p domain.ProjectID, groupID string, candidate domain.SessionID) ([]domain.TaskGroupCost, error) {
 	if _, err := q.GetProject(ctx, p); err != nil {
 		return nil, err
 	}
@@ -40,7 +76,11 @@ func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, gro
 			continue
 		}
 		index[g.ID] = len(out)
-		out = append(out, domain.TaskGroupCost{GroupID: g.ID})
+		cost := domain.TaskGroupCost{GroupID: g.ID, Revision: g.Revision, Reached: g.CostHeld, ResumeRequired: g.ResumeRequired}
+		if g.MaxCostUsd.Valid {
+			cost.MaxCostUSD = &g.MaxCostUsd.Int64
+		}
+		out = append(out, cost)
 	}
 	if groupID != "" && len(out) == 0 {
 		return nil, sql.ErrNoRows
@@ -48,6 +88,17 @@ func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, gro
 	members, err := q.TaskGroupCostRoots(ctx, gen.TaskGroupCostRootsParams{ProjectID: string(p), GroupID: groupID})
 	if err != nil {
 		return nil, err
+	}
+	if candidate != "" {
+		for _, m := range members {
+			if m.TaskID == candidate {
+				candidate = ""
+				break
+			}
+		}
+		if candidate != "" {
+			members = append(members, gen.TaskGroupCostRootsRow{GroupID: groupID, TaskID: candidate})
+		}
 	}
 	ids := make([]domain.SessionID, len(members))
 	for i, m := range members {
@@ -62,6 +113,7 @@ func taskGroupCosts(ctx context.Context, q *gen.Queries, p domain.ProjectID, gro
 		i := index[m.GroupID]
 		g := &out[i]
 		g.TaskCount++
+		g.PendingStops += int(m.Pending)
 		c := costs[m.TaskID]
 		if c.amount != nil {
 			g.ReportingTaskCount++

@@ -37,6 +37,15 @@ func (s *Store) ApplyReviewReportedCosts(ctx context.Context, bindingID, cursor 
 				return err
 			}
 		}
+		if len(events) > 0 {
+			id, err := q.ReviewUsageOwner(ctx, bindingID)
+			if err != nil {
+				return err
+			}
+			if err = observeOwnerGroup(ctx, q, "review", id); err != nil {
+				return err
+			}
+		}
 		return q.SetReviewUsageCursor(ctx, gen.SetReviewUsageCursorParams{ID: bindingID, Cursor: cursor})
 	})
 }

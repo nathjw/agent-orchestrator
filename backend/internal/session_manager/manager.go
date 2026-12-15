@@ -357,6 +357,7 @@ type Store interface {
 	CreateClientRequestSession(ctx context.Context, rec domain.SessionRecord) (domain.SessionRecord, bool, error)
 	GetSessionByClientRequestID(ctx context.Context, id string) (domain.SessionRecord, bool, error)
 	CommitClientRequestSession(ctx context.Context, id domain.SessionID) error
+	ParkQueuedLead(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error
 	UpdateSession(ctx context.Context, rec domain.SessionRecord) error
 	UpdateSessionModel(ctx context.Context, id domain.SessionID, model string) (bool, error)
 	RenameSessionIfDisplayName(ctx context.Context, id domain.SessionID, currentDisplayName, displayName string, updatedAt time.Time) (bool, error)
@@ -1449,7 +1450,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		rec, err = m.promoteTaskPreparation(ctx, prep, seed)
 		if err != nil {
 			m.cleanupArtifactDir(id)
-			if errors.Is(err, domain.ErrTaskGroupConflict) && !prep.promoted {
+			if (errors.Is(err, domain.ErrTaskGroupConflict) || errors.Is(err, domain.ErrTaskGroupBudget)) && !prep.promoted {
 				// Promotion rolled back. The composer will retry with paths
 				// relative to this exact preparation, without uploading again.
 				m.cleanupSystemPromptDir(id)
@@ -1769,6 +1770,22 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 				return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 			}
 		}
+	}
+	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		if errors.Is(err, domain.ErrTaskCostLimitReached) && cfg.TaskGroup != nil && cfg.TaskGroup.SavedAssignment {
+			// The queue already owns this identity. Preserve the prepared
+			// workspace for manual resume without accepting any initial input.
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			defer cancel()
+			meta := domain.SessionMetadata{WorkspacePath: ws.Path, WorkspaceRepoPath: ws.RepoPath,
+				Branch: ws.Branch, Model: resolvedModelForMetadata(cfg.Harness, agentConfig, adapterConfig), Effort: agentConfig.Effort}
+			if projectKind == domain.ProjectKindSingleRepo {
+				meta.DiffBaseSHA, meta.DiffBaseRef = resolveSpawnDiffBase(cleanupCtx, ws.Path, ws.BaseRef)
+			}
+			return domain.SessionRecord{}, 0, 0, errors.Join(err, m.store.ParkQueuedLead(cleanupCtx, id, cfg.ClientRequestID, meta, m.clock()))
+		}
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, err
 	}
 	handle, err := m.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     id,
@@ -3900,7 +3917,16 @@ func (m *Manager) ResumeAgentWithMode(ctx context.Context, id domain.SessionID) 
 			return RestoreResult{}, fmt.Errorf("resume agent %s: hibernation state changed: %w", id, ErrResumeInProgress)
 		}
 	}
-	result, err = m.resumeAgentRecordWithPolicy(ctx, "resume agent", rec, false)
+	// An interrupted queue reservation may own a ready workspace without
+	// ever having launched. Only its first explicit resume can start a
+	// promptless controller. An existing launch or conversation must
+	// use normal resume semantics and retain its provider history.
+	firstQueueLaunch := rec.ClientRequestCommitted &&
+		strings.HasPrefix(rec.ClientRequestID, "work:queue-lead-") &&
+		rec.Metadata.RuntimeLaunchID == "" && rec.Metadata.RuntimeHandleID == "" &&
+		rec.Metadata.ControllerGeneration == "" && rec.Metadata.ProviderConversationID == "" &&
+		rec.Metadata.AgentSessionID == "" && rec.Metadata.Prompt == "" && !rec.NeedsImportResume()
+	result, err = m.resumeAgentRecordWithReservedGeneration(ctx, "resume agent", rec, firstQueueLaunch, false, "")
 	return result, err
 }
 
@@ -4215,6 +4241,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		WorkspacePath: launchPath,
 		Argv:          argv,
 		Env:           env,
+	}
+	if err := m.checkLaunchBudget(ctx, rec.ID); err != nil {
+		return RestoreResult{}, err
 	}
 	var handle ports.RuntimeHandle
 	if restartHandle == nil {

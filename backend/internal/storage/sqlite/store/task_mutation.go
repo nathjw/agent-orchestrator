@@ -304,16 +304,23 @@ func requireTaskObservation(ctx context.Context, q *gen.Queries, id domain.Sessi
 	return nil
 }
 
+func requireBudgetOpen(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
+	held, err := q.TaskCostBlocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	if held {
+		return domain.ErrTaskCostLimitReached
+	}
+	return nil
+}
+
 func requireTaskExecution(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
 	if err := verifyWorkQueueRestoration(ctx, q); err != nil {
 		return err
 	}
-	budget, err := q.GetTaskCostLimit(ctx, id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := requireBudgetOpen(ctx, q, id); err != nil {
 		return err
-	}
-	if err == nil && budget.Reached {
-		return domain.ErrTaskCostLimitReached
 	}
 	if err := requireTaskObservation(ctx, q, id); err != nil {
 		return err

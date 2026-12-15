@@ -211,7 +211,7 @@ func reviewWorkflow(ctx context.Context, q *gen.Queries, w *domain.TaskWorkflow)
 }
 
 func requireReviewRequestExecution(ctx context.Context, q *gen.Queries, id domain.SessionID) error {
-	held, err := q.ReviewRequestHeld(ctx, id)
+	held, err := q.ReviewRequestHeld(ctx, string(id))
 	if err != nil {
 		return err
 	}

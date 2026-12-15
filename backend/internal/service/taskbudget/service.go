@@ -13,6 +13,8 @@ import (
 
 // Store persists task budgets and their shutdown intent.
 type Store interface {
+	ShutdownBudget(context.Context, domain.SessionID) (domain.TaskCostLimit, error)
+	GroupCostNotices(context.Context) ([]ports.NotificationIntent, error)
 	TaskCostLimit(context.Context, domain.SessionID) (domain.TaskCostLimit, error)
 	SetTaskCostLimit(context.Context, domain.SessionID, *int64) (domain.TaskCostLimit, error)
 	ReconcileTaskCostLimits(context.Context) ([]domain.TaskCostLimit, error)
@@ -60,7 +62,7 @@ func (s *Service) Set(ctx context.Context, id domain.SessionID, limit *int64) (d
 		return b, err
 	}
 	if previous.Reached && !b.Reached && s.Notifications != nil {
-		err = s.Notifications.Resolve(ctx, ports.NotificationResolution{Type: domain.NotificationNeedsInput, SessionID: id})
+		err = s.Notifications.Resolve(ctx, ports.NotificationResolution{Type: domain.NotificationNeedsInput, SessionID: id, TaskBudgetOnly: true})
 	}
 	return b, err
 }
@@ -85,6 +87,18 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	budgets, err := s.Store.ReconcileTaskCostLimits(ctx)
 	for _, b := range budgets {
 		s.dispatch(ctx, b.TaskID)
+	}
+	if s.Notifications != nil {
+		// Both policy edits and scanner-confirmed shutdowns can release a
+		// breach. Resolve only committed releases under the publication barrier.
+		err = errors.Join(err, s.Notifications.Resolve(ctx, ports.NotificationResolution{
+			Type: domain.NotificationNeedsInput, ReleasedGroupBudgets: true,
+		}))
+		notices, readErr := s.Store.GroupCostNotices(ctx)
+		err = errors.Join(err, readErr)
+		for _, notice := range notices {
+			err = errors.Join(err, s.Notifications.Notify(ctx, notice))
+		}
 	}
 	s.mu.Lock()
 	failures := s.completedErrors
@@ -169,8 +183,8 @@ func (s *Service) reconcileTask(ctx context.Context, id domain.SessionID) error 
 	defer unlock()
 	// A user may have edited the policy since the scan. Serialize effects only
 	// against this task and use its current revision for shutdown confirmation.
-	b, err := s.Store.TaskCostLimit(ctx, id)
-	if err != nil || !b.Reached {
+	b, err := s.Store.ShutdownBudget(ctx, id)
+	if err != nil || !b.Reached && b.GroupStopID == "" {
 		return err
 	}
 	rec, found, err := s.Store.GetSession(ctx, id)
@@ -178,11 +192,11 @@ func (s *Service) reconcileTask(ctx context.Context, id domain.SessionID) error 
 		return err
 	}
 	var failures []error
-	if s.Notifications != nil {
+	if b.Reached && s.Notifications != nil {
 		err = s.Notifications.Notify(ctx, ports.NotificationIntent{Type: domain.NotificationNeedsInput, SessionID: id, ProjectID: rec.ProjectID, SessionDisplayName: rec.DisplayName, SourceKey: fmt.Sprintf("task-cost:%s:%d", id, b.Revision), FailureReason: fmt.Sprintf("Reported task cost is $%.2f. All task agents and reviewers are being stopped. Raise or remove the limit in the inspector, then resume the task.", b.ReportedCostUSD)})
 		failures = append(failures, err)
 	}
-	if b.StopPending {
+	if b.StopPending || b.GroupStopID != "" {
 		if s.Stop == nil {
 			return errors.Join(append(failures, errors.New("task budget stop unavailable"))...)
 		}

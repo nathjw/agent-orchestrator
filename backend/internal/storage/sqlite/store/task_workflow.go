@@ -265,7 +265,15 @@ func (s *Store) ListLatestTaskHoldMembers(ctx context.Context, id domain.Session
 	if err != nil {
 		return nil, err
 	}
-	return taskStoppedMembers(rows), nil
+	members := taskStoppedMembers(rows)
+	budget, err := s.qr.CurrentBudgetStoppedAgents(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range budget {
+		members = append(members, domain.TaskStoppedMember{OperationID: b.BreachID, SessionID: domain.SessionID(b.SessionID), RuntimeLaunchID: b.RuntimeLaunchID, ControllerGeneration: b.ControllerGeneration, Stopped: true})
+	}
+	return members, nil
 }
 
 func taskStoppedMembers(rows []gen.TaskOperationMember) []domain.TaskStoppedMember {
@@ -297,6 +305,7 @@ func (s *Store) ConfirmTaskMemberStopped(ctx context.Context, member domain.Task
 // CommitTaskOperation atomically verifies evidence, changes lifecycle and releases ownership.
 func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int64, now time.Time) (domain.TaskWorkflow, error) {
 	var result domain.TaskWorkflow
+	var blocked bool
 	err := s.withTaskOperation(ctx, id, revision, func(ctx context.Context, q *gen.Queries, op gen.TaskOperation) error {
 		if op.Phase != string(domain.TaskOperationCommitting) {
 			return errors.New("task operation is not committing")
@@ -309,11 +318,6 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		if err != nil {
 			return err
 		}
-		if op.Reason == "review_merged" {
-			if err := validateReviewArchive(ctx, q, domain.SessionID(op.TaskID)); err != nil {
-				return err
-			}
-		}
 		if transition.RequireStopped {
 			stopped, err := q.TaskOperationMembersStopped(ctx, gen.TaskOperationMembersStoppedParams{OperationID: id, TaskID: domain.SessionID(op.TaskID)})
 			if err != nil {
@@ -322,6 +326,31 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 			if !stopped.Valid || !stopped.Bool {
 				return domain.ErrTaskStopUnconfirmed
 			}
+		}
+		// A sibling can breach after reservation. Review readiness also
+		// checks the budget, so retire these attempts before that broader
+		// check can strand their ownership. A completed review needs no
+		// further stops to archive. Other transitions must prove every
+		// required generation stopped above before relinquishing ownership.
+		if op.Command == string(domain.TaskComplete) || (op.Command == string(domain.TaskArchive) && op.Reason == "review_merged") {
+			blocked, err = q.TaskCostBlocked(ctx, domain.SessionID(op.TaskID))
+			if err != nil {
+				return err
+			}
+			if blocked {
+				_, err = q.AdvanceTaskOperation(ctx, gen.AdvanceTaskOperationParams{
+					ID: id, ExpectedRevision: revision, Phase: string(domain.TaskOperationFailed),
+					Error: domain.ErrTaskCostLimitReached.Error(), UpdatedAt: now,
+				})
+				return err
+			}
+		}
+		if op.Reason == "review_merged" {
+			if err := validateReviewArchive(ctx, q, domain.SessionID(op.TaskID)); err != nil {
+				return err
+			}
+		}
+		if transition.RequireStopped {
 			if op.Command == string(domain.TaskStopAndArchive) || op.Command == string(domain.TaskHold) {
 				if op.Command == string(domain.TaskHold) {
 					// Also invalidate queue snapshots captured while stops were settling.
@@ -333,31 +362,7 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 				if err := q.CancelStoppedTaskPauses(ctx, gen.CancelStoppedTaskPausesParams{TaskID: taskID, Now: now}); err != nil {
 					return err
 				}
-				// Spawn can finish before coordination binds its deferred input.
-				// Capture that exact client-request identity before settling the
-				// stopped task, so the pending prompt cannot survive the hold.
-				spawns, err := q.ListStoppedTaskUnboundSpawns(ctx, taskID)
-				if err != nil {
-					return err
-				}
-				for _, spawn := range spawns {
-					if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: spawn.RequestID, TargetSessionID: string(spawn.SessionID), TargetMode: string(domain.NormalizeSessionMode(spawn.Mode)), UpdatedAt: now}); err != nil {
-						return err
-					}
-					if err := captureCoordinationRecipient(ctx, q, spawn.RequestID, spawn.SessionID); err != nil {
-						return err
-					}
-				}
-				if err := q.SettleStoppedTaskCoordination(ctx, gen.SettleStoppedTaskCoordinationParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
-					return err
-				}
-				if err := q.SuppressStoppedTaskCallbacks(ctx, gen.SuppressStoppedTaskCallbacksParams{TaskID: taskID, Now: now}); err != nil {
-					return err
-				}
-				if err := q.RejectStoppedTaskEdits(ctx, gen.RejectStoppedTaskEditsParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
-					return err
-				}
-				if err := q.RejectStoppedTaskSteers(ctx, gen.RejectStoppedTaskSteersParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+				if err := interruptStoppedTask(ctx, q, taskID, now); err != nil {
 					return err
 				}
 			}
@@ -429,10 +434,16 @@ func (s *Store) CommitTaskOperation(ctx context.Context, id string, revision int
 		}
 		return reviewWorkflow(ctx, q, &result)
 	})
+	if err == nil && blocked {
+		return result, domain.ErrTaskCostLimitReached
+	}
 	return result, err
 }
 
 func validateTaskCompletion(ctx context.Context, q *gen.Queries, id domain.SessionID, reason string) error {
+	if err := requireBudgetOpen(ctx, q, id); err != nil {
+		return err
+	}
 	unsettled, err := taskHasUnsettledWork(ctx, q, id)
 	if err != nil {
 		return err
@@ -563,4 +574,37 @@ func setInitialReviewArchivePreference(ctx context.Context, q *gen.Queries, rec 
 		return nil
 	}
 	return q.UpdateTaskReviewArchivePreference(ctx, gen.UpdateTaskReviewArchivePreferenceParams{TaskID: string(rec.ID), ReviewAutoArchiveOnMerge: *rec.InitialReviewArchive, UpdatedAt: time.Now().UTC()})
+}
+
+// Interrupt accepted and still-unbound inputs only after the stop is confirmed.
+// Pauses and lifecycle transitions remain the responsibility of their owners.
+func interruptStoppedTask(ctx context.Context, q *gen.Queries, taskID domain.SessionID, now time.Time) error {
+	// Spawn can finish before coordination binds its deferred input.
+	// Capture that exact client-request identity before settling the
+	// stopped task, so the pending prompt cannot survive the hold.
+	spawns, err := q.ListStoppedTaskUnboundSpawns(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	for _, spawn := range spawns {
+		if _, err := q.SetCoordinationTarget(ctx, gen.SetCoordinationTargetParams{ID: spawn.RequestID, TargetSessionID: string(spawn.SessionID), TargetMode: string(domain.NormalizeSessionMode(spawn.Mode)), UpdatedAt: now}); err != nil {
+			return err
+		}
+		if err := captureCoordinationRecipient(ctx, q, spawn.RequestID, spawn.SessionID); err != nil {
+			return err
+		}
+	}
+	if err := q.SettleStoppedTaskCoordination(ctx, gen.SettleStoppedTaskCoordinationParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+		return err
+	}
+	if err := q.SuppressStoppedTaskCallbacks(ctx, gen.SuppressStoppedTaskCallbacksParams{TaskID: taskID, Now: now}); err != nil {
+		return err
+	}
+	if err := q.RejectStoppedTaskEdits(ctx, gen.RejectStoppedTaskEditsParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+		return err
+	}
+	if err := q.RejectStoppedTaskSteers(ctx, gen.RejectStoppedTaskSteersParams{TaskID: taskID, Now: sql.NullTime{Time: now, Valid: true}}); err != nil {
+		return err
+	}
+	return nil
 }

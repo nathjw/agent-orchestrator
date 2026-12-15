@@ -107,6 +107,7 @@ UPDATE notifications
 SET resolved_at = sqlc.arg(resolved_at)
 WHERE session_id = sqlc.arg(session_id)
   AND type = sqlc.arg(type)
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -118,6 +119,7 @@ RETURNING *;
 DELETE FROM notifications
 WHERE session_id = sqlc.arg(session_id)
   AND type = sqlc.arg(type)
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NOT NULL;
@@ -127,6 +129,7 @@ UPDATE notifications
 SET resolved_at = sqlc.arg(resolved_at)
 WHERE pr_url = sqlc.arg(pr_url)
   AND type = sqlc.arg(type)
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -136,6 +139,7 @@ RETURNING *;
 DELETE FROM notifications
 WHERE pr_url = sqlc.arg(pr_url)
   AND type = sqlc.arg(type)
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NOT NULL;
@@ -157,6 +161,7 @@ WHERE type = 'ready_to_merge'
 UPDATE notifications
 SET resolved_at = sqlc.arg(resolved_at)
 WHERE type = 'needs_input'
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NULL
@@ -170,6 +175,7 @@ RETURNING *;
 -- name: DeleteStaleDismissedNeedsInputNotifications :execrows
 DELETE FROM notifications
 WHERE type = 'needs_input'
+  AND source_key NOT LIKE 'group-cost:%'
   AND (source_key NOT LIKE 'task-cost:%' OR NOT EXISTS (SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1))
   AND resolved_at IS NULL
   AND dismissed_at IS NOT NULL
@@ -216,3 +222,18 @@ SET dismissed_at = CURRENT_TIMESTAMP,
     status = 'read'
 WHERE id = ?
   AND dismissed_at IS NULL;
+
+-- A correction can commit before the last stop, or a new breach can
+-- supersede the old one before publication. Match the exact active breach.
+-- name: ResolveReleasedGroupNotices :many
+UPDATE notifications SET resolved_at=?
+WHERE resolved_at IS NULL AND type='needs_input' AND source_key LIKE 'group-cost:%'
+AND NOT EXISTS (SELECT 1 FROM task_groups g WHERE g.cost_held
+ AND notifications.source_key='group-cost:'||g.breach_id)
+RETURNING *;
+
+-- name: ResolveTaskBudgetNotices :many
+UPDATE notifications SET resolved_at=sqlc.arg(resolved_at)
+WHERE session_id=sqlc.arg(session_id) AND source_key LIKE 'task-cost:%' AND resolved_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM task_cost_limits b WHERE b.task_id=notifications.session_id AND b.reached=1)
+RETURNING *;

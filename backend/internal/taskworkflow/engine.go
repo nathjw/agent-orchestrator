@@ -283,6 +283,12 @@ func (e *Engine) runOwned(ctx context.Context, op domain.TaskOperation) (domain.
 		}
 	}
 	result, err := e.store.CommitTaskOperation(ownerCtx, op.ID, op.Revision, e.clock())
+	if (op.Command == domain.TaskComplete || op.Command == domain.TaskArchive) && errors.Is(err, domain.ErrTaskCostLimitReached) {
+		// The commit transaction retired this blocked attempt after verifying
+		// any required stop receipts. Never put it back into recovery.
+		task, _, readErr := e.store.GetTaskWorkflow(ctx, op.TaskID)
+		return task, errors.Join(err, readErr)
+	}
 	if err != nil {
 		return fail(err)
 	}

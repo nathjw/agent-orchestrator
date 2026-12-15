@@ -137,6 +137,12 @@ func (f *fakeStore) GetSessionByClientRequestID(_ context.Context, id string) (d
 	}
 	return domain.SessionRecord{}, false, nil
 }
+func (f *fakeStore) ParkQueuedLead(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error {
+	rec := f.sessions[id]
+	rec.Metadata, rec.Activity.State, rec.UpdatedAt = metadata, domain.ActivityExited, now
+	f.sessions[id] = rec
+	return f.CommitClientRequestSession(ctx, id)
+}
 func (f *fakeStore) CommitClientRequestSession(_ context.Context, id domain.SessionID) error {
 	rec := f.sessions[id]
 	rec.ClientRequestCommitted = true
@@ -465,6 +471,7 @@ func (f *fakeStore) DeleteSessionWorktrees(_ context.Context, id domain.SessionI
 }
 
 type fakeLCM struct {
+	readbackErr    error
 	store          *fakeStore
 	completed      int
 	prepared       []string
@@ -486,6 +493,9 @@ func (l *fakeLCM) ReleaseLaunch(id domain.SessionID, launchID string) {
 }
 func (l *fakeLCM) MarkSpawned(_ context.Context, id domain.SessionID, metadata domain.SessionMetadata) error {
 	l.completed++
+	if l.readbackErr != nil {
+		l.store.getSessionErr = l.readbackErr
+	}
 	rec := l.store.sessions[id]
 	rec.IsTerminated = false
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}
@@ -10141,7 +10151,7 @@ func TestReconcileLive_DoesNotTeardownAfterUncertainRelaunchCommit(t *testing.T)
 	st.sessions[rec.ID] = rec
 	// MarkSpawned commits through the lifecycle fake, then relaunchSession reads
 	// the row back. Model storage becoming unavailable only at that final read.
-	st.getSessionErr = errors.New("readback unavailable")
+	lcm.readbackErr = errors.New("readback unavailable")
 
 	err := m.reconcileLive(context.Background(), rec)
 	if err == nil {

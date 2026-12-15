@@ -19,7 +19,8 @@ WHERE state='pending' AND NOT EXISTS(SELECT 1 FROM review_run WHERE review_run.i
 UPDATE review_requests SET state=?,error=? WHERE review_requests.id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM review_run WHERE review_run.id=review_requests.id);
 
 -- name: ReviewRequestHeld :one
-SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
+SELECT EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=sqlc.arg(task_id))
+ OR EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))
  AND (task_agent_locked=1 OR task_agent_stop_pending=1))
  OR EXISTS(SELECT 1 FROM cooperative_pauses WHERE target_session_id=sqlc.arg(task_id) AND state IN ('requested','acknowledged','paused','resuming'))
  OR EXISTS(SELECT 1 FROM work_queue_items w JOIN project_work_queues p ON p.project_id=w.project_id
@@ -45,7 +46,7 @@ UPDATE task_workflows SET review_auto_archive_on_merge=?,revision=revision+1,upd
 SELECT EXISTS(SELECT 1 FROM sessions WHERE (id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id))
  AND (task_agent_stop_pending=1 OR task_agent_locked=1 OR
  (is_terminated=0 AND task_agent_archived=0 AND activity_state IN ('active','blocked','waiting_input'))))
- OR EXISTS(SELECT 1 FROM task_cost_limits WHERE task_id=sqlc.arg(task_id) AND reached=1) AS held;
+ OR EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=sqlc.arg(task_id)) AS held;
 
 -- name: ReviewArchiveStopped :one
 SELECT EXISTS(SELECT 1 FROM sessions s WHERE (s.id=sqlc.arg(task_id) OR s.task_parent_id=sqlc.arg(task_id))

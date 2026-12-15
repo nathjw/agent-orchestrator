@@ -274,6 +274,13 @@ func (s *TaskMergeService) reconcileTask(ctx context.Context, p domain.TaskAutoM
 			if !found || tracked.SessionID != p.TaskID || tracked.HeadSHA != pr.HeadSHA {
 				return prsvc.ErrPRHeadChanged
 			}
+			rec, found, err := s.Store.GetSession(ctx, p.TaskID)
+			if err != nil {
+				return err
+			}
+			if !found || rec.ExecutionBlocked() {
+				return errTaskMergeHeld
+			}
 			return ctx.Err()
 		}
 		if err := guard(ctx); err != nil {

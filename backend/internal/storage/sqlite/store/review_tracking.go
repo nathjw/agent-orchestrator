@@ -114,12 +114,8 @@ func validateReviewArchive(ctx context.Context, q *gen.Queries, id domain.Sessio
 	if err := requireReviewRequestExecution(ctx, q, id); err != nil {
 		return err
 	}
-	budget, err := q.GetTaskCostLimit(ctx, id)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := requireBudgetOpen(ctx, q, id); err != nil {
 		return err
-	}
-	if err == nil && budget.Reached {
-		return domain.ErrTaskCostLimitReached
 	}
 	if _, activeErr := q.GetActiveTaskOperation(ctx, string(id)); task.Lifecycle == string(domain.TaskOpen) && errors.Is(activeErr, sql.ErrNoRows) {
 		stopped, err := q.ReviewArchiveStopped(ctx, id)

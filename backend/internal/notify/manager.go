@@ -128,7 +128,23 @@ func (m *Manager) Resolve(ctx context.Context, res Resolution) error {
 		resolved []domain.NotificationRecord
 		err      error
 	)
-	if res.PRURL != "" {
+	if res.ReleasedGroupBudgets {
+		budgetStore, ok := m.store.(interface {
+			ResolveReleasedGroupNotices(context.Context, time.Time) ([]domain.NotificationRecord, error)
+		})
+		if !ok {
+			return errors.New("group budget notice resolution unavailable")
+		}
+		resolved, err = budgetStore.ResolveReleasedGroupNotices(ctx, at)
+	} else if res.TaskBudgetOnly {
+		budgetStore, ok := m.store.(interface {
+			ResolveTaskBudgetNotices(context.Context, domain.SessionID, time.Time) ([]domain.NotificationRecord, error)
+		})
+		if !ok {
+			return errors.New("budget notice resolution unavailable")
+		}
+		resolved, err = budgetStore.ResolveTaskBudgetNotices(ctx, res.SessionID, at)
+	} else if res.PRURL != "" {
 		resolved, err = m.store.ResolvePRNotifications(ctx, res.PRURL, res.Type, at)
 	} else {
 		if res.SessionID == "" {

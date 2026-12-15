@@ -1,12 +1,14 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/taskworkflow"
 )
 
 func deliveredReview(t *testing.T) (*sqlite.Store, domain.SessionID, domain.ReviewTarget) {
@@ -241,5 +243,102 @@ func TestReviewObservationHealthSurvivesRestartWithoutChangingAssignment(t *test
 	final := taskWorkflow(t, s, rec.ID)
 	if final.ReviewTarget.ObservationUnavailable || final.ReviewTarget.HeadSHA != "new-head" || final.ReviewRequests[0].TargetSHA != "reviewed" || len(final.ReviewRequests) != 1 {
 		t.Fatalf("refresh silently requested review: %+v", final)
+	}
+}
+
+type breachBeforeReviewCommit struct {
+	*sqlite.Store
+	breach func()
+}
+
+func (s breachBeforeReviewCommit) CommitTaskOperation(ctx context.Context, id string, revision int64, now time.Time) (domain.TaskWorkflow, error) {
+	s.breach()
+	return s.Store.CommitTaskOperation(ctx, id, revision, now)
+}
+
+func TestGroupBudgetDuringReviewMerge(t *testing.T) {
+	for _, cmd := range []domain.TaskCommand{domain.TaskComplete, domain.TaskArchive} {
+		t.Run(string(cmd), func(t *testing.T) {
+			ctx := t.Context()
+			s, id, target := deliveredReview(t)
+			target.PR.Merged = true
+			target.UpdatedAt = time.Now()
+			mustNoError(t, s.ObserveReviewTarget(ctx, target))
+			g := testGroup(t, s, "p", "Feature")
+			mustNoError(t, s.SetTaskGroup(ctx, "p", id, 0, g))
+			peer := sampleRecord("p")
+			peer.Activity.State = domain.ActivityExited
+			peer.InitialTaskGroup = &domain.TaskGroupLaunch{Group: g}
+			peer, err := s.CreateSession(ctx, peer)
+			mustNoError(t, err)
+			conv, err := s.CreateConversation(ctx, "peer", domain.ConversationScopeSession, "p", peer.ID, testNow)
+			mustNoError(t, err)
+			limit := int64(1)
+			mustNoError(t, s.SetTaskGroupLimit(ctx, "p", g, &limit))
+			req := taskworkflow.Request{TaskID: id, RequestID: "merge", Command: domain.TaskComplete, Reason: "review_merged", ExpectedRevision: taskWorkflow(t, s, id).Revision}
+			before := domain.TaskOpen
+			if cmd == domain.TaskArchive {
+				task, err := taskworkflow.New(s, fixtureTaskEffects{s}).Run(ctx, req)
+				mustNoError(t, err)
+				req.RequestID, req.Command, req.ExpectedRevision = "archive", cmd, task.Revision
+				before = domain.TaskCompleted
+			}
+			store := breachBeforeReviewCommit{s, func() {
+				amount := 1.0
+				mustNoError(t, s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{
+					ID: "late", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(peer.ID),
+					Harness: domain.HarnessCodex, ControllerGeneration: "gen", SampledAt: testNow, CostReported: true,
+					Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"},
+				}))
+			}}
+			task, err := taskworkflow.New(store, fixtureTaskEffects{s}).Run(ctx, req)
+			if !errors.Is(err, domain.ErrTaskCostLimitReached) || task.Operation != nil || task.Lifecycle != before {
+				t.Fatalf("lifecycle=%s, owner=%+v, err=%v", task.Lifecycle, task.Operation, err)
+			}
+			for _, root := range []domain.SessionID{id, peer.ID} {
+				b, err := s.ShutdownBudget(ctx, root)
+				mustNoError(t, err)
+				if b.GroupStopID == "" {
+					t.Fatal("missing shutdown request", root)
+				}
+				mustNoError(t, s.ConfirmTaskCostStop(ctx, b))
+			}
+			refresh := func() domain.TaskGroupRef {
+				costs, err := s.TaskGroupCosts(ctx, "p", g.ID)
+				mustNoError(t, err)
+				g.Revision = costs[0].Revision
+				return g
+			}
+			mustNoError(t, s.SetTaskGroupLimit(ctx, "p", refresh(), nil))
+			mustNoError(t, s.ResumeTaskGroup(ctx, "p", refresh()))
+			if task := taskWorkflow(t, s, id); task.Operation != nil || task.Lifecycle != before {
+				t.Fatal(task)
+			}
+		})
+	}
+}
+
+func TestGroupBudgetDuringReviewMergeRequiresStopEvidence(t *testing.T) {
+	ctx := t.Context()
+	s, id, target := deliveredReview(t)
+	target.PR.Merged = true
+	target.UpdatedAt = time.Now()
+	mustNoError(t, s.ObserveReviewTarget(ctx, target))
+	g := testGroup(t, s, "p", "Feature")
+	mustNoError(t, s.SetTaskGroup(ctx, "p", id, 0, g))
+	task := taskWorkflow(t, s, id)
+	op, _, err := s.BeginTaskOperation(ctx, id, "merge", domain.TaskComplete, "review_merged", task.Revision, time.Now())
+	mustNoError(t, err)
+	op = advanceTask(t, s, op, domain.TaskOperationDraining)
+	op = advanceTask(t, s, op, domain.TaskOperationStopping)
+	// A hold cannot substitute for the missing controller stop receipt.
+	op = advanceTask(t, s, op, domain.TaskOperationCommitting)
+	zero := int64(0)
+	mustNoError(t, s.SetTaskGroupLimit(ctx, "p", g, &zero))
+	if _, err := s.CommitTaskOperation(ctx, op.ID, op.Revision, time.Now()); !errors.Is(err, domain.ErrTaskStopUnconfirmed) {
+		t.Fatal("expected missing stop evidence", err)
+	}
+	if task := taskWorkflow(t, s, id); task.Operation == nil || task.Operation.ID != op.ID || task.Lifecycle != domain.TaskOpen {
+		t.Fatal("released uncertain owner", task)
 	}
 }

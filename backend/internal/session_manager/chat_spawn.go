@@ -272,6 +272,25 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		controllerCommitted bool
 		completionErr       error
 	)
+	queuedLead := !in.promptQueued && in.cfg.TaskGroup != nil && in.cfg.TaskGroup.SavedAssignment
+	parkQueuedLead := func() error {
+		// A synchronous queue launch has no provider conversation yet.
+		// Preserve the workspace and request for an explicit first start.
+		cleanupCtx, cancel := spawnRollbackContext(ctx)
+		defer cancel()
+		meta := domain.SessionMetadata{
+			WorkspacePath: in.workspace.Path, WorkspaceRepoPath: in.workspace.RepoPath, Branch: in.workspace.Branch,
+			DiffBaseSHA: diffBaseSHA, DiffBaseRef: diffBaseRef, Model: agentConfig.Model, Effort: agentConfig.Effort,
+		}
+		return errors.Join(domain.ErrTaskCostLimitReached, m.store.ParkQueuedLead(cleanupCtx, id, in.cfg.ClientRequestID, meta, m.clock()))
+	}
+	if err := m.checkLaunchBudget(ctx, id); err != nil {
+		if queuedLead && errors.Is(err, domain.ErrTaskCostLimitReached) {
+			return domain.SessionRecord{}, parkQueuedLead()
+		}
+		m.rollbackSeedSpawnWorkspace(ctx, in.record, in.workspace, in.workspaceProject, false, in.promptQueued)
+		return domain.SessionRecord{}, err
+	}
 	_, err = m.chat.StartChat(ctx, ChatStart{
 		SessionID:               id,
 		ProviderConversationID:  providerConversationID,
@@ -351,6 +370,15 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 				return domain.SessionRecord{}, wrapSpawnStage(id, ErrSpawnCommit, completionErr)
 			}
 			return domain.SessionRecord{}, wrapSpawnStage(id, ErrChatController, agentlaunch.RedactError(err, in.project.Config.Env))
+		}
+		// Chat can reject admission before driver.Start or close the
+		// unpublished provider when its generation claim hits the budget.
+		// Only the generic admission error needs a separate budget read.
+		if queuedLead {
+			if errors.Is(err, domain.ErrTaskCostLimitReached) ||
+				(errors.Is(err, domain.ErrTaskAgentReadOnly) && errors.Is(m.checkLaunchBudget(ctx, id), domain.ErrTaskCostLimitReached)) {
+				return domain.SessionRecord{}, parkQueuedLead()
+			}
 		}
 		// No controller exists, so nothing provider-side needs closing. The
 		// runtime was never touched, hence runtimeDestroyed=false.
@@ -593,6 +621,9 @@ func (m *Manager) resumeChatController(
 		}
 		target := awakeTargets[0]
 		awakeTarget = &target
+	}
+	if err := m.checkLaunchBudget(ctx, rec.ID); err != nil {
+		return RestoreResult{}, err
 	}
 	var completionErr error
 	_, err = m.chat.StartChat(ctx, ChatStart{

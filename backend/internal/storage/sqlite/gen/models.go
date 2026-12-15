@@ -143,6 +143,13 @@ type AwakeState struct {
 	Document string
 }
 
+type BudgetStoppedAgent struct {
+	SessionID            string
+	RuntimeLaunchID      string
+	ControllerGeneration string
+	BreachID             string
+}
+
 type ChangeLog struct {
 	Seq       int64
 	ProjectID *domain.ProjectID
@@ -1089,6 +1096,10 @@ type TaskAutoMerge struct {
 	Reason   string
 }
 
+type TaskCostHold struct {
+	TaskID string
+}
+
 type TaskCostLimit struct {
 	TaskID          string
 	MaxCostUsd      sql.NullInt64
@@ -1099,14 +1110,18 @@ type TaskCostLimit struct {
 }
 
 type TaskGroup struct {
-	ID           string
-	ProjectID    string
-	Name         string
-	NameKey      string
-	RequestID    string
-	OriginalName string
-	Revision     int64
-	Retired      bool
+	ID             string
+	ProjectID      string
+	Name           string
+	NameKey        string
+	RequestID      string
+	OriginalName   string
+	Revision       int64
+	Retired        bool
+	MaxCostUsd     sql.NullInt64
+	CostHeld       bool
+	ResumeRequired bool
+	BreachID       string
 }
 
 type TaskGroupMembership struct {
@@ -1116,6 +1131,13 @@ type TaskGroupMembership struct {
 	JoinedBySeed       sql.NullString
 	PriorRevision      int64
 	RolledBackRevision int64
+}
+
+type TaskGroupStop struct {
+	TaskID   string
+	GroupID  string
+	BreachID string
+	Pending  bool
 }
 
 type TaskOperation struct {

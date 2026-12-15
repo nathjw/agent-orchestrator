@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	moderncsqlite "modernc.org/sqlite"
@@ -24,6 +25,11 @@ func (s *Store) CreateNotification(ctx context.Context, rec domain.NotificationR
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if strings.HasPrefix(rec.SourceKey, "group-cost:") {
+		if current, err := s.qw.GroupNoticeCurrent(ctx, rec.SourceKey); err != nil || !current {
+			return domain.NotificationRecord{}, false, err
+		}
+	}
 	if existing, ok, err := s.getNotificationByDedupe(ctx, rec); err != nil {
 		return domain.NotificationRecord{}, false, err
 	} else if ok {
@@ -419,4 +425,28 @@ func notificationsFromGen(rows []gen.Notification) []domain.NotificationRecord {
 		out = append(out, notificationFromGen(row))
 	}
 	return out
+}
+
+func (s *Store) ResolveReleasedGroupNotices(ctx context.Context, at time.Time) ([]domain.NotificationRecord, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.ResolveReleasedGroupNotices(ctx, nullTime(at))
+	if err != nil {
+		return nil, err
+	}
+	return notificationsFromGen(rows), nil
+}
+
+func (s *Store) ResolveTaskBudgetNotices(ctx context.Context, id domain.SessionID, at time.Time) ([]domain.NotificationRecord, error) {
+	if err := s.writeMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.ResolveTaskBudgetNotices(ctx, gen.ResolveTaskBudgetNoticesParams{SessionID: optionalSessionID(id), ResolvedAt: nullTime(at)})
+	if err != nil {
+		return nil, err
+	}
+	return notificationsFromGen(rows), nil
 }

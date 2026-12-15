@@ -29,20 +29,25 @@ func (s *Store) RecordConversationUsageSample(ctx context.Context, sample domain
 	if len(sample.ContextDetails) > 0 && len(sample.ContextDetails) <= 256<<10 && json.Valid(sample.ContextDetails) {
 		details = sql.NullString{String: string(sample.ContextDetails), Valid: true}
 	}
-	q, unlock := s.conversationWriter(ctx)
+	_, unlock := s.conversationWriter(ctx)
 	defer unlock()
-	err := q.InsertConversationUsageSample(ctx, gen.InsertConversationUsageSampleParams{
-		ID: sample.ID, ConversationID: sample.ConversationID, OwnerKind: string(sample.Owner.Kind), OwnerID: sample.Owner.ID,
-		BranchID: sample.BranchID, TurnID: sample.TurnID, ControllerGeneration: sample.ControllerGeneration,
-		Harness: string(sample.Harness), ModelID: sample.ModelID, SampledAt: sample.SampledAt.UTC(), SourceEpoch: sample.SourceEpoch,
-		EpochKnown: boolInt(sample.EpochKnown), ContextReported: boolInt(sample.ContextReported), CostReported: boolInt(sample.CostReported),
-		ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, TotalTokens: u.TotalTokens,
-		Cost: nullableCost(u.Cost), Currency: u.Currency, ContextDetailsJson: details,
+	return s.inTx(ctx, "record conversation usage", func(q *gen.Queries) error {
+		err := q.InsertConversationUsageSample(ctx, gen.InsertConversationUsageSampleParams{
+			ID: sample.ID, ConversationID: sample.ConversationID, OwnerKind: string(sample.Owner.Kind), OwnerID: sample.Owner.ID,
+			BranchID: sample.BranchID, TurnID: sample.TurnID, ControllerGeneration: sample.ControllerGeneration,
+			Harness: string(sample.Harness), ModelID: sample.ModelID, SampledAt: sample.SampledAt.UTC(), SourceEpoch: sample.SourceEpoch,
+			EpochKnown: boolInt(sample.EpochKnown), ContextReported: boolInt(sample.ContextReported), CostReported: boolInt(sample.CostReported),
+			ContextUsed: u.ContextUsed, ContextWindow: u.ContextWindow, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, TotalTokens: u.TotalTokens,
+			Cost: nullableCost(u.Cost), Currency: u.Currency, ContextDetailsJson: details,
+		})
+		if err != nil {
+			return fmt.Errorf("record usage observation: %w", err)
+		}
+		if sample.CostReported && u.Cost != nil && u.Currency == "USD" {
+			return observeOwnerGroup(ctx, q, string(sample.Owner.Kind), sample.Owner.ID)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("record usage observation: %w", err)
-	}
-	return nil
 }
 
 // ConversationUsageSamples returns newest-first bounded measured readings.

@@ -530,3 +530,55 @@ func TestHoldUnknownStopRemainsRecoverable(t *testing.T) {
 		t.Fatalf("hold recovery: %+v %v", recovered, err)
 	}
 }
+
+func TestGroupBudgetBreachDuringCompletion(t *testing.T) {
+	ctx := t.Context()
+	s, effect, req := fixture(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := s.CreateTaskGroup(ctx, "task", "Feature", "feature")
+	check(err)
+	ref := domain.TaskGroupRef{ID: g.ID, Revision: g.Revision}
+	check(s.SetTaskGroup(ctx, "task", req.TaskID, 0, ref))
+	now := time.Now()
+	peer, err := s.CreateSession(ctx, domain.SessionRecord{ProjectID: "task", Kind: domain.KindWorker, Harness: domain.HarnessCodex, Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityExited}, CreatedAt: now, UpdatedAt: now, InitialTaskGroup: &domain.TaskGroupLaunch{Group: ref}})
+	check(err)
+	conv, err := s.CreateConversation(ctx, "sibling", domain.ConversationScopeSession, "task", peer.ID, now)
+	check(err)
+	limit := int64(1)
+	check(s.SetTaskGroupLimit(ctx, "task", ref, &limit))
+	effect.afterStop = func() {
+		amount := 1.0
+		check(s.RecordConversationUsageSample(ctx, domain.ConversationUsageSample{ID: "late", ConversationID: conv.ID, Owner: domain.SessionConversationOwner(peer.ID), Harness: domain.HarnessCodex, ControllerGeneration: "gen", SampledAt: now, CostReported: true, Usage: domain.ConversationUsage{Cost: &amount, Currency: "USD"}}))
+	}
+	task, err := taskworkflow.New(s, effect).Run(ctx, req)
+	if !errors.Is(err, domain.ErrTaskCostLimitReached) || task.Lifecycle != domain.TaskOpen || task.Operation != nil {
+		t.Fatalf("completion retained ownership: %+v %v", task.Operation, err)
+	}
+	for _, id := range []domain.SessionID{req.TaskID, peer.ID} {
+		b, err := s.ShutdownBudget(ctx, id)
+		check(err)
+		if b.GroupStopID == "" {
+			t.Fatal("lost budget stop", id)
+		}
+		check(s.ConfirmTaskCostStop(ctx, b))
+	}
+	costs, err := s.TaskGroupCosts(ctx, "task", g.ID)
+	check(err)
+	ref.Revision = costs[0].Revision
+	check(s.SetTaskGroupLimit(ctx, "task", ref, nil))
+	costs, err = s.TaskGroupCosts(ctx, "task", g.ID)
+	check(err)
+	ref.Revision = costs[0].Revision
+	check(s.ResumeTaskGroup(ctx, "task", ref))
+	for _, id := range []domain.SessionID{req.TaskID, peer.ID} {
+		r, ok, err := s.GetSession(ctx, id)
+		if err != nil || !ok || r.ExecutionBlocked() {
+			t.Fatal("blocked after recovery", id, err)
+		}
+	}
+}

@@ -117,8 +117,41 @@ other currencies are excluded. The breakdown lists excluded harnesses and
 how many tasks have reported USD. A subtotal can change as reports arrive,
 and even a task with reports may have gaps. **No reported USD** means no
 eligible reading yet. An empty group shows $0.00. **Unavailable** means the
-desktop could not read the total. Group spend is informational and leaves
-each task’s individual limit unchanged.
+desktop could not read the total.
+
+### Shared group limit
+
+Open **Group spend** and set **Group limit (USD)** to a whole dollar amount
+or **Unlimited** (the default). Zero blocks work immediately, even in an
+empty group. Edits use the group's current revision. If someone changes the
+group while you edit, reload its details and review the change before saving.
+
+The limit applies to the lifetime total above. Members share the full balance.
+For example, with $29 and $20 reported against $50, a $1 reviewer report
+stops both teams. A task's own limit still stops only its team. The inspector
+shows when either or both limits apply. The daemon enforces the limits with
+the desktop closed. **Delayed reports and calls already in flight can take
+actual spend over the limit.**
+
+When attaching existing work, review its history and the projected total.
+The daemon checks again when saving. A move that reaches the limit holds the
+whole group. A related task launch that would do this is refused together
+with its proposed membership change. While a limit is set, charged tasks
+must stay in the group and their history cannot be deleted. Archive and
+reopen preserve charges. Remove the limit and finish any pending recovery
+before moving charged work.
+
+At the limit, one group notice opens the filtered board. **Group spend**
+shows how many teams still need to stop. The daemon retries unconfirmed
+stops, including after restart. Waiting assignments skip lane reservation.
+Active assignments keep their lanes and attempts. A budget stop does not
+count as a queue failure.
+
+Raise the limit above reported spend or select **Unlimited**. Shutdown must
+finish before the hold clears. For interrupted work, choose **Allow resumption**
+in **Group spend**, then resume the stopped agents you need. Changing the
+limit never restarts them or replays interrupted inputs. Other task limits,
+holds, locks, queue rules and review and merge requirements still apply.
 
 ## On hold
 

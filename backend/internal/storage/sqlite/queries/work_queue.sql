@@ -99,7 +99,8 @@ WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.pr
 WHERE i.project_id=sqlc.arg(project_id) AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
 AND i.id=(SELECT h.id FROM work_queue_items h
- WHERE h.lane_id=i.lane_id AND h.state='pending' AND h.draft=FALSE
+ WHERE h.lane_id=i.lane_id AND h.state='pending'
+ AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=h.task_group_id AND (g.cost_held OR g.resume_required)) AND h.draft=FALSE
  AND (CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN) OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
  AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d JOIN work_queue_items dependency ON dependency.id=d.dependency_id WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed')) ORDER BY h.position,h.created_at,h.id LIMIT 1)
 AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
@@ -126,6 +127,7 @@ UPDATE work_queue_items SET lane_id=sqlc.arg(lane_id),state='in_progress',phase=
 WHERE work_queue_items.id=sqlc.arg(id) AND work_queue_items.revision=sqlc.arg(revision)
  AND state='completed' AND outcome='completed' AND cancel_requested=FALSE
  AND error NOT LIKE 'Manual intervention required:%'
+ AND NOT EXISTS(SELECT 1 FROM task_cost_holds WHERE task_id=work_queue_items.lead_session_id)
  AND NOT EXISTS(SELECT 1 FROM work_queue_unretired_failed_inputs f WHERE f.item_id=work_queue_items.id)
  AND json_extract(settings_json,'$.autoMerge')=TRUE
  AND EXISTS(SELECT 1 FROM work_queue_lanes l WHERE l.id=sqlc.arg(lane_id) AND l.project_id=work_queue_items.project_id AND l.completed=FALSE AND l.paused=FALSE)

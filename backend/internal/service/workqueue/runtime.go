@@ -142,6 +142,11 @@ func (r SessionRuntime) cliCommand() (string, error) {
 
 // Launch starts the saved assignment with a stable lead identity.
 func (r SessionRuntime) Launch(ctx context.Context, i domain.WorkQueueItem) (domain.CoordinationWork, error) {
+	if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
+		return domain.CoordinationWork{}, err
+	} else if held {
+		return domain.CoordinationWork{}, errRecoveryPending
+	}
 	if err := i.Settings.TaskType.ValidateCreation(); err != nil {
 		return domain.CoordinationWork{}, err
 	}
@@ -269,6 +274,11 @@ func (r SessionRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, genera
 
 // Resume restores only captured controllers and interrupted assignments.
 func (r SessionRuntime) Resume(ctx context.Context, i domain.WorkQueueItem, generation int64) (err error) {
+	if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
+		return err
+	} else if held {
+		return errRecoveryPending
+	}
 	current, found, err := r.Store.GetWorkQueueItem(ctx, i.ID)
 	if err != nil {
 		return err
@@ -770,6 +780,11 @@ func (r SessionRuntime) Merge(ctx context.Context, i domain.WorkQueueItem, gener
 			}
 			if !found || current.State != "in_progress" || current.Phase != "running" || current.CancelRequested || current.Revision != i.Revision || current.LeadSessionID != i.LeadSessionID || !current.Settings.AutoMerge {
 				return domain.ErrWorkQueueConflict
+			}
+			if held, err := budgetBlocked(ctx, r.Store, i.ID); err != nil {
+				return err
+			} else if held {
+				return prsvc.ErrPRPreconditions
 			}
 			return ctx.Err()
 		}

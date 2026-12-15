@@ -41,16 +41,32 @@ func (s *Store) TaskCostLimit(ctx context.Context, id domain.SessionID) (domain.
 	if rec.TaskParentID != "" {
 		id = rec.TaskParentID
 	}
+	b, err := s.ShutdownBudget(ctx, id)
+	if err != nil {
+		return b, err
+	}
+	b.ReportedCostUSD, err = reportedTaskCost(ctx, s.qr, id)
+	return b, err
+}
+
+// ShutdownBudget reads persisted intent even if a usage source is unavailable.
+func (s *Store) ShutdownBudget(ctx context.Context, id domain.SessionID) (domain.TaskCostLimit, error) {
+	b := domain.TaskCostLimit{TaskID: id}
 	row, err := s.qr.GetTaskCostLimit(ctx, id)
+	if err == nil {
+		b = budgetFromRow(row)
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return b, err
+	}
+	g, err := s.qr.GroupForTask(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		cost, e := reportedTaskCost(ctx, s.qr, id)
-		return domain.TaskCostLimit{TaskID: id, ReportedCostUSD: cost}, e
+		return b, nil
 	}
 	if err != nil {
-		return domain.TaskCostLimit{}, err
+		return b, err
 	}
-	b := budgetFromRow(row)
-	b.ReportedCostUSD, err = reportedTaskCost(ctx, s.qr, id)
+	b.GroupReached, b.GroupResumeRequired = g.CostHeld, g.ResumeRequired
+	b.GroupStopID, err = s.qr.PendingGroupStop(ctx, string(id))
 	return b, err
 }
 
@@ -85,7 +101,16 @@ func (s *Store) SetTaskCostLimit(ctx context.Context, id domain.SessionID, limit
 			return domain.TaskCostLimit{}, err
 		}
 		row, err := q.GetTaskCostLimit(ctx, id)
-		return budgetFromRow(row), err
+		if err != nil {
+			return domain.TaskCostLimit{}, err
+		}
+		b := budgetFromRow(row)
+		g, err := q.GroupForTask(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return b, nil
+		}
+		b.GroupReached, b.GroupResumeRequired = g.CostHeld, g.ResumeRequired
+		return b, err
 	})
 }
 
@@ -95,8 +120,8 @@ func (s *Store) ReconcileTaskCostLimits(ctx context.Context) ([]domain.TaskCostL
 	if err != nil {
 		return nil, err
 	}
-	out := []domain.TaskCostLimit{}
-	var failures []error
+	out, groupErr := s.reconcileGroupLimits(ctx)
+	failures := []error{groupErr}
 	for _, row := range rows {
 		b, err := taskCostWrite(ctx, s, domain.SessionID(row.TaskID), func(ctx context.Context, q *gen.Queries) (domain.TaskCostLimit, error) {
 			cost, err := reportedTaskCost(ctx, q, domain.SessionID(row.TaskID))
@@ -120,6 +145,30 @@ func (s *Store) ReconcileTaskCostLimits(ctx context.Context) ([]domain.TaskCostL
 // ConfirmTaskCostStop retains the hold after successful shutdown.
 func (s *Store) ConfirmTaskCostStop(ctx context.Context, b domain.TaskCostLimit) error {
 	_, err := taskCostWrite(ctx, s, b.TaskID, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
+		if b.GroupStopID != "" {
+			pending, err := q.PendingGroupStop(ctx, string(b.TaskID))
+			if err != nil {
+				return struct{}{}, err
+			}
+			if pending == b.GroupStopID {
+				now := time.Now().UTC()
+				if err := q.RecordWorkQueueTaskHold(ctx, gen.RecordWorkQueueTaskHoldParams{TaskID: string(b.TaskID), OperationID: b.GroupStopID, Now: now}); err != nil {
+					return struct{}{}, err
+				}
+				if err := q.RecordBudgetStoppedAgents(ctx, gen.RecordBudgetStoppedAgentsParams{TaskID: b.TaskID, BreachID: b.GroupStopID}); err != nil {
+					return struct{}{}, err
+				}
+				if err := interruptStoppedTask(ctx, q, b.TaskID, now); err != nil {
+					return struct{}{}, err
+				}
+			}
+			if err := q.ConfirmGroupStop(ctx, gen.ConfirmGroupStopParams{TaskID: string(b.TaskID), BreachID: b.GroupStopID}); err != nil {
+				return struct{}{}, err
+			}
+		}
+		if !b.StopPending {
+			return struct{}{}, nil
+		}
 		return struct{}{}, q.ConfirmTaskCostStop(ctx, gen.ConfirmTaskCostStopParams{TaskID: string(b.TaskID), Revision: b.Revision})
 	})
 	return err
@@ -147,7 +196,21 @@ func (s *Store) SetHarnessCostSetting(ctx context.Context, h domain.AgentHarness
 		return err
 	}
 	defer s.writeMu.Unlock()
-	return s.qw.SetHarnessCostSetting(ctx, gen.SetHarnessCostSettingParams{Harness: string(h), CountsTowardsLimit: counts})
+	return s.inTx(ctx, "update harness counting", func(q *gen.Queries) error {
+		if err := q.SetHarnessCostSetting(ctx, gen.SetHarnessCostSettingParams{Harness: string(h), CountsTowardsLimit: counts}); err != nil {
+			return err
+		}
+		groups, err := q.ListBudgetGroups(ctx)
+		if err != nil {
+			return err
+		}
+		for _, g := range groups {
+			if err := observeGroup(ctx, q, g); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func reportedTaskCost(ctx context.Context, q *gen.Queries, id domain.SessionID) (float64, error) {

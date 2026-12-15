@@ -874,7 +874,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if selectedMode == domain.ReviewerInterfaceChat && !hasConfigOverride {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
 		}
-		replacement, err = e.launcher.Spawn(ctx, launchSpec)
+		replacement, err = e.guardedSpawn(ctx, launchSpec)
 		if selectedMode == domain.ReviewerInterfaceTUI {
 			// SetReviewInterfaceMode retains the old Chat controller fence
 			// until that controller finishes its own shutdown.
@@ -912,7 +912,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			launchSpec.InternalOnly = !opts.RequestedReview.Publish
 			launchSpec.ReviewBrief = opts.RequestedReview.Brief
 		}
-		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
+		if err := e.guardedNotify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(0, fmt.Errorf("notify reviewer: %w", err))
 		}
 	}
@@ -971,7 +971,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				launchSpec.InternalOnly = !opts.RequestedReview.Publish
 				launchSpec.ReviewBrief = opts.RequestedReview.Brief
 			}
-			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
+			if err := e.guardedNotify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(fmt.Errorf("notify replacement reviewer: %w", err))
 			}
 		}
@@ -1483,7 +1483,7 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 			return RestoreReviewerResult{}, err
 		}
 	}
-	launch, err := e.launcher.RestoreTerminal(ctx, spec)
+	launch, err := e.guardedRestoreTerminal(ctx, spec)
 	if err != nil {
 		if launch.HandleID != "" {
 			err = errors.Join(err, e.recordFailedLaunch(ctx, worker.ID, review.ID, launch, nil))
@@ -1641,7 +1641,7 @@ func (e *Engine) restoreReviewerLocked(
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
-	launch, err := e.launcher.RestoreTerminal(ctx, spec)
+	launch, err := e.guardedRestoreTerminal(ctx, spec)
 	if err != nil {
 		restoreErr := fmt.Errorf("restore reviewer: %w", err)
 		if launch.HandleID != "" {
@@ -2545,4 +2545,38 @@ func (e *Engine) beginHarnessUse(harness domain.ReviewerHarness) (func(), error)
 		return nil, fmt.Errorf("%w: %s", ErrHarnessInstallActive, harness)
 	}
 	return release, nil
+}
+
+// Re-read after preflight, project lookup and panel preparation. A hold
+// acquired in that interval must also fence restores and reused reviewers.
+func (e *Engine) reviewerAdmission(ctx stdctx.Context, spec LaunchSpec) error {
+	worker, found, err := e.sessions.GetSession(ctx, spec.WorkerID)
+	if err != nil {
+		return err
+	}
+	if !found || worker.TaskCostLimitReached {
+		return domain.ErrTaskCostLimitReached
+	}
+	return nil
+}
+
+func (e *Engine) guardedSpawn(ctx stdctx.Context, spec LaunchSpec) (LaunchResult, error) {
+	if err := e.reviewerAdmission(ctx, spec); err != nil {
+		return LaunchResult{}, err
+	}
+	return e.launcher.Spawn(ctx, spec)
+}
+
+func (e *Engine) guardedRestoreTerminal(ctx stdctx.Context, spec LaunchSpec) (LaunchResult, error) {
+	if err := e.reviewerAdmission(ctx, spec); err != nil {
+		return LaunchResult{}, err
+	}
+	return e.launcher.RestoreTerminal(ctx, spec)
+}
+
+func (e *Engine) guardedNotify(ctx stdctx.Context, handle string, spec LaunchSpec) error {
+	if err := e.reviewerAdmission(ctx, spec); err != nil {
+		return err
+	}
+	return e.launcher.Notify(ctx, handle, spec)
 }

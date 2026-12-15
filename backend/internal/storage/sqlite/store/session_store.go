@@ -70,6 +70,37 @@ func (s *Store) CommitClientRequestSession(ctx context.Context, id domain.Sessio
 	})
 }
 
+// ParkQueuedLead retains a never-launched queue lead across a budget stop.
+// Commit the request and the workspace together. A retry must find the same
+// exited lead and must never recreate a controller or deliver the old prompt.
+func (s *Store) ParkQueuedLead(ctx context.Context, id domain.SessionID, request string, metadata domain.SessionMetadata, now time.Time) error {
+	return s.taskWrite(ctx, id, func(ctx context.Context, q *gen.Queries) error {
+		row, err := q.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		rec := rowToRecord(row)
+		if !strings.HasPrefix(request, "work:queue-lead-") || row.ClientRequestID != request || row.ClientRequestCommitted ||
+			!rec.TaskCostLimitReached || rec.Metadata.RuntimeHandleID != "" || rec.Metadata.RuntimeLaunchID != "" ||
+			rec.Metadata.ControllerGeneration != "" || rec.Metadata.ProviderConversationID != "" ||
+			rec.IsTerminated || metadata.WorkspacePath == "" {
+			return domain.ErrSessionChanged
+		}
+		rec.Metadata.WorkspacePath, rec.Metadata.WorkspaceRepoPath, rec.Metadata.Branch = metadata.WorkspacePath, metadata.WorkspaceRepoPath, metadata.Branch
+		rec.Metadata.Model, rec.Metadata.Effort = metadata.Model, metadata.Effort
+		rec.Metadata.DiffBaseSHA, rec.Metadata.DiffBaseRef = metadata.DiffBaseSHA, metadata.DiffBaseRef
+		rec.Activity.State, rec.UpdatedAt = domain.ActivityExited, now
+		if err := updateSessionRow(ctx, q, rec); err != nil {
+			return err
+		}
+		n, err := q.CommitClientRequestSession(ctx, id)
+		if err == nil && n != 1 {
+			return domain.ErrSessionChanged
+		}
+		return err
+	})
+}
+
 // CreateAutomationSession reports whether it inserted the seed. Callers must
 // not continue launching when fresh=false unless the returned row carries the
 // durable launch-complete marker.
@@ -1074,10 +1105,27 @@ func (s *Store) DeleteSession(ctx context.Context, id domain.SessionID) (bool, e
 		return false, nil
 	}
 
+	if err := protectGroupHistory(ctx, q, id); err != nil {
+		return false, err
+	}
 	// Every manual membership edit clears the seed marker, even a move back
 	// to the same group. Only undo the assignment still owned by this seed.
-	if err := q.RollbackRelatedTaskJoin(ctx, sql.NullString{String: string(id), Valid: true}); err != nil {
-		return false, fmt.Errorf("rollback related task join for %s: %w", id, err)
+	seed := groupColumn(string(id))
+	sources, err := q.RelatedTaskJoins(ctx, seed)
+	if err != nil {
+		return false, err
+	}
+	for _, source := range sources {
+		// The source can accrue charges while the seed is provisioning.
+		// Apply the same protection as an explicit membership change.
+		if err := protectGroupHistory(ctx, q, domain.SessionID(source)); errors.Is(err, domain.ErrTaskGroupBudget) {
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		if err := q.RollbackRelatedTaskJoin(ctx, gen.RollbackRelatedTaskJoinParams{JoinedBySeed: seed, TaskID: source}); err != nil {
+			return false, fmt.Errorf("rollback related task join for %s: %w", id, err)
+		}
 	}
 
 	// Drop change_log rows for this session id first so the FK doesn't reject
@@ -1158,6 +1206,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	if _, _, ok, err := deletableTerminatedSession(ctx, s.readDB, id); err != nil || !ok {
 		return false, err
 	}
+	if err := protectGroupHistory(ctx, s.qr, id); err != nil {
+		return false, err
+	}
 	for _, query := range sessionDeleteDrains {
 		if err := s.drainSessionRows(ctx, query, id); err != nil {
 			return false, fmt.Errorf("delete session %s: clear history: %w", id, err)
@@ -1177,6 +1228,9 @@ func (s *Store) DeleteTerminatedSession(ctx context.Context, id domain.SessionID
 	}
 	projectID, num, ok, err := deletableTerminatedSession(ctx, tx, id)
 	if err != nil || !ok {
+		return false, err
+	}
+	if err := protectGroupHistory(ctx, s.qw.WithTx(tx), id); err != nil {
 		return false, err
 	}
 	if err := s.prepareTaskAgentDeletion(ctx, tx, id); err != nil {

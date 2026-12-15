@@ -426,7 +426,9 @@ type SessionRecord struct {
 	TaskType             TaskType     `json:"taskType" enum:"implementation,planning,pr_review"`
 	AutoMergeEnabled     bool         `json:"-"` // Initial creation only; later edits use the policy store.
 	MaxCostUSD           *int64       `json:"-"` // Initial creation only; later edits use the budget store.
-	TaskCostLimitReached bool         `json:"taskCostLimitReached,omitempty"`
+	// TaskCostLimitReached is the effective execution fence, including shared limits
+	// and interrupted teams awaiting explicit release. The budget API separates causes.
+	TaskCostLimitReached bool `json:"taskCostLimitReached,omitempty"`
 	// TaskLifecycle and TaskOperationID are read-only projections of root task
 	// workflow facts, including on additional agents. General session updates
 	// cannot change them.
