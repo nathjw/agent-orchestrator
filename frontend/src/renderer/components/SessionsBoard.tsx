@@ -1,5 +1,5 @@
 import { BoardGroupFilter } from "./BoardGroupFilter";
-import { groupRef, useTaskGroups, type RelatedTask } from "./TaskGroups";
+import { groupRef, useTaskGroups } from "./TaskGroups";
 import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-filters";
 import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
@@ -93,18 +93,19 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 		if (onFiltersChange) onFiltersChange(value);
 		else setLocalFilters({ scope: scopeKey, value });
 	};
-	// React detaches the old refs on filter changes and when opening a task.
-	// Keep each horizontal and lane offset with this host/project/filter view.
+	// Remount the grid when changing filters so React detaches the outgoing
+	// refs before Chromium clamps the offsets of newly shortened lanes.
+	const gridKey = JSON.stringify([scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold]);
 	const scrollRefs = useMemo(() => {
 		const ref = (lane: string) => (node: HTMLDivElement | null) => {
 			if (!node) return;
-			const key = ["board-scroll", scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold, lane];
+			const key = ["board-scroll", gridKey, lane];
 			const axis = lane === "horizontal" ? "scrollLeft" : "scrollTop";
 			node[axis] = queryClient.getQueryData<number>(key) ?? 0;
 			return () => { queryClient.setQueryData(key, node[axis]); };
 		};
 		return Object.fromEntries(["horizontal", ...boardKanbanColumnOrder].map(lane => [lane, ref(lane)]));
-	}, [queryClient, scopeKey, filters.group, filters.taskType, filters.lifecycle, hideOnHold]);
+	}, [queryClient, gridKey]);
 	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", connected);
 	const groups = catalog.data;
 	const groupNames = new Map(groups?.map(group => [group.id, group.name]));
@@ -135,11 +136,14 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 		orchestrator,
 		hostId,
 	});
-	const projectActions = selectedGroup && hostId && projectId ? {
+	const groupReady = selectedGroup && hostId && projectId && !catalog.isError;
+	const projectActions = filters.group ? {
 		...defaultActions,
 		openNewTask: () => {
-			const related: RelatedTask = { hostId, projectId, group: groupRef(selectedGroup), draftId: crypto.randomUUID() };
-			void navigate({ to: "/new", search: { host: hostId, project: projectId, related } });
+			if (!groupReady) return;
+			useUiStore.getState().requestNewTask(projectId, hostId, {
+				groupDraft: { group: groupRef(selectedGroup), draftId: crypto.randomUUID() },
+			});
 		},
 	} : defaultActions;
 	const { isProjectRestarting, isProvisioning } = projectActions;
@@ -250,7 +254,8 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
 			{memoryLight}
-			<ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} />
+			<ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty}
+				newTaskDisabled={Boolean(filters.group && !groupReady)} />
 		</>
 	) : hostOffline ? (
 		<HostOfflineStatus host={savedHost} label={hostLabel ?? ""} updatedAt={workspace ? remoteProjectQuery.dataUpdatedAt : undefined} />
@@ -381,7 +386,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 					<SessionsBoardGridView
 						columns={columns}
 						scrollRefs={scrollRefs}
-						key={scopeKey}
+						key={gridKey}
 						labels={boardLabels}
 						renderSessionCard={(session) => (
 							<BoardSessionCardAdapter

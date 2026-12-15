@@ -91,8 +91,10 @@ count to narrow the board to that section and select it again to clear it.
 Use **Back** after opening a task to return to the filtered board.
 
 With a named group selected, **New task** opens a blank composer with that
-group selected, including when it has no tasks yet. Switch to **All groups**
-to see the rest of the project.
+group selected, including when it has no tasks yet. The usual project model
+checks run first. If the group cannot be loaded, **New task** stays disabled.
+Retry loading groups or switch to **All groups** to see the rest of the
+project and start an ungrouped task.
 
 ## On hold
 

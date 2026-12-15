@@ -130,8 +130,9 @@ choose where to save screenshots and video.
 For sidebar and board navigation use
 `AO_THIN_SMOKE_GROUP_NAVIGATION=1 npm --prefix frontend run thin:smoke`
 in the same isolated setup. It checks the 220 px sidebar, keyboard disclosure,
-group filtering, Back and composer preselection. Use the same baseline and
-evidence flags above for matching captures.
+group filtering, Back and composer preselection. It also checks that switching
+from a lane scrolled down 600 px to an empty group and back restores the lane
+position. Use the same baseline and evidence flags above for matching captures.
 
 ## Memory management fixture
 

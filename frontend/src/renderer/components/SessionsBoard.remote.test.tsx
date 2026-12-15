@@ -397,13 +397,13 @@ it("restores group reading positions, scopes equal IDs and handles renamed, empt
 	fireEvent.change(group(), { target: { value: "id:empty" } });
 	expect(screen.getByText("No current tasks in this group")).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "New task" }));
-	expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: {
-		host: "box-a", project: "shared", related: {
-			hostId: "box-a", projectId: "shared", draftId: expect.any(String), group: { id: "empty", revision: 3 },
-		},
-	} }));
+	expect(mocks.requestNewTask).toHaveBeenCalledWith("shared", "box-a", {
+		groupDraft: { draftId: expect.any(String), group: { id: "empty", revision: 3 } },
+	});
+	expect(mocks.navigate).not.toHaveBeenCalled();
 	client.setQueryData(key, []);
 	await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Group unavailable"));
+	expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 	showHost("box-b");
 	expect(group()).toHaveValue("all");
 	expect(screen.getByRole("option", { name: "Import" })).toBeVisible();
@@ -451,4 +451,33 @@ it("refreshes the selected group after reconnection without treating a failed lo
 	expect(group()).toHaveValue("id:csv");
 	expect(screen.getByText("Desktop")).toBeVisible();
 	expect(mocks.remoteGet.mock.calls.filter(([, path]) => path.endsWith("task-groups"))).toHaveLength(2);
+});
+
+it("keeps New task disabled for a named filter until its catalog recovers", async () => {
+	mocks.workspaces["box-a"].sessions = [{ ...worker("box-a", "API"), taskGroupId: "csv" }];
+	let failed = true;
+	mocks.remoteGet.mockImplementation(async (_host, path: string) => {
+		if (!path.endsWith("task-groups")) return { data: { prs: [] } };
+		if (failed) throw new Error("Catalog unavailable");
+		return { data: { groups: [{ id: "csv", name: "Export CSV", projectId: "shared", revision: 7 }] } };
+	});
+	const client = new QueryClient();
+	clients.push(client);
+	render(<QueryClientProvider client={client}><TooltipProvider>
+		<SessionsBoard hostId="box-a" projectId="shared" filters={{ group: "csv" }} />
+	</TooltipProvider></QueryClientProvider>);
+	const launch = screen.getByRole("button", { name: "New task" });
+	expect(launch).toBeDisabled();
+	const retry = await screen.findByRole("button", { name: "Retry loading groups" });
+	expect(screen.getByText("API")).toBeVisible();
+	expect(launch).toBeDisabled();
+	fireEvent.click(launch);
+	expect(mocks.requestNewTask).not.toHaveBeenCalled();
+	failed = false;
+	fireEvent.click(retry);
+	await waitFor(() => expect(launch).toBeEnabled());
+	fireEvent.click(launch);
+	expect(mocks.requestNewTask).toHaveBeenCalledWith("shared", "box-a", {
+		groupDraft: { draftId: expect.any(String), group: { id: "csv", revision: 7 } },
+	});
 });

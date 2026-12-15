@@ -9,9 +9,9 @@ import { ThinShell } from "./Shell";
 import { saveWorkItemDefaults, readWorkItemDefaults } from "./work-item-defaults";
 import type { WorkspaceSummary } from "../../renderer/types/workspace";
 
-const defaultsMocks = vi.hoisted(() => ({get:vi.fn(),post:vi.fn(),host:vi.fn(),workspaces:[] as WorkspaceSummary[]}));
+const defaultsMocks = vi.hoisted(() => ({get:vi.fn(),post:vi.fn(),put:vi.fn(),navigate:vi.fn(),host:vi.fn(),workspaces:[] as WorkspaceSummary[]}));
 vi.mock("../../renderer/lib/host-clients", () => {
-	const client = (host: string) => { defaultsMocks.host(host); return { GET: defaultsMocks.get, POST: defaultsMocks.post }; };
+	const client = (host: string) => { defaultsMocks.host(host); return { GET: defaultsMocks.get, POST: defaultsMocks.post, PUT: defaultsMocks.put }; };
 	return { clientForHost: client, clientForSessionHost: client };
 });
 vi.mock("../../renderer/lib/remote-orchestrator",()=>({openRemoteOrchestrator:()=>new Promise(()=>{})}));
@@ -19,7 +19,7 @@ vi.mock("../../renderer/lib/remote-orchestrator",()=>({openRemoteOrchestrator:()
 // Keep the real shell, Settings dialog and modal store. Replace remote I/O and
 // presentation unrelated to the footer transition with deterministic fixtures.
 vi.mock("@tanstack/react-router", () => ({
-	useNavigate: () => vi.fn(),
+	useNavigate: () => defaultsMocks.navigate,
 	useParams: () => ({ hostId: "host-a", projectId: "project-a" }),
 	useRouter: () => ({ history: { push: vi.fn() } }),
 	useRouterState: ({ select }: { select: (state: unknown) => unknown }) => select({
@@ -108,7 +108,7 @@ vi.mock("../../renderer/components/CreateProjectFlow", async () => {
 });
 
 beforeEach(() => { vi.resetAllMocks(); defaultsMocks.workspaces = []; defaultsMocks.get.mockImplementation(async (path: string) => ({ data: path.endsWith("/task-agents") ? { agents: [] } : { workQueueDefaultsSupported: true } })); });
-afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false }); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); useUiStore.setState({ settingsModal: null, projectCreationPending: false, newTaskRequest: null }); });
 
 it("opens the full completed task count for the menu's project and host", async () => {
 	defaultsMocks.workspaces = ["host-a", "host-b"].map((hostId) => ({
@@ -230,4 +230,39 @@ it("sends the selected workspace repositories to the chosen host", async () => {
 		path: "/remote/workspace", asWorkspace: true, workspaceRepoNames: ["api"],
 	}) })));
 	expect(defaultsMocks.host.mock.calls.every(([host]) => host === "host-b")).toBe(true);
+});
+
+it("prepares disabled project models before opening the requested group draft on its own host", async () => {
+	const config = {
+		worker: { agent: "codex", agentConfig: { model: "disabled" } },
+		reviewers: [{ harness: "codex", agentConfig: { model: "disabled" } }],
+	};
+	defaultsMocks.get.mockImplementation(async (path: string) => {
+		if (path === "/api/v1/projects/{id}") return { data: { project: { config } } };
+		if (path === "/api/v1/settings") return { data: { harnessDefaults: { codex: { disabledModels: ["disabled"] } } } };
+		if (path.endsWith("/models")) return { data: { models: [
+			{ id: "disabled", label: "Disabled", isDefault: true }, { id: "enabled", label: "Enabled" },
+		] } };
+		return { data: { agents: [] } };
+	});
+	const save = Promise.withResolvers<{ data: object }>();
+	defaultsMocks.put.mockReturnValue(save.promise);
+	render(<QueryClientProvider client={new QueryClient()}><TooltipProvider><ThinShell /></TooltipProvider></QueryClientProvider>);
+	const groupDraft = { draftId: "board-draft", group: { id: "csv", revision: 4 } };
+	act(() => useUiStore.getState().requestNewTask("project-b", "host-b", { groupDraft }));
+	await waitFor(() => expect(defaultsMocks.put).toHaveBeenCalledWith("/api/v1/projects/{id}/config", {
+		params: { path: { id: "project-b" } },
+		body: { config: {
+			worker: { agent: "codex", agentConfig: { model: "enabled" } },
+			reviewers: [{ harness: "codex", agentConfig: { model: "enabled" } }],
+		} },
+	}));
+	expect(defaultsMocks.host).toHaveBeenCalledWith("host-b");
+	expect(defaultsMocks.navigate).not.toHaveBeenCalled();
+	save.resolve({ data: {} });
+	await waitFor(() => expect(defaultsMocks.navigate).toHaveBeenCalledWith({
+		to: "/new", search: { host: "host-b", project: "project-b", related: {
+			hostId: "host-b", projectId: "project-b", ...groupDraft,
+		} },
+	}));
 });

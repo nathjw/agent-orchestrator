@@ -9,10 +9,11 @@ import { TopbarActionError } from "./TopbarActionError";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
-export function ProjectBoardActions({ actions, placement, quiet = false, style }: {
+export function ProjectBoardActions({ actions, placement, quiet = false, newTaskDisabled, style }: {
 	actions: ProjectOrchestratorAction;
 	placement: "header" | "empty";
 	quiet?: boolean;
+	newTaskDisabled?: boolean;
 	style?: CSSProperties;
 }) {
 	const { t } = useTranslation();
@@ -61,7 +62,7 @@ export function ProjectBoardActions({ actions, placement, quiet = false, style }
 					<Button type="button" size="sm"
 						aria-label={t("shell.newTask")}
 						data-priority={header ? "primary" : undefined}
-						disabled={isProjectRestarting || isProvisioning}
+						disabled={newTaskDisabled || isProjectRestarting || isProvisioning}
 						onClick={() => {
 							openNewTask();
 						}}

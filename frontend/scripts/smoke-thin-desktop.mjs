@@ -1561,7 +1561,7 @@ try {
   console.log(JSON.stringify({scope:"DeepSeek primary queue reviewer",baseline:deepseekQueueBaseline,saved,osSandbox:sandbox.enabled,evidence,errors}));return;
  }
     if (taskGroups) {
-      await verifyTaskGroups({app,page,expect,evidence,groupNavigation,baseline:process.env.AO_THIN_SMOKE_TASK_GROUPS_BASELINE==="1"});
+      await verifyTaskGroups({app,page,expect,evidence,groupNavigation:groupNavigation ? taskGroups : undefined,baseline:process.env.AO_THIN_SMOKE_TASK_GROUPS_BASELINE==="1"});
       assert.deepEqual(errors,[]);
       console.log(JSON.stringify({scope:"task groups",evidence,sandbox:sandbox.enabled,errors}));
       return;

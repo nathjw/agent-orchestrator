@@ -6,8 +6,13 @@ export function taskGroupFixture(navigation) {
   const groups = [{ id: "release", projectId, name: navigation ? "Export CSV" : "December release", revision: 1 }];
   const membership = { taskGroupId: "release", taskGroupRevision: 1 };
   let sourceDeleted = false;
+  let overflow = false;
   return {
     membership,
+    addOverflow() {
+      overflow = true;
+      groups.push({ id: "empty", projectId, name: "No members", revision: 1 });
+    },
     rows(session) {
       const task = { ...session, artifactFiles: [] };
       return [
@@ -17,6 +22,9 @@ export function taskGroupFixture(navigation) {
         { ...task, id: "format", displayName: "File format", taskLifecycle: "completed", displayStatus: "Merged", kanbanColumn: "ready" },
         { ...task, id: "fix", displayName: "Login fix", taskGroupId: undefined, displayStatus: "Working", activity: { state: "active" } },
         { ...task, id: "lead", taskGroupId: undefined, kind: "orchestrator" },
+        ...(overflow ? Array.from({ length: 15 }, (_, i) => ({
+          ...task, id: `check-${i}`, displayName: `Check ${i}`, kanbanColumn: "validating",
+        })) : []),
       ];
     },
     async handle(req, path, send) {
@@ -121,6 +129,22 @@ export async function verifyTaskGroups({ app, page, expect, evidence, baseline, 
     await filter.selectOption("all");
     await expect(task("API")).toBeVisible();
     await expect(task("Login fix")).toBeVisible();
+
+    // Chromium clamps scrollTop when the last card leaves a lane.
+    groupNavigation.addOverflow();
+    await page.reload();
+    await filter.selectOption("id:release");
+    const lane = board.locator('[data-column="validating"] .board-scrollbar');
+    await expect(task("Check 14")).toHaveCount(1);
+    await expect.poll(() => lane.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(600);
+    await lane.evaluate(node => { node.scrollTop = 600; });
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(600);
+    await filter.selectOption("id:empty");
+    await expect(task("Check 14")).toHaveCount(0);
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(0);
+    await filter.selectOption("id:release");
+    await expect(task("Check 14")).toHaveCount(1);
+    await expect.poll(() => lane.evaluate(node => node.scrollTop)).toBe(600);
     return;
   }
   const group = page.getByRole("combobox", { name: "Task group", exact: true });
