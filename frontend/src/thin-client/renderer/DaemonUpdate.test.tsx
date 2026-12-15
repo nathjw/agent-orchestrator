@@ -14,12 +14,15 @@ const beta = { hostId: "b", url: "https://beta.test", label: "Beta" };
 let saved = [alpha, beta];
 let status: Record<string, UpdateStatus>;
 let decisions: Decision[];
+let inspections: string[];
+const navigation = { openSession: vi.fn(), openQueue: vi.fn() };
 const respond = vi.fn<(hostId: string, body?: Decision) => Promise<Response>>();
 
 beforeEach(() => {
 	vi.useFakeTimers();
 	saved = [alpha, beta];
 	decisions = [];
+	inspections = [];
 	const defaults: UpdateStatus = {
 		hostId: "a", installedTag: "v1.0.0", offeredTag: "v2.0.0", mode: "systemd",
 		checkedAt: 123, finishedAt: 0, phase: "idle", automatic: false, autoUpdateWhenIdle: false,
@@ -46,6 +49,7 @@ beforeEach(() => {
 		const [, id, ...path] = new URL(request.url).pathname.split("/");
 		if (path.join("/") !== "api/v1/daemon-update") throw Error(request.url);
 		const body = request.method === "POST" ? await request.json() as Decision : undefined;
+		if (new URL(request.url).searchParams.get("inspect") === "1") inspections.push(id);
 		if (body) decisions.push(body);
 		return respond(id, body);
 	});
@@ -68,13 +72,13 @@ function Desktop() {
 			onManage={() => select(item.hostId)} />)}
 		<button onClick={() => select(selected === "a" ? "b" : "a")}>Switch host</button>
 		<input aria-label="Draft" />
-		{host?.updates && <DaemonUpdateControls host={host} updates={host.updates} />}
+		{host?.updates && <DaemonUpdateControls host={host} updates={host.updates} navigation={navigation} />}
 	</>;
 }
 
 const advance = async (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const refresh = async () => { act(requestRemoteHostsRefresh); await advance(); };
-const controls = () => within(screen.getByRole("group"));
+const controls = () => within(screen.getByRole("group", { name: /Daemon updates for/ }));
 const notice = () => screen.getByRole("button", { name: "Manage" }).closest<HTMLElement>('[role="status"]')!;
 const click = async (element: HTMLElement) => { fireEvent.click(element); await advance(); };
 const apply = () => controls().getByRole("button", { name: "Update now" });
@@ -358,5 +362,83 @@ it("shows a previous rollback and recovery advice alongside a failed check on fi
 	expect(controls().getByRole("status")).toHaveTextContent(/v2.0.0 rolled back.*service journal.*Last offered v2.0.0/);
 	expect(controls().getByText(/Check GitHub access/)).toBeVisible();
 	expect(apply()).toBeEnabled();
+	expect(decisions).toHaveLength(0);
+});
+
+it("inspects concurrent blockers on the managed host and separates the last decision from a later snapshot", async () => {
+	const checkedAt = Date.parse("2026-12-15T09:39:56+10:00");
+	const decisionAt = checkedAt + 60_000;
+	const evaluatedAt = Date.parse("2026-12-15T10:10:58+10:00");
+	const hostTime = evaluatedAt + 1_000;
+	const projectId = "default";
+	Object.assign(status.b, { checkedAt, decisionAt, hostTime, waitingSince: checkedAt + 10_000, idleCheckedAt: evaluatedAt,
+		requestId: "manual", offeredTag: "v3.1.0", phase: "deferred", reason: "Provider busy or activity unknown",
+		blockers: [
+			{ kind: "reviewer", reviewId: "rev", harness: "deepseek-harness", projectId, sessionId: "default-82",
+				sessionState: "exited", terminated: true, lifecycle: "archived", reviewerState: "active", evaluatedAt },
+			...Array.from({ length: 7 }, (_, i) => ({ kind: "queue-attention", projectId, sessionId: "default-47", terminated: true,
+				id: `notice-${i}`, state: "running", turnId: `turn-${i}`, turnState: "completed", itemId: "wq-default-54", itemState: "cancelled", evaluatedAt })),
+			{ kind: "provider", probe: "unsupported", harness: "opencode-v2", projectId, sessionId: "default-120", evaluatedAt },
+		],
+	});
+	render(<Desktop />);
+	await advance();
+	expect(controls().queryByText(/Queue attention/)).toBeNull();
+	const banner = screen.getByText(/Last decision/).closest<HTMLElement>('[role="status"]')!;
+	expect(banner).not.toHaveTextContent("default-82");
+	await click(within(banner).getByRole("button", { name: "Manage" }));
+	expect(inspections).toEqual(["b"]);
+	const panel = screen.getByRole("group", { name: "Daemon updates for Beta" });
+	expect(panel).toHaveTextContent("Waiting 30 min");
+	expect(panel).toHaveTextContent("ASB polls every minute");
+	expect(panel).toHaveTextContent("No new install decision for 30 min");
+	expect(panel).toHaveTextContent("Blockers at idle check · 9");
+	expect(panel).toHaveTextContent("default-82 · exited · terminated · archived");
+	expect(panel).toHaveTextContent("Queue attention · running · × 7");
+	expect(panel).toHaveTextContent("Chat turns · completed");
+	expect(panel).toHaveTextContent("wq-default-54 · cancelled");
+	expect(panel).toHaveTextContent("Idle check unsupported");
+	for (const [label, time] of [["Release discovered", checkedAt], ["Install decision", decisionAt], ["Idle check", evaluatedAt]] as const) {
+		expect(panel).toHaveTextContent(`${label} · ${new Date(time).toLocaleString(undefined, {
+			month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
+		}).replaceAll(/\s/g, " ")}`);
+	}
+	await click(controls().getByText(/Queue attention/));
+	expect(controls().getAllByText(/notice-\d · Turn turn-/)).toHaveLength(7);
+	await click(controls().getByRole("button", { name: "Open queue" }));
+	expect(navigation.openQueue).toHaveBeenCalledWith(projectId, "b");
+	await click(controls().getByText("Reviewer"));
+	await click(controls().getByRole("button", { name: "Open archived session" }));
+	expect(navigation.openSession).toHaveBeenCalledWith(projectId, "default-82", "b");
+	Object.assign(status.b, { blockers: [], idleCheckedAt: hostTime });
+	await click(controls().getByRole("button", { name: "Refresh status" }));
+	expect(inspections).toEqual(["b", "b"]);
+	expect(panel).toHaveTextContent("No blockers found at this check");
+	expect(panel).toHaveTextContent("next ASB retry");
+	expect(panel).not.toHaveTextContent("default-82");
+	expect(decisions).toHaveLength(0);
+});
+
+it("labels stale idle snapshots, hides links offline and rechecks after reconnect", async () => {
+	saved = [alpha];
+	const now = Date.now();
+	Object.assign(status.a, { phase: "deferred", waitingSince: now - 600_000, decisionAt: now - 400_000,
+		nextIdleRetryAt: now - 340_000, hostTime: now, idleCheckedAt: now - 400_000, requestId: "request",
+		blockers: [{ kind: "provider", probe: "missing-owner", sessionId: "worker", evaluatedAt: now - 400_000, omitted: 20 }] });
+	render(<Desktop />);
+	await advance();
+	expect(controls().getByText(/Last known findings/)).toBeVisible();
+	expect(controls().getByText(/Expected idle retry/)).toBeVisible();
+	expect(controls().getByText(/20 more omitted/)).toBeVisible();
+	await click(controls().getByText(/Expected Chat controller missing/));
+	expect(controls().getByRole("button", { name: "Open session" })).toBeVisible();
+	vi.mocked(aoBridge.remotes.connect).mockRejectedValueOnce(Error("offline"));
+	await advance(15_000);
+	expect(controls().queryByRole("button", { name: "Open session" })).toBeNull();
+	expect(controls().getByText(/Reconnect to refresh/)).toBeVisible();
+	Object.assign(status.a, { blockers: [], idleCheckedAt: now });
+	await advance(15_000);
+	expect(controls().getByText(/No blockers found/)).toBeVisible();
+	expect(inspections).toEqual(["a", "a"]);
 	expect(decisions).toHaveLength(0);
 });

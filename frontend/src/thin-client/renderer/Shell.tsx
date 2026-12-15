@@ -55,6 +55,7 @@ import { useBackNavigation } from "../../renderer/lib/back-navigation";
 
 export function ThinShell() {
 	const chatWidth = useChatWidth();
+	const [managedHost, setManagedHost] = useState<string>();
 	// Expanded previews render in portals outside main; share the saved width
 	// with those documents as well as the conversation and composer.
 	useEffect(() => {
@@ -266,6 +267,9 @@ export function ThinShell() {
 	// the panel first, while dialogs opened above it retain their precedence.
 	useBackNavigation(Boolean(visiblePanel), () => afterDefaultsSaved(() => { setPanel(null); closeSettings(); }), 80);
 	const globalSettingsOpen = settings?.scope === "global" && settings.section !== "harness";
+	useEffect(() => {
+		if (!globalSettingsOpen) setManagedHost(undefined);
+	}, [globalSettingsOpen]);
 	return (
 		<><AgentStopDialog /><OrchestratorResetDialog />
 		<ShellProvider value={shell}>
@@ -339,7 +343,10 @@ export function ThinShell() {
 					<div className="max-h-[25vh] shrink-0 overflow-y-auto" hidden={globalSettingsOpen}>
 						{hosts.map(item => item.updates && (
 							<DaemonUpdateNotice key={item.hostId} host={item} updates={item.updates}
-								onManage={() => afterDefaultsSaved(() => useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true }))} />
+								onManage={() => afterDefaultsSaved(() => {
+									setManagedHost(item.hostId);
+									useUiStore.getState().openGlobalSettings("remoteHosts", { preserveProject: true });
+								})} />
 						))}
 					</div>
 					{message && (
@@ -441,7 +448,8 @@ export function ThinShell() {
 					}}
 				/>}
 				<MemoryManager />
-				<ThinSettings hosts={hosts} onSaved={() => void refresh()} />
+				<ThinSettings hosts={managedHost ? hosts.toSorted((a, b) => Number(b.hostId === managedHost) - Number(a.hostId === managedHost)) : hosts}
+					navigation={{ openSession, openQueue }} onSaved={() => void refresh()} />
 				<GlobalToast />
 				<ClientUpdateDialog hostId={hostId} dirty={Boolean(defaultsSave.dirty || defaultsSave.requestPending)} />
 				<ArchiveModalHost />

@@ -2,6 +2,7 @@ import type { components } from "../../api/schema";
 import { clientForHost, connectedHost, connectionRevisionForHost } from "../../renderer/lib/host-clients";
 import type { RemoteHost } from "../../renderer/lib/remote-hosts";
 
+export type UpdateBlocker = components["schemas"]["DaemonUpdateBlocker"];
 export type UpdateStatus = components["schemas"]["DaemonUpdateStatus"];
 type Decision = components["schemas"]["DaemonUpdateRequest"];
 export type DaemonHost = RemoteHost & { updates?: DaemonUpdates; revision?: number };
@@ -24,13 +25,24 @@ function failure(status: number) {
 	}
 }
 
+function validBlocker(row: UpdateBlocker) {
+	return row && typeof row.kind === "string" && Number.isFinite(row.evaluatedAt) &&
+		(row.terminated === undefined || typeof row.terminated === "boolean") &&
+		(row.omitted === undefined || Number.isSafeInteger(row.omitted) && row.omitted >= 0) &&
+		[row.id, row.state, row.probe, row.projectId, row.sessionId, row.sessionState, row.lifecycle, row.reviewId,
+			row.reviewerState, row.harness, row.turnId, row.turnState, row.itemId, row.itemState]
+			.every(value => value === undefined || typeof value === "string");
+}
+
 function valid(status: UpdateStatus) {
 	return ["systemd", "asb", "pinned"].includes(status.mode) &&
 		["idle", "pending", "deferred", "preparing", "switching"].includes(status.phase) &&
 		typeof status.installedTag === "string" && typeof status.offeredTag === "string" &&
 		typeof status.autoUpdateWhenIdle === "boolean" && typeof status.automatic === "boolean" &&
 		(status.checkState === undefined || ["idle", "checking", "queued"].includes(status.checkState)) &&
-		(status.nextCheckAt === undefined || Number.isFinite(status.nextCheckAt)) &&
+		[status.nextCheckAt, status.waitingSince, status.decisionAt, status.hostTime, status.idleCheckedAt, status.nextIdleRetryAt]
+			.every(value => value === undefined || Number.isFinite(value)) &&
+		(status.blockers === undefined || Array.isArray(status.blockers) && status.blockers.every(validBlocker)) &&
 		Number.isFinite(status.checkedAt) && Number.isFinite(status.finishedAt) &&
 		[status.reason, status.checkError, status.requestId, status.lastTag, status.lastResult]
 			.every(value => value === undefined || typeof value === "string");
@@ -47,7 +59,7 @@ type Snapshot = {
 };
 
 /** One observer per saved address. Settings and the shell share a single poll
- * and decision, even while another host is selected or the dialog is closed. */
+	* and decision, even while another host is selected or the dialog is closed. */
 export class DaemonUpdates {
 	private state: Snapshot = {};
 	private listeners = new Set<() => void>();
@@ -105,7 +117,7 @@ export class DaemonUpdates {
 	}
 
 	refresh = () => {
-		if (!this.state.sending && this.connected()) void this.load();
+		if (!this.state.sending && this.connected()) void this.load(undefined, true);
 	};
 
 	// A lost reply may already have committed. Only an explicit retry replays
@@ -141,7 +153,7 @@ export class DaemonUpdates {
 		this.publish({ ...this.state, sending: false, fresh: false, error });
 	}
 
-	private async load(body?: Decision) {
+	private async load(body?: Decision, inspect = false) {
 		window.clearTimeout(this.timer);
 		this.flight?.abort();
 		const flight = new AbortController();
@@ -153,7 +165,7 @@ export class DaemonUpdates {
 			const client = clientForHost(this.hostId);
 			const { data, response } = body
 				? await client.POST(path, { body, signal })
-				: await client.GET(path, { signal, cache: "no-store" });
+				: await client.GET(path, { signal, cache: "no-store", params: inspect ? { query: { inspect: "1" } } : undefined });
 			if (!current()) return;
 			if (!response.ok) {
 				if (body && response.status < 500) this.uncertain = undefined;
@@ -175,7 +187,7 @@ export class DaemonUpdates {
 		} catch {
 			if (current()) this.fail(unavailable);
 		} finally {
-			if (current()) this.timer = window.setTimeout(this.refresh, delay);
+			if (current()) this.timer = window.setTimeout(() => { if (this.connected()) void this.load(); }, delay);
 		}
 	}
 }

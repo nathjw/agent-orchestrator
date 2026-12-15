@@ -1,3 +1,4 @@
+import type { UpdateNavigation } from "./IdleDetails";
 import { Monitor, Paintbrush, Server } from "../../renderer/components/app-icons";
 import { ProjectSettingsDialog } from "../../renderer/components/ProjectSettingsDialog";
 import { Button } from "../../renderer/components/ui/button";
@@ -8,7 +9,7 @@ import { ClientUpdateControls } from "./UpdateChecks";
 import { HostsForm } from "./HostsForm";
 
 /** Desktop-wide preferences; host-specific settings stay in their host menus. */
-export function ThinSettings({ hosts, onSaved }: { hosts: DaemonHost[]; onSaved: () => void }) {
+export function ThinSettings({ hosts, navigation, onSaved }: { hosts: DaemonHost[]; navigation?: UpdateNavigation; onSaved: () => void }) {
 	const settings = useUiStore((state) => state.settingsModal);
 	const theme = useUiStore((state) => state.themePreference);
 	const setTheme = useUiStore((state) => state.setThemePreference);
@@ -38,7 +39,7 @@ export function ThinSettings({ hosts, onSaved }: { hosts: DaemonHost[]; onSaved:
 					{ id: "hosts", label: "Remote hosts", icon: Server, active: remoteHosts, onSelect: () => select("remoteHosts") },
 					{ id: "clientUpdates", label: "Client updates", icon: Monitor, active: clientUpdates, onSelect: () => select("clientUpdates") },
 				],
-				body: () => clientUpdates ? <ClientUpdateControls /> : remoteHosts ? <HostsForm hosts={hosts} onSaved={onSaved} embedded /> : (
+				body: () => clientUpdates ? <ClientUpdateControls /> : remoteHosts ? <HostsForm hosts={hosts} navigation={navigation} onSaved={onSaved} embedded /> : (
 					<div className="space-y-5">
 						<div className="flex items-center justify-between gap-3"><span className="text-sm">Chat width</span><ChatWidthPicker /></div>
 						<div className="flex items-center justify-between gap-3">
