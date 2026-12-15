@@ -63,6 +63,22 @@ func (q *Queries) CancelRunningReviewRunsBySessionAndHarness(ctx context.Context
 	return result.RowsAffected()
 }
 
+const cancelStoppedReviewRun = `-- name: CancelStoppedReviewRun :exec
+UPDATE review_run SET status = 'cancelled', body = ?
+WHERE id = ? AND review_id = ? AND status = 'running' AND verdict = ''
+`
+
+type CancelStoppedReviewRunParams struct {
+	Body     string
+	ID       string
+	ReviewID string
+}
+
+func (q *Queries) CancelStoppedReviewRun(ctx context.Context, arg CancelStoppedReviewRunParams) error {
+	_, err := q.db.ExecContext(ctx, cancelStoppedReviewRun, arg.Body, arg.ID, arg.ReviewID)
+	return err
+}
+
 const claimReviewChatController = `-- name: ClaimReviewChatController :execrows
 UPDATE review SET provider_conversation_id = ?, controller_generation = ?, controller_error = '', updated_at = ?
 WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE
@@ -98,46 +114,6 @@ func (q *Queries) ClaimReviewPanel(ctx context.Context, id string) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const clearReviewChatController = `-- name: ClearReviewChatController :execrows
-UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE
-`
-
-type ClearReviewChatControllerParams struct {
-	UpdatedAt time.Time
-	ID        string
-}
-
-func (q *Queries) ClearReviewChatController(ctx context.Context, arg ClearReviewChatControllerParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, clearReviewChatController, arg.UpdatedAt, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const clearReviewerHandle = `-- name: ClearReviewerHandle :exec
-UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?
-`
-
-func (q *Queries) ClearReviewerHandle(ctx context.Context, sessionID domain.SessionID) error {
-	_, err := q.db.ExecContext(ctx, clearReviewerHandle, sessionID)
-	return err
-}
-
-const clearReviewerHandleByHarness = `-- name: ClearReviewerHandleByHarness :exec
-UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND harness = ? AND slot = ''
-`
-
-type ClearReviewerHandleByHarnessParams struct {
-	SessionID domain.SessionID
-	Harness   domain.ReviewerHarness
-}
-
-func (q *Queries) ClearReviewerHandleByHarness(ctx context.Context, arg ClearReviewerHandleByHarnessParams) error {
-	_, err := q.db.ExecContext(ctx, clearReviewerHandleByHarness, arg.SessionID, arg.Harness)
-	return err
 }
 
 const failUnsubmittedReviewBatchForChatTurn = `-- name: FailUnsubmittedReviewBatchForChatTurn :exec
@@ -1053,6 +1029,99 @@ func (q *Queries) ListRunningReviewRunsBySession(ctx context.Context, sessionID 
 	return items, nil
 }
 
+const listStoppedTaskReviewers = `-- name: ListStoppedTaskReviewers :many
+SELECT r.id, r.session_id, r.project_id, r.harness, r.pr_url, r.reviewer_handle_id,
+    r.agent_session_id, r.reviewer_activity_state, r.reviewer_launch_id, r.interface_mode,
+    r.provider_conversation_id, r.controller_generation, r.controller_error,
+    r.is_archived, r.slot, r.agent_config_json, r.created_at, r.updated_at
+FROM review r JOIN sessions s ON s.id = r.session_id
+JOIN task_workflows t ON t.task_id = s.id
+WHERE (r.id = ?1 OR ?1 = '')
+  AND NOT r.is_archived AND r.reviewer_handle_id = ''
+  AND (r.reviewer_activity_state <> 'exited' OR r.controller_generation <> '')
+  AND s.activity_state = 'exited' AND NOT s.task_agent_stop_pending
+  AND (s.is_terminated OR t.lifecycle = 'archived')
+  AND EXISTS (
+    SELECT 1 FROM task_operations o JOIN task_operation_members m ON m.operation_id = o.id
+    WHERE o.task_id = t.task_id AND o.epoch = t.epoch AND o.phase = 'succeeded'
+      AND o.command IN ('stop_and_archive', 'complete', 'hold')
+      AND m.session_id = s.id AND m.stopped AND m.runtime_launch_id = s.runtime_launch_id
+      AND m.controller_generation = s.controller_generation
+      AND r.created_at <= o.updated_at
+      AND NOT EXISTS (SELECT 1 FROM review_run rr WHERE rr.review_id = r.id
+          AND rr.created_at > o.updated_at))
+  AND NOT EXISTS (SELECT 1 FROM task_operations a WHERE a.task_id = s.id
+                  AND a.phase NOT IN ('succeeded','failed','cancelled'))
+  AND NOT EXISTS (SELECT 1 FROM review_chat_retirements j WHERE j.review_id = r.id
+                  AND j.controller_generation = r.controller_generation AND j.state <> 'confirmed')
+  AND NOT EXISTS (SELECT 1 FROM review_run rr WHERE rr.review_id = r.id AND rr.status = 'running')
+`
+
+type ListStoppedTaskReviewersRow struct {
+	ID                     string
+	SessionID              domain.SessionID
+	ProjectID              domain.ProjectID
+	Harness                domain.ReviewerHarness
+	PRURL                  string
+	ReviewerHandleID       string
+	AgentSessionID         string
+	ReviewerActivityState  string
+	ReviewerLaunchID       string
+	InterfaceMode          string
+	ProviderConversationID string
+	ControllerGeneration   string
+	ControllerError        string
+	IsArchived             bool
+	Slot                   string
+	AgentConfigJson        string
+	CreatedAt              time.Time
+	UpdatedAt              time.Time
+}
+
+// A lifecycle receipt must cover the current worker generation and workflow
+// epoch. review.updated_at may have been rewritten by a later host-wide stop.
+func (q *Queries) ListStoppedTaskReviewers(ctx context.Context, candidate string) ([]ListStoppedTaskReviewersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listStoppedTaskReviewers, candidate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListStoppedTaskReviewersRow{}
+	for rows.Next() {
+		var i ListStoppedTaskReviewersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.ProjectID,
+			&i.Harness,
+			&i.PRURL,
+			&i.ReviewerHandleID,
+			&i.AgentSessionID,
+			&i.ReviewerActivityState,
+			&i.ReviewerLaunchID,
+			&i.InterfaceMode,
+			&i.ProviderConversationID,
+			&i.ControllerGeneration,
+			&i.ControllerError,
+			&i.IsArchived,
+			&i.Slot,
+			&i.AgentConfigJson,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordReviewChatControllerError = `-- name: RecordReviewChatControllerError :execrows
 UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE
 `
@@ -1082,6 +1151,29 @@ type RecordReviewPanelDispatchParams struct {
 
 func (q *Queries) RecordReviewPanelDispatch(ctx context.Context, arg RecordReviewPanelDispatchParams) error {
 	_, err := q.db.ExecContext(ctx, recordReviewPanelDispatch, arg.PanelSnapshot, arg.BatchID)
+	return err
+}
+
+const releaseReviewer = `-- name: ReleaseReviewer :exec
+UPDATE review SET reviewer_handle_id = '', controller_generation = '',
+    reviewer_activity_state = 'exited', is_archived = ?1,
+    reviewer_launch_id = CASE WHEN ?1 THEN '' ELSE reviewer_launch_id END,
+    updated_at = ?2
+WHERE id = ?3 AND (reviewer_handle_id <> '' OR controller_generation <> ''
+    OR reviewer_activity_state <> 'exited' OR is_archived <> ?1)
+`
+
+type ReleaseReviewerParams struct {
+	Archive   bool
+	UpdatedAt time.Time
+	ID        string
+}
+
+// Ownership was compared inside the writer transaction. Preserve the saved
+// conversation and the launch fence for ordinary stops. Do not touch timestamps
+// or emit change events for reviewers already released.
+func (q *Queries) ReleaseReviewer(ctx context.Context, arg ReleaseReviewerParams) error {
+	_, err := q.db.ExecContext(ctx, releaseReviewer, arg.Archive, arg.UpdatedAt, arg.ID)
 	return err
 }
 
@@ -1278,7 +1370,8 @@ UPDATE review SET
     agent_session_id = CASE WHEN ? != '' THEN ? ELSE agent_session_id END,
     reviewer_activity_state = CASE WHEN ? != '' THEN ? ELSE reviewer_activity_state END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
+WHERE id = ? AND NOT is_archived
+  AND NOT (reviewer_activity_state = 'exited' AND reviewer_handle_id = '' AND controller_generation = '')
   AND ((? != '' AND reviewer_launch_id = ?)
     OR (? = '' AND reviewer_launch_id = ''))
 `

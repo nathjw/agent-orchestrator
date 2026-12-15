@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -192,18 +193,26 @@ func (e *Engine) startReviewPanel(ctx context.Context, worker domain.SessionReco
 	}
 	launches.Wait()
 	main = rows[0]
+	// All reports were persisted before dispatch. Cancellation during
+	// readiness must not leave a failed member running behind a terminal parent.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	var writeErrors []error
 	for i, launchErr := range launchErrors {
-		if launchErr != nil {
-			// Preserve each failed member as a terminal fact. Other members finish
-			// normally; the barrier will fail rather than silently omit this report.
-			for _, run := range reports {
-				if run.ReviewID == rows[i].ID {
-					if _, err := e.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunFailed, domain.VerdictNone, launchErr.Error(), "", false); err != nil {
-						return TriggerResult{}, fmt.Errorf("record additional reviewer launch failure: %w", err)
-					}
-				}
+		if launchErr == nil {
+			continue
+		}
+		for _, run := range reports {
+			if run.ReviewID != rows[i].ID {
+				continue
+			}
+			if _, err := e.store.UpdateReviewRunResult(cleanup, run.ID, domain.ReviewRunFailed, domain.VerdictNone, launchErr.Error(), "", false); err != nil {
+				writeErrors = append(writeErrors, fmt.Errorf("record launch failure for report %s: %w", run.ID, err))
 			}
 		}
+	}
+	cancel()
+	if err := errors.Join(writeErrors...); err != nil {
+		return TriggerResult{}, err
 	}
 	all, err := e.store.ListReviewRunsBySession(ctx, worker.ID)
 	if err != nil {
@@ -245,6 +254,9 @@ func (e *Engine) launchPanelReviewer(ctx context.Context, worker domain.SessionR
 	}
 	launch, err := e.launcher.Spawn(ctx, spec)
 	if err != nil {
+		if launch.HandleID != "" {
+			err = errors.Join(err, e.recordFailedLaunch(ctx, worker.ID, row.ID, launch, nil))
+		}
 		return err
 	}
 	row.ReviewerHandleID, row.AgentSessionID = launch.HandleID, launch.AgentSessionID
@@ -522,13 +534,12 @@ func (e *Engine) retirePanelMembers(ctx context.Context, parent string, rows []d
 		}
 		// Idle retirement or a daemon restart can leave a saved conversation
 		// without a handle. Confirm typed host shutdown before archival anyway.
-		if err := e.stopReviewChatWork(ctx, row); err != nil {
-			return err
+		if !row.RuntimeReleased() {
+			if err := e.launcher.Destroy(ctx, reviewerChatHandlePrefix+row.ID); err != nil {
+				return err
+			}
 		}
-		row.IsArchived, row.ReviewerActivityState = true, domain.ActivityExited
-		row.ReviewerHandleID = ""
-		row.UpdatedAt = e.clock()
-		if err := e.store.UpsertReview(ctx, row); err != nil {
+		if err := e.releaseReviewer(ctx, row, true); err != nil {
 			return err
 		}
 	}

@@ -13048,7 +13048,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
-      summary: Archive a worker's reviewer and hide its surface while retaining history
+      summary: Archive reviewers and retain history, including on closed tasks
       tags:
       - reviews
   /api/v1/sessions/{sessionId}/reviews/rerequest:
@@ -23193,6 +23193,7 @@ components:
     KillReviewResponse:
       properties:
         reviewerHandleId:
+          description: Empty after reviewer archival. The worker lifecycle is unchanged.
           type: string
         reviewerHarness:
           type: string

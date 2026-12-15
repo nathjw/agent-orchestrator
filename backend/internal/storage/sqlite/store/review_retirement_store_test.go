@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -46,6 +47,10 @@ func TestReviewRetirementJournalFencesNewOwnershipAndWork(t *testing.T) {
 				t.Fatalf("duplicate attempt: %v %v", ok, err)
 			}
 			op.Attempts++
+			owner, _, err := s.GetReviewByID(t.Context(), review.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			switch action {
 			case "new generation":
 				if ok, err := s.ClaimReviewChatController(t.Context(), review.ID, "new-native", "new-generation", now); err != nil || !ok {
@@ -77,8 +82,8 @@ func TestReviewRetirementJournalFencesNewOwnershipAndWork(t *testing.T) {
 			if err != nil || saved.ControllerError == "stale failure" {
 				t.Fatalf("stale result changed the review: %+v %v", saved, err)
 			}
-			if settled, err := s.SettleReviewChatWorkForGeneration(t.Context(), review.ID, "old-generation", now); err != nil || settled {
-				t.Fatalf("stale settlement cleared new ownership/work: %v %v", settled, err)
+			if err := s.SettleReviewerStop(t.Context(), session.ID, domain.ReviewerStop{Reviews: []domain.Review{owner}, IdleOnly: true}, now); !errors.Is(err, domain.ErrTaskChanged) {
+				t.Fatalf("stale settlement cleared new ownership/work: %v", err)
 			}
 			if action == "new generation" {
 				if current, _, err := s.GetReviewByID(t.Context(), review.ID); err != nil || current.ControllerGeneration != "new-generation" {

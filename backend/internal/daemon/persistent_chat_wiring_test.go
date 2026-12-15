@@ -24,7 +24,7 @@ func TestPersistentChatHostKeepSetUsesDurableOwnership(t *testing.T) {
 		{ID: "missing-worker-review", SessionID: "missing"},
 		{ID: "archived-review", SessionID: "live-chat", IsArchived: true},
 	})
-	if len(keep) != 3 {
+	if len(keep) != 4 {
 		t.Fatalf("keep = %v, want both live Chat providers and the reviewer", keep)
 	}
 	if _, ok := keep["live-chat"]; !ok {
@@ -32,6 +32,9 @@ func TestPersistentChatHostKeepSetUsesDurableOwnership(t *testing.T) {
 	}
 	if _, ok := keep["other-provider"]; !ok {
 		t.Fatalf("keep = %v, missing other-provider", keep)
+	}
+	if _, ok := keep["review-terminated-review"]; !ok {
+		t.Fatal("terminated worker lost independent reviewer ownership")
 	}
 	if _, ok := keep["review-recoverable-review"]; !ok {
 		t.Fatalf("keep = %v, missing recoverable reviewer host", keep)

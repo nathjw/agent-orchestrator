@@ -45,8 +45,8 @@ type Launcher interface {
 	// have been created. On failure the engine's Trigger() calls failRuns() to
 	// mark those rows as failed, matching the existing Spawn failure semantics.
 	Preflight(ctx context.Context, harness domain.ReviewerHarness, workspacePath string, mode ...domain.ReviewerInterfaceMode) error
-	// live pane (stable per worker, reused across passes) plus any native agent
-	// session id known at launch time.
+	// Spawn returns the created runtime even on a post-create error. Only
+	// StopConfirmed allows that failed launch to be released.
 	Spawn(ctx context.Context, spec LaunchSpec) (LaunchResult, error)
 	// RestoreTerminal launches an idle reviewer pane for a worker that already
 	// has review history, without creating or starting a new review run.
@@ -101,6 +101,8 @@ type LaunchSpec struct {
 	ReviewQueue            []ports.ReviewTask
 	ReviewIndex            int
 	InterfaceMode          domain.ReviewerInterfaceMode
+	// PreviousPaneID is the exact runtime handle being replaced in TUI mode.
+	PreviousPaneID string
 	// DeferInitialMessage starts the reviewer without dispatching its review
 	// prompt. The engine uses this while replacing a live reviewer so the old
 	// process can be stopped before the replacement receives executable work.
@@ -109,9 +111,13 @@ type LaunchSpec struct {
 
 // LaunchResult is the terminal/runtime state created by a reviewer launch.
 type LaunchResult struct {
-	HandleID       string
-	LaunchID       string
-	AgentSessionID string
+	// ClearedHandleID records successful teardown even when Create fails.
+	ClearedHandleID      string
+	ControllerGeneration string
+	StopConfirmed        bool
+	HandleID             string
+	LaunchID             string
+	AgentSessionID       string
 	// NativeResumed reports whether the launch resumed the provider-native
 	// conversation instead of falling back to a fresh reviewer process.
 	NativeResumed bool
@@ -140,8 +146,8 @@ type ReviewerChatStart struct {
 type ReviewerChatController interface {
 	SupportsReviewChat(domain.AgentHarness) bool
 	PreflightReviewChat(context.Context, domain.AgentHarness) error
-	StartReviewChat(context.Context, ReviewerChatStart) (string, error)
-	RestoreReviewChat(context.Context, ReviewerChatStart) (string, error)
+	StartReviewChat(context.Context, ReviewerChatStart) (LaunchResult, error)
+	RestoreReviewChat(context.Context, ReviewerChatStart) (LaunchResult, error)
 	SendReviewChat(context.Context, string, string, string) error
 	ReviewChatAlive(string) bool
 	InterruptReviewChat(context.Context, string) error
@@ -582,15 +588,17 @@ func (l *agentLauncher) startReviewerChat(ctx context.Context, spec LaunchSpec, 
 		return LaunchResult{}, err
 	}
 	start.Env["AO_REVIEW_TASK_PROMPT_ROOT"] = inv.TaskPromptRoot
+	var launch LaunchResult
 	if restore {
-		providerID, err = l.chat.RestoreReviewChat(ctx, start)
+		launch, err = l.chat.RestoreReviewChat(ctx, start)
 	} else {
-		providerID, err = l.chat.StartReviewChat(ctx, start)
+		launch, err = l.chat.StartReviewChat(ctx, start)
 	}
-	if err != nil {
-		return LaunchResult{}, agentlaunch.RedactError(err, spec.ProjectEnv)
+	if err == nil || launch.ControllerGeneration != "" {
+		launch.HandleID = reviewerChatHandlePrefix + spec.ReviewSessionID
+		launch.LaunchID = strings.TrimSpace(spec.LaunchID)
 	}
-	return LaunchResult{HandleID: reviewerChatHandlePrefix + spec.ReviewSessionID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: providerID}, nil
+	return launch, agentlaunch.RedactError(err, spec.ProjectEnv)
 }
 
 func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec LaunchSpec, inv ports.ReviewInvocation, restoring bool) (LaunchResult, error) {
@@ -637,15 +645,6 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		}
 	}
 	handleID := reviewerSpecHandleID(spec)
-	// The reviewer handle is stable per worker, so a still-live pane from a
-	// previous pass would otherwise block `tmux new-session` (duplicate name) or,
-	// worse, keep serving under its old harness. Destroy any stale pane on this
-	// handle first so the reviewer always (re)launches under spec.Harness's
-	// sandbox/permissions/env — which are applied only here at Create, never by
-	// Notify. Destroy is idempotent when no pane exists (first spawn / dead pane).
-	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID}); err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
-	}
 	workingDirectory := cmd.WorkingDirectory
 	if workingDirectory == "" {
 		workingDirectory = spec.WorkspacePath
@@ -669,6 +668,17 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		supervisorArgv = append(supervisorArgv, "--launch", spec.LaunchID, "--")
 		argv = append(supervisorArgv, argv...)
 	}
+	// A stable session name routes to tmux, even when the current pane
+	// belongs to the native host. Stop the saved owner before Create can
+	// start a fallback. A failed stop leaves that owner available for retry.
+	previous := spec.PreviousPaneID
+	if previous == "" {
+		previous = handleID
+	}
+	if err := l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: previous}); err != nil {
+		return LaunchResult{}, fmt.Errorf("reviewer replace stale pane: %w", err)
+	}
+	launch := LaunchResult{ClearedHandleID: previous, LaunchID: strings.TrimSpace(spec.LaunchID)}
 	handle, err := l.runtime.Create(ctx, ports.RuntimeConfig{
 		SessionID:     domain.SessionID(handleID),
 		WorkspacePath: workingDirectory,
@@ -676,21 +686,39 @@ func (l *agentLauncher) launchReviewerTerminalWithMode(ctx context.Context, spec
 		Env:           env,
 	})
 	if err != nil {
-		return LaunchResult{}, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
-	}
-	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
-		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer prompt readiness: %w", err)
+		// A failed Create can still leave a pane behind. Preserve the
+		// runtime's own handle and cleanup evidence for Stop.
+		var effect ports.RuntimeEffectError
+		if errors.As(err, &effect) && effect.EffectOutcome() != ports.RuntimeEffectNone {
+			launch.HandleID = effect.PossibleHandle().ID
+			launch.StopConfirmed = effect.CleanupOutcome() == ports.RuntimeCleanupSucceeded
 		}
-		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
-			return LaunchResult{}, fmt.Errorf("reviewer initial message: %w", err)
-		}
+		return launch, fmt.Errorf("reviewer runtime: %w", agentlaunch.RedactError(err, spec.ProjectEnv))
 	}
 	agentSessionID := strings.TrimSpace(cmd.AgentSessionID)
 	if agentSessionID == "" {
 		agentSessionID = strings.TrimSpace(spec.AgentSessionID)
 	}
-	return LaunchResult{HandleID: handle.ID, LaunchID: strings.TrimSpace(spec.LaunchID), AgentSessionID: agentSessionID, NativeResumed: nativeResumed}, nil
+	launch.HandleID, launch.AgentSessionID, launch.NativeResumed = handle.ID, agentSessionID, nativeResumed
+	if cmd.InitialMessage != "" && !spec.DeferInitialMessage {
+		if err := l.waitForPromptReadiness(ctx, reviewer, handle); err != nil {
+			return l.stopFailedPane(ctx, launch, fmt.Errorf("reviewer prompt readiness: %w", err))
+		}
+		if err := l.runtime.SendMessage(ctx, handle, cmd.InitialMessage); err != nil {
+			return l.stopFailedPane(ctx, launch, fmt.Errorf("reviewer initial message: %w", err))
+		}
+	}
+	return launch, nil
+}
+
+func (l *agentLauncher) stopFailedPane(ctx context.Context, launch LaunchResult, cause error) (LaunchResult, error) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := l.runtime.Destroy(cleanup, ports.RuntimeHandle{ID: launch.HandleID}); err != nil {
+		return launch, errors.Join(cause, fmt.Errorf("stop failed reviewer pane: %w", err))
+	}
+	launch.StopConfirmed = true
+	return launch, cause
 }
 
 func (l *agentLauncher) waitForPromptReadiness(ctx context.Context, reviewer ports.Reviewer, handle ports.RuntimeHandle) error {
@@ -1015,7 +1043,10 @@ func (l *agentLauncher) Destroy(ctx context.Context, handleID string) error {
 	if handleID == "" {
 		return nil
 	}
-	if reviewID, ok := reviewerChatID(handleID); ok && l.chat != nil {
+	if reviewID, ok := reviewerChatID(handleID); ok {
+		if l.chat == nil {
+			return ports.ErrChatRecoveryInconclusive
+		}
 		return l.chat.StopReviewChat(ctx, reviewID)
 	}
 	return l.runtime.Destroy(ctx, ports.RuntimeHandle{ID: handleID})

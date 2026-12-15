@@ -1979,6 +1979,25 @@ func (s *Service) StopForOwner(ctx context.Context, owner domain.ConversationOwn
 	return s.stopOwnerController(ctx, owner)
 }
 
+// StopReviewGeneration cleans up a failed initial send. The start/stop gate
+// prevents the failed launch from stopping a subsequent controller.
+func (s *Service) StopReviewGeneration(ctx context.Context, reviewID, generation string) error {
+	owner := domain.ReviewConversationOwner(reviewID)
+	gate := s.controllerGate(owner)
+	if err := gate.lock(ctx); err != nil {
+		return err
+	}
+	defer gate.unlock()
+	controller, err := s.ControllerForOwner(owner)
+	if err != nil {
+		return err
+	}
+	if generation == "" || controller.Generation() != generation {
+		return ports.ErrChatRecoveryInconclusive
+	}
+	return s.terminateOwnerController(ctx, owner, controller)
+}
+
 // RetireIdleReviewChat fences intake only after the live controller and durable
 // queue and provider-owned work are quiescent. Admitted retirements may retry
 // their captured host; other missing ownership remains inconclusive.
@@ -2172,7 +2191,10 @@ func (s *Service) stopOwnerController(ctx context.Context, owner domain.Conversa
 				}
 			}
 		}
-		if owner.Kind == domain.ConversationOwnerReview && s.stopProviderHost != nil {
+		if owner.Kind == domain.ConversationOwnerReview {
+			if s.stopProviderHost == nil {
+				return ports.ErrChatRecoveryInconclusive
+			}
 			return s.stopProviderHost(ctx, providerHostID(StartConfig{Owner: owner}))
 		}
 		return nil

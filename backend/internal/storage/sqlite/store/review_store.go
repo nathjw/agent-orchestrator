@@ -103,15 +103,19 @@ func (s *Store) RestoreReviewLaunchState(ctx context.Context, review domain.Revi
 	}
 
 	return taskExecutionWrite(ctx, s, review.SessionID, func(ctx context.Context, q *gen.Queries) (bool, error) {
-		n, err := q.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
-			PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
-			AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
-			ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
-			ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
-			UpdatedAt: now, ID: review.ID,
-		})
-		return n > 0, err
+		return restoreReviewLaunchState(ctx, q, review, now)
 	})
+}
+
+func restoreReviewLaunchState(ctx context.Context, q *gen.Queries, review domain.Review, now time.Time) (bool, error) {
+	n, err := q.RestoreReviewLaunchState(ctx, gen.RestoreReviewLaunchStateParams{
+		PRURL: review.PRURL, InterfaceMode: string(review.InterfaceMode), ReviewerHandleID: review.ReviewerHandleID,
+		AgentSessionID: review.AgentSessionID, ReviewerActivityState: string(review.ReviewerActivityState),
+		ReviewerLaunchID: review.ReviewerLaunchID, ProviderConversationID: review.ProviderConversationID,
+		ControllerGeneration: review.ControllerGeneration, ControllerError: review.ControllerError, IsArchived: review.IsArchived,
+		UpdatedAt: now, ID: review.ID,
+	})
+	return n > 0, err
 }
 
 // GetReviewBySession returns the latest review row for a worker session,
@@ -219,24 +223,6 @@ func (s *Store) ListRecoverableChatReviews(ctx context.Context) ([]domain.Review
 		out = append(out, reviewFromListRecoverableChatReviewsRow(row))
 	}
 	return out, nil
-}
-
-// ClearReviewerHandle removes all persisted terminal handles for a worker
-// after a hard reviewer pane teardown.
-func (s *Store) ClearReviewerHandle(ctx context.Context, id domain.SessionID) error {
-	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		return struct{}{}, q.ClearReviewerHandle(ctx, id)
-	})
-	return err
-}
-
-// ClearReviewerHandleByHarness removes only the runtime handle for one
-// reviewer harness, preserving its native agent session id for later restore.
-func (s *Store) ClearReviewerHandleByHarness(ctx context.Context, id domain.SessionID, harness domain.ReviewerHarness) error {
-	_, err := taskWriteUnderLease(ctx, s, id, func(ctx context.Context, q *gen.Queries) error { return verifyTaskMutation(ctx, q, id) }, func(ctx context.Context, q *gen.Queries) (struct{}, error) {
-		return struct{}{}, q.ClearReviewerHandleByHarness(ctx, gen.ClearReviewerHandleByHarnessParams{SessionID: id, Harness: harness})
-	})
-	return err
 }
 
 // UpdateReviewAgentSessionID records engine-owned reviewer native session

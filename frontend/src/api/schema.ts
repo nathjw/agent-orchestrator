@@ -4248,7 +4248,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive a worker's reviewer and hide its surface while retaining history */
+        /** Archive reviewers and retain history, including on closed tasks */
         post: operations["killReviewSession"];
         delete?: never;
         options?: never;
@@ -7910,6 +7910,7 @@ export interface components {
             shellTerminal?: components["schemas"]["ShellTerminalResponse"];
         };
         KillReviewResponse: {
+            /** @description Empty after reviewer archival. The worker lifecycle is unchanged. */
             reviewerHandleId: string;
             reviewerHarness?: string;
             reviews: components["schemas"]["PRReviewState"][];

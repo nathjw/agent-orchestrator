@@ -59,18 +59,9 @@ WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 -- name: RecordReviewChatControllerError :execrows
 UPDATE review SET controller_error = ?, updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
 
--- name: ClearReviewChatController :execrows
-UPDATE review SET controller_generation = '', updated_at = ? WHERE id = ? AND interface_mode = 'chat' AND is_archived = FALSE;
-
 -- name: ListRecoverableChatReviews :many
 SELECT id, session_id, project_id, harness, pr_url, reviewer_handle_id, agent_session_id, reviewer_activity_state, reviewer_launch_id, interface_mode, provider_conversation_id, controller_generation, controller_error, is_archived, slot, agent_config_json, created_at, updated_at
 FROM review WHERE interface_mode = 'chat' AND is_archived = FALSE AND provider_conversation_id != '' ORDER BY updated_at, id;
-
--- name: ClearReviewerHandle :exec
-UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ?;
-
--- name: ClearReviewerHandleByHarness :exec
-UPDATE review SET reviewer_handle_id = '', updated_at = CURRENT_TIMESTAMP WHERE session_id = ? AND harness = ? AND slot = '';
 
 -- name: UpdateReviewAgentSessionID :execrows
 UPDATE review SET agent_session_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?;
@@ -80,7 +71,8 @@ UPDATE review SET
     agent_session_id = CASE WHEN ? != '' THEN ? ELSE agent_session_id END,
     reviewer_activity_state = CASE WHEN ? != '' THEN ? ELSE reviewer_activity_state END,
     updated_at = CURRENT_TIMESTAMP
-WHERE id = ?
+WHERE id = ? AND NOT is_archived
+  AND NOT (reviewer_activity_state = 'exited' AND reviewer_handle_id = '' AND controller_generation = '')
   AND ((? != '' AND reviewer_launch_id = ?)
     OR (? = '' AND reviewer_launch_id = ''));
 
@@ -283,3 +275,47 @@ WHERE session_id = ?;
 -- name: SetReviewLaunchConfig :execrows
 UPDATE review SET agent_config_json = ?, updated_at = ?
 WHERE id = ? AND reviewer_launch_id = ?;
+
+-- name: ReleaseReviewer :exec
+-- Ownership was compared inside the writer transaction. Preserve the saved
+-- conversation and the launch fence for ordinary stops. Do not touch timestamps
+-- or emit change events for reviewers already released.
+UPDATE review SET reviewer_handle_id = '', controller_generation = '',
+    reviewer_activity_state = 'exited', is_archived = sqlc.arg(archive),
+    reviewer_launch_id = CASE WHEN sqlc.arg(archive) THEN '' ELSE reviewer_launch_id END,
+    updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND (reviewer_handle_id <> '' OR controller_generation <> ''
+    OR reviewer_activity_state <> 'exited' OR is_archived <> sqlc.arg(archive));
+
+-- name: ListStoppedTaskReviewers :many
+-- A lifecycle receipt must cover the current worker generation and workflow
+-- epoch. review.updated_at may have been rewritten by a later host-wide stop.
+SELECT r.id, r.session_id, r.project_id, r.harness, r.pr_url, r.reviewer_handle_id,
+    r.agent_session_id, r.reviewer_activity_state, r.reviewer_launch_id, r.interface_mode,
+    r.provider_conversation_id, r.controller_generation, r.controller_error,
+    r.is_archived, r.slot, r.agent_config_json, r.created_at, r.updated_at
+FROM review r JOIN sessions s ON s.id = r.session_id
+JOIN task_workflows t ON t.task_id = s.id
+WHERE (r.id = sqlc.arg(candidate) OR sqlc.arg(candidate) = '')
+  AND NOT r.is_archived AND r.reviewer_handle_id = ''
+  AND (r.reviewer_activity_state <> 'exited' OR r.controller_generation <> '')
+  AND s.activity_state = 'exited' AND NOT s.task_agent_stop_pending
+  AND (s.is_terminated OR t.lifecycle = 'archived')
+  AND EXISTS (
+    SELECT 1 FROM task_operations o JOIN task_operation_members m ON m.operation_id = o.id
+    WHERE o.task_id = t.task_id AND o.epoch = t.epoch AND o.phase = 'succeeded'
+      AND o.command IN ('stop_and_archive', 'complete', 'hold')
+      AND m.session_id = s.id AND m.stopped AND m.runtime_launch_id = s.runtime_launch_id
+      AND m.controller_generation = s.controller_generation
+      AND r.created_at <= o.updated_at
+      AND NOT EXISTS (SELECT 1 FROM review_run rr WHERE rr.review_id = r.id
+          AND rr.created_at > o.updated_at))
+  AND NOT EXISTS (SELECT 1 FROM task_operations a WHERE a.task_id = s.id
+                  AND a.phase NOT IN ('succeeded','failed','cancelled'))
+  AND NOT EXISTS (SELECT 1 FROM review_chat_retirements j WHERE j.review_id = r.id
+                  AND j.controller_generation = r.controller_generation AND j.state <> 'confirmed')
+  AND NOT EXISTS (SELECT 1 FROM review_run rr WHERE rr.review_id = r.id AND rr.status = 'running');
+
+-- name: CancelStoppedReviewRun :exec
+UPDATE review_run SET status = 'cancelled', body = ?
+WHERE id = ? AND review_id = ? AND status = 'running' AND verdict = '';

@@ -573,6 +573,10 @@ func readShutdownDescriptor(ctx context.Context, dataDir, sessionID string) (Des
 func shutdown(ctx context.Context, dataDir, sessionID string, quick bool) error {
 	d, err := readShutdownDescriptor(ctx, dataDir, sessionID)
 	if errors.Is(err, os.ErrNotExist) {
+		// The descriptor can disappear before the owner releases its lock.
+		if !Absent(dataDir, sessionID) {
+			return ErrOwnershipInconclusive
+		}
 		return nil
 	}
 	if err != nil {
@@ -1117,4 +1121,20 @@ func hostArgs(cfg Config) []string {
 		args = append(args, string(cfg.Protocol), cfg.OwnershipFingerprint)
 	}
 	return append(append(args, "--"), cfg.Argv...)
+}
+
+// Absent verifies that neither a published host nor a launch/shutdown lock
+// remains. Callers must separately establish a durable stop receipt.
+func Absent(dataDir, sessionID string) bool {
+	descriptor, err := descriptorPath(dataDir, sessionID)
+	if err != nil {
+		return false
+	}
+	lock, err := lockPath(dataDir, sessionID)
+	if err != nil {
+		return false
+	}
+	_, descriptorErr := os.Lstat(descriptor)
+	_, lockErr := os.Lstat(lock)
+	return errors.Is(descriptorErr, os.ErrNotExist) && errors.Is(lockErr, os.ErrNotExist)
 }

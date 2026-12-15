@@ -5777,57 +5777,6 @@ func steerDeliveryToDomain(row gen.ConversationSteerDelivery) domain.Conversatio
 	return delivery
 }
 
-// SettleReviewChatWork closes the previous review epoch before a downgrade or
-// configuration replacement. There may be durable work without a live process.
-func (s *Store) SettleReviewChatWork(ctx context.Context, reviewID string, now time.Time) error {
-	_, err := s.settleReviewChatWork(ctx, reviewID, nil, now)
-	return err
-}
-
-// SettleReviewChatWorkForGeneration cannot clear a replacement's ownership.
-func (s *Store) SettleReviewChatWorkForGeneration(ctx context.Context, reviewID, generation string, now time.Time) (bool, error) {
-	return s.settleReviewChatWork(ctx, reviewID, &generation, now)
-}
-
-func (s *Store) settleReviewChatWork(ctx context.Context, reviewID string, generation *string, now time.Time) (settled bool, err error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	err = s.inTx(ctx, "settle reviewer Chat epoch", func(q *gen.Queries) error {
-		review, err := q.GetReviewByID(ctx, reviewID)
-		if err != nil {
-			return err
-		}
-		if generation != nil {
-			if review.ControllerGeneration != *generation || review.InterfaceMode != "chat" || review.IsArchived {
-				return nil
-			}
-			pending, err := q.ReviewChatRetirementHasWork(ctx, reviewID)
-			if err != nil || pending {
-				return err
-			}
-		}
-		conversation, err := q.SelectConversationByReview(ctx, nullableString(reviewID))
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			if generation != nil {
-				pending, err := q.HasPendingConversationInteractions(ctx, conversation.ID)
-				if err != nil || pending {
-					return err
-				}
-			}
-			if _, err := cleanupOwnedReviewControllerWork(ctx, q, reviewID, conversation.ID, review.ControllerGeneration, now, false, false); err != nil {
-				return err
-			}
-		}
-		_, err = q.ClearReviewChatController(ctx, gen.ClearReviewChatControllerParams{ID: reviewID, UpdatedAt: now})
-		settled = err == nil
-		return err
-	})
-	return settled, err
-}
-
 // RebindUnansweredBranchProvider points a branch that never had a turn at the
 // provider conversation that replaced one its provider never saved.
 func (s *Store) RebindUnansweredBranchProvider(ctx context.Context, conversationID, branchID, previous, provider string) error {

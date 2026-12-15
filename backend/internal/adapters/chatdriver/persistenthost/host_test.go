@@ -1006,3 +1006,25 @@ func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
 		t.Fatalf("health check wrote a descriptor: %v", err)
 	}
 }
+
+func TestMissingDescriptorDoesNotConfirmShutdownUnderHostLock(t *testing.T) {
+	dir := t.TempDir()
+	const id = "review-stopping"
+	release, err := acquireHostLock(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Absent(dir, id) || !errors.Is(Shutdown(t.Context(), dir, id), ErrOwnershipInconclusive) {
+		t.Fatal("lost host ownership during shutdown")
+	}
+	release()
+	if !Absent(dir, id) {
+		t.Fatal("host still present after lock release")
+	}
+	if err := writeDescriptor(dir, Descriptor{SessionID: id, PID: os.Getpid(), Token: "fixture", Version: ProtocolVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if Absent(dir, id) {
+		t.Fatal("ignored published provider")
+	}
+}

@@ -176,6 +176,7 @@ func TestExplicitReviewerResumeIsBoundToLiveGeneration(t *testing.T) {
 			}
 			replacement := *st.review
 			replacement.ReviewerLaunchID = "replacement"
+			st.recoverableReviews = []domain.Review{replacement}
 			if err := st.UpsertReview(t.Context(), replacement); err != nil {
 				t.Fatal(err)
 			}

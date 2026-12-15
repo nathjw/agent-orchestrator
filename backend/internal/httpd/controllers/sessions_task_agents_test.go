@@ -76,6 +76,7 @@ func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
 	for name, record := range map[string]domain.SessionRecord{
 		"locked tab":           {TaskParentID: "lead", TaskAgentLocked: true},
 		"archived tab":         {TaskParentID: "lead", TaskAgentArchived: true},
+		"archived task":        {Kind: domain.KindWorker, TaskLifecycle: domain.TaskArchived},
 		"completed task":       {Kind: domain.KindWorker, TaskLifecycle: domain.TaskCompleted},
 		"cancelled queue lead": {Kind: domain.KindWorker, WorkQueueHeld: true},
 	} {
@@ -86,6 +87,11 @@ func TestInputFencesPermitOnlyExactStopAndArchiveActions(t *testing.T) {
 				allowed      bool
 			}{
 				{http.MethodPost, "kill", true},
+				{http.MethodPost, "reviews/kill", record.TaskLifecycle == domain.TaskCompleted || record.TaskLifecycle == domain.TaskArchived},
+				{http.MethodPut, "reviews/kill", false},
+				{http.MethodPost, "reviews/kill/other", false},
+				{http.MethodPost, "reviews/restore", false},
+				{http.MethodPost, "reviews/trigger", false},
 				{http.MethodDelete, "", record.TaskParentID == "" && !record.WorkQueueHeld},
 				{http.MethodPost, "archive-completed", record.TaskParentID == "" && record.Kind == domain.KindWorker},
 				{http.MethodPost, "exit-agent", true},

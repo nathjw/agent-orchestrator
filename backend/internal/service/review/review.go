@@ -766,7 +766,7 @@ func (s *Service) ApplyReviewActivitySignal(ctx context.Context, reviewSessionID
 	if reviewSessionID == "" {
 		return fmt.Errorf("%w: review session id is required", ErrInvalid)
 	}
-	review, ok, err := s.store.GetReviewByID(ctx, reviewSessionID)
+	_, ok, err := s.store.GetReviewByID(ctx, reviewSessionID)
 	if err != nil {
 		return err
 	} else if !ok {
@@ -775,20 +775,10 @@ func (s *Service) ApplyReviewActivitySignal(ctx context.Context, reviewSessionID
 	if signal.AgentSessionID == "" && signal.State == "" {
 		return nil
 	}
-	updated, err := s.store.UpdateReviewActivity(ctx, reviewSessionID, signal.State, signal.AgentSessionID, signal.LaunchID)
-	if err != nil {
-		return err
-	}
-	if !updated {
-		// A live reviewer row is reused across launches. Once it carries a launch
-		// generation, a delayed hook from an older reviewer must not clobber the
-		// replacement's activity state. Treat that as a successful no-op.
-		if review.ReviewerLaunchID != "" && signal.LaunchID != review.ReviewerLaunchID {
-			return nil
-		}
-		return fmt.Errorf("%w: review session %q", ErrNotFound, reviewSessionID)
-	}
-	return nil
+	// A launch can stop or be replaced after the existence check. A
+	// rejected generation is a successful no-op for a delayed hook.
+	_, err = s.store.UpdateReviewActivity(ctx, reviewSessionID, signal.State, signal.AgentSessionID, signal.LaunchID)
+	return err
 }
 
 // SubmittedReview is one review result supplied by the reviewer CLI.
