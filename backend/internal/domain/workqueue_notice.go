@@ -1,6 +1,9 @@
 package domain
 
-import "strings"
+import (
+	"encoding/hex"
+	"strings"
+)
 
 // WorkQueueStateNotice is the latest durable informational queue transition.
 // Stage advances monotonically within an intent generation: stopping, failed,
@@ -39,4 +42,28 @@ func WorkQueueStateNoticeProject(w CoordinationWork) (ProjectID, bool) {
 		return "", false
 	}
 	return m.Recipient.ProjectID, true
+}
+
+// WorkQueueAttentionItem identifies the callback-free orchestrator input created
+// by NotifyAttention. Older receipts may lack metadata. Parse the entire 12-byte
+// boundary from the right because item IDs themselves can contain hyphens.
+func WorkQueueAttentionItem(w CoordinationWork) (string, bool) {
+	id, ok := strings.CutPrefix(w.ID, "queue-attention-")
+	if !ok || w.Operation != "send" || w.WakeState != "unavailable" || w.TargetSessionID == "" || w.CallerSessionID != w.TargetSessionID {
+		return "", false
+	}
+	n := strings.LastIndexByte(id, '-')
+	if n <= 0 || len(id[n+1:]) != 24 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(id[n+1:]); err != nil {
+		return "", false
+	}
+	item := id[:n]
+	if m := w.MessageMetadata; m != nil {
+		if m.SourceKind != MessageSourceQueue || m.WorkItemID != "" && m.WorkItemID != item || m.RequestID != "" && m.RequestID != w.ID {
+			return "", false
+		}
+	}
+	return item, true
 }

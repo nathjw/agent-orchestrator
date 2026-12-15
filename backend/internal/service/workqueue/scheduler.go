@@ -234,7 +234,7 @@ func (s *Service) HoldWork(ctx context.Context, w domain.CoordinationWork) (bool
 	followup := i.State == "completed" && i.Outcome == "completed" && i.Settings.AutoMerge &&
 		w.Phase != "finished"
 	if i.State == "completed" && !followup {
-		return i.CancelRequested, nil
+		return i.CancelRequested || i.Outcome == "cancelled", nil
 	}
 	if i.State == "completed" {
 		_, paused, err := s.d.Store.GetWorkQueuePause(ctx, i.ID)

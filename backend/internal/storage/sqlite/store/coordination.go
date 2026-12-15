@@ -219,7 +219,8 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 	return taskExecutionWrite(ctx, s, domain.SessionID(work.TargetSessionID), func(ctx context.Context, q *gen.Queries) (bool, error) {
 		// The queue intent and this dispatch reservation share the writer
 		// transaction. A slow informational send must never delay saving Stop.
-		if project, notice := domain.WorkQueueStateNoticeProject(coordinationFromGen(work)); notice {
+		w := coordinationFromGen(work)
+		if project, notice := domain.WorkQueueStateNoticeProject(w); notice {
 			current, err := q.GetWorkQueueStateNotice(ctx, string(project))
 			if errors.Is(err, sql.ErrNoRows) {
 				return false, nil
@@ -228,6 +229,17 @@ func (s *Store) BeginCoordinationDispatch(ctx context.Context, id string, mode d
 				return false, err
 			}
 			if current.RequestID != id || current.TargetSessionID != work.TargetSessionID {
+				return false, nil
+			}
+		}
+		// The orchestrator is outside the lead shutdown lease. A cancellation
+		// can win after Process's last hold check but before dispatch intent.
+		if item, notice := domain.WorkQueueAttentionItem(w); notice {
+			i, err := attentionOwner(ctx, q, item, w.TargetSessionID)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return false, err
+			}
+			if i.CancelRequested || i.Outcome == "cancelled" {
 				return false, nil
 			}
 		}
@@ -487,10 +499,11 @@ func recordCoordinationBoundary(ctx context.Context, q *gen.Queries, rec domain.
 	message := ""
 	if outcome != "completed" {
 		message = "Native turn " + outcome
-	}
-	if outcome != "completed" {
+		// A matching native end is conclusive for notices. Interrupted
+		// lead work still needs to wait for a possible queue continuation.
+		_, notice := domain.WorkQueueAttentionItem(coordinationFromGen(w))
 		held, err := queueRequestHeld(ctx, q, id)
-		if err != nil || held {
+		if err != nil || held && !notice {
 			return err
 		}
 	}
