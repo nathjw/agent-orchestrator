@@ -4368,6 +4368,7 @@
 	"chat.messageRow.from": "De",
 	"chat.messageRow.to": "Para",
 	"chat.messageRow.daemon": "Daemon de Orchestrator",
+	"chat.messageRow.confirming": "Esperando confirmación",
 	"chat.messageRow.pending": "Entrega pendiente",
 	"chat.messageRow.projectOrchestrator": "Orquestador del proyecto",
 	"chat.messageRow.unknownRecipient": "Destinatario no registrado",

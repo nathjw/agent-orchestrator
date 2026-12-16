@@ -162,6 +162,9 @@ func TestACPDriverPromptResponseFailure(t *testing.T) {
 						if event.TurnState != want || event.ProviderTurnID != ref.ProviderTurnID {
 							t.Fatalf("completion = %#v", event)
 						}
+						if event.InputConfirmedAt.IsZero() != (attempt == 0) {
+							t.Fatalf("unexpected prompt confirmation on attempt %d: %+v", attempt, event)
+						}
 						if attempt == 0 && event.ProviderEventID != "terminal-event-1" {
 							t.Fatalf("lost host event ID: %#v", event)
 						}

@@ -4259,6 +4259,7 @@
 	"chat.messageRow.from": "送信元",
 	"chat.messageRow.to": "送信先",
 	"chat.messageRow.daemon": "Orchestrator デーモン",
+	"chat.messageRow.confirming": "確認待ち",
 	"chat.messageRow.pending": "配信待ち",
 	"chat.messageRow.projectOrchestrator": "プロジェクトのオーケストレーター",
 	"chat.messageRow.unknownRecipient": "宛先の記録なし",

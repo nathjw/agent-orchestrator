@@ -36,6 +36,24 @@ it("shows recorded processing alongside the original enqueue time despite turn f
 	expect([...document.querySelectorAll("time")].map((node) => node.dateTime)).toEqual([queuedAt, processedAt]);
 });
 
+it.each(["worker", "orchestrator"] as const)("distinguishes an open prompt from missing confirmation for a %s", (sessionRole) => {
+	const row = message();
+	row.presentation = presentation("incoming", "unconfirmed");
+	row.presentation.delivery.evidence = "provider_input_pending";
+	const view = renderChat(<ChatWorkspace snapshot={snapshot([row], "completed")} sessionRole={sessionRole} />);
+	expect(screen.getByText("Awaiting confirmation")).not.toHaveClass("text-status-needs-you");
+	expect(screen.getByRole("article").querySelector("time")).toBeNull();
+
+	const settled = { ...row, revision: 1, presentation: presentation("incoming", "unconfirmed") };
+	view.rerender(<ChatWorkspace snapshot={snapshot([settled], "completed")} sessionRole={sessionRole} />);
+	expect(screen.getByText("Delivery unconfirmed")).toHaveClass("text-status-needs-you");
+
+	const confirmed = { ...row, revision: 2, presentation: presentation("incoming", "processed") };
+	view.rerender(<ChatWorkspace snapshot={snapshot([confirmed], "completed")} sessionRole={sessionRole} />);
+	expect(screen.getByRole("article", { name: "From Keyboard review · Processed" })).toBeVisible();
+	expect([...document.querySelectorAll("article time")].map(node => node.getAttribute("datetime"))).toEqual([queuedAt, processedAt]);
+});
+
 it.each(["sent", "failed", "unconfirmed", "unknown", "recorded"] as const)("renders outgoing %s using only its own boundary", (state) => {
 	const p = presentation("outgoing", state); p.delivery.processedAt = queuedAt; p.delivery.recordedAt = processedAt;
 	render(<MessageRow id="outgoing" text="Check focus" presentation={p} diagnostic={state === "failed" ? "Recipient locked" : undefined} />);

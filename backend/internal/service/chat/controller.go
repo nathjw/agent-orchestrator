@@ -81,6 +81,7 @@ type Store interface {
 	AppendReviewRetryUserMessage(ctx context.Context, conversationID string, session domain.SessionID, reviewID, generation string, msg domain.ConversationMessage, turnID, retryOfTurnID string, now time.Time) (bool, error)
 	MarkTurnDispatching(ctx context.Context, turnID string) error
 	RecordProviderInput(ctx context.Context, turnID, text string) error
+	RecordDeferredInputReceipt(ctx context.Context, conversationID, providerTurnID string, at time.Time) error
 	BindTurnToProvider(ctx context.Context, turnID, providerTurnID string, now time.Time) error
 	SettleTurn(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, usageLimitResetsAt time.Time, now time.Time) error
@@ -3379,6 +3380,9 @@ func (c *Controller) archive(ctx context.Context, event ports.ChatEvent, project
 		}
 	}
 	record["diff"] = event.Diff
+	if !event.InputConfirmedAt.IsZero() {
+		record["inputConfirmedAt"] = event.InputConfirmedAt
+	}
 	dropEmptyArchiveFields(record)
 	if event.Input != nil {
 		record["input"] = event.Input
@@ -3506,6 +3510,14 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			message = event.Err.Error()
 		}
 		state := settledTurnState(event)
+		// Commit the prompt receipt and settlement together, before acknowledging
+		// a persistent host. Generic completions and imported history lack it.
+		if !event.InputConfirmedAt.IsZero() && state == domain.TurnStateCompleted && event.Err == nil &&
+			(event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()) {
+			if err := c.store.RecordDeferredInputReceipt(ctx, c.conversation.ID, event.ProviderTurnID, event.InputConfirmedAt); err != nil {
+				return fmt.Errorf("record prompt confirmation: %w", err)
+			}
+		}
 		failureCode := event.FailureCode
 		// Every driver reports a refused login as ErrChatAuthRequired, so the turn
 		// carries one code the chat can offer a sign-in for, whatever the agent.

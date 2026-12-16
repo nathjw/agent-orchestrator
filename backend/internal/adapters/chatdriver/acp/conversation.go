@@ -902,6 +902,7 @@ func (c *conversation) finishPrompt(
 	resp acpsdk.PromptResponse,
 	err error,
 ) {
+	respondedAt := time.Now().UTC()
 	eventID := hostResultEventID(resp, err)
 	// A transport error may win the race with watchConnection. The host still
 	// owns this prompt; its journal, not an SDK disconnect, supplies the outcome.
@@ -916,6 +917,7 @@ func (c *conversation) finishPrompt(
 	c.settlingTurn = turnID
 	interrupt := c.interrupt
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
+	activePrompt := turnID != "" && c.activeTurn == turnID && !isCompaction
 	compactionFailure := c.compactionFailure
 	answered := len(c.messages) > 0 || len(c.tools) > 0
 	// "" when the turn started before this controller (a reattached durable
@@ -1037,9 +1039,16 @@ func (c *conversation) finishPrompt(
 		c.terminalEventID = eventID
 		c.mu.Unlock()
 	}
+	// Only the correlated session/prompt reply confirms admission. ACP also
+	// returns end_turn for some provider failures, classified above.
+	var confirmedAt time.Time
+	if activePrompt && err == nil && turnErr == nil && state == domain.TurnStateCompleted && !interruptedLocally {
+		confirmedAt = respondedAt
+	}
 	c.emit(ports.ChatEvent{
 		Kind: ports.ChatEventTurnCompleted, ProviderEventID: eventID,
-		ProviderTurnID: turnID, TurnState: state, FailureCode: failureCode, Err: turnErr,
+		InputConfirmedAt: confirmedAt,
+		ProviderTurnID:   turnID, TurnState: state, FailureCode: failureCode, Err: turnErr,
 		UsageLimitResetsAt: usageLimitResetsAt,
 	})
 	// Release the turn before announcing readiness, not after. A consumer that

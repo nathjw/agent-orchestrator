@@ -1495,6 +1495,9 @@ func TestACPDriverDefersPromptUntilDurableTurnBinding(t *testing.T) {
 		event := nextEvent(t, conversation.Events())
 		if event.Kind == ports.ChatEventTurnCompleted {
 			completed = true
+			if event.InputConfirmedAt.IsZero() || event.ProviderTurnID != ref.ProviderTurnID {
+				t.Fatalf("missing prompt confirmation for %q: %+v", ref.ProviderTurnID, event)
+			}
 			if event.TurnState != domain.TurnStateCompleted {
 				t.Fatalf("turn state = %q", event.TurnState)
 			}
@@ -1607,6 +1610,9 @@ waitForCompletion:
 	for {
 		event := nextEvent(t, conversation.Events())
 		if event.Kind == ports.ChatEventTurnCompleted {
+			if !event.InputConfirmedAt.IsZero() {
+				t.Fatal("interruption confirmed input")
+			}
 			if event.TurnState != domain.TurnStateInterrupted {
 				t.Fatalf("turn state = %q, want interrupted", event.TurnState)
 			}
@@ -4642,6 +4648,9 @@ func TestACPCompactionExecutesPromptAndEmitsCompactedEvent(t *testing.T) {
 			compactedEvent = &ev
 		}
 		if ev.Kind == ports.ChatEventTurnCompleted {
+			if !ev.InputConfirmedAt.IsZero() {
+				t.Fatal("compaction confirmed input")
+			}
 			break
 		}
 	}

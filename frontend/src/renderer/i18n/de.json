@@ -4259,6 +4259,7 @@
 	"chat.messageRow.from": "Von",
 	"chat.messageRow.to": "An",
 	"chat.messageRow.daemon": "Orchestrator-Daemon",
+	"chat.messageRow.confirming": "Bestätigung ausstehend",
 	"chat.messageRow.pending": "Zustellung ausstehend",
 	"chat.messageRow.projectOrchestrator": "Projekt-Orchestrator",
 	"chat.messageRow.unknownRecipient": "Empfänger nicht erfasst",

@@ -32,6 +32,28 @@ func (q *Queries) RecordConversationInputReceipt(ctx context.Context, arg Record
 	return err
 }
 
+const recordDeferredInputReceipt = `-- name: RecordDeferredInputReceipt :exec
+INSERT INTO conversation_input_receipts (turn_id, provider_turn_id, accepted_at)
+SELECT t.id, t.provider_turn_id, ?1 FROM conversation_turns t
+WHERE t.conversation_id = ?2
+  AND t.provider_turn_id = ?3 AND t.provider_turn_id <> ''
+  AND t.state = 'running' AND t.provider_input_text <> ''
+ON CONFLICT(turn_id) DO NOTHING
+`
+
+type RecordDeferredInputReceiptParams struct {
+	AcceptedAt     time.Time
+	ConversationID string
+	ProviderTurnID string
+}
+
+// A successful prompt response belongs to the unique live provider binding.
+// Never turn an adopted or historical turn into an input receipt.
+func (q *Queries) RecordDeferredInputReceipt(ctx context.Context, arg RecordDeferredInputReceiptParams) error {
+	_, err := q.db.ExecContext(ctx, recordDeferredInputReceipt, arg.AcceptedAt, arg.ConversationID, arg.ProviderTurnID)
+	return err
+}
+
 const selectActivitySteerEvidence = `-- name: SelectActivitySteerEvidence :many
 SELECT a.id AS activity_id, sd.state, sd.created_at, sd.settled_at,
        source_message.created_at AS source_queued_at
@@ -93,6 +115,12 @@ func (q *Queries) SelectActivitySteerEvidence(ctx context.Context, arg SelectAct
 
 const selectMessageDeliveryEvidence = `-- name: SelectMessageDeliveryEvidence :many
 SELECT m.id, t.state, m.created_at AS queued_at, t.started_at, t.completed_at,
+       CASE
+           WHEN t.promoted_to_turn_id IS NULL AND t.state = 'running'
+               AND t.provider_turn_id <> '' AND t.provider_input_text <> '' THEN 1
+           WHEN t.batch_delivery_kind = 'drain' AND carrier.state = 'running'
+               AND carrier.provider_turn_id <> '' AND carrier.provider_input_text <> '' THEN 1
+           ELSE 0 END AS input_pending,
        t.promoted_to_turn_id, t.batch_delivery_kind, t.batch_delivery_steer_id,
        receipt.accepted_at,
        steer.created_at AS steer_accepted_at,
@@ -123,6 +151,7 @@ type SelectMessageDeliveryEvidenceRow struct {
 	QueuedAt             time.Time
 	StartedAt            sql.NullTime
 	CompletedAt          sql.NullTime
+	InputPending         int64
 	PromotedToTurnID     sql.NullString
 	BatchDeliveryKind    string
 	BatchDeliverySteerID string
@@ -150,6 +179,7 @@ func (q *Queries) SelectMessageDeliveryEvidence(ctx context.Context, arg SelectM
 			&i.QueuedAt,
 			&i.StartedAt,
 			&i.CompletedAt,
+			&i.InputPending,
 			&i.PromotedToTurnID,
 			&i.BatchDeliveryKind,
 			&i.BatchDeliverySteerID,

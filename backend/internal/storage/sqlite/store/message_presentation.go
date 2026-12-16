@@ -19,6 +19,14 @@ func (s *Store) RecordConversationInputReceipt(ctx context.Context, turnID, prov
 	return q.RecordConversationInputReceipt(ctx, gen.RecordConversationInputReceiptParams{TurnID: turnID, ProviderTurnID: providerTurnID, AcceptedAt: at})
 }
 
+func (s *Store) RecordDeferredInputReceipt(ctx context.Context, conversationID, providerTurnID string, at time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	return q.RecordDeferredInputReceipt(ctx, gen.RecordDeferredInputReceiptParams{
+		ConversationID: conversationID, ProviderTurnID: providerTurnID, AcceptedAt: at,
+	})
+}
+
 // projectMessages adds at most three indexed batch reads to a bounded timeline page.
 // It uses only the page's source IDs, never current names or live controllers.
 func (s *Store) projectMessages(ctx context.Context, snapshot *ConversationSnapshot) error {
@@ -140,6 +148,10 @@ func messageDelivery(f gen.SelectMessageDeliveryEvidenceRow) domain.MessageDeliv
 	}
 	if f.AcceptedAt.Valid {
 		d.State, d.ProcessedAt, d.Evidence = "processed", nullTimePointer(f.AcceptedAt), "provider_input_receipt"
+		return d
+	}
+	if f.InputPending != 0 {
+		d.State, d.Evidence = "unconfirmed", "provider_input_pending"
 		return d
 	}
 	// An outcome is never evidence of acceptance or rejection. Failed sends can

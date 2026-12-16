@@ -55,14 +55,14 @@ exact timestamp; “delivery unconfirmed” when admission itself is uncertain.
 | State / time | Exact provenance |
 | --- | --- |
 | Incoming `queued` / `queuedAt` | Source user message's immutable `created_at` (persisted at enqueue); turn `requested_at` is mutable queue order and is never an enqueue clock. Remains queued while that exact source is waiting, even when an earlier requested response completed. |
-| Incoming `processed` / `processedAt` | New immutable provider input receipt after an eager `SendTurn` successfully returns; captured independently of turn start. |
+| Incoming `processed` / `processedAt` | Immutable input receipt after a successful eager `SendTurn` or on observing a successful ACP response to the exact `session/prompt` request. |
 | Incoming accepted steer `processed` / `processedAt` | Exact steer delivery `settled_at`; accepted unkeyed/promoted steer activity's creation time when no keyed receipt exists. Such activities are written only after acceptance. Keyed `created_at` supplies the steer enqueue/reservation time. |
 | Batched incoming / both times | Original source user message's `created_at`; follow `deliveredWithTurnId` for a drain receipt or `steerActivityId` for an accepted steer receipt. The carrier can be outside the page. Source completion alone proves nothing. |
 | Outgoing `sent` / `sentAt` | Exact outgoing activity's confirmed `acceptedAt`, normalized from SQLite/RFC3339 representation. No recipient processing state/time is exposed. |
 | Passive `recorded` / `recordedAt` | Incoming passive activity creation, or outgoing recorded fact. Never provider input and never a wake. |
 | `cancelled` | Source queue cancellation without an acceptance receipt, or explicit outgoing cancellation. No invented delivery time. |
 | `failed` | Explicit outgoing failure or definite steer rejection. Ordinary failed turns may have crossed the boundary and stay unconfirmed without a receipt. |
-| `unconfirmed` | Reserved/uncertain outgoing delivery, pending outbox, started/ended incoming turn without receipt, or missing batch-carrier acceptance. |
+| `unconfirmed` | Reserved/uncertain outgoing delivery, pending outbox, started/ended incoming turn without receipt, or missing batch-carrier acceptance. A bound running input or drain carrier awaiting its receipt has `evidence=provider_input_pending` and displays “Awaiting confirmation”. |
 | `unknown` | Missing source evidence or unrecognized outgoing state. |
 
 Processed means recorded inclusion in agent input, not understanding, obedience,
@@ -78,11 +78,13 @@ outcome changes delivery of its later callback.
 ## Provider and history limits
 
 Codex's eager send response establishes admission. ACP's deferred `SendTurn`,
-local provider binding and synthetic turn-start event occur before remote prompt
-acceptance; they do not create receipts. Such input remains unconfirmed in this
-projection unless an exact accepted steer supplies evidence. This deliberately
-preserves supported/unsupported evidence differences. No historical binding,
-import, native prompt, turn completion or reconnect is backfilled as admission.
+local binding and synthetic start precede remote prompt acceptance. Claude Code
+and other ACP providers keep the prompt request open while working. The daemon
+records when it observes the successful reply, which can be later than the first
+visible output. A persistent host can replay that exact reply after reconnect.
+Errors, cancellation and compaction supply no prompt receipt. Without a receipt,
+the warning returns when the prompt ends. Generic turn completion, historical
+bindings, imports and reconnect alone never establish admission.
 Old/native records without structured metadata remain ordinary timeline history.
 
 The new receipt table is keyed by AO turn ID and verified provider turn ID.

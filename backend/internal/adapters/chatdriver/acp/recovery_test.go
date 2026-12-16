@@ -80,7 +80,7 @@ func TestPersistentACPReplayBackpressure(t *testing.T) {
 	for {
 		event := nextEvent(t, conv.Events())
 		if event.Kind == ports.ChatEventTurnCompleted {
-			if event.ProviderTurnID != "durable-turn" || event.ProviderEventID != "terminal" || event.TurnState != domain.TurnStateCompleted {
+			if event.ProviderTurnID != "durable-turn" || event.ProviderEventID != "terminal" || event.TurnState != domain.TurnStateCompleted || event.InputConfirmedAt.IsZero() {
 				t.Fatalf("terminal event: %+v", event)
 			}
 			break

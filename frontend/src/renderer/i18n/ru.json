@@ -4470,6 +4470,7 @@
 	"chat.messageRow.from": "От",
 	"chat.messageRow.to": "Кому",
 	"chat.messageRow.daemon": "Демон Orchestrator",
+	"chat.messageRow.confirming": "Ожидается подтверждение",
 	"chat.messageRow.pending": "Ожидает доставки",
 	"chat.messageRow.projectOrchestrator": "Оркестратор проекта",
 	"chat.messageRow.unknownRecipient": "Получатель не записан",

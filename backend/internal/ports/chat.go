@@ -1147,6 +1147,9 @@ type ChatEvent struct {
 
 	// TurnState is set on turn.completed.
 	TurnState domain.TurnState
+	// InputConfirmedAt records when a deferred provider's exact prompt response
+	// confirmed input. A turn lifecycle event alone carries no such evidence.
+	InputConfirmedAt time.Time
 	// FailureCode is set only when an adapter recognizes a specific failed-turn cause.
 	FailureCode        domain.ConversationFailureCode
 	UsageLimitResetsAt time.Time
