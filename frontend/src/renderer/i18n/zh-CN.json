@@ -4241,6 +4241,7 @@
 	"chat.messageRow.from": "来自",
 	"chat.messageRow.to": "发给",
 	"chat.messageRow.daemon": "Orchestrator 守护进程",
+	"chat.messageRow.confirming": "等待确认",
 	"chat.messageRow.pending": "等待投递",
 	"chat.messageRow.projectOrchestrator": "项目编排器",
 	"chat.messageRow.unknownRecipient": "未记录收件人",

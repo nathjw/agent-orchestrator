@@ -5,11 +5,27 @@ WHERE t.id = sqlc.arg(turn_id) AND t.provider_turn_id = sqlc.arg(provider_turn_i
   AND t.provider_turn_id <> ''
 ON CONFLICT(turn_id) DO NOTHING;
 
+-- name: RecordDeferredInputReceipt :exec
+-- A successful prompt response belongs to the unique live provider binding.
+-- Never turn an adopted or historical turn into an input receipt.
+INSERT INTO conversation_input_receipts (turn_id, provider_turn_id, accepted_at)
+SELECT t.id, t.provider_turn_id, sqlc.arg(accepted_at) FROM conversation_turns t
+WHERE t.conversation_id = sqlc.arg(conversation_id)
+  AND t.provider_turn_id = sqlc.arg(provider_turn_id) AND t.provider_turn_id <> ''
+  AND t.state = 'running' AND t.provider_input_text <> ''
+ON CONFLICT(turn_id) DO NOTHING;
+
 -- name: SelectMessageDeliveryEvidence :many
 -- Only page-owned messages. Carrier/receipt lookup is indexed even when the
 -- carrier lies beyond this page. A source's completion never proves admission.
 -- Message creation is immutable enqueue evidence; requested_at encodes mutable queue order.
 SELECT m.id, t.state, m.created_at AS queued_at, t.started_at, t.completed_at,
+       CASE
+           WHEN t.promoted_to_turn_id IS NULL AND t.state = 'running'
+               AND t.provider_turn_id <> '' AND t.provider_input_text <> '' THEN 1
+           WHEN t.batch_delivery_kind = 'drain' AND carrier.state = 'running'
+               AND carrier.provider_turn_id <> '' AND carrier.provider_input_text <> '' THEN 1
+           ELSE 0 END AS input_pending,
        t.promoted_to_turn_id, t.batch_delivery_kind, t.batch_delivery_steer_id,
        receipt.accepted_at,
        steer.created_at AS steer_accepted_at,

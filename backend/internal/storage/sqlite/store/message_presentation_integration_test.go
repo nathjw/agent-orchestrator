@@ -226,6 +226,64 @@ func TestPresentationPromotedSteerKeepsSourceQueueTime(t *testing.T) {
 	t.Fatal("missing steer")
 }
 
+func TestDeferredReceiptPreservesAnnotationsOnHumanCarrierAndReply(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := t.Context()
+	inputs := []domain.ConversationMessage{
+		{ID: "prompt", Origin: domain.MessageOriginHuman, Text: "Review this"},
+		{ID: "agent", Origin: domain.MessageOriginAutomation, Text: "Check this too",
+			MessageMetadata: domain.NewMessageMetadata(domain.MessageSourceAgent, "agent", domain.MessagePurpose{}, domain.MessageIdentity{Kind: "session", SessionID: "sender"})},
+		{ID: "result", Origin: domain.MessageOriginAutomation, Text: "Follow-up",
+			MessageMetadata: domain.NewMessageMetadata(domain.MessageSourceResult, "result", domain.MessagePurpose{}, domain.DaemonMessageIdentity())},
+	}
+	for i, input := range inputs {
+		if _, err := s.AppendUserMessage(ctx, conversation, session, "gen-1", input, input.ID, histClock.Add(time.Duration(i)*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := histClock.Add(time.Minute)
+	if _, err := s.ClaimQueuedBatch(ctx, conversation, true, 0, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordProviderInput(ctx, "prompt", "Review this\nCheck this too\nFollow-up"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.BindTurnToProvider(ctx, "prompt", "provider", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteQueuedBatch(ctx, conversation, []string{"agent", "result"}, "provider", "", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SettleAssistantMessage(ctx, conversation, "item", "provider", "Done", "reply", at); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []domain.ConversationMessage {
+		t.Helper()
+		rows, err := s.LoadConversationSnapshot(ctx, conversation)
+		if err != nil || len(rows.Messages) != 4 {
+			t.Fatalf("messages=%d err=%v", len(rows.Messages), err)
+		}
+		return rows.Messages
+	}
+	before := read()
+	confirmed := at.Add(time.Minute)
+	if err := s.RecordDeferredInputReceipt(ctx, conversation, "provider", confirmed); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range read() {
+		old := before[i]
+		if m.ID == "prompt" || m.ID == "reply" {
+			if m.Revision != old.Revision || !m.UpdatedAt.Equal(old.UpdatedAt) {
+				t.Errorf("%s changed from revision %d at %v to %d at %v", m.ID, old.Revision, old.UpdatedAt, m.Revision, m.UpdatedAt)
+			}
+			continue
+		}
+		if m.Revision != old.Revision+1 || !m.UpdatedAt.Equal(confirmed) || m.Presentation == nil || m.Presentation.Delivery.State != "processed" {
+			t.Errorf("missing delivery update for %s: %+v", m.ID, m)
+		}
+	}
+}
+
 func TestPresentationReceiptSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	s, err := sqlitetest.Open(dir)

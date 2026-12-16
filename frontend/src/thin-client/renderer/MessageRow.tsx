@@ -59,7 +59,8 @@ export function MessageRow(props: MessageRowProps) {
 	const knownState = ["queued", "processed", "sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? delivery.state : "unknown";
 	const state = outgoing && !["sent", "recorded", "failed", "cancelled", "unconfirmed", "unknown"].includes(delivery.state) ? "unconfirmed" : knownState;
 	const pending = outgoing && state === "unconfirmed" && props.pendingDelivery;
-	const deliveryStatus = t(pending ? "chat.messageRow.pending" : state === "failed" && outgoing ? "chat.messageRow.failedSend" : `chat.messageRow.${state}` as "chat.messageRow.unknown");
+	const confirming = !outgoing && !batch && state === "unconfirmed" && p?.delivery.evidence === "provider_input_pending";
+	const deliveryStatus = t(confirming ? "chat.messageRow.confirming" : pending ? "chat.messageRow.pending" : state === "failed" && outgoing ? "chat.messageRow.failedSend" : `chat.messageRow.${state}` as "chat.messageRow.unknown");
 	const status = batch ? ["unknown", "unconfirmed"].includes(state) ? t("chat.messageRow.batch") : t("chat.messageRow.batchStatus", { status: deliveryStatus }) : deliveryStatus;
 	const direction = t(outgoing ? "chat.messageRow.to" : "chat.messageRow.from");
 	const intent = metadata?.intent ?? (props.progress ? "progress" : "unknown");
@@ -67,7 +68,7 @@ export function MessageRow(props: MessageRowProps) {
 	const intentKey = Object.hasOwn(intentKeys, intent) ? intentKeys[intent as keyof typeof intentKeys] : "message";
 	const label = `${direction} ${name} · ${status}`;
 	const specialized = props.intentContent ?? (props.progress && !metadata ? { text: props.text } : messageIntent(props.text, metadata, props.legacyState));
-	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !batch) || intent === "decision_request";
+	const attention = (!props.superseded && specialized.attention) || ["failed", "cancelled"].includes(state) || (state === "unconfirmed" && !pending && !confirming && !batch) || intent === "decision_request";
 	const text = props.text;
 	// Questions stay visible even when a sender supplied a less useful summary.
 	const excerpt = props.reportProjectionMissing ? text : specialized.text;

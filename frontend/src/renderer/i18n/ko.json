@@ -4259,6 +4259,7 @@
 	"chat.messageRow.from": "보낸 사람",
 	"chat.messageRow.to": "받는 사람",
 	"chat.messageRow.daemon": "Orchestrator 데몬",
+	"chat.messageRow.confirming": "확인 대기 중",
 	"chat.messageRow.pending": "전달 대기 중",
 	"chat.messageRow.projectOrchestrator": "프로젝트 오케스트레이터",
 	"chat.messageRow.unknownRecipient": "수신자 기록 없음",
