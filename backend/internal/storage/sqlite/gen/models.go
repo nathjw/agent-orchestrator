@@ -254,6 +254,11 @@ type ConversationBranch struct {
 	TransferManifest       string
 }
 
+type ConversationDeliveryInput struct {
+	ID     string
+	TurnID sql.NullString
+}
+
 type ConversationEditDelivery struct {
 	ConversationID      string
 	ClientMessageID     string

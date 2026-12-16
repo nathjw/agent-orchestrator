@@ -89,9 +89,11 @@ Old/native records without structured metadata remain ordinary timeline history.
 
 The new receipt table is keyed by AO turn ID and verified provider turn ID.
 Recording is first-write-wins, survives restart, and never retries provider input
-when persistence fails. A receipt invalidates affected source message revisions
-through SQLite triggers, whether the carrier receipt arrives before or after
-the drain links. Linking failures leave the carrier receipt intact and do not
+when persistence fails. SQLite triggers update revisions only for inputs with
+a delivery presentation, whether the receipt arrives before or after the drain
+links. Ordinary prompts and assistant replies retain their annotation revisions
+and timestamps even when the prompt carries other agents' messages.
+Linking failures leave the carrier receipt intact and do not
 invent follower acceptance. Retried turns have separate identities and receipts.
 
 ## Read bounds
