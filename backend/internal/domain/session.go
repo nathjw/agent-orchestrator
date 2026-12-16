@@ -498,8 +498,8 @@ type SessionRecord struct {
 	AutoInjectReview   bool              `json:"autoInjectReview"`
 	AutoInjectCI       bool              `json:"autoInjectCI"`
 	OutputType         SessionOutputType `json:"outputType" enum:"none,pr,artifact,pr_artifact"`
-	// RequestedOutput is the deliverable requested at spawn. It is fixed after
-	// insertion so restore and agent switching rebuild the same worker prompt.
+	// RequestedOutput preserves the spawn preference across restores and agent
+	// switches. Switching from Planning to Implementation clears it.
 	RequestedOutput RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,plan,exploration,work_proposals"`
 	Metadata        SessionMetadata `json:"-"`
 	// CleanupGeneration is a monotonic counter bumped each time the session is

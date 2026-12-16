@@ -608,3 +608,78 @@ func interruptStoppedTask(ctx context.Context, q *gen.Queries, taskID domain.Ses
 	}
 	return nil
 }
+
+// SwitchToImplementation starts a fresh delivery cycle in the same checkout.
+// Generic session writes still cannot change task type. Queue admission owns
+// the saved workflow for its lead, including while the lead is being bound.
+func (s *Store) SwitchToImplementation(ctx context.Context, id domain.SessionID, revision int64) error {
+	scoped, release, err := s.TryAcquireTaskMutation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return s.taskWrite(scoped, id, func(ctx context.Context, q *gen.Queries) error {
+		rec, err := q.GetSession(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ports.ErrSessionNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if rec.Kind != domain.KindWorker || rec.TaskParentID.Valid || rec.TaskType != string(domain.TaskPlanning) {
+			return domain.ErrTaskTypeIneligible
+		}
+		task, err := q.GetTaskWorkflow(ctx, id)
+		if err != nil {
+			return err
+		}
+		if task.Revision != revision {
+			return domain.ErrTaskChanged
+		}
+		if rec.IsTerminated {
+			return domain.ErrTaskExecutionClosed
+		}
+		if err := requireTaskExecution(ctx, q, id); err != nil {
+			return err
+		}
+		if _, err := q.FindWorkQueueItemForSession(ctx, id); err == nil {
+			return domain.ErrWorkQueueConflict
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		busy, err := q.TaskMembersBusyForWorkflowChange(ctx, id)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return domain.ErrTaskUnsettled
+		}
+		unsettled, err := taskHasUnsettledWork(ctx, q, id)
+		if err != nil {
+			return err
+		}
+		if unsettled {
+			return domain.ErrTaskUnsettled
+		}
+		// Never activate a previously masked opt-in as a side effect.
+		merge, err := q.GetTaskAutoMerge(ctx, task.TaskID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if merge.Enabled {
+			if err := q.SetTaskAutoMerge(ctx, gen.SetTaskAutoMergeParams{TaskID: task.TaskID, State: "off", Reason: "Daemon Auto Merge is off"}); err != nil {
+				return err
+			}
+		}
+		now := time.Now().UTC()
+		_, err = q.UpdateTaskWorkflow(ctx, gen.UpdateTaskWorkflowParams{
+			TaskID: task.TaskID, ExpectedRevision: revision, Lifecycle: task.Lifecycle,
+			PreviousLifecycle: task.PreviousLifecycle, Epoch: task.Epoch + 1,
+			DeliveryAfter: sql.NullTime{Time: now, Valid: true}, UpdatedAt: now,
+		})
+		if err != nil {
+			return err
+		}
+		return q.SwitchPlanningTaskToImplementation(ctx, gen.SwitchPlanningTaskToImplementationParams{TaskID: id, Now: now})
+	})
+}

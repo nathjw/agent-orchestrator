@@ -7,9 +7,9 @@ import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
 import type { TaskWorkflow } from "../lib/task-presentation";
 import { sessionUiKey } from "../lib/hosts";
-const api=vi.hoisted(()=>({get:vi.fn(),host:vi.fn()}));
+const api=vi.hoisted(()=>({get:vi.fn(),post:vi.fn(),host:vi.fn()}));
 vi.mock("../hooks/useHostConnection",()=>({useConnectedHosts:()=>["host-a","host-b"]}));
-vi.mock("../lib/host-clients",()=>({connectionRevisionForHost:()=>1,clientForSessionHost:(host:string)=>{api.host(host);return {GET:api.get};}}));
+vi.mock("../lib/host-clients",()=>({connectionRevisionForHost:()=>1,clientForSessionHost:(host:string)=>{api.host(host);return {GET:api.get,POST:api.post};}}));
 vi.mock("@tanstack/react-router",()=>({Link:({to,params,search,...props}:ComponentProps<"a"> & {to:string;params:Record<string,string>;search?:{item:string}})=><a {...props} href={to.replace(/\$(\w+)/g,(_,key)=>encodeURIComponent(params[key]))+(search?`?item=${search.item}`:"")}/>}));
 vi.mock("../lib/use-artifact-reference",async importOriginal=>({...await importOriginal<typeof import("../lib/use-artifact-reference")>(),useReferenceConnection:()=>"https://host.test"}));
 const session={id:"planner",hostId:"host-a",workspaceId:"project",taskType:"planning",status:"idle"} as WorkspaceSession;
@@ -59,4 +59,78 @@ it.each(["deleted", "missing identity"])("does not open a replacement artifact w
  await screen.findByText(/Artifact unavailable/);
  expect(screen.queryByRole("link",{name:"plan.md"})).toBeNull();
  view.unmount();cache.clear();
+});
+
+it("confirms a one-way change on the selected host and refreshes the workflow and session list", async () => {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const invalidate = vi.spyOn(cache, "invalidateQueries");
+	const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+	const planner = { ...session, title: "Design", kind: "worker", taskLifecycle: "open" } as WorkspaceSession;
+	const view = render(<QueryClientProvider client={cache}><PlanningResults session={planner} /></QueryClientProvider>);
+	try {
+		await screen.findByText("Output ready");
+		const button = screen.getByRole("button", { name: "Switch to Implementation" });
+		fireEvent.click(button);
+		expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Design"));
+		expect(api.post).not.toHaveBeenCalled();
+
+		const switched = { ...task, epoch: 2, revision: 8, outputReady: false, planningResults: [] };
+		api.get.mockResolvedValueOnce({ data: { task: { ...task, revision: 7 } } });
+		api.post.mockResolvedValueOnce({ data: { task: switched } });
+		fireEvent.click(button);
+		await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workflow/implement", {
+			params: { path: { sessionId: "planner" } }, body: { expectedRevision: 7 },
+		}));
+		expect(api.host).toHaveBeenLastCalledWith("host-a");
+		expect(cache.getQueryData(["task-workflow", "host-a", "planner"])).toEqual(switched);
+		expect(cache.getQueryData(["task-results", "host-a", "planner"])).toEqual(switched);
+		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "host-a"] });
+	} finally {
+		confirm.mockRestore();
+		view.unmount();
+		cache.clear();
+	}
+});
+
+it("limits the action to open planning leads and disables it during work", async () => {
+	const cache = new QueryClient();
+	const inspector = (overrides: Partial<WorkspaceSession>) => (
+		<QueryClientProvider client={cache}>
+			<PlanningResults session={{ ...session, kind: "worker", taskLifecycle: "open", ...overrides }} />
+		</QueryClientProvider>
+	);
+	const view = render(inspector({ hasActiveTaskAgent: true }));
+	await screen.findByText("Output ready");
+	const button = () => screen.queryByRole("button", { name: "Switch to Implementation" });
+	expect(button()).toBeDisabled();
+	view.rerender(inspector({ taskLifecycle: "on_hold" }));
+	expect(button()).toBeNull();
+	view.rerender(inspector({ taskParentId: "lead" }));
+	expect(button()).toBeNull();
+	view.rerender(inspector({ taskType: "implementation" }));
+	expect(button()).toBeNull();
+	view.unmount();
+	cache.clear();
+});
+
+it("keeps Planning visible when a workflow change conflicts", async () => {
+	const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+	const toast = vi.spyOn(useUiStore.getState(), "showGlobalToast");
+	api.post.mockResolvedValueOnce({ error: { code: "TASK_CHANGED", message: "Task changed" } });
+	const view = render(<QueryClientProvider client={cache}>
+		<PlanningResults session={{ ...session, title: "Design", kind: "worker", taskLifecycle: "open" }} />
+	</QueryClientProvider>);
+	try {
+		await screen.findByText("Output ready");
+		fireEvent.click(screen.getByRole("button", { name: "Switch to Implementation" }));
+		await waitFor(() => expect(toast).toHaveBeenCalledWith("Could not switch to Implementation", "Task changed", "error"));
+		expect(screen.getByText("Output ready")).toBeVisible();
+		expect(cache.getQueryData(["task-results", "host-a", "planner"])).toBeUndefined();
+	} finally {
+		confirm.mockRestore();
+		toast.mockRestore();
+		view.unmount();
+		cache.clear();
+	}
 });

@@ -173,3 +173,15 @@ WHERE m.operation_id=(SELECT op.id FROM task_operations op
  AND EXISTS(SELECT 1 FROM task_operation_members stopped WHERE stopped.operation_id=op.id AND stopped.stopped=1)
  ORDER BY op.created_at DESC,op.id DESC LIMIT 1) AND m.stopped=1
 ORDER BY m.session_id;
+
+-- name: TaskMembersBusyForWorkflowChange :one
+SELECT EXISTS (
+ SELECT 1 FROM sessions WHERE (id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id))
+ AND (is_task_preparation OR provision_state='provisioning' OR activity_state NOT IN ('idle','waiting_input','exited')
+  OR task_agent_stop_pending OR task_agent_locked)
+);
+
+-- name: SwitchPlanningTaskToImplementation :exec
+UPDATE sessions SET task_type='implementation', requested_output='',
+ auto_review_enabled=0, auto_inject_ci=0, auto_inject_review=0, updated_at=sqlc.arg(now)
+WHERE id=sqlc.arg(task_id) OR task_parent_id=sqlc.arg(task_id);

@@ -15,7 +15,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 	var requestID, reason, summary string
 	var artifacts, artifactSources, responses, proposals []string
 	var revision int64
-	cmd := &cobra.Command{Use: "workflow <id> [hold|release_hold|complete|archive|stop_and_archive|reopen|restore|recover|deliver]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "workflow <id> [hold|release_hold|complete|archive|stop_and_archive|reopen|restore|recover|deliver|implement]", Short: "Read or transition the durable task lifecycle", Args: func(cmd *cobra.Command, args []string) error {
 		if err := cobra.RangeArgs(1, 2)(cmd, args); err != nil {
 			return usageError{err}
 		}
@@ -30,7 +30,7 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		if len(args) > 1 {
 			action = args[1]
 		}
-		if action != "" && action != "recover" && action != "deliver" {
+		if action != "" && action != "recover" && action != "deliver" && action != "implement" {
 			switch domain.TaskCommand(action) {
 			case domain.TaskHold, domain.TaskReleaseHold, domain.TaskComplete, domain.TaskArchive, domain.TaskStopAndArchive, domain.TaskReopen, domain.TaskRestore:
 			default:
@@ -45,6 +45,9 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 		}
 		if reason != "" && reason != "accepted" && reason != "prs_settled" {
 			return taskWorkflowUsageError("unknown completion reason %q", reason)
+		}
+		if action == "implement" && cmd.Flags().Changed("revision") && revision < 1 {
+			return taskWorkflowUsageError("implement requires a positive revision")
 		}
 		if revision < 0 {
 			return taskWorkflowUsageError("revision must be nonnegative")
@@ -68,6 +71,13 @@ func newSessionWorkflowCommand(c *commandContext) *cobra.Command {
 			return writeJSON(cmd.OutOrStdout(), result)
 		}
 		switch action {
+		case "implement":
+			if !cmd.Flags().Changed("revision") {
+				revision = result.Task.Revision
+			}
+			if err := c.postJSON(cmd.Context(), path+"/implement", map[string]int64{"expectedRevision": revision}, &result); err != nil {
+				return err
+			}
 		case "deliver":
 			if requestID == "" {
 				requestID = uuid.NewString()

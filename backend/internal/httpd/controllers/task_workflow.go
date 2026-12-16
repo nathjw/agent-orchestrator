@@ -125,3 +125,24 @@ func (c *SessionsController) reviewSettings(w http.ResponseWriter, r *http.Reque
 func (c *SessionsController) taskTypes(w http.ResponseWriter, r *http.Request) {
 	envelope.WriteJSON(w, http.StatusOK, TaskTypesResponse{Types: domain.TaskTypeOptions()})
 }
+
+func (c *SessionsController) switchToImplementation(w http.ResponseWriter, r *http.Request) {
+	var input SwitchToImplementationRequest
+	if err := decodeJSONStrict(r, &input); err != nil || input.ExpectedRevision < 1 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_TASK_REVISION", "A positive expected revision is required", nil)
+		return
+	}
+	svc, ok := c.Svc.(interface {
+		SwitchToImplementation(context.Context, domain.SessionID, int64) (domain.TaskWorkflow, error)
+	})
+	if !ok {
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "TASK_WORKFLOW_UNAVAILABLE", "Workflow changes are unavailable", nil)
+		return
+	}
+	task, err := svc.SwitchToImplementation(r.Context(), sessionID(r), input.ExpectedRevision)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, TaskWorkflowResponse{Task: task})
+}

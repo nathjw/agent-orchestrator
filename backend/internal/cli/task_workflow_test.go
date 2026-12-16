@@ -14,6 +14,7 @@ func TestSessionWorkflowRejectsInvalidCommandsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"demo-1", "unknown"}, {"demo-1", "complete"},
 		{"demo-1", "archive", "--revision", "-1"},
+		{"demo-1", "implement", "--revision", "0"},
 		{"demo-1", "archive", "--request-id", " "},
 		{"demo-1", "complete", "--reason", "guess"},
 		{"demo-1", "deliver", "--artifact-from", "child"},
@@ -81,5 +82,28 @@ func TestPlanningDeliveryCLIUsesExplicitReferences(t *testing.T) {
 	refs, ok := posted["references"].([]any)
 	if !ok || len(refs) != 3 || posted["requestId"] != "result-1" || posted["expectedRevision"] != float64(42) || !strings.Contains(out, `"outputReady": true`) {
 		t.Fatal(posted, out)
+	}
+}
+
+func TestSessionWorkflowImplement(t *testing.T) {
+	cfg := setConfigEnv(t)
+	var posted map[string]int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if r.URL.Path != "/api/v1/sessions/demo-1/workflow/implement" {
+				t.Error(r.URL.Path)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Error(err)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"task":{"taskId":"demo-1","lifecycle":"open","revision":42}}`)
+	}))
+	defer srv.Close()
+	writeRunFileFor(t, cfg, srv)
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "workflow", "demo-1", "implement")
+	if err != nil || posted["expectedRevision"] != 42 {
+		t.Fatal(posted, err)
 	}
 }

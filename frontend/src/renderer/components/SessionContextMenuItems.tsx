@@ -9,6 +9,7 @@ import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
+import { useSwitchToImplementation } from "../hooks/useSwitchToImplementation";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
@@ -73,6 +74,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const orchestratorEntries = useOrchestratorContextEntries(session);
  const navigate = useNavigate();
  const groups = useTaskGroups(session?.hostId ?? "", session?.workspaceId ?? "", canGroup(session));
+	const switchWorkflow = useSwitchToImplementation(session);
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -141,6 +143,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 
 	if (session.hostId && session.kind === "worker" && !session.taskParentId) {
+		if (switchWorkflow) entries.push({
+			kind: "item", id: "session-implement", icon: <Code2 aria-hidden="true" />, ...switchWorkflow,
+		});
 		const command = async (recover: boolean) => {
 			const client = clientForSessionHost(session.hostId);
 			const params = { path: { sessionId: session.id } };

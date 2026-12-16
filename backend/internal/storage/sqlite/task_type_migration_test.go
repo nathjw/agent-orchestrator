@@ -25,4 +25,6 @@ func TestTaskTypeUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM sessions WHERE task_type='planning'`, 1)
+	forkExec(t, db, `UPDATE sessions SET task_type='implementation' WHERE id='s'`)
+	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE session_id='s' AND event_type='session_updated' AND json_extract(payload,'$.taskType')='implementation'`, 1)
 }

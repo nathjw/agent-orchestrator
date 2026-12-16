@@ -609,6 +609,22 @@ func (q *Queries) SuppressStoppedTaskCallbacks(ctx context.Context, arg Suppress
 	return err
 }
 
+const switchPlanningTaskToImplementation = `-- name: SwitchPlanningTaskToImplementation :exec
+UPDATE sessions SET task_type='implementation', requested_output='',
+ auto_review_enabled=0, auto_inject_ci=0, auto_inject_review=0, updated_at=?1
+WHERE id=?2 OR task_parent_id=?2
+`
+
+type SwitchPlanningTaskToImplementationParams struct {
+	Now    time.Time
+	TaskID domain.SessionID
+}
+
+func (q *Queries) SwitchPlanningTaskToImplementation(ctx context.Context, arg SwitchPlanningTaskToImplementationParams) error {
+	_, err := q.db.ExecContext(ctx, switchPlanningTaskToImplementation, arg.Now, arg.TaskID)
+	return err
+}
+
 const taskGenerationStopConfirmed = `-- name: TaskGenerationStopConfirmed :one
 SELECT EXISTS (
  SELECT 1 FROM task_operation_members m JOIN task_operations o ON o.id=m.operation_id
@@ -669,6 +685,21 @@ func (q *Queries) TaskHoldOwnsCoordinationWork(ctx context.Context, requestID st
 	var held bool
 	err := row.Scan(&held)
 	return held, err
+}
+
+const taskMembersBusyForWorkflowChange = `-- name: TaskMembersBusyForWorkflowChange :one
+SELECT EXISTS (
+ SELECT 1 FROM sessions WHERE (id=?1 OR task_parent_id=?1)
+ AND (is_task_preparation OR provision_state='provisioning' OR activity_state NOT IN ('idle','waiting_input','exited')
+  OR task_agent_stop_pending OR task_agent_locked)
+)
+`
+
+func (q *Queries) TaskMembersBusyForWorkflowChange(ctx context.Context, taskID domain.SessionID) (bool, error) {
+	row := q.db.QueryRowContext(ctx, taskMembersBusyForWorkflowChange, taskID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const taskOperationMembersStopped = `-- name: TaskOperationMembersStopped :one

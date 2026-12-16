@@ -179,7 +179,7 @@ The CLI equivalents are `ao session workflow ID hold` and
 
 ## Saved task types
 
-Root tasks have a creation-only `taskType`: `implementation`, `planning`, or
+Root tasks have a saved `taskType` of `implementation`, `planning`, or
 `pr_review`. Omitted types, existing tasks and existing queue assignments use
 Implementation. The type is independent of role, harness, Chat/Terminal mode,
 approvals and requested or observed output. Additional task agents inherit the
@@ -199,7 +199,7 @@ To re-enable PR Review, set the source value to `true` in
 `backend/internal/domain/task_type.go` and rebuild the daemon.
 
 The New task composer and Work queue editor use the host’s workflow catalogue.
-Choose the workflow before launch; running tasks cannot be converted. Planning
+Choose the initial workflow before launch. Planning
 keeps the ordinary brief and offers an optional expected output: plan, exploration,
 artifact or work proposals. When enabled, PR Review requires a target URL or project PR number
 and a review brief, shows the requested reviewer settings, and defaults to
@@ -241,6 +241,28 @@ completion leaves the task open. Passive tracking and default archive on confirm
 merge do not schedule reviews.
 New heads do not reopen tasks or start implementation automation. Eligibility does
 not replace lifecycle, stop, lock, pause, cost or queue ownership checks.
+
+### Switch from Planning to Implementation
+
+When a plan turns into implementation work, choose **Switch to Implementation**
+from the task menu or under **Planning results** in the inspector. Confirm the
+one-way change on the main task. The human CLI equivalent is
+`ao session workflow SESSION implement`.
+
+Use an open Planning task with no pending work. Wait for all agents to finish
+their turns and resolve any holds or locks first. Queue tasks keep their admitted
+workflow. No plan delivery or acceptance is required to switch.
+
+The task and its agents keep their conversations, checkout, permissions and
+artifacts. Earlier results move to history. The planning output preference is
+cleared and only new PR settlements count toward automatic completion.
+For project tasks, implementation review and PR settings become available
+immediately. Auto Review, automatic fixes and Auto Merge stay off until enabled.
+
+Switching starts no work and grants no publication or merge authority. Send the
+agent the implementation scope when ready. A running agent keeps its original
+instructions until relaunched. Stop and resume it to reload the implementation
+instructions without creating a new task.
 
 ## Daemon Auto Merge
 
