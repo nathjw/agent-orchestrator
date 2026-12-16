@@ -137,6 +137,22 @@ export async function verifyTaskGroups({ app, page, expect, evidence, baseline, 
     if (!baseline) await expect(toggle).toBeVisible();
     await shot("board");
     if (baseline) return;
+    const sidebar = page.locator('[data-slot="sidebar-container"]');
+    const row = (name) => sidebar.getByRole("button", { name, exact: true });
+    const left = (button) => button.evaluate(node => node.getBoundingClientRect().left);
+    const sections = [["Completed", "File format"], ["On hold", "Help text"]];
+    for (const [section, title] of sections) {
+      const heading = row(`${section} (1)`);
+      await heading.press("Enter");
+      const group = row(`Toggle Export CSV · ${section}`);
+      const member = row(title);
+      await expect(member).toBeVisible();
+      const groupLeft = await left(group);
+      assert.ok(groupLeft > await left(heading), `${section} group should be indented`);
+      assert.ok(await left(member) > groupLeft, `${section} task should be indented`);
+    }
+    await sidebar.screenshot({ path: join(evidence, "groups-sections.png") });
+    for (const [section] of sections) await row(`${section} (1)`).press("Enter");
     await toggle.press("Space");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     const open = page.getByRole("button", { name: /Open on board · Export CSV · Active .*Needs attention .1/ });

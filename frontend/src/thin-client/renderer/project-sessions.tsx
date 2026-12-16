@@ -96,6 +96,8 @@ function useDisclosure(props: ProjectSessionsProps, key: string, rows: Workspace
 	};
 }
 
+const nestedListClass = "ml-2 border-l border-sidebar-border pl-0.5";
+
 function TaskGroupRows({ id, rows, props, section, label }: {
 	id: string; rows: WorkspaceSession[]; props: ProjectSessionsProps; section: Section; label: string;
 }) {
@@ -130,7 +132,7 @@ function TaskGroupRows({ id, rows, props, section, label }: {
 				</span>}
 			</button>
 		</div>
-		{open && <ul className="ml-2 border-l border-sidebar-border pl-0.5">
+		{open && <ul className={nestedListClass}>
 			{[...forkRows(rows, props.renderSession).values()]}
 		</ul>}
 	</SidebarMenuSubItem>;
@@ -168,7 +170,7 @@ function SectionRows({ props, section, rows, label, disclosure }: {
 			</button>
 			{section === "completed" && props.completedActions}
 		</div>
-		{open && <ul>{content}</ul>}
+		{open && <ul className={nestedListClass}>{content}</ul>}
 	</SidebarMenuSubItem>;
 }
 
