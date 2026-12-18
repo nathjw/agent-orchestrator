@@ -23,7 +23,7 @@ const manifest = { ...build, ...entry };
 const assets = new Map(["ao-client.json", stem + ".manifest.json", archive + ".sha256", archive].map((name, i) => [name, i + 1]));
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data));
 const release = parseFeed(encoded(feed), tag, target, assets)!;
-const api = "https://api.github.com/repos/nathanw-io/agent-orchestrator/releases";
+const api = "https://api.github.com/repos/nathjw/agent-orchestrator/releases";
 const row = (id: number, tag_name: string) => ({ id, tag_name, prerelease: false, draft: false });
 const files = [...assets].map(([name, id]) => ({ id, name, state: "uploaded" }));
 let scratch: string;

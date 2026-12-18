@@ -16,7 +16,7 @@ import (
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
-const triageRepo = "nathanw-io/agent-orchestrator"
+const triageRepo = "nathjw/agent-orchestrator"
 
 type triageGitHub struct{ Path, Auth, Label string }
 

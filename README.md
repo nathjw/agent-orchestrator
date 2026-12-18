@@ -21,7 +21,7 @@ for this fork. Keep any upstream data separate. Agents run with the permissions
 of the daemon user, so choose a host and account you trust with your projects.
 
 Each installer selects the latest compatible
-[stable release](https://github.com/nathanw-io/agent-orchestrator/releases).
+[stable release](https://github.com/nathjw/agent-orchestrator/releases).
 The commands below use public downloads without a GitHub login. For private
 repository access, specific versions or updates to existing installs, follow
 the [installation guide](docs/release-install.md).
@@ -31,14 +31,14 @@ the [installation guide](docs/release-install.md).
 **Windows x64** with PowerShell 7.4+
 
 ```powershell
-$installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.ps1'
+$installer = Invoke-RestMethod 'https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.ps1'
 & ([scriptblock]::Create($installer)) public
 ```
 
 **Linux x64 or macOS Intel/Apple Silicon** with Bash, curl and Python 3.12+
 
 ```sh
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-client.sh | bash -s -- public)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-client.sh | bash -s -- public)
 ```
 
 Open **Agent Orchestrator** from Start, your Linux applications menu or
@@ -51,7 +51,7 @@ Skip this step if you already have a host. On Linux x64 with Git, glibc 2.36+,
 Bash, curl, Python 3.12+ and a systemd user session, run as your regular user.
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public)
 ```
 
 Install and sign in to a [supported agent CLI](docs/harnesses.md) on this host.
@@ -85,7 +85,7 @@ Add a repository on that host, create a task and select the agent you signed in 
 
 ## Feedback and licensing
 
-[Bug reports and feature requests](https://github.com/nathanw-io/agent-orchestrator/issues/new/choose)
+[Bug reports and feature requests](https://github.com/nathjw/agent-orchestrator/issues/new/choose)
 are welcome. We aren't accepting public pull requests at this time. Please
 [report security concerns privately](SECURITY.md).
 

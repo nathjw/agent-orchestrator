@@ -2,7 +2,7 @@
 
 ## From GitHub
 
-1. Open [Tag and release client and daemon](https://github.com/nathanw-io/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
+1. Open [Tag and release client and daemon](https://github.com/nathjw/agent-orchestrator/actions/workflows/releases.yml) and click **Run workflow**.
 2. Select `main` or a branch containing this workflow. Enter an unused version tag.
    Use `v0.16.0` for a stable release or `v0.16.0-rc.1` to test a branch without updating stable users.
    **The tag determines the channel, even on a branch.**
@@ -28,7 +28,7 @@ Ordinary branch pushes and pull requests do not run Actions.
 Each platform uploads its tested files directly to a draft, avoiding duplicate
 storage in Actions. Once all five jobs pass, the publisher verifies the archives
 against the tag, adds the installer feeds, checks GitHub asset digests and publishes the
-[release](https://github.com/nathanw-io/agent-orchestrator/releases).
+[release](https://github.com/nathjw/agent-orchestrator/releases).
 Both components ship with the license and upstream acknowledgements. Desktop
 archives include notices for bundled JavaScript, fonts and agent artwork
 under `licenses/`.

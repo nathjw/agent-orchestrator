@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "publisher": "nathanw-io/agent-orchestrator",
+  "publisher": "nathjw/agent-orchestrator",
   "component": "daemon",
   "tag": "v1.2.3",
   "version": "1.2.3",

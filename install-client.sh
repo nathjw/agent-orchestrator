@@ -19,7 +19,7 @@ import sys
 import tarfile
 import tempfile
 
-PUBLISHER = "nathanw-io/agent-orchestrator"
+PUBLISHER = "nathjw/agent-orchestrator"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENTIFIER = rf"(?:{NUMBER}|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
 TAG = re.compile(rf"v{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?")

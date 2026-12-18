@@ -35,7 +35,7 @@ else:
     assert args[1:5] == ["-q", "-fsSL", "--proto", "=https"]
     assert args[-1].startswith("https://api.github.com/")
     endpoint = args[-1].split(".com/")[1]
-assert endpoint.startswith("repos/nathanw-io/agent-orchestrator/releases")
+assert endpoint.startswith("repos/nathjw/agent-orchestrator/releases")
 path = endpoint.split("/releases")[1]
 with open("requests", "a") as log:
     print(Path(args[0]).name, path, file=log)
