@@ -18,7 +18,7 @@ npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
 ```
 
-GitHub Actions runs only for releases. Run focused tests locally first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
+GitHub Actions runs frontend and backend checks on every pull request; the release workflow runs only for releases. Run focused tests locally first, then complete suites for changed areas and the applicable commands in `.github/workflows`. Packaging on a different OS requires that OS's runner. Record unavailable checks explicitly; do not count a build as a typecheck or a focused suite as full validation. The full frontend suite includes retained shared views and transport tests; `thin:test` alone covers only the thin-client directory.
 
 On Linux the thin launcher prepares Electron's sandbox helper. Keep sandboxing enabled. Use a separate checkout and scratch state for real desktop verification; install that checkout's dependencies independently.
 
