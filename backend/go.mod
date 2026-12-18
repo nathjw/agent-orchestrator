@@ -26,7 +26,7 @@ require (
 	github.com/teambition/rrule-go v1.8.2
 	github.com/unixshells/vt-go v0.2.0
 	github.com/yuin/goldmark v1.8.7
-	golang.org/x/mod v0.42.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
