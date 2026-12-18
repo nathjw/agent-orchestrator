@@ -16,6 +16,7 @@ import (
 
 // SessionInsightsService is optional and entirely read-only.
 type SessionInsightsService interface {
+	ChatCosts(context.Context, domain.ConversationOwner) (sessioninsights.ChatCosts, error)
 	TaskUsage(context.Context, domain.ProjectID) ([]sessioninsights.TaskUsage, error)
 	Context(context.Context, domain.SessionID) (sessioninsights.ContextView, error)
 	ReviewContext(context.Context, string) (sessioninsights.ContextView, error)
@@ -88,4 +89,23 @@ func (c *SessionsController) taskUsage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, TaskUsageResponse{Tasks: out})
+}
+
+func (c *SessionsController) chatCosts(w http.ResponseWriter, r *http.Request) {
+	path := "/api/v1/sessions/{sessionId}/chat-costs"
+	owner := domain.SessionConversationOwner(sessionID(r))
+	if id := chi.URLParam(r, "reviewId"); id != "" {
+		path = "/api/v1/reviews/{reviewId}/chat-costs"
+		owner = domain.ReviewConversationOwner(id)
+	}
+	if c.Insights == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, path)
+		return
+	}
+	out, err := c.Insights.ChatCosts(r.Context(), owner)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ChatCostsResponse(out))
 }

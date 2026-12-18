@@ -26,7 +26,13 @@ func (c *Controller) recordUsageSample(ctx context.Context, event ports.ChatUsag
 	if c.reviewID != "" {
 		owner = domain.ReviewConversationOwner(c.reviewID)
 	}
-	sample := domain.ConversationUsageSample{ConversationID: c.conversation.ID, Owner: owner, BranchID: c.conversation.ActiveBranchID, TurnID: c.sendingTurnID, ControllerGeneration: c.generation, Harness: c.harness, ModelID: c.settings.Model,
+	turnID := c.sendingTurnID
+	if c.harness == domain.HarnessClaudeCode {
+		// sendingTurnID can still name a previous human send after the queue
+		// drains. Never assign idle samples to that stale prompt.
+		turnID = c.usageTurnID
+	}
+	sample := domain.ConversationUsageSample{ConversationID: c.conversation.ID, Owner: owner, BranchID: c.conversation.ActiveBranchID, TurnID: turnID, ControllerGeneration: c.generation, Harness: c.harness, ModelID: c.settings.Model,
 		SourceEpoch: event.SourceEpoch, EpochKnown: c.harness == domain.HarnessClaudeCode && strings.HasPrefix(event.SourceEpoch, "claude-sdk:"),
 		SampledAt: event.ObservedAt, ContextReported: event.ContextKnown || event.ContextUsed != 0 || event.ContextWindow != 0, CostReported: event.Cost != nil, Usage: usage, ContextDetails: event.ContextDetails}
 	c.mu.Unlock()

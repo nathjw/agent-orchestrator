@@ -40,6 +40,14 @@ func (f *inspectionService) ReviewTimeline(_ context.Context, id string, before 
 	f.reviewID, f.before = id, before
 	return sessioninsights.TimelineView{SessionID: domain.SessionID(id)}, f.err
 }
+func (f *inspectionService) ChatCosts(_ context.Context, owner domain.ConversationOwner) (sessioninsights.ChatCosts, error) {
+	if owner.Kind == domain.ConversationOwnerReview {
+		f.reviewID = owner.ID
+	} else {
+		f.id = domain.SessionID(owner.ID)
+	}
+	return sessioninsights.ChatCosts{Turns: []sessioninsights.ChatTurnCost{}}, f.err
+}
 func (f *inspectionService) TaskUsage(context.Context, domain.ProjectID) ([]sessioninsights.TaskUsage, error) {
 	return []sessioninsights.TaskUsage{}, f.err
 }
@@ -48,7 +56,7 @@ func TestInspectionHTTPScopesPaginationAndErrors(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	(&controllers.SessionsController{Insights: svc}).Register(r)
-	for _, path := range []string{"/sessions/child/context", "/sessions/child/timeline?before=23", "/usage/tasks?projectId=default"} {
+	for _, path := range []string{"/sessions/child/chat-costs", "/sessions/child/context", "/sessions/child/timeline?before=23", "/usage/tasks?projectId=default"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != 200 {
@@ -78,7 +86,7 @@ func TestReviewInspectionHTTPScopesPaginationAndErrors(t *testing.T) {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	(&controllers.SessionsController{Insights: svc}).Register(r)
-	for _, path := range []string{"/reviews/reviewer/context", "/reviews/reviewer/timeline?before=42"} {
+	for _, path := range []string{"/reviews/reviewer/chat-costs", "/reviews/reviewer/context", "/reviews/reviewer/timeline?before=42"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		if w.Code != http.StatusOK || svc.reviewID != "reviewer" || svc.id != "" {
@@ -96,7 +104,7 @@ func TestReviewInspectionHTTPScopesPaginationAndErrors(t *testing.T) {
 		}
 	}
 	svc.err = apierr.NotFound("REVIEW_NOT_FOUND", "Missing reviewer")
-	for _, suffix := range []string{"context", "timeline"} {
+	for _, suffix := range []string{"context", "timeline", "chat-costs"} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/reviews/missing/"+suffix, nil))
 		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "REVIEW_NOT_FOUND") || !strings.Contains(w.Body.String(), "requestId") {

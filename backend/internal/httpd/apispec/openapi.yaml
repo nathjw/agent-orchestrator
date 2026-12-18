@@ -7501,6 +7501,45 @@ paths:
       summary: Persist a worker report for later orchestrator delivery
       tags:
       - reports
+  /api/v1/reviews/{reviewId}/chat-costs:
+    get:
+      operationId: getReviewChatCosts
+      parameters:
+      - description: Reviewer conversation identifier.
+        in: path
+        name: reviewId
+        required: true
+        schema:
+          description: Reviewer conversation identifier.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCostsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read bounded Claude chat cost intervals
+      tags:
+      - reviews
   /api/v1/reviews/{reviewId}/context:
     get:
       operationId: getReviewContext
@@ -9440,6 +9479,45 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Enable or disable automatic review for a session
+      tags:
+      - sessions
+  /api/v1/sessions/{sessionId}/chat-costs:
+    get:
+      operationId: getSessionChatCosts
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatCostsResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read bounded Claude chat cost intervals
       tags:
       - sessions
   /api/v1/sessions/{sessionId}/chat-view:
@@ -19296,6 +19374,42 @@ components:
       - agent
       - modes
       type: object
+    ChatCostInterval:
+      properties:
+        after:
+          format: double
+          type: number
+        amount:
+          format: double
+          type: number
+        at:
+          format: date-time
+          type: string
+        before:
+          format: double
+          type: number
+        from:
+          format: date-time
+          type: string
+      required:
+      - from
+      - at
+      - before
+      - after
+      - amount
+      type: object
+    ChatCostsResponse:
+      properties:
+        truncated:
+          type: boolean
+        turns:
+          items:
+            $ref: '#/components/schemas/ChatTurnCost'
+          type: array
+      required:
+      - turns
+      - truncated
+      type: object
     ChatExcerptRange:
       properties:
         end:
@@ -19464,6 +19578,22 @@ components:
           type: array
       required:
       - agents
+      type: object
+    ChatTurnCost:
+      properties:
+        amount:
+          format: double
+          type: number
+        intervals:
+          items:
+            $ref: '#/components/schemas/ChatCostInterval'
+          type: array
+        turnId:
+          type: string
+      required:
+      - turnId
+      - amount
+      - intervals
       type: object
     CheckProviderKeyRequest:
       properties:

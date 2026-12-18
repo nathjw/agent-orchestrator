@@ -121,6 +121,78 @@ func (q *Queries) LatestConversationContextDetails(ctx context.Context, arg Late
 	return i, err
 }
 
+const listChatCostReadings = `-- name: ListChatCostReadings :many
+WITH ordered_turns AS (
+    SELECT t.id, t.branch_id, t.started_at, t.completed_at,
+           CAST(COALESCE(LAG(t.id) OVER (
+               PARTITION BY t.branch_id ORDER BY t.started_at, t.id
+           ), '') AS TEXT) AS previous_id
+    FROM conversation_turns t
+    WHERE t.conversation_id = ?1 AND t.started_at IS NOT NULL
+)
+SELECT s.branch_id, s.turn_id, s.sampled_at, s.cost, t.started_at,
+       CAST(COALESCE(t.previous_id, '') AS TEXT) AS previous_id,
+       CAST(CASE WHEN b.id IS NOT NULL AND b.parent_branch_id IS NULL
+                      AND b.strategy IN ('', 'native') THEN 1 ELSE 0 END AS INTEGER) AS root_branch
+FROM conversation_usage_samples s
+LEFT JOIN ordered_turns t ON t.id = s.turn_id AND t.branch_id = s.branch_id
+    AND (t.completed_at IS NULL OR s.sampled_at <= t.completed_at)
+LEFT JOIN conversation_branches b ON b.id = s.branch_id AND b.conversation_id = s.conversation_id
+WHERE s.conversation_id = ?1 AND s.owner_kind = ?2
+    AND s.owner_id = ?3 AND s.harness = 'claude-code'
+    AND s.cost_reported = 1 AND s.currency = 'USD' AND s.cost IS NOT NULL
+ORDER BY s.sampled_at DESC, s.rowid DESC LIMIT 2001
+`
+
+type ListChatCostReadingsParams struct {
+	ConversationID string
+	OwnerKind      string
+	OwnerID        string
+}
+
+type ListChatCostReadingsRow struct {
+	BranchID   string
+	TurnID     string
+	SampledAt  time.Time
+	Cost       sql.NullFloat64
+	StartedAt  sql.NullTime
+	PreviousID string
+	RootBranch int64
+}
+
+// Include turns without a reading in the predecessor check. A gap in coverage
+// cannot be charged to the next prompt. Never load context JSON for the gutter.
+func (q *Queries) ListChatCostReadings(ctx context.Context, arg ListChatCostReadingsParams) ([]ListChatCostReadingsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatCostReadings, arg.ConversationID, arg.OwnerKind, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatCostReadingsRow{}
+	for rows.Next() {
+		var i ListChatCostReadingsRow
+		if err := rows.Scan(
+			&i.BranchID,
+			&i.TurnID,
+			&i.SampledAt,
+			&i.Cost,
+			&i.StartedAt,
+			&i.PreviousID,
+			&i.RootBranch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConversationUsageSamples = `-- name: ListConversationUsageSamples :many
 SELECT id, conversation_id, owner_kind, owner_id, branch_id, turn_id, controller_generation, harness, model_id, sampled_at, source_epoch, epoch_known, context_reported, cost_reported, context_used, context_window, input_tokens, output_tokens, cached_tokens, total_tokens, cost, currency, context_details_json FROM conversation_usage_samples
 WHERE conversation_id = ? AND owner_kind = ? AND owner_id = ?

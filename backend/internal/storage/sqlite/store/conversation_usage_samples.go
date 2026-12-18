@@ -105,3 +105,18 @@ func (s *Store) InspectionOwnerCosts(ctx context.Context) ([]domain.InspectionOw
 	}
 	return out, nil
 }
+
+// ChatCostReadings returns the newest Claude readings first, without context payloads.
+func (s *Store) ChatCostReadings(ctx context.Context, conversationID string, owner domain.ConversationOwner) ([]domain.ChatCostReading, error) {
+	rows, err := s.qr.ListChatCostReadings(ctx, gen.ListChatCostReadingsParams{
+		ConversationID: conversationID, OwnerKind: string(owner.Kind), OwnerID: owner.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChatCostReading, len(rows))
+	for i, r := range rows {
+		out[i] = domain.ChatCostReading{BranchID: r.BranchID, TurnID: r.TurnID, PreviousID: r.PreviousID, RootBranch: r.RootBranch != 0, StartedAt: r.StartedAt.Time, SampledAt: r.SampledAt, USD: r.Cost.Float64}
+	}
+	return out, nil
+}

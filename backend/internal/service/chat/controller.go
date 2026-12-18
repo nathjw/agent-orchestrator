@@ -257,9 +257,10 @@ type Controller struct {
 	// The replacement generation owns lifecycle state; publishing an exited fact
 	// from the source would make that replacement unable to report active work.
 	suppressStoppedActivity bool
-	// activeTurn maps a provider turn id to AO's turn id for the turn currently
-	// in flight, so a completion can be attributed without a round trip.
+	// pendingTurnID is the provider ID. usageTurnID is its durable AO turn,
+	// including queued dispatches and controllers restored mid-turn.
 	pendingTurnID string
+	usageTurnID   string
 	// dispatchedApproval is the approval mode the latest turn was sent with,
 	// the one its sandbox runs under; settings hold the next turn's. Unset
 	// until this controller sends a turn.
@@ -494,6 +495,7 @@ func (c *Controller) restoreLiveTurnOwnership(turns []domain.ConversationTurn) s
 		return ""
 	}
 	c.pendingTurnID = latest.ProviderTurnID
+	c.usageTurnID = latest.ID
 	c.ackedTurnID = latest.ProviderTurnID
 	c.state = ports.ChatControllerBusy
 	return latest.ProviderTurnID
@@ -2154,6 +2156,7 @@ func (c *Controller) dispatch(
 
 	c.mu.Lock()
 	c.pendingTurnID = ref.ProviderTurnID
+	c.usageTurnID = turnID
 	if c.dispatchingTurnID == turnID {
 		c.dispatchingTurnID = ""
 	}
@@ -2171,6 +2174,7 @@ func (c *Controller) dispatch(
 			failFollowers("batch provider start is uncertain: " + err.Error())
 			c.mu.Lock()
 			c.pendingTurnID = ""
+			c.usageTurnID = ""
 			c.mu.Unlock()
 			if settleErr := c.store.SettleTurnByID(
 				ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
@@ -2931,6 +2935,7 @@ func (c *Controller) reconcileDurableTurnsLocked(
 	c.cancelQueuedAt = cutoff
 	if c.pendingTurnID == targetProviderTurnID {
 		c.pendingTurnID = ""
+		c.usageTurnID = ""
 	}
 	if c.ackedTurnID == targetProviderTurnID {
 		c.ackedTurnID = ""
@@ -3439,6 +3444,7 @@ func (c *Controller) applyCommittedTurnLifecycle(event ports.ChatEvent) bool {
 		}
 		c.compactionPending = false
 		c.pendingTurnID = ""
+		c.usageTurnID = ""
 		c.dispatchingTurnID = ""
 		if c.ackedTurnID == event.ProviderTurnID {
 			c.ackedTurnID = ""

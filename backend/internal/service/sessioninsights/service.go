@@ -20,6 +20,7 @@ import (
 
 // Store is the bounded durable inspection read boundary.
 type Store interface {
+	ChatCostReadings(context.Context, string, domain.ConversationOwner) ([]domain.ChatCostReading, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	GetReviewByID(context.Context, string) (domain.Review, bool, error)
 	ConversationForReview(context.Context, string) (domain.ConversationRecord, error)

@@ -4499,6 +4499,9 @@ type TaskAgentTerminalHistoryResponse struct {
 // SessionContextResponse reports measured allocation and bounded source text.
 type SessionContextResponse sessioninsights.ContextView
 
+// ChatCostsResponse contains bounded provider-reported turn costs in USD.
+type ChatCostsResponse sessioninsights.ChatCosts
+
 // SessionTimelineResponse is a bounded read-only timeline without thinking.
 type SessionTimelineResponse sessioninsights.TimelineView
 
