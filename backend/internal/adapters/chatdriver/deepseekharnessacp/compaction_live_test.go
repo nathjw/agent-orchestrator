@@ -24,6 +24,31 @@ func TestLiveDSHInstructionCompaction(t *testing.T) {
 	}
 }
 
+const dshFlashModel = "deepseek-v4.1-flash"
+
+func flashTestEnv(t *testing.T, root, url, key string, automatic bool) map[string]string {
+	t.Helper()
+	home := filepath.Join(root, "dsh")
+	if err := os.MkdirAll(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	patch := []map[string]any{
+		{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{"verification": map[string]any{
+			"api": "openai-completions", "apiKeyEnv": "LITELLM_API_KEY", "baseURL": url,
+			"compat": map[string]any{"thinkingFormat": "openai", "supportsReasoningEffort": true, "supportsDeveloperRole": false},
+			"models": []map[string]any{{"id": dshFlashModel, "contextWindow": 1047552, "maxTokens": 8192, "reasoningEfforts": map[string]string{"low": "low"}}},
+		}}}},
+		{"id": "acp", "config": map[string]any{"provider": "verification", "model": dshFlashModel}},
+		{"id": "agent-default-model", "config": map[string]any{"provider": "verification", "model": dshFlashModel, "reasoningEffort": "low"}},
+	}
+	patch = append(patch, map[string]any{"id": "compaction-basic", "config": map[string]any{"auto": automatic, "thresholdRatio": 0.025, "headroomTokens": 4096, "retainTokens": 1000, "maxTokens": 4096}})
+	raw, _ := json.Marshal(patch)
+	if err := os.WriteFile(filepath.Join(home, "cordis.patch.yml"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{"DSH_HOME": home, "DSH_TELEMETRY_DISABLED": "1", "LITELLM_API_KEY": key, "AO_RUN_FILE": filepath.Join(root, "no-daemon")}
+}
+
 func testLiveDSHInstructionCompaction(t *testing.T, automatic bool) {
 	if os.Getenv("AO_TEST_DSH_COMPACTION") != "1" {
 		t.Skip("set AO_TEST_DSH_COMPACTION=1 and AO_DSH_COMPACTION_URL for real V4.1 Flash verification")
@@ -33,26 +58,7 @@ func testLiveDSHInstructionCompaction(t *testing.T, automatic bool) {
 		t.Fatal("explicit gateway URL and LITELLM_API_KEY required")
 	}
 	root := t.TempDir()
-	home := filepath.Join(root, "dsh")
-	if err := os.MkdirAll(home, 0700); err != nil {
-		t.Fatal(err)
-	}
-	const selected = "deepseek-v4.1-flash"
-	patch := []map[string]any{
-		{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{"verification": map[string]any{
-			"api": "openai-completions", "apiKeyEnv": "LITELLM_API_KEY", "baseURL": url,
-			"compat": map[string]any{"thinkingFormat": "openai", "supportsReasoningEffort": true, "supportsDeveloperRole": false},
-			"models": []map[string]any{{"id": selected, "contextWindow": 1047552, "maxTokens": 8192, "reasoningEfforts": map[string]string{"low": "low"}}},
-		}}}},
-		{"id": "acp", "config": map[string]any{"provider": "verification", "model": selected}},
-		{"id": "agent-default-model", "config": map[string]any{"provider": "verification", "model": selected, "reasoningEffort": "low"}},
-	}
-	patch = append(patch, map[string]any{"id": "compaction-basic", "config": map[string]any{"auto": automatic, "thresholdRatio": 0.025, "headroomTokens": 4096, "retainTokens": 1000, "maxTokens": 4096}})
-	raw, _ := json.Marshal(patch)
-	if err := os.WriteFile(filepath.Join(home, "cordis.patch.yml"), raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	env := map[string]string{"DSH_HOME": home, "DSH_TELEMETRY_DISABLED": "1", "LITELLM_API_KEY": os.Getenv("LITELLM_API_KEY"), "AO_RUN_FILE": filepath.Join(root, "no-daemon")}
+	env := flashTestEnv(t, root, url, os.Getenv("LITELLM_API_KEY"), automatic)
 	model := `["verification","deepseek-v4.1-flash"]`
 	plugin := transferTestPlugin{deepseekharness.New()}
 	driver := New(plugin, nil)
@@ -161,7 +167,7 @@ func testLiveDSHInstructionCompaction(t *testing.T, automatic bool) {
 				if err := json.Unmarshal(event.Data, &facts); err != nil {
 					t.Fatal(err)
 				}
-				if facts.Model != selected || facts.Provider != "verification" {
+				if facts.Model != dshFlashModel || facts.Provider != "verification" {
 					t.Fatalf("unexpected summarizer route: %+v", facts)
 				}
 				summaries++
@@ -231,5 +237,5 @@ func testLiveDSHInstructionCompaction(t *testing.T, automatic bool) {
 		t.Fatalf("compacted cold-resume lost marker: %q", reply)
 	}
 	check(2)
-	t.Log(fmt.Sprintf("verified %s summary, durable native history, cold resume and remembered marker", selected))
+	t.Log(fmt.Sprintf("verified %s summary, durable native history, cold resume and remembered marker", dshFlashModel))
 }
