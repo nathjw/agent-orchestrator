@@ -110,11 +110,15 @@ func TestStatusStoppedJSON(t *testing.T) {
 
 func TestStopRemovesStaleRunFile(t *testing.T) {
 	cfg := setConfigEnv(t)
-	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 999999, Port: 3001, StartedAt: time.Unix(100, 0).UTC()}); err != nil {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"status":"ok","service":%q,"pid":%d}`, daemonmeta.ServiceName, 4243)
+	}))
+	defer srv.Close()
+	if err := runfile.Write(cfg.runFile, runfile.Info{PID: 4242, Port: serverPort(t, srv.URL), StartedAt: time.Unix(100, 0).UTC()}); err != nil {
 		t.Fatal(err)
 	}
 
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return false }}, "stop", "--json")
+	out, _, err := executeCLI(t, Deps{}, "stop", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}

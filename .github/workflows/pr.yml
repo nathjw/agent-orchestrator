@@ -60,10 +60,15 @@ jobs:
           ../.github/scripts/go-test-parallel.sh 4 \
             ./internal/storage/sqlite ./internal/service/chat \
             ./internal/session_manager ./internal/storage/sqlite/store
+      - name: Test timing-sensitive cost guard
+        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -run '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
+      - name: Test remaining Go controllers
+        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -skip '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
       - name: Test remaining Go packages
         run: |
           set -o pipefail
           go list ./... | grep -v \
             -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
             -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
+            -e '/internal/httpd/controllers$' \
             | xargs go test -race -count=1 -timeout=10m

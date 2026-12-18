@@ -58,15 +58,22 @@ go test -race -count=1 -timeout=10m \
   ./internal/service/coordination ./internal/service/report ./internal/daemon
 ```
 
-For a complete Linux backend test run, run the four-package command above plus
-all remaining packages (still from `backend`, with the same `GOFLAGS`):
+For a complete Linux backend test run, run the four-package command above, then
+the controller tests in two processes. The cost guard test has a 100 ms database
+admission limit, so run it separately from the rest of that package. Run these
+commands from `backend` with the same `GOFLAGS`:
 
 ```sh
 set -o pipefail
 export skip_global_compinit=1
+go test -race -count=1 -timeout=10m ./internal/httpd/controllers \
+  -run '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
+go test -race -count=1 -timeout=10m ./internal/httpd/controllers \
+  -skip '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
 go list ./... | grep -v \
   -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
   -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
+  -e '/internal/httpd/controllers$' \
   | xargs go test -race -count=1 -timeout=10m
 ```
 
