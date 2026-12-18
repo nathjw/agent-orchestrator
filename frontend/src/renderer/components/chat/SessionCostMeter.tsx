@@ -6,7 +6,8 @@ import { AlertTriangle } from "@/components/app-icons";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { LOCAL_HOST } from "../../lib/hosts";
 import type { ConversationUsage } from "../../types/conversation";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { ChatCostMenu, money } from "./ChatCosts";
+import { Tooltip, TooltipContent, TooltipProvider } from "../ui/tooltip";
 
 type SessionCost = components["schemas"]["SessionCostResponse"];
 type Props = {
@@ -87,14 +88,11 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 	return (
 		<TooltipProvider>
 			<Tooltip>
-				<TooltipTrigger asChild>
-					<span tabIndex={0} data-session-cost="" className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded text-xs tabular-nums text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
-						aria-label={partial ? t("sessionCost.partialValue", { value: accessibleValue }) : accessibleValue}>
-						{partial ? t("sessionCost.partialValue", { value: displayValue }) : displayValue}
-						{subscription !== undefined && subscription > 0 ? <span>{t("sessionCost.subscriptionAmount", { amount: money(subscription) })}</span> : null}
-						{partial || unavailable ? <AlertTriangle aria-hidden="true" className="size-3 text-status-needs-you" /> : null}
-					</span>
-					</TooltipTrigger>
+				<ChatCostMenu label={partial ? t("sessionCost.partialValue", { value: accessibleValue }) : accessibleValue}>
+					{partial ? t("sessionCost.partialValue", { value: displayValue }) : displayValue}
+					{subscription !== undefined && subscription > 0 ? <span>{t("sessionCost.subscriptionAmount", { amount: money(subscription) })}</span> : null}
+					{partial || unavailable ? <AlertTriangle aria-hidden="true" className="size-3 text-status-needs-you" /> : null}
+				</ChatCostMenu>
 				<TooltipContent className="max-w-sm space-y-1 border border-(--color-border-overlay) shadow-none">
 					<p className="font-medium">{t("sessionCost.heading", { label })}</p>
 					<p>{t(cost?.source === "status-line" || cost?.source === "transcript" ? "sessionCost.helperEstimate" : "sessionCost.nativeEstimate")}</p>
@@ -110,9 +108,4 @@ function ClaudeSessionCostMeter({ sessionId, reviewId, hostId, usage, running }:
 
 function validAmount(value: number | null | undefined): value is number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-function money(amount: number): string {
-	if (amount > 0 && amount < 0.0001) return "<$0.0001";
-	return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: amount < 0.01 ? 4 : 2 }).format(amount);
 }

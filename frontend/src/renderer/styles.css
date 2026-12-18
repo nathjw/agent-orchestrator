@@ -5748,6 +5748,43 @@ body.is-pane-dragging webview {
 .chat-timed-row:focus-within > .chat-timestamp { opacity: 1; }
 .chat-timed-row:hover > .chat-timestamp,
 .chat-timed-row:focus-within > .chat-timestamp { color: var(--color-foreground); }
+/* Keep the clock cadence independent from cost visibility. Reserve one
+   compact line for the price so revealing it never shifts the transcript. */
+.chat-cost, .chat-cost-inline {
+	opacity: 0;
+	color: var(--muted-foreground);
+	font-size: var(--font-size-caption);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.chat-timed-content:has(> [data-cost-subtotal]:not(:empty)) {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+}
+.chat-worked-trigger:has(+ [data-cost-subtotal]:not(:empty)) { width: auto; }
+.chat-cost, .chat-cost-inline {
+	font-weight: 500;
+	line-height: 1.15;
+	cursor: pointer;
+}
+.chat-cost[data-high="true"] { color: var(--color-status-merged); font-weight: 600; }
+:is(.chat-cost, .chat-cost-inline):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 2px; }
+.chat-cost[data-visible="true"], .chat-cost-inline[data-visible="true"],
+:is(.chat-cost, .chat-cost-inline):is([data-state="open"], :focus-visible),
+.chat-timed-row[data-cost-reveal] :is(.chat-cost, .chat-cost-inline),
+.chat-timestamp:has(> .chat-cost:is([data-visible="true"], [data-state="open"])),
+.chat-timed-row[data-cost-reveal] > .chat-timestamp { opacity: 1; }
+.chat-timed-row[data-cost-range] { position: relative; }
+.chat-timed-row[data-cost-range]::before {
+	content: "";
+	position: absolute;
+	inset: 0 calc(100% - var(--chat-clock-width) - 0.3rem) 0 auto;
+	width: 2px;
+	border-radius: 1px;
+	background: color-mix(in oklab, var(--color-status-merged) 60%, transparent);
+	pointer-events: none;
+}
 .chat-timeline-inset { padding-inline-start: 3.25rem; }
 @media (prefers-reduced-motion: reduce) {
 	.chat-timestamp { transition: none; }

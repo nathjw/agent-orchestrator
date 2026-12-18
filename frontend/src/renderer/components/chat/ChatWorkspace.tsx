@@ -1,5 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { useMemoryReads } from "./useMemoryReads";
+import { ChatCostProvider, ChatCosts } from "./ChatCosts";
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
@@ -2137,6 +2138,7 @@ function ChatWorkspaceContent({
 	}, [conversationEmpty]);
 
 	return (
+	<ChatCostProvider snapshot={snapshot} hostId={activeRemoteHostId} reviewId={inspectionReviewId} running={Boolean(durableTurn)}>
  <FileAnnotationContext.Provider value={{ sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration }}>
 		<section
 			ref={surfaceRef}
@@ -2567,6 +2569,7 @@ function ChatWorkspaceContent({
 			/>
 		</section>
  </FileAnnotationContext.Provider>
+	</ChatCostProvider>
 	);
 }
 
@@ -4654,6 +4657,36 @@ export function Timeline({
 	virtualizer.shouldAdjustScrollPositionOnItemSizeChange = virtualized ? undefined : () => false;
 	const virtualRows = virtualizer.getVirtualItems();
 	const virtualHeight = virtualizer.getTotalSize();
+	const costNavigation = useContext(ChatCosts);
+	useEffect(() => {
+		if (!costNavigation?.target) return;
+		const index = groups.findIndex(group => group.turnId === costNavigation.target);
+		if (index < 0) {
+			costNavigation.jump(undefined);
+			return;
+		}
+		releaseFollow();
+		const key = groups[index].key + ":worked";
+		if (!activityDisclosureOverrides[key]) {
+			setActivityDisclosureOverrides(current => ({ ...current, [key]: true }));
+			return;
+		}
+		const row = scrollContent.current?.querySelector<HTMLElement>(`[data-index="${index}"][data-chat-turn]`);
+		if (!row && virtualized) {
+			virtualizer.scrollToIndex(index, { align: "start" });
+			return;
+		}
+		const frame = requestAnimationFrame(() => {
+			const node = scroller.current;
+			if (row && node) {
+				node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - 12;
+				markWritten(node.scrollTop);
+				row.querySelector<HTMLElement>(".chat-worked-trigger, .chat-cost")?.focus({ preventScroll: true });
+			}
+			costNavigation.jump(undefined);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [costNavigation, groups, virtualRows, virtualized, virtualizer, releaseFollow, activityDisclosureOverrides, markWritten]);
 	useEffect(() => {
 		if (!findTarget) return;
 		if (!find.open || !find.engaged || !find.active || occurrenceKey(find.active) !== occurrenceKey(findTarget)) {
@@ -5561,7 +5594,7 @@ export function Timeline({
 	}
 
 	return (
-		<TimelineClockScope>
+		<TimelineClockScope costs>
 		<ChatOpeningRef.Provider value={chatOpening}>
 		<OpenSubagentContext.Provider value={openSubagent}>
 		{subagentPanel?.container ? createPortal(
@@ -5684,6 +5717,7 @@ export function Timeline({
 								} : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
+								data-cost-turn={group.turnId}
 							>
 								{group.key === findGapGroupKey ? <div role="note" className="py-3 text-center text-caption text-muted-foreground">{t("chat.find.gap")}</div> : null}
 								<WorkerUpdateIndexContext.Provider value={workerUpdateIndex}>

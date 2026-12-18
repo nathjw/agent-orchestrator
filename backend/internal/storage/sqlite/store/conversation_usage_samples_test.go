@@ -75,3 +75,31 @@ func TestOwnerCostsKeepOneCumulativeNativeTotalAcrossResumedQueries(t *testing.T
 		t.Fatalf("cumulative counters doubled: %+v %v", rows, err)
 	}
 }
+
+func TestChatCostReadings(t *testing.T) {
+	s, session, conversation := seededChatConversation(t)
+	seedBranchTurns(t, s, session, conversation)
+	if err := s.BindTurnToProvider(t.Context(), "turn-2", "provider-turn-2", testNow.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	owner := domain.SessionConversationOwner(session.ID)
+	for i := 0; i < 5; i++ {
+		amount := float64(i + 1)
+		sample := domain.ConversationUsageSample{ID: fmt.Sprint(i), ConversationID: conversation.ID, Owner: owner, BranchID: conversation.ActiveBranchID, TurnID: fmt.Sprintf("turn-%d", i+1), Harness: domain.HarnessClaudeCode, SampledAt: testNow.Add(time.Minute * time.Duration(i)), CostReported: true, Usage: domain.ConversationUsage{Currency: "USD", Cost: &amount}}
+		switch i {
+		case 2:
+			sample.CostReported = false
+		case 3:
+			sample.Owner = domain.ReviewConversationOwner(owner.ID)
+		case 4:
+			sample.Usage.Currency = "EUR"
+		}
+		if err := s.RecordConversationUsageSample(t.Context(), sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.ChatCostReadings(t.Context(), conversation.ID, owner)
+	if err != nil || len(rows) != 2 || rows[0].PreviousID != "turn-1" || !rows[1].RootBranch || !rows[1].StartedAt.Equal(testNow) || rows[0].USD != 2 || rows[1].USD != 1 {
+		t.Fatalf("%+v %v", rows, err)
+	}
+}

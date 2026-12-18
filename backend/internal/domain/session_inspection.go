@@ -87,3 +87,12 @@ type NativeTimelineSnapshot struct {
 	Items     []InspectionTimelineItem `json:"items"`
 	Warnings  []string                 `json:"warnings"`
 }
+
+// ChatCostReading pairs a reported cumulative USD amount with its turn lineage.
+// A zero StartedAt means the reading cannot be attributed to a started turn.
+type ChatCostReading struct {
+	BranchID, TurnID, PreviousID string
+	RootBranch                   bool
+	StartedAt, SampledAt         time.Time
+	USD                          float64
+}

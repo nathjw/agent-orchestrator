@@ -44,3 +44,15 @@ func TestUsageSampleCounterEpochSurvivesControllerReplacement(t *testing.T) {
 		t.Fatal("reviewer charged to lead", s.samples[3])
 	}
 }
+
+func TestUsageSampleFollowsActiveClaudeTurn(t *testing.T) {
+	s := &usageSampleStore{}
+	c := &Controller{store: s, harness: domain.HarnessClaudeCode, sendingTurnID: "earlier-send", now: time.Now}
+	c.restoreLiveTurnOwnership([]domain.ConversationTurn{{ID: "queue-head", ProviderTurnID: "p", State: domain.TurnStateRunning}})
+	c.recordUsageSample(t.Context(), ports.ChatUsage{}, domain.ConversationUsage{})
+	c.usageTurnID = ""
+	c.recordUsageSample(t.Context(), ports.ChatUsage{}, domain.ConversationUsage{})
+	if s.samples[0].TurnID != "queue-head" || s.samples[1].TurnID != "" {
+		t.Fatalf("wrong usage owner: %+v", s.samples)
+	}
+}

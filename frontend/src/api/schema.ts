@@ -2578,6 +2578,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reviews/{reviewId}/chat-costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read bounded Claude chat cost intervals */
+        get: operations["getReviewChatCosts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reviews/{reviewId}/context": {
         parameters: {
             query?: never;
@@ -3121,6 +3138,23 @@ export interface paths {
         get?: never;
         /** Enable or disable automatic review for a session */
         put: operations["setSessionAutoReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/chat-costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read bounded Claude chat cost intervals */
+        get: operations["getSessionChatCosts"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -6333,6 +6367,22 @@ export interface components {
             agent: string;
             modes: string[];
         };
+        ChatCostInterval: {
+            /** Format: double */
+            after: number;
+            /** Format: double */
+            amount: number;
+            /** Format: date-time */
+            at: string;
+            /** Format: double */
+            before: number;
+            /** Format: date-time */
+            from: string;
+        };
+        ChatCostsResponse: {
+            truncated: boolean;
+            turns: components["schemas"]["ChatTurnCost"][];
+        };
         ChatExcerptRange: {
             end: number;
             /** @enum {string} */
@@ -6397,6 +6447,12 @@ export interface components {
         };
         ChatPermissionModesResponse: {
             agents: components["schemas"]["ChatAgentPermissionModes"][];
+        };
+        ChatTurnCost: {
+            /** Format: double */
+            amount: number;
+            intervals: components["schemas"]["ChatCostInterval"][];
+            turnId: string;
         };
         CheckProviderKeyRequest: {
             secret?: string;
@@ -20768,6 +20824,56 @@ export interface operations {
             };
         };
     };
+    getReviewChatCosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Reviewer conversation identifier. */
+                reviewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCostsResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
     getReviewContext: {
         parameters: {
             query?: never;
@@ -22986,6 +23092,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getSessionChatCosts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCostsResponse"];
                 };
             };
             /** @description Not Found */

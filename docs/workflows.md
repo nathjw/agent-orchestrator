@@ -541,6 +541,24 @@ synthesis receives an explicit skipped report, never an approval. Requiring a
 reviewer again does not reopen a report already skipped in the current panel.
 Existing retry limits and stopped-task execution boundaries still apply.
 
+## Finding costs in Claude Code chat
+
+The timestamp column shows costs of **$0.50 or more** by default. Hover a row
+or focus its controls to reveal smaller amounts. Select a price for the time
+range and the cumulative USD readings. Select the session cost in the composer
+to change visibility or jump to the most expensive turns in loaded history.
+
+**Worked for** shows the turn total. Expand it to see where Claude reported
+increases. A purple line groups activity between readings, and each increase
+appears once. Several tools can share one reading, and Claude can process
+earlier output in a later request. If only the turn total is known, it stays
+on the summary. Live readings can arrive late.
+
+The daemon uses up to 2,000 recent cost readings for the selected lead, task
+agent or reviewer. Missing history or a counter reset can leave gaps. The
+session meter can use different proxy or subscription pricing. These labels
+do not change task or group budgets.
+
 ## Task cost limits
 
 A task can have a maximum cost in whole US dollars, or an explicit Unlimited

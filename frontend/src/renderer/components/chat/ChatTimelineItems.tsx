@@ -1106,7 +1106,7 @@ export function humanVisibleText(text: string): string {
 }
 
 export function HumanMessage(props: Parameters<typeof HumanMessageContent>[0]) {
-	return <TimelineRow at={props.message.createdAt} label="Recorded" important id={props.message.id}><HumanMessageContent {...props} /></TimelineRow>;
+	return <TimelineRow at={props.message.createdAt} label="Recorded" important prompt id={props.message.id}><HumanMessageContent {...props} /></TimelineRow>;
 }
 
 function HumanMessageContent({

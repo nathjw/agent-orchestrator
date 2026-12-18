@@ -215,6 +215,8 @@ func (c *SessionsController) Register(r chi.Router) {
 	r.Post("/sessions/stop-agents", c.stopAgents)
 	r.Get("/sessions/{sessionId}", c.get)
 	r.Get("/sessions/{sessionId}/context", c.sessionContext)
+	r.Get("/sessions/{sessionId}/chat-costs", c.chatCosts)
+	r.Get("/reviews/{reviewId}/chat-costs", c.chatCosts)
 	r.Get("/sessions/{sessionId}/timeline", c.sessionTimeline)
 	r.Get("/reviews/{reviewId}/context", c.sessionContext)
 	r.Get("/reviews/{reviewId}/timeline", c.sessionTimeline)
