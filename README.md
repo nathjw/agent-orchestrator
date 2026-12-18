@@ -14,24 +14,6 @@ The upstream team and contributors built the core product, including the desktop
 workspace, agent integrations, worktree isolation and pull request automation.
 This fork is maintained separately and is unaffiliated with upstream.
 
-## TL;DR for upstream users
-
-- **Changed** — The desktop connects to one or more independently managed Linux
-  daemons. Repositories, agent CLIs and running sessions stay on those hosts.
-  You can run both components on one Linux machine.
-- **Removed** — The bundled local daemon, cloud accounts, telemetry, built-in
-  browser automation, public tunnel setup and upstream updater.
-- **Added** — Agents that collaborate in a shared task checkout, work queues with
-  dependencies, planning deliverables, review panels, task budgets and separate
-  desktop and daemon updates.
-
-```mermaid
-flowchart LR
-    desktop["Agent Orchestrator desktop<br/>Windows · macOS · Linux"]
-    desktop -->|Pair once per host| first["Linux host A<br/>Daemon · repositories · agents"]
-    desktop --> second["Linux host B<br/>Daemon · repositories · agents"]
-```
-
 ## Get started
 
 You need a **Linux x64 host** and a desktop client. Use a fresh installation
