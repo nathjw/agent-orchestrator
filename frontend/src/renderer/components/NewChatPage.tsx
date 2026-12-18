@@ -8,7 +8,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Folder, Plus, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { prepareCreatedRemoteSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
@@ -258,6 +258,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
 		}
 		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+		if (target.hostId && !taskAgent) {
+			await prepareCreatedRemoteSession(queryClient, target.hostId, sessionId);
+		}
 		const sessionProjectId = target.projectId;
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
