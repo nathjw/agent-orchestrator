@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	workspaces: [] as Array<Record<string, unknown>>,
 	launchOptions: vi.fn(),
+	submit: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -50,7 +51,8 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
-		return <>{props.welcomeFields}{props.welcomeFields ? props.composerTray : null}{props.draftNotice}</>;
+		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(h.submit) : props.welcomeFields;
+		return <>{fields}{fields ? props.composerTray : null}{props.draftNotice}</>;
 	},
 }));
 vi.mock("./TaskComposer", () => ({
@@ -99,6 +101,7 @@ function renderPage() {
 
 beforeEach(() => {
 	window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
+	useUiStore.setState({ chatSendKeyMode: "enter" });
 	h.navigate.mockReset();
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
@@ -117,6 +120,7 @@ beforeEach(() => {
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
+	h.submit.mockReset();
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	window.localStorage.clear();
 });
@@ -147,6 +151,34 @@ describe("NewChatPage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Start empty" }));
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
 		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
+	});
+
+	it.each([
+		{ mode: "enter" as const, plainEnter: true },
+		{ mode: "mod-enter" as const, plainEnter: false },
+	])("submits from the agent name field on the configured send key ($mode)", ({ mode, plainEnter }) => {
+		useUiStore.setState({ chatSendKeyMode: mode });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated: vi.fn(), onCancel: vi.fn() }} /></QueryClientProvider>);
+		const input = screen.getByRole("textbox", { name: "Agent name" });
+		fireEvent.change(input, { target: { value: "Second review" } });
+
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(h.submit).toHaveBeenCalledTimes(plainEnter ? 1 : 0);
+
+		// The composer's modifier send key works in both modes.
+		fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+		fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+		expect(h.submit).toHaveBeenCalledTimes((plainEnter ? 1 : 0) + 2);
+
+		// Shift, Alt, and input-method Enters stay in the field, as do other keys.
+		fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(input, { key: "Enter", altKey: true });
+		fireEvent.keyDown(input, { key: "Enter", altKey: true, metaKey: true });
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+		fireEvent.keyDown(input, { key: "a" });
+		expect(h.submit).toHaveBeenCalledTimes((plainEnter ? 1 : 0) + 2);
 	});
 
 	it.each(["", "   "])("validates the agent name %j before delivery and clears the error after correction", async (name) => {

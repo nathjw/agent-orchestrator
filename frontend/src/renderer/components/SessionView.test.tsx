@@ -98,8 +98,10 @@ vi.mock("./TaskComposer", () => ({
 }));
 vi.mock("./chat/ChatWorkspace", async (original) => {
 	const actual = await original<typeof import("./chat/ChatWorkspace")>();
-	return { ...actual, ChatWorkspace: (props: import("./chat/ChatWorkspace").ChatWorkspaceProps) =>
-		props.welcomeFields ? <>{props.welcomeFields}{props.composerTray}</> : <actual.ChatWorkspace {...props} /> };
+	return { ...actual, ChatWorkspace: (props: import("./chat/ChatWorkspace").ChatWorkspaceProps) => {
+		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(() => undefined) : props.welcomeFields;
+		return fields ? <>{fields}{props.composerTray}</> : <actual.ChatWorkspace {...props} />;
+	} };
 });
 
 vi.mock("../lib/platform", () => ({

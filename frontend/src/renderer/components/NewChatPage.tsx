@@ -100,6 +100,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	}, []);
 	// One draft per host, so switching project keeps what was typed.
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
+	// The name field sends on the same key the composer does.
+	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// The settings bar the brief was sent with, held still until the session takes over.
 	const [launched, setLaunched] = useState<LaunchSettings>();
@@ -434,7 +436,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 				hideHeader
 				centerInWindow
 				welcomeHeading={report ? t("report.heading") : undefined}
-				welcomeFields={taskAgent ? <label className="mb-3 flex flex-col gap-1.5 text-sm">
+				welcomeFields={taskAgent ? (submit) => <label className="mb-3 flex flex-col gap-1.5 text-sm">
 					<span className="text-muted-foreground">{t("newChat.agentName")}</span>
 					<input
 						ref={nameInput}
@@ -448,6 +450,13 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 						onChange={(event) => {
 							setAgentName(event.target.value);
 							if (event.target.value.trim()) setNameInvalid(false);
+						}}
+						onKeyDown={(event) => {
+							// Enter sends from here too, on the composer's configured key.
+							if (event.key !== "Enter" || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+							if (!enterSends && !event.metaKey && !event.ctrlKey) return;
+							event.preventDefault();
+							submit();
 						}}
 						onBlur={() => setNameInvalid(!agentName.trim())}
 						placeholder={t("newChat.agentNamePlaceholder")}
