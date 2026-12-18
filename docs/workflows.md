@@ -546,7 +546,7 @@ Existing retry limits and stopped-task execution boundaries still apply.
 The timestamp column shows costs of **$0.50 or more** by default. Hover a row
 or focus its controls to reveal smaller amounts. Select a price for the time
 range and the cumulative USD readings. The composer's **Show all costs**
-checkbox, shown for harnesses that report chat costs, reveals every turn total;
+checkbox, shown when the host reports chat costs, reveals every turn total;
 clearing it restores the $0.50+ default. Select the session cost in the composer
 to choose the hover-only mode or jump to the most expensive turns in loaded
 history.

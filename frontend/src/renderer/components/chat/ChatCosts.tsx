@@ -35,6 +35,8 @@ type Costs = {
 	truncated: boolean;
 	target?: string;
 	jump: (id?: string) => void;
+	/** Undefined until the host answers; false when it does not support chat costs. */
+	supported?: boolean;
 };
 export const ChatCosts = createContext<Costs | undefined>(undefined);
 
@@ -82,7 +84,7 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	}, [enabled, conversationId, reported, running, refetch, data === null]);
 	useEffect(() => jump(undefined), [hostId, sessionId, reviewId, conversationId, activeBranchId]);
 	const turns = useMemo(() => new Map(data?.turns?.map(turn => [turn.turnId, turn])), [data]);
-	const value = useMemo(() => ({ turns, display, setDisplay, truncated: !!data?.truncated, target, jump }), [turns, display, data?.truncated, target]);
+	const value = useMemo(() => ({ turns, display, setDisplay, truncated: !!data?.truncated, target, jump, supported: data === undefined ? undefined : data !== null }), [turns, display, data, target]);
 	const ranks = useMemo(() => {
 		const visible = new Map<string, Rank>();
 		if (!turns.size) return [];
@@ -98,11 +100,11 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	return <ChatCosts.Provider value={enabled ? value : undefined}><ChatCostRanks.Provider value={ranks}>{children}</ChatCostRanks.Provider></ChatCosts.Provider>;
 }
 
-/** One desktop preference, shown only where the harness reports chat costs. */
+/** One desktop preference, shown only after the host confirms chat cost support. */
 export function CostDisplayToggle() {
 	const costs = useContext(ChatCosts);
 	const { t } = useTranslation();
-	if (!costs) return null;
+	if (!costs?.supported) return null;
 	return (
 		<label
 			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"
