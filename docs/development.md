@@ -12,8 +12,8 @@ The thin client needs a separately running, paired daemon. It never starts one. 
 ```sh
 npm --prefix frontend run thin:build
 npm --prefix frontend test
-npm --prefix frontend run thin:audit
 npm --prefix frontend run thin:package
+npm --prefix frontend run thin:audit
 npm --prefix packages/product-ui run typecheck
 npm --prefix packages/product-ui test
 ```
