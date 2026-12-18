@@ -420,6 +420,9 @@ func TestIntegrationRecoveryNeverDispatchesUnverifiedRestart(t *testing.T) {
 	if _, err := c.SendTurn(t.Context(), ports.ChatUserMessage{Text: "continue"}); err == nil {
 		t.Fatal("unverified restart dispatched")
 	}
+	if _, err := c.Steer(t.Context(), "turn", ports.ChatUserMessage{Text: "correction"}); err == nil {
+		t.Fatal("unverified restart accepted steering")
+	}
 	if old.sent.Load() != 0 {
 		t.Fatal("prompt reached provider")
 	}
