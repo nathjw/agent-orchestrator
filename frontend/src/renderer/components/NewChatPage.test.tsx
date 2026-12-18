@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
@@ -9,6 +9,7 @@ import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
 import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
+import { remoteProjectsQueryKey, remoteSessionsQueryKey, remoteWorkspaceQueryKey, useWorkspaceSession } from "../hooks/useWorkspaceQuery";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
@@ -84,10 +85,10 @@ vi.mock("./TaskComposer", () => ({
 		renderEffortControl: () => null,
 	}),
 }));
-vi.mock("../hooks/useWorkspaceQuery", () => ({
+vi.mock("../hooks/useWorkspaceQuery", async (original) => ({
+	...await original<typeof import("../hooks/useWorkspaceQuery")>(),
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
 	useRemoteWorkspaces: () => ({ data: [] }),
-	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
 
 const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" };
@@ -126,6 +127,30 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("opens a new remote task from the refreshed sidebar even with a cached board", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: false } } });
+		queryClient.setQueryData(remoteWorkspaceQueryKey("asb"), h.workspaces);
+		queryClient.setQueryData(remoteProjectsQueryKey("asb"), [{ id: "proj-1", name: "Project" }]);
+		queryClient.setQueryData(remoteSessionsQueryKey("asb"), []);
+		h.launch.mockImplementation(async () => {
+			queryClient.setQueryData(remoteSessionsQueryKey("asb"), [
+				{ id: "sess-1", projectId: "proj-1", harness: "codex", mode: "chat", status: "working" },
+			]);
+			return "sess-1";
+		});
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" /></QueryClientProvider>);
+
+		await act(async () => { await h.workspace?.onSend?.("Fix the build"); });
+		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({
+			params: { hostId: "asb", projectId: "proj-1", sessionId: "sess-1" },
+		})));
+
+		const { result } = renderHook(() => useWorkspaceSession("sess-1", "asb", false), {
+			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+		expect(result.current.data).toMatchObject({ hostId: "asb", id: "sess-1", workspaceId: "proj-1" });
+	});
+
 	it.each(["proj-1", STANDALONE_WORKSPACE_ID])("starts an extra agent in %s through the same chat page with its name and a fixed parent", async (projectId) => {
 		h.launch.mockResolvedValue("proj-2");
 		const onCreated = vi.fn();
