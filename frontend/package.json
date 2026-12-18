@@ -5,11 +5,11 @@
 	"private": true,
 	"description": "Thin Electron client for an independently managed Agent Orchestrator daemon",
 	"license": "Apache-2.0",
-	"homepage": "https://github.com/nathanw-io/agent-orchestrator",
+	"homepage": "https://github.com/nathjw/agent-orchestrator",
 	"main": ".vite/build/main.cjs",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/nathanw-io/agent-orchestrator"
+		"url": "https://github.com/nathjw/agent-orchestrator"
 	},
 	"scripts": {
 		"thin:dev": "node scripts/thin-client.mjs start",

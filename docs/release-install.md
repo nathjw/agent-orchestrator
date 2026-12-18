@@ -1,7 +1,20 @@
 # Manual installation and updates
 
-For a fresh install, follow the [quick start](https://github.com/nathanw-io/agent-orchestrator#readme).
+For a fresh install, follow the [quick start](https://github.com/nathjw/agent-orchestrator#readme).
 Use the steps below for a specific version or a manual update.
+
+## Updating after the repository move
+
+The installers require release feeds published as `nathjw/agent-orchestrator`.
+Wait for a stable release with that publisher before switching an existing install.
+
+- **Managed desktop** — If `~/.ao/client/install.json` names the previous owner,
+  quit the app and move `~/.ao/client` and its application shortcut aside.
+  Keep `~/.ao/thin-client` in place to preserve your settings and pairings.
+  Reinstall using the same access mode, either [public](https://github.com/nathjw/agent-orchestrator#readme)
+  or [GitHub CLI](#private-downloads-and-existing-desktop-installs).
+- **Managed systemd daemon** — Run the [manual update](#linux-x64-daemon)
+  once so future update checks use the new repository.
 
 ## Desktop
 
@@ -20,9 +33,9 @@ drafts need OS encryption and cannot include pending attachments.
 
 ### Install a specific version
 
-The [quick start](https://github.com/nathanw-io/agent-orchestrator#readme)
+The [quick start](https://github.com/nathjw/agent-orchestrator#readme)
 and private downloads below select the latest compatible stable release.
-To choose a [published tag](https://github.com/nathanw-io/agent-orchestrator/releases),
+To choose a [published tag](https://github.com/nathjw/agent-orchestrator/releases),
 quit the client and edit the command for your platform. Replace `TAG` with the
 full tag, including the leading `v`.
 
@@ -44,18 +57,18 @@ For `gh` installs, run the command below for your platform. Existing shortcuts
 may keep their earlier name.
 
 ```powershell
-$installer = gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
+$installer = gh api 'repos/nathjw/agent-orchestrator/contents/install-client.ps1?ref=main' -H 'Accept: application/vnd.github.raw+json' | Out-String
 & ([scriptblock]::Create($installer)) gh
 ```
 
 ```sh
-(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh)
+(set -o pipefail && gh api 'repos/nathjw/agent-orchestrator/contents/install-client.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- gh)
 ```
 
 ### Manual downloads
 
 For a separate, unmanaged copy, download your archive and matching `.sha256` from the
-[release](https://github.com/nathanw-io/agent-orchestrator/releases). Verify the
+[release](https://github.com/nathjw/agent-orchestrator/releases). Verify the
 hash before extracting the entire package. Keep the directory together.
 
 | Platform | Verify | Extract and launch |
@@ -101,14 +114,14 @@ To update a managed systemd installation to the latest compatible stable
 release, run the following on the daemon host for public downloads.
 
 ```bash
-(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathanw-io/agent-orchestrator/main/install-daemon.sh | bash -s -- --public --update)
+(set -o pipefail && curl -q -fsSL --proto '=https' https://raw.githubusercontent.com/nathjw/agent-orchestrator/main/install-daemon.sh | bash -s -- --public --update)
 ```
 
 For private downloads, sign in with GitHub CLI on the host and use this
 update command instead.
 
 ```bash
-(set -o pipefail && gh api 'repos/nathanw-io/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --update)
+(set -o pipefail && gh api 'repos/nathjw/agent-orchestrator/contents/install-daemon.sh?ref=main' -H 'Accept: application/vnd.github.raw+json' | bash -s -- --gh --update)
 ```
 
 For a fresh install, omit `--update` from either command. To select a specific
@@ -124,7 +137,7 @@ releases on that host.
 
 New service installations with managed updates remember the download mode.
 Updates preserve the existing service configuration. See
-[daemon update settings](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md#daemon-update-api)
+[daemon update settings](https://github.com/nathjw/agent-orchestrator/blob/main/docs/operations.md#daemon-update-api)
 to change it.
 
 The default selects the highest compatible stable version with an `ao-daemon.json`

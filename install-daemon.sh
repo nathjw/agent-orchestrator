@@ -16,7 +16,7 @@ import sys
 import tarfile
 import tempfile
 
-PUBLISHER = "nathanw-io/agent-orchestrator"
+PUBLISHER = "nathjw/agent-orchestrator"
 FEED = "ao-daemon.json"
 parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")

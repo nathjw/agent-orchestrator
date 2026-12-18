@@ -47,7 +47,7 @@
 	"license": "Apache-2.0",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/nathanw-io/agent-orchestrator.git",
+		"url": "https://github.com/nathjw/agent-orchestrator.git",
 		"directory": "packages/product-ui"
 	}
 }

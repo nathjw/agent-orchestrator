@@ -34,7 +34,7 @@ const native = main.match(/([\w$]+)=require\("node:child_process"\)/)?.[1];
 assert.ok(native);
 assert.deepEqual(Array.from(main.matchAll(new RegExp(`(?<![\\w$])${native.replaceAll("$", "\\$")}\\.(\\w+)`, "g")), hit => hit[1]).sort(),
 	["execFile", "spawn", "spawn"]);
-assert.match(main, /https:\/\/api\.github\.com\/repos\/nathanw-io\/agent-orchestrator\/releases/);
+assert.match(main, /https:\/\/api\.github\.com\/repos\/nathjw\/agent-orchestrator\/releases/);
 assert.match(main, /--secure-storage/);
 assert.doesNotMatch(main, /shell:(!0|true)|electron-updater|daemon:(?:start|stop|restart)/);
 assert.deepEqual(preload.match(/thin:update:\w+/g)?.sort(),

@@ -24,7 +24,7 @@ env:
 jobs:
   prepare:
     name: ${{ github.event_name == 'workflow_dispatch' && 'Create version tag' || 'Validate pushed tag' }}
-    if: github.repository == 'nathanw-io/agent-orchestrator' && !github.event.deleted
+    if: github.repository == 'nathjw/agent-orchestrator' && !github.event.deleted
     runs-on: ubuntu-24.04
     permissions:
       contents: write

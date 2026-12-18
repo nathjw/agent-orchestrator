@@ -17,7 +17,7 @@ const triageEvidenceHeading = "## Agent-collected evidence"
 const triageCommentHeading = "## Comment"
 
 var triageRelated = regexp.MustCompile(`Related: #([1-9]\d*)\b`)
-var triageIssueURL = regexp.MustCompile(`^https://github\.com/nathanw-io/agent-orchestrator/issues/([1-9]\d*)(?:#issuecomment-\d+)?$`)
+var triageIssueURL = regexp.MustCompile(`^https://github\.com/nathjw/agent-orchestrator/issues/([1-9]\d*)(?:#issuecomment-\d+)?$`)
 
 func triageTTY(in io.Reader, out io.Writer) bool {
 	i, iok := in.(*os.File)

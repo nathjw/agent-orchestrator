@@ -15,7 +15,7 @@ param([string]$Access = 'public', [Alias('Tag')]$Version = $null)
         throw 'AO_THIN_DATA_DIR must be absolute.'
     }
 
-    $publisher = 'nathanw-io/agent-orchestrator'
+    $publisher = 'nathjw/agent-orchestrator'
     $target = 'client-windows-x64'
     $number = '(?:0|[1-9][0-9]*)'
     $identifier = "(?:$number|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"

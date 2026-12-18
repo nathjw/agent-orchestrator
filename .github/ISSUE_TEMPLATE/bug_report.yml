@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For security concerns, follow our [private reporting instructions](https://github.com/nathanw-io/agent-orchestrator/blob/main/SECURITY.md).
+        For security concerns, follow our [private reporting instructions](https://github.com/nathjw/agent-orchestrator/blob/main/SECURITY.md).
         Remove credentials, pairing codes, private URLs and conversation content from screenshots and logs.
   - type: input
     id: environment

@@ -4,7 +4,7 @@ import json
 import re
 import tarfile
 
-PUBLISHER = "nathanw-io/agent-orchestrator"
+PUBLISHER = "nathjw/agent-orchestrator"
 RUNNERS = {
     "daemon-linux-x64": "ubuntu-24.04",
     "client-linux-x64": "ubuntu-24.04",

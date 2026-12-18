@@ -29,6 +29,6 @@ ao remote-host require-device-credentials on|off
 - `disable` stops remote access while sessions continue running.
 
 Install and update the daemon using the repository's
-[operations guide](https://github.com/nathanw-io/agent-orchestrator/blob/main/docs/operations.md).
+[operations guide](https://github.com/nathjw/agent-orchestrator/blob/main/docs/operations.md).
 The client does not install, start, or update its daemon. Pair hosts explicitly;
 there is no Cloud account or managed tunnel setup.

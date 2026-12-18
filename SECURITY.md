@@ -1,9 +1,9 @@
 # Reporting a security issue
 
 Please keep security reports private. On the fork's
-[Security Advisories page](https://github.com/nathanw-io/agent-orchestrator/security/advisories),
+[Security Advisories page](https://github.com/nathjw/agent-orchestrator/security/advisories),
 choose **Report a vulnerability**. If the button is unavailable, open a
-[general issue](https://github.com/nathanw-io/agent-orchestrator/issues/new)
+[general issue](https://github.com/nathjw/agent-orchestrator/issues/new)
 asking for a private contact method. Leave out all details of the issue until
 you have a private channel.
 

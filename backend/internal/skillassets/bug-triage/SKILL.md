@@ -24,8 +24,8 @@ Use database queries only when necessary, against the verified path and schema, 
 Search this fork’s open and closed issues and related PRs, using the symptom or exact error:
 
 ```bash
-gh issue list --repo nathanw-io/agent-orchestrator --state all --search '<symptom or error>' --limit 100
-gh pr list --repo nathanw-io/agent-orchestrator --state all --search '<symptom or error>' --limit 100
+gh issue list --repo nathjw/agent-orchestrator --state all --search '<symptom or error>' --limit 100
+gh pr list --repo nathjw/agent-orchestrator --state all --search '<symptom or error>' --limit 100
 ```
 
 Read likely matches before declaring a duplicate. Record search failures or truncation; empty results do not prove uniqueness. Link a matching issue and draft only the new observation. Explain possible regressions in closed issues.

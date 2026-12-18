@@ -55,7 +55,7 @@ describe("release workflow", () => {
     expect(prepare).toContain("name: Tag and release client and daemon");
     expect(prepare).toContain("tags: ['v*']");
     expect(prepare).toContain("workflow_dispatch:");
-    expect(prepare).toContain("github.repository == 'nathanw-io/agent-orchestrator'");
+    expect(prepare).toContain("github.repository == 'nathjw/agent-orchestrator'");
     expect(prepare).toContain("inputs.tag || github.ref_name");
     expect(prepare).toContain("if: github.event_name == 'workflow_dispatch'");
     expect(prepare).toContain('matrix --tag "$RELEASE_TAG" --targets all');

@@ -8,7 +8,7 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-const publisher = "nathanw-io/agent-orchestrator"
+const publisher = "nathjw/agent-orchestrator"
 const target = "daemon-linux-x64"
 const feedName = "ao-daemon.json"
 

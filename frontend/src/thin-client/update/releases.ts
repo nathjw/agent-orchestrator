@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { githubToken, LoginRequired } from "./native";
 
-export const publisher = "nathanw-io/agent-orchestrator";
+export const publisher = "nathjw/agent-orchestrator";
 const api = `https://api.github.com/repos/${publisher}/releases`;
 const targets = ["client-linux-x64", "client-windows-x64", "client-macos-arm64", "client-macos-x64"];
 export class GitHubAccessError extends Error {}
