@@ -8,7 +8,7 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Folder, Plus, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { remoteSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { prepareCreatedRemoteSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
@@ -257,8 +257,10 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			rememberLaunchSettings(queryClient, sessionId, target.hostId, settings);
 			rememberOpeningStart(queryClient, sessionId, target.hostId, brief.createdAt);
 		}
-		const queryKey = workspaceQueryKeyForHost(target.hostId);
-		await queryClient.invalidateQueries({ queryKey });
+		await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(target.hostId) });
+		if (target.hostId && !taskAgent) {
+			await prepareCreatedRemoteSession(queryClient, target.hostId, sessionId);
+		}
 		const sessionProjectId = target.projectId;
 		// After the composer settles this send, so its draft never outlives the page.
 		// Someone who has since left, or opened another new task, stays where they are.
@@ -266,19 +268,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			if (!mounted.current) return;
 			const here = targetRef.current;
 			if (here.projectId === target.projectId && here.hostId === target.hostId) {
-				if (taskAgent) {
-					taskAgent.onCreated(sessionId);
-					return;
-				}
-				if (target.hostId) {
-					// An inactive board keeps its pre-launch snapshot after invalidation.
-					// Let useWorkspaceSession seed from the refreshed sidebar lists instead.
-					const sessions = queryClient.getQueryData<{ id: string }[]>(remoteSessionsQueryKey(target.hostId));
-					if (sessions?.some((session) => session.id === sessionId)) {
-						queryClient.removeQueries({ queryKey, exact: true, type: "inactive" });
-					}
-				}
-				void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
+				if (taskAgent) taskAgent.onCreated(sessionId);
+				else void navigate({ ...sessionNavigateTarget(sessionProjectId, sessionId, target.hostId), replace: true });
 				return;
 			}
 			// The page now shows another project: the task is in the sidebar, and this

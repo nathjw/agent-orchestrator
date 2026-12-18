@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +15,7 @@ import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 
 const h = vi.hoisted(() => ({
 	navigate: vi.fn(),
+	remoteGet: vi.fn(),
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
 	fallbackAction: undefined as string | undefined,
@@ -85,6 +86,10 @@ vi.mock("./TaskComposer", () => ({
 		renderEffortControl: () => null,
 	}),
 }));
+vi.mock("../lib/host-clients", async (original) => ({
+	...await original<typeof import("../lib/host-clients")>(),
+	clientForHost: () => ({ GET: h.remoteGet }),
+}));
 vi.mock("../hooks/useWorkspaceQuery", async (original) => ({
 	...await original<typeof import("../hooks/useWorkspaceQuery")>(),
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
@@ -127,27 +132,42 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
-	it("opens a new remote task from the refreshed sidebar even with a cached board", async () => {
+	it.each(["current", "lagging", "failed"])("opens a new task with a cached board and a %s sidebar refresh", async (refresh) => {
 		const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: false } } });
+		const projects = [{ id: "proj-1", name: "Project" }];
+		const sessions = [{ id: "sess-1", projectId: "proj-1", harness: "codex", mode: "chat", status: "working" }];
 		queryClient.setQueryData(remoteWorkspaceQueryKey("asb"), h.workspaces);
-		queryClient.setQueryData(remoteProjectsQueryKey("asb"), [{ id: "proj-1", name: "Project" }]);
-		queryClient.setQueryData(remoteSessionsQueryKey("asb"), []);
-		h.launch.mockImplementation(async () => {
-			queryClient.setQueryData(remoteSessionsQueryKey("asb"), [
-				{ id: "sess-1", projectId: "proj-1", harness: "codex", mode: "chat", status: "working" },
-			]);
-			return "sess-1";
+		queryClient.setQueryData(remoteProjectsQueryKey("asb"), projects);
+		const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const sidebar = vi.fn(async () => {
+			if (refresh === "failed") throw new Error("Sidebar unavailable");
+			return refresh === "current" ? sessions : [];
 		});
-		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" /></QueryClientProvider>);
+		renderHook(() => useQuery({ queryKey: remoteSessionsQueryKey("asb"), initialData: [], queryFn: sidebar }), { wrapper });
+		const detail = Promise.withResolvers<{ data: { sessions: typeof sessions } }>();
+		h.remoteGet.mockReset().mockImplementation(async (path: string) =>
+			path === "/api/v1/projects" ? { data: { projects } } : detail.promise);
+		h.launch.mockResolvedValue("sess-1");
+		render(<NewChatPage projectId="proj-1" hostId="asb" />, { wrapper });
 
-		await act(async () => { await h.workspace?.onSend?.("Fix the build"); });
+		let sent!: Promise<unknown>;
+		act(() => { sent = Promise.resolve(h.workspace?.onSend?.("Fix the build")); });
+		await waitFor(() => expect(sidebar).toHaveBeenCalledOnce());
+		if (refresh !== "current") {
+			await waitFor(() => expect(h.remoteGet).toHaveBeenCalledWith("/api/v1/sessions"));
+			expect(h.navigate).not.toHaveBeenCalled();
+			expect(h.workspace?.localEchos).toMatchObject([{ text: "Fix the build" }]);
+		}
+		await act(async () => {
+			detail.resolve({ data: { sessions } });
+			await sent;
+		});
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({
 			params: { hostId: "asb", projectId: "proj-1", sessionId: "sess-1" },
 		})));
 
-		const { result } = renderHook(() => useWorkspaceSession("sess-1", "asb", false), {
-			wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
-		});
+		const { result } = renderHook(() => useWorkspaceSession("sess-1", "asb", false), { wrapper });
+		if (refresh === "current") expect(h.remoteGet).not.toHaveBeenCalled();
 		expect(result.current.data).toMatchObject({ hostId: "asb", id: "sess-1", workspaceId: "proj-1" });
 	});
 
