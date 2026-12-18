@@ -109,14 +109,12 @@ func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[s
 		return nil, nil, err
 	}
 	args = append(args, transfer...)
-	// Strict full-history transfers must retain their immutable imported prefix.
-	// Do not expose manual compaction for those conversations.
-	if len(transfer) == 0 && !cfg.ReadOnly && cfg.Env["AO_REVIEW_SESSION_ID"] == "" {
-		compact, err := compactionSettings(cfg.DataDir)
+	if !cfg.ReadOnly && cfg.Env["AO_REVIEW_SESSION_ID"] == "" {
+		bridge, err := workerACPSettings(cfg.DataDir, len(transfer) != 0)
 		if err != nil {
 			return nil, nil, err
 		}
-		args = append(args, compact...)
+		args = append(args, bridge...)
 	}
 	return args, nil, nil
 }

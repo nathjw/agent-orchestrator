@@ -1,4 +1,4 @@
-import { useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -377,6 +377,30 @@ export function useWorkspaceQuery(options: WorkspaceSubscriptionOptions = {}) {
 	return useQuery({ ...workspaceQueryOptions, subscribed: options.subscribed, enabled: options.enabled });
 }
 
+function remoteSessionQueryOptions(queryClient: QueryClient, hostId: string, sessionId: string) {
+	return {
+		queryKey: remoteWorkspaceQueryKey(hostId),
+		queryFn: () => fetchRemoteWorkspaces(hostId),
+		// A cached session is useful even offline. Its absence from the sidebar
+		// is inconclusive, especially just after a successful launch.
+		initialData: () => {
+			const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId));
+			const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId));
+			if (!hostId || !projects || !sessions?.some((session) => session.id === sessionId)) return undefined;
+			return toRemoteWorkspaces(hostId, projects, sessions);
+		},
+		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId))?.dataUpdatedAt,
+	};
+}
+
+export function prepareCreatedRemoteSession(queryClient: QueryClient, hostId: string, sessionId: string) {
+	const options = remoteSessionQueryOptions(queryClient, hostId, sessionId);
+	// Invalidation leaves inactive board snapshots in place. Reuse the refreshed
+	// sidebar or wait for the session page's own read while the prompt is visible.
+	queryClient.removeQueries({ queryKey: options.queryKey, exact: true, type: "inactive" });
+	return queryClient.prefetchQuery(options);
+}
+
 /**
  * Subscribe a detail surface to one session instead of the complete workspace
  * tree. TanStack Query applies structural sharing to the selected value, so an
@@ -389,18 +413,9 @@ export function useWorkspaceSession(sessionId: string, hostId?: string, localLoo
 		[sessionId],
 	);
 	const remote = useQuery({
-		queryKey: remoteWorkspaceQueryKey(hostId ?? ""),
-		queryFn: () => fetchRemoteWorkspaces(hostId ?? ""),
+		...remoteSessionQueryOptions(queryClient, hostId ?? "", sessionId),
 		select: selectRemoteSession,
 		enabled: Boolean(hostId && sessionId),
-		// The sidebar's lists (read, or kept from the last visit) show the session at
-		// once, also while the host is offline; the read then replaces them.
-		initialData: () => {
-			const projects = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteProjects>>>(remoteProjectsQueryKey(hostId ?? ""));
-			const sessions = queryClient.getQueryData<Awaited<ReturnType<typeof fetchRemoteSessions>>>(remoteSessionsQueryKey(hostId ?? ""));
-			return hostId && projects && sessions ? toRemoteWorkspaces(hostId, projects, sessions) : undefined;
-		},
-		initialDataUpdatedAt: () => queryClient.getQueryState(remoteSessionsQueryKey(hostId ?? ""))?.dataUpdatedAt,
 	});
 	const selectLocalSession = useMemo(
 		() => (workspaces: WorkspaceSummary[]) =>

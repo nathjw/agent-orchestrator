@@ -362,6 +362,30 @@ described above. A newly launched or cold-resumed provider loads the current AO
 instructions; reconnecting to a compatible live provider preserves its launch
 instructions.
 
+### DSH Chat steering
+
+Use **Steer** during a running DSH Chat turn to send a correction to the same
+agent. DSH accepts the guidance into its native inbox and reads it at the next
+step. Work already in progress can finish first. Stopping the turn or a model
+failure can discard guidance before the model reads it.
+
+Steering supports text and resource links. Send images as a separate prompt.
+Full-history transfers retain their request checks and compaction restrictions.
+Reviewers and Terminal sessions keep their existing behavior. Exit and resume
+an older Chat provider once to load the new adapter.
+
+To exercise the installed harness with a local model fixture, run from
+`backend` with scratch state supplied by the test.
+
+```sh
+AO_TEST_DSH_STEERING=1 go test ./internal/adapters/chatdriver/deepseekharnessacp -run '^TestInstalledDSHSteering$' -v -count=1
+```
+
+For real DeepSeek V4.1 Flash inference, also set `AO_DSH_STEERING_URL` to the
+configured OpenAI-compatible gateway's `/v1` URL and supply `LITELLM_API_KEY`.
+The test holds the first request open, steers the running turn, and checks both
+replies and the single correction in native history.
+
 ### Manual DSH compaction
 
 Ordinary DSH Chat workers expose `/compact` through AO's launch adapter. It calls

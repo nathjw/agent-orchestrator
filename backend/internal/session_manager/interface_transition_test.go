@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -2049,6 +2050,17 @@ func TestInterfaceTransitionRefreshesNativeIDAfterPromptlessAdmission(t *testing
 }
 
 func TestInterfaceTransitionPromptlessAdmissionRestoresSourceWhenTurnStartsWithoutNativeID(t *testing.T) {
+	// The fake runtime records the restore command without executing Codex.
+	binDir := t.TempDir()
+	binary := "codex"
+	if goruntime.GOOS == "windows" {
+		binary += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, binary), []byte("test executable"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
 	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
 	manager.agents = singleAgent{agent: codexagent.New()}
 	useFastInterfaceTransitionTimings(manager)

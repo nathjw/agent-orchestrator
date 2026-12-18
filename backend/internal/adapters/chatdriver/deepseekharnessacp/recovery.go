@@ -158,6 +158,8 @@ type dshConversation interface {
 	ports.ChatHistoryRefresher
 	ports.ChatConfigOptionController
 	ports.ChatCompactor
+	ports.ChatSteerer
+	ports.ChatSteerWithdrawer
 	ports.ChatSkillLister
 	ports.ChatContextInspector
 	ports.ChatForkDeleter
@@ -488,6 +490,22 @@ func (c *recoveryConversation) SendTurn(ctx context.Context, msg ports.ChatUserM
 		}
 		return p.SendTurn(ctx, msg)
 	})
+}
+func (c *recoveryConversation) Steer(ctx context.Context, id string, msg ports.ChatUserMessage) (ports.ChatTurnRef, error) {
+	for _, item := range msg.Content {
+		if item.Type != "resource_link" {
+			return ports.ChatTurnRef{}, fmt.Errorf("%w: DSH steering accepts text and resource links only", ports.ErrChatSteerContentUnsupported)
+		}
+	}
+	return recoveryCall(c, func(p dshConversation) (ports.ChatTurnRef, error) {
+		if err := c.checkDispatchable(ctx); err != nil {
+			return ports.ChatTurnRef{}, err
+		}
+		return p.Steer(ctx, id, msg)
+	})
+}
+func (c *recoveryConversation) WithdrawPendingSteers() func() {
+	return recoveryValue(c, func(p dshConversation) func() { return p.WithdrawPendingSteers() })
 }
 func (c *recoveryConversation) Interrupt(ctx context.Context, id string) error {
 	_, err := recoveryCall(c, func(p dshConversation) (bool, error) { return false, p.Interrupt(ctx, id) })

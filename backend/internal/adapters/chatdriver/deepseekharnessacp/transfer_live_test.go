@@ -203,6 +203,9 @@ func testInstalledTransfer(t *testing.T, throughService bool, capacity int, dele
 			t.Fatal(err)
 		}
 		defer conv.Close()
+		if !conv.Capabilities().Has(ports.ChatCapabilitySteer) || conv.Capabilities().Has(ports.ChatCapabilityCompaction) {
+			t.Fatal("strict transfer should allow steering and retain the compaction restriction")
+		}
 		ref, err := conv.SendTurn(ctx, ports.ChatUserMessage{Text: followup, Origin: domain.MessageOriginHuman})
 		if err != nil {
 			t.Fatal(err)

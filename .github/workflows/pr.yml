@@ -1,0 +1,74 @@
+name: PR checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix packages/product-ui run typecheck
+      - run: npm --prefix packages/product-ui test
+      - run: npm --prefix packages/product-ui run build
+      - run: npm --prefix frontend run typecheck
+      - run: npm --prefix frontend test
+      - run: npm --prefix frontend run thin:package
+      - run: npm --prefix frontend run thin:audit
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend
+        shell: bash
+    env:
+      GOFLAGS: -gcflags=modernc.org/...=-race=false
+      skip_global_compinit: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Install test shells
+        run: sudo apt-get update && sudo apt-get install -y zsh fish
+      - run: test -z "$(gofmt -l .)"
+      - run: go build ./...
+      - run: go vet ./...
+      - name: Test large Go packages
+        run: |
+          ../.github/scripts/go-test-parallel.sh 4 \
+            ./internal/storage/sqlite ./internal/service/chat \
+            ./internal/session_manager ./internal/storage/sqlite/store
+      - name: Test timing-sensitive cost guard
+        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -run '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
+      - name: Test remaining Go controllers
+        run: go test -race -count=1 -timeout=10m ./internal/httpd/controllers -skip '^TestTaskCostLimitGuardAllowsRecoveryOnly$'
+      - name: Test remaining Go packages
+        run: |
+          set -o pipefail
+          go list ./... | grep -v \
+            -e '/internal/storage/sqlite$' -e '/internal/service/chat$' \
+            -e '/internal/session_manager$' -e '/internal/storage/sqlite/store$' \
+            -e '/internal/httpd/controllers$' \
+            | xargs go test -race -count=1 -timeout=10m
