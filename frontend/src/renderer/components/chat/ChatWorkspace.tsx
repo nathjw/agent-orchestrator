@@ -502,8 +502,9 @@ export interface ChatWorkspaceProps {
  inspectionSessionId?: string | null;
  /** Selects reviewer-owned inspection within the worker session. */
  inspectionReviewId?: string;
-	/** Additional draft fields in the shared empty-chat start layout. */
-	welcomeFields?: ReactNode;
+	/** Additional draft fields in the shared empty-chat start layout. As a
+	 * function it receives the composer's submit, so a field can send on Enter. */
+	welcomeFields?: ReactNode | ((submit: () => void) => ReactNode);
 	inlineHeader?: boolean;
 	/** Older durable history is available but not loaded into the DOM yet. */
 	hasOlder?: boolean;
@@ -2386,7 +2387,7 @@ function ChatWorkspaceContent({
 										{welcomeHeading ?? t(artifactSession ? "chat.welcome.artifactHeading" : "chat.welcome.heading")}
 									</h1>
 								) : null}
-								{conversationEmpty ? welcomeFields : null}
+								{conversationEmpty ? (typeof welcomeFields === "function" ? welcomeFields(() => composerFocusRef.current?.submit()) : welcomeFields) : null}
 								<WelcomePromptSuggestions
 									// While an orchestrator starts the prompts stay put, disabled, so they don't
 									// pop in at the handoff. Other fenced chats keep them hidden.

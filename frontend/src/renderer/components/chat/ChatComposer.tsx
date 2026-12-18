@@ -259,6 +259,8 @@ export type ChatComposerHandle = {
 	isEmpty(): boolean;
 	/** Replaces the draft with text, saved like typed input, and focuses the editor. */
 	setDraft(text: string): void;
+	/** Sends the draft as Enter does, with the same validation and send guards. */
+	submit(): void;
 };
 
 /**
@@ -1486,6 +1488,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (snapshot) onEditorChange(snapshot);
 				editor.current?.focus();
 			},
+			submit: () => { void submitRef.current(); },
 		}),
 		[focusEditor, hasDraft, onEditorChange],
 	);

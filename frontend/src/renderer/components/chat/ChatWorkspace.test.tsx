@@ -3604,6 +3604,28 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("heading", { name: "What went wrong?" })).not.toBeInTheDocument();
 	});
 
+	it("gives a welcome field the composer's submit, so Enter there sends the draft", async () => {
+		const onSend = vi.fn();
+		let submit!: () => void;
+		render(
+			<ChatWorkspace
+				snapshot={chatFixtureEmpty}
+				onSend={onSend}
+				welcomeFields={(send) => {
+					submit = send;
+					return <input aria-label="Agent name" />;
+				}}
+			/>,
+		);
+		await typeInLexicalEditor(screen.getByLabelText("Message the agent"), "Review cancellation");
+		// The field, not the composer, has focus when its Enter arrives.
+		screen.getByLabelText("Agent name").focus();
+		await act(async () => { submit(); });
+		await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+		expect(onSend.mock.calls[0]?.[0]).toBe("Review cancellation");
+		expect(screen.getByLabelText("Message the agent")).toHaveTextContent("");
+	});
+
 	it("offers sample artifact requests in an empty artifact session, fills the composer with one, and hides them", async () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, workspaceId: STANDALONE_WORKSPACE_ID, requestedOutput: "artifact" }} />);

@@ -434,7 +434,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 				hideHeader
 				centerInWindow
 				welcomeHeading={report ? t("report.heading") : undefined}
-				welcomeFields={taskAgent ? <label className="mb-3 flex flex-col gap-1.5 text-sm">
+				welcomeFields={taskAgent ? (submit) => <label className="mb-3 flex flex-col gap-1.5 text-sm">
 					<span className="text-muted-foreground">{t("newChat.agentName")}</span>
 					<input
 						ref={nameInput}
@@ -448,6 +448,12 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 						onChange={(event) => {
 							setAgentName(event.target.value);
 							if (event.target.value.trim()) setNameInvalid(false);
+						}}
+						onKeyDown={(event) => {
+							// Enter sends from here too, as it does in the prompt below.
+							if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+							event.preventDefault();
+							submit();
 						}}
 						onBlur={() => setNameInvalid(!agentName.trim())}
 						placeholder={t("newChat.agentNamePlaceholder")}

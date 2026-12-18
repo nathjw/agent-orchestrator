@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	workspaces: [] as Array<Record<string, unknown>>,
 	launchOptions: vi.fn(),
+	submit: vi.fn(),
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -50,7 +51,8 @@ vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 vi.mock("./chat/ChatWorkspace", () => ({
 	ChatWorkspace: (props: ChatWorkspaceProps) => {
 		h.workspace = props;
-		return <>{props.welcomeFields}{props.welcomeFields ? props.composerTray : null}{props.draftNotice}</>;
+		const fields = typeof props.welcomeFields === "function" ? props.welcomeFields(h.submit) : props.welcomeFields;
+		return <>{fields}{fields ? props.composerTray : null}{props.draftNotice}</>;
 	},
 }));
 vi.mock("./TaskComposer", () => ({
@@ -117,6 +119,7 @@ beforeEach(() => {
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
+	h.submit.mockReset();
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
 	window.localStorage.clear();
 });
@@ -147,6 +150,23 @@ describe("NewChatPage", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Start empty" }));
 		await waitFor(() => expect(onCreated).toHaveBeenCalledWith("proj-2"));
 		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
+	});
+
+	it("submits from the agent name field on Enter, as the prompt does", () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated: vi.fn(), onCancel: vi.fn() }} /></QueryClientProvider>);
+		const input = screen.getByRole("textbox", { name: "Agent name" });
+		fireEvent.change(input, { target: { value: "Second review" } });
+
+		fireEvent.keyDown(input, { key: "Enter" });
+		expect(h.submit).toHaveBeenCalledOnce();
+
+		// A modified Enter, or one that belongs to an input method, stays in the field.
+		fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+		fireEvent.keyDown(input, { key: "a" });
+		expect(h.submit).toHaveBeenCalledOnce();
 	});
 
 	it.each(["", "   "])("validates the agent name %j before delivery and clears the error after correction", async (name) => {
