@@ -54,6 +54,7 @@ export function TurnWorkSummary({
 					className="size-3.5 shrink-0 transition-transform duration-200 group-aria-expanded:rotate-90 motion-reduce:transition-none"
 				/>
 			</button>
+			<span data-cost-subtotal="" className="empty:hidden" />
 		</TimelineRow>
 	);
 }

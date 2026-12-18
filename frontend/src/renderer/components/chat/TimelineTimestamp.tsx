@@ -1,3 +1,4 @@
+import { useCostGutter } from "./ChatCostGutter";
 import { useTranslation } from "react-i18next";
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react";
 
@@ -20,11 +21,13 @@ type TimestampLabel = keyof typeof labelKeys;
  * this presentation pass outside React avoids remounting output or rerendering a
  * conversation on hover. Closed details and nested transcripts have their own clocks.
  */
-export function TimelineClockScope({ children, className = "contents" }: { children: ReactNode; className?: string }) {
+export function TimelineClockScope({ children, className = "contents", costs = false }: { children: ReactNode; className?: string; costs?: boolean }) {
 	const root = useRef<HTMLDivElement>(null);
+	const { refresh: refreshCosts, badges } = useCostGutter(costs);
 	useLayoutEffect(() => {
 		const node = root.current!;
 		const refresh = () => {
+			const visible: HTMLElement[] = [];
 			let previousDay: string | undefined;
 			let lastShown: number | undefined;
 			const hidden = new Map<Element, boolean>();
@@ -40,6 +43,7 @@ export function TimelineClockScope({ children, className = "contents" }: { child
 			};
 			for (const stamp of node.querySelectorAll<HTMLElement>(".chat-timestamp")) {
 				if (stamp.closest("[data-chat-clock-scope]") !== node || isHidden(stamp)) continue;
+				if (costs) visible.push(stamp);
 				const date = new Date(stamp.getAttribute("datetime") ?? "");
 				const valid = !Number.isNaN(date.getTime());
 				const newDay = valid && date.toDateString() !== previousDay;
@@ -51,6 +55,7 @@ export function TimelineClockScope({ children, className = "contents" }: { child
 					if (shown) lastShown = date.getTime();
 				}
 			}
+			if (costs) refreshCosts(visible);
 		};
 		refresh();
 		// Includes prepended history, streaming times, reordering and native details.
@@ -63,10 +68,10 @@ export function TimelineClockScope({ children, className = "contents" }: { child
 				[...record.addedNodes, ...record.removedNodes].some(added => added instanceof Element &&
 					(added.matches(".chat-timestamp") || added.querySelector(".chat-timestamp"))))) refresh();
 		});
-		observer.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden", "datetime", "data-important", "data-state"] });
+		observer.observe(node, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden", "datetime", "data-important", "data-state", "aria-expanded", "data-cost-turn"] });
 		return () => observer.disconnect();
-	}, []);
-	return <div ref={root} data-chat-clock-scope="" className={className}>{children}</div>;
+	}, [costs, refreshCosts]);
+	return <div ref={root} data-chat-clock-scope="" className={className}>{children}{badges}</div>;
 }
 
 /** A recorded event clock, independent of delivery receipts and elapsed durations. */
@@ -85,12 +90,12 @@ export function TimelineTimestamp({ at, label = "Recorded", important = false }:
 }
 
 /** Group headers get their own row; expanded children stay outside its content column. */
-export function TimelineRow({ at, label, id, children, enabled = true, important = label === "Sent" || label === "Ended" || label === "Turn ended" }: { at?: string; label?: TimestampLabel; id?: string; children: ReactNode; enabled?: boolean; important?: boolean }) {
+export function TimelineRow({ at, label, id, children, prompt, enabled = true, important = label === "Sent" || label === "Ended" || label === "Turn ended" }: { at?: string; label?: TimestampLabel; id?: string; children: ReactNode; prompt?: boolean; enabled?: boolean; important?: boolean }) {
 	const owner = useContext(TimestampOwner);
 	const showClock = enabled && !(id && owner === id);
 	// A call can become a repeated-call group while its output is open. Keep
 	// these nodes mounted when its clock moves to the group's header/children.
-	return <div className={showClock ? "chat-timed-row" : "contents"} data-timestamp-row={showClock ? id ?? "" : undefined}>
+	return <div className={showClock ? "chat-timed-row" : "contents"} data-cost-prompt={prompt ? "" : undefined} data-timestamp-row={showClock ? id ?? "" : undefined}>
 		{showClock ? <TimelineTimestamp at={at} label={label} important={important} /> : null}
 		<div className={showClock ? "chat-timed-content min-w-0" : "contents"}>
 			<TimestampOwner.Provider value={showClock ? id : owner}>{children}</TimestampOwner.Provider>
