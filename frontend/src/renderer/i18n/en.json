@@ -4228,6 +4228,8 @@
 	"chatCost.title": "Chat costs",
 	"chatCost.all": "All",
 	"chatCost.hover": "On hover",
+	"chatCost.showAll": "Show all costs",
+	"chatCost.showAllHint": "Show every turn cost in the chat rail. When off, only costs of $0.50 or more stay visible; smaller costs appear on hover. Saved for this desktop.",
 	"chatCost.source": "Claude’s reported USD estimate. The session meter may use different proxy or plan pricing.",
 	"chatCost.ranking": "Most expensive loaded turns",
 	"chatCost.truncated": "Only the latest 2,000 cost readings are available.",

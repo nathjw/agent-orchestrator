@@ -5727,7 +5727,7 @@ body.is-pane-dragging webview {
 	--chat-clock-width: 2.75rem;
 	display: grid;
 	grid-template-columns: var(--chat-clock-width) minmax(0, 1fr);
-	column-gap: 0.5rem;
+	column-gap: 0.75rem;
 	min-width: 0;
 }
 .chat-timestamp {
@@ -5785,7 +5785,7 @@ body.is-pane-dragging webview {
 	background: color-mix(in oklab, var(--color-status-merged) 60%, transparent);
 	pointer-events: none;
 }
-.chat-timeline-inset { padding-inline-start: 3.25rem; }
+.chat-timeline-inset { padding-inline-start: 3.5rem; }
 @media (prefers-reduced-motion: reduce) {
 	.chat-timestamp { transition: none; }
 }

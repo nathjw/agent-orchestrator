@@ -4226,6 +4226,8 @@
 	"chatCost.title": "聊天费用",
 	"chatCost.all": "全部",
 	"chatCost.hover": "悬停时",
+	"chatCost.showAll": "显示所有费用",
+	"chatCost.showAllHint": "在聊天栏中显示每轮费用。关闭时，仅保留 0.50 美元及以上的费用；较小的费用在悬停时显示。为此桌面保存。",
 	"chatCost.source": "Claude 报告的美元估算值。会话费用可能采用不同的代理或套餐价格。",
 	"chatCost.ranking": "已加载的高费用轮次",
 	"chatCost.truncated": "仅提供最近 2,000 条费用记录。",

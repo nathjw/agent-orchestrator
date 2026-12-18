@@ -1,10 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useContext } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { chatFixtureLongHistory } from "../../lib/chat-fixture";
 import { renderChat } from "../../test/render-chat";
 import { ChatWorkspace } from "./ChatWorkspace";
-import { ChatCostProvider, type TurnCost } from "./ChatCosts";
+import { ChatCostProvider, ChatCosts, CostDisplayToggle, type TurnCost } from "./ChatCosts";
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 
 const { get, host } = vi.hoisted(() => ({ get: vi.fn(), host: vi.fn() }));
@@ -65,6 +66,57 @@ it("shows a single total on Worked, reveals small costs, and navigates from the 
 	await user.click(document.querySelector(".chat-worked-trigger")!);
 	await waitFor(() => expect(screen.getByRole("button", { name: "Turn $0.62" })).toHaveClass("chat-cost"));
 	expect(host).toHaveBeenCalledWith("test-host");
+});
+
+it("shows the Show all costs toggle only where the harness reports costs and persists the choice", async () => {
+	load();
+	const user = userEvent.setup();
+	const view = renderChat(<ChatWorkspace snapshot={snapshot} remoteHostId="test-host" />);
+	const toggle = await screen.findByRole("checkbox", { name: "Show all costs" });
+	expect(toggle).not.toBeChecked();
+	const small = await screen.findByRole("button", { name: "Turn $0.08" });
+	expect(small).toHaveAttribute("data-visible", "false");
+	await user.click(toggle);
+	expect(toggle).toBeChecked();
+	expect(small).toHaveAttribute("data-visible", "true");
+	expect(localStorage.getItem("ao.chat.costDisplay")).toBe("all");
+	await user.click(toggle);
+	expect(toggle).not.toBeChecked();
+	expect(small).toHaveAttribute("data-visible", "false");
+	expect(localStorage.getItem("ao.chat.costDisplay")).toBe("high");
+	view.rerender(<ChatWorkspace snapshot={{ ...snapshot, harness: "codex" }} remoteHostId="test-host" />);
+	expect(screen.queryByRole("checkbox", { name: "Show all costs" })).not.toBeInTheDocument();
+});
+
+it("places one Show all costs toggle beside the thinking preference in the composer settings", async () => {
+	load();
+	renderChat(<ChatWorkspace snapshot={snapshot} remoteHostId="test-host" onChooseSettings={vi.fn()} />);
+	expect(await screen.findByRole("checkbox", { name: "Keep thinking collapsed" })).toBeInTheDocument();
+	expect(await screen.findByRole("checkbox", { name: "Show all costs" })).toBeInTheDocument();
+	expect(screen.getAllByRole("checkbox", { name: "Show all costs" })).toHaveLength(1);
+});
+
+function CostSupportProbe() {
+	const costs = useContext(ChatCosts);
+	return <span data-testid="cost-support">{costs?.supported === undefined ? "loading" : costs.supported ? "supported" : "unsupported"}</span>;
+}
+
+it.each([404, 501])("hides the Show all costs toggle when the host does not support chat costs (%s)", async (status) => {
+	const pending = Promise.withResolvers<{ response: { status: number } }>();
+	host.mockReturnValue({ GET: get });
+	get.mockImplementation((path: string) => path.endsWith("/chat-costs")
+		? pending.promise
+		: Promise.resolve({ response: { status: 200 }, data: { supported: true, amount: 0.7, source: "claude" } }));
+	renderChat(<ChatCostProvider snapshot={snapshot} hostId="old" running={false}>
+		<CostSupportProbe />
+		<CostDisplayToggle />
+	</ChatCostProvider>);
+	await waitFor(() => expect(get).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/chat-costs", expect.anything()));
+	expect(screen.getByTestId("cost-support")).toHaveTextContent("loading");
+	expect(screen.queryByRole("checkbox", { name: "Show all costs" })).not.toBeInTheDocument();
+	pending.resolve({ response: { status } });
+	await waitFor(() => expect(screen.getByTestId("cost-support")).toHaveTextContent("unsupported"));
+	expect(screen.queryByRole("checkbox", { name: "Show all costs" })).not.toBeInTheDocument();
 });
 
 it("keeps shared intervals together and never attributes lead prices to a nested transcript or reviewer", async () => {

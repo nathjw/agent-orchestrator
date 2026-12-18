@@ -4353,6 +4353,8 @@
 	"chatCost.title": "Coûts du chat",
 	"chatCost.all": "Tous",
 	"chatCost.hover": "Au survol",
+	"chatCost.showAll": "Afficher tous les coûts",
+	"chatCost.showAllHint": "Affiche le coût de chaque tour dans la barre du chat. Désactivé, seuls les coûts de 0,50 $ ou plus restent visibles ; les coûts inférieurs apparaissent au survol. Enregistré pour ce bureau.",
 	"chatCost.source": "Estimation de Claude en USD. Le compteur de session peut utiliser des tarifs de proxy ou de forfait différents.",
 	"chatCost.ranking": "Tours chargés les plus coûteux",
 	"chatCost.truncated": "Seuls les 2 000 derniers relevés de coût sont disponibles.",
