@@ -100,6 +100,8 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	}, []);
 	// One draft per host, so switching project keeps what was typed.
 	const draftRevision = useUiStore((state) => state.newChatDraftRevision);
+	// The name field sends on the same key the composer does.
+	const enterSends = useUiStore((state) => state.chatSendKeyMode === "enter");
 	const [echo, setEcho] = useState<ConversationLocalEcho>();
 	// The settings bar the brief was sent with, held still until the session takes over.
 	const [launched, setLaunched] = useState<LaunchSettings>();
@@ -450,8 +452,9 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 							if (event.target.value.trim()) setNameInvalid(false);
 						}}
 						onKeyDown={(event) => {
-							// Enter sends from here too, as it does in the prompt below.
-							if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+							// Enter sends from here too, on the composer's configured key.
+							if (event.key !== "Enter" || event.shiftKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+							if (!enterSends && !event.metaKey && !event.ctrlKey) return;
 							event.preventDefault();
 							submit();
 						}}

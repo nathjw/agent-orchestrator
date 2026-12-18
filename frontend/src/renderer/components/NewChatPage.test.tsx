@@ -101,6 +101,7 @@ function renderPage() {
 
 beforeEach(() => {
 	window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
+	useUiStore.setState({ chatSendKeyMode: "enter" });
 	h.navigate.mockReset();
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
@@ -152,21 +153,32 @@ describe("NewChatPage", () => {
 		expect(h.launch).toHaveBeenCalledWith("", expect.objectContaining({ clientRequestId: expect.any(String) }));
 	});
 
-	it("submits from the agent name field on Enter, as the prompt does", () => {
+	it.each([
+		{ mode: "enter" as const, plainEnter: true },
+		{ mode: "mod-enter" as const, plainEnter: false },
+	])("submits from the agent name field on the configured send key ($mode)", ({ mode, plainEnter }) => {
+		useUiStore.setState({ chatSendKeyMode: mode });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		render(<QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" hostId="asb" taskAgent={{ parentId: "task-1", onCreated: vi.fn(), onCancel: vi.fn() }} /></QueryClientProvider>);
 		const input = screen.getByRole("textbox", { name: "Agent name" });
 		fireEvent.change(input, { target: { value: "Second review" } });
 
 		fireEvent.keyDown(input, { key: "Enter" });
-		expect(h.submit).toHaveBeenCalledOnce();
+		expect(h.submit).toHaveBeenCalledTimes(plainEnter ? 1 : 0);
 
-		// A modified Enter, or one that belongs to an input method, stays in the field.
+		// The composer's modifier send key works in both modes.
+		fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+		fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+		expect(h.submit).toHaveBeenCalledTimes((plainEnter ? 1 : 0) + 2);
+
+		// Shift, Alt, and input-method Enters stay in the field, as do other keys.
 		fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+		fireEvent.keyDown(input, { key: "Enter", altKey: true });
+		fireEvent.keyDown(input, { key: "Enter", altKey: true, metaKey: true });
 		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
 		fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
 		fireEvent.keyDown(input, { key: "a" });
-		expect(h.submit).toHaveBeenCalledOnce();
+		expect(h.submit).toHaveBeenCalledTimes((plainEnter ? 1 : 0) + 2);
 	});
 
 	it.each(["", "   "])("validates the agent name %j before delivery and clears the error after correction", async (name) => {
