@@ -67,6 +67,33 @@ it("shows a single total on Worked, reveals small costs, and navigates from the 
 	expect(host).toHaveBeenCalledWith("test-host");
 });
 
+it("shows the Show all costs toggle only where the harness reports costs and persists the choice", async () => {
+	load();
+	const user = userEvent.setup();
+	const view = renderChat(<ChatWorkspace snapshot={snapshot} remoteHostId="test-host" />);
+	const toggle = await screen.findByRole("checkbox", { name: "Show all costs" });
+	expect(toggle).not.toBeChecked();
+	const small = await screen.findByRole("button", { name: "Turn $0.08" });
+	expect(small).toHaveAttribute("data-visible", "false");
+	await user.click(toggle);
+	expect(toggle).toBeChecked();
+	expect(small).toHaveAttribute("data-visible", "true");
+	expect(localStorage.getItem("ao.chat.costDisplay")).toBe("all");
+	await user.click(toggle);
+	expect(toggle).not.toBeChecked();
+	expect(small).toHaveAttribute("data-visible", "false");
+	expect(localStorage.getItem("ao.chat.costDisplay")).toBe("high");
+	view.rerender(<ChatWorkspace snapshot={{ ...snapshot, harness: "codex" }} remoteHostId="test-host" />);
+	expect(screen.queryByRole("checkbox", { name: "Show all costs" })).not.toBeInTheDocument();
+});
+
+it("places one Show all costs toggle beside the thinking preference in the composer settings", async () => {
+	load();
+	renderChat(<ChatWorkspace snapshot={snapshot} remoteHostId="test-host" onChooseSettings={vi.fn()} />);
+	expect(await screen.findByRole("checkbox", { name: "Keep thinking collapsed" })).toBeInTheDocument();
+	expect(screen.getAllByRole("checkbox", { name: "Show all costs" })).toHaveLength(1);
+});
+
 it("keeps shared intervals together and never attributes lead prices to a nested transcript or reviewer", async () => {
 	load();
 	const view = renderChat(<ChatCostProvider snapshot={snapshot} hostId="review-host" reviewId="review" running={false}>

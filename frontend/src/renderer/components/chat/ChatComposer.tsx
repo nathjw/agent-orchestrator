@@ -62,6 +62,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import type { ChatFileReference } from "../../../shared/chat-file-reference";
 import { chatDraftAnnotations, writeChatFileReferences } from "../../lib/chat-drafts";
 import { ChatAnnotationSummary } from "./ChatAnnotationSummary";
+import { CostDisplayToggle } from "./ChatCosts";
 import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
@@ -2661,7 +2662,7 @@ export const ChatComposer = memo(function ChatComposer({
 							</>
 						) : null}
 						{settings}
- {!hideThinkingToggle && <ThinkingDisplayToggle />}
+ {!hideThinkingToggle && <><ThinkingDisplayToggle /><CostDisplayToggle /></>}
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">

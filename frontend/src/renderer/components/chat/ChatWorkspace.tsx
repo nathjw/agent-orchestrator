@@ -1,6 +1,6 @@
 import { QueryClientContext } from "@tanstack/react-query";
 import { useMemoryReads } from "./useMemoryReads";
-import { ChatCostProvider, ChatCosts } from "./ChatCosts";
+import { ChatCostProvider, ChatCosts, CostDisplayToggle } from "./ChatCosts";
 import { TimelineClockScope, TimelineRow } from "./TimelineTimestamp";
 import { TaskResultsProvider, ChatTaskResults } from "../TaskResults";
 import { TurnArtifactPresentations } from "./ArtifactPresentation";
@@ -1803,7 +1803,7 @@ function ChatWorkspaceContent({
 		() =>
 			settingsReady && (onChooseSettings || onChooseConfigOption) ? (
 				<TurnSettingsBar
- afterPicker={<ThinkingDisplayToggle />}
+ afterPicker={<><ThinkingDisplayToggle /><CostDisplayToggle /></>}
 					agentSwitch={agentSwitch}
 					beforePicker={agentSwitch ? <div className="flex flex-wrap items-center gap-2"><ContextMeter sessionTitle={session?.kind === "orchestrator" ? "Orchestrator" : sessionTitle || session?.title || snapshot.sessionId} reviewId={inspectionReviewId} sessionId={inspectionSessionId ?? undefined} hostId={activeRemoteHostId} pending={Boolean(durableTurn)} usage={stableUsage} rateLimits={stableRateLimits} compactsAt={compactsAt} /><SessionCostMeter reviewId={inspectionReviewId} sessionId={snapshot.sessionId} hostId={activeRemoteHostId} harness={snapshot.harness} usage={stableUsage} running={Boolean(durableTurn)} /></div> : undefined}
 					// While the agent wakes or starts; a chat reads "hibernated" until ready.

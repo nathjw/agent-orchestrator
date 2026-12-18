@@ -4353,6 +4353,8 @@
 	"chatCost.title": "Costes del chat",
 	"chatCost.all": "Todos",
 	"chatCost.hover": "Al pasar",
+	"chatCost.showAll": "Mostrar todos los costes",
+	"chatCost.showAllHint": "Muestra el coste de cada turno en la barra del chat. Si está desactivado, solo permanecen visibles los costes de 0,50 $ o más; los costes menores aparecen al pasar el cursor. Se guarda para este escritorio.",
 	"chatCost.source": "Estimación en USD de Claude. El medidor de sesión puede usar otras tarifas del proxy o del plan.",
 	"chatCost.ranking": "Turnos cargados más caros",
 	"chatCost.truncated": "Solo están disponibles las últimas 2000 lecturas de coste.",

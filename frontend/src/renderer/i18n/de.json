@@ -4244,6 +4244,8 @@
 	"chatCost.title": "Chatkosten",
 	"chatCost.all": "Alle",
 	"chatCost.hover": "Bei Hover",
+	"chatCost.showAll": "Alle Kosten anzeigen",
+	"chatCost.showAllHint": "Alle Rundenkosten in der Chat-Leiste anzeigen. Wenn deaktiviert, bleiben nur Kosten ab 0,50 $ sichtbar; kleinere Kosten erscheinen beim Daraufzeigen. Für diesen Desktop gespeichert.",
 	"chatCost.source": "Von Claude gemeldeter USD-Schätzwert. Die Sitzungsanzeige kann andere Proxy- oder Tarifpreise verwenden.",
 	"chatCost.ranking": "Teuerste geladene Runden",
 	"chatCost.truncated": "Nur die letzten 2.000 Kostenmessungen sind verfügbar.",

@@ -4244,6 +4244,8 @@
 	"chatCost.title": "チャット費用",
 	"chatCost.all": "すべて",
 	"chatCost.hover": "ホバー時",
+	"chatCost.showAll": "すべての費用を表示",
+	"chatCost.showAllHint": "チャットのレールに各ターンの費用をすべて表示します。オフの場合は 0.50 ドル以上の費用だけが表示され、それ未満はホバー時に表示されます。このデスクトップに保存されます。",
 	"chatCost.source": "Claude が報告した米ドルの概算です。セッション表示には別のプロキシ料金やプラン料金が使われる場合があります。",
 	"chatCost.ranking": "読み込み済みの高額なターン",
 	"chatCost.truncated": "直近 2,000 件の費用記録のみ利用できます。",

@@ -1,5 +1,5 @@
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { ChevronRight } from "@/components/app-icons";
@@ -48,7 +48,11 @@ export function ChatCostProvider({ children, ...props }: Props) {
 function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Props) {
 	const { sessionId, conversationId, activeBranchId } = snapshot;
 	const enabled = !!hostId && hostId !== LOCAL_HOST && snapshot.harness === "claude-code" && !!sessionId && !!conversationId;
-	const [display, setDisplay] = useState(initialDisplay);
+	const [display, setDisplayState] = useState(initialDisplay);
+	const setDisplay = useCallback((next: Display) => {
+		setDisplayState(next);
+		try { localStorage.setItem(preference, next); } catch { /* Keep the in-memory choice. */ }
+	}, []);
 	const [target, jump] = useState<string>();
 	const { data, refetch } = useQuery({
 		queryKey: ["chat-costs", hostId, sessionId, reviewId, conversationId, activeBranchId],
@@ -94,6 +98,27 @@ function ClaudeChatCosts({ snapshot, reviewId, hostId, running, children }: Prop
 	return <ChatCosts.Provider value={enabled ? value : undefined}><ChatCostRanks.Provider value={ranks}>{children}</ChatCostRanks.Provider></ChatCosts.Provider>;
 }
 
+/** One desktop preference, shown only where the harness reports chat costs. */
+export function CostDisplayToggle() {
+	const costs = useContext(ChatCosts);
+	const { t } = useTranslation();
+	if (!costs) return null;
+	return (
+		<label
+			className="mx-2 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-caption text-muted-foreground"
+			title={t("chatCost.showAllHint")}
+		>
+			<input
+				type="checkbox"
+				checked={costs.display === "all"}
+				onChange={(event) => costs.setDisplay(event.target.checked ? "all" : "high")}
+				className="size-3 accent-primary"
+			/>
+			{t("chatCost.showAll")}
+		</label>
+	);
+}
+
 export function ChatCostMenu({ children, label }: { children: ReactNode; label: string }) {
 	const costs = useContext(ChatCosts);
 	const ranks = useContext(ChatCostRanks);
@@ -119,10 +144,7 @@ export function ChatCostMenu({ children, label }: { children: ReactNode; label: 
 					{(["high", "all", "hover"] as const).map(mode =>
 						<button type="button" key={mode} aria-pressed={costs.display === mode}
 							className="rounded px-2 py-1 text-muted-foreground hover:text-foreground aria-pressed:bg-raised aria-pressed:text-foreground"
-							onClick={() => {
-								costs.setDisplay(mode);
-								try { localStorage.setItem(preference, mode); } catch { /* Keep the in-memory choice. */ }
-							}}>{mode === "high" ? "$0.50+" : t(mode === "all" ? "chatCost.all" : "chatCost.hover")}</button>)}
+							onClick={() => costs.setDisplay(mode)}>{mode === "high" ? "$0.50+" : t(mode === "all" ? "chatCost.all" : "chatCost.hover")}</button>)}
 				</div>
 			</div>
 			<p className="text-muted-foreground">{t("chatCost.source")}</p>
