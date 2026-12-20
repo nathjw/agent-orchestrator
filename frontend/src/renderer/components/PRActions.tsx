@@ -12,7 +12,7 @@ import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
 import type { SessionGitActionKind } from "../stores/session-git-action-store";
-import type { BranchGitStep } from "./SessionBranchSummary";
+import type { BranchGitStep } from "./BranchGitActions";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { prStateIcon } from "./PRPills";
 import { Button } from "./ui/button";
