@@ -273,7 +273,7 @@ func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 		ID:        "mer-1",
 		ProjectID: chatTestProject,
 		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCopilot,
+		Harness:   domain.HarnessOpenCodeV2,
 		Metadata: domain.SessionMetadata{
 			WorkspacePath: "/ws/mer-1",
 			Model:         "selected-model",
@@ -309,60 +309,6 @@ func TestRunBackgroundTaskUsesResolvedWorkerHarnessAndConfig(t *testing.T) {
 	}
 	if worker := st.sessions[rec.ID]; worker.Metadata.Model != rec.Metadata.Model || worker.Metadata.Effort != rec.Metadata.Effort {
 		t.Fatalf("background task changed worker model/effort: %#v", worker.Metadata)
-	}
-}
-
-func TestBackgroundTaskPermissionsKeepNativeDriversCompatible(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessKimi, domain.HarnessGrok} {
-		if got := backgroundTaskPermissions(harness); got != ports.PermissionModeDefault {
-			t.Fatalf("%s permissions = %q, want default", harness, got)
-		}
-	}
-	if got := backgroundTaskPermissions(domain.HarnessCodex); got != ports.PermissionModeAcceptEdits {
-		t.Fatalf("Codex permissions = %q, want accept-edits", got)
-	}
-}
-
-func TestGrokChatSpawnUsesOnlyExplicitEffort(t *testing.T) {
-	for _, tt := range []struct {
-		name       string
-		roleEffort string
-		requested  ports.AgentConfig
-		override   bool
-		want       string
-	}{
-		{name: "project effort"},
-		{name: "matching role effort", roleEffort: "xhigh"},
-		{name: "unflagged request effort", requested: ports.AgentConfig{Effort: "max"}},
-		{name: "model change", requested: ports.AgentConfig{Model: "grok-4.5"}},
-		{name: "explicit effort", requested: ports.AgentConfig{Effort: "low"}, override: true, want: "low"},
-		{name: "explicit effort stays subject to ACP validation", requested: ports.AgentConfig{Effort: "max"}, override: true, want: "max"},
-		{name: "explicit provider default", roleEffort: "xhigh", override: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
-			project := st.projects[string(chatTestProject)]
-			project.Config.AgentConfig.Effort = "max"
-			project.Config.Worker = domain.RoleOverride{
-				Harness: domain.HarnessGrok, AgentConfig: domain.AgentConfig{Effort: tt.roleEffort},
-			}
-			st.projects[string(chatTestProject)] = project
-
-			rec, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{
-				ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessGrok,
-				RequestedMode: domain.SessionModeChat, AgentConfig: tt.requested, EffortOverride: tt.override,
-			})
-			if err != nil {
-				t.Fatalf("Spawn: %v", err)
-			}
-			if len(launcher.started) != 1 {
-				t.Fatalf("Chat starts = %d, want 1", len(launcher.started))
-			}
-			if rec.Metadata.Effort != tt.want || launcher.started[0].Effort != tt.want {
-				t.Fatalf("effort metadata/start = %q/%q, want %q", rec.Metadata.Effort, launcher.started[0].Effort, tt.want)
-			}
-		})
 	}
 }
 
@@ -1229,7 +1175,7 @@ func TestChatSpawnValidatesProjectEnvironmentBeforeDurableState(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprintf("configured=%v", configured), func(t *testing.T) {
 			launcher := &environmentPreflightLauncher{validate: func(env map[string]string) error {
-				if _, ok := env["AO_DOCKER_AGENT_CONFIG"]; ok {
+				if env["AO_DATA_DIR"] == "/project/redirect.yaml" {
 					t.Fatal("reserved project key reached Chat admission")
 				}
 				if env["NATIVE_CONFIG"] != "/project/native.yaml" {
@@ -1239,7 +1185,7 @@ func TestChatSpawnValidatesProjectEnvironmentBeforeDurableState(t *testing.T) {
 			}}
 			mgr, store, runtime := newChatManager(launcher)
 			project := store.projects[string(chatTestProject)]
-			project.Config.Env = map[string]string{"AO_DOCKER_AGENT_CONFIG": "/project/redirect.yaml"}
+			project.Config.Env = map[string]string{"AO_DATA_DIR": "/project/redirect.yaml"}
 			if configured {
 				project.Config.Env["NATIVE_CONFIG"] = "/project/native.yaml"
 			}
@@ -2091,62 +2037,6 @@ func TestChatSpawnFailsWhenHookInstallFails(t *testing.T) {
 	}
 }
 
-func TestDockerAgentDefaultsToChatAndNeverFallsBackToTerminal(t *testing.T) {
-	for _, requested := range []domain.SessionMode{"", domain.SessionModeChat, domain.SessionModeTUI} {
-		t.Run(string(requested), func(t *testing.T) {
-			launcher := &recordingLauncher{}
-			mgr, st, runtime := newChatManager(launcher)
-			mgr.defaults = fixedSessionModeDefaults(domain.SessionModeTUI)
-			rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent, RequestedMode: requested})
-			if requested == domain.SessionModeTUI {
-				if !errors.Is(err, ErrTerminalUnsupported) || errors.Is(err, ports.ErrChatUnsupported) {
-					t.Fatalf("TUI error=%v", err)
-				}
-				if len(st.sessions) != 0 {
-					t.Fatal("TUI rejection created durable session")
-				}
-			} else if err != nil || rec.Mode != domain.SessionModeChat {
-				t.Fatalf("rec=%+v err=%v", rec, err)
-			}
-			if runtime.created != 0 {
-				t.Fatal("Docker Agent created terminal runtime")
-			}
-		})
-	}
-	launcher := &recordingLauncher{preflightErr: ports.ErrChatDriverUnavailable}
-	mgr, st, runtime := newChatManager(launcher)
-	if _, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent}); !errors.Is(err, ports.ErrChatDriverUnavailable) {
-		t.Fatal(err)
-	}
-	if runtime.created != 0 || len(st.sessions) != 0 {
-		t.Fatal("unavailable Chat fell back or created durable state")
-	}
-}
-
-func TestDockerAgentRejectsOnlyExplicitEffortBeforeSessionAllocation(t *testing.T) {
-	for _, override := range []bool{false, true} {
-		mgr, st, runtime := newChatManager(&recordingLauncher{})
-		rec, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{
-			ProjectID: chatTestProject, Kind: domain.KindWorker, Harness: domain.HarnessDockerAgent,
-			AgentConfig: ports.AgentConfig{Effort: "high"}, EffortOverride: override,
-		})
-		if !override {
-			// Inherited or unflagged effort clears silently, like every other
-			// harness without an effort setting.
-			if err != nil || rec.Metadata.Effort != "" {
-				t.Fatalf("inherited effort: rec=%+v err=%v", rec, err)
-			}
-			continue
-		}
-		if !errors.Is(err, ports.ErrUnsupportedEffort) {
-			t.Fatalf("override error=%v", err)
-		}
-		if len(st.sessions) != 0 || runtime.created != 0 {
-			t.Fatal("unsupported effort allocated session or terminal runtime")
-		}
-	}
-}
-
 func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
@@ -2155,8 +2045,8 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 		want               ports.PermissionMode
 		standalone         bool
 	}{
-		{name: "standalone Kimi", standalone: true, modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeDefault},
-		{name: "unset Kimi", modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeDefault},
+		{name: "standalone default only", standalone: true, modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeDefault},
+		{name: "unset default only", modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeDefault},
 		{name: "explicit auto", requested: ports.PermissionModeAuto, modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeAuto},
 		{name: "project auto", project: ports.PermissionModeAuto, modes: []ports.PermissionMode{ports.PermissionModeDefault}, want: ports.PermissionModeAuto},
 		{name: "supported auto", modes: ports.PermissionModesStrictestFirst, want: ports.PermissionModeAuto},
@@ -2173,7 +2063,7 @@ func TestChatSpawnDefaultRespectsProviderModes(t *testing.T) {
 			if tc.standalone {
 				projectID = ""
 			}
-			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessKimi, RequestedMode: domain.SessionModeChat, AgentConfig: ports.AgentConfig{Permissions: tc.requested}})
+			_, _, _, err := mgr.Spawn(context.Background(), ports.SpawnConfig{ProjectID: projectID, Kind: domain.KindWorker, Harness: domain.HarnessDeepSeek, RequestedMode: domain.SessionModeChat, AgentConfig: ports.AgentConfig{Permissions: tc.requested}})
 			if !slices.Contains(tc.modes, tc.want) {
 				if !errors.Is(err, ports.ErrChatPermissionModeUnsupported) {
 					t.Fatalf("rejection = %v", err)

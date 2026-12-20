@@ -248,7 +248,8 @@ SET state = 'finalizing', updated_at = ?1
 WHERE id IN (
     SELECT b.id FROM usage_bindings b
     JOIN sessions s ON s.id = b.session_id
-    WHERE (b.state IN ('active', 'discovering')
+    WHERE b.harness IN (SELECT harness FROM usage_collection_harnesses)
+      AND (b.state IN ('active', 'discovering')
            OR (b.state = 'partial' AND b.last_error_code = 'codex_source_budget_exceeded'
                AND EXISTS (SELECT 1 FROM usage_sources us
                            WHERE us.binding_id = b.id AND us.state <> 'complete')))
@@ -311,6 +312,7 @@ const finalizeUsageBindingsForChatSwitch = `-- name: FinalizeUsageBindingsForCha
 UPDATE usage_bindings
 SET state = 'finalizing', updated_at = ?1
 WHERE usage_bindings.session_id = ?2 AND usage_bindings.harness = ?3
+  AND usage_bindings.harness IN (SELECT harness FROM usage_collection_harnesses)
   AND (usage_bindings.state IN ('active', 'discovering')
        OR (usage_bindings.state = 'partial' AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
            AND EXISTS (SELECT 1 FROM usage_sources us
@@ -382,6 +384,7 @@ UPDATE usage_bindings
 SET state = 'finalizing',
     updated_at = ?1
 WHERE usage_bindings.session_id = ?2
+  AND usage_bindings.harness IN (SELECT harness FROM usage_collection_harnesses)
   AND EXISTS (
       SELECT 1
       FROM sessions
@@ -565,6 +568,7 @@ SELECT
 FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 WHERE us.id = ?
+  AND ub.harness IN (SELECT harness FROM usage_collection_harnesses)
 `
 
 type GetUsageSourceWithBindingAndSessionRow struct {
@@ -630,9 +634,9 @@ SELECT CAST(EXISTS (
     FROM usage_bindings ub
     JOIN sessions s ON s.id = ub.session_id
     WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+      AND ub.harness IN (SELECT harness FROM usage_collection_harnesses)
       AND (
-          ub.harness IN ('kimi', 'qwen')
-          OR ub.state = 'discovering'
+          ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
           OR EXISTS (
               SELECT 1
@@ -913,6 +917,7 @@ SELECT us.id
 FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 WHERE ub.state = 'finalizing'
+  AND ub.harness IN (SELECT harness FROM usage_collection_harnesses)
 ORDER BY us.id
 `
 
@@ -1101,12 +1106,13 @@ SELECT ub.id, ub.session_id, ub.harness, ub.native_root_id, ub.initial_model_id,
 FROM usage_bindings ub
 JOIN sessions s ON s.id = ub.session_id
 WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+  AND ub.harness IN (SELECT harness FROM usage_collection_harnesses)
   AND (
       ub.state IN ('discovering', 'active', 'finalizing')
       OR (ub.state = 'partial' AND ub.last_error_code = 'codex_source_budget_exceeded')
   )
   AND (
-      ub.harness IN ('claude-code', 'kimi', 'qwen')
+      ub.harness = 'claude-code'
       OR ub.state = 'discovering'
       OR ub.state = 'finalizing'
       OR ub.last_error_code = 'codex_source_budget_exceeded'
@@ -1327,6 +1333,7 @@ FROM usage_sources us
 JOIN usage_bindings ub ON ub.id = us.binding_id
 JOIN sessions s ON s.id = ub.session_id
 WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
+  AND ub.harness IN (SELECT harness FROM usage_collection_harnesses)
   AND NOT (
       us.state = 'complete'
       AND us.last_error_code = 'artifact_replaced'
@@ -1436,6 +1443,7 @@ func (q *Queries) PromoteInferredUsageEventToObserved(ctx context.Context, arg P
 const refinalizeSettledUsageBinding = `-- name: RefinalizeSettledUsageBinding :execrows
 UPDATE usage_bindings SET state = 'finalizing', updated_at = ?1
 WHERE usage_bindings.id = ?2 AND usage_bindings.state IN ('complete', 'partial')
+  AND usage_bindings.harness IN (SELECT harness FROM usage_collection_harnesses)
   AND NOT (usage_bindings.state = 'partial' AND usage_bindings.last_error_code = 'codex_source_budget_exceeded'
            AND EXISTS (SELECT 1 FROM usage_sources pending
                        WHERE pending.binding_id = usage_bindings.id AND pending.state <> 'complete'))

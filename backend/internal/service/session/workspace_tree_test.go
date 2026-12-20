@@ -188,8 +188,8 @@ func TestListWorkspaceTreeScratchUsesFilesystem(t *testing.T) {
 
 func TestListWorkspaceTreeHidesDirectoriesContainingOnlyAOManagedFiles(t *testing.T) {
 	root := t.TempDir()
-	writeWorkspaceFile(t, root, ".kimi/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
-	writeWorkspaceFile(t, root, ".kimi/AGENTS.md", "AO instructions\n")
+	writeWorkspaceFile(t, root, ".fixture/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
+	writeWorkspaceFile(t, root, ".fixture/AGENTS.md", "AO instructions\n")
 
 	st := newFakeStore()
 	st.sessions["standalone-1"] = domain.SessionRecord{
@@ -209,9 +209,9 @@ func TestListWorkspaceTreeHidesDirectoriesContainingOnlyAOManagedFiles(t *testin
 
 func TestListWorkspaceTreeHidesAOManagedSymlink(t *testing.T) {
 	root := t.TempDir()
-	writeWorkspaceFile(t, root, ".kimi/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
+	writeWorkspaceFile(t, root, ".fixture/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
 	writeWorkspaceFile(t, root, "notes.txt", "user work\n")
-	if err := os.Symlink(filepath.Join("..", "notes.txt"), filepath.Join(root, ".kimi", "AGENTS.md")); err != nil {
+	if err := os.Symlink(filepath.Join("..", "notes.txt"), filepath.Join(root, ".fixture", "AGENTS.md")); err != nil {
 		t.Skipf("creating managed symlink: %v", err)
 	}
 
@@ -222,40 +222,20 @@ func TestListWorkspaceTreeHidesAOManagedSymlink(t *testing.T) {
 		Metadata: domain.SessionMetadata{WorkspacePath: root},
 	}
 
-	tree, err := (&Service{store: st}).ListWorkspaceTree(context.Background(), "standalone-1", ".kimi")
+	tree, err := (&Service{store: st}).ListWorkspaceTree(context.Background(), "standalone-1", ".fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tree.Entries) != 0 {
-		t.Fatalf("standalone .kimi entries = %#v, want managed symlink hidden", tree.Entries)
-	}
-}
-
-func TestListWorkspaceTreeHidesAOManagedCopilotProfileDirectory(t *testing.T) {
-	root := t.TempDir()
-	writeWorkspaceFile(t, root, ".github/agents/ao-standalone-4.agent.md", "---\nname: ao-standalone-4\ntarget: github-copilot\n---\n\n"+aoManagedCopilotProfileSentinel+"\n\nAO instructions\n")
-
-	st := newFakeStore()
-	st.sessions["standalone-4"] = domain.SessionRecord{
-		ID:       "standalone-4",
-		Kind:     domain.KindWorker,
-		Metadata: domain.SessionMetadata{WorkspacePath: root},
-	}
-
-	tree, err := (&Service{store: st}).ListWorkspaceTree(context.Background(), "standalone-4", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tree.Entries) != 0 {
-		t.Fatalf("standalone root entries = %#v, want AO-managed Copilot profile hidden", tree.Entries)
+		t.Fatalf("standalone .fixture entries = %#v, want managed symlink hidden", tree.Entries)
 	}
 }
 
 func TestListWorkspaceTreeKeepsAgentDirectoryContainingUserWork(t *testing.T) {
 	root := t.TempDir()
-	writeWorkspaceFile(t, root, ".kimi/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
-	writeWorkspaceFile(t, root, ".kimi/AGENTS.md", "AO instructions\n")
-	writeWorkspaceFile(t, root, ".kimi/draft.md", "agent-created work\n")
+	writeWorkspaceFile(t, root, ".fixture/.gitignore", aoManagedGitignoreSentinel+"\n/.gitignore\n/AGENTS.md\n")
+	writeWorkspaceFile(t, root, ".fixture/AGENTS.md", "AO instructions\n")
+	writeWorkspaceFile(t, root, ".fixture/draft.md", "agent-created work\n")
 
 	st := newFakeStore()
 	st.sessions["standalone-1"] = domain.SessionRecord{
@@ -269,16 +249,16 @@ func TestListWorkspaceTreeKeepsAgentDirectoryContainingUserWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rootTree.Entries) != 1 || rootTree.Entries[0].Path != ".kimi" {
-		t.Fatalf("standalone root entries = %#v, want visible .kimi work directory", rootTree.Entries)
+	if len(rootTree.Entries) != 1 || rootTree.Entries[0].Path != ".fixture" {
+		t.Fatalf("standalone root entries = %#v, want visible .fixture work directory", rootTree.Entries)
 	}
 
-	kimiTree, err := svc.ListWorkspaceTree(context.Background(), "standalone-1", ".kimi")
+	fixtureTree, err := svc.ListWorkspaceTree(context.Background(), "standalone-1", ".fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(kimiTree.Entries) != 1 || kimiTree.Entries[0].Path != ".kimi/draft.md" {
-		t.Fatalf("standalone .kimi entries = %#v, want only agent-created draft", kimiTree.Entries)
+	if len(fixtureTree.Entries) != 1 || fixtureTree.Entries[0].Path != ".fixture/draft.md" {
+		t.Fatalf("standalone .fixture entries = %#v, want only agent-created draft", fixtureTree.Entries)
 	}
 }
 

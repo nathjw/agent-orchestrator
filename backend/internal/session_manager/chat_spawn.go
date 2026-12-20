@@ -133,7 +133,7 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 	defer func() { _ = os.RemoveAll(workspace) }()
 
 	config := ports.AgentConfig{
-		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: backgroundTaskPermissions(rec.Harness),
+		Model: rec.Metadata.Model, Effort: rec.Metadata.Effort, Permissions: ports.PermissionModeAcceptEdits,
 	}
 	env := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, nil, rec.Harness)
 	if m.agents != nil {
@@ -163,15 +163,6 @@ func (m *Manager) runRecordBackgroundTask(ctx context.Context, rec domain.Sessio
 		}
 	}
 	return out, err
-}
-
-func backgroundTaskPermissions(harness domain.AgentHarness) ports.PermissionMode {
-	// Kimi and Grok ACP do not support accept-edits. Background tasks require
-	// disabled tools; each binding must enforce that restriction or reject it.
-	if harness == domain.HarnessKimi || harness == domain.HarnessGrok {
-		return ports.PermissionModeDefault
-	}
-	return ports.PermissionModeAcceptEdits
 }
 
 // ChatControllerCommit carries the post-commit conversation state back to Chat

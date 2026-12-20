@@ -20,7 +20,7 @@ import {
 } from "./ui/dialog";
 
 type InstallJob = components["schemas"]["InstallJob"];
-type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
+type InstallTarget = "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
 type AgentInstallTarget = Exclude<InstallTarget, "tmux" | "gh">;
 
 const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }> = [
@@ -28,7 +28,6 @@ const AGENT_INSTALL_OPTIONS: Array<{ target: AgentInstallTarget; label: string }
 	{ target: "codex", label: "Codex" },
 	{ target: "opencode", label: "opencode" },
 	{ target: "opencode-v2", label: "OpenCode 2" },
-	{ target: "copilot", label: "Copilot CLI" },
 ];
 
 const AGENT_INSTALL_DESCRIPTIONS: Record<AgentInstallTarget, string> = {
@@ -36,7 +35,6 @@ const AGENT_INSTALL_DESCRIPTIONS: Record<AgentInstallTarget, string> = {
 	codex: "OpenAI command-line agent",
 	opencode: "Open-source terminal agent",
 	"opencode-v2": "Open-source terminal agent",
-	copilot: "GitHub Copilot CLI",
 };
 
 const POLL_INTERVAL_MS = 1_000;

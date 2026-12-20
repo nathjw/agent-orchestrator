@@ -84,8 +84,7 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 	if rec.Metadata.ProviderConversationID != ref.NativeSessionID {
 		return
 	}
-	hooks := importedHarnesses[rec.Harness]
-	key := hooks.configEnvKey
+	key := importedConfigKeys[rec.Harness]
 	if key == "" {
 		return
 	}
@@ -107,11 +106,7 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 			}
 		}
 	}
-	value := ref.ConfigDir
-	if hooks.configValue != nil {
-		value = hooks.configValue(ref.ConfigDir)
-	}
-	setProtectedEnv(env, key, value, envKeysCaseInsensitive)
+	setProtectedEnv(env, key, ref.ConfigDir, envKeysCaseInsensitive)
 }
 
 // relocateImportedSession lets a provider that finds a session by the directory
@@ -237,9 +232,6 @@ func importOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
 	if source == nil {
 		return false
 	}
-	if hooks := importedHarnesses[rec.Harness]; hooks.ownedElsewhere != nil {
-		return hooks.ownedElsewhere(ctx, rec)
-	}
 	switch rec.Harness {
 	case domain.HarnessCodex:
 		if providerLockHeld(filepath.Join(source.ConfigDir, "thread-writer-locks", source.NativeID+".lock")) {
@@ -249,9 +241,6 @@ func importOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
 		if claudeSessionLive(ctx, filepath.Join(source.ConfigDir, "sessions"), source.NativeID, rec.Metadata.WorkspacePath) {
 			return true
 		}
-	case domain.HarnessQwen:
-		return qwenSessionLive(ctx, source.ConfigDir, source.NativeID, rec.Metadata.WorkspacePath)
-
 	case domain.HarnessOpenCode:
 		// OpenCode keeps all conversations in one shared SQLite store with no
 		// per-session lock or live-session registry, and its transcript path is a
@@ -271,22 +260,12 @@ func adoptedOwnedElsewhere(ctx context.Context, rec domain.SessionRecord) bool {
 	if source == nil {
 		return false
 	}
-	if hooks := importedHarnesses[rec.Harness]; hooks.adoptedOwnedElsewhere != nil {
-		return hooks.adoptedOwnedElsewhere(ctx, rec)
-	}
 	nativeID := cmp.Or(rec.Metadata.ProviderConversationID, source.NativeID)
 	switch rec.Harness {
 	case domain.HarnessClaudeCode:
 		return claudeSessionLive(ctx, filepath.Join(source.ConfigDir, "sessions"), nativeID, rec.Metadata.WorkspacePath)
 	case domain.HarnessCodex:
 		return providerLockHeld(filepath.Join(source.ConfigDir, "thread-writer-locks", nativeID+".lock"))
-	case domain.HarnessQwen:
-		return qwenSessionLive(ctx, source.ConfigDir, nativeID, rec.Metadata.WorkspacePath)
-	case domain.HarnessCopilot:
-		// Copilot has no process-bound live-session registry. A writable log
-		// descriptor is positive evidence; idle clients cannot always be detected.
-		return writableTranscriptOwner(ctx, rec.Metadata.NativeTranscriptPath)
-
 	}
 	return false
 }

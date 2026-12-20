@@ -29,7 +29,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agentaccount"
 	chatdriveracp "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/dockeragentacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	chatdriverregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer"
@@ -502,11 +501,6 @@ func Run(version, commit string) (retErr error) {
 				Command: request.Binary, Args: []string{"--profile", "acp"}, Env: request.Env,
 			}, request.WorkingDir, domain.HarnessDeepSeek, log)
 		},
-		ACPOptions: map[string]modelcatalog.ACPOptionListFunc{
-			"docker-agent": func(listCtx context.Context, request ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {
-				return dockeragentacp.DiscoverConfigOptions(listCtx, request.Binary, cfg.DataDir, request.Env, log)
-			},
-		},
 		// Claude's model IDs are provider-specific — first-party aliases,
 		// Bedrock ARNs-in-miniature, Vertex @-versions — so the list has to come
 		// from whichever provider is configured. On failure, the service retains
@@ -965,7 +959,7 @@ func Run(version, commit string) (retErr error) {
 		usagePipeline  *usagepipeline.Pipeline
 	)
 
-	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx, cfg.DataDir); rootsErr != nil {
+	if roots, rootsErr := usagesvc.DefaultSourceRoots(ctx); rootsErr != nil {
 		log.Warn("usage collection disabled", "err", rootsErr)
 	} else {
 		usageCollector = usagesvc.NewCollector(store, roots, func(reconcile bool) {
@@ -1001,13 +995,6 @@ func Run(version, commit string) (retErr error) {
 		usagePipeline = usagepipeline.NewPipeline(store, ingestor, usagePipelineWatchRoots(roots), usagepipeline.CoordinatorConfig{
 			Logger:     log,
 			Initialize: usageCollector.BackfillActive,
-			WatchRoots: func(watchCtx context.Context) ([]string, error) {
-				qwenRoots, err := usageCollector.QwenWatchRoots(watchCtx)
-				if err != nil {
-					return nil, err
-				}
-				return append(usagePipelineWatchRoots(roots), qwenRoots...), nil
-			},
 			Reconcile: func(reconcileCtx context.Context) error {
 				return usageCollector.ReconcileSources(reconcileCtx, 0)
 			},
@@ -1549,10 +1536,7 @@ func usagePipelineWatchRoots(roots usagesvc.SourceRoots) []string {
 		roots.ClaudeProjects,
 		roots.CodexSessions,
 		roots.CodexArchived,
-		roots.KimiHome,
-		roots.QwenUsage,
 		roots.OpenCodeData,
-		roots.GrokSessions,
 		roots.DeepSeekSessions,
 	}
 }

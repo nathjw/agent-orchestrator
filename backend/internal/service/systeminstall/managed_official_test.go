@@ -35,12 +35,6 @@ func TestOfficialManagedRecipesInstallInsideTheRelease(t *testing.T) {
 		args []string
 	}{
 		TargetOpencode: {env: map[string]string{"VERSION": "1.19.3"}, args: []string{"--no-modify-path"}},
-		TargetKimi:     {env: map[string]string{"KIMI_INSTALL_DIR": dir, "KIMI_CODE_HOME": dir + "/.install-home/.kimi-code", "KIMI_VERSION": "1.19.3", "KIMI_NO_MODIFY_PATH": "1"}},
-
-		TargetQwen: {env: map[string]string{
-			"QWEN_INSTALL_LIB_DIR": dir + "/lib", "QWEN_INSTALL_BIN_DIR": dir + "/bin",
-			"QWEN_INSTALL_VERSION": "1.19.3", "QWEN_INSTALL_METHOD": "standalone", "QWEN_NO_MODIFY_PATH": "1",
-		}},
 		TargetCodex: {env: map[string]string{
 			"CODEX_HOME": dir + "/codex-home", "CODEX_INSTALL_DIR": dir + "/bin",
 			"CODEX_RELEASE": "1.19.3", "CODEX_NON_INTERACTIVE": "1",
@@ -380,24 +374,24 @@ func TestManagedOfficialReleaseStaysUpdatable(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("managed launchers are symlinks on Unix")
 	}
-	f := newManagedOfficialFixture(t, TargetKimi, "/Users/me/.kimi-code/bin/kimi", "kimi, version 1.19.2",
-		func(env []string) string { return "kimi, version " + envValue(env, "KIMI_VERSION") })
+	f := newManagedOfficialFixture(t, TargetCodex, "/Users/me/bin/codex", "codex 1.19.2",
+		func(env []string) string { return "codex " + envValue(env, "CODEX_RELEASE") })
 	ctx := context.Background()
 	for i, latest := range []string{"1.19.3", "1.19.4"} {
-		if _, err := f.s.StartAgentOperation(ctx, TargetKimi, "", AgentOperationUpdate, latest); err != nil {
+		if _, err := f.s.StartAgentOperation(ctx, TargetCodex, "", AgentOperationUpdate, latest); err != nil {
 			t.Fatalf("update %d: %v", i+1, err)
 		}
 		f.s.workers.Wait()
-		if job, _ := f.s.Status(ctx, TargetKimi); job.Status != StatusSucceeded {
+		if job, _ := f.s.Status(ctx, TargetCodex); job.Status != StatusSucceeded {
 			t.Fatalf("update %d: job = %+v", i+1, job)
 		}
 	}
 	var pins []string
 	for _, script := range f.scripts {
-		pins = append(pins, envValue(script.Env, "KIMI_VERSION"))
+		pins = append(pins, envValue(script.Env, "CODEX_RELEASE"))
 	}
 	if !slices.Equal(pins, []string{"1.19.3", "1.19.4"}) {
 		t.Fatalf("installer pins = %q, want one per update", pins)
 	}
-	assertResolvesInto(t, f.launcher, filepath.Join(f.root, string(TargetKimi), "versions", "v2"))
+	assertResolvesInto(t, f.launcher, filepath.Join(f.root, string(TargetCodex), "versions", "v2"))
 }

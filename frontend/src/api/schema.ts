@@ -6992,7 +6992,7 @@ export interface components {
             requestedOutput?: "artifact" | "plan" | "exploration" | "work_proposals";
             reviewerConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            reviewerHarness?: "claude-code" | "codex" | "copilot" | "cursor" | "kilocode" | "opencode" | "opencode-v2" | "kiro" | "pi" | "agy" | "devin" | "droid" | "kimi" | "kimchi" | "muse" | "amp" | "aider" | "grok" | "crush" | "auggie" | "cline" | "autohand";
+            reviewerHarness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             scmStatus?: "pr_open" | "draft" | "ci_failed" | "review_pending" | "changes_requested" | "commented" | "approved" | "mergeable" | "merged";
             /** @enum {string} */
@@ -7733,7 +7733,7 @@ export interface components {
         DelegateTaskRequest: {
             accountId?: string;
             /** @enum {string} */
-            agent?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
+            agent?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             approvalMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
             attachments?: components["schemas"]["AttachmentInput"][];
@@ -8148,7 +8148,7 @@ export interface components {
              * @description Fixed install target this job ran (or is running) for.
              * @enum {string}
              */
-            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode" | "opencode-v2" | "copilot" | "grok" | "kimi" | "qwen" | "gemini" | "deepseek-harness" | "docker-agent";
+            target: "tmux" | "gh" | "claude" | "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             /** Format: date-time */
             updatedAt?: null | string;
         };
@@ -9721,7 +9721,7 @@ export interface components {
         SetSessionReviewerRequest: {
             agentConfig?: components["schemas"]["AgentConfig"];
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
         };
         SetTaskAutoMergeRequest: {
             enabled: boolean;
@@ -9967,7 +9967,7 @@ export interface components {
             effort?: string;
             effortOverride?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
+            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             issueId?: string;
             /** @enum {string} */
             kind?: "worker" | "orchestrator";
@@ -10019,7 +10019,6 @@ export interface components {
             agentId: string;
             guidance?: string;
             terminal: components["schemas"]["ShellTerminalResponse"];
-            terminalInput?: string;
         };
         StartAgentInstallRequest: {
             /** @description For updates, the version explicitly requested by the user. Managed installations pin this version; other installers must reach at least this version. A version at or below the installed one, or one sent with another operation, is rejected with INVALID_UPDATE_VERSION. */
@@ -10035,7 +10034,6 @@ export interface components {
         StartAgentUILoginRequest: {
             device?: null | boolean;
             method: string;
-            model?: string;
             provider?: string;
             secret?: string;
         };
@@ -10352,7 +10350,7 @@ export interface components {
             /** @description Turn on the worker session's review auto-inject once a pass has started, so the reviewer's PR review comments reach the worker. */
             enableAutoInject?: boolean;
             /** @enum {string} */
-            harness?: "claude-code" | "codex" | "copilot" | "grok" | "kimi" | "opencode" | "opencode-v2" | "deepseek-harness";
+            harness?: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             /** @enum {string} */
             interfaceMode?: "chat" | "tui";
             /** @description Restrict the pass to this pull request, attaching it to the session first if AO does not track it yet (never from another active session). Omit to review every eligible PR on the session. */
@@ -10452,7 +10450,7 @@ export interface components {
         };
         UsageHookMetadata: {
             /** @enum {string} */
-            harness: "claude-code" | "codex" | "opencode" | "opencode-v2" | "grok" | "qwen" | "gemini" | "copilot" | "kimi" | "deepseek-harness" | "docker-agent";
+            harness: "claude-code" | "codex" | "opencode" | "opencode-v2" | "deepseek-harness";
             modelId?: string;
             /** @description Canonical provider routing hint derived by the trusted local Claude hook. */
             providerId?: string;
@@ -31177,8 +31175,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
+                /** @description Install target identifier: tmux, gh, claude, codex, opencode, or opencode-v2. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
             };
             cookie?: never;
         };
@@ -31227,8 +31225,8 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Install target identifier: tmux, gh, claude, codex, opencode, opencode-v2, or copilot. */
-                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2" | "copilot";
+                /** @description Install target identifier: tmux, gh, claude, codex, opencode, or opencode-v2. */
+                target: "tmux" | "gh" | "claude" | "codex" | "opencode" | "opencode-v2";
             };
             cookie?: never;
         };

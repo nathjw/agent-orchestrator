@@ -16,13 +16,13 @@ func TestDeriverTokensAreKnownHarnesses(t *testing.T) {
 }
 
 func TestSupportsHarness(t *testing.T) {
-	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessKimi} {
+	for _, h := range []domain.AgentHarness{domain.HarnessCodex, domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek} {
 		if !SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = false, want true", h)
 		}
 	}
 	// Harnesses with no callback pipeline must read as unsupported.
-	for _, h := range []domain.AgentHarness{domain.AgentHarness("unsupported"), domain.AgentHarness(""), domain.HarnessDockerAgent} {
+	for _, h := range []domain.AgentHarness{domain.AgentHarness("unsupported"), domain.AgentHarness("")} {
 		if SupportsHarness(h) {
 			t.Errorf("SupportsHarness(%q) = true, want false", h)
 		}
@@ -33,53 +33,5 @@ func TestOpenCodeV2DispatchesManagedPluginActivity(t *testing.T) {
 	got, ok := Derive("opencode-v2", "permission-blocked", []byte(`{"session_id":"ses_v2"}`))
 	if !ok || got != domain.ActivityBlocked {
 		t.Fatalf("Derive(opencode-v2, permission-blocked) = (%q, %v), want (%q, true)", got, ok, domain.ActivityBlocked)
-	}
-}
-
-// Kimi's managed config installs the tool-use trio plus PermissionResult as
-// AO's canonical permission-resolved event; every sub-command it writes must
-// derive through the shared standard deriver (#2814).
-func TestKimiDerivesMidTurnToolActivity(t *testing.T) {
-	for _, tc := range []struct {
-		event string
-		want  domain.ActivityState
-	}{
-		{event: "pre-tool-use", want: domain.ActivityActive},
-		{event: "post-tool-use", want: domain.ActivityActive},
-		{event: "post-tool-use-failure", want: domain.ActivityActive},
-		{event: "permission-resolved", want: domain.ActivityActive},
-		{event: "permission-request", want: domain.ActivityWaitingInput},
-		{event: "stop", want: domain.ActivityIdle},
-	} {
-		t.Run(tc.event, func(t *testing.T) {
-			got, ok := Derive("kimi", tc.event, []byte(`{"session_id":"kimi-native-1"}`))
-			if !ok || got != tc.want {
-				t.Fatalf("Derive(kimi, %q) = (%q, %v), want (%q, true)", tc.event, got, ok, tc.want)
-			}
-		})
-	}
-}
-
-func TestGrokDerivesClaudeCompatibleActivity(t *testing.T) {
-	tests := []struct {
-		name    string
-		event   string
-		payload string
-		want    domain.ActivityState
-	}{
-		{"permission request", "permission-request", `{}`, domain.ActivityBlocked},
-		{"idle notification", "notification", `{"notification_type":"idle_prompt"}`, domain.ActivityIdle},
-		{"session end", "session-end", `{}`, domain.ActivityExited},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, ok := Derive("grok", tt.event, []byte(tt.payload))
-			if !ok {
-				t.Fatalf("Derive(grok, %q) ok=false, want true", tt.event)
-			}
-			if got != tt.want {
-				t.Fatalf("Derive(grok, %q) = %q, want %q", tt.event, got, tt.want)
-			}
-		})
 	}
 }

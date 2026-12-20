@@ -12,11 +12,8 @@ type ReviewerHarness string
 const (
 	ReviewerClaudeCode ReviewerHarness = "claude-code"
 	ReviewerCodex      ReviewerHarness = "codex"
-	ReviewerCopilot    ReviewerHarness = "copilot"
 	ReviewerOpenCode   ReviewerHarness = "opencode"
 	ReviewerOpenCodeV2 ReviewerHarness = "opencode-v2"
-	ReviewerKimi       ReviewerHarness = "kimi"
-	ReviewerGrok       ReviewerHarness = "grok"
 	ReviewerDeepSeek   ReviewerHarness = "deepseek-harness"
 )
 
@@ -25,11 +22,8 @@ const (
 var AllReviewerHarnesses = []ReviewerHarness{
 	ReviewerClaudeCode,
 	ReviewerCodex,
-	ReviewerCopilot,
 	ReviewerOpenCode,
 	ReviewerOpenCodeV2,
-	ReviewerKimi,
-	ReviewerGrok,
 	ReviewerDeepSeek,
 }
 

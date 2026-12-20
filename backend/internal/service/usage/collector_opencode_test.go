@@ -15,7 +15,7 @@ func TestDefaultSourceRootsResolvesOpenCodeData(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
 	t.Setenv("OPENCODE_DATA_DIR", "")
-	got, err := DefaultSourceRoots(context.Background(), "")
+	got, err := DefaultSourceRoots(context.Background())
 	mustNoError(t, err)
 	if want := filepath.Join(home, ".local", "share", "opencode"); got.OpenCodeData != want {
 		t.Fatalf("OpenCode data root = %q, want %q", got.OpenCodeData, want)
@@ -23,7 +23,7 @@ func TestDefaultSourceRootsResolvesOpenCodeData(t *testing.T) {
 
 	dataHome := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", dataHome)
-	got, err = DefaultSourceRoots(context.Background(), "")
+	got, err = DefaultSourceRoots(context.Background())
 	mustNoError(t, err)
 	if got.OpenCodeData != filepath.Join(dataHome, "opencode") {
 		t.Fatalf("root = %q, want XDG_DATA_HOME %q", got.OpenCodeData, dataHome)
@@ -31,7 +31,7 @@ func TestDefaultSourceRootsResolvesOpenCodeData(t *testing.T) {
 
 	openCodeDir := t.TempDir()
 	t.Setenv("OPENCODE_DATA_DIR", openCodeDir)
-	got, err = DefaultSourceRoots(context.Background(), "")
+	got, err = DefaultSourceRoots(context.Background())
 	mustNoError(t, err)
 	if got.OpenCodeData != openCodeDir {
 		t.Fatalf("root = %q, want explicit data dir", got.OpenCodeData)
@@ -85,7 +85,7 @@ func TestValidateOpenCodeFamilySourceRejectsOtherDatabases(t *testing.T) {
 	collector := NewCollector(collectorTestStore(t), SourceRoots{OpenCodeData: root}, nil)
 	const nativeID = "ses_1fd2e72e8ffeUicgn3R3RsfdYt"
 
-	resolved, _, _, err := collector.validateSourcePath(context.Background(), domain.HarnessOpenCode, "", export)
+	resolved, _, _, err := collector.validateSourcePath(context.Background(), domain.HarnessOpenCode, export)
 	mustNoError(t, err)
 	openCode := domain.UsageBindingRecord{Harness: domain.HarnessOpenCode, NativeRootID: nativeID}
 	if err := validateSourceAttribution(
@@ -94,7 +94,7 @@ func TestValidateOpenCodeFamilySourceRejectsOtherDatabases(t *testing.T) {
 		t.Fatal("accepted a database other than OpenCode's opencode.db")
 	}
 	if _, _, _, err := collector.validateSourcePath(
-		context.Background(), domain.HarnessOpenCode, "", filepath.Join(root, "opencode.jsonl"),
+		context.Background(), domain.HarnessOpenCode, filepath.Join(root, "opencode.jsonl"),
 	); err == nil {
 		t.Fatal("accepted a non-database OpenCode source")
 	}

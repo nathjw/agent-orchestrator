@@ -8,7 +8,7 @@ func TestModelCatalogDeviceKeysUpgrade(t *testing.T) {
 	forkExec(t, db, `INSERT INTO agent_model_catalog(agent_id,project_id,binary_version,catalog_json,source,fetched_at,metadata_json,input_fingerprint,last_success_at,refresh_state,refresh_error,retry_count,retry_at,generation) VALUES
  ('codex','','fp','{"models":[{"id":"kept"}],"metadata":{"scope":"project","binary":"codex"}}','cli',CURRENT_TIMESTAMP,'{"scope":"project","binary":"codex"}','fp',CURRENT_TIMESTAMP,'error','offline',2,CURRENT_TIMESTAMP,77),
  ('codex','project-old','','{}','old',CURRENT_TIMESTAMP,'{}','',NULL,'idle','',0,NULL,999),
- ('qwen','','','invalid-json','old',CURRENT_TIMESTAMP,'{}','',NULL,'idle','',0,NULL,1),
+ ('opencode','','','invalid-json','old',CURRENT_TIMESTAMP,'{}','',NULL,'idle','',0,NULL,1),
  ('claude-code','@browse:all','','{}','old',CURRENT_TIMESTAMP,'{}','',NULL,'idle','',0,NULL,1)`)
 	if err := migrate(db); err != nil {
 		t.Fatal(err)

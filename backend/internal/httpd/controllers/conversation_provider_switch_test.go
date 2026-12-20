@@ -101,14 +101,14 @@ func TestProviderSwitchRouteMapsRefusalsToStatusAndCode(t *testing.T) {
 
 func TestProviderSwitchRouteNamesTheModeAnAgentNeeds(t *testing.T) {
 	refusal := &domain.ProviderSwitchError{
-		Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "qwen lacks approvals",
+		Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "opencode lacks approvals",
 		Cause: &ports.ChatCapabilityError{
-			Harness: domain.HarnessQwen, Missing: []ports.ChatCapability{ports.ChatCapabilityApprovals},
+			Harness: domain.HarnessOpenCode, Missing: []ports.ChatCapability{ports.ChatCapabilityApprovals},
 			AllowedPermissionModes: []ports.PermissionMode{ports.PermissionModeBypassPermissions},
 		},
 	}
 	status, body := providerSwitchRouteRequest(t, &fakeConversationService{switchErr: refusal},
-		http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"qwen"}`)
+		http.MethodPost, "/sessions/p1-1/provider-switch", `{"targetHarness":"opencode"}`)
 	var got struct {
 		Details struct {
 			MissingCapabilities  []string `json:"missingCapabilities"`
@@ -219,17 +219,17 @@ type unavailableChatService struct {
 
 func (s *unavailableChatService) ChatUnavailable(_ context.Context, harnesses []domain.AgentHarness) map[domain.AgentHarness]string {
 	s.asked = harnesses
-	return map[domain.AgentHarness]string{domain.HarnessQwen: "qwen is not installed"}
+	return map[domain.AgentHarness]string{domain.HarnessOpenCode: "opencode is not installed"}
 }
 
 func TestUnavailableChatAgentsRouteListsMissingAdapters(t *testing.T) {
 	svc := &unavailableChatService{}
-	status, body := providerSwitchRouteRequest(t, svc, http.MethodGet, "/agents/chat/unavailable?agents=codex,%20qwen,,", "")
-	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"agents":[{"agent":"qwen","reason":"qwen is not installed"}]}` {
+	status, body := providerSwitchRouteRequest(t, svc, http.MethodGet, "/agents/chat/unavailable?agents=codex,%20opencode,,", "")
+	if status != http.StatusOK || string(bytes.TrimSpace(body)) != `{"agents":[{"agent":"opencode","reason":"opencode is not installed"}]}` {
 		t.Fatalf("unavailable = %d %s", status, body)
 	}
-	if len(svc.asked) != 2 || svc.asked[0] != domain.HarnessCodex || svc.asked[1] != domain.HarnessQwen {
-		t.Fatalf("asked = %v, want codex and qwen", svc.asked)
+	if len(svc.asked) != 2 || svc.asked[0] != domain.HarnessCodex || svc.asked[1] != domain.HarnessOpenCode {
+		t.Fatalf("asked = %v, want codex and opencode", svc.asked)
 	}
 }
 
@@ -237,9 +237,9 @@ type permissionModesChatService struct{ fakeConversationService }
 
 func (permissionModesChatService) PermissionModes(_ context.Context, harness domain.AgentHarness) ([]ports.PermissionMode, error) {
 	switch harness {
-	case domain.HarnessQwen:
+	case domain.HarnessOpenCode:
 		return []ports.PermissionMode{ports.PermissionModeBypassPermissions}, nil
-	case domain.HarnessKimi:
+	case domain.HarnessDeepSeek:
 		return []ports.PermissionMode{ports.PermissionModeDefault}, nil
 	}
 	return nil, ports.ErrChatUnsupported
@@ -247,8 +247,8 @@ func (permissionModesChatService) PermissionModes(_ context.Context, harness dom
 
 func TestChatPermissionModesRouteListsEachAgentsModes(t *testing.T) {
 	status, body := providerSwitchRouteRequest(t, &permissionModesChatService{}, http.MethodGet,
-		"/agents/chat/permission-modes?agents=qwen,kimi,unknown", "")
-	want := `{"agents":[{"agent":"qwen","modes":["bypass-permissions"]},{"agent":"kimi","modes":["default"]}]}`
+		"/agents/chat/permission-modes?agents=opencode,deepseek-harness,unknown", "")
+	want := `{"agents":[{"agent":"opencode","modes":["bypass-permissions"]},{"agent":"deepseek-harness","modes":["default"]}]}`
 	if status != http.StatusOK || string(bytes.TrimSpace(body)) != want {
 		t.Fatalf("permission modes = %d %s\nwant 200 %s", status, body, want)
 	}

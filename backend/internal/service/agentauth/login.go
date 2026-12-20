@@ -28,6 +28,8 @@ import (
 
 const loginLifetime = 15 * time.Minute
 
+const authWorkspaceRootName = "auth-workspace"
+
 // claudeSetupTokenMethod saves a token from `claude setup-token` for local
 // sessions instead of running a native login command. It matches option 4 of
 // AO's terminal Claude login menu.
@@ -64,26 +66,11 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Claude subscription", false}, {"console", "Anthropic Console", false}, {"sso", "Organization SSO", false}, {claudeSetupTokenMethod, "Setup token", true}}
 	case "codex":
 		return []LoginMethod{{"browser", "ChatGPT in browser", false}, {"device_code", "Device code", false}, {"api_key", "OpenAI API key", true}, {"access_token", "Access token", true}}
-	case "grok":
-		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
-	case "gemini":
-		return []LoginMethod{{"gemini_api_key", "Google AI Studio API key", true}, {"native", "Other native sign-in", false}}
 	case "deepseek-harness":
 		return []LoginMethod{{"deepseek_api_key", "DeepSeek API key", true}, {"native", "Other native setup", false}}
-	case "copilot":
-		// GitHub Enterprise and Microsoft Entra stay in Copilot's own picker.
-		return []LoginMethod{{"browser", "GitHub account in browser", false}, {"device_code", "Device code", false}, {"copilot_token", "GitHub token", true}, {"native", "Other native sign-in", false}}
-	case "kimi":
-		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
 	default:
-		// A plan whose login screen opens only when the user types terminalInput
-		// (Qwen) has no reviewed way to reach it in a hidden
-		// PTY: those keep the visible terminal login.
-		if plan, ok := planByAgentID[agentID]; ok && len(plan.command) > 0 && plan.LaunchMode == LaunchTerminal && (plan.terminalInput == "" || plan.initialInput != "") {
-			return []LoginMethod{{"native", "Native sign-in", false}}
-		}
 		return nil
 	}
 }
@@ -126,19 +113,11 @@ type loginOperation struct {
 // Native CLI credentials travel through stdin; no credentials enter API
 // snapshots, terminal replay, or application logs.
 func (s *Service) StartLogin(ctx context.Context, agentID, method, secret string) (LoginSnapshot, error) {
-	return s.StartLoginWithModel(ctx, agentID, method, secret, "")
-}
-
-// StartLoginWithModel supplies the model identifier required by Qwen,
-// provider-key setup. Other methods reject it.
-func (s *Service) StartLoginWithModel(ctx context.Context, agentID, method, secret, model string) (LoginSnapshot, error) {
-	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{Model: model})
+	return s.StartLoginWithOptions(ctx, agentID, method, secret, LoginOptions{})
 }
 
 // LoginOptions carries the optional parts of a provider-key login.
 type LoginOptions struct {
-	// Model is required by Qwen provider-key setup.
-	Model string
 	// Device also publishes the key to the OS user environment, for programs
 	// started outside AO. AO-launched sessions receive it either way. Nil
 	// keeps the key's current setting.
@@ -149,28 +128,22 @@ type LoginOptions struct {
 
 func (o LoginOptions) sharesDevice() bool { return o.Device != nil && *o.Device }
 
-// StartLoginWithOptions is StartLogin with a model and device setting for
+// StartLoginWithOptions is StartLogin with provider and device settings for
 // provider-key methods. An empty secret reuses the key AO already saved.
 func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, secret string, opts LoginOptions) (LoginSnapshot, error) {
-	model := opts.Model
 	if (method == catalogKeyMethod) != (opts.Provider != "") {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_PROVIDER_INVALID", "Choose a provider for a provider key, and only for a provider key.", nil)
 	}
-	if method == catalogKeyMethod && (model != "" || opts.sharesDevice()) {
-		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_PROVIDER_INVALID", "A provider key saved in the harness's own store takes no model or device setting.", nil)
+	if method == catalogKeyMethod && opts.sharesDevice() {
+		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_PROVIDER_INVALID", "A provider key saved in the harness's own store takes no device setting.", nil)
 	}
 	if _, ok := environmentMethod(agentID, method); !ok && opts.sharesDevice() {
 		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_DEVICE_INVALID", "Only provider keys can be added to the device environment.", nil)
 	}
 	if name, ok := environmentMethod(agentID, method); ok && strings.TrimSpace(secret) == "" {
-		// Reuse the saved key, for example to choose another model.
 		if keys, err := providerkeys.Load(s.dataDir); err == nil {
 			secret = keys[name]
 		}
-	}
-	needsModel := agentID == "qwen" && strings.HasPrefix(method, "env_")
-	if model != "" && !needsModel {
-		return LoginSnapshot{}, apierr.Invalid("AGENT_AUTH_MODEL_INVALID", "This login method does not accept a model.", nil)
 	}
 	if method == "native" {
 		if secret != "" {
@@ -212,14 +185,13 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 	// s.mu is taken just to record the result, so a slow credential store
 	// never stalls other harnesses' logins.
 	withdrawFailed := false
-	if isKey, err := s.saveLoginKey(ctx, plan, method, secret, model, opts, &withdrawFailed); isKey {
+	if isKey, err := s.saveLoginKey(ctx, plan, method, secret, opts, &withdrawFailed); isKey {
 		if err != nil {
 			return LoginSnapshot{}, err
 		}
 		// A key in the harness's own store replaces an AO-saved key that
-		// would override it; an env_ method is that AO-saved key itself, and
-		// Gemini's API key method saves that same key for Gemini's sessions.
-		if !strings.HasPrefix(method, "env_") && (agentID != "gemini" || method != "gemini_api_key") {
+		// would override it; an env_ method is that AO-saved key itself.
+		if !strings.HasPrefix(method, "env_") {
 			if _, err := s.releaseSubscriptionKey(ctx, agentID); err != nil {
 				return LoginSnapshot{}, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The key was saved, but AO could not stop passing this harness its earlier API key. Try again.")
 			}
@@ -466,7 +438,7 @@ func (s *Service) watchNativeLogin(ctx context.Context, terminal guidedAuthTermi
 			// The old AO-saved key is released first so the probe cannot be
 			// satisfied by it, and given back unless the probe finds the
 			// harness's own sign-in. Authorized confirms it. Configured, all
-			// some harnesses (Gemini, Hermes, MiMo Code) can report, means
+			// some harnesses can report, means
 			// their own credentials are there without the old key; the
 			// operation succeeds and the panel shows it as configured, not
 			// verified. A signed-out or inconclusive probe fails the operation
@@ -566,7 +538,7 @@ const nativeScreenLines = 40
 // Only canonical menu names can cross the credential boundary. Native CLIs
 // with other prompts retain an explicit terminal fallback.
 var nativeOptions = map[string]string{
-	"anthropic": "Anthropic", "anthropic console": "Anthropic Console", "openai": "OpenAI", "openrouter": "OpenRouter", "google": "Google", "google cloud": "Google Cloud", "gemini": "Gemini", "github": "GitHub", "github.com": "GitHub.com", "github enterprise": "GitHub Enterprise", "github copilot": "GitHub Copilot", "copilot": "Copilot", "microsoft entra": "Microsoft Entra", "chatgpt": "ChatGPT", "claude": "Claude", "aws builder id": "AWS Builder ID", "api key": "API key", "oauth": "OAuth", "browser": "Browser", "device code": "Device code", "qwen": "Qwen", "deepseek": "DeepSeek", "kimi": "Kimi", "mistral": "Mistral", "grok": "Grok", "xai": "xAI", "azure": "Azure", "vertex ai": "Vertex AI", "vercel": "Vercel", "ollama": "Ollama",
+	"anthropic": "Anthropic", "anthropic console": "Anthropic Console", "openai": "OpenAI", "openrouter": "OpenRouter", "google": "Google", "google cloud": "Google Cloud", "github": "GitHub", "github.com": "GitHub.com", "github enterprise": "GitHub Enterprise", "microsoft entra": "Microsoft Entra", "chatgpt": "ChatGPT", "claude": "Claude", "aws builder id": "AWS Builder ID", "api key": "API key", "oauth": "OAuth", "browser": "Browser", "device code": "Device code", "deepseek": "DeepSeek", "mistral": "Mistral", "xai": "xAI", "azure": "Azure", "vertex ai": "Vertex AI", "vercel": "Vercel", "ollama": "Ollama",
 }
 
 // nativePrompt reduces PTY frames to reviewed UI states. An arrow-key picker
@@ -836,9 +808,6 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"login", "--with-access-token"}, true, nil
 		}
 	}
-	if method == "browser" && agentID == "grok" {
-		return []string{"login"}, false, nil
-	}
 	if agentID == "opencode" || agentID == "opencode-v2" {
 		switch method {
 		case "anthropic_key", "openai_key", "openrouter_key":
@@ -848,30 +817,8 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return nil, true, nil
 		}
 	}
-	if agentID == "gemini" && method == "gemini_api_key" {
-		return nil, true, nil
-	}
 	if agentID == "deepseek-harness" && method == "deepseek_api_key" {
 		return nil, true, nil
-	}
-	if agentID == "copilot" {
-		switch method {
-		case "browser":
-			return []string{"login", "--web-flow"}, false, nil
-		case "device_code":
-			return []string{"login", "--device-code"}, false, nil
-		case "copilot_token":
-			// Copilot reads the token from stdin into its own credential store.
-			return []string{"login", "--with-token"}, true, nil
-		}
-	}
-	if agentID == "kimi" {
-		switch method {
-		case "device_code_global":
-			return []string{"login", "--region", "global"}, false, nil
-		case "device_code_cn":
-			return []string{"login", "--region", "mainland-cn"}, false, nil
-		}
 	}
 	return nil, false, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness does not support that UI login method. Use terminal login instead.", nil)
 }
@@ -882,8 +829,6 @@ func directKeyWriter(agentID string) (func(context.Context, string, string) erro
 	switch agentID {
 	case "opencode":
 		return saveOpenCodeAPIKey, true
-	case "gemini":
-		return saveGeminiAPIKey, true
 	case "deepseek-harness":
 		return saveDeepSeekHarnessKey, true
 	}
@@ -892,7 +837,7 @@ func directKeyWriter(agentID string) (func(context.Context, string, string) erro
 
 // saveLoginKey saves the credential of a key method in its store and reports
 // isKey=false for a method that runs a native CLI login instead.
-func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, model string, opts LoginOptions, withdrawFailed *bool) (isKey bool, err error) {
+func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret string, opts LoginOptions, withdrawFailed *bool) (isKey bool, err error) {
 	// store saves an AO-managed key and notes when AO could not take its copy
 	// back out of the OS user environment, so the panel can say so.
 	store := func(name, value string, share *bool, harness string) error {
@@ -908,26 +853,9 @@ func (s *Service) saveLoginKey(ctx context.Context, plan Plan, method, secret, m
 		if err := writer(ctx, method, secret); err != nil {
 			return true, err
 		}
-		// Gemini CLI reads ~/.gemini/.env only in trusted folders without a
-		// .env of their own, and AO worktrees start untrusted. Its sessions
-		// receive the key through their environment, which wins.
-		if agentID == "gemini" && strings.TrimSpace(s.dataDir) != "" {
-			return true, store("GEMINI_API_KEY", strings.TrimSpace(secret), nil, agentID)
-		}
 		return true, nil
 	}
 	if name, ok := environmentMethod(agentID, method); ok {
-		if agentID == "qwen" {
-			undo, err := saveQwenProviderUndoable(ctx, name, model)
-			if err != nil {
-				return true, err
-			}
-			if err := store(name, secret, opts.Device, agentID); err != nil {
-				undo()
-				return true, err
-			}
-			return true, nil
-		}
 		return true, store(name, secret, opts.Device, agentID)
 	}
 	return false, nil
@@ -1136,17 +1064,6 @@ func safeLoginURL(agentID, raw string) bool {
 	}
 	if agentID == "codex" {
 		return u.Hostname() == "auth.openai.com" && (u.Path == "/oauth/authorize" || u.Path == "/codex/device")
-	}
-	if agentID == "copilot" {
-		return u.Hostname() == "github.com" && (u.Path == "/login/device" || u.Path == "/login/oauth/authorize")
-	}
-	if agentID == "kimi" {
-		// Kimi Code's device flow: auth.kimi.ai (global) or auth.kimi.com.
-		switch u.Hostname() {
-		case "auth.kimi.ai", "auth.kimi.com", "www.kimi.ai", "www.kimi.com", "kimi.ai", "kimi.com":
-			return true
-		}
-		return false
 	}
 	if agentID != "claude-code" {
 		return false

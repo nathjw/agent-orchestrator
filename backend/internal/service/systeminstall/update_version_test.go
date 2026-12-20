@@ -15,7 +15,7 @@ func TestFindUpdateVersionAcceptsSupportedForms(t *testing.T) {
 	}{
 		{name: "two components", input: "tool v1.2\n", wantDisplay: "1.2", wantCore: [4]uint64{1, 2}},
 		{name: "three components", input: "tool 1.2.3", wantDisplay: "1.2.3", wantCore: [4]uint64{1, 2, 3}},
-		{name: "copilot sentence", input: "GitHub Copilot CLI 1.0.91.\nRun 'copilot update' to check for updates.", wantDisplay: "1.0.91", wantCore: [4]uint64{1, 0, 91}},
+		{name: "opencode sentence", input: "OpenCode CLI 1.0.91.\nRun 'opencode update' to check for updates.", wantDisplay: "1.0.91", wantCore: [4]uint64{1, 0, 91}},
 		{name: "sentence at end", input: "CLI 1.2.3.", wantDisplay: "1.2.3", wantCore: [4]uint64{1, 2, 3}},
 		{name: "four components", input: "release=1.2.3.4", wantDisplay: "1.2.3.4", wantCore: [4]uint64{1, 2, 3, 4}},
 		{name: "prerelease and build", input: "cli 1.2.3-beta.2+build.7", wantDisplay: "1.2.3-beta.2+build.7", wantCore: [4]uint64{1, 2, 3}, wantPre: []string{"beta", "2"}, wantBuild: "build.7"},

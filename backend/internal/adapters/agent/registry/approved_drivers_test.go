@@ -13,14 +13,16 @@ func TestApprovedRemoteAgentDrivers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got, want := len(agentregistry.Harnessed()), len(domain.AllHarnesses); got != want {
+		t.Fatalf("registered %d drivers, want %d", got, want)
+	}
 	chat := chatregistry.Build(nil, nil)
 	for _, harness := range domain.AllHarnesses {
 		if _, ok := agents.Get(string(harness)); !ok {
 			t.Errorf("approved harness %s must remain usable", harness)
 		}
-		wantChat := harness != domain.HarnessGemini
-		if chat.SupportsChat(harness) != wantChat {
-			t.Errorf("chat support for %s = %v, want %v", harness, !wantChat, wantChat)
+		if !chat.SupportsChat(harness) {
+			t.Errorf("missing chat support for %s", harness)
 		}
 	}
 }

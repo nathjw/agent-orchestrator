@@ -194,7 +194,7 @@ func (m *Manager) requireNoTurnSince(ctx context.Context, id domain.SessionID, l
 
 func terminalForkSupported(harness domain.AgentHarness) bool {
 	switch harness {
-	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode, domain.HarnessGrok:
+	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCode:
 		return true
 	}
 	return false
@@ -222,13 +222,6 @@ func terminalForkArgv(harness domain.AgentHarness, restore []string, nativeID st
 			return nil, false
 		}
 		argv = slices.Insert(argv, i+1, "--fork")
-
-	case domain.HarnessGrok:
-		if flag != "-r" && flag != "--resume" {
-			return nil, false
-		}
-		argv[i-1] = "--resume"
-		argv = slices.Insert(argv, i+1, "--fork-session")
 
 	default:
 		return nil, false

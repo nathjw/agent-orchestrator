@@ -1198,8 +1198,7 @@ retryProjection:
 // post-tool-use is the earliest observable "the decision was resolved"
 // signal; but tool hooks also fire for parallel subagents on the same
 // session, whose traffic must never clear a dialog that is still on screen.
-// In-memory only: a daemon restart loses correlation evidence. Provider-specific
-// compatibility paths and the limits of Kimi's bounded cache are documented below.
+// In-memory only: a daemon restart loses correlation evidence.
 type toolFlight struct {
 	// inflight maps toolUseID -> toolName for pre-tool-use signals whose post
 	// has not arrived yet.
@@ -1212,14 +1211,6 @@ type toolFlight struct {
 	// NOT be mistaken for the approval). Either way, empty means nothing
 	// tool-shaped may clear the block and it lifts only at a turn boundary.
 	blockedCandidate string
-	// kimiApprovals retains pending (false) and completed (true) native approval
-	// identities. Completion must survive an empty pending set and turn boundaries
-	// because Kimi's independent hook processes may deliver a result first.
-	// kimiApprovalOrder is FIFO by first observation; duplicates never refresh it.
-	// See kimi_approvals.go for the bound, overflow and cleanup contract.
-	kimiApprovals        map[string]bool
-	kimiApprovalOrder    []string
-	kimiApprovalOverflow bool
 }
 
 func cloneToolFlight(flight *toolFlight) *toolFlight {
@@ -1227,19 +1218,13 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 		return nil
 	}
 	clone := &toolFlight{
-		inflight:             make(map[string]string, len(flight.inflight)),
-		blockedCandidate:     flight.blockedCandidate,
-		kimiApprovals:        make(map[string]bool, len(flight.kimiApprovals)),
-		kimiApprovalOrder:    append([]string(nil), flight.kimiApprovalOrder...),
-		kimiApprovalOverflow: flight.kimiApprovalOverflow,
+		inflight:         make(map[string]string, len(flight.inflight)),
+		blockedCandidate: flight.blockedCandidate,
 	}
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
 	}
 
-	for id, completed := range flight.kimiApprovals {
-		clone.kimiApprovals[id] = completed
-	}
 	return clone
 }
 
@@ -1300,19 +1285,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 			m.flights[id] = fl
 		}
 		return fl
-	}
-	if harness == domain.HarnessKimi {
-		if s.Event == "permission-request" || s.Event == "permission-resolved" {
-			return ensure().applyKimiApproval(s)
-		}
-		if isTurnBoundaryEvent(s.Event) && fl != nil {
-			// Settle observed requests, but keep completion evidence so delayed
-			// callbacks cannot re-arm a wait or revive a finished turn.
-			fl.settleKimiApprovals()
-			fl.inflight = map[string]string{}
-			fl.blockedCandidate = ""
-			return s
-		}
 	}
 
 	// Tracking side effects happen regardless of what the state decision is.
@@ -1575,11 +1547,6 @@ func (m *Manager) markSpawned(
 			if err := writer.CommitChatSpawnPrepared(ctx, rec, *boundary, handoff, prepare); err != nil {
 				return nil, err
 			}
-		}
-		if rec.Harness == domain.HarnessKimi {
-			// A successful spawn commits a new provider process generation. Its
-			// approval callbacks must not inherit the prior launch's cache.
-			delete(m.flights, id)
 		}
 		return m.usageReactivator, nil
 	}()

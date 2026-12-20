@@ -1492,75 +1492,6 @@ func (m *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string)
 	return m.err
 }
 
-func TestSend_WrapsCopilotOrchestratorMessageWithDelegationDirective(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = pastStartupGate(domain.SessionRecord{
-		ID:        "mer-1",
-		ProjectID: "mer",
-		Kind:      domain.KindOrchestrator,
-		Harness:   domain.HarnessCopilot,
-	})
-	msg := &fakeMessenger{}
-	m := New(Deps{Store: st, Messenger: msg})
-
-	if err := m.SendWithOptions(ctx, "mer-1", "make the button red", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if len(msg.msgs) != 1 {
-		t.Fatalf("messages = %d, want 1", len(msg.msgs))
-	}
-	got := msg.msgs[0]
-	for _, want := range []string{
-		"AO ORCHESTRATOR DIRECTIVE",
-		"Do not implement code changes",
-		"ao spawn --project mer",
-		"After spawning or redirecting, report the worker session id and stop",
-		"USER MESSAGE:\nmake the button red",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("wrapped message missing %q:\n%s", want, got)
-		}
-	}
-}
-
-func TestSend_DoesNotWrapCopilotWorkerMessage(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-2"] = pastStartupGate(domain.SessionRecord{
-		ID:        "mer-2",
-		ProjectID: "mer",
-		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCopilot,
-	})
-	msg := &fakeMessenger{}
-	m := New(Deps{Store: st, Messenger: msg})
-
-	if err := m.SendWithOptions(ctx, "mer-2", "make the button red", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := msg.msgs[0]; got != "make the button red" {
-		t.Fatalf("worker message = %q, want original", got)
-	}
-}
-
-func TestSend_DoesNotWrapNonCopilotOrchestratorMessage(t *testing.T) {
-	st := newFakeStore()
-	st.sessions["mer-1"] = pastStartupGate(domain.SessionRecord{
-		ID:        "mer-1",
-		ProjectID: "mer",
-		Kind:      domain.KindOrchestrator,
-		Harness:   domain.HarnessClaudeCode,
-	})
-	msg := &fakeMessenger{}
-	m := New(Deps{Store: st, Messenger: msg})
-
-	if err := m.SendWithOptions(ctx, "mer-1", "make the button red", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := msg.msgs[0]; got != "make the button red" {
-		t.Fatalf("non-copilot orchestrator message = %q, want original", got)
-	}
-}
-
 func TestSend_WritesAttachmentAndAppendsReference(t *testing.T) {
 	dir := t.TempDir()
 	st := newFakeStore()
@@ -1828,7 +1759,7 @@ func (g *rejectingHarnessUseGate) TryBeginHarnessUse(harness domain.AgentHarness
 func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	m, st, rt, _ := newManager()
 	project := st.projects["mer"]
-	project.Config.Worker.Harness = domain.HarnessGrok
+	project.Config.Worker.Harness = domain.HarnessOpenCode
 	st.projects["mer"] = project
 	gate := &rejectingHarnessUseGate{}
 	m.SetHarnessUseGate(gate)
@@ -1837,11 +1768,11 @@ func TestSpawnHarnessGateUsesResolvedProjectDefault(t *testing.T) {
 	if !errors.Is(err, ErrHarnessInstallActive) {
 		t.Fatalf("Spawn error = %v, want ErrHarnessInstallActive", err)
 	}
-	if gate.harness != domain.HarnessGrok {
-		t.Fatalf("gated harness = %q, want resolved Grok default", gate.harness)
+	if gate.harness != domain.HarnessOpenCode {
+		t.Fatalf("gated harness = %q, want resolved OpenCode default", gate.harness)
 	}
 	if rt.created != 0 {
-		t.Fatal("runtime was created while Grok installer owned the gate")
+		t.Fatal("runtime was created while OpenCode installer owned the gate")
 	}
 }
 
@@ -6021,34 +5952,6 @@ func TestSpawnWorker_PromptFileFailureBlocksFileOnlyHarness(t *testing.T) {
 	}
 }
 
-func TestSpawnWorker_PromptFileFailureBlocksGemini(t *testing.T) {
-	st := newFakeStore()
-	agent := &recordingAgent{}
-	dataDir := blockedDataDir(t)
-	lookPath := func(string) (string, error) { return "/bin/true", nil }
-	m := New(Deps{
-		Runtime:   &fakeRuntime{},
-		Agents:    singleAgent{agent: agent},
-		Workspace: &fakeWorkspace{},
-		Store:     st,
-		Messenger: &fakeMessenger{},
-		Lifecycle: &fakeLCM{store: st},
-		DataDir:   dataDir,
-		LookPath:  lookPath,
-	})
-
-	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessGemini, Prompt: "do it"})
-	if err == nil {
-		t.Fatal("Spawn succeeded, want prompt-file error for Command Code")
-	}
-	if !strings.Contains(err.Error(), "system prompt file") {
-		t.Fatalf("Spawn err = %v, want system prompt file error", err)
-	}
-	if _, ok := st.sessions["mer-1"]; ok {
-		t.Fatal("seed row still exists after prompt-file failure")
-	}
-}
-
 func TestSpawnWorker_SkipsTerminatedOrchestratorContact(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Config: testRoleAgents()}
@@ -6705,149 +6608,6 @@ func TestRestore_OpenCodeWithoutAgentSessionIDFallsBackToSavedPrompt(t *testing.
 	}
 	if st.sessions["mer-1"].IsTerminated {
 		t.Fatal("session must be live after fallback launch")
-	}
-}
-
-func TestRestore_CopilotWithoutAgentSessionIDFallBackToSavedPrompt(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		harness domain.AgentHarness
-	}{
-		{name: "copilot", harness: domain.HarnessCopilot},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			st.sessions["mer-1"] = domain.SessionRecord{
-				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, IsTerminated: true,
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", Prompt: "continue the task"},
-			}
-			rt := &fakeRuntime{}
-			agent := &recordingAgent{}
-			m := New(Deps{
-				Runtime:   rt,
-				Agents:    singleAgent{agent: agent},
-				Workspace: &fakeWorkspace{},
-				Store:     st,
-				Messenger: &fakeMessenger{},
-				Lifecycle: &fakeLCM{store: st},
-				LookPath:  func(string) (string, error) { return "/bin/true", nil },
-			})
-
-			if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
-				t.Fatalf("Restore err = %v, want fallback launch", err)
-			}
-			if agent.restoreCalls != 1 {
-				t.Fatalf("GetRestoreCommand calls = %d, want 1", agent.restoreCalls)
-			}
-			if agent.launchCalls != 1 {
-				t.Fatalf("GetLaunchCommand calls = %d, want 1", agent.launchCalls)
-			}
-			if agent.lastLaunch.Prompt != "continue the task" {
-				t.Fatalf("fallback launch prompt = %q, want saved prompt", agent.lastLaunch.Prompt)
-			}
-			if rt.created != 1 {
-				t.Fatalf("runtime.Create = %d, want 1", rt.created)
-			}
-			if st.sessions["mer-1"].IsTerminated {
-				t.Fatal("session must be live after fallback launch")
-			}
-		})
-	}
-}
-
-func TestRestore_CopilotWithAgentSessionIDUseNativeResume(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		harness domain.AgentHarness
-	}{
-		{name: "copilot", harness: domain.HarnessCopilot},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			st.sessions["mer-1"] = domain.SessionRecord{
-				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, IsTerminated: true,
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: tc.name + "-native-1", Prompt: "continue the task"},
-			}
-			rt := &fakeRuntime{}
-			agent := &recordingAgent{}
-			m := New(Deps{
-				Runtime:   rt,
-				Agents:    singleAgent{agent: agent},
-				Workspace: &fakeWorkspace{},
-				Store:     st,
-				Messenger: &fakeMessenger{},
-				Lifecycle: &fakeLCM{store: st},
-				LookPath:  func(string) (string, error) { return "/bin/true", nil },
-			})
-
-			res, err := m.RestoreWithMode(ctx, "mer-1")
-			if err != nil {
-				t.Fatalf("Restore err = %v, want native resume", err)
-			}
-			if res.Mode != RestoreModeNative {
-				t.Fatalf("restore mode = %q, want %q", res.Mode, RestoreModeNative)
-			}
-			if agent.restoreCalls != 1 {
-				t.Fatalf("GetRestoreCommand calls = %d, want 1", agent.restoreCalls)
-			}
-			if got := agent.lastRestore.Session.Metadata[ports.MetadataKeyAgentSessionID]; got != tc.name+"-native-1" {
-				t.Fatalf("restore agent session id = %q, want %s-native-1", got, tc.name)
-			}
-			if agent.launchCalls != 0 {
-				t.Fatalf("GetLaunchCommand calls = %d, want 0", agent.launchCalls)
-			}
-			if rt.created != 1 {
-				t.Fatalf("runtime.Create = %d, want 1", rt.created)
-			}
-			if st.sessions["mer-1"].IsTerminated {
-				t.Fatal("session must be live after native resume")
-			}
-		})
-	}
-}
-
-func TestRestore_CopilotPromptlessWorkersWithoutAgentSessionIDNotResumable(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		harness domain.AgentHarness
-	}{
-		{name: "copilot", harness: domain.HarnessCopilot},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			st := newFakeStore()
-			st.sessions["mer-1"] = domain.SessionRecord{
-				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: tc.harness, IsTerminated: true,
-				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b"},
-			}
-			rt := &fakeRuntime{}
-			agent := &recordingAgent{}
-			m := New(Deps{
-				Runtime:   rt,
-				Agents:    singleAgent{agent: agent},
-				Workspace: &fakeWorkspace{},
-				Store:     st,
-				Messenger: &fakeMessenger{},
-				Lifecycle: &fakeLCM{store: st},
-				LookPath:  func(string) (string, error) { return "/bin/true", nil },
-			})
-
-			_, err := m.RestoreWithMode(ctx, "mer-1")
-			if !errors.Is(err, ErrNotResumable) {
-				t.Fatalf("Restore err = %v, want ErrNotResumable", err)
-			}
-			if agent.restoreCalls != 1 {
-				t.Fatalf("GetRestoreCommand calls = %d, want 1", agent.restoreCalls)
-			}
-			if agent.launchCalls != 0 {
-				t.Fatalf("GetLaunchCommand calls = %d, want 0", agent.launchCalls)
-			}
-			if rt.created != 0 {
-				t.Fatalf("runtime.Create = %d, want 0", rt.created)
-			}
-			if !st.sessions["mer-1"].IsTerminated {
-				t.Fatal("session must remain terminated")
-			}
-		})
 	}
 }
 
@@ -7649,7 +7409,7 @@ func TestSpawn_RejectsUnsupportedClaudeTUIEffortBeforeSessionRow(t *testing.T) {
 func TestSpawn_RejectsExplicitEffortForUnsupportedHarnessBeforeSessionRow(t *testing.T) {
 	m, st, rt, ws := newManager()
 	m.SetModelCatalog(tuningCatalog{catalog: ports.AgentModelCatalog{Models: []ports.AgentModelInfo{
-		{ID: "gemini-2.5-pro", IsDefault: true, Efforts: []string{"low", "high"}},
+		{ID: "example-model", IsDefault: true, Efforts: []string{"low", "high"}},
 	}}})
 
 	// TUI is the default session mode: an explicit --effort for a harness that
@@ -7658,10 +7418,10 @@ func TestSpawn_RejectsExplicitEffortForUnsupportedHarnessBeforeSessionRow(t *tes
 	_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
 		ProjectID:     "mer",
 		Kind:          domain.KindWorker,
-		Harness:       domain.HarnessGrok,
+		Harness:       domain.HarnessOpenCode,
 		RequestedMode: domain.SessionModeTUI,
 		AgentConfig: ports.AgentConfig{
-			Model: "gemini-2.5-pro", Effort: "high",
+			Model: "example-model", Effort: "high",
 		},
 		EffortOverride: true,
 	})
@@ -7881,7 +7641,7 @@ func TestSpawn_HookPATHPinUnavailable(t *testing.T) {
 // pin as its base rather than being clobbered or clobbering: the daemon dir
 // still comes first.
 func TestValidateSpawnModelDefersDynamicChoicesToHarness(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{"opencode", "grok", "codex"} {
+	for _, harness := range []domain.AgentHarness{"opencode", "opencode", "codex"} {
 		if err := validateSpawnModel(harness, "agent-owned-model"); err != nil {
 			t.Fatalf("%s dynamic model should be validated by the agent: %v", harness, err)
 		}
@@ -7909,7 +7669,7 @@ func TestSpawnAndRestore_PrependsResolvedBinaryAndNodeDirsToRuntimePATH(t *testi
 	home := t.TempDir()
 	binDir := filepath.Join(home, ".npm-global", "bin")
 	nodeDir := filepath.Join(home, ".nvm", "versions", "node", "v22.23.1", "bin")
-	agentBin := filepath.Join(binDir, "kimi")
+	agentBin := filepath.Join(binDir, "deepseek-harness")
 	for _, path := range []string{
 		agentBin,
 		filepath.Join(home, ".nvm", "versions", "node", "v18.20.0", "bin", "node"),
@@ -10497,9 +10257,9 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 	})
 	rec := domain.SessionRecord{
 		ID: "scratch-chat", ProjectID: "scratch", Kind: domain.KindWorker,
-		Harness: domain.HarnessCopilot, Mode: domain.SessionModeChat,
+		Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeChat,
 		Metadata: domain.SessionMetadata{
-			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "copilot-thread",
+			WorkspacePath: "/ws/scratch-chat", ProviderConversationID: "opencode-v2-thread",
 			ControllerGeneration: "generation-old",
 		},
 		Activity: domain.Activity{State: domain.ActivityActive},
@@ -10516,7 +10276,7 @@ func TestReconcileLive_ScratchChatReattachesPersistentController(t *testing.T) {
 		t.Fatalf("StartChat calls = %d, want 1", len(launcher.started))
 	}
 	started := launcher.started[0]
-	if started.ProviderConversationID != "copilot-thread" || started.WorkspacePath != "/ws/scratch-chat" {
+	if started.ProviderConversationID != "opencode-v2-thread" || started.WorkspacePath != "/ws/scratch-chat" {
 		t.Fatalf("StartChat = %#v, want durable Cursor conversation and scratch workspace", started)
 	}
 }
@@ -11477,7 +11237,7 @@ func TestSend_ExitedAgentRejectsDelivery(t *testing.T) {
 func TestSend_TUIStartupPendingRejectsDelivery(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["s1"] = domain.SessionRecord{
-		ID: "s1", Harness: domain.HarnessCopilot, Mode: domain.SessionModeTUI,
+		ID: "s1", Harness: domain.HarnessOpenCodeV2, Mode: domain.SessionModeTUI,
 		Activity: domain.Activity{State: domain.ActivityIdle},
 		Metadata: domain.SessionMetadata{RuntimeHandleID: "h1"},
 	}
@@ -12018,7 +11778,7 @@ func TestOrchestratorWorkspaceBranchCollision(t *testing.T) {
 }
 
 func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
-	// Kimi 2.2 draws its composer border and prompt in different colours.
+	// DeepSeek 2.2 draws its composer border and prompt in different colours.
 	raw := "\x1b[34m│\x1b[39m > \x1b[7m \x1b[27m\r\n"
 	if !promptOutputContains(raw, []string{"│ >"}) {
 		t.Fatal("a prompt split by a colour code was not recognised")

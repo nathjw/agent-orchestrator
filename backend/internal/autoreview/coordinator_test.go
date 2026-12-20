@@ -240,8 +240,7 @@ func TestEvaluateSessionReviewerHarnessPrecedence(t *testing.T) {
 		{name: "session wins", session: domain.ReviewerOpenCode, project: domain.ReviewerClaudeCode, worker: domain.AgentHarness("codex"), expected: domain.ReviewerOpenCode},
 		{name: "project fallback", project: domain.ReviewerOpenCode, worker: domain.AgentHarness("codex"), expected: domain.ReviewerOpenCode},
 		{name: "safe worker inheritance", worker: domain.HarnessCodex, expected: domain.ReviewerCodex},
-		{name: "known reviewer outside safe inheritance set", worker: domain.HarnessKimi, expected: domain.ReviewerClaudeCode},
-		{name: "non-reviewer worker fallback", worker: domain.HarnessQwen, expected: domain.ReviewerClaudeCode},
+		{name: "non-reviewer worker fallback", worker: "unknown", expected: domain.ReviewerClaudeCode},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

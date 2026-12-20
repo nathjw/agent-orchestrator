@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,17 +18,7 @@ var agentDocumentationURLs = map[Target]string{
 
 	TargetOpencode:   "https://github.com/anomalyco/opencode",
 	TargetOpencodeV2: "https://opencode.ai/v2/docs",
-
-	TargetCopilot: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
-	TargetGrok:    "https://docs.x.ai/build/overview",
-	TargetKimi:    "https://moonshotai.github.io/kimi-code/en/",
-
-	TargetQwen:   "https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/",
-	TargetGemini: "https://geminicli.com/docs/get-started/installation/",
-
-	TargetDeepSeek: "https://github.com/deepseek-ai/deepseek-harness",
-
-	TargetDockerAgent: "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
+	TargetDeepSeek:   "https://github.com/deepseek-ai/deepseek-harness",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -69,53 +58,10 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		default:
 			plans = []Plan{s.planNPM(target, "@opencode/cli")}
 		}
-	case TargetCopilot:
-		switch s.goos {
-		case "windows":
-			plans = []Plan{s.planWinget(target, "GitHub.Copilot"), s.planNPM(target, "@github/copilot")}
-		case "darwin":
-			plans = []Plan{s.planBrewCask(target, "copilot-cli"), s.planNPM(target, "@github/copilot")}
-		default:
-			plans = []Plan{s.planNPM(target, "@github/copilot")}
-		}
-
-	case TargetGrok:
-		plans = []Plan{s.officialByOS(target, "https://x.ai/cli/install.sh", "bash", "https://x.ai/cli/install.ps1", agentDocumentationURLs[target])}
-	case TargetKimi:
-		official := s.officialByOS(target, "https://code.kimi.com/kimi-code/install.sh", "bash", "https://code.kimi.com/kimi-code/install.ps1", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			// Homebrew core ships Kimi as the kimi-code formula; listing it lets AO
-			// recognise and update brew-installed copies.
-			plans = []Plan{official, s.planBrew(target, "kimi-code")}
-		} else {
-			plans = []Plan{official}
-		}
-
-	case TargetGemini:
-		plans = []Plan{s.planNPM(target, "@google/gemini-cli@latest")}
-	case TargetQwen:
-		official := s.officialByOS(target, "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh", "bash", "https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1", agentDocumentationURLs[target])
-		if s.goos == "darwin" {
-			plans = []Plan{s.planBrew(target, "qwen-code"), s.planNPM(target, "@qwen-code/qwen-code@latest"), official}
-		} else {
-			plans = []Plan{s.planNPM(target, "@qwen-code/qwen-code@latest"), official}
-		}
-
 	case TargetDeepSeek:
 		// DeepSeek Harness ships as one Node CLI that boots every profile
 		// (headless, ACP, web) from the same install, so npm is the only method.
 		plans = []Plan{s.planNPM(target, "@deepseek-ai/dsh")}
-
-	case TargetDockerAgent:
-		// Docker publishes the standalone CLI as a Homebrew formula; AO installs
-		// and updates to its latest release (Chat admits v1.150.0 or newer).
-		// Its Chat binding is Unix only, so Windows gets no install route.
-		if s.goos == "darwin" || s.goos == "linux" {
-			manual := manualPlan(target, "Install the latest official standalone Docker Agent binary (v1.150.0 or newer). Docker Desktop is optional; Orchestrator supports native ACP Chat only.", agentDocumentationURLs[target])
-			plans = []Plan{s.planBrew(target, "docker-agent"), manual}
-		} else {
-			plans = []Plan{manualPlan(target, "Orchestrator runs Docker Agent Chat on macOS and Linux only.", agentDocumentationURLs[target])}
-		}
 
 	default:
 		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: "unknown install target"}}
@@ -256,16 +202,6 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 				plan.Script = script
 				break
 			}
-			// These self-updaters do not reliably replace the installed binary
-			// headlessly: installerUpdateTargets on every platform, and these
-			// Windows ones. Re-run the vendor's installer instead; ownership and
-			// post-update version checks still guard the operation.
-			if installScript != nil && (installerUpdateTargets[plan.Target] || s.goos == "windows" &&
-				plan.Target == TargetGrok) {
-				plan.Command = nil
-				plan.Script = installScript
-				break
-			}
 			command, ok := vendorUpdateCommands[plan.Target]
 			if !ok {
 				plan.Unsupported = true
@@ -294,20 +230,6 @@ var vendorUpdateCommands = map[Target][]string{
 	TargetClaudeCode: {"claude", "update"},
 	TargetCodex:      {"codex", "update"},
 	TargetOpencode:   {"opencode", "upgrade", "--method", "curl"},
-
-	TargetGrok: {"grok", "update"},
-
-	TargetQwen: {"qwen", "update"},
-}
-
-// installerUpdateTargets update by re-running the vendor installer, pinned to
-// the approved release and bound to the confirmed install directory. Kimi's
-// `kimi upgrade` exits 0 without replacing the binary: it reports "already up
-// to date" from its own staged-rollout channel, prints a manual command for
-// installs it does not manage, and on native installs only stages the new
-// binary for a later launch to swap in.
-var installerUpdateTargets = map[Target]bool{
-	TargetKimi: true,
 }
 
 func packageWithoutLatest(pkg string) string {
@@ -456,102 +378,11 @@ func withInstallerEnv(script *ports.InstallScriptCommand, entries ...string) *po
 	return &next
 }
 
-// bindKimiInstallerUpdate binds a Kimi installer update to the Kimi Code
-// native install sessions run. Only the installer's own default root,
-// ~/.kimi-code, is accepted: a kimi in ~/.local, ~/.cargo or /usr/local may
-// belong to another tool (the legacy Python kimi-cli, a cargo build), and the
-// installer would replace it with the native binary. KIMI_NO_MODIFY_PATH and
-// a PATH without <root>/bin keep the installer from editing shell rc files
-// and from its legacy-shim migration, which renames or deletes other kimi
-// commands on PATH; the update only replaces <root>/bin/kimi.
-func bindKimiInstallerUpdate(goos string, plan Plan, binaryPath, home, pathList string) Plan {
-	if plan.Target != TargetKimi || plan.Method != "official-installer" || plan.Script == nil {
-		return plan
-	}
-	root, ok := kimiInstallRoot(goos, binaryPath, home)
-	if !ok {
-		plan.Unsupported = true
-		plan.Reason = fmt.Sprintf("Orchestrator updates Kimi Code only in its default ~/.kimi-code installation; %q is managed elsewhere, so update it manually.", binaryPath)
-		return plan
-	}
-	env := []string{"KIMI_INSTALL_DIR=" + root, "KIMI_NO_MODIFY_PATH=1"}
-	if pathList != "" {
-		env = append(env, "PATH="+pathWithoutDir(goos, pathList, root+kimiPathSeparator(goos)+"bin"))
-	}
-	plan.Script = withInstallerEnv(plan.Script, env...)
-	plan.ExpectedDestination = binaryPath
-	return plan
-}
-
-// kimiInstallRoot is the KIMI_INSTALL_DIR whose bin/kimi is binaryPath, when
-// that is Kimi Code's default root under home. Windows paths compare
-// case-insensitively with either separator; other platforms compare exactly.
-func kimiInstallRoot(goos, binaryPath, home string) (string, bool) {
-	if home == "" {
-		return "", false
-	}
-	if goos != "windows" {
-		root, found := strings.CutSuffix(binaryPath, "/bin/kimi")
-		return root, found && path.Clean(root) == path.Clean(home+"/.kimi-code")
-	}
-	slashed := strings.ToLower(strings.ReplaceAll(binaryPath, `\`, "/"))
-	if !strings.HasSuffix(slashed, "/bin/kimi.exe") {
-		return "", false
-	}
-	root := binaryPath[:len(binaryPath)-len("/bin/kimi.exe")]
-	want := strings.ToLower(strings.ReplaceAll(home, `\`, "/")) + "/.kimi-code"
-	return root, path.Clean(slashed[:len(root)]) == path.Clean(want)
-}
-
-func kimiPathSeparator(goos string) string {
-	if goos == "windows" {
-		return `\`
-	}
-	return "/"
-}
-
-// pathWithoutDir removes dir from a PATH list, comparing as the platform does.
-func pathWithoutDir(goos, pathList, dir string) string {
-	separator, clean := ":", path.Clean
-	if goos == "windows" {
-		separator = ";"
-		clean = func(entry string) string {
-			return path.Clean(strings.ToLower(strings.ReplaceAll(entry, `\`, "/")))
-		}
-	}
-	var kept []string
-	for _, entry := range strings.Split(pathList, separator) {
-		if entry == "" || clean(entry) != clean(dir) {
-			kept = append(kept, entry)
-		}
-	}
-	return strings.Join(kept, separator)
-}
-
 // targetInstalledCopy points an update at the copy sessions run. A
 // vendor self-update runs from that binary rather than whichever copy PATH
 // finds first, and npm acts on the global prefix that holds the package with
 // that prefix's own Node, which need not be the daemon's npm.
 func targetInstalledCopy(goos string, plan Plan, target Target, binaryPath string) Plan {
-	if goos == "windows" && target == TargetGrok && plan.Method == "official-installer" && plan.Script != nil {
-		// PowerShell's installer defaults to the user's profile. Bind its
-		// destination even when the confirmed copy lives on another drive/share.
-		slashed := strings.ReplaceAll(binaryPath, `\`, "/")
-		driveAbsolute := len(slashed) >= 3 && ((slashed[0] >= 'A' && slashed[0] <= 'Z') || (slashed[0] >= 'a' && slashed[0] <= 'z')) && slashed[1:3] == ":/"
-		uncAbsolute := strings.HasPrefix(slashed, "//") && len(strings.Split(strings.TrimPrefix(slashed, "//"), "/")) >= 3
-		if !driveAbsolute && !uncAbsolute {
-			plan.Unsupported = true
-			plan.Reason = "Orchestrator could not preserve the confirmed Grok installation directory; update it manually."
-			return plan
-		}
-		end := strings.LastIndex(slashed, "/")
-		if driveAbsolute && end == 2 {
-			end++ // Keep the separator in a drive root such as D:\.
-		}
-		plan.Script = withInstallerEnv(plan.Script, "GROK_BIN_DIR="+binaryPath[:end])
-		plan.ExpectedDestination = binaryPath
-		return plan
-	}
 	if len(plan.Command) == 0 {
 		return plan
 	}

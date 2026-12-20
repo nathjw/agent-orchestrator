@@ -21,9 +21,12 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 
 	// Give the source a complete durable exchange so the target assertion proves
 	// the bootstrap came from AO's canonical rows, not provider scrollback.
-	completeTurn(t, h, "keep this context", "provider-turn-1")
+	turnID := completeTurn(t, h, "keep this context", "provider-turn-1")
+	// The reply can be visible before the controller handles TurnCompleted.
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-		return len(snapshot.Messages) == 2
+		return len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 &&
+			snapshot.Turns[0].ID == turnID && snapshot.Turns[0].State == domain.TurnStateCompleted &&
+			h.ctrl.State() == ports.ChatControllerReady
 	})
 
 	// A turn this session had in the Terminal UI lives in the terminal turn
@@ -419,13 +422,13 @@ func TestProviderSwitchTargetPermissionMode(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		target  domain.AgentHarness
-		refused ports.PermissionMode // a mode the target will not run in, like Kimi
+		refused ports.PermissionMode // a mode the target will not run in, like DeepSeek
 		picked  domain.PermissionMode
 		want    ports.PermissionMode
 	}{
 		{"under the chat's mode", domain.HarnessClaudeCode, "", "", ports.PermissionModeBypassPermissions},
-		{"default when it refuses the chat's", domain.HarnessKimi, ports.PermissionModeBypassPermissions, "", ports.PermissionModeDefault},
-		{"stale auto pick", domain.HarnessKimi, ports.PermissionModeAuto, domain.PermissionModeAuto, ports.PermissionModeDefault},
+		{"default when it refuses the chat's", domain.HarnessDeepSeek, ports.PermissionModeBypassPermissions, "", ports.PermissionModeDefault},
+		{"stale auto pick", domain.HarnessDeepSeek, ports.PermissionModeAuto, domain.PermissionModeAuto, ports.PermissionModeDefault},
 		{"the mode picked for it", domain.HarnessClaudeCode, "", domain.PermissionModeAcceptEdits, ports.PermissionModeAcceptEdits},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -463,12 +466,12 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 	driver.mu.Lock()
 	driver.onlyMode = ports.PermissionModeBypassPermissions
 	driver.mu.Unlock()
-	modes, err := h.svc.PermissionModes(ctx, domain.HarnessQwen)
+	modes, err := h.svc.PermissionModes(ctx, domain.HarnessOpenCode)
 	if err != nil || len(modes) != 1 || modes[0] != ports.PermissionModeBypassPermissions {
 		t.Fatalf("PermissionModes = %v, %v; want only bypass-permissions", modes, err)
 	}
 
-	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessQwen}); err != nil {
+	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessOpenCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
 	if got := lastStart(driver).Permissions; got != ports.PermissionModeBypassPermissions {

@@ -488,8 +488,7 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 // else the one its agent was launched with, else Auto. The chat's current mode
 // is the one it had before the source was brought in, when the source could not
 // run in it. A target that cannot run in the chat's mode starts in the strictest
-// one it can: Kimi in its default, Pi with permissions bypassed, as the picker
-// shows beforehand.
+// mode it supports.
 func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode) {
 	mode := s.sourcePermissions(source)
 	if marker, ok := s.latestSwitchMarker(ctx, source.conversation.ID); ok &&

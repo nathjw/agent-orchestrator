@@ -21,7 +21,7 @@ func TestMetadataOnlyImportRequiresNativeTerminalIdentity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newTestStore(t)
-			rec := domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessGemini, Mode: tc.mode, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+			rec := domain.SessionRecord{Kind: domain.KindWorker, Harness: domain.HarnessOpenCodeV2, Mode: tc.mode, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 			rec.Metadata = domain.SessionMetadata{AgentSessionID: tc.id, ProviderConversationID: tc.id, ImportSource: &domain.SessionImportSource{NativeID: "native", ConfigDir: "/provider"}}
 			_, fresh, err := s.CreateImportedSession(context.Background(), rec, nil)
 			if tc.want != (err == nil && fresh) {

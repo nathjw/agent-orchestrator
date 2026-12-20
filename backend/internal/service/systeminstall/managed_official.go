@@ -55,36 +55,6 @@ var officialManagedRecipes = map[Target]officialManagedRecipe{
 		},
 		args: func(string, string) []string { return []string{"--no-modify-path"} },
 	},
-	// Kimi installs to $KIMI_INSTALL_DIR/bin, migrates other kimi executables
-	// it finds on PATH, and writes a region marker to $KIMI_CODE_HOME.
-	TargetKimi: {
-		binRel: filepath.Join("bin", "kimi"),
-		env: func(dir, pin string) []string {
-			return officialInstallerEnv(dir, "KIMI_INSTALL_DIR="+dir, "KIMI_CODE_HOME="+filepath.Join(dir, ".install-home", ".kimi-code"),
-				"KIMI_VERSION="+strings.TrimPrefix(pin, "v"), "KIMI_NO_MODIFY_PATH=1")
-		},
-		args: noArgs,
-	},
-
-	// Qwen's standalone install swaps and deletes its whole library folder
-	// in place, so a running session's later imports would load the new
-	// release; a release of its own keeps them on the old one.
-	TargetQwen: {
-		binRel: filepath.Join("bin", "qwen"),
-		env: func(dir, pin string) []string {
-			version := strings.TrimPrefix(pin, "v")
-			if version == "" {
-				version = "latest"
-			}
-			return officialInstallerEnv(dir,
-				"QWEN_INSTALL_LIB_DIR="+filepath.Join(dir, "lib"),
-				"QWEN_INSTALL_BIN_DIR="+filepath.Join(dir, "bin"),
-				"QWEN_INSTALL_VERSION="+version,
-				"QWEN_INSTALL_METHOD=standalone",
-				"QWEN_NO_MODIFY_PATH=1")
-		},
-		args: noArgs,
-	},
 	// Codex keeps each release in its own folder under $CODEX_HOME; a
 	// private CODEX_HOME keeps the user's config, auth and their own
 	// installs out of it.
@@ -185,7 +155,7 @@ func (s *Service) runOfficialManagedInstall(ctx context.Context, plan Plan, reci
 	command.Env = append(append(append([]string(nil), env...), command.Env...), recipeEnv...)
 	command.Args = recipe.args(dir, pin)
 	// Only the recipe's environment reaches the installer: a variable the
-	// user exported, such as KIMI_CODE_HOME or OPENCODE_INSTALL_DIR, would
+	// user exported, such as OPENCODE_INSTALL_DIR, would
 	// otherwise send the install into the user's own files.
 	command.Isolated = true
 	_, _ = fmt.Fprintf(out, "Installing %s with its official installer into %s\n", plan.Target, dir)

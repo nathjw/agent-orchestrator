@@ -43,10 +43,6 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 			if !drivers.SupportsChat(agent.Harness) {
 				launcher.err = ports.ErrChatUnsupported
 				want = "fix-login-redirect"
-			} else if agent.Harness == domain.HarnessGrok {
-				// Grok cannot enforce tool-disabled background launches yet.
-				launcher.err = ports.ErrChatCapabilityUnavailable
-				want = "fix-login-redirect"
 			}
 			m, st, _ := newChatManager(launcher)
 			m.dataDir = t.TempDir()
@@ -62,8 +58,8 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 			if len(launcher.backgroundHarnesses) != 1 || launcher.backgroundHarnesses[0] != agent.Harness || launcher.background[0].Model != "selected-model" {
 				t.Fatalf("selected agent/model not preserved: %v, %+v", launcher.backgroundHarnesses, launcher.background)
 			}
-			if agent.Harness == domain.HarnessGrok && launcher.background[0].Permissions != ports.PermissionModeDefault {
-				t.Fatalf("Grok naming permissions = %q, want supported default mode", launcher.background[0].Permissions)
+			if launcher.background[0].Permissions != ports.PermissionModeAcceptEdits {
+				t.Fatalf("naming permissions = %q, want accept edits", launcher.background[0].Permissions)
 			}
 		})
 	}

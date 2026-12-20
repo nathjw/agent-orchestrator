@@ -81,7 +81,7 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, reviewerWarning, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
 	section: SettingsSection;
 	capabilities: Capabilities;
@@ -92,7 +92,6 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	defaultReviewer?: (draft: ProjectSettingsDraft) => string;
 	/** Self-hosted daemon whose model catalog the role pickers read. */
 	modelHostId?: string;
-	reviewerWarning?: (agent: string) => string | null;
 	autoReviewDescription?: string;
 	/** The issue intake row's description, for an intake with rules of its own. */
 	intakeDescription?: string;
@@ -191,7 +190,6 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		return () => window.clearTimeout(timeout);
 	}, [didSave]);
 	const patch = (values: Partial<ProjectSettingsDraft>) => setDraft((current) => ({ ...current, ...values }));
-	const warning = reviewerWarning?.(draft.reviewerHarness);
 	return <ProjectSettingsFormView id="project-settings-form" className="project-settings-form" onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
 			{section === "general" ? <>
@@ -262,7 +260,6 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
  {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
  {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
 				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">Worker and orchestrator agents are required.</p>}
-				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
 			</>}
 		</fieldset>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}

@@ -152,7 +152,7 @@ it.each(["", "default"])("shows Codex permission %j as the selectable read-only 
   expect(approval).toHaveTextContent("Read-only (default)");
 });
 
-it.each(["codex", "deepseek-harness"])("starts new %s reviewers restricted and saves an explicit Auto choice", async (harness) => {
+it.each(["codex", "opencode-v2", "deepseek-harness"])("starts new %s reviewers restricted and saves an explicit Auto choice", async (harness) => {
   const settings=roster(); settings.reviewers[0].harness=harness;
   get.mockResolvedValue({data:settings});
   show();
@@ -167,7 +167,7 @@ it.each(["codex", "deepseek-harness"])("starts new %s reviewers restricted and s
   expect(put.mock.lastCall?.[1].body.reviewers[2].agentConfig.permissions).toBe("auto");
 });
 
-it.each(["claude-code", "copilot", "grok", "kimi", "opencode"])("does not offer unsupported approval overrides for %s", async (harness) => {
+it.each(["claude-code", "opencode"])("does not offer unsupported approval overrides for %s", async (harness) => {
   const settings=roster();
   settings.reviewers[0].harness=harness;
   settings.reviewers[0].agentConfig.permissions="bypass-permissions";

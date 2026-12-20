@@ -14,7 +14,7 @@ func providerTestEnv(t *testing.T) map[string]string {
 		"HOME":              t.TempDir(),
 		"OPENCODE_DATA_DIR": t.TempDir(), "XDG_DATA_HOME": t.TempDir(),
 		"OPENCODE_API_KEY": "", "COHERE_API_KEY": "",
-		"ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": "",
+		"ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GOOGLE_API_KEY": "",
 		"GROQ_API_KEY": "", "XAI_API_KEY": "", "OPENROUTER_API_KEY": "", "MISTRAL_API_KEY": "", "DEEPSEEK_API_KEY": "",
 	}
 }
@@ -60,25 +60,6 @@ func TestProviderSelectorsPreserveNativeIDs(t *testing.T) {
 			if model.Provider == "" {
 				t.Fatalf("missing provider: %#v", model)
 			}
-		}
-	}
-}
-
-func TestJSONModelsInheritProviderWithoutOverwritingExplicitProvider(t *testing.T) {
-	models, err := parseJSONModels([]byte(`{"providers":[{"id":"outer","models":[{"id":"native-model"},{"id":"custom-model","provider":"custom"}]}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(models) != 2 {
-		t.Fatalf("models = %#v", models)
-	}
-	for _, model := range models {
-		want := "outer"
-		if model.ID == "custom-model" {
-			want = "custom"
-		}
-		if model.Provider != want {
-			t.Fatalf("model = %#v, want provider %s", model, want)
 		}
 	}
 }

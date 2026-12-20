@@ -79,7 +79,7 @@ func TestProviderHelper(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 	}
 	if os.Getenv("AO_CHAT_HOST_IGNORE_STDIN") == "1" {
-		// Like Cursor and Grok: only a signal ends it.
+		// Like Cursor and OpenCode: only a signal ends it.
 		time.Sleep(10 * time.Second)
 	}
 	os.Exit(0)

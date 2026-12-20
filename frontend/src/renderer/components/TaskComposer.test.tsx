@@ -25,7 +25,7 @@ vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 		...actual,
 		useChatPermissionModesQuery: (host: string | undefined, harness: string | undefined) => h.realPermissionDiscovery
 			? actual.useChatPermissionModesQuery(host, harness)
-			: { data: harness ? new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]) : undefined, isPending: false },
+			: { data: harness ? new Map([[harness, harness === "deepseek-harness" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]) : undefined, isPending: false },
 	};
 });
 
@@ -417,7 +417,7 @@ describe("TaskComposer", () => {
 			agents: [
 				agentReadiness("claude-code", "Claude Code"),
 				agentReadiness("codex", "Codex", { usageCount: 3, lastUsedAt: "2026-09-20T12:00:00Z" }),
-				agentReadiness("qwen", "Qwen", { authentication: "unauthorized" }),
+				agentReadiness("opencode", "OpenCode", { authentication: "unauthorized" }),
 			],
 		};
 
@@ -1471,32 +1471,32 @@ describe("TaskComposer", () => {
 	it("silently routes agents without Chat support to Terminal UI", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") {
-				return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex"] } };
+				return { data: { defaultSessionMode: "chat", chatHarnesses: ["claude-code"] } };
 			}
 			if (path.includes("/models")) {
 				return {
 					data: {
-						agent: "grok",
+						agent: "codex",
 						selectionMode: "catalog",
-						models: [{ id: "grok-4.6", label: "grok-4.6", isDefault: true }],
+						models: [{ id: "example-model", label: "example-model", isDefault: true }],
 						allowCustom: true,
 					},
 				};
 			}
-			return { data: { status: "ok", project: { agent: "grok", config: {} } } };
+			return { data: { status: "ok", project: { agent: "codex", config: {} } } };
 		});
-		h.post.mockResolvedValueOnce({ data: { workerId: "sess-grok" } });
+		h.post.mockResolvedValueOnce({ data: { workerId: "sess-codex" } });
 
 		render(<Wrap><TaskComposer projectId="proj-1" onCreated={vi.fn()} /></Wrap>);
 
-		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("grok-4.6");
+		expect(await screen.findByRole("button", { name: "Model" })).toHaveTextContent("example-model");
 		expect(screen.queryByRole("status")).not.toBeInTheDocument();
 		fireEvent.change(task(), { target: { value: "Do the thing" } });
 		fireEvent.click(screen.getByText("Start task"));
 
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith(
 			"/api/v1/orchestrators/delegate",
-			expect.objectContaining({ body: expect.objectContaining({ agent: "grok", mode: "tui" }) }),
+			expect.objectContaining({ body: expect.objectContaining({ agent: "codex", mode: "tui" }) }),
 		));
 	});
 
@@ -1578,9 +1578,9 @@ describe("TaskComposer", () => {
 	it("offers an explicit approval-less retry from structured capability details", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
-				return { data: { agent: "qwen", selectionMode: "text", models: [], allowCustom: true } };
+				return { data: { agent: "opencode", selectionMode: "text", models: [], allowCustom: true } };
 			}
-			return { data: { status: "ok", project: { agent: "qwen", config: {} } } };
+			return { data: { status: "ok", project: { agent: "opencode", config: {} } } };
 		});
 		h.post
 			.mockResolvedValueOnce({
@@ -1601,7 +1601,7 @@ describe("TaskComposer", () => {
 				<TaskComposer projectId="proj-1" onCreated={onCreated} />
 			</Wrap>,
 		);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "qwen"));
+		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "opencode"));
 		fireEvent.change(task(), { target: { value: "Use approval-less Chat" } });
 		fireEvent.click(screen.getByText("Start task"));
 
@@ -1615,23 +1615,6 @@ describe("TaskComposer", () => {
 			}),
 		);
 		expect(h.post.mock.calls[1][1].body).not.toHaveProperty("mode");
-	});
-
-	it("starts Docker Agent in Chat without a terminal fallback", async () => {
-		h.agentCatalog = { agents: [agentReadiness("docker-agent", "Docker Agent")] };
-		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: ["docker-agent"] } };
-			if (path.includes("/models")) return { data: { agent: "docker-agent", selectionMode: "catalog", models: [], allowCustom: false } };
-			return { data: { status: "ok", project: { config: {} } } };
-		});
-		h.post.mockResolvedValueOnce({ error: { code: "CHAT_DRIVER_UNAVAILABLE", message: "Docker Agent unavailable" } });
-		render(<Wrap><TaskComposer projectId="__standalone__" onCreated={vi.fn()} /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("agent-field")).toHaveAttribute("data-value", "docker-agent"));
-		fireEvent.change(task(), { target: { value: "Edit workspace" } });
-		fireEvent.click(startTask());
-		await screen.findByText("Docker Agent unavailable");
-		expect(h.post.mock.calls[0][1].body).toMatchObject({ harness: "docker-agent", mode: "chat" });
-		expect(screen.queryByRole("button", { name: "Create as Terminal UI" })).not.toBeInTheDocument();
 	});
 
 	it("reports a standalone create failure", async () => {
@@ -2563,14 +2546,13 @@ describe("useTaskLaunch agent choices", () => {
 		h.get.mockResolvedValue({ data: { status: "ok", project: { agent: "claude-code", config: {} } } });
 		h.agentCatalog = { agents: [
 			agentReadiness("claude-code", "Claude Code"),
-			agentReadiness("kimi", "Kimi", { authentication: "unknown" }),
-			agentReadiness("qwen", "qwen", { authentication: "configured" }),
-			agentReadiness("gemini", "Gemini", { authentication: "unauthorized" }),
-			agentReadiness("grok", "Grok", { installation: "unknown" }),
-			agentReadiness("copilot", "GitHub Copilot", { installation: "not_installed" }),
+			agentReadiness("deepseek-harness", "DeepSeek", { authentication: "unknown" }),
+			agentReadiness("opencode", "opencode", { authentication: "configured" }),
+			agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unauthorized" }),
+			agentReadiness("codex", "Codex", { installation: "unknown" }),
 		] };
 		render(<Wrap><Choices /></Wrap>);
-		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "qwen"]));
+		await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent).sort()).toEqual(["claude-code", "opencode"]));
 	});
 });
 
@@ -2730,7 +2712,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	);
 
 	it("says at once that Scratchpad has no ready agent", async () => {
-		h.agentCatalog = { agents: [agentReadiness("gemini", "Gemini", { authentication: "unauthorized" })] };
+		h.agentCatalog = { agents: [agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unauthorized" })] };
 		render(<Wrap><LoadError /></Wrap>);
 		await screen.findByText("No agent is ready. Set one up in Settings.");
 	});
@@ -2780,9 +2762,9 @@ describe("useTaskLaunch on the new chat page", () => {
 });
 
 describe("Chat launch permission capability boundary", () => {
-	it.each(["proj-1", "__standalone__"])("uses Kimi native permissions and preserves the chosen policy when switching back in %s", async (projectId) => {
+	it.each(["proj-1", "__standalone__"])("uses the only available permission mode and preserves the chosen policy when switching back in %s", async (projectId) => {
 		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "kimi"], agent: "codex" } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "chat", chatHarnesses: ["codex", "deepseek-harness"], agent: "codex" } };
 			if (path.includes("/models")) return { data: { models: [], allowCustom: true, selectionMode: "text" } };
 			return { data: { status: "ok", project: { id: "proj-1", config: { worker: { agent: "codex", agentConfig: { permissions: "auto" } } } } } };
 		});
@@ -2797,8 +2779,8 @@ describe("Chat launch permission capability boundary", () => {
 		const path = projectId === "__standalone__" ? "/api/v1/sessions" : "/api/v1/orchestrators/delegate";
 		await act(async () => { await task.launch("supported permissions"); });
 		expect(h.post).toHaveBeenCalledWith(path, expect.objectContaining({ body: expect.objectContaining({ approvalMode: "accept-edits" }) }));
-		act(() => task.switchAgent("kimi"));
-		await waitFor(() => expect(task.agent.value).toBe("kimi"));
+		act(() => task.switchAgent("deepseek-harness"));
+		await waitFor(() => expect(task.agent.value).toBe("deepseek-harness"));
 		expect(task.approvalModes).toEqual(["default"]);
 		expect(task.turnSettings.approvalMode).toBe("default");
 		expect(task.launchSnapshot().approvalMode).toBe("default");

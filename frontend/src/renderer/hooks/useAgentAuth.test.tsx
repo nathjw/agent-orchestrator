@@ -95,9 +95,9 @@ describe("agent authentication hooks", () => {
 	it("sends login inputs through the daemon API without dropping explicit false settings", async () => {
 		const snapshot = { id: "login-1", agentId: "claude-code", method: "api_key", status: "running" };
 		const post = vi.spyOn(apiClient, "POST").mockResolvedValue({ data: snapshot } as never);
-		await expect(startAgentUILogin("claude-code", "api_key", "fixture-key", "local", "claude-sonnet", false)).resolves.toEqual(snapshot);
+		await expect(startAgentUILogin("claude-code", "api_key", "fixture-key", "local", false)).resolves.toEqual(snapshot);
 		expect(post).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/auth/operations", {
-			params: { path: { agent: "claude-code" } }, body: { method: "api_key", secret: "fixture-key", model: "claude-sonnet", device: false },
+			params: { path: { agent: "claude-code" } }, body: { method: "api_key", secret: "fixture-key", device: false },
 		});
 		await submitAgentUILoginCode("claude-code", "login-1", "fixture-code");
 		expect(post).toHaveBeenLastCalledWith("/api/v1/agents/{agent}/auth/operations/{operationId}/code", {

@@ -603,7 +603,7 @@ func TestNoManagedNPMCopyWhenTheDaemonNodeIsTooOld(t *testing.T) {
 	s := newTestService("darwin", "npm")
 	s.managedRoot = t.TempDir()
 	s.installCommands = installCommandRunnerFunc(func(context.Context, ports.InstallCommand, io.Writer, io.Writer) error { return nil })
-	plan := Plan{Target: TargetGemini, Method: "npm", Package: "@google/gemini-cli"}
+	plan := Plan{Target: TargetCodex, Method: "npm", Package: "@openai/codex"}
 	if !s.managedEligible(plan) {
 		t.Fatal("npm plan not eligible for a managed copy")
 	}
@@ -824,36 +824,5 @@ func TestManagedOpenCodeMajorsKeepSeparateLaunchers(t *testing.T) {
 		if err != nil || strings.TrimSpace(string(out)) != want {
 			t.Fatalf("%s launcher=%q,%v; want %s", name, out, err, want)
 		}
-	}
-}
-
-func TestManagedCopilotInstallsTheLauncherNotThePlatformBinary(t *testing.T) {
-	// npm's layout: bin/copilot links to the package's Node loader, and the
-	// platform package's binary sits under the loader's node_modules/.bin.
-	s := newManagedNPMExecService(t, func(prefix string) error {
-		pkg := filepath.Join(prefix, "lib", "node_modules", "@github", "copilot")
-		if err := writeVersionScript(filepath.Join(pkg, "npm-loader.js"), "1.0.101"); err != nil {
-			return err
-		}
-		if err := writeVersionScript(filepath.Join(pkg, "node_modules", ".bin", "copilot-darwin-arm64"), "1.0.101"); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Join(prefix, "bin"), 0755); err != nil {
-			return err
-		}
-		return os.Symlink(filepath.Join("..", "lib", "node_modules", "@github", "copilot", "npm-loader.js"), filepath.Join(prefix, "bin", "copilot"))
-	})
-	// The resolver returns the native binary behind the npm loader.
-	native := "/opt/homebrew/lib/node_modules/@github/copilot/node_modules/.bin/copilot-darwin-arm64"
-	plan := Plan{Target: TargetCopilot, Method: "npm", Package: "@github/copilot"}
-	if err := s.runManagedInstall(context.Background(), plan, &installedBaseline{path: native, expected: "1.0.101"}, nil, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if record, ok := s.readManagedRecord(TargetCopilot); !ok || record.CLI != "copilot" || record.BinRel != filepath.Join("bin", "copilot") {
-		t.Fatalf("managed record = %+v, %v", record, ok)
-	}
-	out, err := exec.Command(filepath.Join(s.ManagedBinDir(), "copilot"), "--version").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "1.0.101" {
-		t.Fatalf("copilot launcher=%q,%v; want 1.0.101", out, err)
 	}
 }

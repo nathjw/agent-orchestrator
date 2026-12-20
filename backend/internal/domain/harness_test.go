@@ -38,8 +38,7 @@ func TestDeepSeekHarnessIsKnown(t *testing.T) {
 func TestSupportedHarnesses(t *testing.T) {
 	want := map[AgentHarness]bool{
 		"claude-code": true, "codex": true, "opencode": true, "opencode-v2": true,
-		"grok": true, "qwen": true, "gemini": true, "copilot": true, "kimi": true,
-		"deepseek-harness": true, "docker-agent": true,
+		"deepseek-harness": true,
 	}
 	for _, h := range AllHarnesses {
 		if !want[h] {

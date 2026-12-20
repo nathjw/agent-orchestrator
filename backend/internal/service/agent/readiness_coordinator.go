@@ -22,9 +22,6 @@ const (
 	defaultLaunchReadinessTTL   = 30 * time.Second
 	defaultInstallCheckTimeout  = 2 * time.Second
 	opencodeInstallCheckTimeout = 12 * time.Second
-	// The Docker Agent auth check runs `docker-agent doctor`, then asks the
-	// provider to list models with the key; each has its own bound.
-	dockerAgentAuthCheckTimeout = 30 * time.Second
 	opencodeV2MigrationTimeout  = 30 * time.Minute
 	defaultAuthCheckTimeout     = 10 * time.Second
 	defaultReadinessWorkers     = 4
@@ -618,9 +615,6 @@ func (c *readinessCoordinator) checkAuthentication(item agentregistry.HarnessAge
 		case domain.HarnessOpenCodeV2:
 			// First-use migration needs its own budget; the adapter bounds its auth CLI separately.
 			timeout = opencodeV2MigrationTimeout
-		case domain.HarnessDockerAgent:
-			// `docker-agent doctor` (15s) then the provider key check (10s).
-			timeout = dockerAgentAuthCheckTimeout
 		}
 	}
 	ctx, cancel := context.WithTimeout(evidenceCtx, timeout)

@@ -34,20 +34,7 @@ export const REVIEWER_AGENT_PRIORITY_RANK = new Map<string, number>(
 	REVIEWER_AGENT_PRIORITY.map((agent, index) => [agent, index]),
 );
 
-const HOST_TRUSTED_REVIEWERS = new Set(["kimi"]);
-const USER_APPROVED_REVIEWERS = new Set(["grok"]);
-
 type ReviewerAgentConfig = components["schemas"]["AgentConfig"];
-
-export function reviewerTrustWarning(harness: string): string | null {
-	if (HOST_TRUSTED_REVIEWERS.has(harness)) {
-		return "Experimental host-trusted reviewer: this agent is not OS-isolated and may retain shell, plugin, editor, and network access.";
-	}
-	if (USER_APPROVED_REVIEWERS.has(harness)) {
-		return "Experimental user-approved reviewer: Orchestrator keeps the agent's native permission prompts enabled; review execution may pause for your approval.";
-	}
-	return null;
-}
 
 export function ReviewerSelect({
 	value,

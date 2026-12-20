@@ -11,8 +11,8 @@ afterEach(cleanup);
 
 function details(freshness: "fresh" | "stale" = "fresh") {
 	return describeHarness({
-		agentId: "gemini",
-		readinessAgent: agentReadiness("gemini", "gemini", { authentication: "authorized", freshness }),
+		agentId: "opencode-v2",
+		readinessAgent: agentReadiness("opencode-v2", "opencode-v2", { authentication: "authorized", freshness }),
 		authPlan: { available: true, action: "login" } as AgentAuthPlan,
 		installed: true, pending: false, readinessPending: false, readinessFailed: false,
 		authPlansPending: false, authPlansFailed: false, authWorkflow: null,

@@ -68,7 +68,6 @@ type SteerRequest struct {
 // SteerDrain lets an agent collect mid-turn guidance itself. AO holds the
 // guidance and the agent asks for it with an agent-to-client request at its own
 // step boundaries: after a batch of tool calls, and before it ends a response.
-// Qwen Code's craft/drainMidTurnQueue works this way.
 //
 // Steer returns once the agent has collected the guidance, so AO never reports
 // a steer the agent did not see. If the turn ends first, or the agent does not

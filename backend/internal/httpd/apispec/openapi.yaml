@@ -16462,13 +16462,13 @@ paths:
       operationId: getSystemInstallStatus
       parameters:
       - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, or copilot.'
+          or opencode-v2.'
         in: path
         name: target
         required: true
         schema:
           description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, or copilot.'
+            or opencode-v2.'
           enum:
           - tmux
           - gh
@@ -16476,7 +16476,6 @@ paths:
           - codex
           - opencode
           - opencode-v2
-          - copilot
           type: string
       responses:
         "200":
@@ -16510,13 +16509,13 @@ paths:
       operationId: startSystemInstall
       parameters:
       - description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-          opencode-v2, or copilot.'
+          or opencode-v2.'
         in: path
         name: target
         required: true
         schema:
           description: 'Install target identifier: tmux, gh, claude, codex, opencode,
-            opencode-v2, or copilot.'
+            or opencode-v2.'
           enum:
           - tmux
           - gh
@@ -16524,7 +16523,6 @@ paths:
           - codex
           - opencode
           - opencode-v2
-          - copilot
           type: string
       responses:
         "202":
@@ -20989,26 +20987,9 @@ components:
           enum:
           - claude-code
           - codex
-          - copilot
-          - cursor
-          - kilocode
           - opencode
           - opencode-v2
-          - kiro
-          - pi
-          - agy
-          - devin
-          - droid
-          - kimi
-          - kimchi
-          - muse
-          - amp
-          - aider
-          - grok
-          - crush
-          - auggie
-          - cline
-          - autohand
+          - deepseek-harness
           type: string
         scmStatus:
           enum:
@@ -22962,13 +22943,7 @@ components:
           - codex
           - opencode
           - opencode-v2
-          - grok
-          - qwen
-          - gemini
-          - copilot
-          - kimi
           - deepseek-harness
-          - docker-agent
           type: string
         approvalMode:
           enum:
@@ -24016,13 +23991,7 @@ components:
           - codex
           - opencode
           - opencode-v2
-          - copilot
-          - grok
-          - kimi
-          - qwen
-          - gemini
           - deepseek-harness
-          - docker-agent
           type: string
         updatedAt:
           format: date-time
@@ -28073,9 +28042,6 @@ components:
           enum:
           - claude-code
           - codex
-          - copilot
-          - grok
-          - kimi
           - opencode
           - opencode-v2
           - deepseek-harness
@@ -28705,13 +28671,7 @@ components:
           - codex
           - opencode
           - opencode-v2
-          - grok
-          - qwen
-          - gemini
-          - copilot
-          - kimi
           - deepseek-harness
-          - docker-agent
           type: string
         issueId:
           type: string
@@ -28847,8 +28807,6 @@ components:
           type: string
         terminal:
           $ref: '#/components/schemas/ShellTerminalResponse'
-        terminalInput:
-          type: string
       required:
       - agentId
       - action
@@ -28882,8 +28840,6 @@ components:
           - "null"
           - boolean
         method:
-          type: string
-        model:
           type: string
         provider:
           type: string
@@ -29680,9 +29636,6 @@ components:
           enum:
           - claude-code
           - codex
-          - copilot
-          - grok
-          - kimi
           - opencode
           - opencode-v2
           - deepseek-harness
@@ -29978,13 +29931,7 @@ components:
           - codex
           - opencode
           - opencode-v2
-          - grok
-          - qwen
-          - gemini
-          - copilot
-          - kimi
           - deepseek-harness
-          - docker-agent
           type: string
         modelId:
           type: string

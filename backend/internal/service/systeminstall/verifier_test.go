@@ -128,17 +128,17 @@ func TestVerifierReportsIdentityResolutionTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		runner := &recordingCommandRunner{}
 		verifier := NewVerifier(verifierResolver{
-			domain.HarnessGrok: verifierAgent{resolve: func(ctx context.Context) (string, error) {
+			domain.HarnessClaudeCode: verifierAgent{resolve: func(ctx context.Context) (string, error) {
 				<-ctx.Done()
 				return "", ctx.Err()
 			}},
 		}, runner)
 		verifier.timeout = 20 * time.Millisecond
-		_, err := verifier.Verify(t.Context(), TargetGrok)
+		_, err := verifier.Verify(t.Context(), TargetClaudeCode)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Verify error = %v, want deadline exceeded", err)
 		}
-		for _, want := range []string{"grok binary identity check", "timed out after 20ms", "Verify again"} {
+		for _, want := range []string{"claude-code binary identity check", "timed out after 20ms", "Verify again"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("Verify error = %q, want %q", err, want)
 			}
@@ -191,13 +191,4 @@ func TestVerifierDefaultTimeoutAllowsSlowFirstLaunch(t *testing.T) {
 			t.Fatalf("result = %+v", result)
 		}
 	})
-}
-
-func TestDockerAgentVersionUsesSubcommand(t *testing.T) {
-	if got := strings.Join(versionArgs(TargetDockerAgent), " "); got != "version" {
-		t.Fatalf("docker-agent version args = %q", got)
-	}
-	if got := strings.Join(versionArgs(TargetCodex), " "); got != "--version" {
-		t.Fatalf("default version args = %q", got)
-	}
 }

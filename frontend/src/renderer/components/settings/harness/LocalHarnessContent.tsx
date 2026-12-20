@@ -175,11 +175,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const agentAuthPlans = useMemo(() => new Map(authPlans.data?.map((plan) => [plan.agentId, plan]) ?? []), [authPlans.data]);
 	const readinessAgents = useMemo(() => new Map(agents.data?.agents.map((agent) => [agent.id, agent]) ?? []), [agents.data]);
 	const installed = useMemo(() => installedAgentIds(agents.data), [agents.data]);
-	// Saved provider keys, fetched only while a panel that offers one is open,
-	// or while a harness that is not installed is open: its saved keys can
-	// only be removed from its page.
-	const providerKeys = useProviderKeys(hostId, Boolean(uiLoginAgent && agentAuthPlans.get(uiLoginAgent)?.methods?.some((method) => method.id.startsWith("env_") || method.id === "gemini_api_key"))
-		|| Boolean(selectedAgentId && agents.data && !agents.error && !installed.has(selectedAgentId)));
+	const providerKeys = useProviderKeys(hostId, Boolean(selectedAgentId && detailTab === "account"));
 	const invalidateProviderKeys = useInvalidateProviderKeys(hostId);
 	const refreshModelsOnOpen = (agentId: AgentId) => {
 		if (!installed.has(agentId) || (needsAuthentication(agentId) && !MULTI_PROVIDER_HARNESSES.has(agentId))) return;
@@ -543,7 +539,6 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				action: result.action,
 				terminal: result.terminal,
 				guidance: result.guidance ?? "",
-				terminalInput: result.terminalInput,
 				phase: "running",
 				startedAt: Date.now(),
 			};
@@ -780,20 +775,28 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							return true;
 						}
 						// A saved key, or a native sign-in whose harness can only report
-						// its own credentials as present (Gemini, Hermes, MiMo Code),
+						// its own credentials as present,
 						// counts as configured, never as verified.
 						if (agentAuthPlans.get(agentId)?.methods?.some((method) => method.id === methodId && (method.secret || method.id === "native")) && result?.agent?.authStatus === "configured") return "configured";
 					}
 					return false;
 				}}
 			/> : undefined}
-			savedKeys={!details.isInstalled && !details.installationPending ? <HarnessSavedKeys
-				key={agentId}
-				agentId={agentId}
-				hostId={hostId}
-				providerKeys={providerKeys.data}
-				onProviderKeysChanged={() => void invalidateProviderKeys()}
-			/> : undefined}
+			savedKeys={<>
+				{!details.isInstalled && !details.installationPending && <HarnessSavedKeys
+					key={agentId}
+					agentId={agentId}
+					hostId={hostId}
+					providerKeys={providerKeys.data}
+					onProviderKeysChanged={() => void invalidateProviderKeys()}
+				/>}
+				<HarnessSavedKeys
+					key={`host-${hostId}`}
+					hostId={hostId}
+					providerKeys={providerKeys.data}
+					onProviderKeysChanged={() => void invalidateProviderKeys()}
+				/>
+			</>}
 			authWorkflowActive={Boolean(authWorkflow) || uiLoginAgent !== null}
 			signedIn={signedInAgent === agentId}
 			copied={copiedAgent === agentId}

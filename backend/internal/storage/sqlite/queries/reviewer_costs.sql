@@ -1,5 +1,5 @@
 -- name: ListReviewUsageBindings :many
-SELECT * FROM review_usage_bindings WHERE id > ? ORDER BY id LIMIT ?;
+SELECT * FROM review_usage_bindings WHERE id > ? AND harness = 'opencode' ORDER BY id LIMIT ?;
 
 -- name: SetReviewUsageCursor :exec
 UPDATE review_usage_bindings SET cursor=? WHERE id=?;

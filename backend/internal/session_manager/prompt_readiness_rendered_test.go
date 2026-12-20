@@ -58,11 +58,11 @@ func newRenderedReadinessManager(rt *renderedReadinessRuntime, msg *fakeMessenge
 func TestSpawn_RenderedScreenReadinessMatchesAlternateScreen(t *testing.T) {
 	rt := &renderedReadinessRuntime{
 		fakeRuntime: &fakeRuntime{outputs: []string{"\x1b[?1049h\x1b[K\r\n\x1b[K"}},
-		screens:     []string{"", "\x1b[2m Grok Build \x1b[0m 1.0.77"},
+		screens:     []string{"", "\x1b[2m OpenCode Build \x1b[0m 1.0.77"},
 	}
 	msg := &fakeMessenger{}
 	m := newRenderedReadinessManager(rt, msg, ports.PromptReadinessHints{
-		Patterns:       []string{"Grok Build"},
+		Patterns:       []string{"OpenCode Build"},
 		PollInterval:   time.Millisecond,
 		Timeout:        time.Second,
 		RenderedScreen: true,
@@ -86,13 +86,13 @@ func TestSpawn_BlockingPatternHoldsReadinessUntilDialogCloses(t *testing.T) {
 	rt := &renderedReadinessRuntime{
 		fakeRuntime: &fakeRuntime{},
 		screens: []string{
-			testTrustDialog + "\nYes, proceed y\nNo, quit n\nGrok Build 1.0.77",
-			"> \nGrok Build 1.0.77",
+			testTrustDialog + "\nYes, proceed y\nNo, quit n\nOpenCode Build 1.0.77",
+			"> \nOpenCode Build 1.0.77",
 		},
 	}
 	msg := &fakeMessenger{}
 	m := newRenderedReadinessManager(rt, msg, ports.PromptReadinessHints{
-		Patterns:         []string{"Grok Build"},
+		Patterns:         []string{"OpenCode Build"},
 		PollInterval:     time.Millisecond,
 		Timeout:          time.Second,
 		RenderedScreen:   true,
@@ -113,11 +113,11 @@ func TestSpawn_BlockingPatternHoldsReadinessUntilDialogCloses(t *testing.T) {
 func TestSpawn_BlockingPatternAtTimeoutFailsInsteadOfTypingIntoDialog(t *testing.T) {
 	rt := &renderedReadinessRuntime{
 		fakeRuntime: &fakeRuntime{},
-		screens:     []string{testTrustDialog + "\nNo, quit n\nGrok Build 1.0.77"},
+		screens:     []string{testTrustDialog + "\nNo, quit n\nOpenCode Build 1.0.77"},
 	}
 	msg := &fakeMessenger{}
 	m := newRenderedReadinessManager(rt, msg, ports.PromptReadinessHints{
-		Patterns:         []string{"Grok Build"},
+		Patterns:         []string{"OpenCode Build"},
 		PollInterval:     time.Millisecond,
 		Timeout:          20 * time.Millisecond,
 		RenderedScreen:   true,
@@ -138,12 +138,12 @@ func TestSpawn_BlockingPatternAtTimeoutFailsInsteadOfTypingIntoDialog(t *testing
 
 func TestSpawn_RenderedScreenReadinessFallsBackToRawOutput(t *testing.T) {
 	rt := &renderedReadinessRuntime{
-		fakeRuntime: &fakeRuntime{outputs: []string{"Grok Build"}},
+		fakeRuntime: &fakeRuntime{outputs: []string{"OpenCode Build"}},
 		styledErr:   fmt.Errorf("old host: %w", ports.ErrStyledTerminalOutputUnavailable),
 	}
 	msg := &fakeMessenger{}
 	m := newRenderedReadinessManager(rt, msg, ports.PromptReadinessHints{
-		Patterns:       []string{"Grok Build"},
+		Patterns:       []string{"OpenCode Build"},
 		PollInterval:   time.Millisecond,
 		Timeout:        time.Second,
 		RenderedScreen: true,
@@ -174,7 +174,7 @@ func TestPromptOutputContainsWrappedMatchesWrappedDialogHeading(t *testing.T) {
 	if promptOutputContainsWrapped("Do you trust the\ncontents of that directory?", []string{testTrustDialog}) {
 		t.Error("different heading matched")
 	}
-	if promptOutputContainsWrapped("Grok Build 1.0.77", []string{"", "  "}) {
+	if promptOutputContainsWrapped("OpenCode Build 1.0.77", []string{"", "  "}) {
 		t.Error("blank blocking pattern matched")
 	}
 }
@@ -182,11 +182,11 @@ func TestPromptOutputContainsWrappedMatchesWrappedDialogHeading(t *testing.T) {
 func TestSpawn_WrappedBlockingDialogAtTimeoutStillFails(t *testing.T) {
 	rt := &renderedReadinessRuntime{
 		fakeRuntime: &fakeRuntime{},
-		screens:     []string{"│ Do you trust the contents of │\n│ this directory?              │\n│ No, quit n                   │\nGrok Build 1.0.77"},
+		screens:     []string{"│ Do you trust the contents of │\n│ this directory?              │\n│ No, quit n                   │\nOpenCode Build 1.0.77"},
 	}
 	msg := &fakeMessenger{}
 	m := newRenderedReadinessManager(rt, msg, ports.PromptReadinessHints{
-		Patterns:         []string{"Grok Build"},
+		Patterns:         []string{"OpenCode Build"},
 		PollInterval:     time.Millisecond,
 		Timeout:          20 * time.Millisecond,
 		RenderedScreen:   true,
@@ -205,7 +205,7 @@ func TestSpawn_WrappedBlockingDialogAtTimeoutStillFails(t *testing.T) {
 // A caller deadline shorter than the delivery reserve skips the readiness
 // wait; blocking patterns must still keep the prompt out of a startup dialog.
 func TestSpawn_ShortDeadlineStillGuardsBlockingDialog(t *testing.T) {
-	dialog := testTrustDialog + "\nNo, quit n\nGrok Build 1.0.77"
+	dialog := testTrustDialog + "\nNo, quit n\nOpenCode Build 1.0.77"
 	cases := []struct {
 		name     string
 		hints    ports.PromptReadinessHints
@@ -215,26 +215,26 @@ func TestSpawn_ShortDeadlineStillGuardsBlockingDialog(t *testing.T) {
 	}{
 		{
 			name:    "initial delay skip with dialog",
-			hints:   ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"Grok Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
+			hints:   ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"OpenCode Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
 			screen:  dialog,
 			wantErr: errPromptBlockedByDialog,
 		},
 		{
 			name:    "initial delay skip before anything renders",
-			hints:   ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"Grok Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
+			hints:   ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"OpenCode Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
 			screen:  "",
 			wantErr: errPromptDialogUnchecked,
 		},
 		{
 			name:    "no readiness budget with dialog",
-			hints:   ports.PromptReadinessHints{Patterns: []string{"Grok Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
+			hints:   ports.PromptReadinessHints{Patterns: []string{"OpenCode Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
 			screen:  dialog,
 			wantErr: errPromptBlockedByDialog,
 		},
 		{
 			name:     "initial delay skip with ready composer",
-			hints:    ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"Grok Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
-			screen:   "> \nGrok Build 1.0.77",
+			hints:    ports.PromptReadinessHints{InitialDelay: time.Second, Patterns: []string{"OpenCode Build"}, Timeout: 8 * time.Second, RenderedScreen: true, BlockingPatterns: []string{testTrustDialog}},
+			screen:   "> \nOpenCode Build 1.0.77",
 			delivers: true,
 		},
 	}

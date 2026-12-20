@@ -26,7 +26,7 @@ func TestEnvFileHasKeyParsesFinalAssignment(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), ".env")
-			writeProviderTestFile(t, path, tc.body)
+			writeConfig(t, path, tc.body)
 			if got := envFileHasKey(path, "OPENAI_API_KEY"); got != tc.want {
 				t.Fatalf("has credential = %v, want %v", got, tc.want)
 			}

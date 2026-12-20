@@ -22,8 +22,8 @@ vi.mock("../../renderer/lib/host-clients", async (importOriginal) => ({
 const readiness = {
 	agents: [
 		agentReadiness("codex", "Codex", { authentication: "unauthorized" }),
-		agentReadiness("qwen", "Qwen", { installation: "not_installed" }),
-		agentReadiness("gemini", "Gemini CLI", { installation: "unknown" }),
+		agentReadiness("opencode", "OpenCode", { installation: "not_installed" }),
+		agentReadiness("opencode-v2", "OpenCode 2", { installation: "unknown" }),
 	],
 };
 let jobs: Array<{ target: string; status: string }>;
@@ -70,34 +70,34 @@ it("defaults to installed external harnesses, retaining ones that need login", a
 	setup();
 	await waitFor(() => expect(row("codex")).toBeInTheDocument());
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
-	expect(row("qwen")).toBeNull();
-	expect(row("gemini")).toBeNull();
+	expect(row("opencode")).toBeNull();
+	expect(row("opencode-v2")).toBeNull();
 });
 
 it("reveals uninstalled harnesses and remembers the opt-in", async () => {
 	const view = setup();
 	await waitFor(() => expect(row("codex")).toBeInTheDocument());
 	await userEvent.click(screen.getByRole("checkbox", { name: "Show all harnesses" }));
-	expect(row("qwen")).toBeInTheDocument();
-	expect(row("gemini")).toBeInTheDocument();
+	expect(row("opencode")).toBeInTheDocument();
+	expect(row("opencode-v2")).toBeInTheDocument();
 	view.unmount();
 	setup();
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).toBeChecked();
 	await userEvent.click(screen.getByRole("checkbox", { name: "Show all harnesses" }));
-	await waitFor(() => expect(row("qwen")).toBeNull());
+	await waitFor(() => expect(row("opencode")).toBeNull());
 });
 
 it("keeps an explicit setup link to an uninstalled harness accessible", async () => {
-	setup("qwen");
-	await waitFor(() => expect(document.getElementById("harness-agent-qwen")).toBeInTheDocument());
+	setup("opencode");
+	await waitFor(() => expect(document.getElementById("harness-agent-opencode")).toBeInTheDocument());
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
 	expect(screen.getByRole("tab", { name: "Health" })).toBeInTheDocument();
 });
 
 it("keeps an active remote installation visible through the default filter", async () => {
-	jobs = [{ target: "qwen", status: "installing" }];
+	jobs = [{ target: "opencode", status: "installing" }];
 	setup();
-	await waitFor(() => expect(row("qwen")).toBeInTheDocument());
-	expect(within(row("qwen")!).getByRole("status")).toBeInTheDocument();
+	await waitFor(() => expect(row("opencode")).toBeInTheDocument());
+	expect(within(row("opencode")!).getByRole("status")).toBeInTheDocument();
 	expect(screen.getByRole("checkbox", { name: "Show all harnesses" })).not.toBeChecked();
 });

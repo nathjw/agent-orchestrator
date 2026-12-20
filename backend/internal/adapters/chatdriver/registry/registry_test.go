@@ -13,11 +13,11 @@ import (
 // Registration is the whole capability gate — a harness with no driver here cannot
 // run chat mode — so the shipped set is a release decision, not an implementation
 // detail. Codex uses its native app-server; the other supported Chat harnesses
-// use the shared ACP transport. Gemini remains TUI-only.
+// use the shared ACP transport.
 func TestShippedChatDrivers(t *testing.T) {
 	r := Build(nil, nil)
-	if got := len(r.Harnesses()); got != 10 {
-		t.Fatalf("registered Chat harnesses = %d, want 10", got)
+	if got := len(r.Harnesses()); got != 5 {
+		t.Fatalf("registered Chat harnesses = %d, want 5", got)
 	}
 
 	for _, harness := range []domain.AgentHarness{
@@ -25,12 +25,7 @@ func TestShippedChatDrivers(t *testing.T) {
 		domain.HarnessClaudeCode,
 		domain.HarnessOpenCode,
 		domain.HarnessOpenCodeV2,
-		domain.HarnessGrok,
-		domain.HarnessKimi,
-		domain.HarnessQwen,
 		domain.HarnessDeepSeek,
-		domain.HarnessDockerAgent,
-		domain.HarnessCopilot,
 	} {
 		if !r.SupportsChat(harness) {
 			t.Errorf("%s has no chat driver", harness)
@@ -40,10 +35,9 @@ func TestShippedChatDrivers(t *testing.T) {
 		}
 	}
 
-	// Every other harness stays TUI-only, and asking for chat must be refused with a
+	// Asking for chat with an unknown harness must be refused with a
 	// typed answer rather than quietly producing a terminal session.
 	for _, harness := range []domain.AgentHarness{
-		domain.HarnessGemini,
 		"definitely-not-an-agent",
 	} {
 		if _, err := r.Driver(harness); err == nil {

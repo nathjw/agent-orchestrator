@@ -7,22 +7,10 @@ import {
 import claudeLogo from "../assets/agents/claude.svg";
 import claudeCodeLogo from "../assets/agents/claude-code.svg";
 import codexLogo from "../assets/agents/codex.svg";
-import copilotDarkLogo from "../assets/agents/copilot-dark.svg";
-import copilotLightLogo from "../assets/agents/copilot-light.svg";
-// docker/docker-agent (Apache-2.0): docs/assets/docker-mark.svg and docker-mark-white.svg.
-import dockerAgentDarkLogo from "../assets/agents/docker-agent-dark.svg";
-import dockerAgentLightLogo from "../assets/agents/docker-agent-light.svg";
 import deepseekHarnessDarkLogo from "../assets/agents/deepseek-harness-dark.svg";
 import deepseekHarnessLightLogo from "../assets/agents/deepseek-harness-light.svg";
-import geminiLogo from "../assets/agents/gemini.svg";
-import grokDarkLogo from "../assets/agents/grok-dark.svg";
-import grokLightLogo from "../assets/agents/grok-light.svg";
-import kimiDarkLogo from "../assets/agents/kimi-dark.svg";
-import kimiLightLogo from "../assets/agents/kimi-light.svg";
 import opencodeDarkLogo from "../assets/agents/opencode-dark.svg";
 import opencodeLightLogo from "../assets/agents/opencode-light.svg";
-import qwenDarkLogo from "../assets/agents/qwen-dark.svg";
-import qwenLightLogo from "../assets/agents/qwen-light.svg";
 
 // Official brand marks keyed by the harness name AO stores on session.provider.
 // A { light, dark } pair is used where the brand ships separate marks for each
@@ -34,12 +22,6 @@ const LOGOS: AgentLogoSources = {
 	claude: claudeLogo,
 	opencode: { light: opencodeLightLogo, dark: opencodeDarkLogo },
 	"opencode-v2": { light: opencodeLightLogo, dark: opencodeDarkLogo },
-	copilot: { light: copilotLightLogo, dark: copilotDarkLogo },
-	grok: { light: grokLightLogo, dark: grokDarkLogo },
-	gemini: geminiLogo,
-	qwen: { light: qwenLightLogo, dark: qwenDarkLogo },
-	"docker-agent": { light: dockerAgentLightLogo, dark: dockerAgentDarkLogo },
-	kimi: { light: kimiLightLogo, dark: kimiDarkLogo },
 	"deepseek-harness": { light: deepseekHarnessLightLogo, dark: deepseekHarnessDarkLogo },
 };
 

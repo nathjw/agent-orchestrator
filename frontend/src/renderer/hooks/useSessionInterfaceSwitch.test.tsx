@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
 	settling: false,
 }));
 
-vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { chatHarnesses: ["claude-code", "codex", "gemini"] } }) }));
+vi.mock("./useSettings", () => ({ useSettings: () => ({ settings: { chatHarnesses: ["claude-code", "codex", "opencode-v2"] } }) }));
 vi.mock("./useSessionInterfaceTransition", async (importOriginal) => ({
 	...await importOriginal<typeof import("./useSessionInterfaceTransition")>(),
 	useSessionInterfaceTransition: (sessionId: string, context: unknown) => {
@@ -95,7 +95,7 @@ describe("useSessionInterfaceSwitch daemon handoff", () => {
 		expect(result.current.controllerTransitioning).toBe(false);
 	});
 
-	it.each(["claude-code", "codex", "gemini"] as const)("shows the terminal again when the daemon refuses a %s switch to Chat", async (provider) => {
+	it.each(["claude-code", "codex", "opencode-v2"] as const)("shows the terminal again when the daemon refuses a %s switch to Chat", async (provider) => {
 		mocks.status = { supported: true, targetMode: "chat" };
 		mocks.start.mockRejectedValueOnce(new Error("handoff refused"));
 		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...localSession, provider, mode: "tui", status: "idle" }));

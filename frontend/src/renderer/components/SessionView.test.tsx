@@ -1594,7 +1594,7 @@ describe("SessionView", () => {
 	it("shows a pending Terminal import archive and switches to Terminal after adoption", () => {
 		const session = workerSession("sess-1");
 		session.mode = "tui";
-		session.provider = "gemini";
+		session.provider = "opencode-v2";
 		session.needsResume = true;
 		session.status = "idle";
 		const view = render(<SessionView sessionId="sess-1" />);
@@ -3440,7 +3440,7 @@ describe("SessionView", () => {
 		settingsState.chatHarnesses = ["claude-code", "codex"];
 		interfaceTransitionState.status = status;
 		const session = workerSession("sess-1");
-		session.provider = "gemini";
+		session.provider = "opencode-v2";
 		session.mode = "tui";
 		if (terminated) session.isTerminated = true;
 

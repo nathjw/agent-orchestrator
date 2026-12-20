@@ -10,7 +10,7 @@ import (
 )
 
 const listReviewUsageBindings = `-- name: ListReviewUsageBindings :many
-SELECT id, review_id, harness, native_id, cursor FROM review_usage_bindings WHERE id > ? ORDER BY id LIMIT ?
+SELECT id, review_id, harness, native_id, cursor FROM review_usage_bindings WHERE id > ? AND harness = 'opencode' ORDER BY id LIMIT ?
 `
 
 type ListReviewUsageBindingsParams struct {

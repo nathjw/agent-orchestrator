@@ -195,24 +195,6 @@ func TestNativePromptRecognizesNumberedMenus(t *testing.T) {
 	}
 }
 
-func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
-	for _, tc := range []struct {
-		agent, url string
-		ok         bool
-	}{
-		{"copilot", "https://github.com/login/device", true},
-		{"copilot", "https://github.com/login/oauth/authorize?client_id=x", true},
-		{"copilot", "https://evil.example/login/device", false},
-		{"kimi", "https://auth.kimi.ai/device?user_code=ABCD-1234", true},
-		{"kimi", "https://auth.kimi.com/device?user_code=ABCD-1234", true},
-		{"kimi", "https://kimi.example.com/device", false},
-	} {
-		if got := safeLoginURL(tc.agent, tc.url); got != tc.ok {
-			t.Errorf("safeLoginURL(%s, %s) = %v", tc.agent, tc.url, got)
-		}
-	}
-}
-
 func TestNativePromptReadsOnlyTheLatestMenuWithItsDigits(t *testing.T) {
 	// An earlier menu in scrollback, then the current one with a cursor line.
 	output := "1) Anthropic\n2) OpenAI\nSaved.\nSelect a provider\n\u276f 1) OpenRouter\n  2) Anthropic\n"
@@ -241,16 +223,6 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 	}
 }
 
-func TestNativeSignInIsNotOfferedWhereItNeedsTypedInput(t *testing.T) {
-	for _, agentID := range []string{"qwen"} {
-		for _, method := range loginMethods(agentID) {
-			if method.ID == "native" {
-				t.Errorf("%s offers guided native sign-in it cannot open", agentID)
-			}
-		}
-	}
-}
-
 type signInProberFake struct {
 	state domain.AgentAuthenticationState
 }
@@ -273,25 +245,24 @@ func TestNativeSignInExitIsConfirmedByTheHarnessProbe(t *testing.T) {
 		claimKept bool
 	}{
 		{"authorized", domain.AgentAuthenticationAuthorized, "succeeded", false},
-		// Gemini, Hermes and MiMo Code can only report their own credentials as present.
 		{"configured", domain.AgentAuthenticationConfigured, "succeeded", false},
 		{"signed out", domain.AgentAuthenticationUnauthorized, "failed", true},
 		{"inconclusive", domain.AgentAuthenticationUnknown, "failed", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("GEMINI_API_KEY", "")
-			t.Cleanup(func() { _ = providerkeys.RestoreInherited("GEMINI_API_KEY") })
+			t.Setenv("DEEPSEEK_API_KEY", "")
+			t.Cleanup(func() { _ = providerkeys.RestoreInherited("DEEPSEEK_API_KEY") })
 			dataDir := t.TempDir()
-			if err := providerkeys.Save(t.Context(), dataDir, "GEMINI_API_KEY", "ao-gemini-key"); err != nil {
+			if err := providerkeys.Save(t.Context(), dataDir, "DEEPSEEK_API_KEY", "ao-test-key"); err != nil {
 				t.Fatal(err)
 			}
-			if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "GEMINI_API_KEY", "gemini"); err != nil {
+			if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "DEEPSEEK_API_KEY", "deepseek-harness"); err != nil {
 				t.Fatal(err)
 			}
 			pty := &guidedTerminalFake{output: "Waiting for authentication...\n"}
-			svc := NewWithAgentResolver(foundExecutable("gemini"), &signInProberFake{state: tc.state}, pty, dataDir)
+			svc := NewWithAgentResolver(foundExecutable("deepseek-harness"), &signInProberFake{state: tc.state}, pty, dataDir)
 			t.Cleanup(svc.Close)
-			started, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+			started, err := svc.StartLogin(t.Context(), "deepseek-harness", "native", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -301,7 +272,7 @@ func TestNativeSignInExitIsConfirmedByTheHarnessProbe(t *testing.T) {
 			var current LoginSnapshot
 			deadline := time.Now().Add(5 * time.Second)
 			for time.Now().Before(deadline) {
-				if current, err = svc.Login(t.Context(), "gemini", started.ID); err != nil {
+				if current, err = svc.Login(t.Context(), "deepseek-harness", started.ID); err != nil {
 					t.Fatal(err)
 				}
 				if current.Status != "running" {
@@ -312,7 +283,7 @@ func TestNativeSignInExitIsConfirmedByTheHarnessProbe(t *testing.T) {
 			if current.Status != tc.want {
 				t.Fatalf("status=%q, want %q", current.Status, tc.want)
 			}
-			_, withhold, err := providerkeys.ForSession(dataDir, "gemini")
+			_, withhold, err := providerkeys.ForSession(dataDir, "deepseek-harness")
 			if err != nil || (len(withhold) == 0) != tc.claimKept {
 				t.Fatalf("claim kept=%v, want %v (err %v)", len(withhold) == 0, tc.claimKept, err)
 			}
@@ -340,20 +311,20 @@ func (f *claimProbeFake) EnsureAgentReadiness(ctx context.Context, id string, p 
 }
 
 func TestNativeSignInProbeRunsWithoutTheOldKeyClaim(t *testing.T) {
-	t.Setenv("GEMINI_API_KEY", "")
-	t.Cleanup(func() { _ = providerkeys.RestoreInherited("GEMINI_API_KEY") })
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("DEEPSEEK_API_KEY") })
 	dataDir := t.TempDir()
-	if err := providerkeys.Save(t.Context(), dataDir, "GEMINI_API_KEY", "ao-gemini-key"); err != nil {
+	if err := providerkeys.Save(t.Context(), dataDir, "DEEPSEEK_API_KEY", "ao-test-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "GEMINI_API_KEY", "gemini"); err != nil {
+	if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "DEEPSEEK_API_KEY", "deepseek-harness"); err != nil {
 		t.Fatal(err)
 	}
-	prober := &claimProbeFake{signInProberFake: signInProberFake{state: domain.AgentAuthenticationUnauthorized}, dataDir: dataDir, agentID: "gemini"}
+	prober := &claimProbeFake{signInProberFake: signInProberFake{state: domain.AgentAuthenticationUnauthorized}, dataDir: dataDir, agentID: "deepseek-harness"}
 	pty := &guidedTerminalFake{output: "Waiting for authentication...\n"}
-	svc := NewWithAgentResolver(foundExecutable("gemini"), prober, pty, dataDir)
+	svc := NewWithAgentResolver(foundExecutable("deepseek-harness"), prober, pty, dataDir)
 	t.Cleanup(svc.Close)
-	started, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+	started, err := svc.StartLogin(t.Context(), "deepseek-harness", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +333,7 @@ func TestNativeSignInProbeRunsWithoutTheOldKeyClaim(t *testing.T) {
 	pty.mu.Unlock()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if cur, err := svc.Login(t.Context(), "gemini", started.ID); err != nil || cur.Status != "running" {
+		if cur, err := svc.Login(t.Context(), "deepseek-harness", started.ID); err != nil || cur.Status != "running" {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -373,7 +344,7 @@ func TestNativeSignInProbeRunsWithoutTheOldKeyClaim(t *testing.T) {
 		t.Fatalf("probed=%v, key still passed during probe=%v", prober.probed, prober.stillSeen)
 	}
 	// A failed sign-in gives the claim back.
-	if _, withhold, _ := providerkeys.ForSession(dataDir, "gemini"); len(withhold) != 0 {
+	if _, withhold, _ := providerkeys.ForSession(dataDir, "deepseek-harness"); len(withhold) != 0 {
 		t.Fatalf("claim was not restored after a failed sign-in: %v", withhold)
 	}
 }
@@ -450,19 +421,12 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "console", []string{"auth", "login", "--console"}, false},
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
-		{"grok", "browser", []string{"login"}, false},
-		{"copilot", "browser", []string{"login", "--web-flow"}, false},
-		{"copilot", "device_code", []string{"login", "--device-code"}, false},
-		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
-		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
-		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
 		{"opencode-v2", "anthropic_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openai_key", []string{"auth", "import", "--standalone"}, true},
 		{"opencode-v2", "openrouter_key", []string{"auth", "import", "--standalone"}, true},
-		{"gemini", "gemini_api_key", nil, true},
 	} {
 		t.Run(tc.agent+"/"+tc.method, func(t *testing.T) {
 			args, secret, err := loginArgs(tc.agent, tc.method)
@@ -477,7 +441,7 @@ func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"grok", "device_code", ""}, {"opencode-v2", "browser", ""}, {"codex", "--arbitrary", ""}, {"gemini", "browser", ""},
+		{"unknown", "browser", ""}, {"opencode-v2", "browser", ""}, {"codex", "--arbitrary", ""}, {"deepseek-harness", "browser", ""},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
 	} {
@@ -1247,19 +1211,19 @@ func TestSignInFailsWhenTheKeyClaimCannotBeReleased(t *testing.T) {
 		}
 	})
 	t.Run("guided native sign-in", func(t *testing.T) {
-		t.Setenv("GEMINI_API_KEY", "")
-		t.Cleanup(func() { _ = providerkeys.RestoreInherited("GEMINI_API_KEY") })
+		t.Setenv("DEEPSEEK_API_KEY", "")
+		t.Cleanup(func() { _ = providerkeys.RestoreInherited("DEEPSEEK_API_KEY") })
 		dataDir := t.TempDir()
-		if err := providerkeys.Save(t.Context(), dataDir, "GEMINI_API_KEY", "ao-gemini-key"); err != nil {
+		if err := providerkeys.Save(t.Context(), dataDir, "DEEPSEEK_API_KEY", "ao-test-key"); err != nil {
 			t.Fatal(err)
 		}
-		if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "GEMINI_API_KEY", "gemini"); err != nil {
+		if err := providerkeys.ClaimForHarness(t.Context(), dataDir, "DEEPSEEK_API_KEY", "deepseek-harness"); err != nil {
 			t.Fatal(err)
 		}
 		pty := &guidedTerminalFake{output: "Waiting for authentication...\n"}
-		svc := NewWithAgentResolver(foundExecutable("gemini"), &signInProberFake{state: domain.AgentAuthenticationAuthorized}, pty, dataDir)
+		svc := NewWithAgentResolver(foundExecutable("deepseek-harness"), &signInProberFake{state: domain.AgentAuthenticationAuthorized}, pty, dataDir)
 		t.Cleanup(svc.Close)
-		started, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+		started, err := svc.StartLogin(t.Context(), "deepseek-harness", "native", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1267,10 +1231,10 @@ func TestSignInFailsWhenTheKeyClaimCannotBeReleased(t *testing.T) {
 		pty.mu.Lock()
 		pty.alive = false
 		pty.mu.Unlock()
-		if status := finish(t, svc, "gemini", started.ID); status != "failed" {
+		if status := finish(t, svc, "deepseek-harness", started.ID); status != "failed" {
 			t.Fatalf("status = %q, want failed", status)
 		}
-		if _, withhold, _ := providerkeys.ForSession(dataDir, "gemini"); len(withhold) != 0 {
+		if _, withhold, _ := providerkeys.ForSession(dataDir, "deepseek-harness"); len(withhold) != 0 {
 			t.Fatalf("claim dropped: withhold=%v", withhold)
 		}
 	})
@@ -1306,28 +1270,28 @@ func TestRecordSignInReleasesTheKeyClaimAndEarlierSetupToken(t *testing.T) {
 // drop that sign-in from the registry, where it could no longer be cancelled.
 func TestRunningNativeSignInBlocksAnotherLoginForTheHarness(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("GEMINI_CLI_HOME", home)
-	t.Setenv("GEMINI_API_KEY", "")
-	t.Cleanup(func() { _ = providerkeys.RestoreInherited("GEMINI_API_KEY") })
+	t.Setenv("DSH_HOME", home)
+	t.Setenv("DEEPSEEK_API_KEY", "")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("DEEPSEEK_API_KEY") })
 	pty := &guidedTerminalFake{output: "Waiting for authentication...\n"}
-	svc := NewWithAgentResolver(foundExecutable("gemini"), &signInProberFake{state: domain.AgentAuthenticationUnknown}, pty, t.TempDir())
+	svc := NewWithAgentResolver(foundExecutable("deepseek-harness"), &signInProberFake{state: domain.AgentAuthenticationUnknown}, pty, t.TempDir())
 	t.Cleanup(svc.Close)
-	native, err := svc.StartLogin(t.Context(), "gemini", "native", "")
+	native, err := svc.StartLogin(t.Context(), "deepseek-harness", "native", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.StartLogin(t.Context(), "gemini", "gemini_api_key", "sk-gemini")
+	_, err = svc.StartLogin(t.Context(), "deepseek-harness", "deepseek_api_key", "sk-test")
 	var apiErr *apierr.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_IN_PROGRESS" {
 		t.Fatalf("key save during a native sign-in = %v, want AGENT_AUTH_IN_PROGRESS", err)
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
-		t.Fatalf("Gemini's home changed while the native sign-in ran: %v, %v", entries, err)
+		t.Fatalf("DeepSeek's home changed while the native sign-in ran: %v, %v", entries, err)
 	}
-	if snapshot, err := svc.Login(t.Context(), "gemini", native.ID); err != nil || snapshot.Status != "running" {
+	if snapshot, err := svc.Login(t.Context(), "deepseek-harness", native.ID); err != nil || snapshot.Status != "running" {
 		t.Fatalf("native sign-in = %+v, %v; want it still tracked and running", snapshot, err)
 	}
-	if _, err := svc.CancelLogin(t.Context(), "gemini", native.ID); err != nil {
+	if _, err := svc.CancelLogin(t.Context(), "deepseek-harness", native.ID); err != nil {
 		t.Fatalf("the native sign-in could not be cancelled: %v", err)
 	}
 }

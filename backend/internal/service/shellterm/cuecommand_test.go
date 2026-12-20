@@ -308,7 +308,7 @@ func TestCueCommandWaitsForShellPrompt(t *testing.T) {
 	select {
 	case sent := <-rt.sentCh:
 		t.Fatalf("sent before shell readiness: %+v", sent)
-	case <-time.After(2 * initialInputPollInterval):
+	case <-time.After(2 * cuePollInterval):
 	}
 	close(gate)
 	select {

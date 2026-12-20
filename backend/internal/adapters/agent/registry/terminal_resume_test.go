@@ -20,7 +20,7 @@ func TestEveryExactTerminalResumeHarnessResumesExactConversation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixtures")
 	}
-	binaries := map[string]string{"claude-code": "claude", "codex": "codex", "opencode": "opencode", "opencode-v2": "opencode", "grok": "grok", "qwen": "qwen", "gemini": "gemini", "copilot": "copilot", "kimi": "kimi", "deepseek-harness": "dsh", "docker-agent": "docker-agent"}
+	binaries := map[string]string{"claude-code": "claude", "codex": "codex", "opencode": "opencode", "opencode-v2": "opencode", "deepseek-harness": "dsh"}
 	for _, harness := range agentregistry.Harnessed() {
 		t.Run(string(harness.Harness), func(t *testing.T) {
 			capability, ok := harness.Agent.(ports.AgentExactTerminalResumer)
@@ -82,7 +82,7 @@ func TestEveryExactTerminalResumeHarnessResumesExactConversation(t *testing.T) {
 					t.Fatalf("passive resume starts another conversation/turn: %q", argv)
 				}
 			}
-			jsonProbe := slices.Contains([]string{"opencode", "opencode-v2", "kimi"}, string(harness.Harness))
+			jsonProbe := slices.Contains([]string{"opencode", "opencode-v2"}, string(harness.Harness))
 			if probe, ok := harness.Agent.(ports.AgentInterfaceHandoffHistoryProbe); ok && jsonProbe {
 				exists, err := probe.NativeConversationExists(context.Background(), cfg.Session, nativeID, nil)
 				if err != nil || !exists {

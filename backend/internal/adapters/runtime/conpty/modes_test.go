@@ -41,8 +41,7 @@ func TestModeTracker_DefaultStateRestoresNothing(t *testing.T) {
 	}
 }
 
-// The handshake Qwen Code 0.23 prints at startup (captured on the #5039
-// reproduction): alternate screen, SGR any-motion mouse, bracketed paste.
+// A full-screen startup handshake with SGR any-motion mouse and bracketed paste.
 func TestModeTracker_FullScreenHandshake(t *testing.T) {
 	got := restoreAfter(t, "\x1b[?2004h", "banner\n", "\x1b[?1049h\x1b[?25l", "frame\n", "\x1b[?1003h\x1b[?1006h")
 	// Alternate buffer first, then by mode number.
@@ -289,7 +288,7 @@ func TestModeTracker_PrefixPlusReplayEqualsFullStream(t *testing.T) {
 // in the same state as one that saw every byte, which is the contract Restore
 // exists for.
 func FuzzModeTracker(f *testing.F) {
-	f.Add([]byte("\x1b[?2004h$ qwen\r\n\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[2K\x1b[1Aframe\n"), 12)
+	f.Add([]byte("\x1b[?2004h$ opencode\r\n\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[2K\x1b[1Aframe\n"), 12)
 	f.Add([]byte("\x1b]0;title\x1b\\\x1b[?47h\x1b=\x1b[?7l\x1b[!p\x1bc\x1b[?1002;1016h"), 3)
 	f.Add([]byte("\x1b[?"+strings.Repeat("1;", 70)+"h\x1b[?2004h\x1b\x18[?1049h\x1bP q \x07 \x1b\\"), 40)
 	f.Add([]byte{}, 0)

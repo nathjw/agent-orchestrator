@@ -8,13 +8,7 @@ The supported set is defined by `backend/internal/domain/harness.go` and the ada
 | Codex | `codex` |
 | OpenCode | `opencode` |
 | OpenCode V2 | `opencode-v2` |
-| Grok | `grok` |
-| Qwen | `qwen` |
-| Gemini | `gemini` |
-| GitHub Copilot | `copilot` |
-| Kimi | `kimi` |
 | DeepSeek / DSH | `deepseek-harness` |
-| Docker Agent | `docker-agent` |
 
 Install and authenticate harnesses on the daemon host. The desktop shows host readiness and models; it does not install or authenticate local executables. Runtime pins and adapter patches live in `runtime/acp` and its build scripts.
 

@@ -1,11 +1,10 @@
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import type { ApprovalMode } from "../../renderer/types/conversation";
 
-export function SessionInterfacePicker({ value, onChange, chatAvailable, terminalAvailable, disabled }: {
+export function SessionInterfacePicker({ value, onChange, chatAvailable, disabled }: {
 	value: "chat" | "tui";
 	onChange: (value: "chat" | "tui") => void;
 	chatAvailable: boolean;
-	terminalAvailable: boolean;
 	disabled: boolean;
 }) {
 	return <div className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -17,7 +16,7 @@ export function SessionInterfacePicker({ value, onChange, chatAvailable, termina
 			disabled={disabled}
 			options={[
 				{ value: "chat", label: "Chat UI", disabled: !chatAvailable },
-				{ value: "tui", label: "Terminal UI", disabled: !terminalAvailable },
+				{ value: "tui", label: "Terminal UI" },
 			]}
 			triggerVariant="ghost"
 		/>

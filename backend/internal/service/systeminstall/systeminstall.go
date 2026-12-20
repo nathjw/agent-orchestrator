@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -45,30 +44,20 @@ type Target string
 
 // The exhaustive set of installable targets. No other value is ever accepted.
 const (
-	TargetTmux        Target = "tmux"
-	TargetGH          Target = "gh"
-	TargetClaude      Target = "claude"
-	TargetClaudeCode  Target = "claude-code"
-	TargetCodex       Target = "codex"
-	TargetOpencode    Target = "opencode"
-	TargetOpencodeV2  Target = "opencode-v2"
-	TargetCopilot     Target = "copilot"
-	TargetGrok        Target = "grok"
-	TargetKimi        Target = "kimi"
-	TargetQwen        Target = "qwen"
-	TargetGemini      Target = "gemini"
-	TargetDeepSeek    Target = "deepseek-harness"
-	TargetDockerAgent Target = "docker-agent"
+	TargetTmux       Target = "tmux"
+	TargetGH         Target = "gh"
+	TargetClaude     Target = "claude"
+	TargetClaudeCode Target = "claude-code"
+	TargetCodex      Target = "codex"
+	TargetOpencode   Target = "opencode"
+	TargetOpencodeV2 Target = "opencode-v2"
+	TargetDeepSeek   Target = "deepseek-harness"
 )
 
 // agentTargets is the stable settings-page order.
 var agentTargets = []Target{
 	TargetClaudeCode, TargetCodex, TargetOpencode, TargetOpencodeV2,
-	TargetCopilot, TargetGrok, TargetKimi,
-	TargetQwen, TargetGemini,
-
 	TargetDeepSeek,
-	TargetDockerAgent,
 }
 
 var agentTargetSet = func() map[Target]bool {
@@ -83,7 +72,7 @@ var agentTargetSet = func() map[Target]bool {
 // Agent-only targets use /agents/{agent}/install instead.
 var systemTargetSet = map[Target]bool{
 	TargetTmux: true, TargetGH: true, TargetClaude: true,
-	TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true, TargetCopilot: true,
+	TargetCodex: true, TargetOpencode: true, TargetOpencodeV2: true,
 }
 
 // knownTargets is the exhaustive allowlist backing Valid.
@@ -293,7 +282,7 @@ const defaultPersistenceTimeout = 2 * time.Second
 
 // Job is the tracked state of one harness operation for a Target.
 type Job struct {
-	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,copilot,grok,kimi,qwen,gemini,deepseek-harness,docker-agent" description:"Fixed install target this job ran (or is running) for."`
+	Target              Target    `json:"target" enum:"tmux,gh,claude,claude-code,codex,opencode,opencode-v2,deepseek-harness" description:"Fixed install target this job ran (or is running) for."`
 	Status              Status    `json:"status" enum:"idle,running,installing,verifying,succeeded,failed,unsupported,interrupted" description:"Current lifecycle state of the job."`
 	Method              string    `json:"method,omitempty" description:"Server-owned installation method selected for this harness job."`
 	Command             string    `json:"command,omitempty" description:"Human-readable install command, e.g. \"brew install tmux\", for display even before/without output."`
@@ -736,14 +725,6 @@ func (s *Service) StartAgentOperation(ctx context.Context, target Target, method
 			plannedPrefix := plan.PackagePrefix
 			if baseline != nil && baseline.path != "" {
 				plan = targetInstalledCopy(s.goos, plan, target, baseline.path)
-			}
-			if target == TargetKimi {
-				binaryPath := ""
-				if baseline != nil {
-					binaryPath = baseline.path
-				}
-				home, _ := os.UserHomeDir()
-				plan = bindKimiInstallerUpdate(s.goos, plan, binaryPath, home, os.Getenv("PATH"))
 			}
 			plan = s.validateNPMUpdateTarget(ctx, plan, plannedPrefix)
 		}
@@ -1523,8 +1504,6 @@ func (s *Service) planFor(target Target) Plan {
 		return s.planNPM(TargetClaude, "@anthropic-ai/claude-code")
 	case TargetCodex:
 		return s.planNPM(TargetCodex, "@openai/codex")
-	case TargetCopilot:
-		return s.planNPM(TargetCopilot, "@github/copilot")
 	case TargetOpencode:
 		return s.planOpencode()
 	case TargetOpencodeV2:
@@ -1680,9 +1659,7 @@ func (p requestPlanner) planNPM(target Target, pkg string) Plan {
 
 func minimumNodeVersionForTarget(target Target) [3]int {
 	switch target {
-	case TargetGemini:
-		return [3]int{20, 0, 0}
-	case TargetClaudeCode, TargetQwen:
+	case TargetClaudeCode:
 		return [3]int{22, 0, 0}
 
 	default:

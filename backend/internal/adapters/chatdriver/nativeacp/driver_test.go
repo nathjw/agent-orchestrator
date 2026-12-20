@@ -92,7 +92,7 @@ func TestBindingLaunchesExactUserInstalledBinary(t *testing.T) {
 
 func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 	t.Run("incomplete provider binding", func(t *testing.T) {
-		cfg := buildConfig(fakePlugin{binary: "/user/provider"}, Config{Harness: domain.HarnessGrok}, nil)
+		cfg := buildConfig(fakePlugin{binary: "/user/provider"}, Config{Harness: domain.HarnessOpenCode}, nil)
 		if err := cfg.Probe(context.Background()); !errors.Is(err, ports.ErrChatDriverUnavailable) {
 			t.Fatalf("Probe error = %v", err)
 		}
@@ -103,7 +103,7 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 
 	t.Run("missing user binary", func(t *testing.T) {
 		cfg := buildConfig(fakePlugin{binErr: ports.ErrAgentBinaryNotFound}, Config{
-			Harness: domain.HarnessGrok, Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+			Harness: domain.HarnessOpenCode, Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 				return []string{"exec"}, nil, nil
 			},
 		}, nil)
@@ -115,7 +115,7 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 
 	t.Run("installed but logged out", func(t *testing.T) {
 		cfg := buildConfig(fakePlugin{binary: "/user/provider", status: ports.AgentAuthStatusUnauthorized}, Config{
-			Harness: domain.HarnessGrok, Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+			Harness: domain.HarnessOpenCode, Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 				return []string{"exec"}, nil, nil
 			},
 		}, nil)
@@ -139,7 +139,7 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 func TestBindingForwardsSessionMetadata(t *testing.T) {
 	var received acpdriver.LaunchConfig
 	cfg := buildConfig(fakePlugin{}, Config{
-		Harness: domain.HarnessGrok,
+		Harness: domain.HarnessOpenCode,
 		SessionMeta: func(in acpdriver.LaunchConfig) map[string]any {
 			received = in
 			return map[string]any{"rules": in.SystemPrompt, "autoMode": in.Permissions == ports.PermissionModeAuto}
@@ -148,7 +148,7 @@ func TestBindingForwardsSessionMetadata(t *testing.T) {
 	if cfg.SessionMeta == nil {
 		t.Fatal("native binding dropped the session metadata hook")
 	}
-	launch := acpdriver.LaunchConfig{SessionID: "grok-1", SystemPrompt: "AO system rules", Permissions: ports.PermissionModeAuto}
+	launch := acpdriver.LaunchConfig{SessionID: "opencode-1", SystemPrompt: "AO system rules", Permissions: ports.PermissionModeAuto}
 	want := map[string]any{"rules": "AO system rules", "autoMode": true}
 	if got := cfg.SessionMeta(launch); !reflect.DeepEqual(got, want) || !reflect.DeepEqual(received, launch) {
 		t.Fatalf("metadata = %#v, input = %#v; want %#v, %#v", got, received, want, launch)
@@ -163,7 +163,7 @@ func TestBindingReusesPluginRuntimeEnvironment(t *testing.T) {
 		binary: "/user/provider", status: ports.AgentAuthStatusAuthorized,
 	}}
 	cfg := buildConfig(plugin, Config{
-		Harness: domain.HarnessCopilot,
+		Harness: domain.HarnessOpenCodeV2,
 		Configure: func(context.Context, acpdriver.LaunchConfig) ([]string, map[string]string, error) {
 			return []string{"acp"}, nil, nil
 		},

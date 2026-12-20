@@ -46,88 +46,34 @@ func TestStartRejectsUnstartablePlans(t *testing.T) {
 func TestStartOpensResolvedPlanAndReturnsSafeTerminal(t *testing.T) {
 	t.Parallel()
 
-	terminal := shellterm.ShellTerminal{HandleID: "shellterm-123", Title: "Set up Qwen"}
+	terminal := shellterm.ShellTerminal{HandleID: "shellterm-123", Title: "Log in to OpenCode"}
 	opener := &recordingTerminalOpener{terminal: terminal}
-	svc := New(foundExecutable("qwen"), opener)
+	svc := New(foundExecutable("opencode"), opener)
 
-	got, err := svc.Start(context.Background(), "qwen")
+	got, err := svc.Start(context.Background(), "opencode")
 	if err != nil {
-		t.Fatalf("Start(qwen): %v", err)
+		t.Fatalf("Start(opencode): %v", err)
 	}
 	if opener.calls != 1 {
 		t.Fatalf("OpenCommandTerminal calls = %d, want 1", opener.calls)
 	}
 	wantInput := shellterm.OpenCommandTerminalInput{
-		Owner: "agentauth:qwen",
-		Argv:  []string{"/test/bin/qwen"},
-		Title: "Set up Qwen",
+		Owner: "agentauth:opencode",
+		Argv:  []string{"/test/bin/opencode", "auth", "login"},
+		Title: "Log in to OpenCode",
 	}
 	if !reflect.DeepEqual(opener.input, wantInput) {
 		t.Fatalf("OpenCommandTerminal input = %#v, want %#v", opener.input, wantInput)
 	}
-	if got.AgentID != "qwen" || got.Action != ActionSetup || got.Guidance != "Select Open setup after Qwen finishes starting to configure a model provider" || got.TerminalInput != qwenAuthInput || got.Terminal != terminal {
-		t.Fatalf("Start(qwen) = %#v, want display-safe Qwen result with terminal %#v", got, terminal)
+	if got.AgentID != "opencode" || got.Action != ActionLogin || got.Guidance != "Native provider chooser" || got.Terminal != terminal {
+		t.Fatalf("Start(opencode) = %#v, want display-safe OpenCode result with terminal %#v", got, terminal)
 	}
 	data, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(data), "argv") || strings.Contains(string(data), "initialInput") {
-		t.Fatalf("Start(qwen) serialized trusted terminal input: %s", data)
-	}
-}
-
-func TestStartGeminiInjectsAuthWhenEditorIsReady(t *testing.T) {
-	t.Parallel()
-
-	opener := &recordingTerminalOpener{}
-	svc := New(foundExecutable("gemini"), opener)
-
-	got, err := svc.Start(context.Background(), "gemini")
-	if err != nil {
-		t.Fatalf("Start(gemini): %v", err)
-	}
-	wantInput := shellterm.OpenCommandTerminalInput{
-		Owner: "agentauth:gemini",
-		Argv:  []string{"/test/bin/gemini"},
-		Title: "Set up Gemini CLI",
-		InitialInputReadyStates: []shellterm.InitialInputReadyState{
-			{Text: "How would you like to authenticate for this project?", SkipInput: true},
-			{
-				Text:            "Type your message or @path/to/file",
-				RawPrefix:       "/auth",
-				SubmitReadyText: "Manage authentication",
-			},
-		},
-	}
-	if !reflect.DeepEqual(opener.input, wantInput) {
-		t.Fatalf("OpenCommandTerminal input = %#v, want %#v", opener.input, wantInput)
-	}
-	if got.TerminalInput != "" {
-		t.Fatalf("Start(gemini) terminal input = %q, want none so setup is not held behind a button", got.TerminalInput)
-	}
-}
-
-func TestGeminiReadyStateMatchesRenderedEditor(t *testing.T) {
-	t.Parallel()
-
-	readyStates := planByAgentID["gemini"].initialInputReadyStates
-	if got := shellterm.MatchInitialInputReadyState("Gemini CLI v0.63.0\nAuthenticated with gemini-api-key /auth", readyStates); got != nil {
-		t.Fatalf("startup banner matched before editor was ready: %#v", got)
-	}
-	if got := shellterm.MatchInitialInputReadyState("Type your message or @path/to/file", readyStates); got == nil || got.SkipInput {
-		t.Fatal("rendered Gemini editor did not match its ready state")
-	}
-}
-
-func TestGeminiReadyStateSkipsOpenAuthDialog(t *testing.T) {
-	t.Parallel()
-
-	// The picker wins even when scrollback still contains the editor marker.
-	output := "Type your message or @path/to/file\nGet started\nHow would you like to authenticate for this project?"
-	got := shellterm.MatchInitialInputReadyState(output, planByAgentID["gemini"].initialInputReadyStates)
-	if got == nil || !got.SkipInput {
-		t.Fatalf("open Gemini auth dialog = %#v, want skip input", got)
+		t.Fatalf("Start(opencode) serialized trusted terminal input: %s", data)
 	}
 }
 
@@ -203,104 +149,15 @@ func TestStartPrefersAdapterResolvedBinaryOverGenericPATHMatch(t *testing.T) {
 	t.Parallel()
 
 	opener := &recordingTerminalOpener{}
-	resolver := managedExecutableResolver{agentID: "grok", path: "/validated/xai/grok"}
-	svc := NewWithAgentResolver(foundExecutable("grok"), resolver, opener, "")
+	resolver := managedExecutableResolver{agentID: "opencode", path: "/validated/opencode"}
+	svc := NewWithAgentResolver(foundExecutable("opencode"), resolver, opener, "")
 
-	_, err := svc.Start(context.Background(), "grok")
+	_, err := svc.Start(context.Background(), "opencode")
 	if err != nil {
-		t.Fatalf("Start(grok): %v", err)
+		t.Fatalf("Start(opencode): %v", err)
 	}
-	if got := opener.input.Argv; !reflect.DeepEqual(got, []string{"/validated/xai/grok", "login"}) {
-		t.Fatalf("terminal argv = %#v, want adapter-validated Grok binary", got)
-	}
-}
-
-func TestStartPreparesKimiAuthWorkspaceWithSeededTrust(t *testing.T) {
-	// Not parallel: isolates HOME/KIMI_CODE_HOME so the kimi adapter's trust
-	// seed lands in a throwaway home instead of the developer's real one.
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("KIMI_CODE_HOME", "")
-
-	dataDir := t.TempDir()
-	opener := &recordingTerminalOpener{}
-	svc := NewWithAgentResolver(foundExecutable("kimi"), nil, opener, dataDir)
-
-	if _, err := svc.Start(context.Background(), "kimi"); err != nil {
-		t.Fatalf("Start(kimi): %v", err)
-	}
-	wantDir := filepath.Join(dataDir, "auth-workspace", "kimi")
-	if opener.input.WorkingDir != wantDir {
-		t.Fatalf("terminal working dir = %q, want %q", opener.input.WorkingDir, wantDir)
-	}
-	if got := opener.input.Argv; !reflect.DeepEqual(got, []string{"/test/bin/kimi"}) {
-		t.Fatalf("terminal argv = %#v, want kimi TUI launch", got)
-	}
-	if opener.input.InitialInput != "/login" {
-		t.Fatalf("initial input = %q, want automatic /login injection", opener.input.InitialInput)
-	}
-	if got := opener.input.InitialInputReadyStates; !reflect.DeepEqual(got, []shellterm.InitialInputReadyState{{Text: "Run /login or /provider to get started."}}) {
-		t.Fatalf("initial input ready states = %#v, want Kimi unauthenticated ready message", got)
-	}
-	matches, err := filepath.Glob(filepath.Join(home, ".kimi-code", "workspace-trust", "wd_*"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("seeded trust records = %v (err %v), want exactly one", matches, err)
-	}
-	data, err := os.ReadFile(matches[0])
-	if err != nil {
-		t.Fatalf("read trust record: %v", err)
-	}
-	var trust struct {
-		Root string `json:"root"`
-	}
-	if err := json.Unmarshal(data, &trust); err != nil || filepath.Clean(trust.Root) != filepath.Clean(wantDir) {
-		t.Fatalf("trust record = %s, want root %q", data, wantDir)
-	}
-}
-
-func TestStartPreparesCopilotAuthWorkspaceWithSeededTrust(t *testing.T) {
-	// Not parallel: isolates HOME/COPILOT_HOME so the copilot adapter's trust
-	// seed lands in a throwaway home instead of the developer's real one.
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("COPILOT_HOME", "")
-
-	dataDir := t.TempDir()
-	opener := &recordingTerminalOpener{}
-	svc := NewWithAgentResolver(foundExecutable("copilot"), nil, opener, dataDir)
-
-	if _, err := svc.Start(context.Background(), "copilot"); err != nil {
-		t.Fatalf("Start(copilot): %v", err)
-	}
-	wantDir := filepath.Join(dataDir, "auth-workspace", "copilot")
-	if opener.input.WorkingDir != wantDir {
-		t.Fatalf("terminal working dir = %q, want %q", opener.input.WorkingDir, wantDir)
-	}
-	if got := opener.input.Argv; !reflect.DeepEqual(got, []string{"/test/bin/copilot"}) {
-		t.Fatalf("terminal argv = %#v, want copilot TUI launch", got)
-	}
-	if opener.input.InitialInput != "/login" {
-		t.Fatalf("initial input = %q, want automatic /login injection", opener.input.InitialInput)
-	}
-	if got := opener.input.InitialInputReadyStates; !reflect.DeepEqual(got, []shellterm.InitialInputReadyState{{Text: "/ commands"}}) {
-		t.Fatalf("initial input ready states = %#v, want Copilot composer footer", got)
-	}
-	if !opener.input.SendInitialInputOnReadyTimeout {
-		t.Fatal("Copilot login does not fall back to /login after a slow startup")
-	}
-	data, err := os.ReadFile(filepath.Join(home, ".copilot", "config.json"))
-	if err != nil {
-		t.Fatalf("read copilot config: %v", err)
-	}
-	realDir := wantDir
-	if resolved, err := filepath.EvalSymlinks(wantDir); err == nil {
-		realDir = resolved
-	}
-	encodedDir, err := json.Marshal(realDir)
-	if err != nil || !strings.Contains(string(data), string(encodedDir)) {
-		t.Fatalf("copilot config = %s, want trusted folder %q", data, realDir)
+	if got := opener.input.Argv; !reflect.DeepEqual(got, []string{"/validated/opencode", "auth", "login"}) {
+		t.Fatalf("terminal argv = %#v, want adapter-validated OpenCode binary", got)
 	}
 }
 
@@ -379,7 +236,7 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
 			}
-			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" || result.TerminalInput != "" || opener.input.InitialInput != "" {
+			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" {
 				t.Fatalf("unexpected logout: %+v, input %+v", result, opener.input)
 			}
 		})
@@ -389,7 +246,7 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 func TestLogoutRejectsUnknownUnsupportedAndMissingExecutable(t *testing.T) {
 	for _, tc := range []struct{ agent, code string }{
 		{"not-a-harness", "AGENT_AUTH_TARGET_UNKNOWN"},
-		{"qwen", "AGENT_LOGOUT_UNSUPPORTED"},
+		{"deepseek-harness", "AGENT_LOGOUT_UNSUPPORTED"},
 		{"codex", "AGENT_AUTH_UNAVAILABLE"},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {

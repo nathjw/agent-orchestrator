@@ -6,8 +6,8 @@ import { describeHarness } from "./describe-harness";
 describe("configured harness authentication summary", () => {
 	it.each([
 		["claude-code", undefined, undefined],
-		["qwen", "credential_detection", "probe_timeout"],
-		["gemini", "provider_validation", "provider_accepted"],
+		["opencode", "credential_detection", "probe_timeout"],
+		["opencode-v2", "provider_validation", "provider_accepted"],
 	])("uses a neutral label for %s with %s/%s", (agentId, method, code) => {
 		expect(summary(agentId as AgentId, method, code)).toBe("Installed");
 	});
@@ -17,10 +17,10 @@ describe("configured harness authentication summary", () => {
 	});
 
 	it("identifies unresolved native model selections as unverified", () => {
-		expect(summary("qwen", "model_selection", "model_selection_unresolved")).toBe("Credentials not verified");
+		expect(summary("opencode", "model_selection", "model_selection_unresolved")).toBe("Credentials not verified");
 	});
 
-	it.each(["qwen", "gemini"] as const)("identifies inconclusive provider checks for %s", (agentId) => {
+	it.each(["opencode", "opencode-v2"] as const)("identifies inconclusive provider checks for %s", (agentId) => {
 		for (const code of ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"]) {
 			expect(summary(agentId, "provider_validation", code)).toBe("Credentials not verified");
 		}

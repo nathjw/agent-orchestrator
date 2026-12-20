@@ -145,7 +145,7 @@ describe("configured but unverified credentials", () => {
 	// The whole point of the "configured" state is that it must not look like
 	// a working credential. Falling through to the known-good branch would
 	// paint an unvalidated — possibly revoked — credential green.
-	it.each(["gemini", "kimi", "claude-code"])("omits the verification badge for %s while keeping a neutral tone", (id) => {
+	it.each(["opencode-v2", "deepseek-harness", "claude-code"])("omits the verification badge for %s while keeping a neutral tone", (id) => {
 		const [option] = buildRankedAgentOptions({
 			agents: [agent(id, "installed", "configured")],
 			priorityRank,
@@ -254,8 +254,8 @@ describe("defaultAuthorizedAgentForRole", () => {
 
 	it("skips unavailable historical winners and falls back to Claude Code", () => {
 		const sessions = [
-			session("gemini", "worker", hoursAgo(3)),
-			session("gemini", "worker", hoursAgo(2)),
+			session("opencode-v2", "worker", hoursAgo(3)),
+			session("opencode-v2", "worker", hoursAgo(2)),
 			session("codex", "worker", hoursAgo(1)),
 		];
 
@@ -294,12 +294,12 @@ describe("preferredAgentList", () => {
 
 	it("leaves out agents that are missing or signed out", () => {
 		expect(
-			preferredAgentList([agent("claude-code", "not_installed"), agent("codex", "installed", "unauthorized"), agent("gemini")]),
-		).toEqual(["gemini"]);
+			preferredAgentList([agent("claude-code", "not_installed"), agent("codex", "installed", "unauthorized"), agent("opencode-v2")]),
+		).toEqual(["opencode-v2"]);
 	});
 
 	it("ranks agents outside AO's priority list after the ones in it", () => {
-		expect(preferredAgentList([agent("qwen"), agent("opencode")])).toEqual(["opencode", "qwen"]);
+		expect(preferredAgentList([agent("opencode-v2"), agent("opencode")])).toEqual(["opencode", "opencode-v2"]);
 	});
 });
 
@@ -329,22 +329,21 @@ describe("defaultProjectAgents", () => {
 	});
 
 	it("reviews with the most preferred unattended-safe reviewer when the top agent is not one", () => {
-		expect(defaultProjectAgents([agent("gemini"), agent("opencode", "unknown", "unknown"), agent("codex", "not_installed")])).toEqual({
-			workerAgent: "gemini",
-			orchestratorAgent: "gemini",
+		expect(defaultProjectAgents([agent("opencode-v2"), agent("opencode", "unknown", "unknown"), agent("codex", "not_installed")])).toEqual({
+			workerAgent: "opencode-v2",
+			orchestratorAgent: "opencode-v2",
 			reviewerAgent: "opencode",
 		});
 		// A ready reviewer outranks one AO has not checked yet.
-		expect(defaultProjectAgents([agent("gemini"), agent("opencode", "unknown", "unknown"), agent("codex")]).reviewerAgent).toBe("codex");
+		expect(defaultProjectAgents([agent("opencode-v2"), agent("opencode", "unknown", "unknown"), agent("codex")]).reviewerAgent).toBe("codex");
 	});
 
 	it("reviews with Claude Code when no unattended-safe reviewer is usable", () => {
-		expect(defaultProjectAgents([agent("gemini"), agent("codex", "not_installed")])).toEqual({
-			workerAgent: "gemini",
-			orchestratorAgent: "gemini",
+		expect(defaultProjectAgents([agent("opencode-v2"), agent("codex", "not_installed")])).toEqual({
+			workerAgent: "opencode-v2",
+			orchestratorAgent: "opencode-v2",
 			reviewerAgent: "claude-code",
 		});
-		expect(defaultProjectAgents([agent("qwen")]).reviewerAgent).toBe("claude-code");
 	});
 
 	it("falls back to Claude Code when no agent is usable", () => {

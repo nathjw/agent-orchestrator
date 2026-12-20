@@ -9,16 +9,16 @@ import (
 
 func TestLaunchWaitsForAHarnessChangeInsteadOfFailing(t *testing.T) {
 	s := newTestService("windows")
-	gate := s.harnessGate(domain.AgentHarness(TargetGemini))
+	gate := s.harnessGate(domain.AgentHarness(TargetCodex))
 	gate.Lock()
-	s.setHarnessChanging(TargetGemini, true)
+	s.setHarnessChanging(TargetCodex, true)
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		s.setHarnessChanging(TargetGemini, false)
+		s.setHarnessChanging(TargetCodex, false)
 		gate.Unlock()
 	}()
 	started := time.Now()
-	release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetGemini))
+	release, ok := s.TryBeginHarnessUse(domain.AgentHarness(TargetCodex))
 	if !ok {
 		t.Fatal("launch failed instead of waiting for the update batch")
 	}

@@ -639,11 +639,11 @@ describe("New chat opened from Report a problem", () => {
 });
 
 describe("New Chat permission menu capabilities", () => {
-	it.each([false, true])("offers only Kimi's default with saved template %s", async (saved) => {
-		h.harness = "kimi";
+	it.each([false, true])("offers only DeepSeek's default with saved template %s", async (saved) => {
+		h.harness = "deepseek-harness";
 		h.approvalMode = "default";
 		h.approvalModes = ["default"];
-		if (saved) rememberChatSettingsTemplate("kimi", undefined, { options: [
+		if (saved) rememberChatSettingsTemplate("deepseek-harness", undefined, { options: [
 			{ id: "model", name: "Model", category: "model", type: "select", currentValue: "gpt-6", choices: [{ value: "gpt-6", name: "GPT-6" }] },
 			{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "auto", choices: [
 				{ value: "default", name: "Default", permissionMode: "default" },
@@ -660,7 +660,7 @@ describe("New Chat permission menu capabilities", () => {
 		expect(screen.queryByRole("menuitemradio", { name: /Bypass/ })).toBeNull();
 	});
 	it("does not advertise generic permissions before capability discovery", () => {
-		h.harness = "kimi";
+		h.harness = "deepseek-harness";
 		h.approvalModes = [];
 		const queryClient = renderPage();
 		render(<QueryClientProvider client={queryClient}>{h.workspace?.draftSettings}</QueryClientProvider>);

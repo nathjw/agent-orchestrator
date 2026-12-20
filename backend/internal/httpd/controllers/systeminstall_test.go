@@ -139,7 +139,7 @@ func TestAgentInstallMapsMethodAndActiveHarnessErrors(t *testing.T) {
 		wantCode   string
 	}{
 		{name: "invalid method", err: systeminstall.ErrInstallMethod, wantStatus: http.StatusBadRequest, wantCode: "INSTALL_METHOD_UNAVAILABLE"},
-		{name: "active grok", err: systeminstall.ErrHarnessActive, wantStatus: http.StatusConflict, wantCode: "HARNESS_ACTIVE"},
+		{name: "active opencode", err: systeminstall.ErrHarnessActive, wantStatus: http.StatusConflict, wantCode: "HARNESS_ACTIVE"},
 		{name: "install active", err: systeminstall.ErrInstallActive, wantStatus: http.StatusConflict, wantCode: "INSTALL_ACTIVE"},
 		{name: "owner unconfirmed", err: fmt.Errorf("%w: installed with Homebrew", systeminstall.ErrInstallOwner), wantStatus: http.StatusConflict, wantCode: "INSTALL_OWNER_UNCONFIRMED"},
 		{name: "invalid update version", err: systeminstall.ErrUpdateVersion, wantStatus: http.StatusBadRequest, wantCode: "INVALID_UPDATE_VERSION"},
@@ -148,7 +148,7 @@ func TestAgentInstallMapsMethodAndActiveHarnessErrors(t *testing.T) {
 			installer := &fakeInstaller{startErr: tt.err}
 			srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Installer: installer}, httpd.ControlDeps{}))
 			defer srv.Close()
-			body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/grok/install", `{"method":"homebrew"}`)
+			body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/agents/opencode/install", `{"method":"homebrew"}`)
 			if status != tt.wantStatus || !strings.Contains(string(body), `"code":"`+tt.wantCode+`"`) || !strings.Contains(string(body), `"requestId":"`) {
 				t.Fatalf("status = %d body=%s", status, body)
 			}
@@ -165,7 +165,7 @@ func TestAgentInstallHarnessActiveDetails(t *testing.T) {
 	}{
 		{
 			name:     "sessions must end first",
-			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetGemini, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}},
+			err:      &systeminstall.HarnessActiveError{Target: systeminstall.TargetOpencodeV2, SessionIDs: []domain.SessionID{"s1"}, ReviewerIDs: []domain.SessionID{"s2"}},
 			wantBody: []string{`"count":2`, `"sessionIds":["s1"]`, `"reviewerSessionIds":["s2"]`, `"starting":false`},
 		},
 		{

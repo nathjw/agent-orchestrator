@@ -13,7 +13,7 @@ func TestReviewerCostUpgradePreservesNativeOwners(t *testing.T) {
 	}
 	forkExec(t, db, `INSERT INTO projects(id,path,registered_at) VALUES('p','/scratch',CURRENT_TIMESTAMP)`)
 	forkExec(t, db, `INSERT INTO sessions(id,project_id,num,kind,harness,activity_state,activity_last_at,created_at,updated_at) VALUES('task','p',1,'worker','codex','idle',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
-	forkExec(t, db, `INSERT INTO review(id,session_id,project_id,harness,interface_mode,agent_session_id,created_at,updated_at) VALUES('r','task','p','grok','tui','first',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
+	forkExec(t, db, `INSERT INTO review(id,session_id,project_id,harness,interface_mode,agent_session_id,created_at,updated_at) VALUES('r','task','p','opencode','tui','first',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`)
 	if err := goose.Up(db, "migrations"); err != nil {
 		t.Fatal(err)
 	}

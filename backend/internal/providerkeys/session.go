@@ -22,7 +22,6 @@ const harnessFilename = "provider-api-keys-harnesses.json"
 var subscriptionKeys = map[string]string{
 	"ANTHROPIC_API_KEY": "claude-code",
 	"OPENAI_API_KEY":    "codex",
-	"GEMINI_API_KEY":    "gemini",
 	"DEEPSEEK_API_KEY":  "deepseek-harness",
 }
 

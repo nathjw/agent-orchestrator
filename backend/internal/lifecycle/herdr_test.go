@@ -18,13 +18,13 @@ func TestActivitySignalExpectedHarnessFencesStateAndMetadata(t *testing.T) {
 		m := New(store, nil)
 		if err := m.ApplyActivitySignal(ctx, "mer-1", ports.ActivitySignal{
 			Valid: state, State: domain.ActivityActive, LaunchID: "launch-1",
-			AgentSessionID: "grok-native", ExpectedHarness: domain.HarnessGrok,
+			AgentSessionID: "opencode-native", ExpectedHarness: domain.HarnessOpenCode,
 		}); err != nil {
 			t.Fatal(err)
 		}
 		got := store.sessions["mer-1"]
 		if got.Activity.State != domain.ActivityIdle || got.Metadata.AgentSessionID != "codex-native" {
-			t.Fatalf("grok report changed another harness: %+v", got)
+			t.Fatalf("opencode report changed another harness: %+v", got)
 		}
 	}
 }

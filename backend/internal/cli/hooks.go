@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 )
@@ -144,34 +142,6 @@ func hookCommandMayChangePR(payload []byte) bool {
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
 }
 
-// kimiApprovalID reuses the existing opaque correlation slot for permission
-// callbacks only. Kimi generates a fresh approval UUID, independent of the tool
-// call; session/agent/turn scope also prevents reused IDs from matching a later
-// approval. Hashing the unambiguous tuple keeps the wire key bounded. Incomplete
-// payloads retain the ID-less compatibility path instead of guessing an ID.
-func kimiApprovalID(payload []byte) string {
-	var p struct {
-		ID        string      `json:"id"`
-		SessionID string      `json:"session_id"`
-		AgentID   string      `json:"agent_id"`
-		TurnID    json.Number `json:"turn_id"`
-	}
-	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
-		return ""
-	}
-	for _, value := range []string{p.ID, p.SessionID, p.AgentID} {
-		if value == "" || len(value) > maxActivityMetaLen || domain.SanitizeControlChars(value) != value {
-			return ""
-		}
-	}
-	turn, err := p.TurnID.Int64()
-	if err != nil || turn < 0 {
-		return ""
-	}
-	key := p.SessionID + "\x00" + p.AgentID + "\x00" + strconv.FormatInt(turn, 10) + "\x00" + p.ID
-	return fmt.Sprintf("kimi-approval:%x", sha256.Sum256([]byte(key)))
-}
-
 // claudeSubagentFacts keeps native child identity separate from the resumable
 // main session id. A non-nil empty slice proves no children remain; nil means
 // Claude could not supply a task-registry snapshot and must not clear children.
@@ -275,7 +245,7 @@ func hookAgentSessionIDForHarness(agent string, payload []byte) string {
 	return ""
 }
 
-// hookAgentSessionID extracts the native resume handle shared by Copilot,
+// hookAgentSessionID extracts the native resume handle shared by
 // Codex, Claude Code, and other supported hook payloads. It is independent of
 // activity derivation because SessionStart is intentionally metadata-only for
 // harnesses where process startup is not proof that a turn is active.
@@ -761,9 +731,6 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		// agent. The deriver tolerates an empty payload.
 		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
 	}
-	if shouldEmitSessionStartContext(agent, event) {
-		c.emitSessionStartContext(agent, event, sessionID)
-	}
 	c.emitArtifactNudge(agent, event, sessionID, payload)
 
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
@@ -795,23 +762,16 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 
 	toolName, toolUseID := activityMeta(payload)
-	if domain.AgentHarness(agent) == domain.HarnessKimi && (event == "permission-request" || event == "permission-resolved") {
-		toolUseID = kimiApprovalID(payload)
-	}
 	conversation := hookConversationSnapshot{}
 	switch domain.AgentHarness(agent) {
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessDeepSeek:
 		conversation = hookConversationFacts(domain.AgentHarness(agent), event, payload)
-	case domain.HarnessOpenCode, domain.HarnessGrok:
+	case domain.HarnessOpenCode:
 		conversation = hookSemanticAcceptanceFacts(event, payload)
 	}
 	// Every agent's turn text feeds the terminal turn history. It never becomes a replay checkpoint.
 	history := hookConversationFacts(domain.AgentHarness(agent), event, payload)
 	conversation.TurnUserRequest, conversation.FinalAssistantMessage = history.TurnUserRequest, history.FinalAssistantMessage
-	if domain.AgentHarness(agent) == domain.HarnessCopilot && event == "stop" && conversation.FinalAssistantMessage == "" {
-		// Copilot's stop hook names its event log instead of carrying the answer.
-		conversation.FinalAssistantMessage = capHookText(copilot.FinalAssistantMessage(payload), maxHookInteractionLen)
-	}
 	path := "sessions/" + url.PathEscape(sessionID) + "/activity"
 	req := setActivityAPIRequest{
 		ObservedAt:                   observedAt,
@@ -869,7 +829,7 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 }
 
 // hookSemanticAcceptanceFacts extracts only AO's opaque delivery identity.
-// OpenCode and Grok expose accepted prompt text, but ordinary prompt content is
+// OpenCode exposes accepted prompt text, but ordinary prompt content is
 // not part of their durable conversation-checkpoint contract.
 func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationSnapshot {
 	if event != "user-prompt-submit" {
@@ -954,33 +914,6 @@ func validLaunchID(value string) string {
 		return ""
 	}
 	return value
-}
-
-func shouldEmitSessionStartContext(agent, event string) bool {
-	return agent == "gemini" && event == "user-prompt-submit"
-}
-
-func (c *commandContext) emitSessionStartContext(agent, event, sessionID string) {
-	dataDir := strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
-	if dataDir == "" {
-		return
-	}
-	path := filepath.Join(dataDir, "prompts", sessionID, "system.md")
-	data, err := os.ReadFile(path) //nolint:gosec // sessionID is bounded by sessionIDPattern.
-	if err != nil {
-		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read system prompt: %w", err))
-		return
-	}
-	prompt := strings.TrimSpace(string(data))
-	if prompt == "" {
-		return
-	}
-	var out sessionStartHookOutput
-	out.HookSpecificOutput.HookEventName = "BeforeAgent"
-	out.HookSpecificOutput.AdditionalContext = prompt
-	if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
-		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("write session-start context: %w", err))
-	}
 }
 
 // reportHookFailure surfaces a hook delivery failure without breaking the

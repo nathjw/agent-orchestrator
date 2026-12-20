@@ -23,7 +23,7 @@ func TestPrewarmChatProbesOnceAndCachesForPreflight(t *testing.T) {
 
 	// Repeated picks while a check runs start no second one.
 	for range 3 {
-		service.PrewarmChat(domain.HarnessCopilot)
+		service.PrewarmChat(domain.HarnessOpenCodeV2)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for probes.Load() == 0 && time.Now().Before(deadline) {
@@ -31,7 +31,7 @@ func TestPrewarmChatProbesOnceAndCachesForPreflight(t *testing.T) {
 	}
 	close(release)
 
-	if err := service.PreflightChat(context.Background(), domain.HarnessCopilot, ports.PermissionModeAuto); err != nil {
+	if err := service.PreflightChat(context.Background(), domain.HarnessOpenCodeV2, ports.PermissionModeAuto); err != nil {
 		t.Fatalf("PreflightChat: %v", err)
 	}
 	if got := probes.Load(); got != 1 {

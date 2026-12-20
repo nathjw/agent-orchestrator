@@ -3,13 +3,7 @@ export const AGENT_OPTIONS = [
 	"codex",
 	"opencode",
 	"opencode-v2",
-	"grok",
-	"qwen",
-	"gemini",
-	"copilot",
-	"kimi",
 	"deepseek-harness",
-	"docker-agent",
 ] as const;
 
 export type AgentId = (typeof AGENT_OPTIONS)[number];
@@ -27,13 +21,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	codex: "Codex",
 	opencode: "OpenCode",
 	"opencode-v2": "OpenCode 2",
-	grok: "Grok",
-	qwen: "Qwen",
-	gemini: "Gemini CLI",
-	copilot: "GitHub Copilot",
-	kimi: "Kimi",
 	"deepseek-harness": "DeepSeek",
-	"docker-agent": "Docker Agent",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(

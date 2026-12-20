@@ -137,7 +137,7 @@ func TestPersistentACPDriverSurvivesRealProcessDetach(t *testing.T) {
 	// every vendor. Each runs the real detached host with a fake ACP process.
 	for _, harness := range []domain.AgentHarness{
 		domain.HarnessClaudeCode, domain.HarnessOpenCode, domain.HarnessOpenCodeV2,
-		domain.HarnessKimi, domain.HarnessQwen,
+		domain.HarnessDeepSeek, domain.HarnessOpenCode,
 	} {
 		t.Run(string(harness), func(t *testing.T) { testACPProcessDetach(t, harness, 0) })
 	}
@@ -923,7 +923,7 @@ type fakeAgent struct {
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
 	// rejectReload answers a session/load of an already loaded, unclosed
-	// session with Copilot's "already loaded" error.
+	// session with an "already loaded" error.
 	rejectReload        bool
 	sessionOpen         bool
 	closeCalls          int
@@ -967,7 +967,7 @@ type fakeAgent struct {
 	initMeta map[string]any
 }
 
-type legacyKimiAgent struct {
+type legacyAgent struct {
 	mu                 sync.Mutex
 	currentModel       string
 	availableModels    []legacyModelInfo
@@ -979,11 +979,11 @@ type legacyKimiAgent struct {
 	configCalls        int
 }
 
-func fakeLegacyKimiSpawn(agent *legacyKimiAgent) spawnFunc {
+func fakeLegacySpawn(agent *legacyAgent) spawnFunc {
 	return func(Launch, string) (*process, error) {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
-		go serveLegacyKimi(agent, clientToAgentR, agentToClientW)
+		go serveLegacy(agent, clientToAgentR, agentToClientW)
 		var once sync.Once
 		return &process{
 			stdin: clientToAgentW, stdout: agentToClientR,
@@ -999,8 +999,7 @@ func fakeLegacyKimiSpawn(agent *legacyKimiAgent) spawnFunc {
 		}, nil
 	}
 }
-
-func serveLegacyKimi(agent *legacyKimiAgent, in io.Reader, out io.Writer) {
+func serveLegacy(agent *legacyAgent, in io.Reader, out io.Writer) {
 	decoder := json.NewDecoder(in)
 	encoder := json.NewEncoder(out)
 	for {
@@ -1026,15 +1025,15 @@ func serveLegacyKimi(agent *legacyKimiAgent, in io.Reader, out io.Writer) {
 			currentModel := agent.currentModel
 			availableModels := agent.availableModels
 			if currentModel == "" {
-				currentModel = "kimi-code/kimi-for-coding"
+				currentModel = "fixture-code/fixture-for-coding"
 			}
 			if len(availableModels) == 0 {
 				availableModels = []legacyModelInfo{{
-					ModelID: "kimi-code/kimi-for-coding", Name: "Kimi for Coding",
+					ModelID: "fixture-code/fixture-for-coding", Name: "Fixture for Coding",
 				}}
 			}
 			result = map[string]any{
-				"sessionId": "kimi-session-1",
+				"sessionId": "fixture-session-1",
 				"models": map[string]any{
 					"currentModelId":  currentModel,
 					"availableModels": availableModels,
@@ -1509,7 +1508,7 @@ func TestACPDriverValidatesHandshakeIdentityBeforeOpeningSession(t *testing.T) {
 	agent := &fakeAgent{}
 	validated := false
 	driver := New(Config{
-		Harness: domain.HarnessQwen,
+		Harness: domain.HarnessOpenCode,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityApprovals: true,
@@ -1918,7 +1917,7 @@ func preambleText(prompt []acpsdk.ContentBlock) string {
 // standing context only as an embedded resource on the first prompt.
 func preambleConfig() Config {
 	return Config{
-		Harness:      domain.HarnessQwen,
+		Harness:      domain.HarnessOpenCode,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -2529,7 +2528,7 @@ func TestConversationCapabilitiesTreatLoadSessionAsResume(t *testing.T) {
 func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	agent := &fakeAgent{promptNoPermission: true}
 	driver := New(Config{
-		Harness:      domain.HarnessCopilot,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityApprovals: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -2685,7 +2684,7 @@ func TestACPDriverPolicyCanCancelARequest(t *testing.T) {
 func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 	launches := 0
 	driver := New(Config{
-		Harness: domain.HarnessCopilot,
+		Harness: domain.HarnessOpenCodeV2,
 		Probe:   func(context.Context) error { return nil },
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
 			launches++
@@ -2720,7 +2719,7 @@ func TestACPDriverRefusesReadOnlyWithoutBinding(t *testing.T) {
 func TestACPDriverKeepsPermissionPolicyWhenLaterTurnSettingFails(t *testing.T) {
 	agent := &fakeAgent{}
 	driver := New(Config{
-		Harness: domain.HarnessCopilot,
+		Harness: domain.HarnessOpenCodeV2,
 		Probe:   func(context.Context) error { return nil },
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
@@ -3789,70 +3788,13 @@ func TestACPDriverExposesAndMutatesAdvertisedConfigOptions(t *testing.T) {
 	}
 }
 
-func TestACPDriverConsumesLegacyKimiSelectorsOnSDK0135(t *testing.T) {
-	agent := &legacyKimiAgent{}
-	driver := New(Config{
-		Harness:      domain.HarnessKimi,
-		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
-		Probe:        func(context.Context) error { return nil },
-		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
-		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
-			if settings.Model == "" {
-				return nil
-			}
-			return []SessionOption{{ID: "model", Value: settings.Model}}
-		},
-	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-
-	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{
-		WorkspacePath: t.TempDir(), Model: "kimi-code/kimi-for-coding",
-	})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer conv.Close()
-
-	options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
-	if err != nil {
-		t.Fatalf("ListConfigOptions: %v", err)
-	}
-	if len(options) != 2 || options[0].ID != "model" || options[0].Current.Select != "kimi-code/kimi-for-coding" ||
-		options[1].ID != "mode" || options[1].Current.Select != "default" {
-		t.Fatalf("legacy Kimi options = %#v, want model and default mode", options)
-	}
-
-	controller := conv.(ports.ChatConfigOptionController)
-	if _, err := controller.SetConfigOption(context.Background(), "model", ports.ChatConfigOptionValue{
-		Select: "kimi-code/kimi-for-coding",
-	}); err != nil {
-		t.Fatalf("SetConfigOption model: %v", err)
-	}
-	if _, err := controller.SetConfigOption(context.Background(), "mode", ports.ChatConfigOptionValue{
-		Select: "default",
-	}); err != nil {
-		t.Fatalf("SetConfigOption mode: %v", err)
-	}
-
-	agent.mu.Lock()
-	model, modelCalls := agent.model, agent.modelCalls
-	mode, modeCalls, configCalls := agent.mode, agent.modeCalls, agent.configCalls
-	agent.mu.Unlock()
-	// Start finds the session already on the model and sends nothing; the explicit set does.
-	if model != "kimi-code/kimi-for-coding" || modelCalls != 1 ||
-		mode != "default" || modeCalls != 1 || configCalls != 0 {
-		t.Fatalf("legacy setters: model=%q/%d mode=%q/%d config=%d",
-			model, modelCalls, mode, modeCalls, configCalls)
-	}
-}
-
 func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.T) {
 	agent := &fakeAgent{newConfig: []acpsdk.SessionConfigOption{
-		selectConfigOption("model", "Model", "model", "grok-4.7", "grok-4.7", "grok-4.6"),
+		selectConfigOption("model", "Model", "model", "model-a", "model-a", "model-b"),
 		selectConfigOption("reasoning_effort", "Effort", "thought_level", "high", "high", "low"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessGrok,
+		Harness: domain.HarnessOpenCode,
 		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
 			return []SessionOption{
@@ -3868,26 +3810,26 @@ func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.
 	}
 	defer conv.Close()
 	c := conv.(*conversation)
-	// Grok supplies a legacy models block as well as the modern model option.
+	// OpenCode supplies a legacy models block as well as the modern model option.
 	// The modern catalog came through session/new above; retain the legacy
-	// fact too, without adding Grok-specific behavior to the fake wire agent.
+	// fact too, without adding OpenCode-specific behavior to the fake wire agent.
 	c.mu.Lock()
 	c.legacyModel = true
 	c.mu.Unlock()
 	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{
-		Model: "grok-4.6", Effort: "low",
+		Model: "model-b", Effort: "low",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
-	if agent.options["model"] != "grok-4.6" || agent.options["reasoning_effort"] != "low" {
+	if agent.options["model"] != "model-b" || agent.options["reasoning_effort"] != "low" {
 		t.Fatalf("config-option setters = %v, want model and effort", agent.options)
 	}
 }
 
 func TestACPDriverRejectsModelWithoutAdvertisedModelCatalog(t *testing.T) {
-	agent := &legacyKimiAgent{
+	agent := &legacyAgent{
 		currentModel: "auto",
 		availableModels: []legacyModelInfo{
 			{ModelID: "auto", Name: "Auto"},
@@ -3896,12 +3838,12 @@ func TestACPDriverRejectsModelWithoutAdvertisedModelCatalog(t *testing.T) {
 		rejectUnknownModel: true,
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessKimi,
+		Harness:      domain.HarnessDeepSeek,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+	driver.useTestProcess(fakeLegacySpawn(agent))
 
 	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
 	if err != nil {
@@ -4166,9 +4108,9 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 		selectConfigOption("model", "Model", "model", "sonnet", "sonnet", "opus"),
 	}}
 	driver := New(Config{
-		Harness: domain.HarnessQwen,
+		Harness: domain.HarnessOpenCode,
 		Launch: func(context.Context, LaunchConfig) (Launch, error) {
-			return Launch{Command: "qwen", Args: []string{"--acp"}}, nil
+			return Launch{Command: "opencode", Args: []string{"--acp"}}, nil
 		},
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
@@ -4320,9 +4262,9 @@ func TestACPDriverSendTurnPropagatesMethodNotFound(t *testing.T) {
 }
 
 func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
-	agent := &legacyKimiAgent{}
+	agent := &legacyAgent{}
 	driver := New(Config{
-		Harness:      domain.HarnessKimi,
+		Harness:      domain.HarnessDeepSeek,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -4333,7 +4275,7 @@ func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
 			return ports.ErrChatPermissionModeUnsupported
 		},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+	driver.useTestProcess(fakeLegacySpawn(agent))
 
 	_, err := driver.Start(context.Background(), ports.ChatStartConfig{
 		WorkspacePath: t.TempDir(), Permissions: ports.PermissionModeAuto,
@@ -4351,7 +4293,7 @@ func TestACPDriverRejectsUnsupportedTurnSettingsAtStartAndSend(t *testing.T) {
 	modeCalls := agent.modeCalls
 	agent.mu.Unlock()
 	if modeCalls != 0 {
-		t.Fatalf("default-only Kimi launch sent %d session/set_mode requests", modeCalls)
+		t.Fatalf("default-only DeepSeek launch sent %d session/set_mode requests", modeCalls)
 	}
 
 	_, err = conv.SendTurn(context.Background(), ports.ChatUserMessage{
@@ -4406,7 +4348,7 @@ func TestNormalizeMCPServersEmptyReturnsEmptySlice(t *testing.T) {
 // updates received via session/update during session/new are not overwritten
 // when the NewSession response carries an empty config options catalog.
 func TestACPDriverPreservesEarlyConfigOptionUpdates(t *testing.T) {
-	earlyOption := selectConfigOption("model", "Model", "model", "glm-5.2", "glm-5.2", "kimi")
+	earlyOption := selectConfigOption("model", "Model", "model", "glm-5.2", "glm-5.2", "deepseek-harness")
 	agent := &fakeAgent{
 		newConfig: nil, // session/new response has no config options
 		newSessionUpdates: []acpsdk.SessionUpdate{
@@ -5194,7 +5136,7 @@ func TestACPDriverAppliesLaunchSessionOptionsOnStartAndResume(t *testing.T) {
 	}
 	agent := &fakeAgent{newConfig: catalog, setConfig: catalog}
 	driver := New(Config{
-		Harness:      domain.HarnessCopilot,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -5263,17 +5205,17 @@ func TestACPDriverFailsStartWhenRequiredLaunchOptionIsRejected(t *testing.T) {
 // remaining advertised choices available for subsequent launch settings.
 func TestACPDriverPreservesCatalogAcrossLaunchOptionsWithoutReturnedCatalog(t *testing.T) {
 	catalog := []acpsdk.SessionConfigOption{
-		selectConfigOption("agent", "Agent", "", "default", "default", "copilot"),
+		selectConfigOption("agent", "Agent", "", "default", "default", "opencode-v2"),
 		selectConfigOption("allow_all", "Allow all", "", "off", "on", "off"),
 	}
 	agent := &fakeAgent{newConfig: catalog}
 	driver := New(Config{
-		Harness:      domain.HarnessCopilot,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 		LaunchSessionOptions: func(LaunchConfig) []SessionOption {
-			return []SessionOption{{ID: "agent", Value: "copilot"}}
+			return []SessionOption{{ID: "agent", Value: "opencode-v2"}}
 		},
 		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
 			if settings.Approval == ports.PermissionModeBypassPermissions {
@@ -5296,8 +5238,8 @@ func TestACPDriverPreservesCatalogAcrossLaunchOptionsWithoutReturnedCatalog(t *t
 
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
-	if got := agent.options["agent"]; got != "copilot" {
-		t.Errorf("agent option = %q, want copilot", got)
+	if got := agent.options["agent"]; got != "opencode-v2" {
+		t.Errorf("agent option = %q, want opencode-v2", got)
 	}
 	if got := agent.options["allow_all"]; got != "on" {
 		t.Errorf("allow_all option = %q, want on", got)
@@ -5316,7 +5258,7 @@ func TestACPDriverSetConfigOptionReturnsNilWhenAgentOmitsCatalog(t *testing.T) {
 	}
 	agent := &fakeAgent{newConfig: catalog}
 	driver := New(Config{
-		Harness:      domain.HarnessCopilot,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -5362,7 +5304,7 @@ func TestACPDriverRequireAdvertisedOptionsRejectsUnadvertised(t *testing.T) {
 	}
 	newDriver := func(agent *fakeAgent) *Driver {
 		driver := New(Config{
-			Harness:      domain.HarnessCopilot,
+			Harness:      domain.HarnessOpenCodeV2,
 			Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
 			Probe:        func(context.Context) error { return nil },
 			Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -5411,7 +5353,7 @@ func TestACPDriverRequireAdvertisedOptionsRejectsUnadvertised(t *testing.T) {
 	}
 }
 
-// An agent that refuses to reload a session its connection holds (Copilot)
+// An agent that refuses to reload a session its connection holds
 // still refreshes history when the binding closes the session first.
 func TestACPRefreshHistoryClosesSessionBeforeReload(t *testing.T) {
 	for _, closeFirst := range []bool{false, true} {
@@ -5423,7 +5365,7 @@ func TestACPRefreshHistoryClosesSessionBeforeReload(t *testing.T) {
 			},
 		}
 		driver := New(Config{
-			Harness:                  domain.HarnessCopilot,
+			Harness:                  domain.HarnessOpenCodeV2,
 			Capabilities:             ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
 			Probe:                    func(context.Context) error { return nil },
 			Launch:                   func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -5456,7 +5398,7 @@ func TestACPRefreshHistoryClosesSessionBeforeReload(t *testing.T) {
 	}
 }
 
-// Copilot replays user prompts without message ids. Each prompt after an
+// The agent replays user prompts without message ids. Each prompt after an
 // answer must start its own turn, or every later turn merges into the first
 // and no checkpoint can match.
 func TestACPHistoryReplaySplitsIDLessPromptsAfterAnswers(t *testing.T) {
@@ -5471,7 +5413,7 @@ func TestACPHistoryReplaySplitsIDLessPromptsAfterAnswers(t *testing.T) {
 		},
 	}
 	driver := New(Config{
-		Harness:      domain.HarnessCopilot,
+		Harness:      domain.HarnessOpenCodeV2,
 		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
 		Probe:        func(context.Context) error { return nil },
 		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
@@ -5546,16 +5488,16 @@ func TestProviderPrefixedModelsRequireExactID(t *testing.T) {
 }
 
 func TestConfigDiscoveryUsesConfigOptions(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{"", domain.HarnessGemini, domain.HarnessDeepSeek, domain.HarnessQwen} {
+	for _, harness := range []domain.AgentHarness{"", domain.HarnessOpenCodeV2, domain.HarnessDeepSeek, domain.HarnessOpenCode} {
 		t.Run(string(harness), func(t *testing.T) {
-			agent := &legacyKimiAgent{}
+			agent := &legacyAgent{}
 			driver := New(Config{
 				Harness: harness,
 				Launch: func(context.Context, LaunchConfig) (Launch, error) {
 					return Launch{Command: "fake"}, nil
 				},
 			}, slog.New(slog.DiscardHandler))
-			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+			driver.useTestProcess(fakeLegacySpawn(agent))
 			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -5568,7 +5510,7 @@ func TestConfigDiscoveryUsesConfigOptions(t *testing.T) {
 }
 
 func TestToolPayloadUsesInputContract(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessGemini, domain.HarnessClaudeCode, domain.HarnessKimi, domain.HarnessQwen} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessOpenCodeV2, domain.HarnessClaudeCode, domain.HarnessDeepSeek, domain.HarnessOpenCode} {
 		t.Run(string(harness), func(t *testing.T) {
 			conv := &conversation{harness: harness}
 			tool := &toolState{id: "tool", kind: acpsdk.ToolKindOther, rawInput: map[string]any{"task": "inspect"}}
@@ -5588,9 +5530,9 @@ func TestToolPayloadUsesInputContract(t *testing.T) {
 }
 
 func TestModelAdmissionRejectsUnadvertisedAlias(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessKimi, domain.HarnessGemini} {
+	for _, harness := range []domain.AgentHarness{domain.HarnessDeepSeek, domain.HarnessOpenCodeV2} {
 		t.Run(string(harness), func(t *testing.T) {
-			agent := &legacyKimiAgent{
+			agent := &legacyAgent{
 				currentModel: "other",
 				availableModels: []legacyModelInfo{
 					{ModelID: "other", Name: "Other"},
@@ -5602,7 +5544,7 @@ func TestModelAdmissionRejectsUnadvertisedAlias(t *testing.T) {
 				Harness: harness,
 				Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
 			}, slog.New(slog.DiscardHandler))
-			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
+			driver.useTestProcess(fakeLegacySpawn(agent))
 			conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir(), Model: "model"})
 			if conv != nil {
 				_ = conv.Close()

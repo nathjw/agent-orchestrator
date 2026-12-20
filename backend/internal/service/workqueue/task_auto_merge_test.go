@@ -121,7 +121,7 @@ func TestDirectAutoMergeInheritedReviewer(t *testing.T) {
 		{name: "project reviewer", worker: domain.HarnessClaudeCode, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}, approved: domain.ReviewerCodex, merge: true},
 		{name: "project default worker", worker: domain.HarnessClaudeCode, config: domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessCodex}}, approved: domain.ReviewerCodex, merge: true},
 		{name: "task worker fallback", worker: domain.HarnessCodex, approved: domain.ReviewerCodex, merge: true},
-		{name: "unsupported worker fallback", worker: domain.HarnessDockerAgent, approved: domain.ReviewerClaudeCode, merge: true},
+		{name: "unsupported worker fallback", worker: "unknown", approved: domain.ReviewerClaudeCode, merge: true},
 		{name: "explicit task reviewer", worker: domain.HarnessCodex, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerCodex}}}, override: domain.ReviewerClaudeCode, approved: domain.ReviewerClaudeCode, merge: true},
 		{name: "different reviewer approval", worker: domain.HarnessCodex, config: domain.ProjectConfig{Reviewers: []domain.ReviewerConfig{{Harness: domain.ReviewerClaudeCode}}}, approved: domain.ReviewerCodex},
 	} {

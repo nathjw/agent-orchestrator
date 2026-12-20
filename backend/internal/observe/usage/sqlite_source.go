@@ -27,7 +27,6 @@ var sqliteUsageReaders = map[domain.UsageSourceKind]sqliteUsageReader{
 type snapshotUsageReader func(ctx context.Context, path, nativeSessionID string, after int64, limit int) ([]jsonlRecord, error)
 
 var snapshotUsageReaders = map[domain.UsageSourceKind]snapshotUsageReader{
-	domain.UsageSourceGrokUsage:       readGrokTurns,
 	domain.UsageSourceDeepSeekSession: readDeepSeekReplies,
 }
 

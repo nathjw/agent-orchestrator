@@ -1,8 +1,6 @@
 import type { components } from "../../api/schema";
 
-// Reviewers are a narrower vocabulary than worker agents on purpose: a
-// reviewer-only tool must not become a valid worker, and the daemon rejects
-// anything outside this set.
+// Reviewer choices are validated independently from the worker catalog.
 //
 // The set itself comes from the daemon rather than being maintained here. The
 // review trigger's request schema is generated from domain.AllReviewerHarnesses,
@@ -11,7 +9,7 @@ import type { components } from "../../api/schema";
 export type ReviewerHarnessId = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 
 const REVIEWER_HARNESS_IDS = [
-	"claude-code", "codex", "copilot", "deepseek-harness", "grok", "kimi", "opencode", "opencode-v2",
+	"claude-code", "codex", "deepseek-harness", "opencode", "opencode-v2",
 ] as const satisfies readonly ReviewerHarnessId[];
 
 type UnlistedReviewerHarness = Exclude<ReviewerHarnessId, (typeof REVIEWER_HARNESS_IDS)[number]>;

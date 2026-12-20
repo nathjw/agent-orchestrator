@@ -726,7 +726,7 @@ func TestCoverageReportsUnsupportedHarnesses(t *testing.T) {
 		ID:        "sess-tui",
 		ProjectID: "proj",
 		Kind:      domain.KindWorker,
-		Harness:   domain.HarnessCopilot,
+		Harness:   domain.HarnessOpenCodeV2,
 		Mode:      domain.SessionModeTUI,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: testNow},
 		CreatedAt: testNow,
@@ -744,8 +744,8 @@ func TestCoverageReportsUnsupportedHarnesses(t *testing.T) {
 	if coverage.UnsupportedSources != 1 {
 		t.Fatalf("unsupported sources = %d, want 1", coverage.UnsupportedSources)
 	}
-	if len(coverage.UnindexedHarnesses) != 1 || coverage.UnindexedHarnesses[0] != "copilot" {
-		t.Fatalf("unindexed harnesses = %v, want [copilot]", coverage.UnindexedHarnesses)
+	if len(coverage.UnindexedHarnesses) != 1 || coverage.UnindexedHarnesses[0] != "opencode-v2" {
+		t.Fatalf("unindexed harnesses = %v, want [opencode-v2]", coverage.UnindexedHarnesses)
 	}
 }
 

@@ -386,10 +386,10 @@ describe("messages an outside tool relayed", () => {
 	const ask = "Catch me up on what is done, what is blocked and what is next.";
 
 	it("draws an automation message under the tool's name, without its prefix or tag", () => {
-		renderOrchestrator([automation("t1", 1, `[via Grok Bot #191450] ${ask}`), reply("t1", 2, "Two PRs merged.")]);
+		renderOrchestrator([automation("t1", 1, `[via Build Bot #191450] ${ask}`), reply("t1", 2, "Two PRs merged.")]);
 
 		const message = screen.getByTestId("message-row");
-		expect(message).toHaveTextContent("Grok Bot");
+		expect(message).toHaveTextContent("Build Bot");
 		expect(message).toHaveTextContent(ask);
 		expect(message.querySelector("[data-message-body]")).not.toHaveTextContent("[via");
 		expect(message.querySelector("[data-message-body]")).not.toHaveTextContent("191450");
@@ -399,7 +399,7 @@ describe("messages an outside tool relayed", () => {
 	});
 
 	it("draws one AO stored as the human's the same way, instead of as the user's bubble", () => {
-		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), origin: "human" }, reply("t1", 2, "Two PRs merged.")]);
+		renderOrchestrator([{ ...automation("t1", 1, `[via Build Bot] ${ask}`), origin: "human" }, reply("t1", 2, "Two PRs merged.")]);
 
 		expect(screen.getByTestId("message-row")).toHaveTextContent(ask);
 	});
@@ -410,7 +410,7 @@ describe("messages an outside tool relayed", () => {
 			command("t1", 1, "gh pr list"),
 			{
 				kind: "activity", id: "t1-steer", turnId: "t1", sequence: 12, revision: 0, activityKind: "system", status: "completed",
-				summary: "[via Grok Bot #200733] Stop that.", detail: { event: "steer", text: "[via Grok Bot #200733] Stop that." }, createdAt: at(1),
+				summary: "[via Build Bot #200733] Stop that.", detail: { event: "steer", text: "[via Build Bot #200733] Stop that." }, createdAt: at(1),
 			},
 			reply("t1", 2, "Stopped."),
 		]);
@@ -419,7 +419,7 @@ describe("messages an outside tool relayed", () => {
 	});
 
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
-		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
+		renderOrchestrator([{ ...automation("t1", 1, `[via Build Bot] ${ask}`), senderSessionId: "proj-404" }, reply("t1", 2, "Ok.")], vi.fn(), [], "worker");
 
 		expect(screen.getByTestId("message-row")).toBeInTheDocument();
 	});

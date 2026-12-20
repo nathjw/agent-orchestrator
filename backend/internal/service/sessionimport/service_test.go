@@ -373,27 +373,27 @@ func TestScanOffersFolderNoProjectHolds(t *testing.T) {
 }
 
 func TestScanListsNewestChatsPerProject(t *testing.T) {
-	old := harnessImporters[domain.HarnessGemini]
-	t.Cleanup(func() { harnessImporters[domain.HarnessGemini] = old })
+	old := harnessImporters[domain.HarnessCodex]
+	t.Cleanup(func() { harnessImporters[domain.HarnessCodex] = old })
 	root, cwd := canonical(t.TempDir()), canonical(t.TempDir())
 	now := time.Now().In(time.FixedZone("IST", 5*3600+1800))
-	harnessImporters[domain.HarnessGemini] = harnessImporter{
+	harnessImporters[domain.HarnessCodex] = harnessImporter{
 		root: func(string) string { return root },
 		discover: func(context.Context, string) ([]sourceFiles, error) {
 			files := make([]sourceFiles, maxChatsPerProject+1)
 			for i := range files {
-				files[i] = sourceFiles{harness: domain.HarnessGemini, root: root, paths: []string{fmt.Sprint(i)}, key: fmt.Sprint(i)}
+				files[i] = sourceFiles{harness: domain.HarnessCodex, root: root, paths: []string{fmt.Sprint(i)}, key: fmt.Sprint(i)}
 			}
 			return files, nil
 		},
 		read: func(_ context.Context, _ string, paths ...string) (transcript, error) {
 			var age int
 			_, _ = fmt.Sscan(paths[0], &age)
-			return transcript{harness: domain.HarnessGemini, root: root, path: paths[0], paths: paths, nativeID: paths[0], cwd: cwd, last: now.Add(-time.Duration(age) * time.Minute), messages: []Message{{Role: domain.MessageRoleUser, Text: "chat"}}}, nil
+			return transcript{harness: domain.HarnessCodex, root: root, path: paths[0], paths: paths, nativeID: paths[0], cwd: cwd, last: now.Add(-time.Duration(age) * time.Minute), messages: []Message{{Role: domain.MessageRoleUser, Text: "chat"}}}, nil
 		},
 	}
 	svc := New(&importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: cwd}}}, "", nil)
-	svc.roots = map[domain.AgentHarness]string{domain.HarnessGemini: root}
+	svc.roots = map[domain.AgentHarness]string{domain.HarnessCodex: root}
 	preview, err := svc.Scan(context.Background())
 	if err != nil || len(preview.Candidates) != maxChatsPerProject || len(svc.selections) != maxChatsPerProject {
 		t.Fatalf("listed %d, selectable %d, %v", len(preview.Candidates), len(svc.selections), err)
@@ -404,21 +404,21 @@ func TestScanListsNewestChatsPerProject(t *testing.T) {
 }
 
 func TestScanHidesAOChatsNamedOnlyByTheirHistory(t *testing.T) {
-	old := harnessImporters[domain.HarnessGemini]
-	t.Cleanup(func() { harnessImporters[domain.HarnessGemini] = old })
+	old := harnessImporters[domain.HarnessCodex]
+	t.Cleanup(func() { harnessImporters[domain.HarnessCodex] = old })
 	root, cwd := canonical(t.TempDir()), canonical(t.TempDir())
-	harnessImporters[domain.HarnessGemini] = harnessImporter{
+	harnessImporters[domain.HarnessCodex] = harnessImporter{
 		root: func(string) string { return root },
 		discover: func(context.Context, string) ([]sourceFiles, error) {
-			return []sourceFiles{{harness: domain.HarnessGemini, root: root, paths: []string{"chat.json"}, key: "chat.json"}}, nil
+			return []sourceFiles{{harness: domain.HarnessCodex, root: root, paths: []string{"chat.json"}, key: "chat.json"}}, nil
 		},
 		read: func(context.Context, string, ...string) (transcript, error) {
-			return transcript{harness: domain.HarnessGemini, root: root, path: "chat.json", paths: []string{"chat.json"}, nativeID: "own", cwd: cwd, last: time.Now(), messages: []Message{{Role: domain.MessageRoleUser, Text: "hi"}}}, nil
+			return transcript{harness: domain.HarnessCodex, root: root, path: "chat.json", paths: []string{"chat.json"}, nativeID: "own", cwd: cwd, last: time.Now(), messages: []Message{{Role: domain.MessageRoleUser, Text: "hi"}}}, nil
 		},
 	}
 	st := &importStore{projects: []domain.ProjectRecord{{ID: "repo", Path: cwd}}, sessions: []domain.SessionRecord{{ID: "ao-1", Metadata: domain.SessionMetadata{AgentSessionID: "own"}}}}
 	svc := New(st, "", nil)
-	svc.roots = map[domain.AgentHarness]string{domain.HarnessGemini: root}
+	svc.roots = map[domain.AgentHarness]string{domain.HarnessCodex: root}
 	if preview, err := svc.Scan(context.Background()); err != nil || len(preview.Candidates) != 0 {
 		t.Fatalf("AO's own chat was offered: %#v, %v", preview, err)
 	}
