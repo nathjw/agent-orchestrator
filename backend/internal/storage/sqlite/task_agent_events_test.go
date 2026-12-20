@@ -24,4 +24,10 @@ func TestTaskAgentStateEventsUpgrade(t *testing.T) {
 		}
 	}
 	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE project_id='p' AND session_id='agent' AND event_type='session_updated' AND json_extract(payload,'$.taskParentId')='lead'`, 3)
+	// A task created without a limit has no row until the first edit. With
+	// zero spend, observing the cost afterwards will not emit an update.
+	idleExec(t, db, "DELETE FROM change_log")
+	idleExec(t, db, "INSERT INTO task_cost_limits(task_id,max_cost_usd) VALUES('lead',10)")
+	idleExec(t, db, "UPDATE task_cost_limits SET reported_cost_usd=0 WHERE task_id='lead'")
+	forkCount(t, db, `SELECT COUNT(*) FROM change_log WHERE project_id='p' AND session_id='lead' AND event_type='session_updated' AND json_extract(payload,'$.sessionId')='lead'`, 1)
 }
