@@ -768,7 +768,8 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 	}
 	if i.Phase == "blocked" {
 		if found {
-			ready, err := s.d.Runtime.Ready(ctx, i)
+			checks := s.itemChecks()
+			ready, err := checks.Ready(ctx, i)
 			// Retain the existing blocked diagnostic until readiness is proven.
 			if err == nil && ready {
 				now := s.d.Now().UTC()
@@ -780,7 +781,7 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 				return s.save(ctx, i)
 			}
 			if strings.HasPrefix(i.Error, workflowAttentionPrefix) {
-				return s.reconcileAttention(ctx, i)
+				return s.reconcileAttention(ctx, i, checks)
 			}
 		}
 		return false, nil
@@ -823,15 +824,18 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 		return s.save(ctx, i)
 	}
 	if found {
+		checks := s.itemChecks()
 		if i.Settings.AutoMerge {
-			if err := s.merge(ctx, i, q.Generation); err != nil {
-				if errors.Is(err, domain.ErrWorkQueueConflict) {
-					return false, err
-				}
+			attempted, err := s.merge(ctx, i, q.Generation, checks)
+			if err != nil {
 				return false, err
 			}
+			if attempted {
+				// A provider call may have changed the head or the merge state.
+				checks = s.itemChecks()
+			}
 		}
-		ready, err := s.d.Runtime.Ready(ctx, i)
+		ready, err := checks.Ready(ctx, i)
 		if err != nil {
 			return false, err
 		}
@@ -844,13 +848,13 @@ func (s *Service) reconcileItem(ctx context.Context, q domain.ProjectWorkQueue, 
 			i.Error = ""
 			return s.save(ctx, i)
 		}
-		return s.reconcileAttention(ctx, i)
+		return s.reconcileAttention(ctx, i, checks)
 	}
 	return false, nil
 }
 
-func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem) (bool, error) {
-	progress, err := s.d.Runtime.Progress(ctx, i)
+func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem, checks itemChecks) (bool, error) {
+	progress, err := checks.Progress(ctx, i)
 	if err != nil {
 		return false, err
 	}
@@ -900,19 +904,19 @@ func (s *Service) reconcileAttention(ctx context.Context, i domain.WorkQueueItem
 // Coalesced chat/tool events must not repeatedly fetch GitHub while a ready
 // item awaits fresh checks. No delay is armed while agents/reviews still work.
 // Provider-confirmed completion is always read, even during this short backoff.
-func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
+func (s *Service) merge(ctx context.Context, i domain.WorkQueueItem, generation int64, checks itemChecks) (bool, error) {
 	s.mergeMu.Lock()
 	after := s.mergeAfter[i.ID]
 	s.mergeMu.Unlock()
 	if s.d.Now().Before(after) {
-		return nil
+		return false, nil
 	}
-	ready, err := s.d.Runtime.MergeReady(ctx, i)
+	ready, err := checks.MergeReady(ctx, i)
 	if err != nil || !ready {
-		return err
+		return false, err
 	}
 	s.mergeMu.Lock()
 	s.mergeAfter[i.ID] = s.d.Now().Add(30 * time.Second)
 	s.mergeMu.Unlock()
-	return s.d.Runtime.Merge(ctx, i, generation)
+	return true, s.d.Runtime.Merge(ctx, i, generation)
 }

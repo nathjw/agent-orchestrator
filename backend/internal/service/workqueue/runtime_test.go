@@ -409,3 +409,59 @@ func TestQueueNoticeDisplayContext(t *testing.T) {
 		t.Fatalf("followup=%+v", followup)
 	}
 }
+
+type countingLeadSessions struct {
+	readySessions
+	reads int
+}
+
+func (s *countingLeadSessions) Get(ctx context.Context, id domain.SessionID) (domain.Session, error) {
+	s.reads++
+	return s.readySessions.Get(ctx, id)
+}
+
+type countingLeadStore struct {
+	readyStore
+	reads int
+}
+
+func (s *countingLeadStore) ListCurrentHeadReviewRunsForSession(ctx context.Context, id domain.SessionID) ([]domain.CurrentHeadReviewRun, error) {
+	s.reads++
+	return s.readyStore.ListCurrentHeadReviewRunsForSession(ctx, id)
+}
+
+func TestItemChecksReuseLeadOnlyWithinReadPass(t *testing.T) {
+	sessions := &countingLeadSessions{}
+	sessions.task = domain.Session{
+		SessionRecord: domain.SessionRecord{ID: "lead", Activity: domain.Activity{State: domain.ActivityIdle}, AutoReviewEnabled: true},
+		PRs:           []domain.PRFacts{{URL: "pr"}}, KanbanColumn: domain.KanbanReady,
+	}
+	store := &countingLeadStore{}
+	store.reviews = []domain.CurrentHeadReviewRun{{PRURL: "pr", Status: domain.ReviewRunRunning}}
+	svc := New(Deps{Runtime: SessionRuntime{Sessions: sessions, Store: store}})
+	item := domain.WorkQueueItem{ID: "item", LeadSessionID: "lead", Settings: domain.WorkQueueSettings{AutoMerge: true}}
+	checks := svc.itemChecks()
+	if ready, err := checks.MergeReady(t.Context(), item); err != nil || ready {
+		t.Fatal(ready, err)
+	}
+	if ready, err := checks.Ready(t.Context(), item); err != nil || ready {
+		t.Fatal(ready, err)
+	}
+	if p, err := checks.Progress(t.Context(), item); err != nil || p.State != "active" {
+		t.Fatal(p, err)
+	}
+	if sessions.reads != 1 || store.reads != 1 {
+		t.Fatalf("lead reads=%d review reads=%d", sessions.reads, store.reads)
+	}
+	// A new pass and the real provider guard must both see changed facts.
+	store.reviews = nil
+	sessions.task.AutoReviewEnabled = false
+	for _, fresh := range []itemChecks{svc.itemChecks(), svc.d.Runtime} {
+		if ready, err := fresh.MergeReady(t.Context(), item); err != nil || !ready {
+			t.Fatal(ready, err)
+		}
+	}
+	if sessions.reads != 3 || store.reads != 3 {
+		t.Fatalf("lead reads=%d review reads=%d", sessions.reads, store.reads)
+	}
+}
