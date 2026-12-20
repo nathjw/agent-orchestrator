@@ -1220,6 +1220,10 @@ type UsageCodexSourceDiscovery struct {
 	HasMixedChildTypes     int64
 }
 
+type UsageCollectionHarness struct {
+	Harness string
+}
+
 type UsageSessionIntegrity struct {
 	SessionID  string
 	Incomplete int64

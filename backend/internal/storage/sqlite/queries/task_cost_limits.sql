@@ -57,5 +57,6 @@ GROUP BY samples.harness,native_id,samples.owner_kind,samples.owner_id;
 SELECT b.harness,b.session_id,b.native_root_id,CAST(SUM(e.estimated_cost_nanos)/1000000000.0 AS REAL) AS amount
 FROM usage_bindings b CROSS JOIN model_usage_events e ON b.id=e.binding_id
 WHERE b.session_id IN (SELECT value FROM json_each(sqlc.arg(sessions)))
- AND e.pricing_version = 'opencode:reported' AND e.estimated_cost_nanos IS NOT NULL
+ AND e.pricing_version GLOB '?*:reported' AND e.estimated_cost_nanos IS NOT NULL
+ AND e.pricing_version = b.harness || ':reported'
 GROUP BY b.harness,b.session_id,b.native_root_id;
