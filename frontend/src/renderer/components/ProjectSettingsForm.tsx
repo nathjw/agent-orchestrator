@@ -163,7 +163,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		reviewerEffort: config.reviewers?.[0]?.agentConfig?.effort ?? config.agentConfig?.effort ?? "",
 		reviewerPermissions: config.reviewers?.[0]?.agentConfig?.permissions ?? config.agentConfig?.permissions ?? "",
 		autoReview: config.autoReview ?? false,
-		dockerCleanup: !config.containerReap?.disabled,
 		workersRequestReview: config.workersRequestReview ?? false,
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
@@ -180,11 +179,9 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
 		const existingReviewerAgentConfig = existingReviewer?.harness === values.reviewerHarness ? existingReviewer.agentConfig : undefined;
-		const containerReap = values.dockerCleanup ? undefined : { disabled: true };
 		const next: ProjectConfig = isScratchProject
 			? {
 					...scratchSupportedConfig(config),
-					containerReap,
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
 					promptGuidance: values.promptGuidance,
 					worker: {
@@ -210,7 +207,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				}
 			: {
 					...config,
-					containerReap,
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
 					promptGuidance: values.promptGuidance,
 					defaultBranch: values.defaultBranch.trim() === DEFAULT_BRANCH_AUTO ? undefined : values.defaultBranch || undefined,
@@ -263,12 +259,21 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 					autoReview: values.autoReview,
 					workersRequestReview: values.workersRequestReview || undefined,
 				};
+		// A replacement PUT must retain the latest policy unless this edit changes it.
+		if (values.dockerCleanupOverride !== undefined) {
+			next.containerReap = values.dockerCleanupOverride ? undefined : { disabled: true };
+		}
 		if (settings?.generalAgents !== undefined) next.generalAgents = values.generalAgents;
 		const { error } = await (hostId ? clientForHost(hostId) : apiClient).PUT("/api/v1/projects/{id}", {
 			params: { path: { id: projectId } },
 			body: { displayName, config: next },
 		});
 		if (error) throw apiErrorException(error);
+		if (values.dockerCleanupOverride !== undefined) {
+			// Keep subsequent edits safe while the post-save refresh is in flight.
+			queryClient.setQueryData<Project>(projectQueryKey(projectId, hostId), (current) =>
+				current && { ...current, config: { ...current.config, containerReap: next.containerReap } });
+		}
 		const replaceOrchestrator = replacementFailedRef.current || values.orchestratorAgent !== lastOrchestratorRef.current ||
 			(Boolean(activeOrchestrator && activeOrchestrator.provider !== values.orchestratorAgent) && !replacementAttemptedRef.current);
 		lastOrchestratorRef.current = values.orchestratorAgent;
@@ -324,12 +329,12 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			if (result.replacementFailure) {
 				if (!hostId) setOrchestratorReplacementError(projectId, result.replacementFailure);
 			}
-			return { replacementError: result.replacementError };
+			return { values: { ...values, dockerCleanupOverride: undefined }, replacementError: result.replacementError };
 		} catch (error) {
 			throw error;
 		}
 	};
-	return <ProjectSettingsEditor initialValues={initialValues} section={section} disabled={!hostConnected}
+	return <ProjectSettingsEditor initialValues={initialValues} dockerCleanup={!config.containerReap?.disabled} section={section} disabled={!hostConnected}
 		capabilities={{ memoryDirectory: true, workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, additionalReviewers: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
 		details={[{ label: "Project folder", value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: "Repository", value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}

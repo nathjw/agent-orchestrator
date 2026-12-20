@@ -377,3 +377,41 @@ func TestTaskHoldRejectsBusyChildWithoutStoppingParent(t *testing.T) {
 	}
 	m.endAgentOperation(ids[0], agentOperationTaskAgent)
 }
+
+type unavailableContainerProbe struct {
+	lifecycleRecorder
+	err error
+}
+
+func (p unavailableContainerProbe) CheckTaskContainers(context.Context, domain.SessionID) error {
+	return p.err
+}
+
+func TestTaskHoldRejectsUnavailableDockerBeforeStoppingAgents(t *testing.T) {
+	m, st, chat, ids, providers := archiveChatFixture(t)
+	close(st.proceed)
+	offline := errors.New("Docker unavailable")
+	m.lcm = unavailableContainerProbe{lifecycleRecorder: m.lcm, err: offline}
+	task, err := m.taskState(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.ApplyTaskCommand(t.Context(), taskworkflow.Request{
+		TaskID: ids[0], RequestID: "hold-offline", Command: domain.TaskHold, ExpectedRevision: task.Revision,
+	})
+	if !errors.Is(err, offline) {
+		t.Fatalf("hold: %v", err)
+	}
+	current, err := m.taskState(t.Context(), ids[0])
+	if err != nil || current.Operation != nil || current.Lifecycle != domain.TaskOpen || current.Revision != task.Revision {
+		t.Fatalf("refused hold mutated task: %+v %v", current, err)
+	}
+	if providers[0].hostStops.Load() != 0 {
+		t.Fatal("failed probe stopped a provider host")
+	}
+	for _, id := range ids {
+		if !chat.HasLiveChatController(id) {
+			t.Fatalf("failed probe stopped %s", id)
+		}
+	}
+}

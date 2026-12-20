@@ -40,7 +40,7 @@ export type ProjectSettingsDraft = {
 	reviewerPermissions: string;
  reviewerUseMemories?: boolean;
 	autoReview: boolean;
-	dockerCleanup?: boolean;
+	dockerCleanupOverride?: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
 	intakeEnabled: boolean;
@@ -82,8 +82,9 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
+	dockerCleanup?: boolean;
 	section: SettingsSection;
 	capabilities: Capabilities;
 	details: Array<{ label: string; value: string; href?: string }>;
@@ -214,13 +215,13 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{capabilities.workersRequestReview && <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />}
 					</ProjectSettingsSection>
 				</>}
-				{draft.dockerCleanup !== undefined && <ProjectSettingsSection title="Containers" grouped>
+				{dockerCleanup !== undefined && <ProjectSettingsSection title="Containers" grouped>
 					<ProjectToggleRow
 						id="project-docker-cleanup"
 						label="Docker cleanup"
 						description="Remove task-owned containers when tasks stop. Turn this off if this project doesn't use Docker. Existing containers will be left in place."
-						checked={draft.dockerCleanup}
-						onCheckedChange={(dockerCleanup) => patch({ dockerCleanup })}
+						checked={draft.dockerCleanupOverride ?? dockerCleanup}
+						onCheckedChange={(checked) => patch({ dockerCleanupOverride: checked === dockerCleanup ? undefined : checked })}
 					/>
 				</ProjectSettingsSection>}
 				{capabilities.memoryDirectory && <ProjectSettingsSection title="Memories" grouped>
