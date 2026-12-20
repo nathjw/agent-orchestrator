@@ -420,7 +420,7 @@ func (c *Client) authorize(ctx context.Context, req *http.Request) error {
 }
 
 func (c *Client) invalidateToken() {
-	if inv, ok := c.tokens.(tokenInvalidator); ok {
+	if inv, ok := c.tokens.(interface{ InvalidateToken() }); ok {
 		inv.InvalidateToken()
 	}
 }

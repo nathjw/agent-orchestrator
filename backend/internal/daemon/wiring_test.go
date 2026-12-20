@@ -564,7 +564,7 @@ func TestStartTrackerIntake_GatedOff(t *testing.T) {
 func TestGhTokenSourcePrefersAOGitHubToken(t *testing.T) {
 	t.Setenv("AO_GITHUB_TOKEN", "ao-token")
 	t.Setenv("GITHUB_TOKEN", "github-token")
-	token, err := (&ghTokenSource{}).Token(context.Background())
+	token, err := githubTrackerTokens().Token(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +576,7 @@ func TestGhTokenSourcePrefersAOGitHubToken(t *testing.T) {
 func TestGhTokenSourceFallsBackToGITHUBToken(t *testing.T) {
 	t.Setenv("AO_GITHUB_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "github-token")
-	token, err := (&ghTokenSource{}).Token(context.Background())
+	token, err := githubTrackerTokens().Token(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
