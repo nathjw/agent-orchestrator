@@ -163,7 +163,7 @@ type Deps struct {
 	Log                 *slog.Logger
 	RecoverNativeEvents func(context.Context) error
 	Artifacts           func(context.Context, domain.SessionID) ([]domain.CoordinationArtifact, error)
-	OnProcessed         func(string)
+	OnDispatchReleased  func(domain.ProjectID)
 	HoldWork            func(context.Context, domain.CoordinationWork) (bool, error)
 	// QueueNoticeGate serializes informational notice delivery with intent changes.
 	QueueNoticeGate func(context.Context, domain.CoordinationWork) (func(), bool, error)
@@ -175,7 +175,8 @@ type Service struct {
 	DispatchGate   *dispatch.Gate
 	d              Deps
 	inFlight       sync.Map
-	dispatchFlight sync.Map
+	dispatchMu     sync.Mutex
+	dispatchFlight map[string]map[domain.ProjectID]struct{}
 	targetFlight   sync.Map
 	wake           chan struct{}
 }
@@ -191,7 +192,7 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, wake: make(chan struct{}, 1)}
+	return &Service{d: d, wake: make(chan struct{}, 1), dispatchFlight: make(map[string]map[domain.ProjectID]struct{})}
 }
 
 // Submit reserves the callback first. A fast child can finish while this call
@@ -499,12 +500,7 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	if _, busy := s.inFlight.LoadOrStore(id, struct{}{}); busy {
 		return nil
 	}
-	defer func() {
-		s.inFlight.Delete(id)
-		if s.d.OnProcessed != nil {
-			s.d.OnProcessed(id)
-		}
-	}()
+	defer s.inFlight.Delete(id)
 	w, err := s.Get(ctx, id)
 	if err != nil {
 		return err
@@ -606,8 +602,10 @@ func (s *Service) Process(ctx context.Context, id string) error {
 	// Publish delivery ownership before the final Stop/cancel checks for both
 	// new and retained targets. Receipt-only processing returned above and must
 	// not make a paused queue wait on an unrelated observation.
-	s.dispatchFlight.Store(id, struct{}{})
-	defer s.dispatchFlight.Delete(id)
+	s.dispatchMu.Lock()
+	s.dispatchFlight[id] = nil
+	s.dispatchMu.Unlock()
+	defer s.releaseDispatch(id)
 	if w.TargetSessionID == "" {
 		if input.Spawn == nil {
 			return s.finish(ctx, w, "failed", "", "Missing spawn request")

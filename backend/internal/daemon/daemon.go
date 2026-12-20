@@ -719,9 +719,9 @@ func Run(version, commit string) (retErr error) {
 		Store: store, Spawner: sessionSvc, InputGate: coordinationSessions, Log: log,
 		PauseBoundary: chatSvc.WithPauseBoundary, PauseNotice: recordPauseNotice(store),
 		Messenger: coordinationDelivery{sessions: coordinationSessions, chat: chatSvc, store: store},
-		OnProcessed: func(string) {
+		OnDispatchReleased: func(project domain.ProjectID) {
 			if workQueueSvc != nil {
-				workQueueSvc.Wake()
+				workQueueSvc.WakeProject(project)
 			}
 		},
 		QueueNoticeGate: func(ctx context.Context, w domain.CoordinationWork) (func(), bool, error) {

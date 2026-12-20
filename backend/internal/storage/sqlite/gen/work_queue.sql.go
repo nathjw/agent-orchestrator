@@ -79,16 +79,9 @@ func (q *Queries) CancelCompletedWorkQueueFollowup(ctx context.Context, arg Canc
 
 const claimNextWorkQueueItem = `-- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=?1,dispatch_id=?2,dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=?3,updated_at=?3
-WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id JOIN work_queue_lanes l ON l.id=i.lane_id
-WHERE i.project_id=?4 AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
-AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
-AND i.id=(SELECT h.id FROM work_queue_items h
- WHERE h.lane_id=i.lane_id AND h.state='pending'
- AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=h.task_group_id AND (g.cost_held OR g.resume_required)) AND h.draft=FALSE
- AND (CAST(?5 AS BOOLEAN) OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
- AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d JOIN work_queue_items dependency ON dependency.id=d.dependency_id WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed')) ORDER BY h.position,h.created_at,h.id LIMIT 1)
-AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
-ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id
+WHERE id=(SELECT c.id FROM work_queue_start_candidates c
+ WHERE c.project_id=?4 AND c.pr_review_enabled=CAST(?5 AS BOOLEAN)
+ ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id
 `
 
 type ClaimNextWorkQueueItemParams struct {
@@ -664,14 +657,18 @@ func (q *Queries) InvalidateWorkQueueFollowupCancellation(ctx context.Context, a
 
 const listActiveAndFailedWorkQueueItems = `-- name: ListActiveAndFailedWorkQueueItems :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id FROM work_queue_items
-WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
- OR (state='completed' AND outcome='completed'
-     AND json_extract(settings_json,'$.autoMerge')=TRUE
-     AND (error LIKE 'Manual intervention required:%' OR
-       (cancel_requested=FALSE AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))))
+WHERE work_queue_items.project_id=?1
+  AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+UNION ALL
+SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id FROM work_queue_items
+WHERE work_queue_items.project_id=?1
+  AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+  AND (error LIKE 'Manual intervention required:%' OR
+       (cancel_requested=FALSE AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))
 ORDER BY created_at,id
 `
 
+// Disjoint states let SQLite use the two ordered partial indexes.
 func (q *Queries) ListActiveAndFailedWorkQueueItems(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
 	rows, err := q.db.QueryContext(ctx, listActiveAndFailedWorkQueueItems, projectID)
 	if err != nil {
@@ -1085,12 +1082,12 @@ func (q *Queries) ListUnfinishedQueueAttention(ctx context.Context, itemID sql.N
 
 const listWorkQueueFollowupOwners = `-- name: ListWorkQueueFollowupOwners :many
 SELECT id, project_id, lane_id, position, prompt, settings_json, creation_hash, state, phase, outcome, error, lead_session_id, orchestrator_id, attempt, dispatch_id, dispatch_accepted, cancel_requested, resume_generation, revision, created_at, updated_at, started_at, completed_at, title, draft, attachments_json, category, raised_by_session_id, raised_by_name, runtime_failures, pr_cycle, followup_failure_revision, original_lane_id, root_hold_operation_id, last_task_hold_at, task_group_id FROM work_queue_items WHERE project_id=?
-AND EXISTS (SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=work_queue_items.id)
+AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+AND lead_session_id<>'' AND EXISTS (SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=work_queue_items.id)
 ORDER BY created_at,id
 `
 
-// Correlate ownership to this project's items instead of building the ownership
-// list for every project on each scheduler wake-up.
+// Narrow the outer scan to indexed candidates before testing live ownership.
 func (q *Queries) ListWorkQueueFollowupOwners(ctx context.Context, projectID string) ([]WorkQueueItem, error) {
 	rows, err := q.db.QueryContext(ctx, listWorkQueueFollowupOwners, projectID)
 	if err != nil {
@@ -1239,6 +1236,42 @@ func (q *Queries) ListWorkQueueOwnedRequests(ctx context.Context, itemID string)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWorkQueueStartCandidate = `-- name: ListWorkQueueStartCandidate :many
+SELECT id FROM work_queue_start_candidates
+WHERE project_id=?1 AND pr_review_enabled=CAST(?2 AS BOOLEAN)
+LIMIT 1
+`
+
+type ListWorkQueueStartCandidateParams struct {
+	ProjectID       string
+	PRReviewEnabled bool
+}
+
+// A negative read avoids the writer. The claim independently selects the
+// current winner under the write lock, including any intervening changes.
+func (q *Queries) ListWorkQueueStartCandidate(ctx context.Context, arg ListWorkQueueStartCandidateParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listWorkQueueStartCandidate, arg.ProjectID, arg.PRReviewEnabled)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

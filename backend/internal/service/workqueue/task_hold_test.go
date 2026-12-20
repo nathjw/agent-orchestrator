@@ -20,7 +20,9 @@ type heldQueueRuntime struct {
 	readyHook func()
 }
 
-func (r *heldQueueRuntime) Starting(context.Context, string) (bool, error) { return false, nil }
+func (r *heldQueueRuntime) Starting(context.Context, domain.WorkQueueItem) (bool, error) {
+	return false, nil
+}
 func (r *heldQueueRuntime) Lead(ctx context.Context, id string) (domain.SessionRecord, bool, error) {
 	return r.real.Lead(ctx, id)
 }

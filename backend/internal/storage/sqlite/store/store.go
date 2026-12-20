@@ -28,6 +28,7 @@ type Store struct {
 	readDB        *sql.DB
 	qw            *gen.Queries // bound to the single writer connection
 	qr            *gen.Queries // bound to the reader pool
+	queueReads    *gen.Queries
 	writeMu       *contextMutex
 	taskMutations *taskmutation.Gate
 	// The session search index lives in its own file, search.db
@@ -192,6 +193,7 @@ func NewStore(writeDB, readDB *sql.DB) *Store {
 		readDB:        readDB,
 		qw:            gen.New(writeDB),
 		qr:            gen.New(readDB),
+		queueReads:    gen.New(&queueReader{DB: readDB}),
 		writeMu:       newContextMutex(),
 		taskMutations: &taskmutation.Gate{},
 	}

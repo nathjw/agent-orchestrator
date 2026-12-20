@@ -48,7 +48,7 @@ func (s *Store) ListScheduledWorkQueues(ctx context.Context, projects ...domain.
 		}
 		ids = string(b)
 	}
-	rows, err := s.qr.ListScheduledWorkQueues(ctx, ids)
+	rows, err := s.queueReads.ListScheduledWorkQueues(ctx, ids)
 	out := make([]domain.ProjectWorkQueue, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, workQueueFromGen(r))
@@ -319,7 +319,7 @@ func (s *Store) ListWorkQueueItems(ctx context.Context, project domain.ProjectID
 // recovery and successful auto-merge items with another tracked open PR. Other
 // completed history and ordinary pending briefs stay outside scheduler reads.
 func (s *Store) ListActiveAndFailedWorkQueueItems(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
-	rows, err := s.qr.ListActiveAndFailedWorkQueueItems(ctx, string(project))
+	rows, err := s.queueReads.ListActiveAndFailedWorkQueueItems(ctx, string(project))
 	if err != nil {
 		return nil, err
 	}
@@ -461,6 +461,12 @@ func (s *Store) DeleteWorkQueueItem(ctx context.Context, project domain.ProjectI
 
 // ClaimWorkQueueItem atomically reserves a lane and the project's startup slot.
 func (s *Store) ClaimWorkQueueItem(ctx context.Context, project domain.ProjectID, attempt, dispatchID string, now time.Time) (domain.WorkQueueItem, bool, error) {
+	candidates, err := s.queueReads.ListWorkQueueStartCandidate(ctx, gen.ListWorkQueueStartCandidateParams{
+		ProjectID: string(project), PRReviewEnabled: domain.TaskPRReview.Available(),
+	})
+	if err != nil || len(candidates) == 0 {
+		return domain.WorkQueueItem{}, false, err
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	r, err := s.qw.ClaimNextWorkQueueItem(ctx, gen.ClaimNextWorkQueueItemParams{
@@ -693,7 +699,7 @@ func queueItemsFromGen(rows []gen.WorkQueueItem) ([]domain.WorkQueueItem, error)
 
 // ListWorkQueueFollowupOwners reads execution ownership without occupying lanes.
 func (s *Store) ListWorkQueueFollowupOwners(ctx context.Context, project domain.ProjectID) ([]domain.WorkQueueItem, error) {
-	rows, err := s.qr.ListWorkQueueFollowupOwners(ctx, string(project))
+	rows, err := s.queueReads.ListWorkQueueFollowupOwners(ctx, string(project))
 	if err != nil {
 		return nil, err
 	}

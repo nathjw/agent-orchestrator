@@ -292,7 +292,7 @@ func TestIdleReconciliationIndexesUpgradeAndRollback(t *testing.T) {
 	}
 	check()
 	plan := idlePlan(t, db, idleQuery(t, "work_queue.sql", "ListWorkQueueFollowupOwners"), "p")
-	for _, index := range []string{"queue_item_order", "coordination_work_queue_failures", "coordination_work_unfinished_caller", "coordination_work_unfinished_target"} {
+	for _, index := range []string{"queue_completed_auto_merge", "coordination_work_queue_failures", "coordination_work_unfinished_caller", "coordination_work_unfinished_target"} {
 		if !strings.Contains(plan, index) {
 			t.Errorf("index %s unused:\n%s", index, plan)
 		}

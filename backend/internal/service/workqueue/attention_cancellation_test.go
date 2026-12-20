@@ -190,7 +190,7 @@ func TestAttentionCancellationWinsBeforeDispatchIntent(t *testing.T) {
 			var c *coordination.Service
 			c = coordination.New(coordination.Deps{Store: st, Messenger: delivery, HoldWork: func(ctx context.Context, w domain.CoordinationWork) (bool, error) {
 				held, err := s.HoldWork(ctx, w)
-				if !held && c.QueueRequestInFlight(w.ID) {
+				if !held && c.QueueRequestInFlight(w.ID, i.ProjectID) {
 					require.NoError(t, s.Cancel(ctx, i.ProjectID, i.ID, i.Revision))
 				}
 				return held, err

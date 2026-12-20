@@ -21,12 +21,12 @@ type failingFollowupRuntime struct {
 	attempts         int
 }
 
-func (r *failingFollowupRuntime) Starting(ctx context.Context, id string) (bool, error) {
-	if id == r.owner && r.operation == "delivery" {
+func (r *failingFollowupRuntime) Starting(ctx context.Context, item domain.WorkQueueItem) (bool, error) {
+	if item.ID == r.owner && r.operation == "delivery" {
 		r.attempts++
 		return false, r.failure
 	}
-	return r.fakeRuntime.Starting(ctx, id)
+	return r.fakeRuntime.Starting(ctx, item)
 }
 func (r *failingFollowupRuntime) Stop(ctx context.Context, i domain.WorkQueueItem, generation int64) error {
 	if i.ID == r.owner && r.operation == "stop" {

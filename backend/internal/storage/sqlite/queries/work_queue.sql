@@ -52,22 +52,26 @@ SELECT * FROM work_queue_items WHERE project_id=?
 ORDER BY CASE state WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,CASE WHEN state='completed' THEN completed_at END DESC,position,id LIMIT 1001;
 
 -- name: ListActiveAndFailedWorkQueueItems :many
+-- Disjoint states let SQLite use the two ordered partial indexes.
 SELECT * FROM work_queue_items
-WHERE project_id=? AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>'')
- OR (state='completed' AND outcome='completed'
-     AND json_extract(settings_json,'$.autoMerge')=TRUE
-     AND (error LIKE 'Manual intervention required:%' OR
-       (cancel_requested=FALSE AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))))
+WHERE work_queue_items.project_id=sqlc.arg(project_id)
+  AND (state='in_progress' OR (state='pending' AND error<>'' AND attempt<>''))
+UNION ALL
+SELECT * FROM work_queue_items
+WHERE work_queue_items.project_id=sqlc.arg(project_id)
+  AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+  AND (error LIKE 'Manual intervention required:%' OR
+       (cancel_requested=FALSE AND EXISTS(SELECT 1 FROM pr WHERE pr.session_id=work_queue_items.lead_session_id AND pr.pr_state IN ('open','draft'))))
 ORDER BY created_at,id;
 
 -- name: ListActiveWorkQueueItems :many
 SELECT * FROM work_queue_items WHERE project_id=? AND state='in_progress' ORDER BY created_at,id;
 
 -- name: ListWorkQueueFollowupOwners :many
--- Correlate ownership to this project's items instead of building the ownership
--- list for every project on each scheduler wake-up.
+-- Narrow the outer scan to indexed candidates before testing live ownership.
 SELECT * FROM work_queue_items WHERE project_id=?
-AND EXISTS (SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=work_queue_items.id)
+AND state='completed' AND outcome='completed' AND json_extract(settings_json,'$.autoMerge')=TRUE
+AND lead_session_id<>'' AND EXISTS (SELECT 1 FROM work_queue_followup_owners owners WHERE owners.item_id=work_queue_items.id)
 ORDER BY created_at,id;
 
 -- name: CancelCompletedWorkQueueFollowup :execrows
@@ -98,18 +102,18 @@ UPDATE work_queue_items SET task_group_id=?,title=?,category=?,draft=?,prompt=?,
 DELETE FROM work_queue_items WHERE id=? AND project_id=? AND state='pending' AND revision=?
 AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d WHERE d.dependency_id=work_queue_items.id);
 
+-- name: ListWorkQueueStartCandidate :many
+-- A negative read avoids the writer. The claim independently selects the
+-- current winner under the write lock, including any intervening changes.
+SELECT id FROM work_queue_start_candidates
+WHERE project_id=sqlc.arg(project_id) AND pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
+LIMIT 1;
+
 -- name: ClaimNextWorkQueueItem :one
 UPDATE work_queue_items SET state='in_progress',phase='starting',attempt=sqlc.arg(attempt),dispatch_id=sqlc.arg(dispatch_id),dispatch_accepted=FALSE,orchestrator_id='',error='',revision=revision+1,started_at=sqlc.arg(now),updated_at=sqlc.arg(now)
-WHERE id=(SELECT i.id FROM work_queue_items i JOIN project_work_queues q ON q.project_id=i.project_id JOIN work_queue_lanes l ON l.id=i.lane_id
-WHERE i.project_id=sqlc.arg(project_id) AND q.running=TRUE AND l.paused=FALSE AND i.state='pending' AND i.draft=FALSE AND i.error=''
-AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.lane_id=i.lane_id AND a.state='in_progress')
-AND i.id=(SELECT h.id FROM work_queue_items h
- WHERE h.lane_id=i.lane_id AND h.state='pending'
- AND NOT EXISTS(SELECT 1 FROM task_groups g WHERE g.id=h.task_group_id AND (g.cost_held OR g.resume_required)) AND h.draft=FALSE
- AND (CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN) OR json_extract(h.settings_json,'$.taskType') IS NOT 'pr_review')
- AND NOT EXISTS(SELECT 1 FROM work_queue_dependencies d JOIN work_queue_items dependency ON dependency.id=d.dependency_id WHERE d.item_id=h.id AND (dependency.state<>'completed' OR dependency.outcome<>'completed')) ORDER BY h.position,h.created_at,h.id LIMIT 1)
-AND NOT EXISTS(SELECT 1 FROM work_queue_items a WHERE a.project_id=i.project_id AND a.phase='starting')
-ORDER BY i.position,i.created_at,i.id LIMIT 1) RETURNING *;
+WHERE id=(SELECT c.id FROM work_queue_start_candidates c
+ WHERE c.project_id=sqlc.arg(project_id) AND c.pr_review_enabled=CAST(sqlc.arg(pr_review_enabled) AS BOOLEAN)
+ ORDER BY c.position,c.created_at,c.id LIMIT 1) RETURNING *;
 
 -- name: UpdateWorkQueueItemWorkflow :execrows
 UPDATE work_queue_items SET original_lane_id=CASE WHEN sqlc.arg(state)='completed' THEN lane_id ELSE original_lane_id END,

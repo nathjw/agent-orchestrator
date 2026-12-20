@@ -90,7 +90,33 @@ func (s *Service) ContinueQueueWork(ctx context.Context, item string, generation
 // QueueRequestInFlight reports a process-local spawn/input-delivery lease, not
 // receipt-only observation or provider liveness.
 // Paused queue intent prevents a new lease from passing admission after this check.
-func (s *Service) QueueRequestInFlight(id string) bool {
-	_, busy := s.dispatchFlight.Load(id)
-	return busy
+// Register the blocked project under the same lock as release so a Stop
+// cannot miss the last delivery finishing between the probe and registration.
+func (s *Service) QueueRequestInFlight(id string, project domain.ProjectID) bool {
+	s.dispatchMu.Lock()
+	defer s.dispatchMu.Unlock()
+	waiters, busy := s.dispatchFlight[id]
+	if !busy {
+		return false
+	}
+	if waiters == nil {
+		waiters = make(map[domain.ProjectID]struct{})
+		s.dispatchFlight[id] = waiters
+	}
+	waiters[project] = struct{}{}
+	return true
+}
+
+// SQLite reports durable changes. Only a queue waiting on this in-memory
+// lease needs a separate wake, even if the dispatch made no durable change.
+func (s *Service) releaseDispatch(id string) {
+	s.dispatchMu.Lock()
+	waiters := s.dispatchFlight[id]
+	delete(s.dispatchFlight, id)
+	s.dispatchMu.Unlock()
+	if s.d.OnDispatchReleased != nil {
+		for project := range waiters {
+			s.d.OnDispatchReleased(project)
+		}
+	}
 }
