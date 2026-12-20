@@ -69,6 +69,14 @@ describe("manual thin-client hosts", () => {
 		expect(close).toHaveBeenCalledOnce();
 	});
 
+	it("leaves the host unsaved when the device limit prevents pairing", async () => {
+		const { service, pair, probe } = setup();
+		pair.mockResolvedValueOnce({ kind: "device-limit" } as never);
+		expect(await service.add(input)).toBe("device-limit");
+		expect(probe).not.toHaveBeenCalled();
+		expect(await service.list()).toEqual([]);
+	});
+
 	it("does not save an unauthorized credential or an incompatible host", async () => {
 		const { service, pair, identity } = setup();
 		pair.mockResolvedValueOnce({ kind: "unauthorized" } as never);

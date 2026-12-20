@@ -7,6 +7,7 @@ import {
 	probeRemote,
 	readRemoteIdentity,
 	type RemoteHealth,
+	type RemoteSaveResult,
 } from "../main/remote-request";
 import {
 	addRemote,
@@ -70,7 +71,7 @@ export class ThinClientHosts {
 	private async save(
 		input: Pick<RemoteEntry, "label" | "url" | "password">,
 		expectedHostId?: string,
-	): Promise<RemoteHealth> {
+	): Promise<RemoteSaveResult> {
 		const label = input.label.trim();
 		const url = input.url.trim().replace(/\/+$/, "");
 		if (!label || !url || !input.password)

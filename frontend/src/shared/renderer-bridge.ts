@@ -6,7 +6,7 @@ import { type ChatDraftBoundaryKind, type ChatDraftDialogCopy } from "./chat-dra
 import type { DaemonStatus } from "./daemon-status";
 import type { RemoteHostView } from "../main/remotes-ipc";
 import type { ConnectedHostView } from "../main/remote-registry";
-import type { RemoteHealth } from "../main/remote-request";
+import type { RemoteSaveResult } from "../main/remote-request";
 import type { EditorHandoffState, EditorHandoffStateOptions, EditorId, EditorPreferenceState, OpenArtifactInBrowserInput, OpenSessionArtifactsInput, ChatPathActionInput, OpenSessionTargetInput, OpenSessionTargetResult } from "./editor-handoff";
 import type { UiSettings } from "../main/ui-settings";
 export type AoBridge = {
@@ -112,12 +112,12 @@ export type AoBridge = {
 			label: string;
 			url: string;
 			password: string;
-		}) => Promise<RemoteHealth>;
+		}) => Promise<RemoteSaveResult>;
 		update: (url: string, changes: {
 			label?: string;
 			url?: string;
 			password?: string;
-		}) => Promise<RemoteHealth>;
+		}) => Promise<RemoteSaveResult>;
 		remove: (url: string) => Promise<void>;
 		connect: (url: string, hostId?: string) => Promise<ConnectedHostView>;
 		disconnect: (url: string) => Promise<void>;

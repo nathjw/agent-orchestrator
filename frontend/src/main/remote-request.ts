@@ -106,8 +106,11 @@ function remoteUrl(entry: Pick<RemoteEntry, "url">, path: string): URL {
 	return url;
 }
 
+export type RemoteSaveResult = RemoteHealth | "device-limit";
+
 export type PairDeviceResult =
 	| { kind: "paired"; token: string }
+	| { kind: "device-limit" }
 	| { kind: "unauthorized" }
 	| { kind: "offline" };
 
@@ -132,7 +135,11 @@ export async function pairDevice(
 			body: JSON.stringify(device),
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if ([401, 403, 409].includes(response.status)) return { kind: "unauthorized" };
+		if (response.status === 401 || response.status === 403) return { kind: "unauthorized" };
+		if (response.status === 409) {
+			const conflict = await response.json();
+			if (conflict?.code === "TOO_MANY_DEVICES") return { kind: "device-limit" };
+		}
 		if (!response.ok) return { kind: "offline" };
 		const body = (await response.json()) as { hostId?: unknown; token?: unknown };
 		if (typeof body.token !== "string" || !body.token.startsWith(DEVICE_TOKEN_PREFIX) || (entry.hostId && body.hostId !== entry.hostId)) return { kind: "offline" };

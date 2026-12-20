@@ -132,6 +132,12 @@ describe("pairDevice", () => {
 	const device = { name: "Test Mac", platform: "darwin" };
 	const token = "aod_" + "a".repeat(64);
 
+	it("distinguishes a full device registry from rejected credentials", async () => {
+		const request = fakeFetch(409, { error: "conflict", code: "TOO_MANY_DEVICES" });
+		await expect(pairDevice(host, "Code1234", device, request)).resolves.toEqual({ kind: "device-limit" });
+		expect(request).toHaveBeenCalledOnce();
+	});
+
 	it("sends the secret as the bearer with the expected host, and returns the device token", async () => {
 		const fetchImpl = fakeFetch(200, { hostId: "h_vm", deviceId: "dev_1", token, credential: "pairing-code" });
 		await expect(pairDevice(host, "Code1234", device, fetchImpl)).resolves.toEqual({ kind: "paired", token });
@@ -146,7 +152,7 @@ describe("pairDevice", () => {
 
 	it.each([
 		[401, "unauthorized"],
-		[404, "offline"], [405, "offline"], [403, "unauthorized"], [409, "unauthorized"],
+		[404, "offline"], [405, "offline"], [403, "unauthorized"], [409, "offline"],
 		[429, "offline"], [500, "offline"],
 	])("maps %i to %s", async (status, kind) => {
 		await expect(pairDevice(host, "secret", device, fakeFetch(status))).resolves.toEqual({ kind });
