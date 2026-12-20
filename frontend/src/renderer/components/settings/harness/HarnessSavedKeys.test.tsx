@@ -22,6 +22,19 @@ describe("HarnessSavedKeys", () => {
 		expect(screen.queryByText("Unsaved API key")).toBeNull();
 	});
 
+	it("lets a user remove a host key without a sign-in panel", async () => {
+		const user = userEvent.setup();
+		const key = { ...openAIKey, agents: [], checkable: false, device: true };
+		vi.mocked(removeProviderKey).mockResolvedValue({ ...key, configured: false, device: false });
+		render(<HarnessSavedKeys hostId="host-2" providerKeys={[xaiKey, key, unsavedKey]} />);
+		expect(screen.getByText("Other saved API keys on this host")).toBeVisible();
+		expect(screen.getByText("OpenAI API key")).toBeVisible();
+		expect(screen.queryByText("xAI API key")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Remove" }));
+		await user.click(screen.getByRole("button", { name: "Confirm remove" }));
+		expect(removeProviderKey).toHaveBeenCalledWith(key.name, "host-2");
+	});
+
 	it("renders nothing when the harness has no saved key", () => {
 		const { container } = render(<HarnessSavedKeys agentId="opencode" providerKeys={[openAIKey, unsavedKey]} />);
 		expect(container).toBeEmptyDOMElement();

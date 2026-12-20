@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -487,5 +488,63 @@ func TestKeyLoginReportsAWithdrawalThatFailed(t *testing.T) {
 	}
 	if found, err := svc.Login(t.Context(), "opencode", off.ID); err != nil || !found.WithdrawFailed {
 		t.Fatalf("polled login = %+v, %v; want the warning kept", found, err)
+	}
+}
+
+func TestStoredKeyOutsideCatalogRemovableAfterRestart(t *testing.T) {
+	const name, value = "OPENAI_API_KEY", "test-shared-secret"
+	ctx, dir := t.Context(), t.TempDir()
+	_, withdrawn := stubDeviceEnvironment(t)
+	published := make(chan struct{}, 1)
+	publishProviderKey = func(_ context.Context, n, v, previous string) error {
+		if n != name || v != value || previous != value {
+			t.Error("unexpected device publication")
+		}
+		published <- struct{}{}
+		return nil
+	}
+	t.Setenv(name, value)
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited(name) })
+	if err := providerkeys.Save(ctx, dir, name, value); err != nil {
+		t.Fatal(err)
+	}
+	if err := providerkeys.SetDevice(ctx, dir, name, true); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithAgentResolver(nil, nil, nil, dir)
+	select {
+	case <-published:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not republish the shared key")
+	}
+	key, err := svc.providerKey(ctx, name)
+	if err != nil || !key.Configured || !key.Device || key.Checkable || len(key.Agents) != 0 {
+		t.Errorf("stored key = %+v, %v", key, err)
+	}
+	if _, err := svc.SaveProviderKey(ctx, name, "new-value", false); err == nil {
+		t.Error("saved an unsupported key")
+	}
+	result, err := svc.RemoveProviderKey(ctx, name)
+	if err != nil || result.Configured || result.Device || result.WithdrawFailed {
+		t.Fatalf("remove = %+v, %v", result, err)
+	}
+	if _, ok := withdrawn[name]; !ok {
+		t.Error("did not withdraw the device copy")
+	}
+	if _, ok := os.LookupEnv(name); ok {
+		t.Error("daemon retained the shared key")
+	}
+	if names, err := providerkeys.DeviceNames(dir); err != nil || names[name] {
+		t.Errorf("device marker remains: %v", err)
+	}
+	if inject, _, err := providerkeys.ForSession(dir, "opencode"); err != nil || inject[name] != "" {
+		t.Errorf("session received the removed key: %v", err)
+	}
+	restarted := NewWithAgentResolver(nil, nil, nil, dir)
+	if _, err := restarted.providerKey(ctx, name); err == nil {
+		t.Error("removed key still listed")
+	}
+	if _, err := restarted.RemoveProviderKey(ctx, name); err == nil {
+		t.Error("accepted an unknown name absent from the store")
 	}
 }

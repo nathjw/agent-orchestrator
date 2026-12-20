@@ -69,8 +69,7 @@ func keyHint(value string) string {
 	return value[len(value)-4:]
 }
 
-// ProviderKeys lists every reviewed provider variable, those read by more
-// harnesses first.
+// ProviderKeys lists catalog entries first, then saved keys available only for removal.
 func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
 	keys, err := providerkeys.Load(s.dataDir)
 	if err != nil {
@@ -88,6 +87,11 @@ func (s *Service) ProviderKeys(context.Context) ([]ProviderKey, error) {
 			Device: configured && device[name], DeviceAvailable: deviceSupported, Checkable: providerkeys.Checkable(name),
 			Agents: append([]string(nil), info.agents...),
 		})
+	}
+	for name, value := range keys {
+		if _, ok := providerKeyCatalog[name]; !ok {
+			out = append(out, ProviderKey{Name: name, Label: name, Configured: true, Hint: keyHint(value), Device: device[name], Agents: []string{}})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if len(out[i].Agents) != len(out[j].Agents) {
@@ -373,16 +377,16 @@ func (s *Service) withdrawProviderKey(ctx context.Context, name, value string) (
 	return failed, nil
 }
 
-// RemoveProviderKey deletes name and its companions from AO's store, this
+// RemoveProviderKey deletes a saved key from AO's store, this
 // daemon's environment, and the OS user environment when AO published it.
 // Copies a harness wrote into its own configuration are left in place.
 func (s *Service) RemoveProviderKey(ctx context.Context, name string) (ProviderKey, error) {
-	if _, ok := providerKeyCatalog[name]; !ok {
-		return ProviderKey{}, unknownProviderKey(name)
-	}
 	withdrawFailed, err := s.removeProviderKey(ctx, name)
 	if err != nil {
 		return ProviderKey{}, err
+	}
+	if _, ok := providerKeyCatalog[name]; !ok {
+		return ProviderKey{Name: name, Label: name, Agents: []string{}, WithdrawFailed: withdrawFailed}, nil
 	}
 	key, err := s.providerKey(ctx, name)
 	if err != nil {
@@ -402,20 +406,20 @@ func (s *Service) removeProviderKey(ctx context.Context, name string) (bool, err
 	if err != nil {
 		return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "AO's provider key store could not be read.")
 	}
-	withdrawFailed := false
-	for _, n := range []string{name} {
-		failed, err := s.withdrawProviderKey(ctx, n, keys[n])
-		if err != nil {
-			return false, err
-		}
-		withdrawFailed = withdrawFailed || failed
-		if err := providerkeys.Remove(ctx, s.dataDir, n); err != nil {
-			return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The provider key could not be removed.")
-		}
-		// Put back what the user exported before AO replaced it, if anything.
-		_ = providerkeys.RestoreInherited(n)
+	value, stored := keys[name]
+	if _, known := providerKeyCatalog[name]; !known && !stored {
+		return false, unknownProviderKey(name)
 	}
-	return withdrawFailed, nil
+	failed, err := s.withdrawProviderKey(ctx, name, value)
+	if err != nil {
+		return false, err
+	}
+	if err := providerkeys.Remove(ctx, s.dataDir, name); err != nil {
+		return false, apierr.Unavailable("AGENT_AUTH_STORE_UNAVAILABLE", "The provider key could not be removed.")
+	}
+	// Put back what the user exported before AO replaced it, if anything.
+	_ = providerkeys.RestoreInherited(name)
+	return failed, nil
 }
 
 // CheckProviderKey asks the provider whether it accepts secret, or the stored
