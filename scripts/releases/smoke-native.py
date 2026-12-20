@@ -54,6 +54,9 @@ def smoke(bundle):
         env = {"HOME": tmp, "PATH": os.environ["PATH"], "AO_PORT": str(port)}
         bash = "bash"
         if windows:
+            # Python 3.13+ grants OWNER RIGHTS on mkdtemp directories. Give the
+            # empty fixture the same inherited ACL as a normal profile child.
+            subprocess.run(["icacls.exe", tmp, "/reset"], check=True, stdout=subprocess.DEVNULL)
             # Avoid the WSL bash shim and keep login registration disabled.
             git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
             bash = git_exec.parents[2] / "bin/bash.exe"
