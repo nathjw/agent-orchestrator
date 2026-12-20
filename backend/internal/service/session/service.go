@@ -1675,9 +1675,16 @@ func toAPIError(err error) error {
 func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var cleanupRefused *sessionmanager.CleanupRefusedError
+	var containers *ports.TaskContainerError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &containers):
+		message := "Check Docker access on the daemon host, then retry the task operation."
+		if containers.Project {
+			message += " If this project does not use Docker, turn off Docker cleanup in Project settings → General."
+		}
+		return apierr.Conflict("TASK_CONTAINER_CLEANUP_UNAVAILABLE", message, nil)
 	case errors.Is(err, domain.ErrTaskChanged):
 		return apierr.Conflict("TASK_CHANGED", err.Error(), nil)
 	case errors.Is(err, domain.ErrTaskOperationActive):

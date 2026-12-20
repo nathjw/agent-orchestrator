@@ -90,6 +90,21 @@ func (r *Reaper) ReapSessionContainers(ctx context.Context, id domain.SessionID)
 	return r.reap(ctx, id, false)
 }
 
+// CheckSessionContainers verifies the same inventory query used during shutdown.
+// Only a missing executable makes Docker optional on this host.
+func (r *Reaper) CheckSessionContainers(ctx context.Context, id domain.SessionID) error {
+	ctx, cancel := context.WithTimeout(ctx, reapTimeout)
+	defer cancel()
+	_, err := r.list(ctx, string(id))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // ConfirmSessionContainersStopped requires conclusive enumeration and removal.
 // Only exec.ErrNotFound establishes that Docker is not installed; a present but
 // unreachable daemon (or an unexecutable CLI) cannot establish task shutdown.

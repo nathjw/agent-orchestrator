@@ -304,6 +304,15 @@ type WorkloadCommandInspector interface {
 	RunningWorkloadCommands(ctx context.Context, handle RuntimeHandle, ref SupervisedProcessRef) (int, error)
 }
 
+// TaskContainerError keeps CLI output out of the durable task operation and API.
+type TaskContainerError struct {
+	Cause   error
+	Project bool
+}
+
+func (e *TaskContainerError) Error() string { return "Docker container cleanup is unavailable" }
+func (e *TaskContainerError) Unwrap() error { return e.Cause }
+
 // ContainerReaper removes Docker containers a worker session owns, identified
 // by the ao.session=<id> label convention (see EnvSessionID). It is an
 // optional capability: nil wiring means container reaping is a no-op, not an
@@ -317,6 +326,9 @@ type ContainerReaper interface {
 	// only for a genuine adapter failure, never for "docker not installed" or
 	// "nothing found" (both return removed=0, err=nil).
 	ReapSessionContainers(ctx context.Context, id domain.SessionID) (removed int, err error)
+	// CheckSessionContainers probes enumeration without removing containers.
+	// A successful probe never substitutes for confirmation after shutdown.
+	CheckSessionContainers(ctx context.Context, id domain.SessionID) error
 	// ConfirmSessionContainersStopped is the strict task-stop boundary. A missing
 	// Docker installation and a successfully enumerated empty/spared inventory
 	// are safe; connection, enumeration, cancellation and removal uncertainty

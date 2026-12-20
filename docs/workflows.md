@@ -96,6 +96,17 @@ Change what counts under **Host settings → Harnesses → Account**. **Late rep
 Queueing a message doesn't confirm completion or resumption. Wait for the agent to accept a resume.
 Use the original request ID for exact retries. Saved joins wait for the requested outcomes.
 
+### If Docker blocks completion or archive
+
+If the Docker CLI is installed, the daemon checks for task-owned containers.
+Start Docker on the daemon host and make sure its user can run `docker ps`.
+For projects that do not use Docker, you can turn off **Project settings →
+General → Docker cleanup** instead. This leaves all project containers in place,
+including those from earlier tasks.
+
+Retry the original action. If shutdown had already started, choose **Retry task
+operation** in the task menu to finish the saved request.
+
 ## Review files and results
 
 - Select text in Chat or Markdown, optionally comment, then choose **Add to chat**. Send up to 25 annotations together. Split large selections across messages.

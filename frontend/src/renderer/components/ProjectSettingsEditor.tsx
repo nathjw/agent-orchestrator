@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAutoReviewToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAutoReviewToggle, ProjectToggleRow, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { ProjectRolePermissions, roleLabels } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 import { GeneralAgentPresetsEditor, type AgentPreset, generalAgentPresetsError } from "./GeneralAgentPresetsEditor";
@@ -40,6 +40,7 @@ export type ProjectSettingsDraft = {
 	reviewerPermissions: string;
  reviewerUseMemories?: boolean;
 	autoReview: boolean;
+	dockerCleanupOverride?: boolean;
 	/** Local-only: workers may ask AO to review their own PRs. */
 	workersRequestReview?: boolean;
 	intakeEnabled: boolean;
@@ -81,8 +82,9 @@ const roleFields: Record<ProjectSettingsRole, RoleFields> = {
 };
 
 // Shared draft validation, autosave and controls for daemon project settings.
-export function ProjectSettingsEditor({ initialValues, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
+export function ProjectSettingsEditor({ initialValues, dockerCleanup, section, capabilities, details, workspaceRepos, repository, renderAgent, defaultReviewer = () => "", modelHostId, autoReviewDescription, intakeDescription, save, onSaveState, saveUnchanged = false, disabled = false, generalExtra, memoryActions, rolesToEdit, generalAgentPresets, promptGuidance }: {
 	initialValues: ProjectSettingsDraft;
+	dockerCleanup?: boolean;
 	section: SettingsSection;
 	capabilities: Capabilities;
 	details: Array<{ label: string; value: string; href?: string }>;
@@ -213,6 +215,15 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 						{capabilities.workersRequestReview && <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />}
 					</ProjectSettingsSection>
 				</>}
+				{dockerCleanup !== undefined && <ProjectSettingsSection title="Containers" grouped>
+					<ProjectToggleRow
+						id="project-docker-cleanup"
+						label="Docker cleanup"
+						description="Remove task-owned containers when tasks stop. Turn this off if this project doesn't use Docker. Existing containers will be left in place."
+						checked={draft.dockerCleanupOverride ?? dockerCleanup}
+						onCheckedChange={(checked) => patch({ dockerCleanupOverride: checked === dockerCleanup ? undefined : checked })}
+					/>
+				</ProjectSettingsSection>}
 				{capabilities.memoryDirectory && <ProjectSettingsSection title="Memories" grouped>
  <ProjectSettingsInputRow id="memoryDirectory" label="Memory folder on this host" editLabel="Edit memory folder" editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder="Inherit host setting" onChange={(memoryDirectory)=>patch({memoryDirectory})} />
  <p className="px-4 pb-3 text-xs text-muted-foreground">Absolute folder path on this host. Leave empty to inherit the host setting. New sessions and work items use memories by default when a folder is configured.</p>

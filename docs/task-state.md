@@ -172,9 +172,13 @@ that platform; a rejected launch creates no obligation and cannot trap archival.
 Previously recorded uncertain obligations remain protected.
 
 Task container shutdown uses strict enumeration and post-removal confirmation.
-A missing Docker executable is distinct from an unreachable endpoint: connection
-failures, timeouts and retained containers require recovery before completion or
-workspace cleanup. Opportunistic reaping retains its best-effort policy.
+When cleanup is enabled, new operations requiring shutdown first probe Docker
+with a read-only inventory query. A missing executable is allowed. An unreachable
+endpoint returns `TASK_CONTAINER_CLEANUP_UNAVAILABLE` before the operation takes
+ownership or stops established agents. The probe never replaces the per-member
+check after shutdown. Connection failures, timeouts and retained containers at
+that point still require recovery before completion or workspace cleanup.
+Opportunistic reaping retains its best-effort policy.
 Artifact output repair and version capture defer tasks with durable ownership
 instead of waiting under their shared reconciliation locks. Session Get/List
 responses keep successfully observed artifact files while that metadata repair

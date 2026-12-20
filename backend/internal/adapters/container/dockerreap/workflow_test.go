@@ -21,9 +21,10 @@ import (
 // production strict/best-effort adapter paths are real. An unreachable endpoint
 // retains its container even though opportunistic cleanup returns no error.
 type retainedContainerEndpoint struct {
-	listErr  error
-	owned    bool
-	removals int
+	listErr        error
+	failAfterProbe error
+	owned          bool
+	removals       int
 }
 
 func (e *retainedContainerEndpoint) Output(ctx context.Context, _ string, args ...string) ([]byte, error) {
@@ -35,6 +36,7 @@ func (e *retainedContainerEndpoint) Output(ctx context.Context, _ string, args .
 		if e.listErr != nil {
 			return nil, e.listErr
 		}
+		e.listErr = e.failAfterProbe
 		if !strings.Contains(strings.Join(args, " "), "label=ao.session=p-1") {
 			return nil, errors.New("wrong ownership filter")
 		}
@@ -85,6 +87,16 @@ func TestTaskWorkflowRetainsOwnershipWhenDockerCannotConfirmShutdown(t *testing.
 						t.Fatal(err)
 					}
 					task, err = manager.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: rec.ID, RequestID: "stop", Command: command, Reason: "accepted", ExpectedRevision: task.Revision})
+					if !errors.Is(err, failure) || task.Lifecycle != domain.TaskOpen || task.Operation != nil {
+						t.Fatalf("unavailable Docker should reject before stopping: %+v %v", task, err)
+					}
+					if _, found, err := store.GetTaskOperationByRequest(t.Context(), "stop"); err != nil || found {
+						t.Fatalf("preflight claimed the task: found=%v err=%v", found, err)
+					}
+					// Docker can still disappear after a successful read-only probe.
+					endpoint.listErr = nil
+					endpoint.failAfterProbe = failure
+					task, err = manager.ApplyTaskCommand(t.Context(), taskworkflow.Request{TaskID: rec.ID, RequestID: "stop", Command: command, Reason: "accepted", ExpectedRevision: task.Revision})
 					if !errors.Is(err, failure) || task.Lifecycle != domain.TaskOpen || task.Operation == nil || task.Operation.Phase != domain.TaskOperationRecovery {
 						t.Fatalf("container uncertainty accepted: %+v %v", task, err)
 					}
@@ -103,6 +115,7 @@ func TestTaskWorkflowRetainsOwnershipWhenDockerCannotConfirmShutdown(t *testing.
 						t.Fatalf("unconfirmed stop receipt: %+v %v", members, err)
 					}
 					endpoint.listErr = nil
+					endpoint.failAfterProbe = nil
 					task, err = manager.ResumeTaskOperation(t.Context(), task.Operation.ID)
 					want := domain.TaskCompleted
 					if command == domain.TaskStopAndArchive {
@@ -129,6 +142,9 @@ func TestTaskContainerConfirmationAllowsInstallationWithoutDocker(t *testing.T) 
 	}
 	endpoint := &retainedContainerEndpoint{listErr: &exec.Error{Name: "docker", Err: exec.ErrNotFound}}
 	life := lifecycle.New(store, nil, lifecycle.WithContainerReaper(newWithRunner(endpoint), store))
+	if err := life.CheckTaskContainers(t.Context(), rec.ID); err != nil {
+		t.Fatal(err)
+	}
 	if err := life.ConfirmTaskContainersStopped(t.Context(), rec.ID); err != nil {
 		t.Fatal(err)
 	}
