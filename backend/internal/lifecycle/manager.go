@@ -1882,13 +1882,23 @@ func applyActivityMetadata(meta *domain.SessionMetadata, signal ports.ActivitySi
 	}
 }
 
+// CheckTaskContainers probes the host before a new task operation stops agents.
+func (m *Manager) CheckTaskContainers(ctx context.Context, id domain.SessionID) error {
+	return m.taskContainers(ctx, id, true)
+}
+
 // ConfirmTaskContainersStopped participates in a durable task stop. Unlike
 // opportunistic reaping, uncertainty is returned to retain operation ownership.
 // Explicitly spared or project-retained containers are outside task cleanup.
 func (m *Manager) ConfirmTaskContainersStopped(ctx context.Context, id domain.SessionID) error {
+	return m.taskContainers(ctx, id, false)
+}
+
+func (m *Manager) taskContainers(ctx context.Context, id domain.SessionID, probeOnly bool) error {
 	if m.containers == nil {
 		return nil
 	}
+	projectScoped := false
 	if m.projects != nil {
 		rec, found, err := m.store.GetSession(ctx, id)
 		if err != nil {
@@ -1898,6 +1908,7 @@ func (m *Manager) ConfirmTaskContainersStopped(ctx context.Context, id domain.Se
 			return ports.ErrSessionNotFound
 		}
 		if !rec.IsStandalone() {
+			projectScoped = true
 			project, found, err := m.projects.GetProject(ctx, string(rec.ProjectID))
 			if err != nil {
 				return err
@@ -1910,5 +1921,13 @@ func (m *Manager) ConfirmTaskContainersStopped(ctx context.Context, id domain.Se
 			}
 		}
 	}
-	return m.containers.ConfirmSessionContainersStopped(ctx, id)
+	check := m.containers.ConfirmSessionContainersStopped
+	if probeOnly {
+		check = m.containers.CheckSessionContainers
+	}
+	if err := check(ctx, id); err != nil {
+		slog.WarnContext(ctx, "task container check failed", "session", id, "probeOnly", probeOnly, "error", err)
+		return &ports.TaskContainerError{Cause: err, Project: projectScoped}
+	}
+	return nil
 }

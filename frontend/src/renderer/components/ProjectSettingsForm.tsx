@@ -163,6 +163,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		reviewerEffort: config.reviewers?.[0]?.agentConfig?.effort ?? config.agentConfig?.effort ?? "",
 		reviewerPermissions: config.reviewers?.[0]?.agentConfig?.permissions ?? config.agentConfig?.permissions ?? "",
 		autoReview: config.autoReview ?? false,
+		dockerCleanup: !config.containerReap?.disabled,
 		workersRequestReview: config.workersRequestReview ?? false,
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
@@ -179,9 +180,11 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 		const { model: _legacyModel, mode: _legacyMode, effort: _legacyEffort, permissions: _legacyPermissions, ...sharedAgentConfig } = config.agentConfig ?? {};
 		const existingReviewer = config.reviewers?.[0];
 		const existingReviewerAgentConfig = existingReviewer?.harness === values.reviewerHarness ? existingReviewer.agentConfig : undefined;
+		const containerReap = values.dockerCleanup ? undefined : { disabled: true };
 		const next: ProjectConfig = isScratchProject
 			? {
 					...scratchSupportedConfig(config),
+					containerReap,
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
 					promptGuidance: values.promptGuidance,
 					worker: {
@@ -207,6 +210,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 				}
 			: {
 					...config,
+					containerReap,
  memoryDirectory: values.memoryDirectory?.trim() || undefined,
 					promptGuidance: values.promptGuidance,
 					defaultBranch: values.defaultBranch.trim() === DEFAULT_BRANCH_AUTO ? undefined : values.defaultBranch || undefined,

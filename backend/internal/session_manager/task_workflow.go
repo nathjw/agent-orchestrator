@@ -50,6 +50,22 @@ type taskWorkflowEffects struct{ m *Manager }
 
 func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkflow, command domain.TaskCommand) (func(), error) {
 	m := e.m
+	transition, err := domain.PlanTaskTransition(task, command)
+	if err != nil {
+		return nil, err
+	}
+	// All members use the same Docker endpoint and project policy. Probe once
+	// before taking local leases or durable ownership. Recovery must continue
+	// the recorded stop, even when the endpoint is currently unavailable.
+	if task.Operation == nil && transition.RequireStopped {
+		if resources, ok := m.lcm.(interface {
+			CheckTaskContainers(context.Context, domain.SessionID) error
+		}); ok {
+			if err := resources.CheckTaskContainers(ctx, task.TaskID); err != nil {
+				return nil, err
+			}
+		}
+	}
 	admit := func(id domain.SessionID, kind agentOperationKind) error {
 		if command == domain.TaskHold && task.Operation == nil {
 			rec, err := m.getRecord(ctx, id)
@@ -90,10 +106,6 @@ func (e taskWorkflowEffects) Prepare(ctx context.Context, task domain.TaskWorkfl
 	}
 	if parent.TaskParentID != "" {
 		return fail(errors.New("workflow owner must be the root task"))
-	}
-	transition, err := domain.PlanTaskTransition(task, command)
-	if err != nil {
-		return fail(err)
 	}
 	if !transition.RequireStopped {
 		return release, nil

@@ -754,6 +754,28 @@ describe("ProjectSettingsForm", () => {
 		expect(await beginEdit("Session and branch prefix")).toHaveValue("po");
 	});
 
+	it.each([false, true])("toggles Docker cleanup with disabled=%s", async (disabled) => {
+		mockProject({
+			id: "proj-1", name: "Project One", kind: "single_repo",
+			path: "/repo/project-one", repo: "", defaultBranch: "main",
+			config: {
+				worker: { agent: "codex" },
+				orchestrator: { agent: "claude-code" },
+				containerReap: disabled ? { disabled: true } : undefined,
+				preRemove: ["cleanup"],
+			},
+		});
+		renderSettings("proj-1", undefined, "general");
+		const toggle = await screen.findByRole("switch", { name: "Docker cleanup" });
+		expect(toggle).toHaveAttribute("aria-checked", String(!disabled));
+		await userEvent.click(toggle);
+		submitSettings();
+		await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1));
+		const config = putMock.mock.calls[0]?.[1].body.config;
+		expect(config.containerReap?.disabled ?? false).toBe(!disabled);
+		expect(config.preRemove).toEqual(["cleanup"]);
+	});
+
 	it("loads and saves the project auto review setting", async () => {
 		mockProject({
 			id: "proj-1",
