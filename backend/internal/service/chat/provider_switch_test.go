@@ -21,9 +21,12 @@ func TestProviderSwitchPublishesApproximateBranch(t *testing.T) {
 
 	// Give the source a complete durable exchange so the target assertion proves
 	// the bootstrap came from AO's canonical rows, not provider scrollback.
-	completeTurn(t, h, "keep this context", "provider-turn-1")
+	turnID := completeTurn(t, h, "keep this context", "provider-turn-1")
+	// The reply can be visible before the controller handles TurnCompleted.
 	h.awaitSnapshot(t, func(snapshot store.ConversationSnapshot) bool {
-		return len(snapshot.Messages) == 2
+		return len(snapshot.Messages) == 2 && len(snapshot.Turns) == 1 &&
+			snapshot.Turns[0].ID == turnID && snapshot.Turns[0].State == domain.TurnStateCompleted &&
+			h.ctrl.State() == ports.ChatControllerReady
 	})
 
 	// A turn this session had in the Terminal UI lives in the terminal turn
