@@ -1,6 +1,6 @@
 # Manage a Linux host
 
-For Apple Silicon and Intel hosts see the [macOS daemon guide](macos-daemon.md).
+For other hosts see the [Windows daemon guide](windows-daemon.md) or the [macOS daemon guide](macos-daemon.md).
 
 [First install](../README.md) · [Manual updates and recovery](release-install.md) · [Security](security.md)
 

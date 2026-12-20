@@ -25,7 +25,7 @@ Replace `TAG` with the full release tag, including `v`.
 
 | Installer | Add |
 | --- | --- |
-| Windows | `-Version TAG` after `public` or `gh` |
+| Windows desktop | `-Version TAG` after `public` or `gh` |
 | Bash, desktop or daemon | `--version TAG` before the final `)` |
 
 Managed desktop installs refuse downgrades. Selecting a preview once keeps future updates on stable.
@@ -65,6 +65,11 @@ Linux needs Electron libraries and user namespaces or a configured Chromium sand
 Windows and macOS may show publisher warnings.
 
 For a separate preview, set `AO_THIN_DATA_DIR` to an absolute path outside the usual `~/.ao/thin-client`.
+
+## Windows x64 daemon
+
+Follow the [Windows install, pairing and manual update guide](windows-daemon.md).
+Use the Bash daemon flags in Git Bash. Windows hosts stay pinned until you update them locally.
 
 ## macOS daemon
 

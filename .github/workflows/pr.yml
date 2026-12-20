@@ -76,18 +76,22 @@ jobs:
             -e '/internal/httpd/controllers$' \
             | xargs go test -race -count=1 -timeout=10m
 
-  macos-daemon:
-    name: Daemon installer (${{ matrix.arch }})
+  native-daemon:
+    name: Daemon installer (${{ matrix.target }})
+    defaults:
+      run:
+        shell: bash
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-15, arch: arm64}
-          - {os: macos-15-intel, arch: x64}
+          - {os: macos-15, target: daemon-macos-arm64}
+          - {os: macos-15-intel, target: daemon-macos-x64}
+          - {os: windows-2025, target: daemon-windows-x64}
     env:
-      TARGET: daemon-macos-${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
       TAG: v0.0.0-ci.${{ github.run_id }}.${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -105,14 +109,14 @@ jobs:
           python-version: '3.12'
       - name: Test installers and native terminals
         run: |
-          python3 -m unittest discover -s scripts -p 'test_release*.py'
+          python -m unittest discover -s scripts -p 'test_release*.py'
           cd backend
-          go test -tags ao_local -count=1 ./internal/adapters/runtime/conpty/... ./internal/adapters/runtime/runtimeselect
+          go test -tags ao_local -count=1 ./internal/adapters/runtime/conpty/... ./internal/adapters/runtime/runtimeselect ./internal/datadirlock
       - name: Build and smoke-test an unpublished snapshot
         run: |
-          python3 scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/installer"
-          python3 scripts/releases/smoke-macos.py "$RUNNER_TEMP"/installer/*.tar.gz
-          cp install-daemon.sh docs/macos-daemon.md "$RUNNER_TEMP/installer/"
+          python scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/installer"
+          python scripts/releases/smoke-native.py "$RUNNER_TEMP"/installer/*.tar.gz
+          cp install-daemon.sh "docs/$(echo "$TARGET" | cut -d- -f2)-daemon.md" "$RUNNER_TEMP/installer/"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ao-${{ env.TARGET }}

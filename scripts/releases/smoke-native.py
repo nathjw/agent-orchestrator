@@ -1,4 +1,4 @@
-"""Install a Mac CI artifact into a short throwaway HOME and pair a real device."""
+"""Install a native CI artifact into a throwaway home and pair a real device."""
 import json
 import os
 from pathlib import Path
@@ -42,38 +42,52 @@ def pair(cli, env):
 
 
 def smoke(bundle):
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ao-mac-") as tmp:
+    windows = sys.platform == "win32"
+    with tempfile.TemporaryDirectory(dir=None if windows else "/tmp", prefix="ao native ") as tmp:
         root = Path(tmp) / ".ao/local-host"
-        cli = root / "ao"
+        cli = root / ("ao.cmd" if windows else "ao")
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         env = {"HOME": tmp, "PATH": os.environ["PATH"], "AO_PORT": str(port)}
+        bash = "bash"
+        if windows:
+            # Avoid the WSL bash shim. Never touch the runner's profile or login entries.
+            git_exec = Path(subprocess.check_output(["git", "--exec-path"], text=True).strip())
+            bash = git_exec.parents[2] / "bin/bash.exe"
+            env.update(USERPROFILE=tmp, APPDATA=tmp, LOCALAPPDATA=tmp, TEMP=tmp, TMP=tmp,
+                       SystemRoot=os.environ["SystemRoot"], ComSpec=os.environ["ComSpec"],
+                       PATH=os.path.dirname(sys.executable) + os.pathsep + env["PATH"])
         installer = Path(__file__).resolve().parents[2] / "install-daemon.sh"
-        subprocess.run(["bash", installer, "--bundle", bundle, "--foreground"], check=True, env=env)
+        subprocess.run([bash, installer.as_posix(), "--bundle", bundle.as_posix(), "--foreground"],
+                       check=True, env=env)
         resources = root / "current/resources"
         acp = resources / "acp-runtime"
-        subprocess.run([acp / "node/bin/node", "--check",
+        subprocess.run([acp / ("node/node.exe" if windows else "node/bin/node"), "--check",
                         acp / "node_modules/@agentclientprotocol/claude-agent-acp/dist/acp-agent.js"], check=True)
         process = subprocess.Popen([cli, "daemon"], env=env, cwd=tmp, stderr=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 if process.poll() is not None:
-                    raise ValueError("Mac daemon exited before readiness")
+                    raise ValueError("Daemon exited before readiness")
                 result = subprocess.run([cli, "status", "--json"], capture_output=True, env=env, timeout=8)
                 status = json.loads(result.stdout) if result.returncode == 0 else {}
                 if status.get("state") == "ready":
-                    if (status["pid"] != process.pid or status["port"] != port
-                            or not Path(status["executablePath"]).samefile(resources / "daemon/ao")):
+                    binary = resources / ("daemon/ao.exe" if windows else "daemon/ao")
+                    if ((not windows and status["pid"] != process.pid) or status["port"] != port
+                            or not Path(status["executablePath"]).samefile(binary)):
                         raise ValueError("Unexpected daemon process")
                     pair(cli, env)
-                    print("Mac installer, daemon readiness, access control and device pairing passed")
+                    print("Native installer, daemon readiness, access control and device pairing passed")
                     return
                 time.sleep(0.5)
-            raise ValueError("Mac daemon readiness timed out")
+            raise ValueError("Daemon readiness timed out")
         finally:
-            process.terminate()
+            if windows:
+                subprocess.run([cli, "stop"], env=env, timeout=20)
+            else:
+                process.terminate()
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:

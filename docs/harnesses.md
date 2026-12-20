@@ -1,6 +1,6 @@
 # Set up an agent
 
-1. Open the Linux host’s **⋮ → Host settings → Harnesses**. Select **Show all harnesses** to see uninstalled agents.
+1. Open the paired host’s **⋮ → Host settings → Harnesses**. Select **Show all harnesses** to see uninstalled agents.
 2. Choose an agent. Under **Account**, follow the installation and sign-in prompts.
 3. Open **New task** and select that agent. Available models, modes and reviewer options vary by host.
 

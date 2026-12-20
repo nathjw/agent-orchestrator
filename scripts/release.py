@@ -194,26 +194,28 @@ def daemon(source, destination, info):
         finish(archive, info, "daemon-linux-x64")
 
 
-def macos_daemon(source, destination, info, target):
+def native_daemon(source, destination, info, target):
+    system = target.split("-")[1]
     resources = source / "resources"
-    binary = resources / "daemon/ao"
+    binary = resources / ("daemon/ao.exe" if system == "windows" else "daemon/ao")
     binary.parent.mkdir(parents=True)
     package = "github.com/aoagents/agent-orchestrator/backend/internal/cli"
     flags = (f"-s -w -X {package}.Version={info['version']} "
              f"-X {package}.Commit={info['sourceCommit']} -X {package}.Date={info['sourceDate']}")
     run(["go", "build", "-tags", "ao_local", "-trimpath", "-buildvcs=false",
          "-ldflags", flags, "-o", binary, "./cmd/ao"], cwd=source / "backend")
-    run(["codesign", "--force", "--sign", "-", binary])
+    if system == "macos":
+        run(["codesign", "--force", "--sign", "-", binary])
     if info["sourceCommit"] not in output([binary, "version"]):
         raise ValueError("Daemon source version does not match the bundle")
     run(["node", "scripts/runtime/build-acp-runtime.mjs"], cwd=source)
     # ACP invokes its adapter by absolute path. Omit npm's symlink farm.
     shutil.rmtree(resources / "acp-runtime/node_modules/.bin")
     (resources / "install").mkdir()
-    shutil.copyfile(source / "scripts/releases/install-macos.py", resources / "install/install-daemon.py")
+    shutil.copyfile(source / f"scripts/releases/install-{system}.py", resources / "install/install-daemon.py")
     for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
         shutil.copyfile(source / name, resources / name)
-    shutil.copyfile(source / "docs/macos-daemon.md", resources / "README.md")
+    shutil.copyfile(source / f"docs/{system}-daemon.md", resources / "README.md")
     write_json(resources / "BUILD_INFO.json", {**info, "target": target})
     archive = destination / archive_name(info, target)
     with tarfile.open(archive, "w:gz") as packed:
@@ -258,8 +260,8 @@ def build(args, *, snapshot=False):
             exported.mkdir()
             if target == "daemon-linux-x64":
                 daemon(source, exported, info)
-            elif target.startswith("daemon-macos-"):
-                macos_daemon(source, exported, info, target)
+            elif target.startswith("daemon-"):
+                native_daemon(source, exported, info, target)
             elif target == "client-linux-x64" and args.linux_client_builder == "docker":
                 docker_build(source, exported, "scripts/releases/Dockerfile.client", info)
             else:
