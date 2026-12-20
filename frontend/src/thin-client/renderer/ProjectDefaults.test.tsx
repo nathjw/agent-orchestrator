@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../renderer/hooks/useSettings", () => ({
 	useSettings: () => ({ settings: { defaultSessionMode: "chat", harnessDefaults: {} } }),
-	useUpdateSessionInterface: () => ({ update: mocks.updateInterface, saving: false, error: undefined }),
 }));
 
 vi.mock("../../renderer/hooks/useAgentReadinessQuery", () => {
@@ -74,7 +73,8 @@ function renderDefaults() {
 	render(
 		<QueryClientProvider client={client}>
 			<TooltipProvider>
-				<ProjectDefaults hostId="host-a" hostLabel="Local-Mini" connected onSaveState={vi.fn()} />
+				<ProjectDefaults hostId="host-a" hostLabel="Local-Mini" connected onSaveState={vi.fn()}
+					interfaceSetting={{ update: mocks.updateInterface, saving: false, error: undefined }} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);

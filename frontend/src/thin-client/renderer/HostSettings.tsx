@@ -3,6 +3,8 @@ import { Bot, Columns2, Folder, MessageSquare } from "../../renderer/components/
 import { ProjectSettingsDialog } from "../../renderer/components/ProjectSettingsDialog";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import type { SettingsModal } from "../../renderer/stores/ui-store";
+import { Button } from "../../renderer/components/ui/button";
+import { useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import { RemoteHarnesses } from "./Harnesses";
 import { ProjectDefaults } from "./ProjectDefaults";
 import { SessionDefaults } from "./SessionDefaults";
@@ -46,8 +48,9 @@ export function HostSettings({
 		if (harnessRequest && harnessRequest !== request) select("harnesses", harnessRequest);
 	}, [harnessRequest]);
 	const index = sections.findIndex(({ id }) => id === section);
-	const busy = saveState.requestPending === true;
-	const defaults = { hostId, hostLabel, connected, onSaveState };
+	const busy = connected && saveState.requestPending === true;
+	const interfaceSetting = useUpdateSessionInterface(hostId);
+	const defaults = { hostId, hostLabel, connected, onSaveState, interfaceSetting };
 	const body = () => {
 		switch (section) {
 			case "project": return <ProjectDefaults {...defaults} />;
@@ -90,7 +93,12 @@ export function HostSettings({
 				})),
 			}}
 			footer={saveState.error && section !== "workItems" ? (
-				<p className="p-3 text-xs text-destructive" role="alert">{saveState.error}</p>
+				<div className="space-y-2 p-3 text-xs text-destructive" role="alert">
+					<p>{saveState.error}</p>
+					{connected && saveState.dirty && (
+						<Button variant="link" size="sm" type="submit" form="project-settings-form">Retry</Button>
+					)}
+				</div>
 			) : busy && (
 				<p className="p-3 text-xs text-muted-foreground" role="status">Saving…</p>
 			)}

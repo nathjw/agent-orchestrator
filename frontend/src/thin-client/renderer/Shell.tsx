@@ -30,6 +30,7 @@ import {
 } from "./project-defaults";
 import type { ProjectSettingsSaveState } from "../../renderer/components/ProjectSettingsForm";
 import { openRemoteOrchestrator } from "../../renderer/lib/remote-orchestrator";
+import { ConfirmDialog } from "../../renderer/components/ConfirmDialog";
 import { Button } from "../../renderer/components/ui/button";
 import { CenterPanelShell } from "../../renderer/components/CenterPanelShell";
 import { STANDALONE_WORKSPACE_ID } from "../../renderer/types/workspace";
@@ -93,6 +94,8 @@ export function ThinShell() {
 	const [message, setMessage] = useState("");
 	const [defaultsSave, setDefaultsSave] = useState<ProjectSettingsSaveState>({ phase: "idle" });
 	const pendingDefaultsNavigation = useRef<(() => void) | undefined>(undefined);
+	const [discardDefaults, setDiscardDefaults] = useState<{ proceed: () => void }>();
+	const cannotSaveDefaults = host?.status !== "connected" || defaultsSave.unsaveable || defaultsSave.phase === "failed";
 	const closeSettings = useUiStore((state) => state.closeSettings);
 	const [archiveTarget, setArchiveTarget] = useState<{ projectId: string; hostId: string }>();
 	const [archiveCompletedTarget, setArchiveCompletedTarget] = useState<{ projectId: string; hostId: string }>();
@@ -107,21 +110,29 @@ export function ThinShell() {
 	});
 	const afterDefaultsSaved = (action: () => void) => {
 		useSessionInsightsStore.getState().close();
-		if ((defaultsSave.dirty || defaultsSave.requestPending) && !defaultsSave.unsaveable) {
+		pendingDefaultsNavigation.current = undefined;
+		if (!defaultsSave.dirty && !defaultsSave.requestPending) {
+			action();
+		} else if (cannotSaveDefaults) {
+			setDiscardDefaults({ proceed: action });
+		} else {
 			pendingDefaultsNavigation.current = action;
 			if (!defaultsSave.requestPending)
 				(document.getElementById("project-settings-form") as HTMLFormElement | null)?.requestSubmit();
-		} else {
-			pendingDefaultsNavigation.current = undefined;
-			action();
 		}
 	};
 	useEffect(() => {
-		if (defaultsSave.phase !== "saved" || defaultsSave.dirty || !pendingDefaultsNavigation.current) return;
-		const action = pendingDefaultsNavigation.current;
-		pendingDefaultsNavigation.current = undefined;
-		action();
-	}, [defaultsSave]);
+		const proceed = pendingDefaultsNavigation.current;
+		if (!proceed) return;
+		if (cannotSaveDefaults) {
+			// Never resume a failed navigation on a later, unrelated autosave.
+			pendingDefaultsNavigation.current = undefined;
+			setDiscardDefaults({ proceed });
+		} else if (defaultsSave.phase === "saved" && !defaultsSave.dirty) {
+			pendingDefaultsNavigation.current = undefined;
+			proceed();
+		}
+	}, [defaultsSave, cannotSaveDefaults]);
 
 	useEffect(() => {
 		const transport = createEventTransport(queryClient).connect();
@@ -393,6 +404,24 @@ export function ThinShell() {
 								setPanel(null);
 								closeSettings();
 							})}
+						/>
+					)}
+					{discardDefaults && (
+						<ConfirmDialog
+							open
+							title="Discard unsaved changes?"
+							description={host?.status !== "connected"
+								? "The host is disconnected. Keep editing to retain your changes until it reconnects."
+								: defaultsSave.error || "These settings are incomplete. Keep editing to finish them."}
+							confirmLabel="Discard changes"
+							cancelLabel="Keep editing"
+							destructive
+							onOpenChange={(open) => { if (!open) setDiscardDefaults(undefined); }}
+							onConfirm={() => {
+								setDiscardDefaults(undefined);
+								setDefaultsSave({ phase: "idle" });
+								discardDefaults.proceed();
+							}}
 						/>
 					)}
 					{listed && hosts.length === 0 ? (

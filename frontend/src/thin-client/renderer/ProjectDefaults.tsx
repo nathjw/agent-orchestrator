@@ -4,7 +4,7 @@ import { LocalAgentPicker, type ProjectSettingsSaveState } from "../../renderer/
 import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsOptionMenu";
 import { SettingsRow } from "../../renderer/components/settings/SettingsRow";
 import { useAgentReadinessQuery, loadProjectAgentDefaults } from "../../renderer/hooks/useAgentReadinessQuery";
-import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
+import { useSettings, type useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import { emptyProjectDefaults, readProjectDefaults, saveProjectDefaults } from "./project-defaults";
 import { clientForHost } from "../../renderer/lib/host-clients";
 import { apiErrorException } from "../../renderer/lib/api-error-exception";
@@ -14,11 +14,13 @@ export function ProjectDefaults({
 	hostId,
 	hostLabel,
 	connected,
+	interfaceSetting,
 	onSaveState,
 }: {
 	hostId: string;
 	hostLabel: string;
 	connected: boolean;
+	interfaceSetting: ReturnType<typeof useUpdateSessionInterface>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
 	const queryClient = useQueryClient();
@@ -39,7 +41,6 @@ export function ProjectDefaults({
 		},
 	});
 	const { settings } = useSettings(hostId, connected);
-	const updateInterface = useUpdateSessionInterface(hostId);
 	return (
 		<div className="flex flex-col gap-5">
 			<p className="text-sm text-muted-foreground">
@@ -56,13 +57,13 @@ export function ProjectDefaults({
 						{ value: "chat", label: "Chat UI" },
 						{ value: "tui", label: "Terminal UI" },
 					]}
-					disabled={!connected || updateInterface.saving || !settings}
-					onChange={(value) => updateInterface.update(value as "chat" | "tui")}
+					disabled={!connected || interfaceSetting.saving || !settings}
+					onChange={(value) => interfaceSetting.update(value as "chat" | "tui")}
 				/>
 			</SettingsRow>
-			{updateInterface.error && (
+			{interfaceSetting.error && (
 				<p role="alert" className="text-sm text-destructive">
-					{updateInterface.error}
+					{interfaceSetting.error}
 				</p>
 			)}
 			{defaults.data && settings ? (

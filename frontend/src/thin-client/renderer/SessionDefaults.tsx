@@ -7,20 +7,20 @@ import { SettingsOptionMenu } from "../../renderer/components/settings/SettingsO
 import { Button } from "../../renderer/components/ui/button";
 import { Input } from "../../renderer/components/ui/input";
 import { useAgentReadinessQuery } from "../../renderer/hooks/useAgentReadinessQuery";
-import { useSettings, useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
+import { useSettings, type useUpdateSessionInterface } from "../../renderer/hooks/useSettings";
 import type { ApprovalMode } from "../../renderer/types/conversation";
 import { emptyProjectDefaults } from "./project-defaults";
 import { defaultStarterPrompts, useSessionDefaults, saveSessionDefaults, useStarterPrompts, saveStarterPrompts, resetStarterPrompts, type StarterPrompt } from "./session-preferences";
 
-export function SessionDefaults({ hostId, hostLabel, connected, onSaveState }: {
+export function SessionDefaults({ hostId, hostLabel, connected, onSaveState, interfaceSetting }: {
 	hostId: string; hostLabel: string; connected: boolean;
+	interfaceSetting: ReturnType<typeof useUpdateSessionInterface>;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
 	const saved = useSessionDefaults(hostId);
 	const agents = useAgentReadinessQuery(connected, hostId);
 	const initial = useMemo(() => ({ ...emptyProjectDefaults, displayName: "New sessions", workerAgent: saved?.harness ?? "", workerModel: saved?.model ?? "", workerMode: saved?.mode ?? "", workerEffort: saved?.effort ?? "", workerPermissions: saved?.approvalMode ?? "auto" }), [hostId]);
 	const { settings } = useSettings(hostId, connected);
-	const interfaceSetting = useUpdateSessionInterface(hostId);
 	const prompts = useStarterPrompts() ?? defaultStarterPrompts;
 	const [promptError, setPromptError] = useState("");
 	const updatePrompts = (next: StarterPrompt[]) => {
