@@ -1338,6 +1338,14 @@ type WorkQueueRetiredItem struct {
 	DeletedAt time.Time
 }
 
+type WorkQueueStartCandidate struct {
+	ID              string
+	ProjectID       string
+	Position        int64
+	CreatedAt       time.Time
+	PRReviewEnabled int64
+}
+
 type WorkQueueStateNotice struct {
 	ProjectID       string
 	Generation      int64
