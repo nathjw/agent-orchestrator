@@ -24,13 +24,12 @@ func TestLocalProfileSecuresOnlyItsOwnStateDirectory(t *testing.T) {
 	if err := prepareLocalStateDirectory(root); err != nil {
 		t.Fatal(err)
 	}
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
+	if err := prepareLocalStateDirectory(root); err != nil {
 		t.Fatal(err)
 	}
-	want := "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")"
-	if got := descriptor(root).String(); got != want {
-		t.Fatalf("state ACL = %q, want %q", got, want)
+	control, _, err := descriptor(root).Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		t.Fatal("state directory still inherits permissions")
 	}
 	link := filepath.Join(parent, "junction")
 	if output, err := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", link, root).CombinedOutput(); err != nil {

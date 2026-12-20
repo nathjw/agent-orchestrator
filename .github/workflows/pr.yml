@@ -112,7 +112,7 @@ jobs:
       - name: Test Windows daemon and event recovery
         if: runner.os == 'Windows'
         working-directory: backend
-        run: go test -tags ao_local -count=1 ./internal/daemon/... ./internal/nativeevents
+        run: go test -tags ao_local -count=1 ./internal/daemon/... ./internal/nativeevents ./internal/privatestate
       - name: Build and smoke-test an unpublished snapshot
         run: |
           python scripts/release.py build --snapshot --tag "$TAG" --target "$TARGET" --directory "$RUNNER_TEMP/installer"

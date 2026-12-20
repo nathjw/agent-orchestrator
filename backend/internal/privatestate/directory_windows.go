@@ -3,6 +3,7 @@ package privatestate
 
 import (
 	"errors"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -42,11 +43,10 @@ func ProtectDirectory(path string) error {
 	}
 	// New children inherit access for this user and SYSTEM. Set only the root's
 	// descriptor, without propagating changes through existing worktrees.
-	want := "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + user.User.Sid.String() + ")"
-	if sd.String() == "O:"+owner.String()+want {
+	if privateDirectoryACL(sd, owner) {
 		return nil
 	}
-	private, err := windows.SecurityDescriptorFromString(want)
+	private, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + owner.String() + ")")
 	if err != nil {
 		return err
 	}
@@ -54,8 +54,41 @@ func ProtectDirectory(path string) error {
 		return err
 	}
 	secured, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil || secured.String() != want {
+	if err != nil {
+		return err
+	}
+	if !privateDirectoryACL(secured, owner) {
 		return errors.New("could not verify private daemon state permissions")
 	}
 	return nil
+}
+
+// Windows can render SIDs as aliases and include extra descriptor control
+// flags in SDDL. Check the protected DACL and both inheritable grants directly.
+func privateDirectoryACL(sd *windows.SECURITY_DESCRIPTOR, owner *windows.SID) bool {
+	control, _, err := sd.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		return false
+	}
+	acl, _, err := sd.DACL()
+	if err != nil || acl == nil || acl.AceCount != 2 {
+		return false
+	}
+	const fileAllAccess = 0x1f01ff // FILE_ALL_ACCESS (SDDL FA)
+	var user, system bool
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(acl, i, &ace) != nil || ace == nil ||
+			ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
+			ace.Header.AceFlags != windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT || ace.Mask != fileAllAccess {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !sid.IsValid() {
+			return false
+		}
+		user = user || sid.Equals(owner)
+		system = system || sid.IsWellKnown(windows.WinLocalSystemSid)
+	}
+	return user && system
 }
