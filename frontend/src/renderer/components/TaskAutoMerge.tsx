@@ -1,3 +1,4 @@
+import { taskPollInterval } from "../lib/remote-polling";
 import { Clock3, GitMerge, Info, Power, TriangleAlert } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { InspectorSection } from "@aoagents/product-ui";
@@ -58,7 +59,7 @@ export function TaskAutoMergeEditor({ sessionId, hostId }: { sessionId: string; 
   const query = useQuery({
     queryKey: key,
     enabled: connected,
-    refetchInterval: connected ? 2000 : false,
+    refetchInterval: () => connected ? taskPollInterval(cache, hostId) : false,
     queryFn: async () => {
       const { data, error } = await clientForSessionHost(hostId).GET(
         "/api/v1/sessions/{sessionId}/auto-merge",

@@ -50,6 +50,7 @@ vi.mock("./host-clients", () => ({
 }));
 
 import { beginWorkspaceRefreshBatch } from "./workspace-refresh-batch";
+import { taskPollInterval } from "./remote-polling";
 import { createEventTransport } from "./event-transport";
 import { interfaceTransitionRefetchInterval } from "../hooks/useSessionInterfaceTransition";
 import { getEventsConnectionState, setEventsConnectionState } from "./events-connection";
@@ -132,6 +133,52 @@ afterEach(() => {
 });
 
 describe("createEventTransport", () => {
+	it("uses verified frames for task status, including changes made by another client", async () => {
+		vi.useFakeTimers();
+		const client = new QueryClient();
+		const observe = (name: string, id: string, value: unknown) => {
+			const queryFn = vi.fn(async () => value);
+			const observer = new QueryObserver(client, {
+				queryKey: [name, "box-a", id],
+				refetchInterval: () => taskPollInterval(client, "box-a"),
+				queryFn,
+			});
+			const unsubscribe = observer.subscribe(() => {});
+			return { queryFn, unsubscribe };
+		};
+		const agents = observe("task-agents", "parent", [{ id: "child" }]);
+		const limit = observe("task-cost-limit", "child", { taskId: "parent" });
+		const merge = observe("task-auto-merge", "child", { taskId: "parent" });
+		const all = [agents, limit, merge];
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue("http://127.0.0.1:4000/box-a");
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const stream = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
+			expect(taskPollInterval(client, "box-a")).toBe(2_000);
+			stream.emit("cursor", "0");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(taskPollInterval(client, "box-a")).toBe(30_000);
+			expect(taskPollInterval(client, "box-b")).toBe(2_000);
+			for (const query of all) query.queryFn.mockClear();
+			await vi.advanceTimersByTimeAsync(29_000);
+			for (const query of all) expect(query.queryFn).not.toHaveBeenCalled();
+			stream.emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "parent", payload: { sessionId: "parent" } }));
+			await vi.advanceTimersByTimeAsync(0);
+			for (const query of all) expect(query.queryFn).toHaveBeenCalledTimes(1);
+			stream.emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "child", payload: { taskParentId: "parent" } }));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(agents.queryFn).toHaveBeenCalledTimes(2);
+			stream.onerror?.();
+			expect(taskPollInterval(client, "box-a")).toBe(2_000);
+		} finally {
+			disconnect();
+			for (const query of all) query.unsubscribe();
+			client.clear();
+			vi.useRealTimers();
+		}
+	});
+
 	it("polls while probing every host, then stops after a delivered stream frame", async () => {
 		vi.useFakeTimers();
 		try {

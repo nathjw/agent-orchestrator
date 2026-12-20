@@ -1,3 +1,4 @@
+import { setRemoteEventsLive } from "./remote-polling";
 import { workspaceRefreshDeferred } from "./workspace-refresh-batch";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { aoBridge } from "./bridge";
@@ -139,6 +140,26 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				};
 				void queryClient.invalidateQueries({ queryKey }, { cancelRefetch: false }).then(settled, settled);
 			};
+			const refreshTaskControls = (hostId: string, sessionId?: string, parentId?: string) => {
+				for (const name of ["task-agents", "task-cost-limit", "task-auto-merge"]) {
+					const key = [name, hostId];
+					if (!sessionId) {
+						invalidate(key);
+						continue;
+					}
+					// A child tab edits the parent's policy. A roster is keyed by the
+					// parent but receives activity updates under each child's ID.
+					for (const query of queryClient.getQueryCache().findAll({ queryKey: key, type: "active" })) {
+						const data = query.state.data;
+						const task = query.queryKey[2];
+						if (task === sessionId || (parentId && task === parentId)
+							|| (Array.isArray(data) && data.some((agent) => agent.id === sessionId))
+							|| (data && typeof data === "object" && "taskId" in data && data.taskId === sessionId)) {
+							invalidate(query.queryKey);
+						}
+					}
+				}
+			};
 			const refreshRemote = (hostId: string, reconnect = false) => {
 				const connection = remoteSources.get(hostId);
 				if (connection) {
@@ -150,6 +171,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				invalidate(["project", hostId]);
 				invalidate(["project-config", hostId]);
 				if (reconnect) {
+					refreshTaskControls(hostId);
 					invalidate(["task-groups", hostId]);
 					invalidate(["task-group-costs", hostId]);
 				}
@@ -227,12 +249,13 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									payload?: {
 										conversationId?: unknown; reviewId?: unknown; interfaceTransitionId?: unknown;
 										shellTerminalHandleId?: unknown; taskGroupsChanged?: unknown; taskGroupChanged?: unknown;
-										harnessCostsChanged?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
+										harnessCostsChanged?: unknown; taskParentId?: unknown; isTerminated?: unknown; workQueueChanged?: unknown;
 									};
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								if (payload?.harnessCostsChanged === true) {
 									invalidate(["harness-cost-settings", hostId]);
+									invalidate(["task-cost-limit", hostId]);
 									invalidate(["task-group-costs", hostId]);
 									return;
 								}
@@ -240,7 +263,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									? ["task-group-costs", hostId, decoded.projectId] : ["task-group-costs", hostId];
 								if (payload?.taskGroupsChanged === true || payload?.taskGroupChanged === true)
 									invalidate(costKey);
-								if (payload?.taskGroupsChanged === true) { invalidate(["task-groups",hostId]); return; }
+								if (payload?.taskGroupsChanged === true) {
+									invalidate(["task-groups", hostId]);
+									invalidate(["task-cost-limit", hostId]);
+									return;
+								}
         if (payload?.workQueueChanged === true) { invalidate(["project-work-queue",hostId]); return; }
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
 								if (typeof payload?.reviewId === "string") {
@@ -259,6 +286,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									// session update; a ready chat learns nothing from an id-only one.
 									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
 								}
+								if (!conversationOnly) {
+									const parent = typeof payload?.taskParentId === "string" ? payload.taskParentId : undefined;
+									refreshTaskControls(hostId, decoded.type === "session_created" ? undefined : sessionId, parent);
+								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
 							}
@@ -269,6 +300,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
+						setRemoteEventsLive(queryClient, hostId, true);
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
@@ -279,6 +311,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					},
 					() => {
 						if (remoteSources.get(hostId) !== connection) return;
+						setRemoteEventsLive(queryClient, hostId, false);
+						refreshTaskControls(hostId);
 						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 						refreshRemote(hostId);
 						// A host that stays connected never rebuilds its stream, so without a
@@ -296,6 +330,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const active = new Set(connectedHosts());
 				for (const [hostId, connection] of remoteSources) {
 					if (active.has(hostId) && connection.base === baseUrlForHost(hostId)) continue;
+					setRemoteEventsLive(queryClient, hostId, false);
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
@@ -644,7 +679,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				removeBaseUrlListener();
 				removeConnectedHostsListener();
 				source?.close();
-				for (const connection of remoteSources.values()) {
+				for (const [hostId, connection] of remoteSources) {
+					setRemoteEventsLive(queryClient, hostId, false);
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
