@@ -18,11 +18,11 @@ import tempfile
 
 PUBLISHER = "nathjw/agent-orchestrator"
 mac = platform.system() == "Darwin"
-component = "daemon-macos" if mac else "daemon"
+arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine())
+target = f"daemon-macos-{arch}" if mac else f"daemon-linux-{arch}"
+component = "daemon-macos" if mac else ("daemon" if arch == "x64" else target)
 FEED = f"ao-{component}.json"
-arch = {"arm64": "arm64", "x86_64": "x64"}.get(platform.machine())
-target = f"daemon-macos-{arch}" if mac else "daemon-linux-x64"
-parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux x64 or macOS Agent Orchestrator daemon")
+parser = argparse.ArgumentParser(prog="install-daemon.sh", allow_abbrev=False, description="Install the Linux or macOS Agent Orchestrator daemon")
 parser.add_argument("--version", "--tag", dest="tag", help="published tag, including previews (default: latest stable)")
 access = parser.add_mutually_exclusive_group()
 access.add_argument("--public", action="store_const", dest="access", const="public", default="public",
@@ -36,8 +36,8 @@ mode.add_argument("--update", action="store_true", help="update an existing serv
 parser.add_argument("--adopt", action="store_true", help="switch an existing local service from source to releases")
 mode.add_argument("--foreground", action="store_true", help="install without a service")
 args = parser.parse_args()
-if sys.version_info < (3, 12) or not arch or (not mac and (platform.system() != "Linux" or arch != "x64")):
-    parser.error("Linux x64 or macOS arm64/x64 with Python 3.12+ required")
+if sys.version_info < (3, 12) or not arch or platform.system() not in ("Linux", "Darwin"):
+    parser.error("Linux or macOS arm64/x64 with Python 3.12+ required")
 if mac and (args.sandbox or args.adopt):
     parser.error("--sandbox and --adopt require Linux")
 if args.bundle and (not mac or args.tag):

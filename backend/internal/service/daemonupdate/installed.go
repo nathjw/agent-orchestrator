@@ -33,7 +33,7 @@ func readJSON(path string, v any) bool {
 func Detect(ctx context.Context, c *Config, version, commit, dataDir, runFile string) {
 	c.Mode = Pinned
 	exe, err := os.Executable()
-	if err != nil || runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if err != nil || runtime.GOOS != "linux" || target == "" {
 		return
 	}
 	detectAt(ctx, c, version, commit, dataDir, runFile, exe)

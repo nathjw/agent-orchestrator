@@ -99,8 +99,8 @@ jobs:
           python scripts/release.py build --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release" --linux-client-builder native
           python scripts/release.py verify --tag "$RELEASE_TAG" --target "$RELEASE_TARGET" --directory "$RUNNER_TEMP/release"
       - name: Smoke Linux daemon with scratch state
-        if: matrix.target == 'daemon-linux-x64'
-        run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-linux-x64.tar.gz"
+        if: startsWith(matrix.target, 'daemon-linux-')
+        run: python scripts/asb-container/smoke.py "$RUNNER_TEMP/release/ao-daemon-$RELEASE_TAG-${RELEASE_TARGET#daemon-}.tar.gz"
       - name: Smoke native Mac installer and device pairing
         if: startsWith(matrix.target, 'daemon-macos-')
         run: python3 scripts/releases/smoke-macos.py "$RUNNER_TEMP"/release/*.tar.gz

@@ -55,14 +55,14 @@ def artifact(directory, target="client-linux-x64", info=None, *, modify=None):
             entries["resources/" + binary] = "fixture"
             executables.add("resources/" + binary)
         entries[ACP] = {"signature": "c" * 64}
-        entries[TMUX] = {"platform": "linux", "arch": "x64", "tmux": "test"}
+        entries[TMUX] = {"platform": "linux", "arch": target.split("-")[-1], "tmux": "test"}
         for adapter in ("index.js", "acp-agent.js"):
             entries[f"{ADAPTER}/{adapter}"] = "fixture"
         entries["resources/install/install-daemon.py"] = "installer"
         entries["resources/install/local-daemon.py"] = "updater"
         entries["resources/install/update-daemon.py"] = "worker"
         entries["resources/install/release_feed.py"] = "verifier"
-        entries["resources/asb-bundle.json"] = {"profile": "ao_local", "target": "linux/amd64",
+        entries["resources/asb-bundle.json"] = {"profile": "ao_local", "target": release.LINUX_TARGETS[target],
             "sourceCommit": info["sourceCommit"], "runtimeSourceCommit": info["sourceCommit"],
             "acpSignature": "c" * 64, "tmux": entries[TMUX].copy(),
             "compatibility": info["schemaCompatibility"]}
@@ -113,7 +113,7 @@ class ReleaseTests(unittest.TestCase):
     def test_manifest_verifies_every_supported_archive_format(self):
         for target in release.TARGETS:
             artifact(self.directory, target)
-        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 7)
+        self.assertEqual(len(release.verify(self.directory, INFO["tag"], release.TARGETS)), 8)
 
     def test_layout_requires_launchers_and_resources_only_installer(self):
         for target, modify, reason in (
@@ -122,6 +122,8 @@ class ReleaseTests(unittest.TestCase):
             ("daemon-linux-x64", lambda e: e.pop("resources/install/update-daemon.py"), "update-daemon"),
             ("daemon-linux-x64", lambda e: e.pop("resources/install/release_feed.py"), "release_feed"),
             ("daemon-linux-x64", lambda e: e.update(outside="fixture"), "resources-only"),
+            ("daemon-linux-arm64", lambda e: e[TMUX].update(arch="x64"), "tmux"),
+            ("daemon-linux-arm64", lambda e: e["resources/asb-bundle.json"].update(target="linux/amd64"), "provenance"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/install/install-daemon.py"), "install-daemon"),
             ("daemon-macos-x64", lambda e: e.update({"resources/daemon/ao": bytes.fromhex("cffaedfe0c000001")}), "architecture"),
             ("daemon-macos-arm64", lambda e: e.pop("resources/acp-runtime/node/bin/node"), "node"),
@@ -220,7 +222,7 @@ class ReleaseTests(unittest.TestCase):
         destination = self.directory / "out"
         destination.mkdir()
 
-        def docker(source, exported, dockerfile, info):
+        def docker(source, exported, dockerfile, info, platform):
             original = exported / (info["sourceCommit"] + "-local-linux-x64.tar.gz")
             with tarfile.open(original, "w:gz") as packed:
                 member = tarfile.TarInfo("resources/daemon/ao")
@@ -381,7 +383,7 @@ class FeedGenerationTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux", "Linux daemon bundle permissions")
     def test_upload_repacked_asb_bundle(self):
-        def docker(source, exported, dockerfile, info):
+        def docker(source, exported, dockerfile, info, platform):
             resources = exported / "resources"
             fixture(resources)
             packager.package_bundle(resources, exported, info["sourceCommit"], info["schemaCompatibility"])
@@ -397,7 +399,7 @@ class FeedGenerationTests(unittest.TestCase):
             artifact(self.directory, target)
         self.args.target = release.TARGETS
         release.publish(self.args)
-        self.assertEqual(len(list(self.directory.iterdir())), 24)
+        self.assertEqual(len(list(self.directory.iterdir())), 28)
         for component in COMPONENTS:
             feed = json.loads((self.directory / f"ao-{component}.json").read_bytes())
             self.assertIn(f"Agent Orchestrator {component} {INFO['tag']}", feed["releaseNotes"])

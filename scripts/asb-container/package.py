@@ -40,19 +40,21 @@ def build_daemon():
     subprocess.run(["go", "build", "-tags", "ao_local", "-trimpath", "-buildvcs=false",
                     "-ldflags", flags, "-o", str(binary), "./cmd/ao"], cwd=backend, check=True)
     info = output(["go", "version", "-m", str(binary)])
-    if not all(value in info for value in ("CGO_ENABLED=0", "ao_local", "GOOS=linux", "GOARCH=amd64")):
-        raise ValueError("Daemon lacks static Linux x64 local-profile provenance")
+    arch = output(["go", "env", "GOHOSTARCH"])
+    if arch not in ("amd64", "arm64") or not all(
+            value in info for value in ("CGO_ENABLED=0", "ao_local", "GOOS=linux", "GOARCH=" + arch)):
+        raise ValueError("Daemon lacks native static Linux local-profile provenance")
     if commit not in output([str(binary), "version"]):
         raise ValueError("Daemon source version does not match the bundle")
 
 
-def package_bundle(root, destination, commit, compatibility):
+def package_bundle(root, destination, commit, compatibility, arch="x64"):
     acp = json.loads((root / "acp-runtime/.ao-acp-runtime.json").read_text())
     tmux = json.loads((root / "tmux/VERSIONS.json").read_text())
     if not re.fullmatch(r"[0-9a-f]{64}", acp.get("signature", "")):
         raise ValueError("ACP runtime is missing its build signature")
-    if tmux.get("platform") != "linux" or tmux.get("arch") != "x64":
-        raise ValueError("Expected a Linux x64 tmux runtime")
+    if arch not in ("arm64", "x64") or tmux.get("platform") != "linux" or tmux.get("arch") != arch:
+        raise ValueError(f"Expected a Linux {arch} tmux runtime")
     if not re.fullmatch(r"ao-sqlite-[0-9a-f]{40}", compatibility):
         raise ValueError("Expected the source migration-tree compatibility marker")
     for executable in ("daemon/ao", "acp-runtime/node/bin/node", "tmux/bin/tmux"):
@@ -65,12 +67,12 @@ def package_bundle(root, destination, commit, compatibility):
     metadata = {"formatVersion": 1, "profile": "ao_local", "sourceCommit": commit,
                 "compatibility": compatibility, "runtimeSourceCommit": commit,
                 "acpSignature": acp["signature"], "tmux": tmux,
-                "builder": "docker-bookworm", "target": "linux/amd64"}
+                "builder": "docker-bookworm", "target": "linux/arm64" if arch == "arm64" else "linux/amd64"}
     # Previous-release compatibility belongs to ASB's deployment receipt, not a
     # portable artifact built without contacting the destination host.
     (root / "asb-bundle.json").write_text(json.dumps(metadata, indent=2) + "\n")
     destination.mkdir(parents=True, exist_ok=True)
-    artifact = destination / (commit + "-local-linux-x64.tar.gz")
+    artifact = destination / (commit + f"-local-linux-{arch}.tar.gz")
     with artifact.open("wb") as target, gzip.GzipFile(filename="", fileobj=target, mode="wb", mtime=0) as zipped:
         with tarfile.open(fileobj=zipped, mode="w", format=tarfile.GNU_FORMAT) as archive:
             for path in (root, *sorted(root.rglob("*"))):
@@ -99,6 +101,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "daemon":
         build_daemon()
     elif sys.argv[1] == "package":
-        package_bundle(Path("resources"), Path("artifacts"), source_commit(), os.environ["SCHEMA_COMPATIBILITY"])
+        package_bundle(Path("resources"), Path("artifacts"), source_commit(), os.environ["SCHEMA_COMPATIBILITY"],
+                       output(["node", "-p", "process.arch"]))
     else:
         raise ValueError("Expected daemon or package")
