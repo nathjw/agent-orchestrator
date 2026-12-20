@@ -1227,7 +1227,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read the paired host's daemon update status */
+        /** Read the paired host's daemon update status and installation mode */
         get: operations["getDaemonUpdate"];
         put?: never;
         /** Check for releases, request, force or cancel a daemon update, or change idle update policy */
@@ -7723,7 +7723,7 @@ export interface components {
             lastResult?: "ready" | "rolled-back" | "rejected" | "interrupted" | "recovery-required" | "verification-failed" | "submission-failed" | "cancelled" | "failed";
             lastTag?: string;
             /** @enum {string} */
-            mode: "pinned" | "systemd";
+            mode: "pinned" | "systemd" | "launchd";
             /** Format: int64 */
             nextCheckAt?: number;
             /**

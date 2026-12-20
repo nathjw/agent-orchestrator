@@ -205,7 +205,7 @@ func (b *bare) Stage(ctx context.Context, o Offer, tx string) error {
 		}
 	}
 	// Load the installed verifier, never Python from the downloaded archive.
-	return process.CommandContext(ctx, "python3", "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag, target).Run()
+	return process.CommandContext(ctx, b.python, "-I", "-c", verifyDownload, b.install, filepath.Join(dir, o.archive()), o.Tag, o.SHA256, b.current.Tag, target).Run()
 }
 
 const verifyDownload = `

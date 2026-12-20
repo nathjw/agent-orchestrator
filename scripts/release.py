@@ -172,6 +172,7 @@ def daemon(source, destination, info, target="daemon-linux-x64"):
         archive = destination / archive_name(info, target)
         additions = {
             "resources/install/install-daemon.py": (source / "scripts/releases/install-daemon.py").read_bytes(),
+            "resources/install/daemon_state.py": (source / "scripts/daemon_state.py").read_bytes(),
             "resources/install/local-daemon.py": (source / "scripts/local-daemon.py").read_bytes(),
             "resources/install/release_feed.py": (source / "scripts/release_feed.py").read_bytes(),
             "resources/install/update-daemon.py": (source / "scripts/releases/update-daemon.py").read_bytes(),
@@ -213,6 +214,10 @@ def native_daemon(source, destination, info, target):
     # ACP invokes its adapter by absolute path. Omit npm's symlink farm.
     shutil.rmtree(resources / "acp-runtime/node_modules/.bin")
     (resources / "install").mkdir()
+    if system == "macos":
+        for script in ("release_feed.py", "daemon_state.py"):
+            shutil.copyfile(source / "scripts" / script, resources / "install" / script)
+        shutil.copyfile(source / "scripts/releases/update-macos.py", resources / "install/update-daemon.py")
     shutil.copyfile(source / f"scripts/releases/install-{system}.py", resources / "install/install-daemon.py")
     for name in ("LICENSE", "ACKNOWLEDGEMENTS.md"):
         shutil.copyfile(source / name, resources / name)

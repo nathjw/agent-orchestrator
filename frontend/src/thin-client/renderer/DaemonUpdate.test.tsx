@@ -413,6 +413,7 @@ it("fails closed on mismatched or unknown status and never offers a source updat
 });
 
 it("separates status reads from fresh checks and isolates checks across hosts", async () => {
+	status.a.mode = "launchd";
 	status.a.checkState = status.b.checkState = "idle";
 	respond.mockImplementation(async (id, body) => {
 		if (body) {

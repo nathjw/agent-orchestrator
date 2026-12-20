@@ -64,9 +64,40 @@ your shell, check its path and authentication. For permission errors check
 Check `~/.ao/local-host/launchd.log` and `~/.ao/local-host/data/daemon.log` for
 startup errors. For a disabled login item check **General → Login Items & Extensions**.
 
+## Update from the desktop
+
+For a published release running as a LaunchAgent, open **Settings → Remote hosts**
+and choose **Check for updates now**. Select **Update when idle** to install the
+offered version. **Auto-update when idle** is optional and off by default.
+[Update controls and idle checks](operations.md#managing-daemon-updates) also
+apply when the desktop runs on another computer.
+
+If an older Mac installation shows **Pinned installation**, update the desktop
+and perform the manual upgrade below once using the latest installer and a newer
+published release. Foreground daemons and local `--bundle` installs stay pinned.
+A verified build can display its version even when pinned.
+
+The daemon uses the installer’s Python and download method (`--public` or `--gh`).
+Keep that Python available and the paired listener on loopback. A one-time
+LaunchAgent verifies the download, stops the service, backs up the database,
+settings and pairing files, then switches releases. It verifies the restarted
+process and paired endpoint before the daemon resumes dispatch.
+
+### Recovery
+
+Check `~/.ao/local-host/update-status.json`, `update.log` and `launchd.log` in the
+installation directory. If verification fails with the same database schema,
+the worker attempts to restore and verify the previous release. After a possible
+schema change it stops for recovery. Confirm that the worker has exited and
+the daemon is stopped before restoring the recorded previous release and its
+matching database, settings and pairing files from the private backup. Keep
+the backup private. Only after restoring the original release and state, move
+the unresolved status file aside and bootstrap the LaunchAgent below. Check
+readiness and reconnect with the existing paired device.
+
 ## Stop, update or remove
 
-Mac releases stay pinned. To update, finish active work and save changes.
+For a manual update, finish active work and save changes.
 Stop a foreground daemon with Control-C or unload the LaunchAgent with
 
 ```sh

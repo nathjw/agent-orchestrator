@@ -3224,7 +3224,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Read the paired host's daemon update status
+      summary: Read the paired host's daemon update status and installation mode
       tags:
       - system
     post:
@@ -22911,6 +22911,7 @@ components:
           enum:
           - pinned
           - systemd
+          - launchd
           type: string
         nextCheckAt:
           format: int64

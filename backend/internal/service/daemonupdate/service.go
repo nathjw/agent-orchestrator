@@ -19,6 +19,7 @@ import (
 
 const (
 	Bare          = "systemd"
+	Launchd       = "launchd"
 	Pinned        = "pinned"
 	checkInterval = 30 * time.Minute
 	retryInterval = 15 * time.Minute
@@ -85,7 +86,7 @@ type State struct {
 const idleRetry = time.Minute
 
 func (st State) NextIdleRetryAt() int64 {
-	if st.Mode == Bare && st.Phase == "deferred" && st.DecisionAt != 0 {
+	if (st.Mode == Bare || st.Mode == Launchd) && st.Phase == "deferred" && st.DecisionAt != 0 {
 		return st.DecisionAt + idleRetry.Milliseconds()
 	}
 	return 0
@@ -141,7 +142,7 @@ func New(ctx context.Context, c Config) (*Service, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	if !validTag(c.Installed.Tag) || c.Mode != Bare || c.Installer == nil {
+	if !validTag(c.Installed.Tag) || (c.Mode != Bare && c.Mode != Launchd) || c.Installer == nil {
 		c.Mode = Pinned
 	}
 	s := &Service{cfg: c, wake: make(chan struct{}, 1), probing: make(chan struct{}, 1)}
@@ -546,13 +547,13 @@ func (s *Service) apply(ctx context.Context, st State) {
 		return
 	}
 	// Submission and completion are separate. Even a lost reply may mean
-	// systemd accepted the job. Reconcile the named unit before reopening.
+	// the service manager accepted the job. Reconcile the worker before reopening.
 	submit, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	if err := s.cfg.Installer.Submit(submit, st.Offered, st.Transaction); err != nil {
 		st = s.state
 		st.SubmitFailed = true
-		st.Reason = "Submission unconfirmed. Waiting for the systemd worker result."
+		st.Reason = "Submission unconfirmed. Waiting for the update worker result."
 		_ = s.save(ctx, st, "", "")
 	}
 }

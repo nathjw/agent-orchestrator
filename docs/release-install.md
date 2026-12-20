@@ -12,7 +12,7 @@ Save edits and finish uploads first. Select **Check for updates now** in either 
 | Component | Settings | Action |
 | --- | --- | --- |
 | Desktop | Client updates | **Update and restart** works even without a paired host. |
-| Linux host | Remote hosts | **Update when idle** waits for work to finish. **Update now** can interrupt agents and lose unsaved work. |
+| Managed Linux or Mac host | Remote hosts | **Update when idle** waits for work to finish. **Update now** can interrupt agents and lose unsaved work. |
 
 - **Auto-update when idle** applies to future releases on that host, even with the desktop closed.
 - After an interrupted desktop update, reopen the same shortcut. Leave installer locks in place.
@@ -73,8 +73,9 @@ Windows hosts stay pinned until you run the PowerShell installer with `-Update`.
 
 ## macOS daemon
 
-Follow the [Mac install, pairing and manual update guide](macos-daemon.md).
-Mac hosts stay pinned until you update them locally.
+Published LaunchAgent releases support updates from **Remote hosts**. Older
+pinned Mac installations need [one manual upgrade](macos-daemon.md#stop-update-or-remove)
+to a newer managed release. Foreground and CI installs stay pinned.
 
 ## Linux daemon
 

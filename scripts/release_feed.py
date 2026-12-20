@@ -154,9 +154,10 @@ def verify_daemon_layout(packed, target="daemon-linux-x64"):
     if target == "daemon-windows-x64":
         required += WINDOWS_BINARIES
         executables = ()
+    if target in LINUX_TARGETS or target.startswith("daemon-macos-"):
+        required += ("install/daemon_state.py", "install/release_feed.py", "install/update-daemon.py")
     if target in LINUX_TARGETS:
-        required += ("asb-bundle.json", "install/local-daemon.py", "install/release_feed.py",
-                     "install/update-daemon.py", "tmux/VERSIONS.json")
+        required += ("asb-bundle.json", "install/local-daemon.py", "tmux/VERSIONS.json")
         executables += ("tmux/bin/tmux",)
     for path in ("BUILD_INFO.json", *required, *executables):
         name = f"{root}/{path}"
@@ -205,13 +206,15 @@ def verify_daemon_runtime(packed, item):
 
 def verify_daemon_download(bundle, tag, sha256, installed=None, *, target):
     """Check a complete local release against the caller's selected tag and digest."""
-    if target not in LINUX_TARGETS:
-        raise ValueError("Expected a supported Linux daemon target")
+    if target not in LINUX_TARGETS and target not in ("daemon-macos-arm64", "daemon-macos-x64"):
+        raise ValueError("Expected a supported Linux or Mac daemon target")
     component = component_for(target)
     feed_path = bundle.parent / feed_name(component)
     feed = verify_feed(feed_path.read_bytes(), component, tag)
     assets = {p.name for p in bundle.parent.iterdir() if p.is_file() and not p.is_symlink()}
-    _, entry = resolve([(feed, assets)], target, tag, installed)
+    # The Mac feed covers both CPUs. Only the selected archive is staged locally.
+    selected = {**feed, "targets": [e for e in feed["targets"] if e["target"] == target]}
+    _, entry = resolve([(selected, assets)], target, tag, installed)
     manifest = json.loads((bundle.parent / (basename(feed, target) + ".manifest.json")).read_bytes())
     checksum = bundle.with_suffix(".gz.sha256").read_text().split()
     if (entry["archive"] != bundle.name or entry["sha256"] != sha256 or checksum != [sha256, bundle.name]
