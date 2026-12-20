@@ -453,6 +453,24 @@ func TestReviewRestartPostsTriggerCreated(t *testing.T) {
 	}
 }
 
+func TestReviewTriggerManualRerunReusesActivePass(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"created":false,"reviews":[{"latestRun":{"id":"active-run","harness":"codex","status":"running"}}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--rerun")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var req triggerReviewRequest
+	if err := json.Unmarshal([]byte(capture.body), &req); err != nil || !req.Rerun || req.Source != "" {
+		t.Fatalf("expected manual rerun, got %s (%v)", capture.body, err)
+	}
+	if strings.TrimSpace(out) != "reused the existing review for mer-1" {
+		t.Fatalf("unexpected rerun output: %q", out)
+	}
+}
+
 func TestReviewRestartUsesSessionFlag(t *testing.T) {
 	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{}`)
