@@ -161,6 +161,10 @@ def regular(path):
     return not path.is_symlink() and path.is_file() and path.stat().st_size > 0
 
 
+def mac_contents(package, target):
+    return package / "frontend/out" / ("ao-remote-darwin-" + target.split("-")[-1]) / "ao-remote.app/Contents"
+
+
 def check_package(package, target, tag):
     require(package.is_dir() and not package.is_symlink() and regular(package / "BUILD_INFO.json"),
             "Missing client build identity")
@@ -169,12 +173,11 @@ def check_package(package, target, tag):
             and info["version"] == tag[1:] and type(info["formatVersion"]) is int and info["formatVersion"] == 1
             and re.fullmatch("[0-9a-f]{40}", info["sourceCommit"]), "Wrong client build identity")
     mac = target.startswith("client-macos-")
-    app = package / "frontend/out" / ("ao-remote-darwin-" + target.split("-")[-1] if mac else "ao-remote-linux-x64")
-    if mac:
-        app /= "ao-remote.app/Contents"
+    app = mac_contents(package, target) if mac else package / "frontend/out/ao-remote-linux-x64"
     exe = app / ("MacOS/ao-remote" if mac else "ao-remote")
     asar = app / ("Resources/app.asar" if mac else "resources/app.asar")
-    for path in (exe, asar, package / "run-thin-client.sh", package / "scripts/prepare-thin-sandbox.sh"):
+    icons = (app / "Resources/electron.icns", app / "Resources/Assets.car") if mac else ()
+    for path in (exe, asar, *icons, package / "run-thin-client.sh", package / "scripts/prepare-thin-sandbox.sh"):
         require(regular(path) and path.resolve().is_relative_to(package.resolve()), "Incomplete client package")
     require(os.access(exe, os.X_OK) and os.access(package / "run-thin-client.sh", os.X_OK),
             "Missing client execute permissions")
@@ -238,7 +241,63 @@ def shortcut_path(target):
     return HOME / "Applications/Agent Orchestrator.app"
 
 
-def create_shortcut(shortcut, target):
+def mac_launcher(stage, shortcut, source, repair):
+    identity = {
+        "CFBundleIdentifier": "io.nathanw.orchestrator.launcher",
+        "CFBundleName": "Agent Orchestrator", "CFBundlePackageType": "APPL",
+        "CFBundleExecutable": "launch",
+    }
+    script = '#!/bin/bash\nexec ' + shlex.quote(str(ROOT / "launch")) + ' "$@"\n'
+    contents = shortcut / "Contents"
+    existing = os.path.lexists(shortcut)
+    if existing:
+        require(repair, f"Refusing to replace existing shortcut {shortcut}")
+        # Only migrate the original, iconless installer wrapper. Leave other
+        # applications and user-customized launchers alone.
+        plist = contents / "Info.plist"
+        executable = contents / "MacOS/launch"
+        if (any(p.is_symlink() for p in (shortcut, contents, contents / "MacOS"))
+                or not regular(plist) or not regular(executable)
+                or plist.read_bytes() != plistlib.dumps({**identity, "LSUIElement": True})
+                or executable.read_bytes() != script.encode()):
+            return
+    else:
+        (stage / "Contents/MacOS").mkdir(parents=True)
+        executable = stage / "Contents/MacOS/launch"
+        executable.write_text(script, encoding="utf-8")
+        executable.chmod(0o755)
+
+    # Applications and Spotlight see this stable bundle, not the versioned
+    # Electron bundle that supplies the Dock icon once the client starts.
+    resources = stage / "Contents/Resources"
+    resources.mkdir(parents=True)
+    for name in ("electron.icns", "Assets.car"):
+        shutil.copyfile(source / name, resources / name)
+    info = stage / "Contents/Info.plist"
+    info.write_bytes(plistlib.dumps({
+        **identity, "CFBundleVersion": "1", "CFBundleIconFile": "electron.icns", "CFBundleIconName": "AppIcon",
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+    }))
+    if not existing:
+        stage.rename(shortcut)
+        return
+
+    # Publish the plist last. A retry can finish an interrupted migration
+    # without overwriting an existing custom resource directory.
+    installed = contents / "Resources"
+    if os.path.lexists(installed):
+        if installed.is_symlink() or any(not regular(installed / p.name)
+                                         or (installed / p.name).read_bytes() != p.read_bytes()
+                                         for p in resources.iterdir()):
+            return
+    else:
+        resources.rename(installed)
+    info.replace(contents / "Info.plist")
+    os.utime(shortcut, None)
+    print(f"Repaired macOS launcher at {shortcut}.")
+
+
+def create_shortcut(shortcut, target, package, repair=False):
     shortcut.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=shortcut.parent) as directory:
         stage = Path(directory) / shortcut.name
@@ -257,17 +316,7 @@ Categories=Development;
 """, encoding="utf-8")
             os.link(stage, shortcut)
         else:
-            mac = stage / "Contents/MacOS"
-            mac.mkdir(parents=True)
-            (mac.parent / "Info.plist").write_bytes(plistlib.dumps({
-                "CFBundleIdentifier": "io.nathanw.orchestrator.launcher",
-                "CFBundleName": "Agent Orchestrator", "CFBundlePackageType": "APPL",
-                "CFBundleExecutable": "launch", "LSUIElement": True,
-            }))
-            script = mac / "launch"
-            script.write_text('#!/bin/bash\nexec ' + shlex.quote(str(ROOT / "launch")) + ' "$@"\n')
-            script.chmod(0o755)
-            stage.rename(shortcut)
+            mac_launcher(stage, shortcut, mac_contents(package, target) / "Resources", repair)
 
 
 @contextmanager
@@ -326,6 +375,10 @@ def install():
                 require(installed["sourceCommit"] == feed["sourceCommit"]
                         and (ROOT / "releases" / tag / FEED).read_bytes() == (scratch / FEED).read_bytes(),
                         "Conflicting release for installed version")
+                if target.startswith("client-macos-"):
+                    with activation(ROOT):
+                        require((ROOT / "versions").read_bytes() == original, "Client changed during download. Retry.")
+                        create_shortcut(shortcut, target, ROOT / "releases" / tag, repair=True)
                 print(f"Agent Orchestrator {tag} is already installed.")
                 return
         package = unpack(github, feed, entry, assets, scratch)
@@ -344,6 +397,8 @@ def install():
             if current:
                 require((root / "versions").read_bytes() == original, "Client changed during download. Retry.")
             require(not os.path.lexists(destination), f"Refusing existing release {destination}")
+            if current and target.startswith("client-macos-"):
+                create_shortcut(shortcut, target, package, repair=True)
             package.rename(destination)
             try:
                 (scratch / "launch").replace(root / "launch")
@@ -352,7 +407,7 @@ def install():
                 destination.rename(package)
                 raise
         if not current:
-            create_shortcut(shortcut, target)
+            create_shortcut(shortcut, target, destination)
             try:
                 require(not os.path.lexists(ROOT), f"Refusing existing path {ROOT}")
                 root.rename(ROOT)

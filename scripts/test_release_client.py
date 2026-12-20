@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import stat
 import subprocess
@@ -134,6 +135,127 @@ class Client {
             self.assertEqual(result.returncode, 1)
             self.assertFalse(result.stdout)
             self.assertIn(b"Invalid active client version", result.stderr)
+
+
+@unittest.skipUnless(sys.platform in ("darwin", "linux"), "POSIX application launcher")
+class MacLauncherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="mac client ")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home with spaces"
+        self.home.mkdir()
+        self.root = self.home / ".ao/client"
+        self.contents = self.home / "Applications/Agent Orchestrator.app/Contents"
+        self.plist = self.contents / "Info.plist"
+        self.launch = self.contents / "MacOS/launch"
+        script = (ROOT / "install-client.sh").read_text().split("<<'PYTHON'\n")[1].rsplit("\nPYTHON", 1)[0]
+        module = {"__name__": "client_installer"}
+        exec(script, module)
+        module.update(HOME=self.home, ROOT=self.root)
+        self.module = module
+
+    def test_macos_targets(self):
+        for cpu, arm, expected in (("arm64", b"1", "arm64"), ("x86_64", b"0", "x64"), ("x86_64", b"1", "arm64")):
+            with patch("platform.system", return_value="Darwin"), patch("platform.machine", return_value=cpu), \
+                    patch("subprocess.run") as sysctl:
+                sysctl.return_value.stdout = arm
+                self.assertEqual(self.module["native_target"](), "client-macos-" + expected)
+
+    def install(self, tag="v1.2.3", arch="arm64"):
+        target = "client-macos-" + arch
+
+        def resolve(github, target, scratch, requested):
+            (scratch / "ao-client.json").write_text(tag)
+            return {**INFO, "tag": tag}, None, None
+
+        def unpack(github, feed, entry, assets, scratch):
+            package = scratch / "package"
+            app = package / f"frontend/out/ao-remote-darwin-{arch}/ao-remote.app/Contents"
+            for name in ("MacOS/ao-remote", "Resources/app.asar", "Resources/electron.icns", "Resources/Assets.car"):
+                path = app / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(tag + name)
+                path.chmod(0o755)
+            (package / "scripts").mkdir()
+            (package / "scripts/prepare-thin-sandbox.sh").write_text("helper")
+            shutil.copy2(ROOT / "run-thin-client.sh", package)
+            (scratch / "ao-client.json").rename(package / "ao-client.json")
+            release.write_json(package / "BUILD_INFO.json", {**feed, "version": tag[1:], "target": target,
+                                                            "profile": "remote-only"})
+            self.module["check_package"](package, target, tag)
+            return package
+
+        self.module.update(native_target=lambda: target, resolve=resolve, unpack=unpack, GitHub=lambda access: None)
+        with patch.object(sys, "argv", ["install-client.sh"]), patch("builtins.print") as output:
+            self.module["install"]()
+        return "\n".join(call.args[0] for call in output.call_args_list)
+
+    def legacy_launcher(self):
+        shutil.rmtree(self.contents / "Resources")
+        self.plist.write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "io.nathanw.orchestrator.launcher",
+            "CFBundleName": "Agent Orchestrator", "CFBundlePackageType": "APPL",
+            "CFBundleExecutable": "launch", "LSUIElement": True,
+        }))
+
+    def assert_launcher(self, tag):
+        info = plistlib.loads(self.plist.read_bytes())
+        self.assertEqual(info["CFBundlePackageType"], "APPL")
+        self.assertFalse(info.get("LSUIElement"))
+        self.assertEqual(info["CFBundleIconName"], "AppIcon")
+        for name in (info["CFBundleIconFile"], "Assets.car"):
+            self.assertEqual((self.contents / "Resources" / name).read_text(), tag + "Resources/" + name)
+        self.assertTrue(os.access(self.launch, os.X_OK))
+
+    def test_fresh_install_and_same_version_repair(self):
+        self.install(arch="x64")
+        self.assert_launcher("v1.2.3")
+        self.legacy_launcher()
+        self.assertIn("Repaired macOS launcher", self.install(arch="x64"))
+        self.assert_launcher("v1.2.3")
+        self.assertNotIn("Repaired", self.install(arch="x64"))
+        self.assertIn(b"Usage:", subprocess.check_output([self.launch, "--help"]))
+        self.assertEqual((self.root / "versions").read_text(), "v1.2.3\n")
+
+    def test_interrupted_repair_only_reuses_matching_resources(self):
+        self.install()
+        self.legacy_launcher()
+        # Simulate interruption after publishing Resources but before Info.plist.
+        app = self.root / "releases/v1.2.3/frontend/out/ao-remote-darwin-arm64/ao-remote.app"
+        resources = self.contents / "Resources"
+        resources.mkdir()
+        for name in ("electron.icns", "Assets.car"):
+            shutil.copyfile(app / "Contents/Resources" / name, resources / name)
+        icon = resources / "electron.icns"
+        original = icon.read_bytes()
+        icon.write_bytes(b"custom")
+        self.assertNotIn("Repaired", self.install())
+        self.assertEqual(icon.read_bytes(), b"custom")
+        self.assertTrue(plistlib.loads(self.plist.read_bytes())["LSUIElement"])
+        icon.write_bytes(original)
+        self.assertIn("Repaired macOS launcher", self.install())
+        self.assert_launcher("v1.2.3")
+
+    def test_upgrade_repairs_legacy_launcher(self):
+        self.install()
+        self.legacy_launcher()
+        self.install("v1.2.4")
+        self.assert_launcher("v1.2.4")
+
+    def test_reinstall_preserves_modified_and_symlinked_launchers(self):
+        self.install()
+        self.legacy_launcher()
+        original = self.launch.read_bytes()
+        self.launch.write_text("custom")
+        self.install()
+        self.assertEqual(self.launch.read_text(), "custom")
+        self.assertFalse((self.contents / "Resources").exists())
+        self.launch.write_bytes(original)
+        other = self.home / "Other.app"
+        self.contents.parent.rename(other)
+        self.contents.parent.symlink_to(other)
+        self.install()
+        self.assertFalse((other / "Contents/Resources").exists())
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux launcher and POSIX offline transport")
@@ -458,26 +580,6 @@ class ClientTests(unittest.TestCase):
         self.assertEqual((self.root / "versions").read_bytes(), b"v1.2.3\n")
         (self.root / "versions").write_text("../../other\n")
         self.install(error="Invalid managed versions")
-
-    def test_macos_targets_and_application_launcher(self):
-        script = (ROOT / "install-client.sh").read_text().split("<<'PYTHON'\n")[1].rsplit("\nPYTHON", 1)[0]
-        module = {"__name__": "client_installer"}
-        exec(script, module)
-        module.update(HOME=self.home, ROOT=self.root)
-        for cpu, arm, expected in (("arm64", b"1", "arm64"), ("x86_64", b"0", "x64"), ("x86_64", b"1", "arm64")):
-            with patch("platform.system", return_value="Darwin"), patch("platform.machine", return_value=cpu), \
-                    patch("subprocess.run") as sysctl:
-                sysctl.return_value.stdout = arm
-                self.assertEqual(module["native_target"](), "client-macos-" + expected)
-        target = "client-macos-arm64"
-        shortcut = module["shortcut_path"](target)
-        module["create_shortcut"](shortcut, target)
-        self.assertEqual(shortcut, self.home / "Applications/Agent Orchestrator.app")
-        self.root.mkdir(parents=True)
-        launcher = self.root / "launch"
-        launcher.write_text("#!/bin/bash\necho launched")
-        launcher.chmod(0o755)
-        self.assertEqual(subprocess.check_output([shortcut / "Contents/MacOS/launch"]), b"launched\n")
 
     def test_shared_feed_vectors(self):
         directory = self.work / "vectors"

@@ -32,6 +32,14 @@ Managed desktop installs refuse downgrades. Selecting a preview once keeps futur
 
 ## Desktop
 
+### Repair the macOS Applications icon
+
+If `~/Applications/Agent Orchestrator.app` shows a generic icon or is missing from Apps,
+quit the client and rerun the desktop installer with the original access mode (`public` or `gh`).
+Look for `Repaired macOS launcher` even if the installer also reports the version is already installed.
+Use `--version TAG` to stay on a specific release.
+In-app updates leave the launcher in place.
+
 ### Private downloads
 
 Run `gh auth login --hostname github.com` with the OS keyring unlocked.
