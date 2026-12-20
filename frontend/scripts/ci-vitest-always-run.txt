@@ -1,5 +1,4 @@
 src/renderer/native-composition-cascade.test.ts
 src/renderer/lib/theme-tokens.test.ts
-src/renderer/i18n/renderer-coverage.test.ts
 src/main/remotes-store.test.ts
 src/main/ui-settings.test.ts

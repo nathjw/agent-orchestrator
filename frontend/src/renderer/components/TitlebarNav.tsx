@@ -2,7 +2,6 @@ import { motion, useReducedMotion } from "motion/react";
 import { useCanGoBack, useRouter, type RouterHistory } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { sidebarIsVisible, useUiStore } from "../stores/ui-store";
@@ -57,7 +56,6 @@ export function TitlebarNav({
   isFullScreen?: boolean;
   zoomFactor?: number;
 }) {
-  const { t } = useTranslation();
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const isSidebarOpen = useUiStore(sidebarIsVisible);
   const router = useRouter();
@@ -129,9 +127,7 @@ export function TitlebarNav({
       data-slot="titlebar-nav"
     >
       <TitlebarButton
-        label={
-          isSidebarOpen ? t("shell.collapseSidebar") : t("shell.expandSidebar")
-        }
+        label={isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
         onClick={toggleSidebar}
         shortcut="toggle-sidebar"
       >
@@ -179,7 +175,7 @@ export function TitlebarNav({
           <div className="flex items-center gap-1">
             <TitlebarButton
               disabled={!onBack && (historyLocked || (!canGoBack && !temporaryBack.canDismiss))}
-              label={t("titlebar.goBack")}
+              label="Go back"
               onClick={onBack ?? (() => { if (!temporaryBack.dismiss?.()) router.history.back(); })}
               shortcut="history-back"
             >
@@ -187,7 +183,7 @@ export function TitlebarNav({
             </TitlebarButton>
             <TitlebarButton
               disabled={historyLocked || !canGoForward}
-              label={t("titlebar.goForward")}
+              label="Go forward"
               onClick={() => router.history.forward()}
               shortcut="history-forward"
             >

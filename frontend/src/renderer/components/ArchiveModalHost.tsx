@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { useTaskGroups } from "./TaskGroups";
 import { inTaskGroup } from "../lib/board-filters";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -31,13 +30,12 @@ export function ArchiveModalHost() {
 
 function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalRequest }) {
 	const navigate = useNavigate();
-	const { t } = useTranslation();
 	const { hostId, projectId, group } = request;
 	const connectedHosts = useConnectedHosts();
 	const connected = !hostId || connectedHosts.includes(hostId);
 	const catalog = useTaskGroups(hostId ?? "", projectId ?? "", open && connected && Boolean(group));
-	const groupName = group === undefined ? undefined : group === "" ? t("taskGroup.none")
-		: catalog.data?.find(entry => entry.id === group)?.name ?? t("taskGroup.unavailable");
+	const groupName = group === undefined ? undefined : group === "" ? "Ungrouped"
+		: catalog.data?.find(entry => entry.id === group)?.name ?? "Group unavailable";
 	// Enabled and subscribed only while open. This stays mounted after the first
 	// open, and an enabled observer would keep the cloud lists' own poll timers
 	// (5 s, 15 s) running beside the shell's for the rest of the app's life.

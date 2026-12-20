@@ -3,10 +3,8 @@ import { Dialog as NavigationDialog } from "./ui/dialog";
 import { ChevronLeft, Folder, Link2, LoaderCircle } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import type { CloneProgress } from "../hooks/usePreparedClone";
-import type { MessageKey } from "../i18n/messages";
 import { apiErrorMessage } from "../lib/api-client";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
@@ -28,7 +26,6 @@ type DestinationCheck =
 	| { kind: "checking"; key: string }
 	| { kind: "ready"; key: string; destination: CloneDestination }
 	| { kind: "error"; key: string; message: string };
-
 
 export default function CloneRepositoryDialog({
 	cloning = false,
@@ -68,7 +65,6 @@ export default function CloneRepositoryDialog({
 	shake?: boolean;
 	value: CloneRepositoryDetails;
 }) {
-	const { t } = useTranslation();
 	const [submitted, setSubmitted] = useState(false);
 	const [destinationCheck, setDestinationCheck] = useState<DestinationCheck>({ kind: "idle" });
 	const [checkAttempt, setCheckAttempt] = useState(0);
@@ -86,7 +82,7 @@ export default function CloneRepositoryDialog({
 	const targetPath = repositoryName && hasDestination
 		? joinCloneDestination(value.destinationParent.trim(), repositoryName)
 		: "";
-	const urlError = hasRemoteUrl && !repositoryName ? t("createProject.cloneInvalidUrl") : null;
+	const urlError = hasRemoteUrl && !repositoryName ? "Enter a valid HTTPS, SSH, Git, or file URL." : null;
 	const checkKey = JSON.stringify([value.remoteUrl.trim(), value.destinationParent.trim()]);
 	const currentCheck = "key" in destinationCheck && destinationCheck.key === checkKey ? destinationCheck : null;
 	const destination = currentCheck?.kind === "ready" ? currentCheck.destination : null;
@@ -94,7 +90,7 @@ export default function CloneRepositoryDialog({
 		repositoryFieldTouched || submitted ? urlError : null
 	);
 	const parentError = error === inlineRepositoryError ? null : error;
-	const destinationError = submitted && !hasDestination ? t("createProject.cloneDestinationRequired") : null;
+	const destinationError = submitted && !hasDestination ? "Choose a destination folder." : null;
 	const canContinue = Boolean(
 		repositoryName &&
 		destination && !destination.exists &&
@@ -160,14 +156,14 @@ export default function CloneRepositoryDialog({
 				if (requestId === repositoryCheckRequest.current) setDestinationCheck({ kind: "ready", key: checkKey, destination });
 			}).catch((err: unknown) => {
 				if (controller.signal.aborted || requestId !== repositoryCheckRequest.current) return;
-				setDestinationCheck({ kind: "error", key: checkKey, message: apiErrorMessage(err, t("createProject.cloneCheckFailed")) });
+				setDestinationCheck({ kind: "error", key: checkKey, message: apiErrorMessage(err, "Could not check this destination. Retry or choose another folder.") });
 			});
 		}, 300);
 		return () => {
 			window.clearTimeout(timer);
 			controller.abort();
 		};
-	}, [open, repositoryName, hasDestination, checkKey, checkAttempt, onCheckDestination, activity, t]);
+	}, [open, repositoryName, hasDestination, checkKey, checkAttempt, onCheckDestination, activity]);
 
 	useEffect(() => {
 		setElapsed(0);
@@ -182,7 +178,7 @@ export default function CloneRepositoryDialog({
 		setSubmitted(true);
 		if (!canContinue) {
 			if (!hasDestination) {
-				const message = t("createProject.cloneDestinationRequired");
+				const message = "Choose a destination folder.";
 				triggerShake();
 				onError?.(message);
 			}
@@ -206,7 +202,7 @@ export default function CloneRepositoryDialog({
 							type="button"
 							variant="secondary"
 							size="icon"
-							aria-label={t("createProject.cloneBack")}
+							aria-label="Back to code source"
 							disabled={disabled}
 							onClick={onBack}
 						>
@@ -214,14 +210,14 @@ export default function CloneRepositoryDialog({
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-[18px] text-balance font-semibold text-[var(--color-text-import-title)]">
-								{t("createProject.cloneTitle")}
+								Clone a Git repository
 							</Dialog.Title>
 							<Dialog.Description className="sr-only">
-								{t("remote.cloneDescription")}
+								Paste a Git URL and choose where Orchestrator should create the checkout on the host.
 							</Dialog.Description>
 						</div>
 						<CloseButton
-							aria-label={t("createProject.cloneClose")}
+							aria-label="Close clone repository dialog"
 							disabled={disabled}
 							onClick={onClose}
 						/>
@@ -238,7 +234,7 @@ export default function CloneRepositoryDialog({
 							<div className="space-y-2">
 								<div className="relative">
 									<Label htmlFor="cloneRepositoryUrl" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-										{t("createProject.cloneRepositoryUrl")}
+										Repository URL
 									</Label>
 									<AnimatePresence initial={false}>
 										{inlineRepositoryError ? (
@@ -267,25 +263,25 @@ export default function CloneRepositoryDialog({
 										aria-invalid={urlError ? true : undefined}
 										className="bg-[var(--color-bg-import-card)] pl-10 pr-10 text-[13px] font-mono"
 										disabled={disabled}
-										placeholder={t("createProject.cloneRepositoryUrlPlaceholder")}
+										placeholder="https://github.com/org/repository.git"
 										spellCheck={false}
 										value={value.remoteUrl}
 										onChange={(event) => onChange({ ...value, remoteUrl: event.target.value })}
 										onBlur={() => setRepositoryFieldTouched(true)}
 									/>
 									{currentCheck?.kind === "checking" ? (
-										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
+										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label="Checking destination" />
 									) : null}
 									<RepositoryOwnerIcon owner={repositoryAvatar?.owner ?? null} avatarUrl={repositoryAvatar?.url ?? null} />
 								</div>
 								<span id="cloneRepositoryUrlHelp" className="sr-only">
-									{t("createProject.cloneRepositoryUrlHelp")}
+									HTTPS and SSH URLs are supported. Use configured Git credentials; do not include them in the URL.
 								</span>
 							</div>
 
 							<div className="space-y-2">
 								<Label htmlFor="cloneDestination" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-									{t("createProject.cloneDestination")}
+									Clone into
 								</Label>
 								<div className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-[13px] text-foreground">
 									<div className="relative min-w-0 flex-1">
@@ -299,13 +295,13 @@ export default function CloneRepositoryDialog({
 											autoCapitalize="none"
 											autoComplete="off"
 											spellCheck={false}
-											placeholder={t("createProject.cloneDestinationPlaceholder")}
+											placeholder="Choose a parent folder"
 											value={value.destinationParent}
 											onChange={(event) => onChange({ ...value, destinationParent: event.target.value })}
 										/>
 									</div>
 									<Button
-										aria-label={t("createProject.cloneChooseDestination")}
+										aria-label="Choose where to clone the repository"
 										variant="ghost"
 										size="none"
 										className="h-full rounded-none border-0 border-l border-border/60 px-4"
@@ -313,26 +309,26 @@ export default function CloneRepositoryDialog({
 										type="button"
 										onClick={onChooseRemoteDestination}
 									>
-										{t("createProject.cloneChoose")}
+										Choose
 									</Button>
 								</div>
 								<p id="cloneDestinationHelp" className="text-pretty text-[12px] leading-5 text-[var(--color-text-import-muted)]">
 									{cloning && targetPath
-										? t("createProject.cloneDestinationInProgress", { path: targetPath })
+										? `Cloning into ${targetPath}. Large repositories can take a few minutes.`
 										: targetPath
-											? t("createProject.cloneDestinationTarget", { path: targetPath })
-											: t("createProject.cloneDestinationHelp")}
+											? `Repository will be created at ${targetPath}.`
+											: "Orchestrator will create a new repository folder inside this destination."}
 								</p>
 								{currentCheck?.kind === "error" ? (
 									<div role="alert" className="space-y-2 text-[12px] text-destructive">
 										<p>{currentCheck.message}</p>
-										<Button type="button" variant="secondary" disabled={disabled} onClick={() => setCheckAttempt((attempt) => attempt + 1)}>{t("createProject.retry")}</Button>
+										<Button type="button" variant="secondary" disabled={disabled} onClick={() => setCheckAttempt((attempt) => attempt + 1)}>Retry</Button>
 									</div>
 								) : null}
 								{destination?.exists ? (
 									<div className="space-y-2 text-[12px]" role="status">
-										<p>{t("createProject.cloneDestinationConflict", { path: destination.path })}</p>
-										{destination.canUseExisting ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => onUseExisting(destination.path)}>{t("createProject.cloneUseExisting")}</Button> : null}
+										<p>{`A folder already exists at ${destination.path}. Choose another destination or use the existing checkout if it is the same repository.`}</p>
+										{destination.canUseExisting ? <Button type="button" variant="secondary" disabled={disabled} onClick={() => onUseExisting(destination.path)}>Use existing checkout</Button> : null}
 									</div>
 								) : null}
 								{destinationError ? (
@@ -347,9 +343,9 @@ export default function CloneRepositoryDialog({
 						{activity ? <CloneActivityRow activity={activity} elapsed={elapsed} progress={progress} /> : null}
 						<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 							<div className="flex items-center justify-end gap-3">
-								{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
+								{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>Cancel clone</Button> : null}
 								<Button type="submit" variant="primary" disabled={!canContinue}>
-									{cloning && !activity ? <><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+									{cloning && !activity ? <><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />Cloning...</> : (activity ? "Working…" : error ? "Retry" : "Continue")}
 								</Button>
 							</div>
 						</div>
@@ -360,15 +356,15 @@ export default function CloneRepositoryDialog({
 	);
 }
 
-const clonePhaseKeys: Record<CloneProgress["phase"], MessageKey> = {
-	enumerating_objects: "createProject.clonePhaseEnumeratingObjects",
-	counting_objects: "createProject.clonePhaseCountingObjects",
-	compressing_objects: "createProject.clonePhaseCompressingObjects",
-	receiving_objects: "createProject.clonePhaseReceivingObjects",
-	resolving_deltas: "createProject.clonePhaseResolvingDeltas",
-	updating_files: "createProject.clonePhaseUpdatingFiles",
-	filtering_content: "createProject.clonePhaseFilteringContent",
-	retrying: "createProject.clonePhaseRetrying",
+const clonePhaseLabels: Record<CloneProgress["phase"], string> = {
+	enumerating_objects: "remote: Enumerating objects",
+	counting_objects: "remote: Counting objects",
+	compressing_objects: "remote: Compressing objects",
+	receiving_objects: "Receiving objects",
+	resolving_deltas: "Resolving deltas",
+	updating_files: "Updating files",
+	filtering_content: "Filtering content",
+	retrying: "Connection dropped, retrying",
 };
 
 /**
@@ -385,18 +381,17 @@ function CloneActivityRow({
 	elapsed: number;
 	progress: CloneProgress | null;
 }) {
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const phase = activity === "cloning" ? progress?.phase : undefined;
 	const step = activity === "validating" ? "validating" : phase ? `${phase}:${progress?.attempt ?? 1}` : "cloning";
 	const percent = phase ? progress?.percent : null;
 	const label = activity === "validating"
-		? t("createProject.cloneVerifying", { seconds: elapsed })
+		? `Checking checkout · ${elapsed}s`
 		: !phase
-			? t("createProject.cloneInProgress", { seconds: elapsed })
+			? `Cloning repository · ${elapsed}s`
 			: percent == null
-				? t("createProject.cloneStep", { step: t(clonePhaseKeys[phase]), seconds: elapsed })
-				: t("createProject.cloneStepPercent", { step: t(clonePhaseKeys[phase]), percent, seconds: elapsed });
+				? `${clonePhaseLabels[phase]} · ${elapsed}s`
+				: `${clonePhaseLabels[phase]} · ${percent}% · ${elapsed}s`;
 	return (
 		<div className="flex items-center gap-2 px-4 pt-3 text-[12px] leading-5 text-muted-foreground" role="status" aria-live="polite">
 			<LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />

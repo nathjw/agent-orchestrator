@@ -1,6 +1,5 @@
 import { ChevronDown, Copy } from "@/components/app-icons";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useAppMenuAction, useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
@@ -35,7 +34,6 @@ export function TopbarOpenEditorButton({
 	style?: React.CSSProperties;
 	/** Set when mounted in a session top bar, so its clicks are counted. */
 }) {
-	const { t } = useTranslation();
 	const stateQuery = useEditorHandoffState(sessionId, { sessionCreatedAt, sessionTerminated });
 	const open = useOpenSessionTarget();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -59,9 +57,9 @@ export function TopbarOpenEditorButton({
 		setCopyPending(true);
 		try {
 			await aoBridge.editorHandoff.copyWorkspacePath(sessionId);
-			showGlobalToast(t("terminal.copiedToClipboard"), undefined, { tone: "success", placement: "bottom-center", dedupeKey: "path-copied" });
+			showGlobalToast("Copied to clipboard", undefined, { tone: "success", placement: "bottom-center", dedupeKey: "path-copied" });
 		} catch (error) {
-			showGlobalToast(t("shortcut.sessionPathCopyFailed"), editorHandoffErrorMessage(error) ?? undefined, "error");
+			showGlobalToast("Could not copy session path", editorHandoffErrorMessage(error) ?? undefined, "error");
 			void stateQuery.refetch();
 		} finally {
 			setCopyPending(false);
@@ -72,7 +70,7 @@ export function TopbarOpenEditorButton({
 		// Report from the promise: mutate callbacks are dropped if the button
 		// unmounts (e.g. a session switch) while the launch is in flight.
 		open.mutateAsync({ sessionId, projectId, ...(targetId ? { targetId } : {}) }).catch((error: unknown) => {
-			showGlobalToast(t("editor.openInTarget", { name: target?.name ?? "" }), error instanceof Error ? error.message : undefined, "error");
+			showGlobalToast(`Open in ${target?.name ?? ""}`, error instanceof Error ? error.message : undefined, "error");
 		});
 	};
 	// Without an explicit target, main opens the preferred editor.
@@ -88,14 +86,14 @@ export function TopbarOpenEditorButton({
 		if (fileManager) launch(fileManager.id);
 	});
 	const waitingLabel = stateQuery.isPending
-		? t("editor.preparingWorkspace")
-		: (workspaceCheckFailed(state) ? t("editor.checkingWorkspace") : null);
+		? "Preparing workspace…"
+		: (workspaceCheckFailed(state) ? "Checking workspace…" : null);
 	const workspaceError = !waitingLabel && !workspaceAvailable
-		? state?.unavailableReason ?? t("editor.workspaceUnavailable")
+		? state?.unavailableReason ?? "Session workspace is not available."
 		: null;
 	const mainTitle = waitingLabel
 		?? (workspaceError
-			?? (mainTarget ? t("editor.openWorkspaceInTitle", { name: mainTarget.name }) : t("editor.chooseEditorTitle")));
+			?? (mainTarget ? `Open this session's workspace in ${mainTarget.name}` : "Choose an installed editor or use a native fallback"));
 
 	return (
 		<div
@@ -109,7 +107,7 @@ export function TopbarOpenEditorButton({
 						<Button type="button" size="icon-sm"
 							aria-label={waitingLabel
 								?? (workspaceError
-									?? (mainTarget ? t("editor.openInAria", { name: mainTarget.name }) : t("editor.chooseEditor")))}
+									?? (mainTarget ? `Open in ${mainTarget.name}` : "Choose editor"))}
 							disabled={mainDisabled}
 							onClick={() => {
 								launchMain();
@@ -130,7 +128,7 @@ export function TopbarOpenEditorButton({
 				<span className="inline-flex">
 					<DropdownMenuTrigger asChild>
 						<Button type="button" size="icon-sm"
-							aria-label={t("editor.openOptionsAria")}
+							aria-label="Open workspace options"
 							disabled={menuDisabled}
 							variant="quiet"
 							className="before:hidden"
@@ -149,7 +147,7 @@ export function TopbarOpenEditorButton({
 					))}
 					<DropdownMenuItem onSelect={() => void copyPath()}>
 						<Copy className="size-icon-sm" aria-hidden="true" />
-						{t("editor.copyPath")}
+						Copy path
 					</DropdownMenuItem>
 				</DropdownMenuContent>
 			</DropdownMenu>

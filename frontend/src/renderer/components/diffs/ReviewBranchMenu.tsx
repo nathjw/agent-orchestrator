@@ -1,6 +1,5 @@
 import { markFileMenuPainted, markFileViewerPerformance } from "../../lib/file-viewer-performance";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { GitBranch, GitPullRequest } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -55,7 +54,6 @@ const BRANCH_PAGE = REVIEW_MENU_PAGE;
 const SEARCH_THRESHOLD = 1;
 
 export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, onRetry, onOpenChange, className }: ReviewBranchMenuProps) {
-	const { t } = useTranslation();
 	const [menuOpen,setMenuOpen]=useState(false);
 	const [search, setSearch] = useState("");
 	const [visibleCount, setVisibleCount] = useState(BRANCH_PAGE);
@@ -65,27 +63,27 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 	let triggerLabel: string;
 	let monoLabel = true;
 	if (trigger.kind === "pull_request") {
-		triggerLabel = t("files.branches.prLabel", { number: trigger.number, branch: trigger.branch });
+		triggerLabel = `#${trigger.number} · ${trigger.branch}`;
 	} else if (trigger.kind === "branch") {
 		triggerLabel = trigger.name.replace(/^refs\/remotes\//, "");
 	} else if (trigger.detached) {
-		triggerLabel = t("files.branches.detached");
+		triggerLabel = "Detached HEAD";
 		monoLabel = false;
 	} else if (trigger.name) {
 		triggerLabel = trigger.name.replace(/^refs\/remotes\//, "");
 	} else {
 		// The checked-out branch's name arrives with the list.
-		triggerLabel = t("files.branches.checkedOut");
+		triggerLabel = "Checked out";
 		monoLabel = false;
 	}
 
-	const rowLabel = (row: ReviewBranchRow) => (row.detached ? t("files.branches.detached") : row.name || (row.prNumber ? `#${row.prNumber}` : ""));
+	const rowLabel = (row: ReviewBranchRow) => (row.detached ? "Detached HEAD" : row.name || (row.prNumber ? `#${row.prNumber}` : ""));
 	const rowCaption = (row: ReviewBranchRow) => {
 		const time = row.updatedAt ? formatTimeCompact(row.updatedAt, { longUnits: true }) : undefined;
-		if (row.checkedOut) return time ? t("files.branches.checkedOutUpdated", { time }) : t("files.branches.checkedOut");
+		if (row.checkedOut) return time ? `Checked out · Updated ${time}` : "Checked out";
 		if (!time) return undefined;
-		if (row.kind === "pull_request" && row.prNumber) return t("files.branches.pullRequest", { number: row.prNumber, time });
-		return t("files.branches.updated", { time });
+		if (row.kind === "pull_request" && row.prNumber) return `Pull request #${row.prNumber} · Updated ${time}`;
+		return `Updated ${time}`;
 	};
 
 	const searchable = state === "ready" && rows.length > SEARCH_THRESHOLD;
@@ -110,7 +108,7 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 		>
 			<DropdownMenuTrigger asChild>
 				<SettingsMenuTrigger
-					aria-label={t("files.branches.trigger", { branch: triggerLabel })}
+					aria-label={`Branch to review: ${triggerLabel}`}
 					className={cn(REVIEW_MENU_TRIGGER, "min-w-16 max-w-44 shrink-[10] text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", className)}
 					title={triggerLabel}
 				>
@@ -119,10 +117,10 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 			</DropdownMenuTrigger>
 			<DropdownMenuContent align="start" className="w-72 max-w-[calc(100vw-2rem)]">
 				{state === "loading" ? (
-					<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.branches.loading")}</DropdownMenuItem>
+					<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>Loading branches…</DropdownMenuItem>
 				) : state === "error" ? (
 					<>
-						<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.branches.error")}</DropdownMenuItem>
+						<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>Couldn't load branches</DropdownMenuItem>
 						<DropdownMenuItem
 							className={REVIEW_MENU_ROW}
 							onSelect={(event) => {
@@ -130,7 +128,7 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 								onRetry();
 							}}
 						>
-							{t("files.retry")}
+							Retry
 						</DropdownMenuItem>
 					</>
 				) : (
@@ -150,10 +148,10 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 								}}
 							>
 								<input
-									aria-label={t("files.branches.search")}
+									aria-label="Search branches"
 									className="menu-search-input h-control-md! px-2! text-xs!"
 									onChange={(event) => {setSearch(event.target.value);setVisibleCount(BRANCH_PAGE);}}
-									placeholder={t("files.branches.search")}
+									placeholder="Search branches"
 									type="search"
 									value={search}
 								/>
@@ -193,16 +191,16 @@ export function ReviewBranchMenu({ trigger, state, rows, truncated, onSelect, on
 										setVisibleCount(shownCount + BRANCH_PAGE);
 									}}
 								>
-									{t("files.changes.showMore", { count: Math.min(BRANCH_PAGE, visibleRows.length - shownCount) })}
+									{`Show ${Math.min(BRANCH_PAGE, visibleRows.length - shownCount)} more`}
 								</DropdownMenuItem>
 							) : null}
 						</DropdownMenuRadioGroup>
 						{query && visibleRows.length === 0 ? (
-							<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>{t("files.branches.noMatches")}</DropdownMenuItem>
+							<DropdownMenuItem className={REVIEW_MENU_ROW} disabled>No matching branches</DropdownMenuItem>
 						) : null}
 						{truncated ? (
 							<DropdownMenuItem className={cn(REVIEW_MENU_ROW, "text-caption")} disabled>
-								{t("files.branches.capped", { count: rows.length })}
+								{`Showing the ${rows.length} most recent branches`}
 							</DropdownMenuItem>
 						) : null}
 					</>

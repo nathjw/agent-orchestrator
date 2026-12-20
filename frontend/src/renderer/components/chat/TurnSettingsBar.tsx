@@ -19,7 +19,6 @@
 
 import { Fragment, useMemo, useState, type FocusEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Hand, ListTodo, PencilLine, ShieldAlert, ShieldCheck, SlidersHorizontal, TriangleAlert, Zap, type AppIcon } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import {
 	OptionMenu,
 	OptionMenuContent,
@@ -189,7 +188,6 @@ export function TurnSettingsBar({
 	/** Inline controls on the right model row, before the mode/approval picker — queue vs steer. */
 	children?: ReactNode;
 }) {
-	const { t } = useTranslation();
 	const displayModels = useMemo(
 		() => models.map((model) => ({
 			...model,
@@ -244,7 +242,7 @@ export function TurnSettingsBar({
 	// its approval mode unless the change says it came from this menu.
 	const pickApprovalMode = (mode: ApprovalMode) => onChange?.({ ...settings, approvalMode: mode }, "approvalMode");
 	const modelGroupLabel = effortLabel
-		? `${modelLabel} ${formatEffortLabel(effortLabel, t)}`
+		? `${modelLabel} ${formatEffortLabel(effortLabel)}`
 		: modelLabel;
 	const grouped = partitionConfigOptions(displayConfigOptions);
 	const optionDisabled = Boolean(disabled || configPending || rememberPermissionsPending);
@@ -337,7 +335,7 @@ export function TurnSettingsBar({
 	const pendingMode = pendingRuns(pendingWanted) ? pendingWanted : pendingModes?.[0] ?? pendingWanted;
 	const [pendingCopy, pendingOrder] = pending?.harness === "codex" ? [CODEX_APPROVAL_COPY, CODEX_APPROVAL_ORDER] as const : [pending?.harness === "deepseek-harness" ? DSH_APPROVAL_COPY : APPROVAL_COPY, APPROVAL_ORDER] as const;
 	const startsInNote = pendingMode !== pendingWanted
-		? t("agentSwitch.startsInMode", { agent: pendingAgent, mode: pendingCopy[pendingWanted].label, target: pendingCopy[pendingMode].label })
+		? `${pendingAgent} can't run in ${pendingCopy[pendingWanted].label}. It will start in ${pendingCopy[pendingMode].label}.`
 		: undefined;
 	const primaryModelOption = grouped.model.at(0);
 	const fastOption = grouped.toggles.find(isFastOption);
@@ -374,7 +372,7 @@ export function TurnSettingsBar({
 					fastMode: displayModels.find((model) => model.id === id)?.supportsFast ? settings.fastMode : undefined,
 				});
 			},
-			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value, t) })),
+			efforts: efforts.map((value) => ({ value, label: formatEffortLabel(value) })),
 			effort: effortLabel,
 			onPickEffort: (value) => onChange({ ...settings, reasoningEffort: value }),
 			onPickSetup: (setup) => {
@@ -431,7 +429,7 @@ export function TurnSettingsBar({
 				...(acpEffortOption?.choices ?? [])
 					.filter((choice) => choice.value && choice.value !== "default")
 					// A level the provider leaves unnamed is named as AO names it, never left blank.
-					.map((choice) => ({ value: choice.value, label: choice.name || formatEffortLabel(choice.value, t) })),
+					.map((choice) => ({ value: choice.value, label: choice.name || formatEffortLabel(choice.value) })),
 				...(offersUltracode ? [{ value: ULTRACODE, label: "Ultracode" }] : []),
 			],
 			effort: offersUltracode && ultracode?.on
@@ -581,7 +579,7 @@ export function TurnSettingsBar({
 										key={mode}
 										mode={permissionLook(pending.harness, mode)}
 										title={pendingCopy[mode].label}
-										description={pendingRuns(mode) ? pendingCopy[mode].description : t("agentSwitch.modeUnsupported", { agent: pendingAgent })}
+										description={pendingRuns(mode) ? pendingCopy[mode].description : `${pendingAgent} can't run in this mode`}
 										active={mode === pendingMode}
 										disabled={!pendingRuns(mode)}
 										onSelect={() => agentSwitch.onPendingChange({ ...pending, approvalMode: mode })}
@@ -731,7 +729,6 @@ function ModelEffortPicker({
 	extraOptions?: ChatConfigOption[];
 	onChangeConfigOption?: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
-	const { t } = useTranslation();
 	const catalog = useMemo(() => models.map((model) => ({ ...model, label: model.displayName })), [models]);
 	const effortChoices = useMemo(() => efforts.map((value) => ({ value })), [efforts]);
 	const savedEffort = settings.reasoningEffort === "default" ? "" : settings.reasoningEffort ?? "";
@@ -782,8 +779,8 @@ function ModelEffortPicker({
 				{efforts.length > 0 || savedEffort ? (
 					<OptionMenuSub closeOnSelect>
 						<OptionMenuSubTrigger
-							label={t("settings.models.effort")}
-							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: t("settings.models.effort"), t, defaultEffort })}
+							label="Effort"
+							value={effortDisplayLabel({ value: savedEffort, choices: effortChoices, followLabel: "Effort", defaultEffort })}
 						/>
 						<OptionMenuSubContent className={CHAT_MENU_CLASS}>
 							<EffortMenuItems
@@ -832,11 +829,10 @@ function ClubbedConfigPicker({
 	disabled?: boolean;
 	onChange: (optionId: string, value: ChatConfigOptionValue) => void;
 }) {
-	const { t } = useTranslation();
 	const primaryModel = modelOptions.at(0);
 	const primaryEffort = effortOptions.at(0);
 	const modelLabel = primaryModel ? optionCurrentLabel(primaryModel) : undefined;
-	const effortLabel = primaryEffort ? effortDisplayLabel({ ...acpEffortProps(primaryEffort), followLabel: "", t }) : undefined;
+	const effortLabel = primaryEffort ? effortDisplayLabel({ ...acpEffortProps(primaryEffort), followLabel: "" }) : undefined;
 	const groupLabel = [modelLabel, effortLabel].filter(Boolean).join(" ") || "More";
 	const leftCount =
 		modelOptions.length + effortOptions.length + Number(Boolean(executionMode)) + toggles.length + extraOptions.length;
@@ -945,11 +941,10 @@ function EffortOptionSubmenu({
 	option: ChatConfigOption;
 	onChange: (id: string, value: ChatConfigOptionValue) => void;
 }) {
-	const { t } = useTranslation();
-	const followLabel = t("settings.models.effort");
+	const followLabel = "Effort";
 	return (
 		<OptionMenuSub closeOnSelect>
-			<OptionMenuSubTrigger label={followLabel} value={effortDisplayLabel({ ...acpEffortProps(option), followLabel, t })} />
+			<OptionMenuSubTrigger label={followLabel} value={effortDisplayLabel({ ...acpEffortProps(option), followLabel })} />
 			<OptionMenuSubContent className={CHAT_MENU_CLASS}>
 				<EffortMenuItems {...acpEffortMenuProps(option)} compact onChange={(value) => onChange(option.id, { value })} />
 			</OptionMenuSubContent>
@@ -1202,7 +1197,6 @@ function ConfigModelChoices({
 	/** Newest model per Claude family first, the rest behind a toggle, as in the new-task picker. */
 	groupClaude?: boolean;
 }) {
-	const { t } = useTranslation();
 	const models = useMemo(() => option.choices.map((choice) => ({
 		...choice,
 		id: choice.value,
@@ -1235,7 +1229,7 @@ function ConfigModelChoices({
 							className="text-xs text-muted-foreground"
 							aria-expanded={otherOpen}
 						>
-							{t("settings.models.otherModels")}
+							Other models
 							<ChevronDown className={cn("ml-auto size-3 opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 						</OptionMenuItem>
 					) : null}

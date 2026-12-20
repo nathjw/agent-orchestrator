@@ -1,6 +1,5 @@
 import { MoreVertical, Archive, Columns2, Pencil, Rows2, Ungroup, X } from "@/components/app-icons";
 import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { SessionInterfaceMode } from "../hooks/useSessionInterfaceTransition";
 import { runAppShortcut } from "../hooks/useAppShortcut";
 import { agentLabel } from "../lib/agent-options";
@@ -81,7 +80,6 @@ export type TabMenuSpec = {
  * session behind one separator. A split group's tab leads with Ungroup.
  */
 export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
-	const { t } = useTranslation();
 	const split = useContext(TabSplitMenuContext);
 	const agentMenu = useContext(SessionTabAgentMenuContext);
 	const own = spec.kind === "group" ? spec.member : spec;
@@ -95,7 +93,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 	const entries: MenuEntry[] = [];
 	if (spec.kind === "group") {
 		entries.push(
-			{ kind: "item", id: "ungroup", icon: <Ungroup aria-hidden="true" />, label: t("splitPane.ungroup"), onSelect: spec.onUngroup },
+			{ kind: "item", id: "ungroup", icon: <Ungroup aria-hidden="true" />, label: "Ungroup", onSelect: spec.onUngroup },
 			{ kind: "separator", id: "ungroup-sep" },
 		);
 	}
@@ -118,7 +116,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				id: "switch-interface",
 				disabled: switchAction.disabled,
 				icon: <RoundedInterfaceIcon className="size-icon-lg" target={agentMenu.switchTarget} />,
-				label: agentMenu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
+				label: agentMenu.switchTarget === "chat" ? "Switch to chat UI" : "Switch to terminal UI",
 				onSelect: switchAction.run,
 				title: switchAction.reason,
 			});
@@ -131,10 +129,10 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 		entries.push({
 			kind: "item",
 			id: "shell-rename",
-			ariaLabel: t("terminal.rename", { title: own.title }),
+			ariaLabel: `Rename terminal ${own.title}`,
 			disabled: !own.onRename,
 			icon: <Pencil aria-hidden="true" />,
-			label: t("shell.rename"),
+			label: "Rename",
 			onSelect: own.onRename,
 			shortcut: "F2",
 		});
@@ -147,7 +145,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				kind: "item",
 				id: "split-right",
 				icon: <Columns2 aria-hidden="true" />,
-				label: t("tabMenu.splitRight"),
+				label: "Split right",
 				onSelect: actions.right,
 				shortcutId: actions.newTerminal ? "split-shell-terminal" : undefined,
 			},
@@ -155,7 +153,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				kind: "item",
 				id: "split-down",
 				icon: <Rows2 aria-hidden="true" />,
-				label: t("tabMenu.splitDown"),
+				label: "Split down",
 				onSelect: actions.down,
 				shortcutId: actions.newTerminal ? "split-shell-terminal-down" : undefined,
 			},
@@ -170,7 +168,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 			kind: "item",
 			id: "close-tab",
 			icon: <X aria-hidden="true" />,
-			label: t("tabMenu.close"),
+			label: "Close tab",
 			onSelect: own.onClose,
 			shortcutId: own.closeShortcut ? "close-shell-terminal" : undefined,
 		});
@@ -184,7 +182,7 @@ export function useTabMenuItems(spec: TabMenuSpec): MenuEntry[] {
 				id: "archive-session",
 				destructive: true,
 				icon: <Archive aria-hidden="true" />,
-				label: t("shell.archiveSession"),
+				label: "Archive session",
 				// After the menu closes, like the command palette, so the
 				// confirmation dialog takes focus from the session.
 				onSelect: () => window.setTimeout(() => runAppShortcut({ id: "archive-session" }), 0),
@@ -281,7 +279,6 @@ export const TabMenuSpecContext = createContext<TabMenuSpec | undefined>(undefin
 
 /** The session tab's ⋮ button, placed by the session view in the tab's action slot. */
 export function SessionTabMenuButton() {
-	const { t } = useTranslation();
 	const spec = useContext(TabMenuSpecContext);
-	return spec ? <TabDropdownMenu label={t("session.actionsMenu")} spec={spec} /> : null;
+	return spec ? <TabDropdownMenu label="Session actions" spec={spec} /> : null;
 }

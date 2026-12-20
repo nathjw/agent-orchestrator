@@ -26,43 +26,42 @@ describe("withoutSameLogins", () => {
 });
 
 describe("agentAccountLabel", () => {
-	const t = (key: string, options?: { provider: string }) => key === "settings.agentAccounts.cliLoginOf" ? `${options?.provider} CLI login` : key;
 	const acme = { id: "acct-a", provider: "claude" as const, device: false, email: "a@example.com", orgName: "Acme" };
 	const personal = { id: "acct-p", provider: "claude" as const, device: false, email: "A@example.com", orgName: "Personal" };
 	const device = { id: "device-claude", provider: "claude" as const, device: true, email: "a@example.com", orgName: "Acme" };
 	const other = { id: "acct-b", provider: "claude" as const, device: false, email: "b@example.com", orgName: "Acme" };
 
 	it("is the email when no other listed account shares it", () => {
-		expect(agentAccountLabel(acme, [acme, other], t)).toBe("a@example.com");
+		expect(agentAccountLabel(acme, [acme, other])).toBe("a@example.com");
 	});
 
 	it("adds the organization when the same email is in another organization", () => {
-		expect(agentAccountLabel(acme, [acme, personal], t)).toBe("a@example.com · Acme");
-		expect(agentAccountLabel(personal, [acme, personal], t)).toBe("A@example.com · Personal");
+		expect(agentAccountLabel(acme, [acme, personal])).toBe("a@example.com · Acme");
+		expect(agentAccountLabel(personal, [acme, personal])).toBe("A@example.com · Personal");
 	});
 
 	it("marks the CLI's login when the organization does not tell them apart", () => {
-		expect(agentAccountLabel(device, [device, acme], t)).toBe("a@example.com · Claude Code CLI login");
-		expect(agentAccountLabel(acme, [device, acme], t)).toBe("a@example.com");
-		expect(agentAccountLabel({ ...device, orgName: undefined }, [device, { ...acme, orgName: undefined }], t)).toBe("a@example.com · Claude Code CLI login");
+		expect(agentAccountLabel(device, [device, acme])).toBe("a@example.com · Claude Code CLI login");
+		expect(agentAccountLabel(acme, [device, acme])).toBe("a@example.com");
+		expect(agentAccountLabel({ ...device, orgName: undefined }, [device, { ...acme, orgName: undefined }])).toBe("a@example.com · Claude Code CLI login");
 	});
 
 	it("adds nothing when only one of two same-email accounts knows its organization", () => {
 		const cli = { ...device, orgId: "de6f970e-1", orgName: "a@example.com's Organization" };
 		const signedOut = { id: "acct-s", provider: "claude" as const, device: false, email: "a@example.com", signedIn: false };
-		expect(agentAccountLabel(cli, [cli, signedOut], t)).toBe("a@example.com");
-		expect(agentAccountLabel(signedOut, [cli, signedOut], t)).toBe("a@example.com");
+		expect(agentAccountLabel(cli, [cli, signedOut])).toBe("a@example.com");
+		expect(agentAccountLabel(signedOut, [cli, signedOut])).toBe("a@example.com");
 	});
 
 	it("adds the organization ID when names cannot tell organizations apart", () => {
 		const one = { ...acme, orgId: "1a2b3c4d-0000-4000-8000-000000000001" };
 		const two = { ...acme, id: "acct-2", orgId: "9f8e7d6c-0000-4000-8000-000000000002" };
-		expect(agentAccountLabel(one, [one, two], t)).toBe("a@example.com · Acme · 1a2b3c4d");
-		expect(agentAccountLabel(two, [one, two], t)).toBe("a@example.com · Acme · 9f8e7d6c");
+		expect(agentAccountLabel(one, [one, two])).toBe("a@example.com · Acme · 1a2b3c4d");
+		expect(agentAccountLabel(two, [one, two])).toBe("a@example.com · Acme · 9f8e7d6c");
 		const unnamedOne = { ...one, orgName: undefined };
 		const unnamedTwo = { ...two, orgName: undefined };
-		expect(agentAccountLabel(unnamedOne, [unnamedOne, unnamedTwo], t)).toBe("a@example.com · 1a2b3c4d");
-		expect(agentAccountLabel(unnamedTwo, [unnamedOne, unnamedTwo], t)).toBe("a@example.com · 9f8e7d6c");
+		expect(agentAccountLabel(unnamedOne, [unnamedOne, unnamedTwo])).toBe("a@example.com · 1a2b3c4d");
+		expect(agentAccountLabel(unnamedTwo, [unnamedOne, unnamedTwo])).toBe("a@example.com · 9f8e7d6c");
 	});
 
 	it("gives every same-email account a distinct label", () => {
@@ -70,25 +69,24 @@ describe("agentAccountLabel", () => {
 		const cli = { ...device, orgId: "aaaaaaaa-1" };
 		const two = { ...acme, id: "acct-2", orgId: "bbbbbbbb-2" };
 		const peers = [cli, one, two];
-		const labels = peers.map((account) => agentAccountLabel(account, peers, t));
+		const labels = peers.map((account) => agentAccountLabel(account, peers));
 		expect(labels).toEqual(["a@example.com · Acme · aaaaaaaa · Claude Code CLI login", "a@example.com · Acme · aaaaaaaa", "a@example.com · Acme · bbbbbbbb"]);
 		expect(new Set(labels).size).toBe(3);
 	});
 });
 
 describe("agentAccountName", () => {
-	const t = (key: string, options?: { provider: string }) => key === "settings.agentAccounts.cliLoginOf" ? `${options?.provider} CLI login` : key === "settings.agentAccounts.oauthToken" ? "OAuth token" : key;
 
 	it("is the email when there is one", () => {
-		expect(agentAccountName({ provider: "claude", email: "a@example.com", signedIn: false }, t)).toBe("a@example.com");
+		expect(agentAccountName({ provider: "claude", email: "a@example.com", signedIn: false })).toBe("a@example.com");
 	});
 
 	it("is an OAuth token only for a signed-in Claude login that reports no email", () => {
-		expect(agentAccountName({ provider: "claude", signedIn: true }, t)).toBe("OAuth token");
+		expect(agentAccountName({ provider: "claude", signedIn: true })).toBe("OAuth token");
 	});
 
 	it("is the CLI login when signed out with no email", () => {
-		expect(agentAccountName({ provider: "claude", signedIn: false }, t)).toBe("Claude Code CLI login");
-		expect(agentAccountName({ provider: "codex", signedIn: false }, t)).toBe("Codex CLI login");
+		expect(agentAccountName({ provider: "claude", signedIn: false })).toBe("Claude Code CLI login");
+		expect(agentAccountName({ provider: "codex", signedIn: false })).toBe("Codex CLI login");
 	});
 });

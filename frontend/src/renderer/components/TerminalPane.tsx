@@ -14,8 +14,6 @@ import {
 	type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { terminalTargetBelongsToSession, type TerminalTarget } from "../types/terminal";
 import { sessionAgentExited, sessionIsActive, type WorkspaceSession } from "../types/workspace";
 import { ResumeAgentControl } from "./ResumeAgentControl";
@@ -711,7 +709,6 @@ export function TerminalPane({
 	onInputRequestResult,
 	createMux,
 }: TerminalPaneProps) {
-	const { t } = useTranslation();
 	const terminalTarget =
 		requestedTerminalTarget &&
 		terminalTargetBelongsToSession(requestedTerminalTarget, session?.id)
@@ -789,7 +786,7 @@ export function TerminalPane({
 	if (isOptimisticShell) {
 		return (
 			<div
-				aria-label={t("terminal.shellAria")}
+				aria-label="Shell terminal"
 				className="terminal-surface h-full"
 				data-testid="optimistic-terminal"
 			/>
@@ -968,11 +965,10 @@ export function providerScrollsByKeyboard(provider?: string): boolean {
 
 function bannerText(
 	state: TerminalSessionState,
-	t: TFunction,
 	error?: string,
 ): string | undefined {
-	if (state === "reattaching") return t("terminal.reattaching");
-	if (state === "error") return t("terminal.error", { error: error ?? t("terminal.connectionFailed") });
+	if (state === "reattaching") return "Terminal disconnected — reattaching…";
+	if (state === "error") return `Terminal error: ${error ?? "connection failed"}`;
 	return undefined;
 }
 
@@ -1001,7 +997,6 @@ function AttachedTerminal({
 	onFatal?: (message: string) => void;
 	onTerminalReady?: (terminal: AttachableTerminal) => void;
 }) {
-	const { t } = useTranslation();
 	const attachSession =
 		terminalTarget?.kind === "shell"
 			? undefined
@@ -1115,11 +1110,11 @@ function AttachedTerminal({
 				setRestoreError(result.message);
 			}
 		} catch (err) {
-			setRestoreError(err instanceof Error ? err.message : t("terminal.unableRestore"));
+			setRestoreError(err instanceof Error ? err.message : "Unable to restore session");
 		} finally {
 			setIsRestoring(false);
 		}
-	}, [canRestoreSession, isRestoring, restoreSessionById, session?.hostId, session?.id, t]);
+	}, [canRestoreSession, isRestoring, restoreSessionById, session?.hostId, session?.id]);
 
 	useEffect(() => {
 		if (!terminal) return;
@@ -1142,12 +1137,12 @@ function AttachedTerminal({
 	if (initFailed) {
 		return (
 			<div className="terminal-surface grid h-full place-items-center p-4 font-mono text-xs text-muted-foreground">
-				{t("terminal.initFailed")}
+				Terminal failed to initialize on this GPU/driver. Restart the app to retry.
 			</div>
 		);
 	}
 
-	const banner = bannerText(state, t, error);
+	const banner = bannerText(state, error);
 	const showEmptyState = !handleId;
 	// Cover xterm while the attachment buffers the initial replay, so the pane
 	// appears already drawn at the tail instead of visibly scrolling down to it.
@@ -1201,7 +1196,7 @@ function AttachedTerminal({
 				<LazyChunkBoundary>
 				<Suspense fallback={null}>
 				<XtermTerminal
-					ariaLabel={terminalTarget?.kind === "shell" ? t("terminal.shellAria") : t("terminal.sessionAria")}
+					ariaLabel={terminalTarget?.kind === "shell" ? "Shell terminal" : "Session terminal"}
 					fontSize={fontSize}
 					focusRequested={focusRequested}
 					isFullscreen={isFullscreen}
@@ -1229,7 +1224,7 @@ function AttachedTerminal({
 						) : (
 							<div className="text-center">
 								<div className="text-terminal">{"Orchestrator"}</div>
-								<div className="mt-2 text-terminal-dim">{t("terminal.noSessionSelected")}</div>
+								<div className="mt-2 text-terminal-dim">No session selected. Pick a worker to attach its terminal.</div>
 							</div>
 						)}
 					</div>
@@ -1276,29 +1271,28 @@ type TerminalEndedStripProps = {
 };
 
 function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
-	const { t } = useTranslation();
 	const reviewDelivered = variant === "reviewer" && reviewStatus === "delivered";
 	const terminated = variant === "session" && session && !sessionIsActive(session);
 	const agentExited = variant === "session" && sessionAgentExited(session);
 	const startupFailed = variant === "session" && session?.provisionState === "failed";
 	const heading = reviewDelivered
-		? t("terminal.reviewCompleted")
+		? "Review completed"
 		: startupFailed
-			? t("terminal.startupFailed")
+			? "Session failed to start"
 			: terminated
-				? t("terminal.sessionTerminated")
+				? "Session terminated"
 				: agentExited
-					? t("terminal.agentExited")
-					: t("terminal.ended");
+					? "Agent exited"
+					: "Terminal ended";
 	const message = reviewDelivered
-		? t("terminal.reviewerCompleted")
+		? "Review completed and posted to the pull request."
 		: canRestore
-		? t("terminal.restoreToContinue")
+		? "Restore the session to attach a live terminal and continue writing."
 		: variant === "reviewer"
-			? t("terminal.reviewerEnded")
+			? "This reviewer terminal has ended. Re-run review from the summary panel, or switch back to the agent terminal."
 			: variant === "shell"
-				? t("terminal.shellExited")
-				: t("terminal.sessionEndedNotTerminated");
+				? "This shell exited. Close the tab, or open a new terminal."
+				: "This terminal process ended, but the session is not marked terminated yet.";
 
 	return (
 		<div className="shrink-0 border-b border-border bg-surface/80 px-4 py-2">
@@ -1313,7 +1307,7 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 						{heading}
 					</div>
 					<div className="mt-0.5 text-xs text-muted-foreground">
-						{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+						{startupFailed && session?.provisionError ? session.provisionError : agentExited ? "The agent stopped; the session and any surviving preview remain available. Resume the agent to continue." : message}
 					</div>
 				</div>
 				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
@@ -1324,17 +1318,17 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 							<span className="inline-flex">
 								<Button
 									type="button"
-									aria-label={t("terminal.restoreSession")}
+									aria-label="Restore session"
 									disabled={isRestoring}
 									onClick={onRestore}
 									variant="secondary"
 								>
 									<RotateCcw className={cn("size-icon-base", isRestoring && "animate-spin")} aria-hidden="true" />
-									{t("terminal.restoreSession")}
+									Restore session
 								</Button>
 							</span>
 						</TooltipTrigger>
-						<TooltipContent side="bottom">{t("terminal.restoreSession")}</TooltipContent>
+						<TooltipContent side="bottom">Restore session</TooltipContent>
 					</Tooltip>
 				)}
 			</div>

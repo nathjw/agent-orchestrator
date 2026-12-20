@@ -2,16 +2,8 @@ import "@testing-library/jest-dom/vitest";
 import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
 import { beforeEach, expect } from "vitest";
 import { resetSessionTabState } from "../lib/session-tab-state";
-import { appI18n } from "../i18n";
-import { appCatalogs } from "../i18n/all-messages";
-import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
+import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-settings";
 
-// The app loads non-English catalogs on demand. Component tests read other
-// locales synchronously (getFixedT, t after changeLanguage), so give the shared
-// instance every catalog up front. instance.test.ts covers the lazy path.
-for (const [locale, catalog] of Object.entries(appCatalogs)) {
-	appI18n.addResourceBundle(locale, "translation", catalog, true, true);
-}
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
 

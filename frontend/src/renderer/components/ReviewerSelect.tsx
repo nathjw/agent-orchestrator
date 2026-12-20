@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
 import { useOfferedModels } from "../hooks/useOfferedModels";
@@ -81,8 +80,7 @@ export function ReviewerSelect({
 	agents?: components["schemas"]["AgentReadinessSnapshot"][];
 	excludedHarness?: string;
 }) {
-	const { t } = useTranslation();
-	const reviewerAriaLabel = ariaLabel ?? t("settings.project.defaultReviewer");
+	const reviewerAriaLabel = ariaLabel ?? "Reviewer agent";
 	const queryClient = useQueryClient();
 	const [menuOpen, setMenuOpen] = useState(false);
 	// Until the daemon's catalog arrives these entries carry the whole menu, so
@@ -145,7 +143,7 @@ export function ReviewerSelect({
 				<span className="flex min-w-0 items-center gap-2">
 					{effectiveHarness ? <AgentAvatar provider={effectiveHarness} className="size-icon-lg shrink-0" /> : null}
 					<span className={cn("min-w-0 truncate", contentAlign === "end" && "text-right")}>{triggerLabel}</span>
-					{needsSetup && <span className="text-xs text-muted-foreground">{t("agentSelector.needsSetup")}</span>}
+					{needsSetup && <span className="text-xs text-muted-foreground">Needs setup</span>}
 				</span>
 			</OptionMenuTrigger>
 			<OptionMenuContent onCloseAutoFocus={management.onCloseAutoFocus} align={contentAlign === "end" ? "end" : "start"} className="reviews-agent-menu-surface w-[18rem]">
@@ -184,7 +182,7 @@ export function ReviewerSelect({
 						closeMenu={() => setMenuOpen(false)}
 					/>
 				))}
-				<OptionMenuItem className="mt-1 border-t border-border" onSelect={management.requestManagement}>{t("agentSelector.manage")}</OptionMenuItem>
+				<OptionMenuItem className="mt-1 border-t border-border" onSelect={management.requestManagement}>Manage agents…</OptionMenuItem>
 			</OptionMenuContent>
 		</OptionMenu>
 	);
@@ -213,7 +211,6 @@ function ReviewerHarnessOption({
 	persistHarness: string;
 	closeMenu: () => void;
 }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const catalogQuery = useQuery({
 		...agentModelsQueryOptions(resolvedHarness, hostId),
@@ -280,11 +277,11 @@ function ReviewerHarnessOption({
 			<OptionMenuSubContent className="w-[15rem]">
 				{(!isCurrentHarness || (!isCurrentDefaultSelection && !defaultModel)) && (
 					<OptionMenuItem onSelect={selectDefault}>
-						{t(catalog?.selectionMode === "mode" ? "settings.models.useAgentMode" : "settings.models.useAgentModel")}
+						{catalog?.selectionMode === "mode" ? "Use agent mode" : "Use agent model"}
 					</OptionMenuItem>
 				)}
 				{!catalogKnown ? (
-					<OptionMenuItem disabled>{t("common.loading", { defaultValue: "Loading…" })}</OptionMenuItem>
+					<OptionMenuItem disabled>Loading…</OptionMenuItem>
 				) : null}
 				{options.map((option) => {
 					const config = option.value === defaultModel ? {} : option.kind === "mode" ? { mode: option.value } : { model: option.value };

@@ -2,7 +2,6 @@ import { RemoteRenderFrame } from "../../../thin-client/renderer/RemoteRenderFra
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, FileText, Loader2, Maximize2, WrapText } from "@/components/app-icons";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import {
 	clampRenderHeight,
@@ -206,7 +205,6 @@ async function saveRenderAsArtifact(render: RenderRef): Promise<string> {
 
 /** The page's HTML as plain text. No highlighting: a page can run to 25 MiB. */
 function RenderSource({ path }: { path: string }) {
-	const { t } = useTranslation();
 	// undefined while loading, null when the fetch failed.
 	const [source, setSource] = useState<string | null>();
 	useEffect(() => {
@@ -228,7 +226,7 @@ function RenderSource({ path }: { path: string }) {
 	if (source === null) {
 		return (
 			<p role="alert" className="px-2 text-xs text-destructive">
-				{t("chat.render.sourceError")}
+				Could not load the page source.
 			</p>
 		);
 	}
@@ -239,11 +237,10 @@ function RenderSource({ path }: { path: string }) {
 
 /** Opens the artifact in the session's contextual Artifacts tab. */
 function OpenInPanelAction({ sessionId, path, onOpen }: { sessionId: string; path: string; onOpen: () => void }) {
-	const { t } = useTranslation();
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	return (
 		<RenderAction
-			label={t("chat.artifact.openInPanel")}
+			label="Open in Artifacts tab"
 			onClick={() => {
 				onOpen();
 				requestWorkspaceFileOpen(sessionId, path, undefined, "artifact");
@@ -256,7 +253,6 @@ function OpenInPanelAction({ sessionId, path, onOpen }: { sessionId: string; pat
 
 /** A render, or an HTML artifact, inline in its turn and expandable to a dialog sized to the page. */
 export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactRef }) {
-	const { t } = useTranslation();
 	const remoteHost = useChatRemoteHost();
 	const source = useChatRenderSource();
 	const render = "render" in props ? props.render : undefined;
@@ -294,23 +290,23 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 		saveRender(page)
 			.catch((error: unknown) => {
 				console.error("save render", error);
-				useUiStore.getState().showGlobalToast(t("chat.render.saveError"), undefined, "error");
+				useUiStore.getState().showGlobalToast("Could not save the page.", undefined, "error");
 			})
 			.finally(() => setSaving(false));
 	};
 	const saveArtifact = (target: RenderRef) => {
 		setSavingArtifact(true);
 		saveRenderAsArtifact(target)
-			.then((name) => useUiStore.getState().showGlobalToast(t("chat.render.savedAsArtifact", { name })))
+			.then((name) => useUiStore.getState().showGlobalToast(`Saved to artifacts: ${name}`))
 			.catch((error: unknown) => {
 				console.error("save render as artifact", error);
-				useUiStore.getState().showGlobalToast(t("chat.render.saveArtifactError"), undefined, "error");
+				useUiStore.getState().showGlobalToast("Could not save the page to artifacts.", undefined, "error");
 			})
 			.finally(() => setSavingArtifact(false));
 	};
 	const wrapAction = (
 		<RenderAction
-			label={t("chat.render.wrapContent")}
+			label="Wrap content"
 			aria-pressed={wrapContent}
 			className="aria-pressed:bg-muted"
 			onClick={() => setWrapContent((current) => !current)}
@@ -339,7 +335,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 			{"artifact" in props ? (
 				<div className="flex h-8 items-center gap-1.5 text-xs" data-testid="artifact-card-header">
 					<FileText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-					<span className="shrink-0 font-medium text-foreground">{t("chat.artifact.label")}</span>
+					<span className="shrink-0 font-medium text-foreground">Artifact</span>
 					<span className="min-w-0 flex-1 truncate text-muted-foreground">{page.title}</span>
 					{links && "artifact" in props ? (
 						<OpenInPanelAction sessionId={links.sessionId} path={props.artifact.path} onOpen={() => undefined} />
@@ -356,7 +352,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 				{wrapAction}
 
 				<RenderAction
-					label={t("chat.render.expand")}
+					label="Expand page"
 					onClick={() => {
 						setShowSource(false);
 						setExpanded(true);
@@ -382,7 +378,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 						<DialogTitle className="min-w-0 flex-1 truncate text-subtitle">{page.title}</DialogTitle>
 						{wrapAction}
 						<RenderAction
-							label={t("chat.render.viewSource")}
+							label="View source"
 							aria-pressed={showSource}
 							className="aria-pressed:bg-muted"
 							onClick={() => setShowSource((current) => !current)}
@@ -390,14 +386,14 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 							<Code2 className="size-3.5" />
 						</RenderAction>
 						<RenderAction
-							label={t("chat.render.save")}
+							label="Save page"
 							disabled={saving}
 							onClick={save}
 						>
 							<Download className="size-3.5" />
 						</RenderAction>
 						{render ? (
-							<RenderAction label={t("chat.render.saveAsArtifact")} disabled={savingArtifact} onClick={() => saveArtifact(render)}>
+							<RenderAction label="Save as artifact" disabled={savingArtifact} onClick={() => saveArtifact(render)}>
 								<FilePlus className="size-3.5" />
 							</RenderAction>
 						) : null}
@@ -407,7 +403,7 @@ export function RenderFrame(props: { render: RenderRef } | { artifact: ArtifactR
 
 						{opensStandalone ? (
 							<RenderAction
-								label={t("chat.render.openInBrowser")}
+								label="Open in external browser"
 								onClick={() => openStandalone((url) => window.open(url, "_blank", "noopener,noreferrer"))}
 							>
 								<ExternalLink className="size-3.5" />

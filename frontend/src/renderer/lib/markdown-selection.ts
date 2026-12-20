@@ -6,7 +6,7 @@ import { captureExcerptSnapshot } from "./chat-excerpt-snapshot";
 export function captureMarkdownSelection(body: HTMLElement, range: Range, content: string, path: string): FileCodeReference {
 	const { text, snapshot } = captureExcerptSnapshot(body, range, content);
 	const { start, end } = snapshot.sourceRange!;
-	if (!text.trim() || utf8Bytes(text) > 24 * 1024 || utf8Bytes(snapshot.rawText) > 24 * 1024) throw new Error("chat.draft.excerptTextLimit");
+	if (!text.trim() || utf8Bytes(text) > 24 * 1024 || utf8Bytes(snapshot.rawText) > 24 * 1024) throw new Error("Selected text exceeds 24 KiB. Select a smaller excerpt.");
 	const line = content.slice(0, start).split("\n").length;
 	const endLine = content.slice(0, end - 1).split("\n").length;
 	const rows = content.split("\n").slice(line - 1, endLine);

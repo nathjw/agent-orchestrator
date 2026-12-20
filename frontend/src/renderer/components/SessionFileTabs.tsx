@@ -1,5 +1,4 @@
 import { Copy, FolderOpen, SquareTerminal, X } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import type { SessionFileTabState } from "../lib/session-file-tabs";
@@ -59,14 +58,13 @@ export function SessionFileTab({
 	onClose: () => void;
 	path: string;
 }) {
-	const { t } = useTranslation();
 	const name = `${basename(path)}${sourceLabel ? ` · ${sourceLabel}` : ""}`;
 	// The close button takes the file icon's slot on hover, matching the other
 	// tabs. A dirty file keeps an always-visible dot in that slot; the dot swaps
 	// to the cross on hover.
 	const closeAction = (
 		<Pressable
-			aria-label={t("files.closeTab", { name })}
+			aria-label={`Close ${name}`}
 			className={terminalTabActionClassName}
 			onClick={(event) => {
 				event.stopPropagation();
@@ -124,13 +122,12 @@ export type FileTabMenuTarget = {
  * where this machine has no copy of the file. No file, no entries.
  */
 export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): MenuEntry[] {
-	const { t } = useTranslation();
 	const copyToClipboard = useCopyToClipboard();
 	const openArtifacts = useOpenSessionArtifacts();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const artifact = file?.source?.kind === "artifact";
 	const copyRelative: MenuEntry[] = file
-		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: t("tabMenu.copyRelativePath"), onSelect: () => copyToClipboard(file.path) }]
+		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: "Copy relative path", onSelect: () => copyToClipboard(file.path) }]
 		: [];
 	const pathEntries = useChatPathMenuEntries(file && !artifact ? file.path : undefined, {
 		scope: file ? { sessionId: file.sessionId, remote: file.remote } : undefined,
@@ -143,12 +140,12 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 		const showIn = (targetId: "file-manager" | "terminal", name: string) => {
 			// The menu unmounts on select, so report failure from the promise.
 			openArtifacts.mutateAsync({ sessionId, targetId, path }).catch((error: unknown) => {
-				showGlobalToast(t("artifacts.showIn", { name }), error instanceof Error ? error.message : undefined, "error");
+				showGlobalToast(`Show in ${name}`, error instanceof Error ? error.message : undefined, "error");
 			});
 		};
 		return [
-			{ kind: "item", id: "show-in-file-manager", disabled: remote, icon: <FolderOpen aria-hidden="true" />, label: t("artifacts.showIn", { name: fileManagerName() }), onSelect: () => showIn("file-manager", fileManagerName()) },
-			{ kind: "item", id: "show-in-terminal", disabled: remote, icon: <SquareTerminal aria-hidden="true" />, label: t("artifacts.showIn", { name: terminalName() }), onSelect: () => showIn("terminal", terminalName()) },
+			{ kind: "item", id: "show-in-file-manager", disabled: remote, icon: <FolderOpen aria-hidden="true" />, label: `Show in ${fileManagerName()}`, onSelect: () => showIn("file-manager", fileManagerName()) },
+			{ kind: "item", id: "show-in-terminal", disabled: remote, icon: <SquareTerminal aria-hidden="true" />, label: `Show in ${terminalName()}`, onSelect: () => showIn("terminal", terminalName()) },
 			{ kind: "separator", id: "artifact-sep" },
 			...copyRelative,
 		];

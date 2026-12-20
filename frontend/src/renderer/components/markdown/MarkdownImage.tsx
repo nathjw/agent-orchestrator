@@ -5,7 +5,6 @@ import { useContext, useState } from "react";
 import { MarkdownFileContext } from "./markdown-file-context";
 import { resolveMarkdownAssetPath, resolveArtifactImageSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { baseUrlForHost } from "../../lib/host-clients";
-import { useTranslation } from "react-i18next";
 import { ChatImageDialog } from "../chat/ChatImage";
 import { Pressable } from "../ui/pressable";
 
@@ -20,7 +19,6 @@ import { Pressable } from "../ui/pressable";
  * that reference actually has to offer here.
  */
 export function MarkdownImage({ src, alt, interactive = true }: { src?: string; alt?: string; interactive?: boolean }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const context = useContext(MarkdownFileContext);
 	// The failed URL rather than a boolean: a version bump hands us a new URL for
@@ -39,7 +37,7 @@ export function MarkdownImage({ src, alt, interactive = true }: { src?: string; 
 	if (!interactive) return image;
 	return <>
 		<Pressable
-			aria-label={alt ? t("chat.image.open", { name: alt }) : t("chat.image.openUnnamed")}
+			aria-label={alt ? `Open image: ${alt}` : "Open image"}
 			className="inline-block max-w-full cursor-zoom-in align-middle focus-visible:outline-2 focus-visible:outline-ring"
 			onClick={() => setOpen(true)}
 		>

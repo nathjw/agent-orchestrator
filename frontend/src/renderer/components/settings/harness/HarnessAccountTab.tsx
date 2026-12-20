@@ -1,7 +1,6 @@
 import { HarnessCostSetting } from "../../TaskCostLimit";
 import { BookOpen, Check, Copy, ExternalLink, LoaderCircle, LogOut } from "@/components/app-icons";
 import { useEffect, useRef, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { agentAccountProviderFor } from "../../../hooks/useAgentAccounts";
 import { type InstallJob } from "../../../lib/harness-installs";
 import type { TerminalSessionState } from "../../../hooks/useTerminalSession";
@@ -40,7 +39,6 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	onRetryAuth: () => void;
 	onTerminalState: (state: TerminalSessionState) => void;
 }) {
-	const { t } = useTranslation();
 	const { plan, job, isInstalled, authPlan, rowAuthWorkflow, authBusy, installMethod, availableMethods, failed } = details;
 	// The login panel held focus and its status line. Once it closes on a
 	// verified sign-in, say so here and hand focus to the account's login
@@ -61,7 +59,7 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	const progressAction = progress(details.progressLabel);
 	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled>
 		{rowAuthWorkflow && !["running", "verifying", "closing"].includes(rowAuthWorkflow.phase) ? null : <LoaderCircle className="animate-spin" aria-hidden="true" />}
-		{rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin") : rowAuthWorkflow?.action === "logout" ? t("settings.harness.logout") : details.isSetupAction ? t("settings.harness.setup") : t("settings.harness.login")}
+		{rowAuthWorkflow?.phase === "verifying" ? (rowAuthWorkflow.action === "logout" ? "Checking logout…" : "Checking…") : rowAuthWorkflow?.action === "logout" ? "Log out" : details.isSetupAction ? "Set up" : "Login"}
 	</Button>;
 	const installationAction = details.busy ? progressAction
 		: authBusy ? null
@@ -70,19 +68,19 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 				{/* One click installs the recommended method; after a failure the
 				    user can retry through another available method. */}
 				{failed && availableMethods.length > 1 ? <SettingsOptionMenu
-					aria-label={t("settings.harness.installMethod")}
+					aria-label="Installation method"
 					value={installMethod.id}
 					options={availableMethods.map((method) => ({ value: method.id, label: method.label }))}
 					onChange={onSelectMethod}
 					triggerClassName="h-8 w-fit"
 				/> : null}
 				<Button type="button" data-harness-primary-action="" size="default" className="min-w-20" onClick={() => onInstall(installMethod.id)}>
-					{failed ? t("settings.harness.retryInstall") : t("settings.harness.install")}
+					{failed ? "Retry install" : "Install"}
 				</Button>
 			</span> : !details.installationPending && plan?.command ? <Button type="button" size="default" variant="secondary" className="min-w-20" onClick={() => onCopyCommand(plan.command!)}>
-				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyCommand")}
+				{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{copied ? "Copied" : "Copy command"}
 			</Button> : !details.installationPending && plan?.documentationUrl ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={() => void aoBridge.app.openExternal(plan.documentationUrl)}>
-				<ExternalLink aria-hidden="true" />{t("settings.harness.installGuide")}
+				<ExternalLink aria-hidden="true" />Open installation guide
 			</Button> : null
 		)
 		: null;
@@ -90,25 +88,25 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 	const accountAction = authBusy ? authBusyAction
 		: details.busy ? null
 		: details.needsLogin || details.showSetup ? <Button type="button" data-harness-primary-action="" data-terminal-focus-handoff="true" size="default" className="min-w-20" disabled={!authPlan?.available || authWorkflowActive} onClick={onLogin}>
-			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? "settings.harness.setup" : details.authState?.error ? "settings.harness.retryLogin" : "settings.harness.login")}
+			{details.isDocumentationAction ? "View documentation" : details.isSetupAction ? "Set up" : details.authState?.error ? "Retry login" : "Login"}
 		</Button>
 		: details.canRelogin || canStartUnknownLogin ? <Button type="button" data-terminal-focus-handoff="true" size="default" variant="secondary" className="min-w-20" disabled={authWorkflowActive} onClick={onLogin}>
-			{t(details.isDocumentationAction ? "settings.harness.viewDocumentation" : details.isSetupAction ? details.canRelogin ? "settings.harness.openSetup" : "settings.harness.setup" : details.canRelogin ? "settings.harness.loginAgain" : "settings.harness.login")}
+			{details.isDocumentationAction ? "View documentation" : details.isSetupAction ? (details.canRelogin ? "Open setup" : "Set up") : details.canRelogin ? "Log in again" : "Login"}
 		</Button> : null;
 	return <div ref={rootRef} className="flex flex-col gap-6">
 		{/* Always mounted, so the change is announced. A bare live region, not
 		    role="status": the tab's own progress statuses stay the only ones. */}
-		<p aria-live="polite" data-signed-in-announcer="" className="sr-only">{showSignedIn ? t("settings.harness.loginUi.connected") : ""}</p>
-		<HarnessDetailGroup title={t("settings.harness.installation")}>
+		<p aria-live="polite" data-signed-in-announcer="" className="sr-only">{showSignedIn ? "Connected" : ""}</p>
+		<HarnessDetailGroup title="Installation">
 			<HarnessDetailRow
-				label={isInstalled ? t("settings.harness.installed")
-					: details.installationPending ? t("settings.harness.installationUnknown") : t("settings.harness.notInstalled")}
+				label={isInstalled ? "Installed"
+					: details.installationPending ? "Installation status unknown" : "Not installed"}
 				description={details.installNote}
 			>
 				{installationAction}
 			</HarnessDetailRow>
-			{job && (justFinished || showsInstallProgress(job)) ? <HarnessInstallProgress job={job} stage={stage} label={justFinished ? t("settings.harness.progress.done") : details.progressLabel} /> : null}
-			{isInstalled && details.updatedAt ? <HarnessDetailRow label={t("settings.harness.lastUpdated")}>
+			{job && (justFinished || showsInstallProgress(job)) ? <HarnessInstallProgress job={job} stage={stage} label={justFinished ? "Done" : details.progressLabel} /> : null}
+			{isInstalled && details.updatedAt ? <HarnessDetailRow label="Last updated">
 				<span className="text-xs text-settings-label"><HarnessTimestamp value={details.updatedAt} /></span>
 			</HarnessDetailRow> : null}
 		</HarnessDetailGroup>
@@ -116,15 +114,15 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		{isInstalled && details.manualOnly && plan?.reason ? <p className="-mt-3 text-xs text-settings-muted">{plan.reason}</p> : null}
 
 		{/* With accounts listed, the CLI's own login is a row there, not a card of its own. */}
-		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title={t("settings.harness.account")}>
+		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title="Account">
 			{!loginPanel && <HarnessDetailRow
-				label={authBusy && rowAuthWorkflow ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.logoutInProgress" : "settings.harness.loginInProgress")
+				label={authBusy && rowAuthWorkflow ? (rowAuthWorkflow.action === "logout" ? "Logging out…" : "Logging in…")
 					: !authBusy && details.authTone === "ok" ? <span className="inline-flex items-center gap-2"><HarnessStatusDot tone="ok" />{details.authSummary}</span>
 					: details.authSummary}
 				description={authBusy ? undefined : details.accountDescription}
 			>
 				{accountAction}
-				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />{t("settings.harness.logout")}</Button> : null}
+				{isInstalled && authPlan?.logoutCommand && authPlan.available && (details.authStatus === "authorized" || details.authStatus === "configured") ? <Button type="button" size="sm" variant="secondary" disabled={details.busy || authWorkflowActive} onClick={onLogout}><LogOut aria-hidden="true" />Log out</Button> : null}
 			</HarnessDetailRow>}
 			{loginPanel}
 		</HarnessDetailGroup> : null}
@@ -136,9 +134,9 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 			onSignIn: onLogin,
 			onLogout,
 		}} /> : null}
-		{accountProvider && loginPanel ? <HarnessDetailGroup title={t("settings.harness.account")}>{loginPanel}</HarnessDetailGroup> : null}
-		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">{t("settings.harness.loginUnconfirmedHint")}</p> : null}
-		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />{t("settings.harness.instructions")}</Button></div> : null}
+		{accountProvider && loginPanel ? <HarnessDetailGroup title="Account">{loginPanel}</HarnessDetailGroup> : null}
+		{details.loginUnconfirmed && !authBusy ? <p className="-mt-3 text-xs text-settings-muted">The CLI couldn't confirm this login with its provider. If updates or sessions fail with an authentication error, log out and log in again.</p> : null}
+		{authPlan?.action === "instructions" && authPlan.documentationUrl ? <div><Button type="button" size="sm" variant="secondary" onClick={() => void aoBridge.app.openExternal(authPlan.documentationUrl)}><BookOpen aria-hidden="true" />Instructions</Button></div> : null}
 		{rowAuthWorkflow ? <HarnessAuthTerminalPanel
 			workflow={rowAuthWorkflow}
 			hostId={hostId}
@@ -148,17 +146,17 @@ export function HarnessAccountTab({ details, hostId, authWorkflowActive, signedI
 		/> : null}
 
 		{details.rowError ? <p role="alert" className="text-xs text-error">{details.rowError}</p> : null}
-		{details.jobFailed && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button></div> : null}
+		{details.jobFailed && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={details.busy} onClick={onVerify}>Verify again</Button></div> : null}
 		{details.hasDiagnostics ? <div className="space-y-2">
 			<Button type="button" aria-expanded={diagnosticsExpanded} size="sm" variant="ghost" onClick={onToggleDiagnostics}>
-				{t(diagnosticsExpanded ? "settings.harness.hideDiagnostics" : "settings.harness.showDiagnostics")}
+				{diagnosticsExpanded ? "Hide diagnostics" : "Show diagnostics"}
 			</Button>
 			{diagnosticsExpanded ? <div data-harness-diagnostics="" className="rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) p-3 text-xs text-settings-muted">
-				{job?.method ? <p><span className="font-medium text-settings-label">{t("settings.harness.method")}:</span> {job.method}</p> : null}
-				{job?.expectedDestination ? <p className="break-all"><span className="font-medium text-settings-label">{t("settings.harness.expectedDestination")}:</span> {job.expectedDestination}</p> : null}
+				{job?.method ? <p><span className="font-medium text-settings-label">Method:</span> {job.method}</p> : null}
+				{job?.expectedDestination ? <p className="break-all"><span className="font-medium text-settings-label">Expected destination:</span> {job.expectedDestination}</p> : null}
 				{job?.error ? <p className="mt-2 whitespace-pre-wrap text-error">{job.error}</p> : null}
 				{job?.output ? <pre className="settings-thin-scrollbar mt-2 max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono">{job.output}</pre> : null}
-				<Button type="button" data-harness-copy-diagnostics="" className="mt-2" size="sm" variant="secondary" onClick={() => job && onCopyDiagnostics(job)}><Copy aria-hidden="true" />{t("settings.harness.copyDiagnostics")}</Button>
+				<Button type="button" data-harness-copy-diagnostics="" className="mt-2" size="sm" variant="secondary" onClick={() => job && onCopyDiagnostics(job)}><Copy aria-hidden="true" />Copy diagnostics</Button>
 			</div> : null}
 		</div> : null}
 	</div>;

@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { QueryClientContext, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { ChatFileReference, OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { CapturedFileAnnotation } from "./CapturedFileAnnotation";
 import { Button } from "../ui/button";
@@ -18,21 +17,20 @@ export function FileAnnotationPreview({ reference, index, onNavigate }: { refere
 	return <CapturedPreview reference={reference} index={index} />;
 }
 type FileAnnotationStatus =
- | "chat.fileAnnotationInvalid"
- | "chat.fileAnnotationCheckFailed"
- | "chat.fileAnnotationChanged"
- | "chat.fileAnnotationUnavailable"
- | "chat.fileAnnotationMoved"
- | "chat.fileAnnotationAmbiguous"
- | "chat.fileAnnotationTruncated";
+ | "Selection could not be validated. Remove it and add the selection again."
+ | "Source check failed. Try again later."
+ | "Source changed."
+ | "Source unavailable."
+ | "Source moved."
+ | "Selected code appears in more than one location."
+ | "Source navigation is unavailable for a truncated selection.";
 
 function CapturedPreview({ reference, index, status, onOpen, opening }: { reference: ChatFileReference; index?: number; status?: FileAnnotationStatus; onOpen?: () => void; opening?: boolean }) {
-	const { t } = useTranslation();
 	return (
 		<CapturedFileAnnotation reference={reference} index={index} onOpen={onOpen} opening={opening}>
 			{status ? (
 				<span className="block text-muted-foreground" role="status">
-					{t(status)} {t("chat.fileAnnotationCapturedPreview")}
+					{status} Showing captured selection.
 				</span>
 			) : null}
 		</CapturedFileAnnotation>
@@ -49,7 +47,6 @@ function ResolvedPreview({
 	context: NonNullable<React.ContextType<typeof FileAnnotationContext>>;
 	onNavigate?: () => void;
 }) {
-	const { t } = useTranslation();
 	const mounted = useRef(true);
 	const [opening, setOpening] = useState(false);
 	useEffect(() => {
@@ -105,21 +102,19 @@ function ResolvedPreview({
 							if (mounted.current) setOpening(false);
 						}
 					} : undefined}
-				status={
-					query.isError
-						? (invalid ? "chat.fileAnnotationInvalid" : "chat.fileAnnotationCheckFailed")
+				status={query.isError
+						? (invalid ? "Selection could not be validated. Remove it and add the selection again." : "Source check failed. Try again later.")
 						: state === "moved"
-							? "chat.fileAnnotationMoved"
+							? "Source moved."
 							: query.data?.reason === "ambiguous"
-								? "chat.fileAnnotationAmbiguous"
+								? "Selected code appears in more than one location."
 								: query.data?.reason === "truncated"
-									? "chat.fileAnnotationTruncated"
+									? "Source navigation is unavailable for a truncated selection."
 									: state === "changed"
-										? "chat.fileAnnotationChanged"
+										? "Source changed."
 										: state === "unavailable"
-											? "chat.fileAnnotationUnavailable"
-											: undefined
-				}
+											? "Source unavailable."
+											: undefined}
 			/>
 			{state === "unavailable" || (query.isError && !invalid) ? (
 				<Button
@@ -131,7 +126,7 @@ function ResolvedPreview({
 						void query.refetch();
 					}}
 				>
-					{t("chat.fileAnnotationRetry")}
+					Retry source check
 				</Button>
 			) : null}
 		</>

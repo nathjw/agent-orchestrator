@@ -1,6 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { Play } from "@/components/app-icons";
 import { aoBridge } from "../lib/bridge";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -28,7 +27,6 @@ export function ResumeAgentControl({
 	session: WorkspaceSession;
 	hostId?: string;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const canResume = useCanResumeAgent(session, hostId);
 	const resuming = useIsMutating({ mutationKey: ["resume-agent", hostId ?? "local", session.id] }) > 0;
@@ -48,8 +46,8 @@ export function ResumeAgentControl({
 				void aoBridge.notifications
 					.show({
 						id: `resume-agent-fallback:${hostId ?? "local"}:${session.id}:${Date.now()}`,
-						title: t("inspector.startedFromPrompt"),
-						body: t("inspector.resumeFallbackBody"),
+						title: "Started from saved prompt",
+						body: "The native agent session could not be resumed, so a new conversation was started from the saved prompt.",
 					})
 					.catch((err) => {
 						console.warn("Unable to show resume fallback notification", err);
@@ -72,7 +70,7 @@ export function ResumeAgentControl({
 				variant="secondary"
 			>
 				<Play className="size-icon-sm" aria-hidden="true" />
-				{t("inspector.resumeAgent")}
+				Resume agent
 			</Button>
 			{error ? (
 				<p className="mt-2 text-xs leading-normal text-error" role="status">

@@ -1,12 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { ChatFileReference } from "../../../shared/chat-file-reference";
 import { fileReferencePreview } from "../../../shared/chat-file-reference";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
 
 export function CapturedFileAnnotation({ reference, index, children, onOpen, opening = false }: { reference: ChatFileReference; index?: number; children?: ReactNode; onOpen?: () => void; opening?: boolean }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const [wrappedOverflow, setWrappedOverflow] = useState(false);
 	const previewRef = useRef<HTMLPreElement>(null);
@@ -58,11 +56,11 @@ export function CapturedFileAnnotation({ reference, index, children, onOpen, ope
 			open();
 		}}
 	>
-		{onOpen ? <Pressable className={`${headerClass} w-full`} title={reference.path} aria-label={`${t("chat.fileAnnotationOpenFile")}: ${reference.path} · ${location}`} disabled={opening} onClick={event => { if (event.detail === 0) dragged.current = false; open(); }}>{header}</Pressable>
+		{onOpen ? <Pressable className={`${headerClass} w-full`} title={reference.path} aria-label={`Open file: ${reference.path} · ${location}`} disabled={opening} onClick={event => { if (event.detail === 0) dragged.current = false; open(); }}>{header}</Pressable>
 			: <div className={headerClass} title={reference.path}>{header}</div>}
 		<pre ref={previewRef} id={previewId} className={`whitespace-pre-wrap break-words text-xs leading-5 select-text ${expanded ? "" : "line-clamp-6"}`}>{expanded ? full : shortened + (clipped ? "…" : "")}</pre>
-		{clipped || wrappedOverflow ? <Button type="button" variant="link" className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button> : null}
-		{reference.truncated ? <span className="block text-muted-foreground">{t("chat.capturedSelectionTruncated")}</span> : null}
+		{clipped || wrappedOverflow ? <Button type="button" variant="link" className="mt-1 text-xs text-muted-foreground" aria-expanded={expanded} aria-controls={previewId} onClick={() => setExpanded(value => !value)}>{expanded ? "Show less" : "Show more"}</Button> : null}
+		{reference.truncated ? <span className="block text-muted-foreground">Captured selection truncated</span> : null}
 		{reference.comment ? <p className="mt-2 whitespace-pre-wrap text-xs">{reference.comment}</p> : null}
 		{children}
 	</div>;

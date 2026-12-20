@@ -7,7 +7,6 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { Slot } from "radix-ui";
-import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
@@ -165,7 +164,6 @@ function Sidebar({
 	collapsible?: "offcanvas" | "icon" | "none";
 	resizeScopeRef?: React.RefObject<HTMLDivElement | null>;
 }) {
-	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
 	const { isMobile, state, openMobile, setOpenMobile, isReady } = useSidebar();
 	const gapRef = React.useRef<HTMLDivElement>(null);
@@ -200,8 +198,8 @@ function Sidebar({
 					side={side}
 				>
 					<SheetHeader className="sr-only">
-						<SheetTitle>{t("common.sidebar")}</SheetTitle>
-						<SheetDescription>{t("common.sidebarDescription")}</SheetDescription>
+						<SheetTitle>Sidebar</SheetTitle>
+						<SheetDescription>Displays the mobile sidebar.</SheetDescription>
 					</SheetHeader>
 					<div className="flex h-full w-full flex-col">{children}</div>
 				</SheetContent>
@@ -295,7 +293,6 @@ function Sidebar({
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-	const { t } = useTranslation();
 	const { toggleSidebar } = useSidebar();
 
 	return (
@@ -312,20 +309,19 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 			{...props}
 		>
 			<PanelLeftIcon />
-			<span className="sr-only">{t("shortcut.toggle-sidebar")}</span>
+			<span className="sr-only">Toggle sidebar</span>
 		</Button>
 	);
 }
 
 function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
-	const { t } = useTranslation();
 	const { toggleSidebar } = useSidebar();
 
 	return (
 		<Pressable
 			data-sidebar="rail"
 			data-slot="sidebar-rail"
-			aria-label={t("shortcut.toggle-sidebar")}
+			aria-label="Toggle sidebar"
 			tabIndex={-1}
 			onClick={toggleSidebar}
 			className={cn(

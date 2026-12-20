@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 
@@ -21,7 +20,6 @@ export function NativeModePicker({
 	menuClassName,
 	onModeChange,
 }: NativeModePickerProps) {
-	const { t } = useTranslation();
 	const options = models.filter((item) => isConcreteModelID(item.id)).map((item) => ({
 		value: item.id,
 		label: modelChoiceLabel(item),
@@ -29,13 +27,13 @@ export function NativeModePicker({
 	const explicitMode = isConcreteModelID(mode) ? mode : "";
 	const defaultMode = models.find((item) => item.isDefault && isConcreteModelID(item.id))?.id || "";
 	const effectiveMode = explicitMode || defaultMode;
-	const visibleModeLabel = options.find((option) => option.value === effectiveMode)?.label ?? (explicitMode || t("settings.models.modeNotReported"));
+	const visibleModeLabel = options.find((option) => option.value === effectiveMode)?.label ?? (explicitMode || "Mode not reported");
 	const action = explicitMode && !defaultMode && showFollowAgentAction
-		? { label: t("settings.models.useAgentMode"), onSelect: () => onModeChange("") }
+		? { label: "Use agent mode", onSelect: () => onModeChange("") }
 		: undefined;
 	return (
 		<SettingsOptionMenu
-			aria-label={t("newTask.model")}
+			aria-label="Model"
 			value={effectiveMode}
 			options={options}
 			action={action}

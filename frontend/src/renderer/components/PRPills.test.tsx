@@ -33,12 +33,12 @@ describe("PR pills", () => {
 	});
 
 	it("dots the one fact that matters, the blocker before the review before readiness", () => {
-		expect(prStatusDot(pr(1, { mergeability: { state: "conflicting", reasons: [], prUrl: "", conflictFiles: [] }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } })).labelKey).toBe("pr.card.mergeConflict");
-		expect(prStatusDot(pr(2, { ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } })).labelKey).toBe("pr.card.checksFailing");
-		expect(prStatusDot(pr(3, { review: { decision: "changes_requested", hasUnresolvedHumanComments: false, unresolvedBy: [] } })).labelKey).toBe("pr.review.changesRequested");
-		expect(prStatusDot(pr(4)).labelKey).toBe("pr.card.readyToMerge");
-		expect(prStatusDot(pr(5, { ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [] } }))).toMatchObject({ labelKey: "pr.card.checksPending", breathe: true });
-		expect(prStatusDot(pr(6, { state: "merged" })).labelKey).toBe("pr.state.merged");
+		expect(prStatusDot(pr(1, { mergeability: { state: "conflicting", reasons: [], prUrl: "", conflictFiles: [] }, ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } })).label).toBe("Merge conflict");
+		expect(prStatusDot(pr(2, { ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [] } })).label).toBe("Checks failing");
+		expect(prStatusDot(pr(3, { review: { decision: "changes_requested", hasUnresolvedHumanComments: false, unresolvedBy: [] } })).label).toBe("Changes requested");
+		expect(prStatusDot(pr(4)).label).toBe("Ready to merge");
+		expect(prStatusDot(pr(5, { ci: { autoInjectCI: true, state: "pending", failingChecks: [], checks: [] } }))).toMatchObject({ label: "Checks running", breathe: true });
+		expect(prStatusDot(pr(6, { state: "merged" })).label).toBe("merged");
 	});
 
 	it("names a PR in another repository by its short name, which gives way before it can cover the earlier menu", () => {

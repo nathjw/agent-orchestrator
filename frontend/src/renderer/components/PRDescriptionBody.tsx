@@ -1,6 +1,5 @@
 import { ImageIcon } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -30,11 +29,10 @@ const readingClass = cn(
  * load shrinks to its name; the gallery says why and links to the original.
  */
 function InlineImage({ alt, onOpen, src }: { alt?: string; onOpen: () => void; src: string }) {
-	const { t } = useTranslation();
 	const [failed, setFailed] = useState(false);
-	const name = alt?.trim() || t("pr.description.image");
+	const name = alt?.trim() || "Image";
 	return (
-		<button aria-label={t("pr.description.openImage", { name })} className={cn("my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
+		<button aria-label={`Open image: ${name}`} className={cn("my-1 max-w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60", failed ? "inline-flex items-center gap-1 border border-border bg-muted/40 px-1.5 py-0.5 align-middle text-xs text-muted-foreground hover:text-foreground" : "inline-block")} onClick={onOpen} type="button">
 			{failed ? <><ImageIcon aria-hidden="true" className="size-icon-2xs shrink-0" />{name}</> : <img alt={alt ?? ""} className="max-w-full rounded-md border border-border" onError={() => setFailed(true)} src={src} />}
 		</button>
 	);
@@ -50,7 +48,6 @@ export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
 	detailsFailed?: boolean;
 	pr: SessionPRSummary;
 }) {
-	const { t } = useTranslation();
 	const [imageIndex, setImageIndex] = useState<number | null>(null);
 	const markdown = descriptionMarkdown(pr);
 	const { images } = useMemo(() => descriptionMedia(markdown), [markdown]);
@@ -68,9 +65,9 @@ export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
 	let empty: string | undefined;
 	if (!pr.detailsObservedAt) {
 		// Only the local GitHub observer fetches details; elsewhere they never arrive.
-		empty = detailsFailed ? t("pr.description.unavailable") : pr.provider === "github" && !cloud ? t("pr.description.pending") : t("pr.description.unsupported");
+		empty = detailsFailed ? "Couldn't load this PR's details." : pr.provider === "github" && !cloud ? "Details load on the next sync." : "Not available for this pull request yet.";
 	} else if (!markdown) {
-		empty = t("pr.description.none");
+		empty = "No description.";
 	}
 
 	return (
@@ -81,7 +78,7 @@ export function PRDescriptionBody({ cloud, detailsFailed, pr }: {
 					<ReactMarkdown components={components} remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
 				</div>
 			)}
-			{pr.descriptionTruncated ? <p className="mt-4 text-xs text-passive">{t("pr.description.truncated")}</p> : null}
+			{pr.descriptionTruncated ? <p className="mt-4 text-xs text-passive">The description is shortened.</p> : null}
 			<PRImageGallery images={images} index={imageIndex} onIndexChange={setImageIndex} />
 		</div>
 	);

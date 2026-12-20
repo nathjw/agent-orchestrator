@@ -1,6 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { formatFileAnnotationMessages } from "../../shared/file-annotations";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
@@ -15,7 +14,6 @@ type UseFileAnnotationOptions = {
 
 export function useFileAnnotation(sessionId: string, options: UseFileAnnotationOptions = {}): FileAnnotationModel {
 	const { hostId, source } = options;
-	const { t } = useTranslation();
 	// The ref is the source of truth so a draft handed over on blur is already
 	// there when the click that caused the blur opens or sends a comment.
 	const entriesRef = useRef<AnnotationEntry[]>([]);
@@ -105,7 +103,7 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 			params: { path: { sessionId } },
 			body: { message, userAuthored: true },
 		});
-		if (responseError) throw apiErrorException(responseError, t("files.feedbackError"));
+		if (responseError) throw apiErrorException(responseError, "Unable to send feedback");
 	};
 	const submit = async (target?: ActiveFileAnnotationTarget, text?: string) => {
 		if (statusRef.current === "sending") return;
@@ -138,7 +136,7 @@ export function useFileAnnotation(sessionId: string, options: UseFileAnnotationO
 			const deliveredKeys = new Set(pending.slice(0, delivered).map((entry) => fileAnnotationKey(entry.target)));
 			if (deliveredKeys.size > 0) commitEntries(entriesRef.current.filter((entry) => !deliveredKeys.has(fileAnnotationKey(entry.target))));
 			activeKeysRef.current = new Set([...activeKeysRef.current].filter((key) => !deliveredKeys.has(key)));
-			commitStatus("error", apiErrorMessage(submitError, t("files.feedbackError")));
+			commitStatus("error", apiErrorMessage(submitError, "Unable to send feedback"));
 		}
 	};
 	const statusFor = (target: ActiveFileAnnotationTarget): FileAnnotationStatus =>

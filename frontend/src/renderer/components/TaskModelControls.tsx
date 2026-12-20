@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { TaskComposerEffortControl, TaskComposerModelControl } from "@aoagents/product-ui";
 import { agentModelDisplayLabel } from "../lib/agent-model-choices";
 import { fallbackEffort } from "../lib/effort";
@@ -58,7 +57,6 @@ export function TaskModelPicker({
 	/** Where the listed models come from. */
 	footer?: ReactNode;
 }) {
-	const { t } = useTranslation();
 
 	// Keep the no-agent placeholder until there is an agent to configure.
 	if (agentId === "") {
@@ -66,9 +64,9 @@ export function TaskModelPicker({
 			<span
 				className={`${MENU_TRIGGER_CHROME} composer-chip composer-toolbar-option pointer-events-none w-fit cursor-not-allowed justify-start opacity-50`}
 				aria-disabled="true"
-				aria-label={t("newTask.model")}
+				aria-label="Model"
 			>
-				<span className="truncate text-settings-muted">{t("newTask.selectAgent")}</span>
+				<span className="truncate text-settings-muted">Select agent</span>
 			</span>
 		);
 	}
@@ -88,7 +86,7 @@ export function TaskModelPicker({
 	}
 
 	const displayModels = (catalog?.models ?? []).map((item) => {
-		if (item.id === "auto") return { ...item, label: t("settings.models.autoRouteLabel") };
+		if (item.id === "auto") return { ...item, label: "Auto" };
 		return { ...item, label: agentModelDisplayLabel(agentId, item.label) };
 	});
 	const selectCatalogModel = (nextModel: string) => {
@@ -99,7 +97,7 @@ export function TaskModelPicker({
 		<AgentModelCombobox
 			hostId={hostId}
 			key={agentId}
-			aria-label={t("newTask.model")}
+			aria-label="Model"
 			value={value}
 			models={displayModels}
 			customModelEntry={catalog?.customModelEntry === "configured" ? "configured" : "none"}
@@ -129,7 +127,6 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 	onValidityChange: (valid: boolean) => void;
 	onRefresh: () => Promise<void>;
 }) {
-	const { t } = useTranslation();
 	const { catalog, value, effort, onEffortChange } = props;
 	const models = catalog?.models;
 	const selectedModel = value || models?.find((item) => item.isDefault)?.id || "";
@@ -148,7 +145,7 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 				}}
 				onModeChange={(next) => { props.onModeChange(next); props.onModelChange(""); onEffortChange(""); }}
 			/>
-			<TaskEffortPicker id={`${props.id}-effort`} label={t("settings.models.effort")} disabled={props.disabled}
+			<TaskEffortPicker id={`${props.id}-effort`} label="Effort" disabled={props.disabled}
 				options={options}
 				value={effort || fallbackEffort(options, selected?.defaultEffort) || ""}
 				defaultEffort={selected?.defaultEffort}
@@ -161,6 +158,6 @@ export function TaskModelSelection(props: TaskComposerModelControl & {
 				}}
 			/>
 		</div>
-		{invalidEffort ? <p role="alert" className="text-xs text-warning">{t("settings.models.unsupportedTuning", { role: "" })}</p> : null}
+		{invalidEffort ? <p role="alert" className="text-xs text-warning">{`model tuning is no longer supported by the selected model. Choose a supported value before saving.`}</p> : null}
 	</>;
 }

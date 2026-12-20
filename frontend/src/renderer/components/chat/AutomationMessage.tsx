@@ -33,9 +33,7 @@ import {
 	type AppIcon,
 } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
-import { Trans, useTranslation } from "react-i18next";
 import { parseBrowserAnnotationMessage, type ParsedBrowserAnnotationMessage } from "../../../shared/browser-annotations";
-import type { MessageKey } from "../../i18n/messages";
 import { GITHUB_HTML_REHYPE_NO_IMAGES } from "../../lib/github-html";
 import { cn } from "../../lib/utils";
 import type { SessionGitActionKind } from "../../stores/session-git-action-store";
@@ -84,7 +82,7 @@ type ReviewFeedbackEvent = Extract<Automation, { kind: "reviewComments" | "chang
 // `PR #12 "title" (source → target)`, as lifecycle's prIdentity writes it.
 const PR_IDENTITY = /PR #(\d+)(?: ("(?:[^"\\\n]|\\.)*"))?(?: \([^\n]*? → [^\n]*?\))?/;
 const PR_LINE = /\nPR: (\S+)\s*$/;
-// A GitHub or GitLab login, or the daemon's stand-in. Never markup: it is interpolated into a translation.
+// A GitHub or GitLab login, or the daemon's stand-in.
 const LOGIN = String.raw`[\w.-]+(?:\[bot\])?|unknown reviewer`;
 
 function pullRequest(text: string, url?: string): PullRequestRef | undefined {
@@ -263,7 +261,6 @@ function fileFeedback(block: string): FileFeedback | null {
 	};
 }
 
-
 function readUserAction(text: string): Automation | null {
 	if (text.startsWith("The user left inline feedback while reviewing a file in AO and asked for a change.\n")) {
 		const comment = fileFeedback(text.slice(text.indexOf("\n\n") + 2).replace(/\n\nApply this feedback in the current workspace\.[^\n]*$/, ""));
@@ -360,7 +357,6 @@ export function steeredBrowserFeedback(activity: ConversationActivity): ParsedBr
  * the card it had while queued instead of exposing the agent-facing transport.
  */
 export function SteeredBrowserFeedback({ annotations }: { annotations: ParsedBrowserAnnotationMessage }) {
-	const { t } = useTranslation();
 	return (
 		<div className="flex flex-col items-end gap-1" data-testid="steered-browser-feedback">
 			<div className={cn(humanBubbleClass(), "min-w-0")}>
@@ -368,7 +364,7 @@ export function SteeredBrowserFeedback({ annotations }: { annotations: ParsedBro
 			</div>
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
 				<CornerDownRight aria-hidden="true" className="size-3" />
-				{t("chat.automation.steered")}
+				Steered
 			</span>
 		</div>
 	);
@@ -412,7 +408,6 @@ function FileChip({ path, line, end }: { path: string; line?: number; end?: numb
 }
 
 function FileFeedbackBody({ comments }: { comments: readonly FileFeedback[] }) {
-	const { t } = useTranslation();
 	return (
 		<div className="flex min-w-0 flex-col gap-3">
 			{comments.map((comment, index) => (
@@ -423,7 +418,7 @@ function FileFeedbackBody({ comments }: { comments: readonly FileFeedback[] }) {
 							{comment.code ?? comment.quote}
 						</p>
 					) : comment.wholeFile ? (
-						<p className="mt-1 text-xs text-muted-foreground">{t("chat.automation.entireFile")}</p>
+						<p className="mt-1 text-xs text-muted-foreground">Entire file</p>
 					) : null}
 					{comment.feedback ? <p className="mt-1.5 whitespace-pre-wrap">{comment.feedback}</p> : null}
 				</div>
@@ -432,24 +427,23 @@ function FileFeedbackBody({ comments }: { comments: readonly FileFeedback[] }) {
 	);
 }
 
-const GIT_ACTIONS: Record<SessionGitActionKind, { icon: AppIcon; label: MessageKey }> = {
-	createPR: { icon: GitPullRequest, label: "inspector.git.createPR" },
-	createDraftPR: { icon: GitPullRequestDraft, label: "inspector.git.createDraftPR" },
-	commit: { icon: GitCommitHorizontal, label: "inspector.git.commit" },
-	commitPush: { icon: GitCommitHorizontal, label: "inspector.git.commitAndPush" },
-	push: { icon: ArrowUpFromLine, label: "inspector.git.push" },
-	updateBase: { icon: RefreshCw, label: "inspector.git.updateFromBase" },
-	resolveConflicts: { icon: GitMerge, label: "inspector.git.resolveConflicts" },
+const GIT_ACTIONS: Record<SessionGitActionKind, { icon: AppIcon; label: string }> = {
+	createPR: { icon: GitPullRequest, label: "Create PR" },
+	createDraftPR: { icon: GitPullRequestDraft, label: "Create draft PR" },
+	commit: { icon: GitCommitHorizontal, label: "Commit" },
+	commitPush: { icon: GitCommitHorizontal, label: "Commit & push" },
+	push: { icon: ArrowUpFromLine, label: "Push" },
+	updateBase: { icon: RefreshCw, label: "Update from" },
+	resolveConflicts: { icon: GitMerge, label: "Resolve conflicts" },
 };
 
 function GitActionBody({ action, base, prNumber, files }: { action: SessionGitActionKind; base?: string; prNumber?: number; files?: readonly string[] }) {
-	const { t } = useTranslation();
 	const { icon: Icon, label } = GIT_ACTIONS[action];
 	return (
 		<>
 			<span className="inline-flex min-w-0 items-center gap-2">
 				<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-				<span>{t(label, { base: base ?? "main" })}</span>
+				<span>{action === "updateBase" ? `${label} ${base ?? "main"}` : label}</span>
 				{prNumber ? <span className="shrink-0 font-mono text-xs text-muted-foreground">#{prNumber}</span> : null}
 				{base && action !== "updateBase" ? (
 					<>
@@ -468,7 +462,6 @@ function GitActionBody({ action, base, prNumber, files }: { action: SessionGitAc
 }
 
 function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnotationMessage }) {
-	const { t } = useTranslation();
 	return (
 		<>
 			<span className={chip} title={annotations.pageUrl || annotations.pageTitle}>
@@ -480,7 +473,7 @@ function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnota
 					<li key={item.number} className="flex min-w-0 items-baseline gap-2">
 						<span className="shrink-0 text-xs tabular-nums text-muted-foreground">{item.number}</span>
 						<span className="min-w-0">
-							<span>{item.comment || t("chat.automation.visualChanges", { count: item.changes.length })}</span>
+							<span>{item.comment || (item.changes.length === 1 ? `${item.changes.length} visual change` : `${item.changes.length} visual changes`)}</span>
 							{item.target ? <span className="ml-1.5 text-xs text-muted-foreground">{item.target}</span> : null}
 							{item.text ? <span className="ml-1.5 text-xs text-muted-foreground">{item.text}</span> : null}
 						</span>
@@ -488,25 +481,24 @@ function BrowserFeedbackBody({ annotations }: { annotations: ParsedBrowserAnnota
 				))}
 			</ol>
 			{annotations.screenshotCount > 0 ? (
-				<p className="mt-1.5 text-xs text-muted-foreground">{t("chat.automation.screenshots", { count: annotations.screenshotCount })}</p>
+				<p className="mt-1.5 text-xs text-muted-foreground">{annotations.screenshotCount === 1 ? `${annotations.screenshotCount} reference screenshot` : `${annotations.screenshotCount} reference screenshots`}</p>
 			) : null}
 		</>
 	);
 }
 
-const NOTICES: Record<AutomationNotice, { icon: AppIcon; label: MessageKey }> = {
-	orchestratorReplaced: { icon: RefreshCw, label: "chat.automation.orchestratorReplaced" },
-	contextCarried: { icon: ArrowLeftRight, label: "chat.automation.contextCarried" },
-	reviewTask: { icon: ClipboardCheck, label: "chat.automation.reviewTask" },
+const NOTICES: Record<AutomationNotice, { icon: AppIcon; label: string }> = {
+	orchestratorReplaced: { icon: RefreshCw, label: "The orchestrator agent is being replaced. A fresh one takes over in a new workspace." },
+	contextCarried: { icon: ArrowLeftRight, label: "Context carried over from the previous agent" },
+	reviewTask: { icon: ClipboardCheck, label: "Review task assigned." },
 };
 
 function NoticeLine({ notice }: { notice: AutomationNotice }) {
-	const { t } = useTranslation();
 	const { icon: Icon, label } = NOTICES[notice];
 	return (
 		<p className="flex min-h-7 min-w-0 items-center gap-2 text-xs text-muted-foreground" data-testid="automation-notice">
 			<Icon aria-hidden="true" className="size-3.5 shrink-0" />
-			<span className="min-w-0">{t(label)}</span>
+			<span className="min-w-0">{label}</span>
 		</p>
 	);
 }
@@ -540,23 +532,16 @@ const GITHUB_HTML = GITHUB_HTML_REHYPE_NO_IMAGES;
 
 /** What GitHub reported on the session's PR, in the PR glyph tinted by what it means. */
 function PullRequestEvent({ automation }: { automation: PullRequestAutomation }) {
-	const { t, i18n } = useTranslation();
 	const { pr } = automation;
-	const components = {
-		strong: <span className="font-medium text-foreground" />,
-		pr: <ForgeLink url={pr.url} className="font-medium text-foreground" />,
-	};
-	// A narrow key keeps Trans's typing tractable; the full MessageKey union is too complex for it (TS2590).
-	const lead = (key: `chat.automation.${"ciFailing" | "reviewComment" | "changesRequested" | "mergeConflict" | "reviewSnapshot"}`, author?: string) => (
-		<Trans t={t} i18nKey={key} values={{ number: pr.number, author }} components={components} />
-	);
+	const link = <ForgeLink url={pr.url} className="font-medium text-foreground">#{pr.number}</ForgeLink>;
+	const strong = (text: string) => <span className="font-medium text-foreground">{text}</span>;
 	let tone = "text-status-in-review";
 	let heading: ReactNode;
 	let detail: ReactNode = null;
 	switch (automation.kind) {
 		case "ciFailing":
 			tone = "text-status-exited";
-			heading = lead("chat.automation.ciFailing");
+			heading = <>{strong("CI failing")} on {link}</>;
 			detail = (
 				<ul className="flex flex-col gap-1">
 					{automation.checks.map((check, index) => <FailedCheckLine key={index} check={check} />)}
@@ -565,7 +550,7 @@ function PullRequestEvent({ automation }: { automation: PullRequestAutomation })
 			break;
 		case "reviewComments": {
 			const authors = [...new Set(automation.comments.map((comment) => `@${comment.author}`))];
-			heading = lead("chat.automation.reviewComment", new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(authors));
+			heading = <>{strong(new Intl.ListFormat("en", { type: "conjunction" }).format(authors))} commented on {link}</>;
 			detail = automation.comments.map((comment, index) => (
 				<div key={index} className="min-w-0">
 					{comment.path || authors.length > 1 ? (
@@ -583,11 +568,11 @@ function PullRequestEvent({ automation }: { automation: PullRequestAutomation })
 			break;
 		}
 		case "reviewSnapshot":
-			heading = lead("chat.automation.reviewSnapshot");
+			heading = <>Review feedback on {link}</>;
 			detail = <Folded watch={automation.body}><ChatMarkdown text={automation.body} safeOrigin rehypePlugins={GITHUB_HTML} /></Folded>;
 			break;
 		case "changesRequested":
-			heading = lead("chat.automation.changesRequested", automation.author ? `@${automation.author}` : t("chat.automation.aoReviewer"));
+			heading = <>{strong(automation.author ? `@${automation.author}` : "Built-in reviewer")} requested changes on {link}</>;
 			detail = automation.body ? (
 				<Folded watch={automation.body}>
 					<ChatMarkdown text={automation.body} safeOrigin rehypePlugins={GITHUB_HTML} />
@@ -597,7 +582,7 @@ function PullRequestEvent({ automation }: { automation: PullRequestAutomation })
 		case "mergeConflict":
 			// The PR cannot merge until the agent rebases: a failure, like failing CI.
 			tone = "text-status-exited";
-			heading = lead("chat.automation.mergeConflict");
+			heading = <>{strong("Merge conflicts")} on {link}</>;
 			break;
 	}
 	return (
@@ -615,7 +600,6 @@ function PullRequestEvent({ automation }: { automation: PullRequestAutomation })
 }
 
 function FailedCheckLine({ check }: { check: FailedCheck }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	return (
 		<li className="min-w-0 text-xs">
@@ -630,7 +614,7 @@ function FailedCheckLine({ check }: { check: FailedCheck }) {
 						onClick={() => setOpen((current) => !current)}
 						className="ml-1 shrink-0 rounded font-medium text-muted-foreground transition-colors hover:text-foreground"
 					>
-						{t(open ? "chat.automation.hideLog" : "chat.automation.showLog")}
+						{open ? "Hide log" : "Show log"}
 					</Pressable>
 				) : null}
 			</div>

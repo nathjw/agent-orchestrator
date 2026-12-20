@@ -10,7 +10,7 @@ const bannedImportPatterns = [
 	/(^|\/)(api|api-client|generated|schema)(\/|$|\.)/,
 	/(^|\/)(electron|bridge)(\/|$)/,
 	/(^|\/)hooks?(\/|$)/,
-	/(^|\/)(i18n|stores?|telemetry)(\/|$)/,
+	/(^|\/)(stores?|telemetry)(\/|$)/,
 ];
 const allowedExternalImports = new Set(["clsx", "motion/react", "react", "tailwind-merge"]);
 

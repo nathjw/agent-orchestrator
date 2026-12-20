@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPRReference, SessionPRSummary } from "../../renderer/hooks/useSessionScmSummary";
 import { prStackQueryKey } from "../../renderer/hooks/usePRStack";
 import { noPRDetails, prDisplayKey } from "../../renderer/lib/pr-display";
-import { appI18n } from "../../renderer/i18n";
 import type { PRStack } from "../../renderer/lib/pr-stack";
 import { TaskPRStacks } from "./TaskPRStacks";
 import { BOARD_STACK_REFRESH_MS, groupTaskPRs, useTaskPRStacks } from "./task-pr-stacks";
@@ -141,15 +140,12 @@ describe("task stack presentation", () => {
 		render(<TaskPRStacks compact groups={groupTaskPRs([current], [read(stack([pr(1), pr(2)]))])} />);
 		expect(screen.getByRole("link", { name: "acme/repo #1 Change 1, merged" })).toBeVisible();
 	});
-	it("localizes stack labels and accessible comment counts", async () => {
-		await appI18n.changeLanguage("de");
-		try {
-			const other = pr(9, { review: { decision: "none", hasUnresolvedHumanComments: true, unresolvedBy: [{ reviewerId: "ada", count: 3, links: [], isBot: false }] } });
-			render(<TaskPRStacks compact groups={groupTaskPRs([pr(1), other], [read(stack([pr(1), pr(2)]))])} />);
-			expect(screen.getByRole("list", { name: "Merge-Reihenfolge von Stack #7" })).toBeVisible();
-			expect(screen.getByText("Andere PRs")).toBeVisible();
-			expect(screen.getByRole("link", { name: "Kommentare zu PR #9: 3" })).toBeVisible();
-		} finally { await appI18n.changeLanguage("en"); }
+	it("shows stack labels and accessible comment counts", () => {
+		const other = pr(9, { review: { decision: "none", hasUnresolvedHumanComments: true, unresolvedBy: [{ reviewerId: "ada", count: 3, links: [], isBot: false }] } });
+		render(<TaskPRStacks compact groups={groupTaskPRs([pr(1), other], [read(stack([pr(1), pr(2)]))])} />);
+		expect(screen.getByRole("list", { name: "Stack #7 merge order" })).toBeVisible();
+		expect(screen.getByText("Other PRs")).toBeVisible();
+		expect(screen.getByRole("link", { name: "Comments on PR #9: 3" })).toBeVisible();
 	});
 });
 

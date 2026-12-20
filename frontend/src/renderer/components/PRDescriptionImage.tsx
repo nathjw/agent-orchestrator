@@ -1,6 +1,5 @@
 import { ArrowUpRight, ImageIcon, X } from "lucide-react";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
@@ -40,10 +39,9 @@ export function linksOnlyImages(node: LinkNode): boolean {
  * browser (attachments on a private repository).
  */
 export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const [failed, setFailed] = useState(false);
-	const name = alt?.trim() || t("pr.description.image");
+	const name = alt?.trim() || "Image";
 	if (!isWebImageUrl(src)) {
 		return (
 			<span className="inline-flex max-w-full items-center gap-1 align-middle text-passive">
@@ -55,7 +53,7 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 	return (
 		<Dialog open={open} onOpenChange={(next) => { setOpen(next); if (next) setFailed(false); }}>
 			<button
-				aria-label={t("pr.description.openImage", { name })}
+				aria-label={`Open image: ${name}`}
 				className={cn(
 					"inline-flex max-w-full items-center gap-1 rounded-sm border border-border/60 bg-muted/40 px-1.5 py-px align-middle text-xs text-muted-foreground",
 					"transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
@@ -74,22 +72,22 @@ export function PRDescriptionImage({ alt, src }: { alt?: string; src?: string })
 				>
 					<header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-3">
 						<DialogTitle className="min-w-0 flex-1 truncate text-heading-sm">{name}</DialogTitle>
-						<DialogDescription className="sr-only">{t("pr.description.imageFromDescription")}</DialogDescription>
+						<DialogDescription className="sr-only">An image from the pull request description.</DialogDescription>
 						<Button asChild className="shrink-0" size="sm" variant="secondary">
 							<ProductExternalLink href={src}>
-								{t("pr.description.openOriginal")}
+								Open original
 								<ArrowUpRight aria-hidden="true" className="size-icon-sm" />
 							</ProductExternalLink>
 						</Button>
 						<DialogClose asChild>
-							<Button aria-label={t("common.close")} className="shrink-0" size="icon-sm" variant="ghost">
+							<Button aria-label="Close" className="shrink-0" size="icon-sm" variant="ghost">
 								<X aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</DialogClose>
 					</header>
 					<div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-background p-4">
 						{failed ? (
-							<p className="max-w-sm py-10 text-center text-sm text-muted-foreground">{t("pr.description.imageFailed")}</p>
+							<p className="max-w-sm py-10 text-center text-sm text-muted-foreground">This image can't be shown here. Images attached to a private repository only load in a browser signed in to GitHub.</p>
 						) : (
 							<img
 								alt={alt ?? ""}

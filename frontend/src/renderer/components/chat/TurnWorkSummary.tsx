@@ -1,5 +1,4 @@
 import { TimelineRow } from "./TimelineTimestamp";
-import { useTranslation } from "react-i18next";
 import { ChevronRight } from "@/components/app-icons";
 import { TurnDuration } from "./ChatTimelineItems";
 
@@ -22,12 +21,11 @@ export function TurnWorkSummary({
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	// The flex gap draws the space between the words and the time; the space itself is
 	// for the text a screen reader or a copy reads, "Worked for 12s".
 	const label = (
 		<>
-			{t("chat.workedFor")}
+			Worked for
 			{durationMs !== undefined ? <>{" "}<TurnDuration durationMs={durationMs} /></> : null}
 		</>
 	);

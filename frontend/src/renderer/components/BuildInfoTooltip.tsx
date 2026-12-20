@@ -1,6 +1,5 @@
 import { GitBranch } from "@/components/app-icons";
 import { useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { aoBridge } from "../lib/bridge";
 import { DEV_BUILD_INFO } from "../lib/dev-build-info";
 import { IS_DEV } from "../lib/is-dev";
@@ -53,15 +52,14 @@ const DOT_CLASS: Record<BuildChannel, string> = {
 // Wraps the brand label. It opts out of the window-drag region on purpose:
 // macOS swallows hover over drag regions, so the tooltip could never open.
 export function BuildInfoTooltip({ children }: { children: React.ReactNode }) {
-  const { t } = useTranslation();
   const { channel, version } = useBuildChannel();
   const isNightly = channel === "nightly";
   const channelLabel =
     channel === "dev"
-      ? t("shell.dev")
+      ? "dev"
       : isNightly
-        ? t("shell.nightly")
-        : t("settings.updates.channel.stable");
+        ? "nightly"
+        : "Stable";
 
   return (
     <Tooltip>

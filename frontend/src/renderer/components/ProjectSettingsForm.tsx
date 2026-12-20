@@ -2,7 +2,6 @@ import { MemoryManagerButton } from "./MemoryManager";
 import { resolvePromptGuidance } from "./PromptGuidanceEditor";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { useEffect, useRef } from "react";
 import { ProjectSettingsSection as SettingsSection } from "@aoagents/product-ui";
 import type { components } from "../../api/schema";
@@ -70,7 +69,6 @@ export function ProjectSettingsForm({
 	section = "general",
 	onSaveState,
 }: ProjectSettingsFormProps) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const connected = useConnectedHosts();
 	const hostConnected = !hostId || connected.includes(hostId);
@@ -86,18 +84,18 @@ export function ProjectSettingsForm({
 				params: { path: { id: projectId } },
 			});
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new Error("Project config is unavailable (degraded).");
 			return data.project as Project;
 		},
 	});
 
 	return (
 		<>
-			{!hostConnected ? <p role="alert" className="text-pretty text-sm text-error">{t("remote.hostOffline")}</p> : null}
+			{!hostConnected ? <p role="alert" className="text-pretty text-sm text-error">Host is offline. Check its address and password.</p> : null}
 			{!query.data && hostConnected && query.isLoading ? (
-				<p className="text-sm text-settings-muted">{t("settings.project.loading")}</p>
+				<p className="text-sm text-settings-muted">Loading project settings…</p>
 			) : !query.data && hostConnected ? (
-				<p className="text-sm text-error">{query.error instanceof Error ? query.error.message : t("settings.project.loadFailed")}</p>
+				<p className="text-sm text-error">{query.error instanceof Error ? query.error.message : "Could not load project."}</p>
 			) : query.data ? (
 				<div hidden={!hostConnected}>
 				<SettingsBody
@@ -106,8 +104,7 @@ export function ProjectSettingsForm({
 					onSaved={() =>
 						queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }).catch(() => {
 							// Saving succeeds even if the cache refresh fails.
-						})
-					}
+						})}
 					projectId={projectId}
 					hostId={hostId}
 					hostConnected={hostConnected}
@@ -129,7 +126,6 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	section?: ProjectSettingsSection;
 	onSaveState?: (state: ProjectSettingsSaveState) => void;
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const setOrchestratorReplacementError = useUiStore((state) => state.setOrchestratorReplacementError);
 	const workspaceQuery = useQuery({ ...workspaceQueryOptions, enabled: !hostId });
@@ -289,7 +285,7 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 			} catch (error) {
 				replacementFailedRef.current = true;
 				const replacementFailure: OrchestratorReplacementFailure = {
-					message: error instanceof Error ? error.message : t("settings.project.replaceOrchestratorFailed"),
+					message: error instanceof Error ? error.message : "Could not replace orchestrator",
 					...(error instanceof OrchestratorSpawnError
 						? {
 								code: error.code,
@@ -331,29 +327,28 @@ function SettingsBody({ project, projectId, hostId, hostConnected, onSaved, sect
 	};
 	return <ProjectSettingsEditor initialValues={initialValues} section={section} disabled={!hostConnected}
 		capabilities={{ memoryDirectory: true, workflow: !isScratchProject, sessionPrefix: !isScratchProject, intake: intakeVisible, reviewer: !isScratchProject, additionalReviewers: !isScratchProject, requiredAgents: true, workersRequestReview: !isScratchProject }}
-		details={[{ label: t("settings.project.path"), value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: t("settings.project.repo"), value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
+		details={[{ label: "Project folder", value: project.path, href: hostId ? undefined : `file://${encodeURI(project.path)}` }, { label: "Repository", value: project.repo || "—", href: project.repo ? repositoryHref(project.repo) : undefined }]}
 		workspaceRepos={project.kind === "workspace" ? project.workspaceRepos ?? [] : undefined} repository={project.repo} defaultReviewer={(draft) => WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"}
 		reviewerWarning={reviewerTrustWarning} save={save} saveUnchanged onSaveState={onSaveState}
 		modelHostId={hostId}
 		promptGuidance={settings?.promptGuidanceDefaults ? { scope: "project", inherited: resolvePromptGuidance(settings.promptGuidanceDefaults, settings.promptGuidance) } : undefined}
 		generalAgentPresets={settings?.generalAgents !== undefined ? { scope: "project", inherited: settings.generalAgents } : undefined}
 		memoryActions={hostId && project.config?.memoryDirectory && project.config.memoryDirectory !== settings?.memoryDirectory ? <MemoryManagerButton hostId={hostId} projectId={projectId} disabled={!hostConnected} /> : undefined}
-		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title={t("sessionImport.settingsTitle")} grouped>
-			<SettingsRow label={t("sessionImport.settingsLabel")} description={t("sessionImport.settingsDescription")}>
-				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>{t("sessionImport.menuItem")}</Button>
+		generalExtra={workspace && importableProject(workspace) ? <SettingsSection title="Earlier chats" grouped>
+			<SettingsRow label="Chats from this folder" description="Continue chats you had here with Claude Code, Codex, and other agents.">
+				<Button type="button" variant="quiet" size="sm" onClick={() => openProjectImport(projectId)}>Import chats…</Button>
 			</SettingsRow>
 		</SettingsSection> : undefined}
 		renderAgent={(props) => <LocalAgentPicker {...props} hostId={hostId} agentsQuery={agentsQuery} />} />;
 }
 
 export function LocalAgentPicker({ role, draft, value, invalid, onChange, hostId, agentsQuery }: ProjectAgentPickerProps & { hostId?: string; agentsQuery: ReturnType<typeof useAgentReadinessQuery> }) {
-	const { t } = useTranslation();
 	useEnsureAgentReadiness({ agentIds: [draft.workerAgent, draft.orchestratorAgent, draft.reviewerHarness], enabled: role === "worker" && Boolean(draft.workerAgent || draft.orchestratorAgent || draft.reviewerHarness), hostId, purpose: hostId ? "launch" : "display" });
 	const disabled = agentsQuery.isFetching && agentsQuery.data === undefined;
 	const agents = hostId ? agentsQuery.data?.agents.filter(isLaunchableAgent) : agentsQuery.data?.agents;
 	return role === "reviewer"
-		? <ReviewerSelect value={value} model={draft.reviewerModel} mode={draft.reviewerMode} hostId={hostId} harnessOnly defaultHarness={WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"} triggerClassName="w-full" onChange={onChange} ariaLabel={t("settings.project.defaultReviewer")} agents={agents} disabled={disabled} />
-		: <RequiredAgentField id={`${role}Agent`} variant="settings-control" value={value} placeholder={t(role === "worker" ? "settings.project.selectWorker" : "settings.project.selectOrchestrator")} label={t(role === "worker" ? "settings.project.defaultWorker" : "settings.project.defaultOrchestrator")} agents={agents} hostId={hostId} disabled={disabled} invalid={invalid} onChange={onChange} />;
+		? <ReviewerSelect value={value} model={draft.reviewerModel} mode={draft.reviewerMode} hostId={hostId} harnessOnly defaultHarness={WORKER_DEFAULT_REVIEWERS[draft.workerAgent] ?? "claude-code"} triggerClassName="w-full" onChange={onChange} ariaLabel="Reviewer agent" agents={agents} disabled={disabled} />
+		: <RequiredAgentField id={`${role}Agent`} variant="settings-control" value={value} placeholder={role === "worker" ? "Select worker agent" : "Select orchestrator agent"} label={role === "worker" ? "Worker agent" : "Orchestrator agent"} agents={agents} hostId={hostId} disabled={disabled} invalid={invalid} onChange={onChange} />;
 }
 
 function repositoryHref(repository: string): string | undefined {

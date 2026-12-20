@@ -1,6 +1,5 @@
 import { BrowserIcon } from "./icons";
 import { useEffect, useState, type ComponentProps } from "react";
-import { useTranslation } from "react-i18next";
 import { measureFaviconTone, type FaviconTone } from "../lib/favicon-tone";
 import { cn } from "../lib/utils";
 import { useResolvedTheme } from "../stores/ui-store";
@@ -188,9 +187,8 @@ function LinkPreviewDomain({ domain, faviconUrl, faviconDarkUrl, pending, linkPr
 }
 
 export function LinkPreviewCardLoading({ url }: { url: string }) {
-	const { t } = useTranslation();
 	return (
-		<div data-testid="link-preview-loading" role="status" aria-label={t("session.statusChecking")} className={cn(BODY_CLASS, "flex-col gap-1")}>
+		<div data-testid="link-preview-loading" role="status" aria-label="Checking…" className={cn(BODY_CLASS, "flex-col gap-1")}>
 			<LinkPreviewDomain domain={linkDomain(url)} pending />
 			<Skeleton className="h-3 w-4/5" />
 		</div>
@@ -203,12 +201,11 @@ export function LinkPreviewFallback({ url, preview, onBrowserOpen }: {
 	preview?: LinkPreview;
 	onBrowserOpen?: (url: string) => void;
 }) {
-	const { t } = useTranslation();
 	const { domain, path } = parseLink(preview?.url || url);
 	const linkProps = openLinkProps(url, onBrowserOpen);
 	return (
 		<div data-testid="link-preview-fallback" className={cn(BODY_CLASS, "flex-col gap-0.5")}>
-			<LinkPreviewDomain domain={domain} faviconUrl={preview?.faviconUrl} faviconDarkUrl={preview?.faviconDarkUrl} linkProps={linkProps} status={t("artifactLink.noPreview")} />
+			<LinkPreviewDomain domain={domain} faviconUrl={preview?.faviconUrl} faviconDarkUrl={preview?.faviconDarkUrl} linkProps={linkProps} status="No preview available" />
 			{path ? <div className="w-full truncate font-mono text-caption leading-4 text-passive">{path}</div> : null}
 		</div>
 	);

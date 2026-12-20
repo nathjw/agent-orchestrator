@@ -1,4 +1,3 @@
-import { useTranslation } from "react-i18next";
 import { useId } from "react";
 import type { components } from "../../api/schema";
 import { Button } from "./ui/button";
@@ -29,25 +28,30 @@ export function PromptGuidanceEditor({ value = {}, inherited, scope, onChange }:
  onChange: (value: PromptGuidance) => void;
 }) {
  const id = useId();
- const { t } = useTranslation();
- return <section className="space-y-4 px-(--settings-row-inset)" aria-label={t("guidance.title")}>
+ return <section className="space-y-4 px-(--settings-row-inset)" aria-label="Prompt guidance">
   <div>
-   <h2 className="font-medium">{t("guidance.title")}</h2>
-   <p className="mt-1 text-sm text-muted-foreground">{t(scope === "host" ? "guidance.hostHelp" : "guidance.projectHelp")} {t("guidance.taskHelp")}</p>
-   <p className="mt-1 text-sm text-muted-foreground">{t("guidance.timing")}</p>
+   <h2 className="font-medium">Prompt guidance</h2>
+   <p className="mt-1 text-sm text-muted-foreground">{scope === "host" ? "Defaults for every project and session on this host. Projects can override each category." : "Override this host’s guidance for this project."} Leave a field blank to inherit. Task and review briefs add specific instructions.</p>
+   <p className="mt-1 text-sm text-muted-foreground">Changes apply when session instructions are rebuilt and to subsequent review tasks. Running turns keep their current instructions. Permissions and workflow approvals are unchanged.</p>
   </div>
   {categories.map(({ key }) => {
-   const label = t(`guidance.${key}`);
+   const label = guidanceLabels[key];
    const custom = Boolean(value[key]?.trim());
    return <div className="space-y-2" key={key}>
     <div className="flex items-center justify-between gap-3">
      <label className="text-sm font-medium" htmlFor={`${id}-${key}`}>{label}</label>
-     <Button type="button" variant="quiet" size="sm" disabled={!value[key]} aria-label={t("guidance.resetLabel", { label })} onClick={() => { const next = { ...value }; delete next[key]; onChange(next); }}>{t("guidance.reset")}</Button>
+     <Button type="button" variant="quiet" size="sm" disabled={!value[key]} aria-label={`Reset ${label} to inherited guidance`} onClick={() => { const next = { ...value }; delete next[key]; onChange(next); }}>Reset</Button>
     </div>
-    <p className="text-xs text-muted-foreground" id={`${id}-${key}-source`}>{t(custom ? scope === "host" ? "guidance.customHost" : "guidance.customProject" : scope === "host" ? "guidance.inheritedHost" : "guidance.inheritedProject")}</p>
+    <p className="text-xs text-muted-foreground" id={`${id}-${key}-source`}>{custom ? (scope === "host" ? "Custom host guidance" : "Custom project guidance") : scope === "host" ? "Using built-in guidance" : "Using inherited guidance"}</p>
     <textarea id={`${id}-${key}`} aria-describedby={`${id}-${key}-source`} className="min-h-28 w-full rounded-md border border-input bg-background p-3 text-sm" value={value[key] ?? ""} placeholder={inherited[key]} onChange={event => onChange({ ...value, [key]: event.target.value })} />
-    <details className="text-sm text-muted-foreground"><summary className="cursor-pointer">{t("guidance.inherited")}</summary><p className="mt-2 whitespace-pre-wrap">{inherited[key]}</p></details>
+    <details className="text-sm text-muted-foreground"><summary className="cursor-pointer">Inherited guidance</summary><p className="mt-2 whitespace-pre-wrap">{inherited[key]}</p></details>
    </div>;
   })}
  </section>;
 }
+
+export const guidanceLabels = {
+	implementation: "Implementation and verification",
+	review: "Code review",
+	planning: "Planning and outputs",
+};

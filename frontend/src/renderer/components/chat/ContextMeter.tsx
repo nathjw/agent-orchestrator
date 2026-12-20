@@ -14,7 +14,6 @@
  */
 
 import { useSessionInsightsStore } from "../../stores/session-insights-store";
-import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
 import { formatTokenCount } from "../../lib/format-token-count";
@@ -166,7 +165,7 @@ function ContextReadout({ usage, compactsAt, focusable = true }: { usage: Conver
 				<TooltipTrigger asChild>
 					<span
 						role="img"
-						aria-label={`Context ${contextUsed.toLocaleString()} / unknown`}
+						aria-label={`Context ${contextUsed.toLocaleString("en")} / unknown`}
 						className={cn("relative inline-flex h-7 shrink-0 items-center justify-center rounded-full text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", "gap-2")}
 						data-context-meter=""
 						tabIndex={focusable ? 0 : -1}
@@ -192,7 +191,7 @@ function ContextReadout({ usage, compactsAt, focusable = true }: { usage: Conver
 	const fraction = Math.min(1, Math.max(0, contextUsed / contextWindow));
 	const percent = Math.round(fraction * 100);
 	const severity = contextSeverity(fraction);
-	const exactUsage = `${contextUsed.toLocaleString()} / ${contextWindow.toLocaleString()}`;
+	const exactUsage = `${contextUsed.toLocaleString("en")} / ${contextWindow.toLocaleString("en")}`;
 	const compactUsage = `${formatTokenCount(contextUsed).replace(/ tok$/, "")} / ${formatTokenCount(contextWindow).replace(/ tok$/, "")}`;
 
 	return (
@@ -249,7 +248,6 @@ function QuotaWarning({
 	quota: QuotaWindow;
 	limits?: ConversationRateLimits;
 }) {
-	const { t } = useTranslation();
 	const severity = quotaSeverity(quota.percent);
 	const percent = Math.min(100, Math.round(quota.percent));
 	const resets = quota.resetsIn && quota.resetsIn > 0 ? formatResetIn(quota.resetsIn) : undefined;
@@ -267,19 +265,19 @@ function QuotaWarning({
 					)}
 				>
 					<AlertTriangle aria-hidden="true" className="size-3" />
-					{t(session ? "chat.quota.badgeSession" : "chat.quota.badgeWeekly", { percent })}
+					{session ? `Session ${percent}% used` : `Weekly ${percent}% used`}
 				</span>
 			</TooltipTrigger>
 			<TooltipContent>
 				<p>
-					{t(session ? "chat.quota.usedSession" : "chat.quota.usedWeekly", { percent })}
-					{limits?.planLabel ? ` ${t("chat.quota.plan", { plan: limits.planLabel })}` : ""}
-					{resets ? ` ${t("chat.quota.resetsIn", { time: resets })}` : ""}
+					{session ? `This account has used ${percent}% of its session usage limit.` : `This account has used ${percent}% of its weekly usage limit.`}
+					{limits?.planLabel ? ` ${`Plan: ${limits.planLabel}.`}` : ""}
+					{resets ? ` ${`Resets in ${resets}.`}` : ""}
 				</p>
 				{/* Named explicitly because this is the failure a user cannot otherwise
 				    explain: the turn was fine, the account was not. */}
 				<p className="mt-1">
-					{t(severity === "critical" ? "chat.quota.critical" : "chat.quota.warn")}
+					{severity === "critical" ? "Turns may start failing for reasons unrelated to what you asked." : "If this reaches the limit, turns will fail until the window resets."}
 				</p>
 			</TooltipContent>
 		</Tooltip>

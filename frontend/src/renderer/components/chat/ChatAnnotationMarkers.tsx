@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { useTranslation } from "react-i18next";
 import { annotationDiagramBlock, annotationReferenceRange } from "../../lib/chat-annotation-navigation";
 import {
 	chatDraftAnnotations,
@@ -64,7 +63,6 @@ export function ChatAnnotationMarkers({
 	activeId?: string;
 	onOpen: (reference: ChatDraftExcerptReference, range: Range) => void;
 }) {
-	const { t } = useTranslation();
 	const layer = useRef<HTMLDivElement>(null);
 	const ranges = useRef(new Map<string, Range>());
 	const [placed, setPlaced] = useState<Placement[]>([]);
@@ -164,7 +162,7 @@ export function ChatAnnotationMarkers({
 					shape="pill"
 					data-chat-annotation-marker=""
 					aria-pressed={place.id === activeId}
-					aria-label={t("chat.annotation.badge", { number: place.number })}
+					aria-label={`Annotation ${place.number}`}
 					className="pointer-events-auto absolute rounded-bl-none text-xs font-medium tabular-nums"
 					style={{ left: place.left, top: place.top }}
 					onMouseDown={(event) => event.preventDefault()}

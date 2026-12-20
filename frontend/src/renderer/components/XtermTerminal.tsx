@@ -22,7 +22,6 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Terminal, type ILink, type ILinkProvider } from "@xterm/xterm";
-import { useTranslation } from "react-i18next";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -522,7 +521,6 @@ export function sessionLinkProvider(
 }
 
 export function XtermTerminal(props: XtermTerminalProps) {
-	const { t } = useTranslation();
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const macPlatform = isMacPlatform();
@@ -2097,9 +2095,9 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						data-testid="terminal-select-hint"
 						role="status"
 					>
-						<span className="min-w-0">{macPlatform ? t("terminal.selectHint.mac") : t("terminal.selectHint.other")}</span>
+						<span className="min-w-0">{macPlatform ? "Hold ⌥ Option and drag to select text" : "Hold Shift and drag to select text"}</span>
 						<CloseButton
-							aria-label={t("terminal.selectHint.dismiss")}
+							aria-label="Dismiss"
 							onClick={() => hideSelectHintRef.current()}
 							size="icon-xs"
 						/>
@@ -2111,7 +2109,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 						className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] px-3 py-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 						role="status"
 					>
-						{t("terminal.copiedToClipboard")}
+						Copied to clipboard
 					</div>
 				) : null}
 			</div>
@@ -2150,7 +2148,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 									if (link) void aoBridge.app.openExternal(link);
 								}}
 							>
-								{t("link.openInExternalBrowser")}
+								Open in external browser
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem onSelect={() => {
@@ -2161,16 +2159,16 @@ export function XtermTerminal(props: XtermTerminalProps) {
 									void aoBridge.clipboard.writeText(link);
 								}
 							}}>
-								{t("link.copy")}
+								Copy link
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 						</>
 					) : null}
 					<DropdownMenuItem disabled={!contextMenu.canCopy} onSelect={() => runContextMenuAction("copy")}>
-						{t("titlebar.copy")}
+						Copy
 					</DropdownMenuItem>
-					<DropdownMenuItem onSelect={() => runContextMenuAction("paste")}>{t("titlebar.paste")}</DropdownMenuItem>
-					<DropdownMenuItem onSelect={() => runContextMenuAction("selectAll")}>{t("titlebar.selectAll")}</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => runContextMenuAction("paste")}>Paste</DropdownMenuItem>
+					<DropdownMenuItem onSelect={() => runContextMenuAction("selectAll")}>Select All</DropdownMenuItem>
 					<DropdownMenuSeparator />
 					<DropdownMenuItem
 						onSelect={() => {
@@ -2178,7 +2176,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							setSearchOpen(true);
 						}}
 					>
-						{t("terminal.search")}
+						Search terminal
 					</DropdownMenuItem>
 					{props.onToggleFullscreen ? (
 						<DropdownMenuItem
@@ -2187,7 +2185,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 								void toggleFullscreenAndRestoreFocus();
 							}}
 						>
-							{props.isFullscreen ? t("terminal.exitFullscreen") : t("terminal.fullscreen")}
+							{props.isFullscreen ? "Exit fullscreen" : "Fullscreen terminal"}
 						</DropdownMenuItem>
 					) : null}
 				</DropdownMenuContent>

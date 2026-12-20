@@ -15,7 +15,6 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useTranslation } from "react-i18next";
 import { Search } from "@/components/app-icons";
 import type { WorkspaceSession } from "../types/workspace";
 import { agentLabel } from "../lib/agent-options";
@@ -115,7 +114,6 @@ export function SessionArchiveModal({
 	resetKey: string;
 	sessions: WorkspaceSession[];
 }) {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
@@ -446,8 +444,8 @@ export function SessionArchiveModal({
 				plain
 				open={open}
 				onOpenChange={onOpenChange}
-				title={t("shell.archivedSessions")}
-				description={t("archiveModal.searchPlaceholder")}
+				title="Archived sessions"
+				description="Search archived sessions"
 				// Wider and taller than the palette so cards sit at least three to a
 				// row. `!` because tailwind-merge does not know the palette's sizes.
 				className="top-[6vh]! w-[min(1200px,calc(100vw-4rem))]!"
@@ -463,7 +461,7 @@ export function SessionArchiveModal({
 							aria-controls={listboxId}
 							aria-expanded={true}
 							aria-haspopup="grid"
-							aria-label={t("archiveModal.searchPlaceholder")}
+							aria-label="Search archived sessions"
 							autoComplete="off"
 							autoCorrect="off"
 							autoFocus
@@ -475,7 +473,7 @@ export function SessionArchiveModal({
 								setActive({ index: 0 });
 								scrollToActiveRef.current = true;
 							}}
-							placeholder={t("archiveModal.searchPlaceholder")}
+							placeholder="Search archived sessions"
 							ref={inputRef}
 							role="combobox"
 							spellCheck={false}
@@ -483,7 +481,7 @@ export function SessionArchiveModal({
 							value={query}
 						/>
 						<CloseButton
-							aria-label={t("command.close")}
+							aria-label="Close"
 							className="-my-1 -mr-1.5"
 							onClick={() => onOpenChange(false)}
 							ref={closeRef}
@@ -498,14 +496,14 @@ export function SessionArchiveModal({
 					>
 						{shown.length === 0 ? (
 							<div className="px-[var(--size-command-pad-x)] py-8 text-center text-control text-muted-foreground" role="status">
-								{sessions.length === 0 ? t("archiveModal.empty") : t("command.noResults")}
+								{sessions.length === 0 ? "No archived sessions" : "No results."}
 							</div>
 						) : null}
 						{/* Always full height, however few cards there are, so the modal
 						    keeps one size while searching. A row is as tall as its tallest
 						    card, and every card in it fills that height. */}
 						<div
-							aria-label={t("shell.archivedSessions")}
+							aria-label="Archived sessions"
 							className="grid grid-cols-[repeat(auto-fill,minmax(min(17rem,calc((100%-1rem)/3)),1fr))] gap-2"
 							id={listboxId}
 							onMouseDown={onGridMouseDown}
@@ -529,13 +527,13 @@ export function SessionArchiveModal({
 						</div>
 					</div>
 					<CommandFooter aria-hidden="true">
-						<FooterHint keys={["←↑↓→"]} label={t("command.navigate")} />
-						{activeSession ? <FooterHint keys={["Enter"]} label={t("command.open")} /> : null}
+						<FooterHint keys={["←↑↓→"]} label="Navigate" />
+						{activeSession ? <FooterHint keys={["Enter"]} label="Open" /> : null}
 						{activeSession && restoreAvailable ? (
-							<FooterHint keys={[MOD_KEY, "Enter"]} label={t("archiveModal.restore")} />
+							<FooterHint keys={[MOD_KEY, "Enter"]} label="Restore" />
 						) : null}
-						{activeDeletable ? <FooterHint keys={[MOD_KEY, BACKSPACE_KEY]} label={t("deleteSession.confirm")} /> : null}
-						<FooterHint keys={["Esc"]} label={t("command.close")} />
+						{activeDeletable ? <FooterHint keys={[MOD_KEY, BACKSPACE_KEY]} label="Delete" /> : null}
+						<FooterHint keys={["Esc"]} label="Close" />
 					</CommandFooter>
 				</div>
 			</CommandDialog>

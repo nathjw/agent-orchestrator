@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { parsePatchFiles, type DiffLineAnnotation, type FileDiffMetadata } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { fetchPRFileRevision, fetchWorkspaceFileRevision, type FilesSource, type WorkspaceDiffScope, type WorkspaceFileDetail } from "../../hooks/useSessionWorkspaceFiles";
 import { parseUnifiedDiff, type DiffRow } from "../../lib/diff-parser";
 import { useAskInChat } from "../../lib/chat-context-bus";
@@ -83,7 +82,6 @@ export function AoDiffFile({
 	/** Opt-in extra surface CSS appended after the shared surface CSS. */
 	extraCSS?: string;
 }) {
-	const { t } = useTranslation();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const selectionIdentity = JSON.stringify([sessionId, hostId, incomingDetail.path, source, scope, commitSha, split, annotationRange?.requestKey]);
@@ -124,7 +122,7 @@ export function AoDiffFile({
    };
    const [before,after]=await Promise.all([loadRevision("before"),loadRevision("after")]);
 			if (before.binary || after.binary || before.truncated || after.truncated) {
-				throw new Error(t("files.explorer.tooLarge", { size: Math.max(before.size, after.size) }));
+				throw new Error(`File is too large to preview (${Math.max(before.size, after.size)}).`);
 			}
 			const newFile = { name: detail.path, contents: after.content, cacheKey: after.revision };
 			if (fileDiff.type === "rename-pure") return { oldFile: null, newFile };
@@ -133,7 +131,7 @@ export function AoDiffFile({
 				newFile,
 			};
 		},
-		[commitSha, detail.path, detail.previousPath, detail.workspaceVersion, scope, sessionId, hostId, source, t, annotationRange],
+		[commitSha, detail.path, detail.previousPath, detail.workspaceVersion, scope, sessionId, hostId, source, annotationRange],
 	);
 	// The detail patch is git's --unified=3, which endsAtLastHunk assumes. When it
 	// proves the file ends at the last hunk, load the full contents up front so
@@ -224,7 +222,7 @@ export function AoDiffFile({
 				renderGutterUtility={(getHoveredLine) => (
 					<LineFeedbackButtonControl
 						gutter
-						label={t("files.addFeedback")}
+						label="Add feedback"
 						onClick={() => {
 							const line = getHoveredLine();
 							if (line) beginLineAnnotation(line.side, line.lineNumber);
@@ -233,14 +231,14 @@ export function AoDiffFile({
 				)}
 			/>
 			{annotationRange && endOfFileContents.isError ? <div role="alert" className="px-3 py-2 text-xs text-muted-foreground">
-				{t("chat.fileAnnotationLoadFailed")}
+				Could not load the selected lines.
 				<span data-file-annotation-retry={annotationRange.requestKey}><RetryButton onClick={() => void endOfFileContents.refetch({cancelRefetch:false})}/></span>
-			</div> : annotationReveal.loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationLoading")}</p>
-			: annotationReveal.changed || annotationReveal.unverified ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationChangedDuringOpen")}</p> : null}
+			</div> : annotationReveal.loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Loading selected lines…</p>
+			: annotationReveal.changed || annotationReveal.unverified ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">The selected lines could not be verified in this view. Reopen the annotation to view the captured selection.</p> : null}
 			<SelectionAskButton onAsk={codeSelection.ask} onDismiss={codeSelection.dismiss} source={codeSelection.source} />
 			{detail.diffTruncated ? (
 				<div className="border-t border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
-					{t("files.diffTruncated")}
+					Diff preview truncated.
 				</div>
 			) : null}
 		</div>

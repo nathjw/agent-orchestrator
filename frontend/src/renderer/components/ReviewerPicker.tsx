@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { agentModelsQueryOptions, type AgentModelCatalog } from "../hooks/useAgentModelsQuery";
 import { useAgentManagementMenu } from "../hooks/useAgentManagementMenu";
@@ -69,7 +68,6 @@ export function ReviewerPicker({
 	/** Saves the session's model, mode, and effort for the current agent. */
 	onConfigChange: (config: ReviewerModelConfig) => void;
 }) {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const harness = value || defaultHarness;
 
@@ -115,7 +113,7 @@ export function ReviewerPicker({
 	// default could never be chosen; Clear effort then goes back to the project's.
 	const needsClear = effort !== "" && (inheritedEffort !== ""
 		|| (choices.some((choice) => choice.value === effort) && !choices.some((choice) => choice.value.toLowerCase() === reportedDefault)));
-	const effortLabel = effortDisplayLabel({ value: shownEffort, choices, followLabel: t("agentSwitch.defaultModel"), t, defaultEffort: effortModel?.defaultEffort });
+	const effortLabel = effortDisplayLabel({ value: shownEffort, choices, followLabel: "Default", defaultEffort: effortModel?.defaultEffort });
 
 	const save = (next: { model: string; mode: string; effort: string }) => onConfigChange({
 		...(next.model ? { model: next.model } : {}),
@@ -171,7 +169,7 @@ export function ReviewerPicker({
 					<span className="block whitespace-normal text-[10px] text-muted-foreground">{row.unavailableReason}</span>
 				</span>
 			) : <span className="min-w-0 truncate">{row.label}</span>}
-			{row.id === defaultID ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{t("agentSwitch.defaultModel")}</span> : null}
+			{row.id === defaultID ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">Default</span> : null}
 		</OptionMenuItem>
 	);
 
@@ -191,21 +189,21 @@ export function ReviewerPicker({
 				<span className="sr-only">{agentLabel(harness)}</span>
 				<span className="min-w-0 max-w-[28ch] truncate">{runsWithLabel || agentLabel(harness)}</span>
 				{shownEffort ? <span className="shrink-0 text-muted-foreground">{effortLabel}</span> : null}
-				{needsSetup ? <span className="shrink-0 text-muted-foreground">{t("agentSelector.needsSetup")}</span> : null}
+				{needsSetup ? <span className="shrink-0 text-muted-foreground">Needs setup</span> : null}
 			</OptionMenuTrigger>
 			<OptionMenuContent align="end" steady className="chat-settings-menu w-64 text-[12px]!" onCloseAutoFocus={management.onCloseAutoFocus}>
-				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder={t("settings.models.searchPlaceholder")}>
+				<ModelMenuChoices models={rows} selectedId={runsWith} searchable searchPlaceholder="Search models">
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row) => modelRow(row, optionID?.(row.id), row.id === searchActiveID)) : (
 						<>
 							<OptionMenuSub closeOnSelect>
-								<OptionMenuSubTrigger label={t("agentSwitch.agent")} value={agentLabel(harness)} />
+								<OptionMenuSubTrigger label="Agent" value={agentLabel(harness)} />
 								<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 									<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 										{/* The project default comes first: picking it follows the project. */}
 										{allowInherit && <OptionMenuItem active={value === ""} radio onSelect={() => pickAgent("")} className="text-xs text-foreground">
 											<ProviderMark provider={defaultHarness} className="mr-2 size-3.5" />
 											<span className="min-w-0 truncate">{defaultHarnessLabel}</span>
-											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">{t("agentSwitch.defaultModel")}</span>
+											<span className="ml-auto shrink-0 pl-3 text-muted-foreground">Default</span>
 										</OptionMenuItem>}
 										{otherAgents.map((agent) => (
 											<OptionMenuItem
@@ -230,18 +228,18 @@ export function ReviewerPicker({
 										setOpen(false);
 									}}
 								>
-										{t("agentSelector.manage")}
+										Manage agents…
 									</OptionMenuItem>
 								</OptionMenuSubContent>
 							</OptionMenuSub>
 							{rows.length > 0 ? (
 								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t(isMode ? "settings.models.mode" : "agentSwitch.model")} value={runsWithLabel} />
+									<OptionMenuSubTrigger label={isMode ? "Mode" : "Model"} value={runsWithLabel} />
 									<OptionMenuSubContent scrollable className={CHAT_PICKER_SUB_CLASS}>
 										<div className="model-menu-scroll max-h-[calc(var(--size-select-menu-max)-var(--space-2)*2)] overflow-y-auto overscroll-contain">
 											{model || mode ? (
 												<OptionMenuItem onSelect={() => pickModel("")} className="text-xs text-foreground">
-													{t(isMode ? "settings.models.useAgentMode" : "settings.models.useAgentModel")}
+													{isMode ? "Use agent mode" : "Use agent model"}
 												</OptionMenuItem>
 											) : null}
 											{rows.map((row) => modelRow(row))}
@@ -249,11 +247,11 @@ export function ReviewerPicker({
 									</OptionMenuSubContent>
 								</OptionMenuSub>
 							) : catalogQuery.isFetching ? (
-								<OptionMenuItem disabled className="text-xs text-muted-foreground">{t("settings.models.loading")}</OptionMenuItem>
+								<OptionMenuItem disabled className="text-xs text-muted-foreground">Loading models…</OptionMenuItem>
 							) : null}
 							{choices.length > 0 || shownEffort ? (
 								<OptionMenuSub closeOnSelect>
-									<OptionMenuSubTrigger label={t("agentSwitch.effort")} value={effortLabel} />
+									<OptionMenuSubTrigger label="Effort" value={effortLabel} />
 									<OptionMenuSubContent className={CHAT_PICKER_SUB_CLASS}>
 										<EffortMenuItems
 											value={shownEffort}
@@ -266,7 +264,7 @@ export function ReviewerPicker({
 										/>
 										{needsClear ? (
 											<OptionMenuItem className={cn(CHAT_PICKER_DIVIDER, "text-xs text-foreground")} onSelect={() => pickEffort("")}>
-												{t("settings.models.clearEffort")}
+												Clear effort
 											</OptionMenuItem>
 										) : null}
 									</OptionMenuSubContent>

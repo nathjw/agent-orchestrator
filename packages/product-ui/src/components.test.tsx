@@ -95,7 +95,6 @@ describe("portable leaf components", () => {
 	it("renders neutral PR metadata with injected plural labels", () => {
 		render(
 			<PRSummaryMeta
-				countNounLabel={(count, noun) => `${count} localized-${noun}`}
 				externalLink={ExternalLink}
 				pr={{
 					provider: "github",
@@ -111,7 +110,7 @@ describe("portable leaf components", () => {
 		);
 
 		expect(screen.getByText("feature → main")).toBeInTheDocument();
-		expect(screen.getByText("2 localized-file")).toBeInTheDocument();
+		expect(screen.getByText("2 files")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "ada" })).toHaveAttribute("href", "https://github.com/ada");
 		expect(screen.getByRole("link", { name: "ada" }).querySelector("img")).toHaveAttribute(
 			"src",
@@ -123,7 +122,6 @@ describe("portable leaf components", () => {
 	it("puts the PR view card's branches, size and author on one line", () => {
 		const { rerender } = render(
 			<PRSummaryMeta
-				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
 				externalLink={ExternalLink}
 				inline
 				pr={{ provider: "github", author: "Meraj-08", sourceBranch: "edit/cli", targetBranch: "edit/base", changedFiles: 3, additions: 89, deletions: 1 }}
@@ -141,7 +139,6 @@ describe("portable leaf components", () => {
 		// A long head keeps its first and last segments; screen readers hear it whole.
 		rerender(
 			<PRSummaryMeta
-				countNounLabel={(count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`}
 				externalLink={ExternalLink}
 				inline
 				pr={{

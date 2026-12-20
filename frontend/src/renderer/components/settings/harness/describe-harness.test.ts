@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import { describe, expect, it } from "vitest";
 import type { AgentId } from "../../../lib/agent-options";
 import { agentReadiness } from "../../../test/agent-readiness-fixtures";
@@ -10,20 +9,20 @@ describe("configured harness authentication summary", () => {
 		["qwen", "credential_detection", "probe_timeout"],
 		["gemini", "provider_validation", "provider_accepted"],
 	])("uses a neutral label for %s with %s/%s", (agentId, method, code) => {
-		expect(summary(agentId as AgentId, method, code)).toBe("settings.harness.installed");
+		expect(summary(agentId as AgentId, method, code)).toBe("Installed");
 	});
 
 	it("keeps a renewable Claude token connected", () => {
-		expect(summary("claude-code", "provider_validation", "token_renewal_pending")).toBe("settings.harness.loggedIn");
+		expect(summary("claude-code", "provider_validation", "token_renewal_pending")).toBe("Connected");
 	});
 
 	it("identifies unresolved native model selections as unverified", () => {
-		expect(summary("qwen", "model_selection", "model_selection_unresolved")).toBe("settings.harness.health.authUnverified");
+		expect(summary("qwen", "model_selection", "model_selection_unresolved")).toBe("Credentials not verified");
 	});
 
 	it.each(["qwen", "gemini"] as const)("identifies inconclusive provider checks for %s", (agentId) => {
 		for (const code of ["provider_unsupported", "provider_inconclusive", "provider_unreachable", "probe_timeout", "probe_cancelled"]) {
-			expect(summary(agentId, "provider_validation", code)).toBe("settings.harness.health.authUnverified");
+			expect(summary(agentId, "provider_validation", code)).toBe("Credentials not verified");
 		}
 	});
 });
@@ -42,7 +41,7 @@ describe("harness sign-in tone", () => {
 
 function tone(options: Parameters<typeof agentReadiness>[2], authCheckFailed = false) {
 	return describeHarness({
-		agentId: "codex", readinessAgent: agentReadiness("codex", "codex", options), t: ((key: string) => key) as TFunction, language: "en",
+		agentId: "codex", readinessAgent: agentReadiness("codex", "codex", options),
 		installed: true, pending: false, readinessPending: false, readinessFailed: false,
 		authPlansPending: false, authPlansFailed: false, authWorkflow: null, authCheckFailed,
 	}).authTone;
@@ -51,14 +50,14 @@ function tone(options: Parameters<typeof agentReadiness>[2], authCheckFailed = f
 describe("authorized harness whose login the CLI could not confirm", () => {
 	it("says the login is not confirmed instead of Connected", () => {
 		const details = describe_("codex", "provider_validation", "account_unconfirmed", "authorized");
-		expect(details.authSummary).toBe("settings.harness.loginUnconfirmed");
+		expect(details.authSummary).toBe("Login not confirmed");
 		expect(details.loginUnconfirmed).toBe(true);
 		expect(details.authTone).toBe("off");
 	});
 
 	it("keeps a confirmed login Connected", () => {
 		const details = describe_("codex", "provider_validation", "cli_signed_in", "authorized");
-		expect(details.authSummary).toBe("settings.harness.loggedIn");
+		expect(details.authSummary).toBe("Connected");
 		expect(details.loginUnconfirmed).toBe(false);
 		expect(details.authTone).toBe("ok");
 	});
@@ -78,7 +77,7 @@ function describe_(agentId: AgentId, method?: string, code?: string, authenticat
 		method, code, reason: "Test observation", checkedAt: "2026-10-10T10:00:00Z", cached: false, durationMs: 0,
 	}];
 	return describeHarness({
-		agentId, readinessAgent, t: ((key: string) => key) as TFunction, language: "en",
+		agentId, readinessAgent,
 		installed: true, pending: false, readinessPending: false, readinessFailed: false,
 		authPlansPending: false, authPlansFailed: false, authWorkflow: null,
 	});

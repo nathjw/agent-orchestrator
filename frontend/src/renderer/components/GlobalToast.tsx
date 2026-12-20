@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Check } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { type GlobalToast as Toast, useUiStore } from "../stores/ui-store";
 import { ErrorDetails } from "./ErrorDetails";
 import { CloseButton } from "./ui/close-button";
@@ -40,7 +39,6 @@ function GlobalToastStack({ placement, toasts }: { placement: NonNullable<Toast[
 }
 
 function GlobalToastItem({ toast }: { toast: Toast }) {
-	const { t } = useTranslation();
 	const [exiting, setExiting] = useState(false);
 	const dismissGlobalToast = useUiStore((state) => state.dismissGlobalToast);
 	const isError = toast.tone === "error";
@@ -96,7 +94,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 			) : null}
 			{toast.dismissible || expandedError ? (
 				<CloseButton
-					aria-label={t("shortcut.dismissNotification")}
+					aria-label="Dismiss notification"
 					onClick={() => dismissGlobalToast(toast.nonce)}
 					size="icon-xs"
 				/>

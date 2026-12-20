@@ -9,7 +9,6 @@ import { taskGroupsQuery } from "../../renderer/components/TaskGroups";
 import { groupCostsQuery, GroupSpendLabel } from "../../renderer/components/TaskGroupSpend";
 import { ProjectSessions } from "./project-sessions";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import {
 	Bot,
 	BookOpen,
@@ -112,7 +111,6 @@ function readCollapsed(): ReadonlySet<string> {
 
 /** Reuse upstream presentation; every action is supplied by the remote-only shell. */
 export function ThinSidebar(props: Props) {
-	const { t } = useTranslation();
 	const { hosts, hostId, activeHostId, activeProjectId, activeSessionId, panel } = props;
 	const projectCreationPending = useUiStore((state) => state.projectCreationPending);
 	const scope = useRef<HTMLDivElement>(null);
@@ -167,7 +165,7 @@ export function ThinSidebar(props: Props) {
 		JSON.stringify([workspace.hostId, workspace.id]), {
 			costs: costs[index],
 			byId: new Map(catalogs[index]?.data?.map(group => [group.id, group.name])),
-			fallback: t(catalogs[index]?.isLoading ? "common.loading" : "taskGroup.unavailable"),
+			fallback: (catalogs[index]?.isLoading ? "Loading…" : "Group unavailable"),
 		},
 	]));
 	const filtered = workspaces.flatMap((workspace) => {
@@ -282,7 +280,7 @@ export function ThinSidebar(props: Props) {
 									<Settings aria-hidden="true" />
 									Project settings
 								</DropdownMenuItem>
-								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId, workspace.id)}><BookOpen aria-hidden="true" />{t("memories.manager.manage")}</DropdownMenuItem>
+								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId, workspace.id)}><BookOpen aria-hidden="true" />Manage memories</DropdownMenuItem>
 								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onSessionArchive(workspace.id, item.hostId)}><Archive aria-hidden="true" />Archived sessions</DropdownMenuItem>
 								<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => useAgentStopStore.getState().request({ scope: "project", hostId: item.hostId, projectId: workspace.id, label: workspace.name })}><Square aria-hidden="true" />Stop all project agents</DropdownMenuItem>
 								<DropdownMenuItem disabled={item.status !== "connected"}
@@ -468,7 +466,7 @@ export function ThinSidebar(props: Props) {
  <DropdownMenuItem onSelect={() => props.onPanel("sessionDefaults", item.hostId)}>
 													<Settings aria-hidden="true" />Session defaults
 												</DropdownMenuItem>
-												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId)}><BookOpen aria-hidden="true" />{t("memories.manager.manage")}</DropdownMenuItem>
+												<DropdownMenuItem disabled={item.status !== "connected"} onSelect={() => props.onMemories(item.hostId)}><BookOpen aria-hidden="true" />Manage memories</DropdownMenuItem>
 												<DropdownMenuItem onSelect={() => props.onPanel("archive", item.hostId)}>
 													<Archive aria-hidden="true" />Archive
 												</DropdownMenuItem>

@@ -493,7 +493,7 @@ it("inspects concurrent blockers on the managed host and separates the last deci
 	expect(panel).toHaveTextContent("wq-default-54 · cancelled");
 	expect(panel).toHaveTextContent("Idle check unsupported");
 	for (const [label, time] of [["Release discovered", checkedAt], ["Install decision", decisionAt], ["Idle check", evaluatedAt]] as const) {
-		expect(panel).toHaveTextContent(`${label} · ${new Date(time).toLocaleString(undefined, {
+		expect(panel).toHaveTextContent(`${label} · ${new Date(time).toLocaleString("en", {
 			month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZoneName: "short",
 		}).replaceAll(/\s/g, " ")}`);
 	}

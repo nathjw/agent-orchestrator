@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { snapshotBlobUrl, type FilesSource } from "../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -19,7 +18,6 @@ export function FileMediaPreview({ hostId, kind, path, sessionId, source, versio
 	source: FilesSource;
 	version: number | string;
 }) {
-	const { t } = useTranslation();
 	const { baseUrl: remoteBaseUrl } = useHostConnection(hostId);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	// An image in the artifact viewer zooms; a PDF hooks the same zoom into its own scale.
@@ -34,7 +32,7 @@ export function FileMediaPreview({ hostId, kind, path, sessionId, source, versio
 		const retry = () => {
 			setFailedSrc(null);
 		};
-		return <PanelMessage action={src ? <RetryButton onClick={retry} /> : undefined}>{t("files.error.loadFile")}</PanelMessage>;
+		return <PanelMessage action={src ? <RetryButton onClick={retry} /> : undefined}>Unable to load this file.</PanelMessage>;
 	}
 	const onError = () => setFailedSrc(src);
 	if (kind === "pdf") return <PdfPreview key={src} onError={onError} path={path} src={src} />;

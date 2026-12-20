@@ -24,7 +24,7 @@ export function CopyButton({
 	/** Overrides the default size (28px icon when compact, 28px text otherwise). */
 	size,
 	className,
-	/** Confirmation once the text is on the clipboard; callers outside Chat pass a localized one. */
+	/** Confirmation once the text is on the clipboard. */
 	copiedLabel = "Copied",
 }: {
 	text: string;

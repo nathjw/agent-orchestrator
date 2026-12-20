@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { createPortal } from "react-dom";
 import type { FileCodeReference } from "../../../shared/file-annotations";
 import { useAskInChat } from "../../lib/chat-context-bus";
-import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 import { captureMarkdownSelection } from "../../lib/markdown-selection";
 import { ChatSelectionActions } from "../chat/ChatSelectionActions";
 
@@ -36,7 +35,7 @@ export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId
 					setCaptureError(undefined);
 					onActiveChange(true);
 					setSelection({ range: range.cloneRange(), excerpt: { text: reference.markdown!.text }, reference: { ...reference, ...identity } });
-				} catch (error) { clear(); setCaptureError(error instanceof Error ? error.message : "chat.draft.excerptBodySelection"); }
+				} catch (error) { clear(); setCaptureError(error instanceof Error ? error.message : "Select text in the message body to attach an excerpt."); }
 			}, 0);
 		};
 		document.addEventListener("pointerup", capture);
@@ -45,7 +44,7 @@ export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId
 	}, [ask, bodyRef, content, filePath, identity, clear, onActiveChange]);
 	return <>
 		{selection && ask ? createPortal(<ChatSelectionActions positioning="fixed" key={`${selection.reference.markdown?.start}:${selection.reference.markdown?.end}`} selection={selection} viewportRef={bodyRef} onInvalid={clear} commentRef={commentRef} onAdd={comment => {
-			if (!ask({ ...selection.reference, comment })) throw new Error("chat.draft.fileAnnotationAddFailed");
+			if (!ask({ ...selection.reference, comment })) throw new Error("Could not add this annotation. Check the chat draft for its annotation limit or save error, then try again.");
 			window.getSelection()?.removeAllRanges();
 			clear();
 		}} />, document.body) : null}
@@ -54,6 +53,5 @@ export function MarkdownSelectionActions({ bodyRef, content, filePath, sessionId
 }
 
 function MarkdownSelectionError({ message }: { message: string }) {
-	const translate = useChatDraftTranslation();
-	return <p role="alert" className="sticky bottom-0 bg-background p-2 text-sm text-destructive">{translate(message)}</p>;
+	return <p role="alert" className="sticky bottom-0 bg-background p-2 text-sm text-destructive">{message}</p>;
 }

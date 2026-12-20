@@ -1,6 +1,5 @@
 import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { clientForSessionHost } from "../lib/host-clients";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -118,7 +117,6 @@ function ScopedPicker({
   onContinueWithoutSource,
   className,
 }: PickerProps) {
-  const { t } = useTranslation();
   const cache = useQueryClient();
   const query = useTaskGroups(hostId, projectId);
   const groups = query.data;
@@ -158,7 +156,7 @@ function ScopedPicker({
       await action();
       start();
     } catch (cause) {
-      setError(cause instanceof Error && cause.message ? cause.message : t("taskGroup.failed"));
+      setError(cause instanceof Error && cause.message ? cause.message : "Couldn’t save this group. Check for changes and try again.");
       void refresh();
     } finally {
       setBusy(false);
@@ -172,7 +170,7 @@ function ScopedPicker({
         const result = await client.DELETE(member, {
           params: { path: { projectId, groupId: edit.target.id }, query: { revision: edit.target.revision } },
         });
-        if (result.error) throw new Error(t(result.response.status === 409 ? "taskGroup.inUse" : "taskGroup.failed"));
+        if (result.error) throw new Error((result.response.status === 409 ? "The group changed or still has tasks or work items." : "Couldn’t save this group. Check for changes and try again."));
         await refresh();
         if (mounted.current && value?.id === edit.target.id) await onChange({ id: "", revision: 0 });
         return;
@@ -188,7 +186,7 @@ function ScopedPicker({
               body: { name: name.trim(), revision: edit.target.revision },
             });
       if (result.error || !result.data)
-        throw new Error(t(result.response?.status === 400 ? "taskGroup.invalid" : "taskGroup.failed"));
+        throw new Error((result.response?.status === 400 ? "Use a unique name of 1–120 characters." : "Couldn’t save this group. Check for changes and try again."));
       await refresh();
       if (!mounted.current) return;
       if (edit.kind === "new" || value?.id === result.data.id) await select(groupRef(result.data));
@@ -197,7 +195,7 @@ function ScopedPicker({
     if (query.isError)
       return (
         <button type="button" className="text-xs text-muted-foreground" onClick={() => void refresh()}>
-          {t("taskGroup.retry")}
+          Retry loading groups
         </button>
       );
     return null;
@@ -209,11 +207,11 @@ function ScopedPicker({
         {edit ? (
           <>
             {edit.kind === "delete" ? (
-              <span>{t("taskGroup.confirmDelete", { name: edit.target.name })}</span>
+              <span>{`Delete “${edit.target.name}”?`}</span>
             ) : (
               <Input
                 autoFocus
-                aria-label={t("taskGroup.name")}
+                aria-label="Group name"
                 maxLength={120}
                 className="h-7 w-40 min-w-0 flex-1 text-xs"
                 value={name}
@@ -236,22 +234,16 @@ function ScopedPicker({
               disabled={blocked || (edit.kind !== "delete" && !name.trim())}
               onClick={apply}
             >
-              {t(
-                edit.kind === "delete"
-                  ? "deleteSession.confirm"
-                  : edit.kind === "new"
-                    ? "taskGroup.create"
-                    : "taskGroup.rename",
-              )}
+              {edit.kind === "delete" ? "Delete" : edit.kind === "new" ? "Create group" : "Rename group"}
             </Button>
             <Button type="button" size="sm" variant="quiet" disabled={blocked} onClick={() => start()}>
-              {t("confirm.cancel")}
+              Cancel
             </Button>
           </>
         ) : (
           <>
             <label className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-              {t("taskGroup.label")}
+              Task group
               <select
                 className="h-7 max-w-44 min-w-0 rounded-md border border-border bg-background px-1.5 text-foreground"
                 disabled={blocked || !groups}
@@ -259,14 +251,14 @@ function ScopedPicker({
                 onChange={(event) => {
                   const next = groups?.find((g) => g.id === event.target.value);
                   if (event.target.value && !next) {
-                    setError(t("taskGroup.changed"));
+                    setError("This group changed. Review your selection.");
                     return;
                   }
                   void run(async () => select(next ? groupRef(next) : { id: "", revision: 0 }));
                 }}
               >
                 <option value="" disabled={!!includeTask}>
-                  {t(includeTask ? "taskGroup.label" : "taskGroup.none")}
+                  {includeTask ? "Task group" : "Ungrouped"}
                 </option>
                 {id && !selected && (
                   <option value={id} disabled>
@@ -284,8 +276,8 @@ function ScopedPicker({
               type="button"
               size="sm"
               variant="quiet"
-              aria-label={t("taskGroup.create")}
-              title={t("taskGroup.create")}
+              aria-label="Create group"
+              title="Create group"
               disabled={blocked || !groups}
               onClick={() => start({ kind: "new", requestId: crypto.randomUUID() })}
             >
@@ -297,8 +289,8 @@ function ScopedPicker({
                   type="button"
                   size="sm"
                   variant="quiet"
-                  aria-label={t("taskGroup.rename")}
-                  title={t("taskGroup.rename")}
+                  aria-label="Rename group"
+                  title="Rename group"
                   disabled={blocked}
                   onClick={() => start({ kind: "rename", target: selected })}
                 >
@@ -308,8 +300,8 @@ function ScopedPicker({
                   type="button"
                   size="sm"
                   variant="quiet"
-                  aria-label={t("taskGroup.delete")}
-                  title={t("taskGroup.delete")}
+                  aria-label="Delete group"
+                  title="Delete group"
                   disabled={blocked}
                   onClick={() => start({ kind: "delete", target: selected })}
                 >
@@ -324,25 +316,25 @@ function ScopedPicker({
         <p>{groups?.find(g => g.id === pending.id)?.name}</p>
         <GroupPreview hostId={hostId} projectId={projectId} groupId={pending.id} sessionId={existingTask}
           confirm={() => void run(async () => { await onChange(pending); setPending(undefined); })} />
-        <Button type="button" size="sm" variant="ghost" onClick={() => setPending(undefined)}>{t("confirm.cancel")}</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setPending(undefined)}>Cancel</Button>
       </div>}
       {includeTask && selected && !onContinueWithoutSource && (
         <GroupPreview hostId={hostId} projectId={projectId} groupId={selected.id} sessionId={includeTask} />
       )}
       {existingTask && selected && <TaskGroupSpend hostId={hostId} group={selected} />}
       {(existingTask || (includeTask && !onContinueWithoutSource)) && (
-        <p className="text-muted-foreground">{t("taskGroup.transfer")}</p>
+        <p className="text-muted-foreground">All past spend follows the task into its current group. Ungrouping removes it from the total.</p>
       )}
       {includeTask && (onContinueWithoutSource ? (
         <button type="button" disabled={disabled || busy} className="text-primary underline" onClick={onContinueWithoutSource}>
-          {t("taskGroup.continueWithout", { id: includeTask })}
+          {`Continue without ${includeTask}`}
         </button>
       ) : (
-        <p className="text-muted-foreground">{t("taskGroup.include", { id: includeTask })}</p>
+        <p className="text-muted-foreground">{`Choose or create a group. ${includeTask} will join when you start this task.`}</p>
       ))}
       {changed && !edit && !onContinueWithoutSource && (
         <p role="alert" className={needsConfirmation && selected ? "text-primary" : "text-destructive"}>
-          {(!needsConfirmation || !selected) && t("taskGroup.changed")}{" "}
+          {(!needsConfirmation || !selected) && "This group changed. Review your selection."}{" "}
           {selected && (
             <button
               type="button"
@@ -350,14 +342,14 @@ function ScopedPicker({
               className="underline"
               onClick={() => void run(async () => onChange(groupRef(selected)))}
             >
-              {t("taskGroup.accept")}
+              Use current group
             </button>
           )}
         </p>
       )}
       {!groups && !query.isPending && (
         <button type="button" className="underline" onClick={() => void refresh()}>
-          {t("taskGroup.retry")}
+          Retry loading groups
         </button>
       )}
       {error && (
@@ -374,7 +366,6 @@ function GroupPreview({ hostId, projectId, sessionId, groupId, confirm }: Scope 
   groupId: string;
   confirm?: () => void;
 }) {
-  const { t, i18n } = useTranslation();
   const preview = useQuery({
     queryKey: ["task-group-costs", hostId, projectId, "preview", groupId, sessionId],
     retry: false,
@@ -383,23 +374,22 @@ function GroupPreview({ hostId, projectId, sessionId, groupId, confirm }: Scope 
         "/api/v1/projects/{projectId}/task-groups/{groupId}/preview/{sessionId}",
         { params: { path: { projectId, groupId, sessionId } }, signal },
       );
-      if (error || !data || !Number.isFinite(data.projectedUsd)) throw new Error(t("taskGroup.costFailed"));
+      if (error || !data || !Number.isFinite(data.projectedUsd)) throw new Error("Unavailable");
       return data;
     },
   });
-  const usd = new Intl.NumberFormat(i18n.language, { style: "currency", currency: "USD" });
-  if (preview.isError) return <p role="alert">{t("taskGroup.costFailed")}</p>;
-  if (!preview.data) return <p>{t("common.loading")}</p>;
+  const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD" });
+  if (preview.isError) return <p role="alert">Unavailable</p>;
+  if (!preview.data) return <p>Loading…</p>;
   return <div className="space-y-1">
-    <p>{t("taskGroup.preview", { amount: usd.format(preview.data.taskUsd), total: usd.format(preview.data.projectedUsd) })}</p>
-    {preview.data.wouldHold && <p className="text-error" role="alert">{t("taskGroup.warning")}</p>}
-    {confirm && <Button type="button" size="sm" variant="secondary" onClick={confirm}>{t("confirm.confirm")}</Button>}
+    <p>{`Task history ${usd.format(preview.data.taskUsd)} · Group after move ${usd.format(preview.data.projectedUsd)}`}</p>
+    {preview.data.wouldHold && <p className="text-error" role="alert">This would put all teams in the group on hold.</p>}
+    {confirm && <Button type="button" size="sm" variant="secondary" onClick={confirm}>Confirm</Button>}
   </div>;
 }
 
 export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
   const cache = useQueryClient();
-  const { t } = useTranslation();
   const { hostId, workspaceId: projectId, id: sessionId } = session;
   if (!hostId || !canGroup(session)) return null;
   return (
@@ -419,7 +409,7 @@ export function TaskGroupEditor({ session }: { session: WorkspaceSession }) {
           cache.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
           cache.invalidateQueries({ queryKey: ["task-group-costs", hostId, projectId] }),
         ]);
-        if (result.error) throw new Error(t(result.error.code === "TASK_GROUP_BUDGET" ? "taskGroup.protected" : "taskGroup.failed"));
+        if (result.error) throw new Error((result.error.code === "TASK_GROUP_BUDGET" ? "Remove the group limit and finish recovery before moving charged work." : "Couldn’t save this group. Check for changes and try again."));
       }}
     />
   );

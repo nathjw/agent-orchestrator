@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { Check, ChevronDown, ChevronRight, ChevronUp, Copy, Loader2 } from "@/components/app-icons";
 import {
 	chipTone,
@@ -103,7 +101,6 @@ function usePressureFacts(projectId?: string) {
  * tooltip holds the machine figures, the window behind it everything else.
  */
 export function AppMemoryIndicator() {
-	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const memory = useAppMemory();
 	const { state } = usePressureFacts();
@@ -112,15 +109,10 @@ export function AppMemoryIndicator() {
 	if (memory.isError || !app || app.rssBytes === 0) {
 		return null;
 	}
-	const word = state ? t(`shell.memoryState.${state}`) : t("shell.memoryState.unknown");
+	const word = state ? memoryStates[state] : "Memory unreadable";
 	const detail = system
-		? t("shell.memoryBarDetail", {
-			free: formatMemory(system.availableBytes),
-			total: formatMemory(system.totalBytes),
-			used: formatMemory(app.rssBytes),
-			pressure: system.pressureRaw.toFixed(1),
-		})
-		: t("shell.memoryAppUsageNoTotal", { used: formatMemory(app.rssBytes) });
+		? `${formatMemory(system.availableBytes)} free of ${formatMemory(system.totalBytes)} · Orchestrator holds ${formatMemory(app.rssBytes)} · pressure ${system.pressureRaw.toFixed(1)}`
+		: `Orchestrator is using ${formatMemory(app.rssBytes)}`;
 	return (
 		<>
 			<Tooltip>
@@ -176,7 +168,6 @@ const aoFill = "bg-passive dark:bg-accent-strong";
 /** One bar: AO against free, and nothing else, with its key under it. The bar
  * is scaled to the two of them, so there is no gap standing in for other apps. */
 function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemoryReading }) {
-	const { t } = useTranslation();
 	const total = app.rssBytes + system.availableBytes || 1;
 	const pct = (bytes: number) => `${Math.min(100, (bytes / total) * 100)}%`;
 	return (
@@ -187,8 +178,8 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 					<div className="h-full bg-success/70 transition-[width] duration-500" style={{ width: pct(system.availableBytes) }} />
 				</div>
 				<div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs tabular-nums text-settings-muted">
-					<LegendItem dot={aoFill} label={t("shell.memoryLegendAO")} value={formatMemory(app.rssBytes)} />
-					<LegendItem dot="bg-success/70" label={t("shell.memoryLegendAvailable")} value={formatMemory(system.availableBytes)} />
+					<LegendItem dot={aoFill} label="Orchestrator" value={formatMemory(app.rssBytes)} />
+					<LegendItem dot="bg-success/70" label="Available" value={formatMemory(system.availableBytes)} />
 				</div>
 			</div>
 		</div>
@@ -197,12 +188,11 @@ function MemoryBar({ app, system }: { app: AppMemoryReading; system: SystemMemor
 
 /** The machine's memory: AO against what is free. `titleAction` sits by the heading. */
 export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
-	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const app = appMemory?.app;
 	const system = appMemory?.system;
 	return (
-		<SettingsSection title={t("shell.memorySectionMachine")} titleAction={titleAction}>
+		<SettingsSection title="Machine" titleAction={titleAction}>
 			<div className="flex flex-col">
 				{system && app ? (
 					<MemoryBar app={app} system={system} />
@@ -212,7 +202,7 @@ export function MachineSection({ titleAction }: { titleAction?: ReactNode }) {
 						<p aria-busy="true" className="settings-row-bar text-sm text-settings-muted" data-testid="session-memory-loading">
 							<span className="inline-flex items-center gap-2">
 								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-								{t("common.loading")}
+								Loading…
 							</span>
 						</p>
 					</div>
@@ -295,7 +285,6 @@ function SortHeader({ active, ascending, className, label, onSort, sortable }: {
 
 /** Every live session and AO's own processes, largest first. */
 export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onRows?: (rows: ReportRow[]) => void; pinned?: boolean; projectId?: string; underToolbar?: boolean }) {
-	const { t } = useTranslation();
 	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
 	const readings = useSessionMemory(projectId).data;
 	const app = useAppMemory().data?.app;
@@ -350,13 +339,13 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 		});
 	if (live.length === 0 && reviewers.length === 0 && !app?.own) {
 		return (
-			<SettingsSection title={t("shell.memoryGroupSessions")} grouped>
-				<p className="settings-row-bar text-sm text-settings-muted">{t("shell.memoryEmpty")}</p>
+			<SettingsSection title="Sessions" grouped>
+				<p className="settings-row-bar text-sm text-settings-muted">No live sessions to measure.</p>
 			</SettingsSection>
 		);
 	}
 	return (
-		<SettingsSection title={t("shell.memoryGroupSessions")}>
+		<SettingsSection title="Sessions">
 		{/* overflow-clip, not the card's overflow-hidden: hidden makes the card a
 		    scroll container, which would stop the header sticking to the page. */}
 		<div className="settings-grouped-rows overflow-clip!">
@@ -376,13 +365,13 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 			    not through it. */}
 			<thead className={cn("sticky z-10", pinned && "bg-popover", underToolbar ? "top-[calc(var(--spacing-toolbar)+--spacing(8))]" : "top-8")}>
 				<tr className="border-b border-(--color-border-settings-dialog-header) text-xs text-settings-muted">
-					<th className={cn("pb-2 pt-3 font-medium", cell.name)} scope="col">{t("shell.memoryColumnName")}</th>
-					<th className={cn("pb-2 pt-3 font-medium", cell.type)} scope="col">{t("shell.memoryColumnType")}</th>
-					<th className={cn("pb-2 pt-3 font-medium", cell.pid)} scope="col">{t("shell.memoryColumnPid")}</th>
-					<SortHeader active={sort.by === "cpu"} ascending={sort.ascending} className={cell.cpu} label={t("shell.memoryColumnCpu")} onSort={() => sortBy("cpu")} sortable={live.length > 1} />
+					<th className={cn("pb-2 pt-3 font-medium", cell.name)} scope="col">Name</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.type)} scope="col">Type</th>
+					<th className={cn("pb-2 pt-3 font-medium", cell.pid)} scope="col">PID</th>
+					<SortHeader active={sort.by === "cpu"} ascending={sort.ascending} className={cell.cpu} label="CPU" onSort={() => sortBy("cpu")} sortable={live.length > 1} />
 					{/* Memory next to Share: the bar is the memory figure drawn. */}
-					<SortHeader active={sort.by === "memory"} ascending={sort.ascending} className={cell.memory} label={t("shell.memoryColumnRss")} onSort={() => sortBy("memory")} sortable={live.length > 1} />
-					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">{t("shell.memoryColumnShare")}</th>
+					<SortHeader active={sort.by === "memory"} ascending={sort.ascending} className={cell.memory} label="Memory" onSort={() => sortBy("memory")} sortable={live.length > 1} />
+					<th className={cn("pb-2 pt-3 font-medium", cell.share)} scope="col">Share</th>
 				</tr>
 			</thead>
 			<tbody className="[&_tr+tr.memory-group]:border-t [&_tr:not(.memory-group)+tr.memory-row]:border-t [&_tr.memory-group]:border-(--color-border-settings-dialog-header) [&_tr.memory-row]:border-(--color-border-settings-dialog-header)">
@@ -398,32 +387,32 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 						session={row.session}
 					/>
 				))}
-				{reviewers.length > 0 ? <GroupRow label={t("shell.memoryGroupReviewers")} /> : null}
+				{reviewers.length > 0 ? <GroupRow label="Reviewers" /> : null}
 				{reviewers.map((reviewer) => (
 					<FixedRow
 						isExpanded={expanded.has(`review:${reviewer.reviewId}`)}
 						key={reviewer.reviewId}
-						label={reviewerLabel(reviewer, titles, t)}
+						label={reviewerLabel(reviewer, titles)}
 						maxBytes={maxBytes}
 						onToggle={() => toggleExpanded(`review:${reviewer.reviewId}`)}
 						reading={reviewer.memory}
 						subtitle={reviewer.harness}
 						testId="session-memory-reviewer-row"
-						type={t("shell.memoryCategory.reviewer")}
+						type="Reviewer"
 					/>
 				))}
 				{app?.own ? (
 					<>
-						<GroupRow label={t("shell.memoryGroupApp")} />
+						<GroupRow label="Orchestrator" />
 						<FixedRow
 							isExpanded={expanded.has("ao")}
-							label={t("shell.memoryOwnRow")}
+							label="Daemon and app"
 							maxBytes={maxBytes}
 							onToggle={() => toggleExpanded("ao")}
 							own
 							reading={app.own}
 							testId="session-memory-own-row"
-							type={t("shell.memoryCategory.ao")}
+							type="Orchestrator"
 						/>
 					</>
 				) : null}
@@ -436,7 +425,6 @@ export function SessionsTable({ onRows, pinned, projectId, underToolbar }: { onR
 
 /** The CPU: its size and load on the heading line, then the graphs. */
 export function CpuSection() {
-	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const system = appMemory?.system;
 	const cpuHistory = useCPUHistory();
@@ -445,11 +433,11 @@ export function CpuSection() {
 	if (!system || !current) return null;
 	return (
 		<SettingsSection
-			title={t("shell.cpuBarTitle", { cores: system.cpuCount })}
+			title={`CPU · ${system.cpuCount} cores`}
 			testId="session-cpu-graph"
 			// A negative load average is Windows' "not applicable" sentinel: the platform has no such concept, and printing 0.00 would read as an idle machine rather than a missing number.
 			action={system.load1 >= 0 ? (
-				<span className="text-xs tabular-nums text-settings-muted">{t("shell.cpuBarLoad", { load: system.load1.toFixed(2) })}</span>
+				<span className="text-xs tabular-nums text-settings-muted">{`load ${system.load1.toFixed(2)}`}</span>
 			) : undefined}
 		>
 			<CpuGraphs current={current} history={cpuHistory} />
@@ -465,7 +453,6 @@ export function CpuSection() {
  * appears once the graphs have scrolled away.
  */
 export function DiagnosticsBody({ projectId, scroller, underToolbar }: { projectId?: string; scroller?: RefObject<HTMLElement | null>; underToolbar?: boolean }) {
-	const { t } = useTranslation();
 	const appMemory = useAppMemory().data;
 	const workspaces = useWorkspaceQuery().data ?? EMPTY_WORKSPACES;
 	const [rows, setRows] = useState<ReportRow[]>([]);
@@ -475,7 +462,7 @@ export function DiagnosticsBody({ projectId, scroller, underToolbar }: { project
 		<>
 			<div className="flex flex-col gap-(--size-settings-section-gap,1.5rem)" ref={graphs}>
 				<MachineSection
-					titleAction={<CopyReportButton value={() => diagnosticsReport({ app: appMemory?.app, system: appMemory?.system }, rows, t, sessionTitles(workspaces))} />}
+					titleAction={<CopyReportButton value={() => diagnosticsReport({ app: appMemory?.app, system: appMemory?.system }, rows, sessionTitles(workspaces))} />}
 				/>
 				<CpuSection />
 			</div>
@@ -496,13 +483,13 @@ export function DiagnosticsBody({ projectId, scroller, underToolbar }: { project
 				>
 					{appMemory?.app ? (
 						<span>
-							{t("shell.memoryLegendAO")} <span className="text-settings-label">{formatMemory(appMemory.app.rssBytes)}</span>
-							{appMemory.system ? ` · ${formatMemory(appMemory.system.availableBytes)} ${t("shell.memoryLegendAvailable").toLowerCase()}` : null}
+							Orchestrator <span className="text-settings-label">{formatMemory(appMemory.app.rssBytes)}</span>
+							{appMemory.system ? ` · ${formatMemory(appMemory.system.availableBytes)} available` : null}
 						</span>
 					) : null}
 					{appMemory?.system ? (
 						<span>
-							{t("shell.memoryColumnCpu")} <span className="text-settings-label">{formatCPU(appMemory.system.cpuPercent)}</span>
+							CPU <span className="text-settings-label">{formatCPU(appMemory.system.cpuPercent)}</span>
 						</span>
 					) : null}
 				</div>
@@ -551,7 +538,6 @@ export function SessionMemoryPanel({
 	open: boolean;
 	projectId?: string;
 }) {
-	const { t } = useTranslation();
 	useFastMemorySampling();
 	const scroller = useRef<HTMLDivElement>(null);
 	return (
@@ -559,11 +545,11 @@ export function SessionMemoryPanel({
 			<DialogContent className={cn(settingsDialogContentClass, "w-[min(52rem,calc(100vw-var(--space-8)))]")} showCloseButton={false}>
 				<div className={cn(settingsDialogHeaderClass, "flex h-auto flex-row items-center justify-between border-b-0 pb-3")}>
 					<div className="min-w-0 flex-1">
-						<DialogTitle className="text-lg font-semibold leading-6 text-settings-label">{t("shell.memoryPanelTitle")}</DialogTitle>
-						<DialogDescription className="sr-only">{t("shell.memoryPanelDescription")}</DialogDescription>
+						<DialogTitle className="text-lg font-semibold leading-6 text-settings-label">Diagnostics</DialogTitle>
+						<DialogDescription className="sr-only">What each session costs this machine, and the one thing to do about it.</DialogDescription>
 					</div>
 					<DialogClose asChild>
-						<CloseButton aria-label={t("common.close")} />
+						<CloseButton aria-label="Close" />
 					</DialogClose>
 				</div>
 				<div
@@ -676,7 +662,6 @@ function SessionRow({
 	reading: SessionMemoryReading;
 	session: WorkspaceSession;
 }) {
-	const { t } = useTranslation();
 	const working = session.activity?.state === "active";
 	const recent = reading.activity?.recent ?? [];
 	const canExpand = reading.processes.length > 0 || recent.length > 0;
@@ -696,7 +681,7 @@ function SessionRow({
 				</RowTitle>
 				{/* A session's type is its role; its process lines carry their own. */}
 				<td className={cn("whitespace-nowrap text-xs text-passive", topLine, cell.type)} data-testid="session-memory-type">
-					{isOrchestratorSession(session) ? t("settings.models.orchestratorRole") : t("settings.models.workerRole")}
+					{isOrchestratorSession(session) ? "Orchestrator agent" : "Worker"}
 				</td>
 				{/* A session is not a process: no PID. Its process count is under the title. */}
 				<td className={cell.pid} />
@@ -727,23 +712,22 @@ export function formatDuration(ms: number): string {
  * long it has run. Working otherwise: just "working". Idle: how long for.
  * The row re-renders on every sample, so the duration ticks with it.
  */
-function statusText(current: SessionStepReading | undefined, session: WorkspaceSession, working: boolean, t: TFunction): string {
-	if (isOrchestratorSession(session) && !current) return t("shell.memoryRowOrchestrator");
+function statusText(current: SessionStepReading | undefined, session: WorkspaceSession, working: boolean): string {
+	if (isOrchestratorSession(session) && !current) return "orchestrator";
 	if (current) return `${current.tool} · ${formatDuration(Date.now() - Date.parse(current.startedAt))}`;
-	if (working) return t("shell.memoryRowWorking");
+	if (working) return "working";
 	const since = formatTimeTerse(session.activity?.lastActivityAt);
-	return since === "now" ? t("shell.memoryRowIdle") : t("shell.memoryRowIdleFor", { time: since });
+	return since === "now" ? "idle" : `idle · ${since}`;
 }
 
 function StatusLine({ current, processes, session, working }: { current?: SessionStepReading; processes: number; session: WorkspaceSession; working: boolean }) {
-	const { t } = useTranslation();
 	// Which agent runs the session, with its name rather than in the Type column,
 	// and how many processes the row opens to.
 	return (
 		<div className="truncate text-xs text-settings-muted">
 			{session.provider ? <span data-testid="session-memory-agent">{session.provider} · </span> : null}
-			<span data-testid="session-memory-status">{statusText(current, session, working, t)}</span>
-			{processes > 0 ? <span data-testid="session-memory-process-count"> · {t("shell.memoryProcessCount", { count: processes })}</span> : null}
+			<span data-testid="session-memory-status">{statusText(current, session, working)}</span>
+			{processes > 0 ? <span data-testid="session-memory-process-count"> · {processes === 1 ? `${processes} process` : `${processes} processes`}</span> : null}
 		</div>
 	);
 }
@@ -758,7 +742,6 @@ export function sessionReport(
 	session: WorkspaceSession,
 	reading: SessionMemoryReading,
 	usage: SessionUsageSummary | undefined,
-	t: TFunction,
 ): string {
 	const working = session.activity?.state === "active";
 	const identity = [session.workspaceName, session.kind ?? "worker", session.provider, session.mode].filter(Boolean).join(" · ");
@@ -767,7 +750,7 @@ export function sessionReport(
 	// ("Bash · 38s") are different facts, but on an idle session they collapse
 	// to the same word; print it once.
 	const lane = session.displayStatus ?? session.status;
-	const doing = statusText(reading.activity?.current, session, working, t);
+	const doing = statusText(reading.activity?.current, session, working);
 	lines.push(`Status   ${doing.toLowerCase().startsWith(lane.toLowerCase()) ? doing : `${lane} · ${doing}`}`);
 	if (session.branch) lines.push(`Branch   ${session.branch}`);
 	for (const pr of session.prs ?? []) {
@@ -783,22 +766,22 @@ export function sessionReport(
 	if (tree.length > 0) {
 		const names = tree.map(({ process, depth }) => `${"  ".repeat(depth)}${processKind(process.command)}`);
 		const width = Math.max(...names.map((name) => name.length));
-		lines.push("", t("shell.memoryGroupProcesses"));
+		lines.push("", "Processes");
 		const categories = processCategories(reading.processes);
 		tree.forEach(({ process }, i) => {
 			const category = categories.get(process.pid);
-			const type = category ? `  ${t(`shell.memoryCategory.${category}`)}` : "";
+			const type = category ? `  ${memoryCategories[category]}` : "";
 			lines.push(`  ${names[i].padEnd(width)}  ${formatMemory(process.rssBytes).padStart(8)}  ${formatCPU(process.cpuPercent).padStart(4)}${type}`);
 		});
 	}
 	const recent = reading.activity?.recent ?? [];
 	if (recent.length > 0) {
-		lines.push("", t("shell.memoryRecent"));
+		lines.push("", "Recent");
 		for (const step of recent) {
 			const started = new Date(step.startedAt);
 			const duration = step.endedAt ? formatDuration(Date.parse(step.endedAt) - started.getTime()) : "";
 			lines.push(
-				`  ${started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}  ${step.tool.padEnd(12)} ${duration}${step.failed ? ` ${t("shell.memoryStepFailed")}` : ""}`.trimEnd(),
+				`  ${started.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}  ${step.tool.padEnd(12)} ${duration}${step.failed ? ` failed` : ""}`.trimEnd(),
 			);
 		}
 	}
@@ -812,8 +795,8 @@ function sessionTitles(workspaces: readonly WorkspaceSummary[]): Map<string, str
 }
 
 /** A reviewer is named by the session it reviews; the id stands in once that session is gone. */
-function reviewerLabel(reviewer: ReviewerMemoryReading, titles: Map<string, string>, t: TFunction): string {
-	return t("shell.memoryReviewerRow", { session: titles.get(reviewer.sessionId) ?? reviewer.sessionId });
+function reviewerLabel(reviewer: ReviewerMemoryReading, titles: Map<string, string>): string {
+	return `Review of ${titles.get(reviewer.sessionId) ?? reviewer.sessionId}`;
 }
 
 /** One row of the report: a session with its reading, in the order shown. */
@@ -828,11 +811,10 @@ export type ReportRow = { session: WorkspaceSession; reading: SessionMemoryReadi
 export function diagnosticsReport(
 	machine: { app?: AppMemoryReading; system?: SystemMemoryReading },
 	rows: ReportRow[],
-	t: TFunction,
 	titles: Map<string, string>,
 ): string {
 	const { app, system } = machine;
-	const lines = [t("shell.memorySectionMachine")];
+	const lines = ["Machine"];
 	if (app && system) {
 		lines.push(`Memory   Orchestrator ${formatMemory(app.rssBytes)} · ${formatMemory(system.availableBytes)} free of ${formatMemory(system.totalBytes)}`);
 	} else if (app) {
@@ -845,28 +827,27 @@ export function diagnosticsReport(
 		if (system.swapBytesPerSec > 0) lines.push(`Swapping ${formatMemory(system.swapBytesPerSec)}/s`);
 	}
 	lines.push(`Sessions ${rows.length}`);
-	return [`${lines.join("\n")}\n`, ...rows.map((row) => sessionReport(row.session, row.reading, row.usage, t)), ...aoReport(app, titles, t)].join("\n");
+	return [`${lines.join("\n")}\n`, ...rows.map((row) => sessionReport(row.session, row.reading, row.usage)), ...aoReport(app, titles)].join("\n");
 }
 
 /** What AO holds besides the sessions, so the report's rows add up to its total
  * the same way the window's do: each reviewer pane, then the daemon and app. */
-function aoReport(app: AppMemoryReading | undefined, titles: Map<string, string>, t: TFunction): string[] {
+function aoReport(app: AppMemoryReading | undefined, titles: Map<string, string>): string[] {
 	if (!app) return [];
 	const line = (label: string, reading: SessionMemoryReading) => `${label}\nMemory   ${formatMemory(reading.rssBytes)} · CPU ${formatCPU(reading.cpuPercent)}\n`;
 	const reviewers = [...(app.reviewers ?? [])].sort((a, b) => b.memory.rssBytes - a.memory.rssBytes);
 	return [
-		...reviewers.map((reviewer) => line(`${reviewerLabel(reviewer, titles, t)} · ${reviewer.harness}`, reviewer.memory)),
-		...(app.own ? [line(t("shell.memoryOwnRow"), app.own)] : []),
+		...reviewers.map((reviewer) => line(`${reviewerLabel(reviewer, titles)} · ${reviewer.harness}`, reviewer.memory)),
+		...(app.own ? [line("Daemon and app", app.own)] : []),
 	];
 }
 
 /** The last few tool calls under an expanded row, newest first. */
 function RecentSteps({ steps }: { steps: SessionStepReading[] }) {
-	const { t } = useTranslation();
 	return (
 		<>
 			<tr>
-				<td className={cn("pb-1 pt-2 text-xs font-medium text-settings-muted", cell.process)} colSpan={columnCount}>{t("shell.memoryRecent")}</td>
+				<td className={cn("pb-1 pt-2 text-xs font-medium text-settings-muted", cell.process)} colSpan={columnCount}>Recent</td>
 			</tr>
 			{steps.map((step) => {
 				const started = new Date(step.startedAt);
@@ -875,9 +856,9 @@ function RecentSteps({ steps }: { steps: SessionStepReading[] }) {
 					<tr className="text-xs" data-testid="session-memory-step-row" key={`${step.startedAt}-${step.tool}`}>
 						<td className={cn("py-1", cell.process)}>
 							<div className="flex min-w-0 items-baseline gap-3">
-								<span className="shrink-0 tabular-nums text-passive">{started.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+								<span className="shrink-0 tabular-nums text-passive">{started.toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" })}</span>
 								<span className={cn("min-w-0 truncate font-mono", step.failed ? "text-error" : "text-settings-label")}>{step.tool}</span>
-								{step.failed ? <span className="shrink-0 text-error">{t("shell.memoryStepFailed")}</span> : null}
+								{step.failed ? <span className="shrink-0 text-error">failed</span> : null}
 							</div>
 						</td>
 						<td />
@@ -907,10 +888,9 @@ function FixedRow({ isExpanded, label, maxBytes, onToggle, own = false, reading,
 	testId: string;
 	type: string;
 }) {
-	const { t } = useTranslation();
 	const canExpand = reading.processes.length > 0;
 	// The harness, if any, then how many processes the row opens to.
-	const detail = [subtitle, canExpand ? t("shell.memoryProcessCount", { count: reading.processes.length }) : undefined].filter(Boolean).join(" · ");
+	const detail = [subtitle, canExpand ? (reading.processes.length === 1 ? `${reading.processes.length} process` : `${reading.processes.length} processes`) : undefined].filter(Boolean).join(" · ");
 	return (
 		<>
 			<tr
@@ -980,7 +960,6 @@ export function processTree(processes: SessionMemoryReading["processes"]): { pro
  * session; the copied report keeps every raw process instead.
  */
 function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; processes: SessionMemoryReading["processes"]; own?: boolean }) {
-	const { t } = useTranslation();
 	const { rows, other } = useMemo(() => processList(processes, { own }), [processes, own]);
 	const [showAll, setShowAll] = useState(false);
 	const toggle = () => setShowAll((current) => !current);
@@ -1000,7 +979,7 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 				>
 					<td className={cn("py-1 text-passive", cell.process)}>
 						<span className="flex min-w-0 items-center gap-1" title={showAll ? undefined : other.commands.join("\n")}>
-							<span className="truncate">{showAll ? t("shell.memoryProcessFewer") : t("shell.memoryProcessOther", { count: other.count })}</span>
+							<span className="truncate">{showAll ? "Show fewer" : (other.count === 1 ? `${other.count} other process` : `${other.count} other processes`)}</span>
 							<ChevronRight aria-hidden="true" className={cn("size-icon-2xs shrink-0 transition-transform", showAll ? "-rotate-90" : "rotate-90")} />
 						</span>
 					</td>
@@ -1018,7 +997,6 @@ function ProcessRows({ maxBytes, processes, own = false }: { maxBytes: number; p
 }
 
 function ProcessRow({ maxBytes, row }: { maxBytes: number; row: ProcessListRow }) {
-	const { t } = useTranslation();
 	return (
 		<tr className="text-xs" data-testid="session-memory-process-row">
 			{/* The program's name in the UI font, like the rows around it; the
@@ -1027,12 +1005,12 @@ function ProcessRow({ maxBytes, row }: { maxBytes: number; row: ProcessListRow }
 				<span className="block truncate" title={row.commands.join("\n")}>{row.kind}</span>
 			</td>
 			<td className={cn("whitespace-nowrap py-1 text-passive", cell.type)} data-testid="session-memory-process-type">
-				<span title={t(`shell.memoryCategoryHint.${row.category}`)}>{t(`shell.memoryCategory.${row.category}`)}</span>
+				<span title={memoryCategoryHints[row.category]}>{memoryCategories[row.category]}</span>
 			</td>
 			<td className={cn("whitespace-nowrap py-1 align-middle tabular-nums", cell.pid)}>
 				<CopyControl
-					copiedLabel={t("shell.memoryPidCopied", { pid: row.pid })}
-					label={t("shell.memoryCopyPid", { pid: row.pid })}
+					copiedLabel={`Copied PID ${row.pid}`}
+					label={`Copy PID ${row.pid}`}
 					testId="session-memory-pid"
 					value={() => String(row.pid)}
 				>
@@ -1072,9 +1050,8 @@ function useCopy(value: () => string) {
 /** An icon beside the Machine heading: the whole window as text for a bug
  * report. The tooltip names it, and says so once it has copied. */
 function CopyReportButton({ value }: { value: () => string }) {
-	const { t } = useTranslation();
 	const { copied, copy } = useCopy(value);
-	const label = copied ? t("shell.memoryReportCopied") : t("shell.memoryCopyReport");
+	const label = copied ? "Report copied" : "Copy report";
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
@@ -1180,14 +1157,13 @@ function areaPoints(values: number[], ceiling: number): string {
  * whether the machine has room left.
  */
 function CpuGraphs({ current, history }: { current: CPUSample; history: CPUSample[] }) {
-	const { t } = useTranslation();
 	return (
 		<div className="grid gap-3 sm:grid-cols-2">
 			<CpuGraph
 				fill="fill-warning/15"
 				stroke="stroke-warning/80"
 				testId="session-cpu-machine"
-				title={t("shell.cpuGraphMachine")}
+				title="Machine CPU"
 				value={current.host}
 				values={history.map((s) => s.host)}
 			/>
@@ -1195,7 +1171,7 @@ function CpuGraphs({ current, history }: { current: CPUSample; history: CPUSampl
 				fill="fill-accent-strong/10"
 				stroke="stroke-accent-strong"
 				testId="session-cpu-ao"
-				title={t("shell.cpuGraphAO")}
+				title="Orchestrator CPU"
 				value={current.ao}
 				values={history.map((s) => s.ao)}
 			/>
@@ -1225,3 +1201,27 @@ function CpuGraph({ fill, stroke, testId, title, value, values }: { fill: string
 		</MetricCard>
 	);
 }
+
+const memoryCategories = {
+	ao: "Orchestrator",
+	reviewer: "Reviewer",
+	app: "App",
+	agent: "Agent",
+	mcp: "MCP",
+	command: "Command",
+};
+
+const memoryCategoryHints = {
+	ao: "Orchestrator's own host for this session",
+	app: "Orchestrator's desktop window",
+	agent: "The agent itself",
+	mcp: "A tool server the agent started from its own config",
+	command: "Something the agent ran, like a test or a search",
+};
+
+const memoryStates = {
+	fine: "Fine",
+	tight_soon: "Getting tight",
+	tight: "Tight",
+	unknown: "Memory unreadable",
+};

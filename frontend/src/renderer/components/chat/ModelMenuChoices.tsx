@@ -1,7 +1,6 @@
 import { Search } from "@/components/app-icons";
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useEdgeFade } from "../../hooks/useEdgeFade";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 
 const INITIAL_VISIBLE_COUNT = 100;
@@ -25,7 +24,6 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 	searchPlaceholder?: string;
 	children: (models: T[], searchActiveID?: string, optionID?: (id: string) => string, query?: string) => ReactNode;
 }) {
-	const { t } = useTranslation();
 	const [search, setSearch] = useState("");
 	const showSearch = searchable ?? models.length >= 10;
 	const query = showSearch ? search.trim() : "";
@@ -131,19 +129,19 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 						<input
 							ref={searchRef}
 							type="search"
-							aria-label={t("settings.models.searchAria", { label: "models" })}
+							aria-label={`Search models`}
 							aria-activedescendant={searchActiveID ? optionID(searchActiveID) : undefined}
 							value={search}
 							onChange={(event) => setSearch(event.target.value)}
 							onFocus={() => setSearchFocused(true)}
 							onBlur={() => setSearchFocused(false)}
-							placeholder={searchPlaceholder ?? t("settings.models.searchPlaceholder")}
+							placeholder={searchPlaceholder ?? "Search models"}
 							className="menu-search-input h-auto! rounded-[10px] py-[7px]! pl-8! text-xs!"
 						/>
 					</div>
 					{normalizedQuery ? (
 						<span className="sr-only" aria-live="polite">
-							{t("settings.models.matchingCount", { visible: matches.length, total: models.length })}
+							{`Showing ${matches.length} of ${models.length} matching models`}
 						</span>
 					) : null}
 				</div>
@@ -191,7 +189,7 @@ export function ModelMenuChoices<T extends { id: string; label: string }>({
 				>
 					{children(matches, searchActiveID, optionID, normalizedQuery)}
 					{matches.length === 0 && (normalizedQuery || !searchPlaceholder) && (
-						<p className="px-2 py-1.5 text-xs text-settings-muted">{t("settings.models.noMatches")}</p>
+						<p className="px-2 py-1.5 text-xs text-settings-muted">No matching models.</p>
 					)}
 				</div>
 			</div>

@@ -1,5 +1,4 @@
 import type { DaemonStatus } from "../../shared/daemon-status";
-import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { aoBridge } from "./bridge";
@@ -15,8 +14,7 @@ export type ReportProblemDiagnostics = {
 	routeSurface: string;
 };
 
-// Sent as an agent instruction, so it stays in English in every locale. A session's
-// PATH is pinned to its daemon's own ao, so this reaches the right install.
+// A session's PATH is pinned to its daemon's own ao, so this reaches the right install.
 export const REPORT_PROBLEM_PROMPT = "Use the bug-triage skill to help me report a problem with Orchestrator. Run `ao triage --no-launch`, then read the prompt file it prints and follow it.";
 
 const REDACTED_LOCAL_PATH = "[redacted-local-path]";
@@ -59,7 +57,7 @@ export function sanitizeReportText(value: string): string {
 
 /** What a session started from this brief is called: a report goes by its action, not its long prompt. */
 export function sessionNameFromBrief(brief: string): string {
-	return brief.startsWith(REPORT_PROBLEM_PROMPT) ? appI18n.t("settings.reportProblem") : brief.trim().slice(0, 100);
+	return brief.startsWith(REPORT_PROBLEM_PROMPT) ? "Report a problem" : brief.trim().slice(0, 100);
 }
 
 /** Drafts are shared per host, so a normal new chat takes the report prompt out and keeps what was typed. */
@@ -90,7 +88,7 @@ function openReportAgent() {
  * it failed.
  */
 export async function startProblemReport(daemonState: DaemonStatus["state"]): Promise<string | undefined> {
-	const t = appI18n.t;
+
 	const destination = daemonState === "ready" ? "agent" : "terminal";
 	let failure: string | undefined;
 	try {
@@ -98,10 +96,15 @@ export async function startProblemReport(daemonState: DaemonStatus["state"]): Pr
 			openReportAgent();
 		} else {
 			const result = await aoBridge.triage.launch();
-			if (!result.ok) failure = t(result.error) + (result.command ? `\n${t("report.runCommand")}\n${result.command}` : "");
+			if (!result.ok) {
+				failure = result.error === "desktop-required"
+					? "Open the desktop app to report a problem."
+					: "Could not open a terminal. Try again.";
+				if (result.command) failure += `\nRun this command in a terminal:\n${result.command}`;
+			}
 		}
 	} catch {
-		failure = t("report.failed");
+		failure = "Could not start the report. Try again.";
 	}
 	return failure;
 }

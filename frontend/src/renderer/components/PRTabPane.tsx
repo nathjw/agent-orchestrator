@@ -1,6 +1,5 @@
 import { ArrowRight, ArrowUpRight, Circle, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CircleX, Contrast, FileText, MessageSquare, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { usePRStack } from "../hooks/usePRStack";
@@ -41,14 +40,13 @@ export function PRTabChip({ active, hostId, onActivate, onClose, session, url }:
 	session?: WorkspaceSession;
 	url: string;
 }) {
-	const { t } = useTranslation();
 	const pr = useSessionPR(session, url, hostId);
 	const state = prStateIcon[pr?.state ?? "open"];
-	const name = pr ? `#${pr.number} ${pr.title}` : t("pr.tab.loading");
+	const name = pr ? `#${pr.number} ${pr.title}` : "Loading pull request…";
 	// The close button takes the state icon's slot on hover, like a file tab's.
 	const closeAction = (
 		<Pressable
-			aria-label={t("files.closeTab", { name })}
+			aria-label={`Close ${name}`}
 			className={terminalTabActionClassName}
 			onClick={(event) => {
 				event.stopPropagation();
@@ -88,11 +86,11 @@ const markClass = "size-icon-sm shrink-0";
 const sideRowClass = "flex min-h-6 min-w-0 max-w-full items-center gap-2 text-control text-foreground";
 const sideLinkClass = "min-w-0 truncate underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
-const reviewerMark: Record<PRReviewer["status"], { icon: LucideIcon; className: string; label: "pr.review.approved" | "pr.review.changesRequested" | "pr.review.pending" | "pr.tab.reviewerCommented" }> = {
-	approved: { icon: CircleCheck, className: resultMark("fill-success"), label: "pr.review.approved" },
-	changes_requested: { icon: CircleAlert, className: resultMark("fill-status-in-review"), label: "pr.review.changesRequested" },
-	commented: { icon: Circle, className: "text-passive", label: "pr.tab.reviewerCommented" },
-	pending: { icon: Contrast, className: "text-warning", label: "pr.review.pending" },
+const reviewerMark: Record<PRReviewer["status"], { icon: LucideIcon; className: string; label: "Approved" | "Changes requested" | "Review pending" | "Commented" }> = {
+	approved: { icon: CircleCheck, className: resultMark("fill-success"), label: "Approved" },
+	changes_requested: { icon: CircleAlert, className: resultMark("fill-status-in-review"), label: "Changes requested" },
+	commented: { icon: Circle, className: "text-passive", label: "Commented" },
+	pending: { icon: Contrast, className: "text-warning", label: "Review pending" },
 };
 
 const checkMark: Record<"failed" | "running" | "passed" | "skipped", { icon: LucideIcon; className: string }> = {
@@ -136,7 +134,6 @@ const SideLoading = () => <Skeleton aria-hidden="true" className="my-1 h-4 w-32 
  * (with the inspector open beside it).
  */
 function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: boolean; hostId?: string; pr: SessionPRSummary; session: WorkspaceSession }) {
-	const { t } = useTranslation();
 	const stack = usePRStack(pr, hostId, true).data;
 	const stackSection = usePRStackSection(pr, stack);
 	const loaded = Boolean(pr.detailsObservedAt);
@@ -148,46 +145,46 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 	const decidingChecks = checks.filter((check) => checkTone[check.status].key !== "skipped");
 	const passedChecks = decidingChecks.filter((check) => checkTone[check.status].key === "passed").length;
 	const checksNote = decidingChecks.length > 0 ? {
-		label: t("pr.tab.checksPassed", { passed: passedChecks, total: decidingChecks.length }),
+		label: `${passedChecks} of ${decidingChecks.length} passed`,
 		text: `${passedChecks}/${decidingChecks.length}`,
 	} : undefined;
 	const landing = stackLayersToLand(stack?.stack, pr.number);
 	const lowerBlock = landing ? stackBlocker(landing, pr.number) : undefined;
 	const blockReason = prSummaryBlockReason(pr);
 	const merge = pr.state !== "open" && pr.state !== "draft" ? undefined
-		: pr.mergeability.state === "conflicting" ? { icon: CircleX, className: resultMark("fill-error"), label: t("pr.card.mergeConflict") }
+		: pr.mergeability.state === "conflicting" ? { icon: CircleX, className: resultMark("fill-error"), label: "Merge conflict" }
 			: pr.state === "draft" || pr.mergeability.state === "unknown" ? undefined
-				: lowerBlock ? { icon: CircleAlert, className: resultMark("fill-warning"), label: t("pr.stack.blocked", { number: lowerBlock.number, reason: t(blockReasonLabel[lowerBlock.reason]) }) }
-					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? { icon: CircleCheck, className: resultMark("fill-success"), label: t("pr.card.readyToMerge") }
-						: { icon: CircleAlert, className: resultMark("fill-warning"), label: blockReason === "checks" && failedChecks(checks) > 0 ? t("pr.blocker.checksFailing", { count: failedChecks(checks) }) : t(blockReason ? blockReasonLabel[blockReason] : "pr.card.mergeBlocked") };
+				: lowerBlock ? { icon: CircleAlert, className: resultMark("fill-warning"), label: `#${lowerBlock.number}: ${blockReasonLabel[lowerBlock.reason]}` }
+					: prCanMerge(pr, { noChecks: prHasNoChecks(pr) }) ? { icon: CircleCheck, className: resultMark("fill-success"), label: "Ready to merge" }
+						: { icon: CircleAlert, className: resultMark("fill-warning"), label: blockReason === "checks" && failedChecks(checks) > 0 ? ((failedChecks(checks)) === 1 ? `${failedChecks(checks)} check failing` : `${failedChecks(checks)} checks failing`) : (blockReason ? blockReasonLabel[blockReason] : "Merge blocked") };
 	const stackGroup = stackSection ? (
 		<SideGroup label={stackSection.label}>
 			<PRStackSection hostId={hostId} pr={pr} section={stackSection} session={session} />
 		</SideGroup>
 	) : null;
 	return (
-		<aside aria-label={t("pr.tab.status")} className="mb-3 flex min-w-0 flex-col rounded-xl border border-border/60 @3xl:absolute @3xl:top-6 @3xl:right-6 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:border-0" data-testid="pr-tab-side">
+		<aside aria-label="Review and merge status" className="mb-3 flex min-w-0 flex-col rounded-xl border border-border/60 @3xl:absolute @3xl:top-6 @3xl:right-6 @3xl:mb-0 @3xl:w-[220px] @3xl:rounded-none @3xl:border-0" data-testid="pr-tab-side">
 			{stack?.stack ? stackGroup : null}
-			<SideGroup label={t("pr.tab.reviewers")}>
+			<SideGroup label="Reviewers">
 				{reviewers.length > 0 ? (
-					<ul aria-label={t("pr.tab.reviewers")} className={sideListClass}>
+					<ul aria-label="Reviewers" className={sideListClass}>
 						{reviewers.map((reviewer) => {
 							const mark = reviewerMark[reviewer.status];
 							return (
-								<li className={sideRowClass} key={reviewer.login} title={t(mark.label)}>
+								<li className={sideRowClass} key={reviewer.login} title={mark.label}>
 									<mark.icon aria-hidden="true" className={cn(markClass, mark.className)} />
 									<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
 									<span className="min-w-0 truncate">{reviewer.login}</span>
-									<span className="sr-only">{t(mark.label)}</span>
+									<span className="sr-only">{mark.label}</span>
 								</li>
 							);
 						})}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noReviewers")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>No reviewers</SideEmpty> : detailsFailed ? <SideEmpty>Couldn't load this PR's details.</SideEmpty> : <SideLoading />}
 			</SideGroup>
-			<SideGroup label={t("pr.tab.checks")} note={checksNote}>
+			<SideGroup label="Checks" note={checksNote}>
 				{checks.length > 0 ? (
-					<ul aria-label={t("pr.tab.checks")} className={sideListClass}>
+					<ul aria-label="Checks" className={sideListClass}>
 						{checks.slice(0, PR_TAB_CHECKS_SHOWN).map((check) => {
 							const tone = checkTone[check.status];
 							const mark = checkMark[tone.key];
@@ -195,17 +192,17 @@ function PRTabSide({ detailsFailed, hostId, pr, session }: { detailsFailed: bool
 								<li className={sideRowClass} key={check.name}>
 									<mark.icon aria-hidden="true" className={cn(markClass, mark.className, tone.breathe && "animate-status-pulse")} />
 									{check.url ? <AppLink className={sideLinkClass} href={check.url} noHoverPreview rel="noopener noreferrer" target="_blank">{check.name}</AppLink> : <span className="min-w-0 truncate">{check.name}</span>}
-									<span className="sr-only">{t(`pr.checks.status.${tone.key}`)}</span>
+									<span className="sr-only">{tone.key}</span>
 								</li>
 							);
 						})}
 						{hiddenChecks > 0 ? (
 							<li className={cn(sideRowClass, "pl-6 text-muted-foreground")}>
-								{checksUrl ? <AppLink className={sideLinkClass} href={checksUrl} noHoverPreview rel="noopener noreferrer" target="_blank">{t("pr.checks.more", { count: hiddenChecks })}</AppLink> : t("pr.checks.more", { count: hiddenChecks })}
+								{checksUrl ? <AppLink className={sideLinkClass} href={checksUrl} noHoverPreview rel="noopener noreferrer" target="_blank">{`+${hiddenChecks} more`}</AppLink> : `+${hiddenChecks} more`}
 							</li>
 						) : null}
 					</ul>
-				) : loaded ? <SideEmpty>{t("pr.tab.noChecks")}</SideEmpty> : detailsFailed ? <SideEmpty>{t("pr.description.unavailable")}</SideEmpty> : <SideLoading />}
+				) : loaded ? <SideEmpty>No checks reported</SideEmpty> : detailsFailed ? <SideEmpty>Couldn't load this PR's details.</SideEmpty> : <SideLoading />}
 			</SideGroup>
 			{merge ? (
 				<SideGroup>
@@ -251,7 +248,6 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 	session: WorkspaceSession;
 	url: string;
 }) {
-	const { t } = useTranslation();
 	const pr = useSessionPR(session, url, hostId);
 	const detailsFailed = usePRDetailsLoad(pr, session.id, hostId, true);
 	usePRNoChecksClock([pr]);
@@ -302,23 +298,23 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 	if (!pr) {
 		return (
 			<section className="flex h-full min-h-0 items-center justify-center bg-background" data-testid="pr-tab-pane">
-				<p className="m-0 text-sm text-passive">{t("pr.tab.loading")}</p>
+				<p className="m-0 text-sm text-passive">Loading pull request…</p>
 			</section>
 		);
 	}
 	const comments = prCommentCount(pr);
 
 	return (
-		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-testid="pr-tab-pane">
+		<section aria-label={`PR #${pr.number}`} className="@container h-full min-h-0 bg-background" data-testid="pr-tab-pane">
 			<div className="h-full overflow-y-auto" ref={scrollerRef}>
 				<Tabs className="relative mx-auto w-full max-w-[1080px] min-w-0 px-6 @3xl:pr-[calc(1.5rem+252px)]" onValueChange={show} value={section}>
 					<header className="flex min-w-0 flex-col gap-2.5 pt-6 pb-3">
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
 							<PRStateMenu hostId={hostId} pr={pr} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
-							<ProductExternalLink ariaLabel={t("pr.comments.openOnProvider")} className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-control font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={prBrowserUrl(pr)}>
+							<ProductExternalLink ariaLabel="Open on GitHub" className="ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-control font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60" href={prBrowserUrl(pr)}>
 								{pr.provider === "github" ? <GitHubIcon className="size-icon-sm" /> : <ArrowUpRight aria-hidden="true" className="size-icon-sm" />}
-								<span className="hidden @md:inline">{t("pr.comments.openOnProvider")}</span>
+								<span className="hidden @md:inline">Open on GitHub</span>
 							</ProductExternalLink>
 						</div>
 						<div className="flex min-w-0 flex-col items-start gap-2.5 @xl:flex-row @xl:gap-4">
@@ -343,14 +339,14 @@ export function PRTabPane({ hostId, onViewInDiff, request, session, url }: {
 					</header>
 					<PRTabSide detailsFailed={detailsFailed} hostId={hostId} pr={pr} session={session} />
 					<div className="sticky top-0 z-10 border-b border-border bg-background" ref={stripRef}>
-						<TabsList aria-label={t("pr.tab.label", { number: pr.number })} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
+						<TabsList aria-label={`PR #${pr.number}`} className="flex h-auto w-full justify-start gap-5 rounded-none bg-transparent p-0">
 							<TabsTrigger className={tabClass} value="summary">
 								<FileText aria-hidden="true" className="size-icon-sm" />
-								{t("pr.tab.summary")}
+								Summary
 							</TabsTrigger>
 							<TabsTrigger className={tabClass} value="comments">
 								<MessageSquare aria-hidden="true" className="size-icon-sm" />
-								{t("pr.tab.comments")}
+								Comments
 								{comments > 0 ? <span className="rounded-full bg-muted px-1.5 text-micro font-medium tabular-nums text-muted-foreground">{comments}</span> : null}
 							</TabsTrigger>
 						</TabsList>

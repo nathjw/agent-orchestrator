@@ -130,6 +130,6 @@ type TriageResult = {
 	ok: true;
 } | {
 	ok: false;
-	error: "report.terminalFailed" | "report.desktopRequired";
+	error: "terminal-failed" | "desktop-required";
 	command?: string;
 };

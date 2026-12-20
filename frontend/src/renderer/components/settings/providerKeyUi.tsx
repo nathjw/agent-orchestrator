@@ -1,7 +1,5 @@
 import { Info, TriangleAlert } from "@/components/app-icons";
 import { useEffect, useState, type ReactNode } from "react";
-import type { TFunction } from "i18next";
-import { useTranslation } from "react-i18next";
 import type { ProviderKey } from "../../hooks/useProviderKeys";
 import type { AgentId } from "../../lib/agent-options";
 import { cn } from "../../lib/utils";
@@ -16,11 +14,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/
 export const REMOVE_CONFIRM_MS = 4_000;
 
 /** "Saved, ending 1234 · Also set outside AO", or undefined while no key is saved. */
-export function savedKeySummary(t: TFunction, key?: ProviderKey): string | undefined {
+export function savedKeySummary(key?: ProviderKey): string | undefined {
 	if (!key?.configured) return undefined;
 	return [
-		key.hint ? t("settings.apiKeys.savedHint", { hint: key.hint }) : t("settings.apiKeys.saved"),
-		key.device ? t("settings.apiKeys.outsideAo") : "",
+		key.hint ? `Saved, ending ${key.hint}` : "Saved",
+		key.device ? "Also set outside AO" : "",
 	].filter(Boolean).join(" · ");
 }
 
@@ -44,9 +42,8 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 	onChange: (checked: boolean) => void;
 	className?: string;
 }) {
-	const { t } = useTranslation();
 	const [hintOpen, setHintOpen] = useState(false);
-	const hint = t("settings.apiKeys.deviceHint");
+	const hint = "Writes the key to your user environment, where other apps you run can read it. Restart open apps to pick it up.";
 	// While the tooltip is open, Escape closes only the tooltip. Focus is
 	// usually still in the key field, whose form closes on Escape, so catch it
 	// on the document before it reaches the form.
@@ -67,7 +64,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 	return <div className={cn("flex min-w-0 items-center gap-1", className)}>
 		<label className="flex w-fit cursor-pointer items-center gap-2 has-disabled:cursor-default">
 			<Checkbox checked={checked} disabled={disabled} onCheckedChange={(next) => onChange(next === true)} />
-			<span className="text-control leading-5 text-settings-label">{t("settings.apiKeys.device")}</span>
+			<span className="text-control leading-5 text-settings-label">Share with other apps</span>
 		</label>
 		<TooltipProvider>
 			<Tooltip open={hintOpen} onOpenChange={setHintOpen}>

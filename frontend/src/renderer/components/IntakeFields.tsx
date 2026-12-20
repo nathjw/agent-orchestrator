@@ -1,7 +1,6 @@
 import { AppLink } from "./AppLink";
 import { Pencil, Plus, TriangleAlert } from "@/components/app-icons";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../api/schema";
 import { cn } from "../lib/utils";
 import { Label } from "./ui/label";
@@ -126,7 +125,6 @@ export function IntakeFields({
 	/** Replaces the settings row's description, for an intake with rules of its own (a Cloud project's). */
 	description?: string;
 }) {
-	const { t } = useTranslation();
 	const needsRule = intakeNeedsRule(form);
 	if (variant === "settings") {
 		return (
@@ -137,18 +135,18 @@ export function IntakeFields({
 		<div className="flex flex-col gap-4">
 			{!compact && (
 				<p className="text-xs leading-row text-muted-foreground">
-						{t("settings.project.intakeDescription")}
+						Auto-spawn worker sessions from matching tracker issues.
 				</p>
 			)}
 			<div className={cn("flex items-center", compact ? "justify-between gap-3" : "gap-2")}>
 				{compact ? (
 					<>
 						<label htmlFor="intakeEnabled" className="text-control text-foreground">
-							{t("createProject.workOnAssignedIssues")}
+							Automatically work on assigned issues
 						</label>
 						<Switch
 							id="intakeEnabled"
-							aria-label={t("createProject.workOnAssignedIssues")}
+							aria-label="Automatically work on assigned issues"
 							checked={form.enabled}
 							onCheckedChange={(enabled) => onChange({ enabled })}
 						/>
@@ -161,14 +159,14 @@ export function IntakeFields({
 							checked={form.enabled}
 							onChange={(e) => onChange({ enabled: e.target.checked })}
 						/>
-						{t("settings.project.enableIssueIntake")}
+						Enable issue intake
 					</label>
 				)}
 			</div>
 			{form.enabled && (
 				<>
 					{repoPreview && (
-						<IntakeField label={t("settings.project.repository")} labelClassName={labelClassName}>
+						<IntakeField label="Repository" labelClassName={labelClassName}>
 							{repoPreview.value ? (
 								<AppLink
 									href={`https://${repoPreview.host ?? "github.com"}/${repoPreview.value}`}
@@ -180,12 +178,12 @@ export function IntakeFields({
 								</AppLink>
 							) : (
 								<span className="text-control text-muted-foreground">
-									{t("settings.project.repoNotDetected")}
+									Could not detect a GitHub repo from this project's git origin.
 								</span>
 							)}
 						</IntakeField>
 					)}
-					<IntakeField label={t("settings.project.assignee")} htmlFor="intakeAssignee" labelClassName={labelClassName}>
+					<IntakeField label="Assignee" htmlFor="intakeAssignee" labelClassName={labelClassName}>
 						<input
 							id="intakeAssignee"
 							className={cn(
@@ -194,7 +192,7 @@ export function IntakeFields({
 							)}
 							value={form.assignee}
 							onChange={(e) => onChange({ assignee: e.target.value })}
-							placeholder={t("settings.project.intakeAssigneePlaceholder")}
+							placeholder="type username or * for any"
 						/>
 					</IntakeField>
 					{!compact && needsRule && <IntakeAssigneeError />}
@@ -215,7 +213,6 @@ function IntakeSettingsFields({
 	repoPreview?: { value?: string; host?: string };
 	description?: string;
 }) {
-	const { t } = useTranslation();
 	const [assigneeEditing, setAssigneeEditing] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const trimmedAssignee = form.assignee.trim();
@@ -249,11 +246,11 @@ function IntakeSettingsFields({
 	return (
 		<div className="flex flex-col gap-1.5">
 			<SettingsRow
-				description={description ?? t("settings.project.intakeDescription")}
-				label={t("settings.project.enableIssueIntake")}
+				description={description ?? "Auto-spawn worker sessions from matching tracker issues."}
+				label="Enable issue intake"
 			>
 				<Switch
-					aria-label={t("settings.project.enableIssueIntake")}
+					aria-label="Enable issue intake"
 					checked={form.enabled}
 					onCheckedChange={(enabled) => {
 						onChange({ enabled });
@@ -264,7 +261,7 @@ function IntakeSettingsFields({
 			{form.enabled && (
 				<>
 					{repoPreview && (
-						<SettingsRow label={t("settings.project.repository")}>
+						<SettingsRow label="Repository">
 							{repoPreview.value ? (
 								<AppLink
 									href={`https://${repoPreview.host ?? "github.com"}/${repoPreview.value}`}
@@ -275,22 +272,22 @@ function IntakeSettingsFields({
 									{repoPreview.value}
 								</AppLink>
 							) : (
-								<span className="settings-row-value">{t("settings.project.repoNotDetected")}</span>
+								<span className="settings-row-value">Could not detect a GitHub repo from this project's git origin.</span>
 							)}
 						</SettingsRow>
 					)}
-					<SettingsRow label={t("settings.project.assignee")}>
+					<SettingsRow label="Assignee">
 						{assigneeEditing ? (
 							<input
 								ref={inputRef}
 								id="intakeAssignee"
-								aria-label={t("settings.project.assignee")}
+								aria-label="Assignee"
 								className="settings-inline-edit-input w-80 max-w-full"
 								value={form.assignee}
 								onChange={(event) => onChange({ assignee: event.target.value })}
 								onBlur={finishAssigneeEditing}
 								onKeyDown={onAssigneeKeyDown}
-								placeholder={t("settings.project.intakeAssigneePlaceholder")}
+								placeholder="type username or * for any"
 							/>
 						) : hasAssignee ? (
 							<div className="flex min-w-0 flex-1 items-center justify-end gap-2">
@@ -302,22 +299,22 @@ function IntakeSettingsFields({
 									size="sm"
 									variant="quiet"
 									className="shrink-0"
-									aria-label={t("settings.field.edit", { label: t("settings.project.assignee") })}
+									aria-label={`Edit Assignee`}
 									onClick={() => setAssigneeEditing(true)}
 								>
 									<Pencil className="size-3.5" aria-hidden="true" />
-									{t("settings.project.editAssignee")}
+									Edit
 								</Button>
 							</div>
 						) : (
 							<Button type="button" variant="quiet" size="sm" onClick={() => setAssigneeEditing(true)}>
 								<Plus className="size-3.5" aria-hidden="true" />
-								{t("settings.project.addAssignee")}
+								Add assignee
 							</Button>
 						)}
 					</SettingsRow>
 					{!hasAssignee && !assigneeEditing && (
-						<p className="px-1 text-pretty text-xs leading-4 text-settings-muted">{t("settings.project.intakeAssigneeHint")}</p>
+						<p className="px-1 text-pretty text-xs leading-4 text-settings-muted">Only issues assigned to this GitHub or GitLab user (or * for any assignee) can auto-start worker sessions. Intake stays off in Orchestrator until you save an assignee.</p>
 					)}
 				</>
 			)}
@@ -326,11 +323,10 @@ function IntakeSettingsFields({
 }
 
 function IntakeAssigneeError() {
-	const { t } = useTranslation();
 	return (
 		<p className="flex items-center gap-1.5 px-1 text-xs leading-row text-error">
 			<TriangleAlert className="size-3 shrink-0 text-error" aria-hidden="true" />
-			{t("settings.project.intakeAssigneeRequired")}
+			Enabling intake requires an assignee.
 		</p>
 	);
 }

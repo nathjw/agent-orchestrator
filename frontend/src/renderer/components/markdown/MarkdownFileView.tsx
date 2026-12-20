@@ -30,7 +30,6 @@ import { rehypeGithubAlerts } from "rehype-github-alerts";
 import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useMarkdownFontsReady } from "../../hooks/useMarkdownFontsReady";
 import { canonicalLanguage } from "../../lib/code-highlight";
 import { fenceOf } from "../../lib/markdown-fence";
@@ -117,7 +116,6 @@ function MarkdownFileDocument({
 	// even when an already-running workspace query returns newer file contents.
 	if (!annotationActive) displayed.current = { content: incomingContent, version: incomingVersion, annotationIdentity: incomingIdentity };
 	const { content, version, annotationIdentity } = displayed.current;
-	const { t } = useTranslation();
 	const fontsReady = useMarkdownFontsReady();
 	const thumbnail = presentation === "thumbnail";
 	const hasComposer = useHasChatComposer(sessionUiKey(sessionId, hostId));
@@ -168,7 +166,7 @@ function MarkdownFileDocument({
 						{thumbnail ? null : <CopyButton
 							compact
 							className="absolute right-2 top-2 bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/md-code:opacity-100"
-							label={t("files.copyCode")}
+							label="Copy code"
 							text={fence.code}
 						/>}
 					</div>
@@ -220,14 +218,14 @@ function MarkdownFileDocument({
 				return <span {...excerptElementProps(node)}>{children}</span>;
 			},
 		}),
-		[onFragmentClick, t, thumbnail],
+		[onFragmentClick, thumbnail],
 	);
 	return (
 		<MarkdownFileContext.Provider value={contextValue}>
 			<div className={cn("ao-document-surface relative min-h-full select-text", thumbnail && "h-full")} inert={thumbnail || undefined}>
 				{truncated && !thumbnail ? (
 					<div className="shrink-0 border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">
-						{t("files.contentTruncated")}
+						Rendered preview truncated.
 					</div>
 				) : null}
 				{/* github-markdown-css hangs each heading's `.anchor` link icon 20px

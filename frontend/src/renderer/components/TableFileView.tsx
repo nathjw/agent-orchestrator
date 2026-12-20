@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp } from "@/components/app-icons";
 import { delimitedTable, nextTableSort, sortTableRows, type TableSort } from "../../../../packages/shared/files/file-formats";
 import { cn } from "../lib/utils";
@@ -14,13 +13,12 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
  * a header sorts by that column (ascending, descending, then file order).
  */
 export function TableFileView({ content, path }: { content: string; path: string }) {
-	const { t } = useTranslation();
 	const [sort, setSort] = useState<TableSort | null>(null);
 	// Numeric columns right-align so their digits line up.
 	const { header, rows, numeric } = useMemo(() => delimitedTable(content, path), [content, path]);
 	const sortedRows = useMemo(() => sortTableRows(rows, numeric, sort, collator.compare), [numeric, rows, sort]);
 
-	if (header.length === 0) return <PanelMessage>{t("files.emptyTable")}</PanelMessage>;
+	if (header.length === 0) return <PanelMessage>This file has no rows.</PanelMessage>;
 	const toggleSort = (column: number) => setSort((current) => nextTableSort(current, column));
 	return (
 		<div className="p-3" data-selection-feedback="">

@@ -50,7 +50,6 @@ import {
 	type KeyboardEvent,
 } from "react";
 import { Box, Image as ImageIcon } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { createDraftFaviconWarmer } from "../../lib/link-preload";
 import { composerFileIcon } from "./composerFileIcon";
@@ -113,7 +112,6 @@ const ComposerImages = createContext<ComposerImage[]>([]);
 
 /** An empty path is a reservation whose image is still being staged. */
 function ComposerImageChip({ path }: { path: string }) {
-	const { t } = useTranslation();
 	const images = useContext(ComposerImages);
 	const index = images.findIndex((candidate) => candidate.path === path);
 	const image = images[index];
@@ -144,7 +142,7 @@ function ComposerImageChip({ path }: { path: string }) {
 			)}
 			{/* Numbered like the sent message will be; the file name stays in the tooltip. */}
 			<span className="truncate">
-				{image ? t("chat.image.numbered", { index: index + 1 }) : t("chat.image.untitled")}
+				{image ? `Image ${index + 1}` : "Image"}
 			</span>
 		</span>
 	);
@@ -842,8 +840,7 @@ export const ComposerEditor = forwardRef<
 			<ComposerImages.Provider value={images}>
 			<div data-composer-editor="" className="relative">
 				<PlainTextPlugin
-					contentEditable={
-						<ContentEditable
+					contentEditable={<ContentEditable
 							aria-label={label}
 							aria-placeholder={placeholder}
 							placeholder={placeholderNode}
@@ -870,8 +867,7 @@ export const ComposerEditor = forwardRef<
 								COMPOSER_SCROLL_GUTTER,
 								concealed ? "invisible" : disabled && "opacity-50",
 							)}
-						/>
-					}
+						/>}
 					ErrorBoundary={LexicalErrorBoundary}
 				/>
 				{concealed ? <div aria-hidden="true">{placeholderNode()}</div> : null}

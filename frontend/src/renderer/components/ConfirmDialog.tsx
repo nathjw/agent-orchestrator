@@ -1,5 +1,4 @@
 import { useRef } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { Button } from "./ui/button";
@@ -58,7 +57,6 @@ export function ConfirmDialog({
 	onConfirm,
 	onOpenChange,
 }: ConfirmDialogProps) {
-	const { t } = useTranslation();
 	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const cancelRef = useRef<HTMLButtonElement>(null);
 	const confirmRef = useRef<HTMLButtonElement>(null);
@@ -98,8 +96,8 @@ export function ConfirmDialog({
 						floating
 						disabled={busy}
 						tabIndex={-1}
-						aria-label={t("confirm.close")}
-						title={t("confirm.closeEsc")}
+						aria-label="Close dialog"
+						title="Close (Esc)"
 					/>
 				</DialogClose>
 
@@ -124,7 +122,7 @@ export function ConfirmDialog({
 				<div className={cn(settingsDialogFooterClass, "gap-2 border-t-0 p-4 pt-1")}>
 					<DialogClose asChild>
 						<Button ref={cancelRef} type="button" variant="secondary" disabled={busy}>
-							{cancelLabel ?? t("confirm.cancel")}
+							{cancelLabel ?? "Cancel"}
 						</Button>
 					</DialogClose>
 					<Button

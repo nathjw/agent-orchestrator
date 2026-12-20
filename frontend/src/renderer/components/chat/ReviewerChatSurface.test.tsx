@@ -12,7 +12,6 @@ import { ReviewerChatSurface } from "./ReviewerChatSurface";
 
 const mocks = vi.hoisted(() => ({ openSessionLink: vi.fn(), chooseSettings: vi.fn(), resumeAgent: vi.fn(), compact: vi.fn() }));
 
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("../../hooks/useReviewerConversation", () => ({
 	useReviewerConversation: () => ({
 		snapshot: { sessionId: "review-session", controller: { state: "ready" } },
@@ -83,7 +82,7 @@ describe("ReviewerChatSurface", () => {
 			const { rerender } = render(<ReviewerChatSurface workerSessionId="worker-1" reviewId="primary" hostId="asb" />);
 			fireEvent.click(screen.getByRole("button", { name: "Inspect context" }));
 			expect(useSessionInsightsStore.getState().target).toEqual({
-				hostId: "asb", sessionId: "worker-1", reviewId: "primary", title: "terminal.reviewer", view: "context",
+				hostId: "asb", sessionId: "worker-1", reviewId: "primary", title: "Reviewer", view: "context",
 			});
 			rerender(<ReviewerChatSurface workerSessionId="worker-1" reviewId="supporting" hostId="other-host" allowResume={false} />);
 			fireEvent.click(screen.getByRole("button", { name: "Inspect context" }));

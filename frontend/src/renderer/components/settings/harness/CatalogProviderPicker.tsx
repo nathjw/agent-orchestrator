@@ -1,6 +1,5 @@
 import { Check } from "@/components/app-icons";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { useTranslation } from "react-i18next";
 import type { CatalogProvider } from "../../../hooks/useAgentAuth";
 import { cn } from "../../../lib/utils";
 import { Input } from "../../ui/input";
@@ -19,7 +18,6 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 	disabled?: boolean;
 	labelledBy: string;
 }) {
-	const { t } = useTranslation();
 	const listId = useId();
 	const listRef = useRef<HTMLDivElement>(null);
 	const [query, setQuery] = useState("");
@@ -66,7 +64,7 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 			disabled={disabled}
 			autoComplete="off"
 			spellCheck={false}
-			placeholder={t("settings.harness.loginUi.catalogSearch")}
+			placeholder="Search providers"
 			onChange={(event) => setQuery(event.target.value)}
 			onKeyDown={onKeyDown}
 		/>
@@ -93,12 +91,12 @@ export function CatalogProviderPicker({ providers, value, onChange, disabled, la
 				>
 					<span className="truncate">{provider.name}</span>
 					<span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-settings-muted">
-						{provider.models > 0 ? t("settings.harness.loginUi.catalogModels", { count: provider.models }) : null}
+						{provider.models > 0 ? (provider.models === 1 ? `${provider.models} model` : `${provider.models} models`) : null}
 						{selected ? <Check className="size-3.5 text-settings-label" aria-hidden="true" /> : null}
 					</span>
 				</div>;
 			})}
-			{visible.length === 0 ? <p className="px-3 py-1.5 text-xs text-settings-muted">{t("settings.harness.loginUi.catalogEmpty")}</p> : null}
+			{visible.length === 0 ? <p className="px-3 py-1.5 text-xs text-settings-muted">No matching providers</p> : null}
 		</div>
 	</div>;
 }

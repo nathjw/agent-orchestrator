@@ -1,5 +1,4 @@
 import { type ReactElement, useEffect, useId, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { sessionArtifacts, type WorkspaceSession } from "../types/workspace";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Checkbox } from "./ui/checkbox";
@@ -33,7 +32,6 @@ export function SessionArchiveDialog({
 	/** Omitted when a shortcut, not a visible control, opens the confirm. */
 	trigger?: ReactElement;
 }) {
-	const { t } = useTranslation();
 	const checkboxId = useId();
 	const [deleteArtifacts, setDeleteArtifacts] = useState(false);
 	// Every open starts from keeping the artifacts.
@@ -46,15 +44,15 @@ export function SessionArchiveDialog({
 		<>
 			{trigger}
 			<ConfirmDialog
-				cancelLabel={t("common.no")}
-				confirmAriaLabel={t("archive.confirmAria")}
-				confirmLabel={t("confirm.confirm")}
-				description={t("archive.body")}
+				cancelLabel="No"
+				confirmAriaLabel="Confirm, archive session"
+				confirmLabel="Confirm"
+				description="You can always restore it from the Archive section later."
 				destructive={deleting}
 				onConfirm={() => onConfirm({ deleteArtifacts: deleting })}
 				onOpenChange={onOpenChange}
 				open={open}
-				title={t("archive.dialog")}
+				title="Are you sure you want to archive this session?"
 			>
 				{artifactCount > 0 ? (
 					<div className="flex items-start gap-2">
@@ -66,9 +64,9 @@ export function SessionArchiveDialog({
 						/>
 						<div className="min-w-0 text-control leading-5">
 							<label htmlFor={checkboxId} className="text-foreground">
-								{t("archive.deleteArtifacts", { count: artifactCount })}
+								{artifactCount === 1 ? `Delete ${artifactCount} artifact` : `Delete ${artifactCount} artifacts`}
 							</label>
-							<p className="text-settings-muted">{t("archive.deleteArtifactsHint", { count: artifactCount })}</p>
+							<p className="text-settings-muted">{artifactCount === 1 ? "This can't be undone, and a restored session starts without it." : "This can't be undone, and a restored session starts without them."}</p>
 						</div>
 					</div>
 				) : null}

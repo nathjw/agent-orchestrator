@@ -12,13 +12,12 @@ describe("formatting", () => {
 		expect(formatTokenCount(tokens)).toBe(expected);
 	});
 
-	it("formats relative time with an injected clock and labels", () => {
+	it("formats relative time with an injected clock", () => {
 		const result = formatTimeCompact("2026-01-01T00:00:00Z", {
 			now: new Date("2026-01-01T00:42:00Z"),
-			translate: (key, values) => `${key}:${values?.n ?? ""}`,
 		});
 
-		expect(result).toBe("time.minutesAgo:42");
+		expect(result).toBe("42m ago");
 	});
 });
 

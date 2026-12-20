@@ -2,7 +2,6 @@ import { useSessionLinkOpener } from "../../hooks/useSessionLinkOpener";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useMemo } from "react";
 import { AlertTriangle, Loader2 } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { useReviewerConversation, useReviewerConversationCommands, useReviewerConversationModels } from "../../hooks/useReviewerConversation";
 import { useHostConnection } from "../../hooks/useHostConnection";
 import { useChatMessageFocus, useChatNavigationRequest, type ChatMessageFocusTarget } from "../../hooks/useChatMessageFocus";
@@ -39,7 +38,6 @@ export function ReviewerChatSurface({
 	onOpenFile?: (path: string, line?: number) => void;
 	onOpenArtifact?: (target: {path: string}) => void;
 }) {
-	const { t } = useTranslation();
 	const { snapshot, isLoading, error, hasOlder, isLoadingOlder, loadOlder } = useReviewerConversation(reviewId, hostId);
 	const catalog = useReviewerConversationModels(reviewId, Boolean(snapshot && snapshot.controller.state !== "stopped") && !hostUnreachable, hostId);
 	const commands = useReviewerConversationCommands(reviewId, hostId);
@@ -54,14 +52,14 @@ export function ReviewerChatSurface({
 		return (
 			<Centered>
 				<Loader2 className="size-4 animate-spin" />
-				{t("inspector.loadingSession")}
+				Loading session…
 			</Centered>
 		);
 	if (error || !snapshot)
 		return (
 			<Centered>
 				<AlertTriangle className="size-4 text-destructive" />
-				{hostUnreachable && error ? t("remote.hostOffline") : error ?? t("shell.couldNotLoadSessions")}
+				{hostUnreachable && error ? "Host is offline. Check its address and password." : error ?? "Could not load sessions."}
 			</Centered>
 		);
 	return (
@@ -79,11 +77,11 @@ export function ReviewerChatSurface({
 			inspectionReviewId={reviewId}
 			taskCostLimitReached={workerSession?.taskCostLimitReached}
 			newWorkDisabled={hostUnreachable}
-			composerLockedPlaceholder={hostUnreachable ? t("remote.offlineCopy") : undefined}
+			composerLockedPlaceholder={hostUnreachable ? "Showing the last saved copy until the host connects." : undefined}
 			savedCopy={hostUnreachable}
 			draftOwner={draftOwner}
 			onSessionLinkOpen={openSessionLink}
-			sessionTitle={t("terminal.reviewer")}
+			sessionTitle="Reviewer"
 			sessionRole="worker"
 			hideHeader={hideHeader}
 			busy={commands.busy}

@@ -1,5 +1,4 @@
 import { ChevronLeft, ChevronRight } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import type { ConversationBranchPoint } from "../../types/conversation";
 import { Button } from "../ui/button";
 
@@ -14,7 +13,6 @@ export function ConversationBranchNavigator({
 	error?: string;
 	onActivate: (branchId: string) => Promise<unknown> | void;
 }) {
-	const { t } = useTranslation();
 	if (point.total <= 1) return null;
 	return (
 		<div className="flex min-w-0 items-center gap-0.5 text-caption text-muted-foreground">
@@ -28,7 +26,7 @@ export function ConversationBranchNavigator({
 					onClick={() => {
 						void Promise.resolve(onActivate(point.previousBranchId as string)).catch(() => {});
 					}}
-					aria-label={t("chat.branch.previous")}
+					aria-label="Previous conversation branch"
 				>
 					<ChevronLeft aria-hidden="true" className="size-3.5" />
 				</Button>
@@ -36,7 +34,7 @@ export function ConversationBranchNavigator({
 		) : null}
 		<span
 			className="px-0.5 tabular-nums"
-			aria-label={t("chat.branch.position", { position: point.position, total: point.total })}
+			aria-label={`Conversation branch ${point.position} of ${point.total}`}
 		>
 			{point.position} / {point.total}
 		</span>
@@ -50,7 +48,7 @@ export function ConversationBranchNavigator({
 					onClick={() => {
 						void Promise.resolve(onActivate(point.nextBranchId as string)).catch(() => {});
 					}}
-					aria-label={t("chat.branch.next")}
+					aria-label="Next conversation branch"
 				>
 					<ChevronRight aria-hidden="true" className="size-3.5" />
 				</Button>

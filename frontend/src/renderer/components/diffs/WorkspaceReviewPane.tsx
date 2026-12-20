@@ -4,7 +4,6 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
 import { ChevronRight, FileCode2, GitCompareArrows, MessageSquarePlus, MoreVertical, Pencil, SearchX } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
 	filesReviewEndOfFileQueryKey,
@@ -126,8 +125,6 @@ function isDeferredByDefault(file: WorkspaceFileSummary) {
 	return file.size > 512 * 1024 || /^(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|go\.sum|cargo\.lock)$/.test(name);
 }
 
-
-
 type ViewedRecord = Record<string, string>;
 
 function viewedStorageKey(sessionId: string, selectionKey: string) {
@@ -216,7 +213,6 @@ export function WorkspaceReviewPane({
 	/** From the changed-files rail: bring this file's diff into view; a new key asks again. */
 	scrollRequest?: { path: string; key: number };
 }) {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(() => new Set());
@@ -296,7 +292,7 @@ export function WorkspaceReviewPane({
 			...sessionWorkspaceDiffsQueryOptions({
 				// endsAtLastHunk reads the trailing context, so request exactly what it assumes.
 				contextLines: REVIEW_CONTEXT_LINES,
-				errorMessage: t("files.error.loadWorkspace"),
+				errorMessage: "Unable to load workspace files",
 				paths,
 				scope,
 				sessionId,
@@ -397,19 +393,19 @@ export function WorkspaceReviewPane({
 			// Pierre may hand this callback a normalized metadata object rather than
 			// the exact object stored in our parse cache, so resolve by stable path.
 			const file = files.find((candidate) => candidate.path === metadata.name);
-			if (!file) throw new Error(t("files.error.loadFile"));
-			if (retainedPaths.has(file.path)) throw new Error(t("files.loadingDiff"));
+			if (!file) throw new Error("Unable to load this file.");
+			if (retainedPaths.has(file.path)) throw new Error("Loading diff...");
 			const read = { commitShas: target.commitShas, view: target.view, sessionId, path: file.path, scope, workspaceVersion, hostId, signal };
 			const [before, after] = await Promise.all([
 				fetchWorkspaceFileRevision({ ...read, side: "before" }),
 				fetchWorkspaceFileRevision({ ...read, side: "after" }),
 			]);
-			if (before.binary || after.binary || before.truncated || after.truncated) throw new Error(t("files.error.loadFile"));
+			if (before.binary || after.binary || before.truncated || after.truncated) throw new Error("Unable to load this file.");
 			const newFile = { name: file.path, contents: after.content, cacheKey: after.revision };
 			if (metadata.type === "rename-pure") return { oldFile: null, newFile };
 			return { oldFile: { name: file.previousPath || file.path, contents: before.content, cacheKey: before.revision }, newFile };
 		},
-		[files, retainedPaths, scope, sessionId, hostId, t, target.commitShas, target.view, workspaceVersion],
+		[files, retainedPaths, scope, sessionId, hostId, target.commitShas, target.view, workspaceVersion],
 	);
 
 	// Keyed by patch content (not workspace version), so a refresh that leaves a
@@ -424,7 +420,7 @@ export function WorkspaceReviewPane({
 			return {
 				queryKey: filesReviewEndOfFileQueryKey(sessionId, scope, selectionKey, file.path, file.fileFingerprint ?? "", metadata ? patchIdentity(metadata) : "", hostId),
 				queryFn: ({ signal }) => {
-					if (!metadata) throw new Error(t("files.error.loadFile"));
+					if (!metadata) throw new Error("Unable to load this file.");
 					return prefetchFullContext(viewedSessionKey, (activeSignal) => loadDiffFiles(metadata, activeSignal), signal);
 				},
 				enabled: metadata != null,
@@ -637,8 +633,8 @@ export function WorkspaceReviewPane({
 	const fileOpenContext: FileOpenOptions = {...(target.source ? {source:target.source} : target.sha ? {commitSha:target.sha}:{}),scope};
 	const changes = target.changes;
 	const emptyMessage = changes.kind === "uncommitted" || changes.kind === "staged" || changes.kind === "unstaged"
-		? t(`files.changes.empty.${changes.kind}`)
-		: changes.kind === "combined" ? t("files.noneChanged") : t("files.noneInSource");
+		? emptyMessages[changes.kind]
+		: changes.kind === "combined" ? "No changed files found." : "No files in this change source.";
 	const conflict = target.conflict;
 
 	// A moved tip or base fails the read it fenced; the views' new tips key new reads.
@@ -665,7 +661,7 @@ export function WorkspaceReviewPane({
 						<div data-selection-toolbar-header="" className="review-file-header group/file-header flex h-9 min-w-0 items-center gap-2 pl-4 pr-1.5">
 							<Pressable
 								aria-expanded={!collapsed}
-								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
+								aria-label={collapsed ? `Expand ${file.path}` : `Collapse ${file.path}`}
 								className="flex h-full min-w-0 flex-1 items-center gap-2 text-[length:var(--font-size-base)] focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
@@ -678,14 +674,14 @@ export function WorkspaceReviewPane({
 								<span className={cn("shrink-0 text-xs font-semibold", statusTone[file.status])}>{statusLabel[file.status]}</span>
 							</Pressable>
 							{onOpenFile ? (
-								<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-									<Button aria-label={t("files.openFullFileGeneric")} className="shrink-0" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+								<HeaderActionTooltip label="Open full file">
+									<Button aria-label="Open full file" className="shrink-0" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 								</HeaderActionTooltip>
 							) : null}
-							<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
+							<HeaderActionTooltip label={isViewed ? `Mark ${file.path} as not viewed` : `Mark ${file.path} as viewed`}>
 								<span className="grid size-6 shrink-0 place-items-center">
 									<Checkbox
-										aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
+										aria-label={isViewed ? `Mark ${file.path} as not viewed` : `Mark ${file.path} as viewed`}
 										checked={isViewed}
 										className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
 										onCheckedChange={(checked) => markViewed(file, checked === true)}
@@ -698,9 +694,9 @@ export function WorkspaceReviewPane({
 								{image ? (
 									<ImageDiffView path={file.path} sessionId={sessionId} hostId={hostId} split={split} status={file.status} version={workspaceVersion ?? ""} />
 								) : (
-									<p className="text-caption text-muted-foreground">{file.binary ? t("files.binaryUnavailable") : deferred ? t("files.deferredDiff") : serverDeferredReason ? t("files.diffUnavailableReason", { reason: serverDeferredReason }) : pending ? t("files.loadingDiff") : t("files.diffUnavailable")}</p>
+									<p className="text-caption text-muted-foreground">{file.binary ? "Binary file preview is not available." : deferred ? "This diff is deferred or unavailable. Open the full file to inspect it." : serverDeferredReason ? `Diff unavailable: ${serverDeferredReason}.` : pending ? "Loading diff..." : "Unable to load this diff."}</p>
 								)}
-								{deferred ? <Button onClick={() => setLoadedDeferredPaths((current) => new Set(current).add(file.path))} size="sm" type="button" variant="secondary">{t("files.loadDiff")}</Button> : null}
+								{deferred ? <Button onClick={() => setLoadedDeferredPaths((current) => new Set(current).add(file.path))} size="sm" type="button" variant="secondary">Load diff</Button> : null}
 								{unavailable ? <RetryButton onClick={retryAll} /> : null}
 							</div>
 						) : null}
@@ -718,39 +714,39 @@ export function WorkspaceReviewPane({
 			ref={reviewRef}
 		>
 			{target.state === "pending" ? (
-				<PanelMessage compact>{(target.commitShas?.length ?? 0) > 1 ? t("files.changes.combining") : t("files.loading")}</PanelMessage>
+				<PanelMessage compact>{(target.commitShas?.length ?? 0) > 1 ? "Combining commits…" : "Loading files..."}</PanelMessage>
 			) : target.state === "error" ? (
-				<PanelMessage action={onRetry ? <RetryButton onClick={onRetry} /> : undefined}>{target.error?.message || t("files.error.loadWorkspace")}</PanelMessage>
+				<PanelMessage action={onRetry ? <RetryButton onClick={onRetry} /> : undefined}>{target.error?.message || "Unable to load workspace files"}</PanelMessage>
 			) : target.state === "not_combinable" ? (
 				<PanelMessage
 					action={(
 						<div className="flex flex-wrap items-center justify-center gap-2">
-							{onIncludeCommitsBetween ? <Button onClick={onIncludeCommitsBetween} size="sm" type="button" variant="secondary">{t("files.changes.includeBetween")}</Button> : null}
-							{onShowAllCommits ? <Button onClick={onShowAllCommits} size="sm" type="button" variant="secondary">{t("files.changes.showAllCommits")}</Button> : null}
+							{onIncludeCommitsBetween ? <Button onClick={onIncludeCommitsBetween} size="sm" type="button" variant="secondary">Include commits in between</Button> : null}
+							{onShowAllCommits ? <Button onClick={onShowAllCommits} size="sm" type="button" variant="secondary">Show all commits</Button> : null}
 						</div>
 					)}
 				>
 					{conflict?.reason === "unsupported_history"
-						? t("files.changes.unsupportedHistory")
-						: t("files.changes.notCombinable", { subject: conflict?.subject || conflict?.commitSha.slice(0, 7) || "" })}
+						? "These commits can't be combined because one of them has no parent on this branch."
+						: `These commits can't be combined: "${conflict?.subject || conflict?.commitSha.slice(0, 7) || ""}" depends on changes from commits you didn't select.`}
 				</PanelMessage>
 			) : (
 				<>
 			{pageCount > 1 ? (
-				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
-					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">{t("files.previousPage")}</Button>
-					<span role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
-					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
+				<nav aria-label="Changed file pages" className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
+					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">Previous files</Button>
+					<span role="status">{`Files ${pageStart + 1}–${pageStart + files.length} of ${filteredFiles.length}`}</span>
+					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">Next files</Button>
 				</nav>
 			) : null}
 			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
 			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
-			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
+			{loading && items.length === 0 ? <PanelMessage compact>Loading diff...</PanelMessage> : null}
 			{files.length === 0 ? (
 				<EmptyMessage
-					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">{t("files.browseAll")}</Button> : undefined}
+					action={allFiles.length === 0 && onBrowseAll ? <Button onClick={onBrowseAll} type="button">Browse all files</Button> : undefined}
 					icon={allFiles.length === 0 ? GitCompareArrows : SearchX}
-					title={allFiles.length === 0 ? emptyMessage : t("files.noFilterMatches")}
+					title={allFiles.length === 0 ? emptyMessage : "No changed files match this filter."}
 				/>
 			) : null}
 			<div className={cn("min-h-0 overflow-hidden", files.length > 0 && "flex-1")}>
@@ -797,7 +793,7 @@ export function WorkspaceReviewPane({
 							<LineFeedbackButtonControl
 								disabled={retainedPaths.has(summaryById.get(item.id)?.path ?? "")}
 								gutter
-								label={t("files.addFeedback")}
+								label="Add feedback"
 								onClick={() => {
 									const line = getHoveredLine();
 									if (!line) return;
@@ -829,7 +825,7 @@ export function WorkspaceReviewPane({
 												<div className="flex min-w-0 shrink items-baseline gap-3">
 													<Pressable
 														aria-expanded={!isCollapsed}
-														aria-label={isCollapsed ? t("files.expandFile", { file: file.path }) : t("files.collapseFile", { file: file.path })}
+														aria-label={isCollapsed ? `Expand ${file.path}` : `Collapse ${file.path}`}
 														className="flex min-w-0 shrink items-baseline text-[length:var(--font-size-base)] focus-visible:underline"
 														title={file.path}
 													>
@@ -850,30 +846,30 @@ export function WorkspaceReviewPane({
 												    room; the row's own gap still separates it from the stats. */}
 												<div className="ml-auto flex shrink-0 items-center gap-1 pl-2 @max-[25rem]/review:pl-0" onClick={(event) => event.stopPropagation()}>
 													<div className="flex items-center gap-1">
-              {onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label={t("files.readOnlySnapshot")}><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label={t("files.editFile")} disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
+              {onOpenFile && target.source?.kind === "snapshot" ? <HeaderActionTooltip label="This revision is read-only. Open the workspace copy to edit."><span className="@max-[25rem]/review:hidden" tabIndex={0}><Button aria-label="Edit file" disabled size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm"/></Button></span></HeaderActionTooltip> : null}
 														{onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
-															<HeaderActionTooltip label={t("files.editFile")}>
-																<Button aria-label={t("files.editFile")} className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
+															<HeaderActionTooltip label="Edit file">
+																<Button aria-label="Edit file" className="@max-[25rem]/review:hidden" onClick={() => onOpenFile(file.path, { editing: true, mode: "file", scope })} size="icon-xs" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
 														{onOpenFile ? (
-															<HeaderActionTooltip label={t("files.openFullFileGeneric")}>
-																<Button aria-label={t("files.openFullFileGeneric")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
+															<HeaderActionTooltip label="Open full file">
+																<Button aria-label="Open full file" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "file" })} size="icon-xs" type="button" variant="quiet"><FileCode2 aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
 														{onOpenFile && canOpenInCenter ? (
-															<HeaderActionTooltip label={t("files.openDiffInCenter")}>
-																<Button aria-label={t("files.openDiffInCenter")} onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
+															<HeaderActionTooltip label="Open diff in center">
+																<Button aria-label="Open diff in center" onClick={() => onOpenFile(file.path, { ...fileOpenContext, mode: "diff", center:true })} size="icon-xs" type="button" variant="quiet"><VscodeGoToFileIcon aria-hidden="true" className="size-icon-sm" /></Button>
 															</HeaderActionTooltip>
 														) : null}
-														<HeaderActionTooltip label={t("files.addFeedback")}>
-															<Button aria-label={t("files.addFeedback")} disabled={isRetained} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
+														<HeaderActionTooltip label="Add feedback">
+															<Button aria-label="Add feedback" disabled={isRetained} aria-pressed={fileAnnotationActive} className="@max-[25rem]/review:hidden" onClick={() => annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint })} size="icon-xs" type="button" variant="quiet"><MessageSquarePlus aria-hidden="true" className="size-icon-sm" /></Button>
 														</HeaderActionTooltip>
 													</div>
 													<DropdownMenu>
-														<HeaderActionTooltip label={t("files.moreFileActions")}>
+														<HeaderActionTooltip label="More actions">
 															<DropdownMenuTrigger asChild>
-																<Button aria-label={t("files.moreFileActions")} className="hidden @max-[25rem]/review:inline-flex" size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
+																<Button aria-label="More actions" className="hidden @max-[25rem]/review:inline-flex" size="icon-xs" type="button" variant="quiet"><MoreVertical aria-hidden="true" className="size-icon-sm" /></Button>
 															</DropdownMenuTrigger>
 														</HeaderActionTooltip>
 														<DropdownMenuContent
@@ -886,24 +882,23 @@ export function WorkspaceReviewPane({
 															{onOpenFile && !target.source && file.editable && file.fileFingerprint ? (
 																<DropdownMenuItem className="gap-2" onSelect={() => { fileMenuHandoffRef.current = true; onOpenFile?.(file.path, { editing: true, mode: "file", scope }); }}>
 																	<Pencil aria-hidden="true" className="size-icon-sm text-passive" />
-																	{t("files.editFile")}
+																	Edit file
 																</DropdownMenuItem>
 															) : null}
 
-
 															<DropdownMenuItem disabled={isRetained} className="gap-2" onSelect={() => { fileMenuHandoffRef.current = true; annotation.begin({ path: file.path, previousPath: file.previousPath, side: "file", scope, surface: "review", workspaceVersion, fileFingerprint: file.fileFingerprint }); }}>
 																<MessageSquarePlus aria-hidden="true" className="size-icon-sm text-passive" />
-																{t("files.addFeedback")}
+																Add feedback
 															</DropdownMenuItem>
 														</DropdownMenuContent>
 													</DropdownMenu>
-													<HeaderActionTooltip label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}>
+													<HeaderActionTooltip label={isViewed ? `Mark ${file.path} as not viewed` : `Mark ${file.path} as viewed`}>
 														{/* A 24px slot like the buttons beside it keeps the checkbox
 														    centred on the header's trailing action column. */}
 														<span className="grid size-6 place-items-center">
 															<Checkbox
 																disabled={isRetained}
-																aria-label={isViewed ? t("files.markUnviewed", { file: file.path }) : t("files.markViewed", { file: file.path })}
+																aria-label={isViewed ? `Mark ${file.path} as not viewed` : `Mark ${file.path} as viewed`}
 																checked={isViewed}
 																className="size-4 border border-muted-foreground/70 bg-transparent data-[state=checked]:border-foreground data-[state=checked]:bg-foreground data-[state=checked]:text-on-foreground"
 																onCheckedChange={(checked) => markViewed(file, checked === true)}
@@ -921,7 +916,7 @@ export function WorkspaceReviewPane({
 									    button, Esc, or this file's feedback button close it. */}
 									<PopoverContent
 										align="end"
-										aria-label={t("files.addFeedback")}
+										aria-label="Add feedback"
 										className="w-[min(32rem,var(--radix-popover-trigger-width))] rounded-2xl border-0 bg-transparent p-0"
 										hideWhenDetached
 										onInteractOutside={(event) => event.preventDefault()}
@@ -954,3 +949,9 @@ function HeaderActionTooltip({ children, label }: { children: ReactElement; labe
 		</Tooltip>
 	);
 }
+
+const emptyMessages = {
+	uncommitted: "No uncommitted changes.",
+	staged: "No staged changes.",
+	unstaged: "No unstaged changes.",
+};

@@ -14,7 +14,6 @@
  */
 
 import { memo, useEffect, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { Download, KeyRound, Plug, TriangleAlert } from "@/components/app-icons";
 import { agentAccountProviderFor, useSessionAgentAccounts } from "../../hooks/useAgentAccounts";
 import { agentLabel } from "../../lib/agent-options";
@@ -26,7 +25,6 @@ import { Button } from "../ui/button";
 import type { ConversationAccount, ConversationThreadState, McpServer } from "../../types/conversation";
 
 export function ImportedAgentBlocked({ agent, block }: { agent: string; block: AgentBlock }) {
-	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const signedOut = block === "signed_out";
 	const Icon = signedOut ? KeyRound : Download;
@@ -34,7 +32,7 @@ export function ImportedAgentBlocked({ agent, block }: { agent: string; block: A
 		<div role="status" className="flex items-center gap-2.5 rounded-[var(--radius-chat-composer)] border border-border bg-surface px-4 py-2.5">
 			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 			<p className="min-w-0 flex-1 text-sm text-foreground">
-				{t(signedOut ? "sessionImport.blockedSignedOut" : "sessionImport.blockedMissing", { agent: agentLabel(agent) })}
+				{signedOut ? `Sign in to ${agentLabel(agent)} to continue this chat.` : `${agentLabel(agent)} isn't installed on this computer. Install it to continue this chat.`}
 			</p>
 			<Button
 				type="button"
@@ -43,7 +41,7 @@ export function ImportedAgentBlocked({ agent, block }: { agent: string; block: A
 				className="shrink-0"
 				onClick={() => openGlobalSettings("harness", { focusAgentId: agent, startLogin: signedOut, preserveProject: true })}
 			>
-				{t(signedOut ? "sessionImport.signIn" : "sessionImport.install")}
+				{signedOut ? "Sign in" : "Install"}
 			</Button>
 		</div>
 	);
@@ -72,7 +70,6 @@ export const ReauthBanner = memo(function ReauthBanner({
 	/** Starts the login so that it brings the user back to this chat once it takes. */
 	onLogIn?: () => void;
 }) {
-	const { t } = useTranslation();
 	const required = account.authenticationState === "required" ||
 		(account.authenticationState === undefined && Boolean(account.reauthRequiredAt));
 	if (!required) return null;
@@ -82,12 +79,12 @@ export const ReauthBanner = memo(function ReauthBanner({
 		<div role="status" className="flex shrink-0 items-center gap-2.5 border-b border-border bg-surface px-4 py-2">
 			<KeyRound aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 			<p className="min-w-0 flex-1 text-xs leading-snug text-foreground">
-				{host ? t("chat.reauth.expiredOnHost", { agent, host }) : t("chat.reauth.expired", { agent })}
+				{host ? `Your ${agent} login on ${host} has expired. Log in again to keep using this chat.` : `Your ${agent} login has expired. Log in again to keep using this chat.`}
 			</p>
 			{/* A chat signs in the session's own account itself, so it needs no lookup here. */}
 			{onLogIn ? (
 				<Button type="button" size="sm" variant="secondary" className="shrink-0" onClick={onLogIn}>
-					{t("chat.reauth.logInAgain")}
+					Log in again
 				</Button>
 			) : <ReauthLogInButton harness={harness} sessionId={sessionId} hostId={hostId} />}
 		</div>
@@ -95,7 +92,6 @@ export const ReauthBanner = memo(function ReauthBanner({
 });
 
 function ReauthLogInButton({ harness, sessionId, hostId }: { harness: string; sessionId?: string; hostId?: string }) {
-	const { t } = useTranslation();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const provider = !hostId && sessionId ? agentAccountProviderFor(harness) : null;
 	const sessionAccounts = useSessionAgentAccounts(provider ? sessionId : undefined);
@@ -108,7 +104,7 @@ function ReauthLogInButton({ harness, sessionId, hostId }: { harness: string; se
 				...(sessionAccountId ? { loginAccountId: sessionAccountId } : { startLogin: true }),
 				preserveProject: true,
 			})}>
-			{t("chat.reauth.logInAgain")}
+			Log in again
 		</Button>
 	);
 }
@@ -213,7 +209,6 @@ export const McpServerBanner = memo(function McpServerBanner({
 	/** A hidden chat panel must not use up the session's one note. */
 	active?: boolean;
 }) {
-	const { t } = useTranslation();
 	const [phase, setPhase] = useState<"waiting" | "shown" | "fading" | "done">("waiting");
 	const hasFailures = servers.length > 0;
 	const noticeKey = incarnation ? `${sessionId}:${incarnation}` : sessionId;
@@ -250,7 +245,7 @@ export const McpServerBanner = memo(function McpServerBanner({
 		>
 			<Plug aria-hidden="true" className="size-3 shrink-0" />
 			<span className="truncate">
-				{t("chat.mcpNotice.unavailable", { names, count: servers.length })}
+				{servers.length === 1 ? `${names} didn’t start. Continuing without it.` : `${names} didn’t start. Continuing without them.`}
 			</span>
 		</div>
 	);

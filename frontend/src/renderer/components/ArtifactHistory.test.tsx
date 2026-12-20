@@ -123,8 +123,7 @@ describe("formatVersionTime", () => {
 		const now = new Date(2026, 9, 15, 20, 0);
 		expect(formatVersionTime(new Date(2026, 9, 15, 8, 31).toISOString(), now)).toMatch(/^Today, /);
 		expect(formatVersionTime(new Date(2026, 9, 14, 8, 31).toISOString(), now)).toMatch(/^Yesterday, /);
-		// Day and month order follow the system locale.
-		expect(formatVersionTime(new Date(2026, 9, 11, 8, 31).toISOString(), now)).toMatch(/^(Oct 11|11 Oct), /);
+		expect(formatVersionTime(new Date(2026, 9, 11, 8, 31).toISOString(), now)).toMatch(/^Oct 11, /);
 		expect(formatVersionTime("not a date", now)).toBe("");
 	});
 });

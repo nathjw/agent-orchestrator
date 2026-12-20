@@ -1,6 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { apiClient, apiErrorCode } from "../lib/api-client";
 import { apiErrorException } from "../lib/api-error-exception";
 import { clientForHost } from "../lib/host-clients";
@@ -91,7 +90,6 @@ export function useRemoveProject({ findWorkspace, isViewing }: {
 	findWorkspace: (projectId: string, hostId?: string) => WorkspaceSummary | undefined;
 	isViewing: (workspace: WorkspaceSummary) => boolean;
 }): (projectId: string, hostId?: string) => void {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 
@@ -115,12 +113,12 @@ export function useRemoveProject({ findWorkspace, isViewing }: {
 			cacheKey: hostId ? remoteWorkspaceQueryKey(hostId) : workspaceQueryKey,
 		};
 		const toastKey = `project-remove:${refKey({ host: hostId ?? LOCAL_HOST, id: projectId })}`;
-		const showFailure = (message: string) => showGlobalToast(t("shell.couldNotRemoveProjectNamed", { name }), message, {
+		const showFailure = (message: string) => showGlobalToast(`Could not remove ${name}`, message, {
 			tone: "error",
 			dismissible: true,
 			durationMs: PROJECT_REMOVE_ERROR_TOAST_MS,
 			dedupeKey: toastKey,
-			action: { label: t("shell.removeProjectRetry"), run: () => remove(projectId, hostId) },
+			action: { label: "Retry", run: () => remove(projectId, hostId) },
 		});
 
 		// Leave a page that shows the project before it disappears, so the page
@@ -142,7 +140,7 @@ export function useRemoveProject({ findWorkspace, isViewing }: {
 		const snapshot = snapshotIndex >= 0 ? previous?.[snapshotIndex] : undefined;
 		trackOptimisticProjectRemoval(projectId, hostId);
 		queryClient.setQueryData<WorkspaceSummary[]>(target.cacheKey, (current) => current && applyOptimisticProjectRemovals(current));
-		showGlobalToast(t("shell.projectRemoved", { name }), undefined, { tone: "success", dedupeKey: toastKey });
+		showGlobalToast(`Removed ${name}`, undefined, { tone: "success", dedupeKey: toastKey });
 
 		const unpin = () => {
 			// Project ids come from the folder name, so a stale pin would come back
@@ -153,7 +151,7 @@ export function useRemoveProject({ findWorkspace, isViewing }: {
 		try {
 			await sendRemove(target);
 		} catch (cause) {
-			const failure = cause instanceof Error ? cause : new Error(t("shell.couldNotRemoveProject"));
+			const failure = cause instanceof Error ? cause : new Error("Could not remove project");
 			clearOptimisticProjectRemoval(projectId, hostId);
 			// The server decides: a teardown that finished after the request gave
 			// up has removed the project, and putting it back would be wrong.
@@ -165,7 +163,7 @@ export function useRemoveProject({ findWorkspace, isViewing }: {
 			if (snapshot) {
 				queryClient.setQueryData<WorkspaceSummary[]>(target.cacheKey, (current) => reinsert(current, snapshot, snapshotIndex));
 			}
-			showFailure(failure.message || t("shell.couldNotRemoveProject"));
+			showFailure(failure.message || "Could not remove project");
 			return;
 		}
 		unpin();

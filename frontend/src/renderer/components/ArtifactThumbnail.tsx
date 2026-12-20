@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import { sessionArtifactFileQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { artifactContentRoot, artifactContentUrl } from "../lib/artifact-content-url";
@@ -25,7 +24,6 @@ const PLAIN_TEXT = /\.(?:txt|json|jsonl|yaml|yml|toml|ini|conf|log|xml|css|js|js
 
 /** Gallery previews load near the viewport; pages keep the isolated inline origin. */
 export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_HEIGHT, imageFit = "cover", onError }: { imageFit?: "contain" | "cover"; onError?: () => void; row: ArtifactRow; previewLive?: boolean; /** Layout height of an HTML page, for tiles taller than 16:10. */ pageHeight?: number }) {
-	const { t } = useTranslation();
 	const container = useRef<HTMLSpanElement>(null);
 	const [visible, setVisible] = useState(false);
 	const [width, setWidth] = useState(0);
@@ -121,7 +119,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 		? "loading"
 		: loadFailed ? "error" : unavailable ? "unavailable" : "content";
 	const placeholder = (
-		<span className="absolute inset-0 grid place-items-center text-passive" title={t("artifactLink.noPreview")}>
+		<span className="absolute inset-0 grid place-items-center text-passive" title="No preview available">
 			<Icon className="size-7" />
 		</span>
 	);

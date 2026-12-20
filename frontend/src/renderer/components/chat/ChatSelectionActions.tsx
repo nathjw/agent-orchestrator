@@ -4,10 +4,8 @@ import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { useLatestCallback } from "../../hooks/useStable";
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
-import { useTranslation } from "react-i18next";
 import { useChatSelectionPosition } from "../../hooks/useChatSelectionPosition";
 import { apiErrorMessage } from "../../lib/api-client";
-import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 import {
 	selectionRangesEqual,
 	selectionToolbarClass,
@@ -46,11 +44,9 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 	commentRef?: MutableRefObject<string>;
 	positioning?: "absolute" | "fixed";
 }) {
-	const { t } = useTranslation();
 	const overrides = useKeybindingsStore((state) => state.overrides);
 	const shortcutHint = effectiveShortcutBindings("add-selection-to-chat", isMacPlatform(), overrides)
 		.map((binding) => shortcutBindingLabel(binding, isMacPlatform())).join(" / ");
-	const translateDraft = useChatDraftTranslation();
 	const editing = Boolean(onRemove);
 	const buttonRef = useRef<HTMLDivElement>(null);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -168,7 +164,7 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 		return () => document.removeEventListener("keydown", onKeyDown, true);
 	}, [position?.visible, selection, viewportRef, activate]);
 
-	const addLabel = editing ? t("chat.annotation.save") : t("sideChat.addToChat");
+	const addLabel = editing ? "Save comment" : "Add to chat";
 	return (
 		<TooltipProvider>
 			<div
@@ -186,8 +182,8 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 					value={comment}
 					maxLength={ANNOTATION_COMMENT_MAX_LENGTH}
 					disabled={pending}
-					aria-label={t("chat.annotation.commentLabel")}
-					placeholder={t("chat.annotation.commentPlaceholder")}
+					aria-label="Comment on the selected text"
+					placeholder="Add a comment"
 					className="board-scrollbar max-h-32 min-h-7 min-w-0 flex-1 resize-none self-center border-0 bg-transparent px-2 py-1 font-sans text-[13px] leading-5 text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground disabled:opacity-60"
 					onFocus={() => setPinned(true)}
 					onChange={(event) => setComment(event.target.value)}
@@ -209,14 +205,14 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 								type="button"
 								variant="quiet"
 								size="icon-xs"
-								aria-label={t("sideChat.addToSideChat")}
+								aria-label="Add to side chat"
 								disabled={pending || checkingSide}
 								onClick={() => void activate(true)}
 							>
 								<MessageSquarePlus aria-hidden="true" className="size-3.5" />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
+						<TooltipContent side="top">Add to side chat</TooltipContent>
 					</Tooltip>
 				) : null}
 				{onRemove ? (
@@ -226,14 +222,14 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 								type="button"
 								variant="destructive-ghost"
 								size="icon-xs"
-								aria-label={t("chat.annotation.remove")}
+								aria-label="Remove annotation"
 								disabled={pending}
 								onClick={() => void run(onRemove, true)}
 							>
 								<Trash2 aria-hidden="true" className="size-3.5" />
 							</Button>
 						</TooltipTrigger>
-						<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
+						<TooltipContent side="top">Remove annotation</TooltipContent>
 					</Tooltip>
 				) : null}
 				<Tooltip>
@@ -257,7 +253,7 @@ export function ChatSelectionActions<T extends { text: string; comment?: string 
 						role="alert"
 						className="basis-full px-2 pb-1 text-xs text-destructive break-words"
 					>
-						{translateDraft(error)}
+						{error}
 					</span>
 				) : null}
 			</div>

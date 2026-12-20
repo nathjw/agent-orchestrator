@@ -2,7 +2,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { Dialog } from "radix-ui";
 import { Dialog as NavigationDialog } from "./ui/dialog";
 import { AnimatePresence, motion } from "motion/react";
-import { useTranslation } from "react-i18next";
 import {
 	CheckCircle2,
 	CircleDashed,
@@ -111,7 +110,6 @@ export function CreateProjectFlow({
 	openSignal?: number;
 
 }) {
-	const { t } = useTranslation();
 	const [error, setError] = useState<string | null>(null);
 	const [activeView, dispatchView] = useReducer(createProjectViewReducer, initialOpen ? "source" : null);
 	const modePickerOpen = activeView === "source";
@@ -188,7 +186,7 @@ export function CreateProjectFlow({
 
 	const reportProjectError = (message: string) => {
 		setError(message);
-		showGlobalToast(t("createProject.setupFailedToastTitle", { defaultValue: "Project setup failed" }), message, "error");
+		showGlobalToast("Project setup failed", message, "error");
 		setProjectImportShake(false);
 		window.requestAnimationFrame(() => setProjectImportShake(true));
 		window.setTimeout(() => setProjectImportShake(false), 320);
@@ -199,7 +197,7 @@ export function CreateProjectFlow({
 			await preparedClone.cleanup();
 			return true;
 		} catch (err) {
-			reportProjectError(apiErrorMessage(err, t("createProject.couldNotAdd")));
+			reportProjectError(apiErrorMessage(err, "Could not add project"));
 			return false;
 		}
 	};
@@ -250,7 +248,7 @@ export function CreateProjectFlow({
 		}
 		setIsChoosingPath(true);
 		try {
-			if (!connected) throw new Error(t("remote.connectBeforeStart"));
+			if (!connected) throw new Error("Connect this remote host before starting a task.");
 			const path = presetPath;
 			if (path && kind === "single_repo") {
 				const validation = await validateImportFolder(path, "project", hostId);
@@ -321,7 +319,7 @@ export function CreateProjectFlow({
 					return;
 				} catch (err) {
 					setValidationScan({ path });
-					setError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+					setError(err instanceof Error ? err.message : "Could not add project");
 					setFolderPickerOpen(true);
 					return;
 				}
@@ -335,7 +333,7 @@ export function CreateProjectFlow({
 				}
 			}
 		} catch (err) {
-			reportProjectError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+			reportProjectError(err instanceof Error ? err.message : "Could not add project");
 		} finally {
 			setIsChoosingPath(false);
 		}
@@ -368,7 +366,7 @@ export function CreateProjectFlow({
 				: { ...setup, workerAgent: setup.workerAgent ?? "", orchestratorAgent: setup.orchestratorAgent ?? "" };
 			if (cloneSelection) {
 				const prepared = preparedClone.current();
-				if (!prepared) throw new Error(t("createProject.couldNotAdd"));
+				if (!prepared) throw new Error("Could not add project");
 				for (let attempt = 0; ; attempt++) {
 					try {
 						await onCreateProject({ path: selectedPath, clonePreparationId: prepared.preparationId, ...selection });
@@ -402,11 +400,8 @@ export function CreateProjectFlow({
 		} catch (err) {
 			const code = err instanceof Error && "code" in err ? (err.code as string | undefined) : undefined;
 			const message = cloneSelection
-				? t("createProject.cloneRegistrationFailed", {
-					path: selectedPath,
-					message: safeProjectCreationError(apiErrorMessage(err), t("createProject.createFailedBody", { defaultValue: "Orchestrator could not create this project. Try again." })),
-				})
-				: apiErrorMessage(err, t("createProject.couldNotAdd"));
+				? `Project setup failed. Your checkout is safe at ${selectedPath}. ${safeProjectCreationError(apiErrorMessage(err), "Orchestrator could not create this project. Try again.")}`
+				: apiErrorMessage(err, "Could not add project");
 			if (!cloneSelection && selectedKind === "single_repo" && isRepositorySetupRecoveryCode(code)) {
 				setRepositorySetup(code);
 			}
@@ -416,7 +411,7 @@ export function CreateProjectFlow({
 			}
 			else if (selectedKind === "single_repo") reportProjectError(safeProjectCreationError(
 				message,
-				t("createProject.createFailedBody", { defaultValue: "Orchestrator could not create this project. Try again." }),
+				"Orchestrator could not create this project. Try again.",
 				code,
 			));
 			else reportProjectError(message);
@@ -446,7 +441,7 @@ export function CreateProjectFlow({
 
 	const prepareClone = async (next: CloneRepositorySelection) => {
 		if (!connected) {
-			reportProjectError(t("remote.connectBeforeStart"));
+			reportProjectError("Connect this remote host before starting a task.");
 			return;
 		}
 		const previous = preparedClone.current();
@@ -482,13 +477,13 @@ export function CreateProjectFlow({
 			setSelectedPath(data.path);
 		} catch (err) {
 			if (err instanceof DOMException && err.name === "AbortError") {
-				setError(t("createProject.cloneCancelled"));
+				setError("Clone cancelled. You can retry or change the URL and destination.");
 			} else {
 				reportProjectError(clonedPath
-					? t("createProject.cloneValidationKept", { path: clonedPath })
+					? `The repository was cloned to ${clonedPath}, but Orchestrator could not check it. Retry to check this checkout again without cloning.`
 					: apiErrorCode(err) === "GIT_CLONE_TIMED_OUT"
-						? t("createProject.cloneTimedOut")
-						: safeProjectCreationError(apiErrorMessage(err), t("createProject.cloneFailedGuidance", { defaultValue: "Could not clone this repository. Check the URL, your Git credentials, and your network connection." })));
+						? "Cloning took too long and was stopped. Check your network connection and try again."
+						: safeProjectCreationError(apiErrorMessage(err), "Could not clone this repository. Check the URL, your Git credentials, and your network connection."));
 			}
 			setCloneDialogOpen(true);
 		} finally {
@@ -522,7 +517,7 @@ export function CreateProjectFlow({
 	const prepareProjectGit = async () => {
 		if (!projectValidation) return;
 		if (!connected) {
-			reportProjectError(t("remote.connectBeforeStart"));
+			reportProjectError("Connect this remote host before starting a task.");
 			return;
 		}
 		setError(null);
@@ -532,7 +527,7 @@ export function CreateProjectFlow({
 			: null;
 		const remoteUrl = githubRepository ? githubRepositoryRemoteUrl(githubRepository) : projectRemoteUrl.trim();
 		if (remoteUrl !== "" && !isValidProjectRemote(remoteUrl)) {
-			reportProjectError(t("createProject.cloneInvalidUrl"));
+			reportProjectError("Enter a valid HTTPS, SSH, Git, or file URL.");
 			return;
 		}
 		setProjectPrepEvents((current) => mergePreparationEvents(current, projectRequestedActionEvents(
@@ -544,7 +539,7 @@ export function CreateProjectFlow({
 			let currentValidation = projectValidation;
 			while (currentValidation.nextStep === "prepare_git") {
 				const activeAction = orderedProjectActions(currentValidation.root.requiredActions)[0];
-				if (!activeAction) throw new Error(t("createProject.couldNotAdd"));
+				if (!activeAction) throw new Error("Could not add project");
 				setProjectPrepEvents((current) => mergePreparationEvents(current, [{
 					repoPath: currentValidation.root.repoPath,
 					action: activeAction as GitPreparationEvent["action"],
@@ -560,7 +555,7 @@ export function CreateProjectFlow({
 							stepwise: true,
 						},
 				});
-				if (apiError || !data) throw apiErrorException(apiError, t("createProject.couldNotAdd"));
+				if (apiError || !data) throw apiErrorException(apiError, "Could not add project");
 				setProjectPrepEvents((current) => mergePreparationEvents(current, data.events));
 				setProjectValidation(data.validation);
 				setProjectApprovedActions(data.validation.root.requiredActions);
@@ -575,10 +570,10 @@ export function CreateProjectFlow({
 					return;
 				}
 				if (data.validation.nextStep !== "prepare_git" && data.validation.nextStep !== "continue") {
-					throw new Error(t("createProject.couldNotAdd"));
+					throw new Error("Could not add project");
 				}
 				if (data.validation.nextStep === "prepare_git" && orderedProjectActions(data.validation.root.requiredActions)[0] === activeAction) {
-					throw new Error(t("createProject.couldNotAdd"));
+					throw new Error("Could not add project");
 				}
 				currentValidation = data.validation;
 			}
@@ -586,7 +581,7 @@ export function CreateProjectFlow({
 			setProjectImportStep(null);
 			setSelectedPath(currentValidation.root.repoPath);
 		} catch (err) {
-			reportProjectError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
+			reportProjectError(err instanceof Error ? err.message : "Could not add project");
 		} finally {
 			setIsPreparingGit(false);
 		}
@@ -947,7 +942,6 @@ function CreateProjectSourceDialog({
 	onSelect: (source: ProjectSource) => void;
 	open: boolean;
 }) {
-	const { t } = useTranslation();
 	return (
 		<NavigationDialog open={open} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
@@ -960,8 +954,8 @@ function CreateProjectSourceDialog({
 							: "data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out",
 					)}
 				>
-					<Dialog.Title className="sr-only">{hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle")}</Dialog.Title>
-					<Dialog.Description className="sr-only">{t("createProject.addCodeDescription")}</Dialog.Description>
+					<Dialog.Title className="sr-only">{hostLabel ? `New project on ${hostLabel}` : "New project"}</Dialog.Title>
+					<Dialog.Description className="sr-only">How do you want to start?</Dialog.Description>
 					<div className="flex w-full flex-col items-center gap-3">
 						<ImportSourcePicker closeDisabled={closeDisabled} disabled={disabled} hostLabel={hostLabel} onClose={() => onOpenChange(false)} onSelect={onSelect} />
 					</div>
@@ -985,7 +979,6 @@ function ImportSourcePicker({
 	onClose?: () => void;
 	onSelect: (source: ProjectSource) => void;
 }) {
-	const { t } = useTranslation();
 	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void) => (
 		<Pressable
 			key={key}
@@ -1005,26 +998,26 @@ function ImportSourcePicker({
 		{
 			source: "clone",
 			icon: <GitFork className="size-6" aria-hidden="true" />,
-			label: t("createProject.cloneFromGit"),
-			description: t("createProject.cloneFromGitDesc"),
+			label: "Clone a repo",
+			description: "Start from any GitHub or Git repo",
 		},
 		{
 			source: "local",
 			icon: <FolderClosed className="size-6" aria-hidden="true" />,
-			label: t("createProject.openLocal"),
-			description: hostLabel ? t("remote.openExistingProjectDesc", { label: hostLabel }) : t("createProject.openLocalDesc"),
+			label: "Open a local folder",
+			description: hostLabel ? `Pick up a project you already have on ${hostLabel}` : "Pick up a project you already have here",
 		},
 		{
 			source: "workspace",
 			icon: <Folders className="size-6" aria-hidden="true" />,
-			label: t("createProject.addWorkspace"),
-			description: t("createProject.workspaceDesc"),
+			label: "Open a workspace",
+			description: "Work across several repos at once",
 		},
 	];
-	const title = hostLabel ? t("remote.addProjectOn", { label: hostLabel, defaultValue: "New project on {{label}}" }) : t("createProject.addCodeTitle");
+	const title = hostLabel ? `New project on ${hostLabel}` : "New project";
 	const description = hostLabel
-		? t("remote.projectPathHint", { label: hostLabel, defaultValue: "How do you want to start on {{label}}?" })
-		: t("createProject.addCodeDescription");
+		? `How do you want to start on ${hostLabel}?`
+		: "How do you want to start?";
 	return (
 		<div className={onboardingPanelClass}>
 			<Dialog.Title className={onboardingPanelTitleClass}>{title}</Dialog.Title>
@@ -1035,7 +1028,7 @@ function ImportSourcePicker({
 			{onClose ? (
 				<CloseButton
 					className="absolute right-3 top-3"
-					aria-label={t("createProject.closeDialog")}
+					aria-label="Close new project dialog"
 					disabled={closeDisabled ?? disabled}
 					onClick={onClose}
 				/>
@@ -1085,7 +1078,6 @@ function ProjectImportDialog({
 	isPreparingGit: boolean;
 	validation: ImportValidationResult | null;
 }) {
-	const { t } = useTranslation();
 	const requiredActions = validation?.root.requiredActions ?? [];
 	const needsRemote = importNeedsRemoteSetup(requiredActions);
 	const githubOwner = githubRepository?.owner.trim() ?? "";
@@ -1094,15 +1086,11 @@ function ProjectImportDialog({
 	const githubNameWasNormalized = githubName !== "" && githubName !== githubNameInput.trim();
 	const isPrivate = githubRepository?.private ?? true;
 	const visibilityLabel = isPrivate
-		? t("createProject.privateRepository", { defaultValue: "Private repository" })
-		: t("createProject.publicRepository", { defaultValue: "Public repository" });
+		? "Private repository"
+		: "Public repository";
 	const visibilityHelper = isPrivate
-		? t("createProject.privateRepositoryHelper", {
-				defaultValue: "Only you and people you invite can see this repo",
-		  })
-		: t("createProject.publicRepositoryHelper", {
-				defaultValue: "Anyone on the internet can see this repo",
-		  });
+		? "Only you and people you invite can see this repo"
+		: "Anyone on the internet can see this repo";
 	const githubNameDescription = githubNameWasNormalized ? "githubRepoNameNormalization" : undefined;
 	if (!validation || !step) return null;
 	const hasChildRepos = (validation.childRepos?.length ?? 0) > 0;
@@ -1120,33 +1108,33 @@ function ProjectImportDialog({
 					onPointerDownOutside={(event) => event.preventDefault()}
 				>
 					<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
-						<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.backToSource")} disabled={disabled} onClick={onBack}>
+						<Button type="button" variant="secondary" size="icon" aria-label="Back to import source" disabled={disabled} onClick={onBack}>
 							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-[18px] font-semibold text-[var(--color-text-import-title)]">
 								{step === "prepare_git"
-									? t("createProject.prepareProjectTitle")
-									: t("createProject.importProject")}
+									? "Prepare project"
+									: "Import project"}
 							</Dialog.Title>
 							<Dialog.Description className="sr-only">
 								{step === "blocked"
-									? t("createProject.projectImportBlocked")
-									: t("createProject.projectImportApproval")}
+									? "Orchestrator found a problem with this folder before project setup can continue."
+									: "Orchestrator needs your approval before it initializes Git, creates a first commit, or sets the origin remote."}
 							</Dialog.Description>
 						</div>
 						<Dialog.Close asChild>
-							<CloseButton aria-label={t("createProject.closeProjectImport")} disabled={disabled} />
+							<CloseButton aria-label="Close project import dialog" disabled={disabled} />
 						</Dialog.Close>
 					</div>
 					<div className="min-h-0 space-y-4 overflow-y-auto px-4 pb-1 pt-4">
 						<div className="space-y-2">
 							<Label htmlFor="projectImportFolder" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
-								{t("createProject.projectFolder")}
+								Project folder
 							</Label>
 							<PathRow
-								action={t("createProject.change")}
-								ariaLabel={t("createProject.change")}
+								action="Change"
+								ariaLabel="Change"
 								disabled={disabled}
 								id="projectImportFolder"
 								icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
@@ -1157,7 +1145,7 @@ function ProjectImportDialog({
 						</div>
 						{mustImportAsWorkspace ? (
 							<p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">
-								{t("createProject.projectMustBeWorkspace", { defaultValue: "This folder contains child Git repositories. Import it as a workspace instead." })}
+								This folder contains child Git repositories. Import it as a workspace instead.
 							</p>
 						) : null}
 						{validation.warning ? (
@@ -1170,24 +1158,24 @@ function ProjectImportDialog({
 								{needsRemote ? (
 									<p className="text-[14px] leading-5 text-[var(--color-text-import-muted)]">
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.9em] text-foreground">{projectNameFromPath(validation.root.repoPath)}</code>{" "}
-										{t("createProject.noGitHubRemote")}
+										does not have a GitHub remote. Orchestrator will create a repository, add it as origin, and push the current branch.
 									</p>
 								) : null}
 								{isPreparingGit ? (
 									<span className="text-[11px] text-muted-foreground" role="status">
-										{t("createProject.projectSetupRunning")}
+										Running project setup. Orchestrator is preparing this repository now.
 									</span>
 								) : null}
 								{needsRemote ? (
 									<div className="space-y-3 pt-1">
 											<div className="space-y-1.5">
-												<Label htmlFor="githubRepoOwner" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
+												<Label htmlFor="githubRepoOwner" className="text-[12px] font-medium text-[var(--color-text-import-title)]">Owner</Label>
 													<Input
 														id="githubRepoOwner"
-														aria-label={t("createProject.githubOwner")}
+														aria-label="Owner"
 														className="h-8 bg-[var(--color-bg-import-card)] font-mono text-[12px]"
 														disabled={disabled}
-														placeholder={t("createProject.githubOwner")}
+														placeholder="Owner"
 														value={githubRepository?.owner ?? ""}
 														onChange={(event) => {
 															const next = { owner: event.target.value, name: githubRepository?.name ?? "", private: githubRepository?.private ?? true };
@@ -1198,12 +1186,12 @@ function ProjectImportDialog({
 											</div>
 											<div className="space-y-1.5">
 												<div className="relative">
-													<Label htmlFor="githubRepoName" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubRepositoryName")}</Label>
+													<Label htmlFor="githubRepoName" className="text-[12px] font-medium text-[var(--color-text-import-title)]">Repository name</Label>
 												</div>
 												<div className="relative">
 													<Input
 														id="githubRepoName"
-														aria-label={t("createProject.githubRepositoryName")}
+														aria-label="Repository name"
 														aria-describedby={githubNameDescription}
 														className="h-8 bg-[var(--color-bg-import-card)] pr-8 font-mono text-[12px]"
 														disabled={disabled}
@@ -1217,7 +1205,7 @@ function ProjectImportDialog({
 												</div>
 												{githubNameWasNormalized ? (
 													<p id="githubRepoNameNormalization" className="text-[11px] leading-4 text-muted-foreground">
-														{t("createProject.githubRepoWillCreate", { repo: githubName })}
+														{`Will create \`${githubName}\``}
 													</p>
 												) : null}
 											</div>
@@ -1248,8 +1236,7 @@ function ProjectImportDialog({
 															owner: githubRepository?.owner ?? "",
 															name: githubRepository?.name ?? "",
 															private: privateRepository,
-														})
-													}
+														})}
 												/>
 											</div>
 									</div>
@@ -1272,14 +1259,14 @@ function ProjectImportDialog({
 												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-[12px]">
 													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
-													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
+													<span className="text-muted-foreground">{event.state === "success" ? "Done" : event.state === "error" ? "Needs attention" : event.state === "running" ? "In progress" : "Queued"}</span>
 												</div>
 											))}
 										</div>
 									) : null}
 									{missingApprovals.length > 0 ? (
 										<p className="text-[11px] leading-4 text-muted-foreground">
-											{t("createProject.projectSetupContinue")}
+											Approve all required setup actions to continue importing this project.
 										</p>
 									) : null}
 							</section>
@@ -1287,26 +1274,26 @@ function ProjectImportDialog({
 					</div>
 					<div className="flex shrink-0 items-center justify-end gap-2 px-4 pb-4 pt-3">
 						{mustImportAsWorkspace ? (
-							<Button type="button" variant="primary" disabled={disabled} onClick={onTryWorkspace}>{t("createProject.importAsWorkspace")}</Button>
+							<Button type="button" variant="primary" disabled={disabled} onClick={onTryWorkspace}>Import as workspace</Button>
 						) : step === "blocked" ? (
 							<>
 								<Button type="button" variant="secondary" disabled={disabled} onClick={onBack}>
-									{t("createProject.back")}
+									Back
 								</Button>
-								{hasChildRepos || Boolean(validation.warning) ? <Button type="button" variant="primary" disabled={disabled} onClick={onContinueProject}>{t("createProject.cloneContinue")}</Button> : null}
+								{hasChildRepos || Boolean(validation.warning) ? <Button type="button" variant="primary" disabled={disabled} onClick={onContinueProject}>Continue</Button> : null}
 							</>
 						) : null}
 						{step === "prepare_git" ? (
 							<>
 								<Button type="button" variant="secondary" disabled={disabled} onClick={onBack}>
-									{t("createProject.back")}
+									Back
 								</Button>
 								<Button type="button" variant="primary" disabled={continueDisabled} onClick={onContinue}>
 									{hasFailedStep
-										? t("createProject.retry")
+										? "Retry"
 										: needsRemote
-											? t("createProject.createRepositoryAndContinue")
-											: t("createProject.cloneContinue")}
+											? "Create repository and continue"
+											: "Continue"}
 								</Button>
 							</>
 						) : null}
@@ -1350,7 +1337,6 @@ function CreateProjectFolderDialog({
 	isPreparingGit: boolean;
 	shake: boolean;
 }) {
-	const { t } = useTranslation();
 	const isWorkspace = kind === "workspace";
 	const displayRepos = isWorkspace ? workspaceImportRepos(validation) : [];
 	const workspaceHasNoChildGitRepos = isWorkspace && validation?.blockingErrors.includes("WORKSPACE_CHILD_REPO_REQUIRED");
@@ -1381,7 +1367,7 @@ function CreateProjectFolderDialog({
 							type="button"
 							variant="secondary"
 							size="icon"
-							aria-label={t("createProject.backToType")}
+							aria-label="Back to import type"
 							disabled={disabled}
 							onClick={onBack}
 						>
@@ -1389,15 +1375,15 @@ function CreateProjectFolderDialog({
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-[18px] font-semibold text-[var(--color-text-import-title)]">
-								{isWorkspace ? t("createProject.importWorkspace") : t("createProject.importProject")}
+								{isWorkspace ? "Import workspace" : "Import project"}
 							</Dialog.Title>
 							<Dialog.Description className="sr-only">
-								{isWorkspace ? t("createProject.importWorkspaceDesc") : t("createProject.importProjectDesc")}
+								{isWorkspace ? "Pick a folder that contains your Git repositories. Each repo inside it joins the workspace." : "Import a single Git repository as one project."}
 							</Dialog.Description>
 						</div>
 						<Dialog.Close asChild>
 							<CloseButton
-								aria-label={t("createProject.closeImport")}
+								aria-label="Close import dialog"
 								disabled={disabled}
 							/>
 						</Dialog.Close>
@@ -1406,7 +1392,7 @@ function CreateProjectFolderDialog({
 						{hasScan ? (
 							<div className="space-y-3">
 								{!workspaceHasNoChildGitRepos ? <PathRow
-									action={t("createProject.change")}
+									action="Change"
 									disabled={disabled}
 									icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 									onClick={onChooseFolder}
@@ -1418,11 +1404,11 @@ function CreateProjectFolderDialog({
 									<div className="rounded-lg border border-destructive/40 bg-destructive/10">
 										<div className="border-b border-destructive/30 px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-destructive">
 											<span className="mr-2 inline-block size-2 rounded-full bg-destructive" aria-hidden="true" />
-											{isWorkspace ? t("createProject.importFailedWorkspace") : t("createProject.importFailedProject")}
+											{isWorkspace ? "Import failed · workspace not registered" : "Import failed · project not registered"}
 										</div>
 						<div className="px-3 py-2 text-[12px] leading-5 text-destructive">{error}</div>
 						<div className="border-t border-destructive/30 px-3 py-2 text-[12px] text-[var(--color-text-import-muted)]">
-							{t("createProject.footerReview")}
+							Review the error above or choose a different folder
 						</div>
 										{failedRepos.length > 0 && (
 											<div className="border-t border-destructive/30">
@@ -1430,16 +1416,16 @@ function CreateProjectFolderDialog({
 										<ImportRepoRow key={repo.path} repo={repo} failed />
 									))}
 									<div className="border-t border-destructive/30 px-3 py-2 text-[12px] text-[var(--color-text-import-muted)]">
-										{t("createProject.footerResolve", { count: failedRepos.length })}
+										{failedRepos.length === 1 ? `Resolve ${failedRepos.length} failed repository to continue` : `Resolve ${failedRepos.length} failed repositories to continue`}
 									</div>
 								</div>
 										)}
 									</div>
 								)}
-								{workspaceHasNoChildGitRepos && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRequiresInitializedChildRepo")}</p> : null}
-								{workspaceRootIsProject && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRootIsProject")}</p> : null}
-								{workspaceReposNeedSetup && !error ? <p className="text-[13px] leading-5 text-destructive">{t("createProject.workspaceRemoteSetupRequired")}</p> : null}
-								{workspaceReposExcluded && !error ? <p className="text-[13px] leading-5 text-[var(--color-text-import-muted)]">{t("createProject.workspaceReposExcluded", { count: workspaceExcludedRepos.length })}</p> : null}
+								{workspaceHasNoChildGitRepos && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">Importing a workspace requires at least one direct child Git repository that already has a commit and an origin remote. You can import this folder as a project instead.</p> : null}
+								{workspaceRootIsProject && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">This is a single repository, not a collection of repositories. Import it as a project instead.</p> : null}
+								{workspaceReposNeedSetup && !error ? <p className="text-[13px] leading-5 text-destructive">Set an origin remote for the child repositories marked below before importing this workspace.</p> : null}
+								{workspaceReposExcluded && !error ? <p className="text-[13px] leading-5 text-[var(--color-text-import-muted)]">{workspaceExcludedRepos.length === 1 ? "The repository marked below has no commit or origin remote yet. Orchestrator will import this workspace without it, and agents will not work in it." : `The ${workspaceExcludedRepos.length} repositories marked below have no commit or origin remote yet. Orchestrator will import this workspace without them, and agents will not work in them.`}</p> : null}
 
 							{workspaceRootIsProject || workspaceHasNoChildGitRepos ? null : isWorkspace ? <WorkspaceImportRepoList disabled={disabled} selectedNames={selectedRepoNames} onSelectionChange={onRepoSelectionChange} excludeUnready={workspaceReposExcluded} repos={displayRepos} /> : displayRepos.length > 0 ? <div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
 								{displayRepos.map((repo) => <ImportRepoRow key={repo.path} repo={repo} />)}
@@ -1447,7 +1433,7 @@ function CreateProjectFolderDialog({
 
 								{displayRepos.length === 0 && !workspaceHasNoChildGitRepos && !workspaceRootIsProject && (
 									<div className="rounded-md border border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-card)] p-3 text-[12px] text-[var(--color-text-import-muted)]">
-										{t("createProject.noRepos")}
+										No repositories detected in this folder.
 									</div>
 								)}
 							</div>
@@ -1456,19 +1442,19 @@ function CreateProjectFolderDialog({
 					<div className="flex shrink-0 justify-end gap-2 px-4 pb-4 pt-3">
 						<div className="flex flex-wrap items-center justify-end gap-3">
 							<Button type="button" variant="secondary" disabled={disabled} onClick={workspaceHasNoChildGitRepos ? onBack : () => onOpenChange(false)}>
-								{workspaceHasNoChildGitRepos ? "Go Back" : t("createProject.cancel")}
+								{workspaceHasNoChildGitRepos ? "Go Back" : "Cancel"}
 							</Button>
 							{hasScan && workspaceRootIsProject && !error ? (
 								<Button type="button" variant="primary" disabled={disabled} onClick={onContinueAsProject}>
-									{t("createProject.importAsProject")}
+									Import as project
 								</Button>
 							) : hasScan && workspaceHasNoChildGitRepos && !error ? (
 								<Button type="button" variant="secondary" disabled={disabled} onClick={onContinueAsProject}>
-									{t("createProject.importAsProject")}
+									Import as project
 								</Button>
 							) : hasScan && !workspaceValidationBlocked && (isWorkspace || failedRepos.length === 0) && (!error || isWorkspace) ? (
 								<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
-									{isPreparingGit ? <><CircleDashed className="size-4 animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
+									{isPreparingGit ? <><CircleDashed className="size-4 animate-spin" aria-hidden="true" />Setting up...</> : "Continue"}
 								</Button>
 							) : null}
 						</div>
@@ -1480,17 +1466,16 @@ function CreateProjectFolderDialog({
 }
 
 function ImportRepoRow({ excluded = false, failed = false, repo, selection }: { excluded?: boolean; failed?: boolean; repo: DisplayImportRepo; selection?: { checked: boolean; disabled: boolean; onChange: (checked: boolean) => void } }) {
-	const { t } = useTranslation();
 	const needsSetup = repo.requiredActions.length > 0;
 	return (
 		<div className="flex shrink-0 items-center gap-2.5 py-1.5 px-3">
-			{selection ? <Checkbox aria-label={t("createProject.includeRepo", { name: repo.name })} checked={selection.checked} disabled={selection.disabled} onCheckedChange={(checked) => selection.onChange(checked === true)} /> : null}
+			{selection ? <Checkbox aria-label={`Include ${repo.name}`} checked={selection.checked} disabled={selection.disabled} onCheckedChange={(checked) => selection.onChange(checked === true)} /> : null}
 			<div className="flex size-4 shrink-0 items-center justify-center">
 				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
 			<div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-[11px] text-[var(--color-text-import-muted)]">
-				{failed ? <span className="truncate" title={repo.reason}>{repo.reason ?? t("createProject.repoCannotImport")}</span> : needsSetup ? <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : null}
+				{failed ? <span className="truncate" title={repo.reason}>{repo.reason ?? "Repository cannot be imported"}</span> : needsSetup ? <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? `${workspaceSetupLabel(repo)} · Not included` : "Setup required"}</span> : null}
 			</div>
 		</div>
 	);
@@ -1529,15 +1514,14 @@ function WorkspaceImportRepoList({ disabled, excludeUnready, repos, selectedName
 	selectedNames: string[];
 	onSelectionChange: (names: string[]) => void;
 }) {
-	const { t } = useTranslation();
 	const orderedRepos = [...repos].sort((left, right) => (Number(right.requiredActions.length > 0) - Number(left.requiredActions.length > 0)) || left.name.localeCompare(right.name));
 	const selectableNames = repos.filter(isSelectableWorkspaceRepo).map((repo) => repo.name);
 	return <div className="space-y-2">
 		<div className="flex items-center justify-between gap-2 text-[13px] text-[var(--color-text-import-muted)]">
-			<span>{t("createProject.reposSelected", { count: selectedNames.length, total: selectableNames.length })}</span>
+			<span>{`${selectedNames.length} of ${selectableNames.length} repositories selected`}</span>
 			<div className="flex gap-2">
-				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === selectableNames.length} onClick={() => onSelectionChange(selectableNames)}>{t("createProject.selectAllRepos")}</Button>
-				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === 0} onClick={() => onSelectionChange([])}>{t("createProject.clearRepoSelection")}</Button>
+				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === selectableNames.length} onClick={() => onSelectionChange(selectableNames)}>Select all</Button>
+				<Button type="button" variant="secondary" size="sm" disabled={disabled || selectedNames.length === 0} onClick={() => onSelectionChange([])}>Clear selection</Button>
 			</div>
 		</div>
 		<div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
@@ -1547,7 +1531,7 @@ function WorkspaceImportRepoList({ disabled, excludeUnready, repos, selectedName
 				onChange: (checked) => onSelectionChange(checked ? [...selectedNames, repo.name] : selectedNames.filter((name) => name !== repo.name)),
 			}} />)}
 		</div>
-		{selectedNames.length === 0 && selectableNames.length > 0 ? <p className="text-[13px] text-[var(--color-text-import-muted)]">{t("createProject.selectAtLeastOneRepo")}</p> : null}
+		{selectedNames.length === 0 && selectableNames.length > 0 ? <p className="text-[13px] text-[var(--color-text-import-muted)]">Select at least one repository to continue.</p> : null}
 	</div>;
 }
 
@@ -1562,11 +1546,10 @@ function GitSetupFields({ actions, approved, disabled, onApprovalChange, onRemot
 	remoteUrl: string;
 	showActionSummary?: boolean;
 }) {
-	const { t } = useTranslation();
 	return <div className="space-y-2">
 		<label className="flex items-start gap-2 text-[12px] text-[var(--color-text-import-title)]">
 			<Checkbox checked={approved} className="mt-0.5" disabled={disabled} onCheckedChange={(checked) => onApprovalChange(checked === true)} />
-			<span className="min-w-0 flex-1"><span className="block font-medium">{t("createProject.setupGitProject")}</span>{showActionSummary ? <span className="block text-[11px] leading-4 text-[var(--color-text-import-muted)]">{actions.map(gitActionLabel).join(", ")}</span> : null}</span>
+			<span className="min-w-0 flex-1"><span className="block font-medium">Set up Git for this project</span>{showActionSummary ? <span className="block text-[11px] leading-4 text-[var(--color-text-import-muted)]">{actions.map(gitActionLabel).join(", ")}</span> : null}</span>
 		</label>
 		{actions.includes("set_remote") ? <Input aria-label={remoteAriaLabel} className="h-8 bg-[var(--color-bg-import-card)] font-mono text-[12px]" disabled={disabled} placeholder={remotePlaceholder} value={remoteUrl} onChange={(event) => onRemoteChange(event.target.value)} /> : null}
 	</div>;

@@ -1,12 +1,10 @@
 import { useRef } from "react";
-import { useTranslation } from "react-i18next";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { AOMascot } from "./AOMascot";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { InstallDependencyDialog } from "./InstallDependencyDialog";
 
 export function DaemonStartupLoader() {
-	const { t } = useTranslation();
 	const {
 		query: requirementsQuery,
 		requirements,
@@ -18,7 +16,7 @@ export function DaemonStartupLoader() {
 	return (
 		<div
 			aria-busy="true"
-			aria-label={t("startup.aria", { brand: "Agent Orchestrator" })}
+			aria-label={`Agent Orchestrator is starting`}
 			ref={screenRef}
 			className="ao-startup-screen flex h-full w-full items-center justify-center bg-sidebar text-foreground"
 			data-testid="daemon-startup-loader"

@@ -7,7 +7,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { Folder, Plus, StickyNote } from "@/components/app-icons";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { prepareCreatedRemoteSession, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { seedOpeningLocalEcho, useStageAttachments, type ConversationLocalEcho } from "../hooks/useConversation";
 import { purgeFileAttachments, type FileAttachmentPayload } from "../hooks/useFileAttachments";
@@ -52,7 +51,6 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	/** Embedded in a task: the checkout and navigation are owned by its parent. */
 	taskAgent?: { parentId: string; onCreated: (id: string) => void; onCancel: () => void };
 }) {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
@@ -74,7 +72,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	const providerRows = task.account ? (hostAccounts.data ?? []).filter((row) => row.provider === task.account?.provider) : [];
 	const accountRows = withoutSameLogins(providerRows, task.account?.value ?? providerRows.find((row) => row.default)?.id);
 	const accountChoice: AccountChoice | undefined = task.account && accountRows.length > 0 ? {
-		options: accountRows.map((row) => ({ id: row.id, label: agentAccountLabel(row, accountRows, t), disabled: !row.signedIn })),
+		options: accountRows.map((row) => ({ id: row.id, label: agentAccountLabel(row, accountRows), disabled: !row.signedIn })),
 		value: task.account.value ?? accountRows.find((row) => row.default)?.id,
 		onPick: task.account.choose,
 		disabled: accountRows.length < 2,
@@ -280,7 +278,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 	};
 
 	const send = async (text: string, attachments?: FileAttachmentPayload[], clientMessageId: string = crypto.randomUUID()) => {
-		if (!validateAgentName()) throw Object.assign(new Error(t("newChat.agentNameRequired")), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
+		if (!validateAgentName()) throw Object.assign(new Error("Agent name is required. Enter a name to continue."), { name: "TaskCreateError", code: "TASK_CREATE_FAILED" });
 		const target = { ...targetRef.current };
 		const saved = readPendingLaunch(hostKey, draftScope, clientMessageId);
 		const brief = { clientMessageId, text, createdAt: new Date().toISOString() };
@@ -290,19 +288,19 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 		setLaunched(saved?.settings ?? barRef.current);
 		try {
 			// A saved send belongs to its own project; the page is on its way back there.
-			if (saved && saved.projectId !== target.projectId) throw new Error(t("newTask.unableToStart"));
+			if (saved && saved.projectId !== target.projectId) throw new Error("Unable to start task");
 			// A send right after opening waits for the project and agents to load,
 			// unless loading has already failed or the page has gone.
 			if (!(await until(() => !mounted.current || taskRef.current.canSubmit || Boolean(taskRef.current.remoteLoadError), 10_000)) || !mounted.current || !taskRef.current.canSubmit) {
 				// The composer shows this reason with the returned brief, so the notice below steps aside.
 				setReportedLoadError(taskRef.current.remoteLoadError);
-				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? t("newTask.unableToStart")), { code: "TASK_NOT_READY" });
+				throw Object.assign(new Error(taskRef.current.remoteLoadError ?? "Unable to start task"), { code: "TASK_NOT_READY" });
 			}
 			// Nothing was created yet, so a page that moved to another project or host
 			// returns the brief rather than starting it there.
 			const here = targetRef.current;
 			if (here.projectId !== target.projectId || here.hostId !== target.hostId) {
-				throw Object.assign(new Error(t("newTask.unableToStart")), { code: "TASK_RETARGETED" });
+				throw Object.assign(new Error("Unable to start task"), { code: "TASK_RETARGETED" });
 			}
 			const launch = taskRef.current;
 			const settings = saved?.settings ?? barRef.current;
@@ -319,10 +317,10 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			// stays uncertain, so the composer retries with the same request id. A refused
 			// retry says nothing about the attempt whose answer was lost: the composer
 			// still holds it, so it stays pinned to its project and settings.
-			if (saved && !sendIsUncertain(error)) setRefusedRetry(apiErrorMessage(error, t("newTask.unableToStart")));
+			if (saved && !sendIsUncertain(error)) setRefusedRetry(apiErrorMessage(error, "Unable to start task"));
 			if (sendIsUncertain(error) || saved) throw error;
 			resolveLaunch(clientMessageId);
-			throw Object.assign(apiErrorException(error, t("newTask.unableToStart")), { code: "TASK_CREATE_FAILED" });
+			throw Object.assign(apiErrorException(error, "Unable to start task"), { code: "TASK_CREATE_FAILED" });
 		}
 	};
 
@@ -408,7 +406,7 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 			<p role="status" className="min-w-0 text-xs text-warning">{task.modelWarning}</p>
 			{task.modelWarningRetries ? (
 				<Button size="xs" variant="ghost" className="shrink-0" onClick={() => void task.refreshModels().catch(() => undefined)}>
-					{t("newTask.modelNotice.retry")}
+					Retry
 				</Button>
 			) : null}
 		</div>
@@ -434,16 +432,16 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 				// The pending launch below tracks its own unanswered send.
 				parkUnsentSends={false}
 				// The session is titled after its brief, so the tab already reads that way.
-				sessionTitle={echo ? sessionNameFromBrief(echo.text) : t("command.newTask")}
+				sessionTitle={echo ? sessionNameFromBrief(echo.text) : "New task"}
 				sessionRole="worker"
 				hideHeader
 				centerInWindow
-				welcomeHeading={report ? t("report.heading") : undefined}
+				welcomeHeading={report ? "What went wrong?" : undefined}
 				welcomeFields={taskAgent ? (submit) => <label className="mb-3 flex flex-col gap-1.5 text-sm">
-					<span className="text-muted-foreground">{t("newChat.agentName")}</span>
+					<span className="text-muted-foreground">Agent name</span>
 					<input
 						ref={nameInput}
-						aria-label={t("newChat.agentName")}
+						aria-label="Agent name"
 						required
 						aria-invalid={nameInvalid}
 						aria-describedby={nameInvalid ? nameErrorId : undefined}
@@ -462,10 +460,10 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 							submit();
 						}}
 						onBlur={() => setNameInvalid(!agentName.trim())}
-						placeholder={t("newChat.agentNamePlaceholder")}
+						placeholder="Second review, implementation round 2…"
 						className={cn("rounded-lg border bg-background px-3 py-2 outline-none", nameInvalid ? "border-destructive focus:border-destructive" : "border-border focus:border-ring")}
 					/>
-					{nameInvalid ? <span id={nameErrorId} role="alert" className="text-xs text-destructive">{t("newChat.agentNameRequired")}</span> : null}
+					{nameInvalid ? <span id={nameErrorId} role="alert" className="text-xs text-destructive">Agent name is required. Enter a name to continue.</span> : null}
 				</label> : undefined}
 				localEchos={echo ? [echo] : undefined}
 				openingStartedAt={echo?.createdAt}
@@ -475,20 +473,18 @@ export function NewChatPage({ projectId, hostId, report, taskAgent, related }: {
 				filePaths={workspaceFiles.data?.paths}
 				filePathsTruncated={workspaceFiles.data?.truncated}
 				skills={skills}
-				composerTray={
-					<div className="flex w-full min-w-0 flex-col gap-1">
+				composerTray={<div className="flex w-full min-w-0 flex-col gap-1">
  <div className="flex flex-wrap items-center gap-2">
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>{t("confirm.cancel")}</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen} onClick={taskAgent.onCancel}>Cancel</Button> : <NewChatProjectPicker projectId={projectId} hostId={hostId} disabled={frozen || report || !!related} onChange={(project) => void navigate({ to: "/new", search: { project, host: hostId }, replace: true })} />}
 						{task.interfaceControl ? <SessionInterfacePicker {...task.interfaceControl} disabled={frozen || task.interfaceControl.disabled} /> : null}
 						{task.memories ? <MemoryOptIn {...task.memories} disabled={frozen} /> : null}
 						{task.autoMerge ? <TaskAutoMergeField {...task.autoMerge} compact disabled={frozen} /> : null}
 						{task.groupControl ? <TaskGroupPicker {...task.groupControl} value={pendingLaunch?.replay.taskGroup?.group ?? task.groupControl.value} disabled={frozen} /> : null}
 						{task.costLimit ? <TaskCostLimitField {...task.costLimit} compact disabled={frozen} /> : null}
-						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>{t("newChat.startEmpty")}</Button> : null}
+						{taskAgent ? <Button type="button" size="sm" variant="quiet" disabled={frozen || task.isSubmitting || !task.canSubmit || !agentName.trim()} onClick={() => { void send("").catch(() => setFallbackFailed(true)); }}>Start empty</Button> : null}
 </div>
 						{task.workflowControl ? <fieldset disabled={frozen} className="min-w-0 w-full space-y-3 px-2 pb-2"><TaskWorkflowFields {...task.workflowControl} disabled={frozen} compact />{task.reviewerControl}</fieldset> : null}
-					</div>
-				}
+					</div>}
 				validateSend={taskAgent ? validateAgentName : undefined}
 				onSend={send}
 				busy={pending}
@@ -659,25 +655,24 @@ function catalogModelFor(choice: { value: string; name: string }, harness: strin
 }
 
 function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { projectId: string; hostId?: string; disabled?: boolean; onChange: (projectId: string) => void }) {
-	const { t } = useTranslation();
 	const localWorkspaces = useWorkspaceQuery().data ?? [];
 	const remoteWorkspaces = useRemoteWorkspaces().data ?? [];
 	const workspaces = hostId ? remoteWorkspaces.filter((workspace) => workspace.hostId === hostId) : localWorkspaces;
 	const projects = workspaces.filter((workspace) => workspace.id !== STANDALONE_WORKSPACE_ID && !isScratchpadWorkspace(workspace));
 	const projectOptions = [
-		{ value: STANDALONE_WORKSPACE_ID, label: t("standalone.workspaceName") },
+		{ value: STANDALONE_WORKSPACE_ID, label: "Sessions" },
 		...projects.map((project) => ({ value: project.id, label: project.name })),
 	];
 	// A project that is not (or not yet) listed, such as one still loading or deleted,
 	// reads as unselected rather than as the scratchpad.
 	const selectedProjectName = projectId === STANDALONE_WORKSPACE_ID
-		? t("standalone.workspaceName")
-		: projects.find((project) => project.id === projectId)?.name ?? t("newTask.selectProject");
+		? "Sessions"
+		: projects.find((project) => project.id === projectId)?.name ?? "Select project";
 	const hostLabel = hostId ? labelForHost(hostId) ?? hostId : undefined;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	return (
 		<SettingsOptionMenu
-			aria-label={`${t("newTask.project")}: ${selectedProjectName}`}
+			aria-label={`Project: ${selectedProjectName}`}
 			value={projectId}
 			options={projectOptions}
 			onChange={onChange}
@@ -691,7 +686,7 @@ function NewChatProjectPicker({ projectId, hostId, disabled, onChange }: { proje
 			menuItemClassName="gap-2! [&_svg]:text-current!"
 			// Adding a project opens the local Add Project flow, so remote hosts skip it.
 			action={hostId ? undefined : {
-				label: t("newTask.createNew"),
+				label: "Create new",
 				icon: <Plus aria-hidden="true" className="size-icon-sm shrink-0" />,
 				onSelect: requestCreateProject,
 			}}

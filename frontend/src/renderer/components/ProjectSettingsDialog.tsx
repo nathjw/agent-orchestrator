@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { createPortal } from "react-dom";
 import { BackNavigationDialogScope, useBackNavigation } from "../lib/back-navigation";
-import { useTranslation } from "react-i18next";
 import type { AppIcon } from "./icons";
 import { useRestoreFocusOnClose } from "../hooks/useRestoreFocusOnClose";
 import { SwipeNavigation, type SwipeNavigationActions } from "./SwipeNavigation";
@@ -51,7 +50,6 @@ export function ProjectSettingsDialog({
 	navLabel?: string;
 	description?: string;
 }) {
-	const { t } = useTranslation();
 	useBackNavigation(!covered, () => { if (!layer.cueBusy) layer.close(); }, 100);
 	const contentRef = useRef<HTMLDivElement>(null);
 	const restoreFocusOnClose = useRestoreFocusOnClose(!covered);
@@ -150,9 +148,9 @@ export function ProjectSettingsDialog({
 						<div className="flex h-full min-h-0">
 							<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card">
 								<p className="px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60">
-									{navLabel ?? t("shell.projectSettings")}
+									{navLabel ?? "Project settings"}
 								</p>
-								<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
+								<nav aria-label="Settings sections" className="flex flex-col gap-0.5 p-2 pt-0">
 									{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 										<Pressable
 											aria-current={active ? "page" : undefined}
@@ -188,8 +186,8 @@ export function ProjectSettingsDialog({
 											</span>
 										)}
 									</Dialog.Title>
-									<Dialog.Description className="sr-only">{description ?? t("settings.project.dialogDescription")}</Dialog.Description>
-									<CloseButton aria-label={t("settings.close")} disabled={layer.cueBusy} onClick={layer.close} />
+									<Dialog.Description className="sr-only">{description ?? "Manage this project's settings."}</Dialog.Description>
+									<CloseButton aria-label="Close settings" disabled={layer.cueBusy} onClick={layer.close} />
 								</DialogHeader>
 								<div
 									aria-busy={!layer.isBodyReady}

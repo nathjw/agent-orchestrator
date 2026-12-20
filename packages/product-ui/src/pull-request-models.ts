@@ -42,7 +42,6 @@ export type PRCardStatus = {
 	/**
 	 * The same fact as the label, split the way the checks row reads: what it is
 	 * about ("Review"), then where it stands ("Required") behind a state glyph.
-	 * Both already translated.
 	 */
 	fact?: PRCardFact;
 };
@@ -65,7 +64,7 @@ export type PRChecksCount = {
 
 /**
  * The checks row's line: its title, then a count for each state some check
- * is in, worst first (a cancelled run counts as failed). Both already translated.
+ * is in, worst first (a cancelled run counts as failed).
  */
 export type PRChecksTally = {
 	title: string;

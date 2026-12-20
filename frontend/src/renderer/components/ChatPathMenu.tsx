@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Code2, Copy, FileText } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import type { ChatPathActionInput, EditorHandoffState } from "../../shared/editor-handoff";
 import { aoBridge } from "../lib/bridge";
 import { editorHandoffErrorMessage } from "../hooks/useEditorHandoff";
@@ -28,7 +27,6 @@ export function useChatPathMenuEntries(
 ): MenuEntry[] {
 	const contextScope = useContext(ChatPathMenuContext);
 	const context = scope ?? contextScope;
-	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [state, setState] = useState<EditorHandoffState>();
 	const sessionId = context?.sessionId;
@@ -47,7 +45,7 @@ export function useChatPathMenuEntries(
 	// Callers normalize once, preserving filenames containing literal percent escapes.
 	const reference = path;
 	const run = (action: () => Promise<void>) => {
-		void action().catch((error: unknown) => showGlobalToast(t("chat.path.actionFailed"), editorHandoffErrorMessage(error) ?? undefined, "error"));
+		void action().catch((error: unknown) => showGlobalToast("Could not complete the path action", editorHandoffErrorMessage(error) ?? undefined, "error"));
 	};
 	const perform = (action: ChatPathActionInput["action"], editorId?: ChatPathActionInput["editorId"]) =>
 		aoBridge.editorHandoff.pathAction({ sessionId: sessionId!, path: reference, action, ...(editorId ? { editorId } : {}) });
@@ -58,10 +56,10 @@ export function useChatPathMenuEntries(
 			kind: "item",
 			id: "path-copy",
 			icon: <Copy aria-hidden="true" />,
-			label: t("chat.path.copy"),
+			label: "Copy path",
 			onSelect: () => run(async () => {
 				await (native ? perform("copy") : aoBridge.clipboard.writeText(reference));
-				showGlobalToast(t("terminal.copiedToClipboard"), undefined, { tone: "success", placement: "bottom-center", dedupeKey: "path-copied" });
+				showGlobalToast("Copied to clipboard", undefined, { tone: "success", placement: "bottom-center", dedupeKey: "path-copied" });
 			}),
 		},
 		...afterCopy,
@@ -72,12 +70,12 @@ export function useChatPathMenuEntries(
 			id: "path-reveal",
 			disabled: !native || !state?.workspaceAvailable,
 			icon: <OpenTargetIcon target={fileManager ?? { id: "file-manager", name: "", kind: "file_manager" }} />,
-			label: fileManager?.name === "Finder" ? t("chat.path.revealInFinder") : t("chat.path.revealInFileManager"),
+			label: fileManager?.name === "Finder" ? "Reveal in Finder" : "Reveal in file manager",
 			onSelect: () => run(() => perform("reveal")),
 		});
 	}
 	if (showUnavailable && editors.length === 0) {
-		entries.push({ kind: "item", id: "path-open-editor", disabled: true, icon: <Code2 aria-hidden="true" />, label: t("shortcut.open-in-editor") });
+		entries.push({ kind: "item", id: "path-open-editor", disabled: true, icon: <Code2 aria-hidden="true" />, label: "Open in editor" });
 	}
 	if (native) {
 		for (const editor of editors) {
@@ -86,7 +84,7 @@ export function useChatPathMenuEntries(
 				id: `path-open-${editor.id}`,
 				disabled: !state?.workspaceAvailable,
 				icon: <OpenTargetIcon target={editor} />,
-				label: t("chat.path.openWith", { editor: editor.name }),
+				label: `Open with ${editor.name}`,
 				onSelect: () => run(() => perform("open", editor.id as ChatPathActionInput["editorId"])),
 			});
 		}
@@ -100,12 +98,11 @@ export function ChatPathMenuItems({ path, showUnavailable = false }: { path: str
 }
 
 export function ChatPathMenu({ path, onFileOpen, children }: { path: string; onFileOpen?: () => void; children: ReactNode }) {
-	const { t } = useTranslation();
 	return <ContextMenu>
 		<ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
 		<ContextMenuContent className="min-w-52">
 			{onFileOpen && <>
-				<ContextMenuItem onSelect={onFileOpen}><FileText aria-hidden="true" />{t("link.openInAO")}</ContextMenuItem>
+				<ContextMenuItem onSelect={onFileOpen}><FileText aria-hidden="true" />Open in Orchestrator</ContextMenuItem>
 				<ContextMenuSeparator />
 			</>}
 			<ChatPathMenuItems path={path} />

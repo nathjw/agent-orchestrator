@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { History, LoaderCircle, User } from "@/components/app-icons";
 import { useArtifactVersion, useArtifactVersions, useSyncArtifactVersions, type ArtifactVersionSummary } from "../hooks/useArtifactVersions";
 import { GithubAvatar } from "@aoagents/product-ui";
@@ -17,19 +16,16 @@ import { PanelMessage } from "./WorkspaceDiffView";
 // Version rows shown before "Show more".
 const VERSIONS_SHOWN = 8;
 
-/** "Today at 8:31 PM", "Yesterday at …", else "Oct 11 at …". */
+/** "Today, 8:31 PM", "Yesterday, …", else "Oct 11, …". */
 export function formatVersionTime(isoDate: string, now: Date = new Date()): string {
 	const date = new Date(isoDate);
 	if (Number.isNaN(date.getTime())) return "";
-	const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+	const time = date.toLocaleTimeString("en", { hour: "numeric", minute: "2-digit" });
 	const dayStart = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
 	const days = Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
-	const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-	const day =
-		days <= 1 && days >= 0
-			? rtf.format(-days, "day")
-			: date.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
-	return `${day.charAt(0).toLocaleUpperCase()}${day.slice(1)}, ${time}`;
+	const day = days === 0 ? "Today" : days === 1 ? "Yesterday"
+		: date.toLocaleDateString("en", { day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+	return `${day}, ${time}`;
 }
 
 function VersionItem({
@@ -52,19 +48,18 @@ function VersionItem({
 	selected: boolean;
 	version: ArtifactVersionSummary;
 }) {
-	const { t } = useTranslation();
 	const harness = version.harness || fallbackHarness;
 	return (
 		<DropdownMenuItem aria-current={selected ? "true" : undefined} className={cn(selected && "bg-interactive-hover text-foreground")} onSelect={onSelect}>
 			<span className="flex min-w-0 flex-col">
 				<span className="flex items-baseline gap-2">
 					<span className="min-w-0 truncate tabular-nums">{formatVersionTime(version.createdAt)}</span>
-					{current ? <span className="shrink-0 text-caption text-passive">{t("artifacts.history.current")}</span> : null}
+					{current ? <span className="shrink-0 text-caption text-passive">Current</span> : null}
 				</span>
 				{restoredNote ? <span className="truncate text-caption text-passive">{restoredNote}</span> : null}
 			</span>
 			{/* Who wrote it: the agent's logo, or the user's avatar for a save made in the app. One fixed box keeps both the same size and centre. */}
-			<span className="ml-auto flex size-icon-lg shrink-0 items-center justify-center" title={version.source === "user" ? login || t("artifacts.history.you") : undefined}>
+			<span className="ml-auto flex size-icon-lg shrink-0 items-center justify-center" title={version.source === "user" ? login || "You" : undefined}>
 				{version.source === "user" ? (
 					login ? (
 						<GithubAvatar className="size-full" login={login} />
@@ -105,7 +100,6 @@ export function ArtifactHistoryMenu({
 	selectedVersion: number | null;
 	sessionId: string;
 }) {
-	const { t } = useTranslation();
 	const [showAll, setShowAll] = useState(false);
 	const versions = useArtifactVersions({ enabled: true, hostId, path, sessionId });
 	const syncVersions = useSyncArtifactVersions({ hostId, path, sessionId });
@@ -119,7 +113,7 @@ export function ArtifactHistoryMenu({
 	const restoredNoteOf = (version: ArtifactVersionSummary) => {
 		if (!version.restoredFrom) return undefined;
 		const source = list.find((candidate) => candidate.version === version.restoredFrom);
-		return source ? t("artifacts.history.restoredFrom", { time: formatVersionTime(source.createdAt) }) : t("artifacts.history.restoredFromOlder");
+		return source ? `Restored from ${formatVersionTime(source.createdAt)}` : "Restored from an earlier version";
 	};
 	return (
 		<DropdownMenuSub onOpenChange={(open) => {
@@ -127,7 +121,7 @@ export function ArtifactHistoryMenu({
 		}}>
 			<DropdownMenuSubTrigger>
 				<History aria-hidden="true" />
-				{t("artifacts.history")}
+				Version history
 			</DropdownMenuSubTrigger>
 			<DropdownMenuSubContent className="max-h-[min(28rem,60vh)] w-72 overflow-y-auto" data-browser-native-overlay="true">
 				{versions.isPending ? (
@@ -135,9 +129,9 @@ export function ArtifactHistoryMenu({
 						<LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" />
 					</div>
 				) : versions.isError && list.length === 0 ? (
-					<div className="px-2 py-1.5 text-control text-muted-foreground">{t("artifacts.history.error")}</div>
+					<div className="px-2 py-1.5 text-control text-muted-foreground">Unable to load version history</div>
 				) : versions.isSuccess && list.length === 0 ? (
-					<div className="px-2 py-1.5 text-control text-muted-foreground">{t("artifacts.history.empty")}</div>
+					<div className="px-2 py-1.5 text-control text-muted-foreground">No earlier versions yet.</div>
 				) : (
 					shown.map((version) => {
 						const isCurrent = version.version === currentVersion;
@@ -164,7 +158,7 @@ export function ArtifactHistoryMenu({
 							setShowAll(true);
 						}}
 					>
-						{t("artifacts.history.showMore")}
+						Show more
 					</DropdownMenuItem>
 				) : null}
 			</DropdownMenuSubContent>
@@ -204,7 +198,6 @@ export function ArtifactVersionPreview({
 	sessionId: string;
 	version: number;
 }) {
-	const { t } = useTranslation();
 	const media = fileMediaKind(path);
 	// A media version is loaded by its viewer, so only its row is read here.
 	const query = useArtifactVersion({ hostId, path, sessionId, version: media ? null : version });
@@ -215,16 +208,16 @@ export function ArtifactVersionPreview({
 		<div className="flex h-full min-h-0 flex-col bg-background">
 			<div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-sm">
 				<span className="min-w-0 flex-1 truncate text-muted-foreground">
-					{createdAt ? t("artifacts.history.viewing", { time: formatVersionTime(createdAt) }) : ""}
+					{createdAt ? `Viewing the version from ${formatVersionTime(createdAt)}` : ""}
 				</span>
 				{restoreError ? <span className="truncate text-caption text-destructive">{restoreError}</span> : null}
 				<Button onClick={onBack} size="sm" type="button" variant="ghost">
-					{t("artifacts.history.backToCurrent")}
+					Back to current
 				</Button>
 				{onRestore ? (
 					<Button disabled={!createdAt || restoring} onClick={onRestore} size="sm" type="button" variant="primary">
 						{restoring ? <LoaderCircle aria-hidden="true" className="size-icon-sm animate-spin" /> : null}
-						{t(restoring ? "artifacts.history.restoring" : "artifacts.history.restore")}
+						{restoring ? "Restoring" : "Restore this version"}
 					</Button>
 				) : null}
 			</div>
@@ -242,7 +235,7 @@ export function ArtifactVersionPreview({
 				) : (
 					<>
 						{query.data.truncated ? (
-							<div className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">{t("artifacts.history.truncated")}</div>
+							<div className="border-b border-border bg-warning/10 px-3 py-1.5 text-xs text-warning">Showing the start of this version. Restoring it writes the whole file.</div>
 						) : null}
 						{markdown ? (
 							<MarkdownFileView artifactOrigin={artifactOrigin} content={query.data.content} filePath={path} hostId={hostId} sessionId={sessionId} truncated={false} version={query.dataUpdatedAt} />

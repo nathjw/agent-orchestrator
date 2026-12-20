@@ -3,14 +3,12 @@ import {
 	attentionZone,
 	getAgentActivityView,
 	getAttentionZoneView,
-	getDisplayStatusLabel,
 	getSessionStatusView,
 	getSessionTimelinePillView,
 	getKanbanColumnView,
 	isAgentActivityWorking,
 	isSessionIdle,
 } from "./session-presentation";
-import { DISPLAY_STATUSES } from "./session-models";
 
 describe("session presentation", () => {
 	it.each([
@@ -28,13 +26,9 @@ describe("session presentation", () => {
 		});
 	});
 
-	it("accepts injected labels", () => {
-		expect(getSessionStatusView("working", (key) => `translated:${key}`).label).toBe(
-			"translated:status.working",
-		);
-		expect(getAttentionZoneView("approved", (key) => `translated:${key}`).label).toBe(
-			"translated:zone.merge",
-		);
+	it("uses the session and attention labels", () => {
+		expect(getSessionStatusView("working").label).toBe("Working");
+		expect(getAttentionZoneView("approved").label).toBe("Ready to merge");
 	});
 
 	it.each([
@@ -81,25 +75,6 @@ describe("session presentation", () => {
 		["archive", "Archive", "bg-status-terminated"],
 	] as const)("gives the %s column its own label and palette", (column, label, dotClassName) => {
 		expect(getKanbanColumnView(column)).toMatchObject({ column, label, dotClassName });
-	});
-
-	it("accepts injected labels for Kanban columns", () => {
-		expect(getKanbanColumnView("needs_review", (key) => `translated:${key}`).label).toBe(
-			"translated:column.needs_review",
-		);
-	});
-
-	it("has exactly one translation key for every daemon display status", () => {
-		for (const status of DISPLAY_STATUSES) {
-			expect(getDisplayStatusLabel(status)).toBe(status);
-			expect(getDisplayStatusLabel(status, (key) => `translated:${key}`)).toMatch(/^translated:displayStatus\./);
-		}
-	});
-
-	it("shows an unrecognized display status as raw text instead of a translation key", () => {
-		expect(getDisplayStatusLabel("Rebasing onto main", (key) => `translated:${key}`)).toBe(
-			"Rebasing onto main",
-		);
 	});
 
 	it("keeps lifecycle predicates independent of presentation labels", () => {

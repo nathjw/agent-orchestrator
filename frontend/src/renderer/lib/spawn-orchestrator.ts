@@ -1,6 +1,5 @@
 import { apiErrorException } from "./api-error-exception";
 import { apiErrorCode, apiErrorDetails, apiErrorMessage, apiErrorRequestId } from "./api-client";
-import { appI18n } from "../i18n";
 import { aoBridge } from "./bridge";
 import { resumeOnce } from "../hooks/useCanResumeAgent";
 import { clientForSessionHost } from "./host-clients";
@@ -107,8 +106,8 @@ async function requestOrchestratorResume(sessionId: string, hostId?: string): Pr
 		void aoBridge.notifications
 			.show({
 				id: `resume-agent-fallback:${sessionId}:${Date.now()}`,
-				title: appI18n.t("inspector.startedFromPrompt"),
-				body: appI18n.t("inspector.resumeFallbackBody"),
+				title: "Started from saved prompt",
+				body: "The native agent session could not be resumed, so a new conversation was started from the saved prompt.",
 			})
 			.catch((err) => console.warn("Unable to show resume fallback notification", err));
 	}

@@ -5,7 +5,6 @@ import { fileReferenceSource } from "../lib/file-reference-source";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { FileAnnotationRange } from "../../shared/chat-file-reference";
 import { useFileAnnotationReveal } from "./diffs/useFileAnnotationReveal";
-import { useTranslation } from "react-i18next";
 import { type FileContents, type LineAnnotation } from "@pierre/diffs";
 import { File } from "@pierre/diffs/react";
 import { getApiBaseUrl } from "../lib/api-client";
@@ -75,7 +74,6 @@ export function ReadOnlyFileView({
 	imageUrl?: string;
 	side?: "before" | "after";
 }) {
-	const { t } = useTranslation();
 	const { baseUrl: remoteBaseUrl } = useHostConnection(hostId);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const containerRef = useRef<HTMLDivElement>(null);
@@ -142,10 +140,10 @@ export function ReadOnlyFileView({
 				</div>
 			);
 		}
-		return <PanelMessage>{t("files.binaryUnavailable")}</PanelMessage>;
+		return <PanelMessage>Binary file preview is not available.</PanelMessage>;
 	}
 	if (detail.contentTruncated) {
-		return <PanelMessage>{t("files.explorer.tooLarge", { size: formatBytes(detail.size) })}</PanelMessage>;
+		return <PanelMessage>{`File is too large to preview (${formatBytes(detail.size)}).`}</PanelMessage>;
 	}
 	const activeTargets = annotation.targets.filter((target) => target.surface !== "review" && target.path === detail.path && target.side === "file" && target.line != null);
 	const lineAnnotations: LineAnnotation<"feedback">[] | undefined = activeTargets.length > 0
@@ -211,14 +209,14 @@ export function ReadOnlyFileView({
 				onEditChange={(event) => onEditChange?.(event.file.contents)}
 				onEditComplete={() => "reject"}
 				renderGutterUtility={(getHoveredLine) => (
-					<LineFeedbackButtonControl gutter label={t("files.addFeedback")} onClick={() => {
+					<LineFeedbackButtonControl gutter label="Add feedback" onClick={() => {
 						const line = getHoveredLine();
 						if (line) beginLineAnnotation(line.lineNumber);
 					}} />
 				)}
 			/>
-			{annotationReveal.loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationLoading")}</p>
-			: annotationReveal.changed || annotationReveal.unverified ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">{t("chat.fileAnnotationChangedDuringOpen")}</p> : null}
+			{annotationReveal.loading ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">Loading selected lines…</p>
+			: annotationReveal.changed || annotationReveal.unverified ? <p role="status" className="px-3 py-2 text-xs text-muted-foreground">The selected lines could not be verified in this view. Reopen the annotation to view the captured selection.</p> : null}
 			<SelectionAskButton onAsk={codeSelection.ask} onDismiss={codeSelection.dismiss} source={codeSelection.source} />
 		</div>
 	);

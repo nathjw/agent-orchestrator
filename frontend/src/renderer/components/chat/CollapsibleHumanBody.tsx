@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useTranslation } from "react-i18next";
 import { useReducedMotion } from "motion/react";
 import { ChevronDown } from "@/components/app-icons";
 import { Button } from "../ui/button";
@@ -50,7 +49,6 @@ export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, child
 	scrollWhenFolded?: boolean;
 	children: ReactNode;
 }) {
-	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const clipId = useId();
 	const clip = useRef<HTMLDivElement>(null);
@@ -174,7 +172,7 @@ export function CollapsibleHumanBody({ stateKey, scrollWhenFolded = false, child
 					onClick={toggle}
 					className="-mx-2 -mb-1 mt-1"
 				>
-					{t(open ? "shell.showLess" : "shell.showMore")}
+					{open ? "Show less" : "Show more"}
 					<ChevronDown
 						aria-hidden="true"
 						className={cn("size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none", open && "rotate-180")}

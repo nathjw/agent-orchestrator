@@ -2,7 +2,6 @@
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/renderer/styles.css";
-import "../src/renderer/i18n/instance";
 import { McpServerBanner } from "../src/renderer/components/chat/ChatStatusBanners";
 import { ChatComposer } from "../src/renderer/components/chat/ChatComposer";
 import { SideComposer } from "../src/renderer/components/chat/IndependentSideChats";

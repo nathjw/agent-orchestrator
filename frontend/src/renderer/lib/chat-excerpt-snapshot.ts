@@ -43,7 +43,7 @@ export function captureExcerptSnapshot(body: HTMLElement, range: Range, source: 
 		const end = range.endContainer === entry.node ? range.endOffset : entry.node.length;
 		return end > start ? [{ ...entry, from: start, to: end }] : [];
 	});
-	if (!selected.length) throw new Error("chat.draft.excerptBodySelection");
+	if (!selected.length) throw new Error("Select text in the message body to attach an excerpt.");
 	// Only selected source elements need detailed mappings. Keep them local to
 	// this capture so rerenders and subsequent selections cannot reuse stale DOM.
 	const maps = new Map<HTMLElement, number[] | undefined>();
@@ -80,7 +80,7 @@ export function captureExcerptSnapshot(body: HTMLElement, range: Range, source: 
 	const start = first.start + first.from;
 	const end = last.start + last.to;
 	let text = rendered.text.slice(start, end);
-	if (!text.trim()) throw new Error("chat.draft.excerptBodySelection");
+	if (!text.trim()) throw new Error("Select text in the message body to attach an excerpt.");
 	const chartEntries = selected.filter(entry => entry.node.parentElement?.closest("[data-excerpt-flowchart]"));
 	// Keep the original projection for source coverage; diagram labels and source
 	// belong only to the raw excerpt, never to the readable quote.

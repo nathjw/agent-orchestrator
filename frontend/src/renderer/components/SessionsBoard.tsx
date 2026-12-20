@@ -5,7 +5,6 @@ import { boardLifecycle, inTaskGroup, type BoardFilters } from "../lib/board-fil
 import { taskTypeLabels, type TaskType } from "../hooks/useTaskTypes";
 import { OrchestratorStartingChat } from "./chat/OrchestratorStartingChat";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -48,7 +47,7 @@ import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
 import { labelForHost } from "../lib/host-clients";
-import { HostOfflineStatus, hostOfflineReasonKey } from "./HostOfflineStatus";
+import { HostOfflineStatus, hostOfflineReason } from "./HostOfflineStatus";
 import { cn } from "../lib/utils";
 import { useConnectedHosts } from "../hooks/useHostConnection";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
@@ -74,7 +73,6 @@ type SessionsBoardProps = {
 };
 
 export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFiltersChange }: SessionsBoardProps) {
-	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const shell = useShellMaybe();
@@ -114,7 +112,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	// Lanes follow the daemon's delivery order: building -> validating ->
 	// in review -> ready. The middle two are one review-feedback loop, split by
 	// whose turn it is.
-	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column, t));
+	const columns: KanbanColumnView[] = boardKanbanColumnOrder.map((column) => getKanbanColumnView(column));
 	const localWorkspaceQuery = useWorkspaceQuery();
 	const remoteProjectQuery = useRemoteProjectQuery(hostId ?? "", projectId ?? "");
 	const all = localWorkspaceQuery.data ?? [];
@@ -123,7 +121,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 		: projectId ? all.filter((candidate) => candidate.id === projectId) : all;
 	const workspace = projectId ? workspaces[0] : undefined;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
-	const boardLabel = t("shell.board");
+	const boardLabel = "Board";
 	const liveSessions = workspaces.flatMap(workspace => workerSessions(workspace.sessions))
 		.filter(session => !session.taskParentId && (!session.needsResume || isArchivedSession(session)));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
@@ -173,7 +171,6 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 			? { ...session, kanbanColumn: "building" as const }
 			: session,
 	);
-	const boardLabels = sessionsBoardLabels(t);
 	const presentation = useBoardPresentation({
 		projectId,
 		isSuccess: localWorkspaceQuery.isSuccess,
@@ -236,7 +233,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				if (activeScopeRef.current === scopeKey) void navigate(sessionNavigateTarget(projectId, sessionId, hostId));
 			} catch (error) {
-				setOrchestratorStartupError(projectId, error instanceof Error ? error.message : t("shell.couldNotSpawn"), hostId);
+				setOrchestratorStartupError(projectId, error instanceof Error ? error.message : "Could not spawn orchestrator", hostId);
 			} finally {
 				setProjectRestarting(projectId, false, hostId);
 			}
@@ -273,7 +270,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 	const archiveButton = hasArchive ? (
 		<Button
 			aria-haspopup="dialog"
-			aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
+			aria-label={`Archived sessions, ${archivedCount}`}
 			data-testid="board-archive-button"
 			// The shell's archive modal, the same one the sidebar and Cmd+K open.
 			onClick={(event) => useUiStore.getState().openArchive({ projectId, hostId, group: filters.group, returnFocus: event.currentTarget })}
@@ -284,7 +281,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 			variant="quiet"
 		>
 			<Archive className="size-icon-sm" aria-hidden="true" />
-			{t("shell.archivedSessions")}
+			Archived sessions
 			<span className="tabular-nums text-passive">{archivedCount}</span>
 		</Button>
 	) : null;
@@ -294,10 +291,10 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 				if (checked && filters.lifecycle === "on_hold") changeFilters({ ...filters, lifecycle: undefined });
 				setHideOnHold(scopeKey, checked === true);
 			}} />
-			{t("taskPresentation.hideOnHold")}
+			Hide on-hold tasks
 		</label>
-		<select aria-label={t("taskPresentation.filter")} className="h-7 max-w-full rounded-md border border-border bg-background px-2 text-xs text-foreground" value={selectedType} onChange={event => changeFilters({ ...filters, taskType: event.target.value === "all" ? undefined : event.target.value as TaskType })}>
-			<option value="all">{t("taskPresentation.allTypes")}</option>
+		<select aria-label="Filter by task type" className="h-7 max-w-full rounded-md border border-border bg-background px-2 text-xs text-foreground" value={selectedType} onChange={event => changeFilters({ ...filters, taskType: event.target.value === "all" ? undefined : event.target.value as TaskType })}>
+			<option value="all">All task types</option>
 			{Object.entries(taskTypeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
 		</select>
 	</>;
@@ -327,13 +324,13 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 					spend={hostId && selectedGroup && <TaskGroupSpend hostId={hostId} group={selectedGroup} />}>
 					{taskFilters}
 				</BoardGroupFilter>}
-			{connected && remoteProjectQuery.isPending && <p role="status" className="px-4 py-3 text-xs">{t("common.loading")}</p>}
-			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("shell.couldNotLoadProjects")}</p> : null}
-			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">{t("session.notFound")}</p> : null}
+			{connected && remoteProjectQuery.isPending && <p role="status" className="px-4 py-3 text-xs">Loading…</p>}
+			{connected && remoteProjectQuery.isError ? <p role="alert" className="px-4 py-3 text-sm text-destructive">Could not load projects.</p> : null}
+			{hostId && remoteProjectQuery.isSuccess && !workspace ? <p role="alert" className="px-4 py-3 text-sm text-destructive">Session not found. It may have been cleaned up — pick another from the sidebar.</p> : null}
 			{hostId && projectId && connected && workspace && !orchestrator && !hasConfiguredOrchestratorAgent(workspace) ? (
 				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
-					<span className="min-w-0 flex-1">{t("remote.configureOrchestratorFirst", { label: labelForHost(hostId) ?? hostId, defaultValue: "Choose an orchestrator agent on {{label}} to start one." })}</span>
-					<Button type="button" variant="ghost" size="xs" className="font-medium" onClick={() => shell?.openRemoteProjectSettings(hostId, projectId)}>{t("restoreUnavailable.configureOrchestrator")}</Button>
+					<span className="min-w-0 flex-1">{`Choose an orchestrator agent on ${labelForHost(hostId) ?? hostId} to start one.`}</span>
+					<Button type="button" variant="ghost" size="xs" className="font-medium" onClick={() => shell?.openRemoteProjectSettings(hostId, projectId)}>Configure orchestrator agent</Button>
 				</div>
 			) : null}
 
@@ -345,7 +342,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 						{health.state === "restart_needed" || health.state === "duplicates" ? (
 							<Button type="button" size="sm" disabled={isProjectRestarting} onClick={() => void restartOrchestrator()} variant="primary">
 								<RotateCw className="size-3.5" aria-hidden="true" />
-								{t("shell.restart")}
+								Restart
 							</Button>
 						) : null}
 					</div>
@@ -353,7 +350,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 			{workspace?.folderMissing ? (
 				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground">
 					<AlertTriangle className="size-icon-base shrink-0 text-warning" aria-hidden="true" />
-					<span className="min-w-0 flex-1">{t("home.folderMissing")}</span>
+					<span className="min-w-0 flex-1">Folder missing</span>
 				</div>
 			) : null}
 			{projectId && isProvisioning ? (
@@ -366,17 +363,17 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 						aria-hidden="true"
 					/>
 					<span className="min-w-0 flex-1">
-						{t("shell.provisioning", { defaultValue: "Setting up the project — starting the orchestrator…" })}
+						Setting up the project — starting the orchestrator…
 					</span>
 				</div>
 			) : null}
 				{!hostId && (presentation.workspaceStartupState === "error" || localWorkspaceQuery.isError) ? (
-					<p className="py-10 text-center text-xs text-passive">{t("shell.couldNotLoadSessions")}</p>
+					<p className="py-10 text-center text-xs text-passive">Could not load sessions.</p>
 				) : hostOffline && !workspace ? (
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
-							<p className="mt-2 text-md-sm leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
+							<p className="mt-2 text-md-sm leading-relaxed text-muted-foreground">{hostOfflineReason(savedHost)}</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showProjectEmpty ? (
@@ -389,7 +386,7 @@ export function SessionsBoard({ projectId, hostId, filters: routeFilters, onFilt
 						columns={columns}
 						scrollRefs={scrollRefs}
 						key={gridKey}
-						labels={boardLabels}
+						labels={sessionsBoardLabels}
 						renderSessionCard={(session) => (
 							<BoardSessionCardAdapter
 								groupName={filters.group === undefined && session.taskGroupId ? groupNames.get(session.taskGroupId) : undefined}

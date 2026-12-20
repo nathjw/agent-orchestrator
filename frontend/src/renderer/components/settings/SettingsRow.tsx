@@ -1,6 +1,5 @@
 import { Pencil, type AppIcon } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef, type KeyboardEvent, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Pressable } from "../ui/pressable";
 
@@ -120,7 +119,6 @@ export function SettingsInlineInput({
 	placeholder?: string;
 	className?: string;
 }) {
-	const { t } = useTranslation();
 	const [editing, setEditing] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
 
@@ -155,7 +153,7 @@ export function SettingsInlineInput({
 		return (
 			<Pressable
 				className={cn("settings-inline-edit-trigger", className)}
-				aria-label={t("settings.field.edit", { label })}
+				aria-label={`Edit ${label}`}
 				onClick={() => setEditing(true)}
 			>
 				<span className="settings-row-value" title={value || placeholder}>

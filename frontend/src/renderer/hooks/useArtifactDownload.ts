@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
-import { appI18n } from "../i18n";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 
@@ -68,7 +67,7 @@ export function useArtifactDownload(target?: ArtifactDownloadTarget) {
 			// Main owns the transfer after the Save dialog; navigation must not
 			// hide its outcome. Identify the initiating artifact, not today's view.
 			const name = target.version === undefined ? target.path : `${target.path} · v${target.version}`;
-			useUiStore.getState().showGlobalToast(appI18n.t("artifacts.downloadFailed", { name }), `${target.hostId} · ${target.sessionId}\n${message}`, {
+			useUiStore.getState().showGlobalToast(`Download failed: ${name}`, `${target.hostId} · ${target.sessionId}\n${message}`, {
 				tone: "error", placement: "top-center", dismissible: true, durationMs: 0,
 				dedupeKey: JSON.stringify(["artifact-download", target.hostId, target.sessionId, target.path, target.version]),
 			});

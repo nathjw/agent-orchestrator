@@ -32,7 +32,6 @@ import { ChatImage, ChatImageButton } from "./ChatImage";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
 import { recordedModelName } from "../../lib/agent-model-choices";
@@ -510,7 +509,6 @@ export const ChatHostId = createContext<string | undefined>(undefined);
 
 /** One side of a handoff: the agent's mark, then its model by name when one was recorded, else the agent's name. */
 function HandoffSide({ harness, model, effort, compactWindow, bright }: { harness: string; model?: string; effort?: string; compactWindow?: string; bright?: boolean }) {
-	const { t } = useTranslation();
 	// The marker stores the model id. Its name comes from the agent's catalog on the session's host.
 	const hostId = useContext(ChatHostId);
 	const catalog = useQuery({ ...agentModelsQueryOptions(harness, hostId), enabled: Boolean(model) }).data;
@@ -519,7 +517,7 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 		<span className={cn("flex min-w-0 items-center gap-1.5", bright ? "text-foreground" : undefined)}>
 			<ProviderMark provider={harness} />
 			<span className="truncate">{name.replace(/\s*\b1M\b/g, "")}</span>
-			{effort ? <span className="shrink-0 text-muted-foreground">{formatEffortLabel(effort, t)}</span> : null}
+			{effort ? <span className="shrink-0 text-muted-foreground">{formatEffortLabel(effort)}</span> : null}
 			{compactWindow ? <span className="shrink-0 text-muted-foreground" title="Compacts on its own at this size">· {compactWindow.toUpperCase()}</span> : null}
 		</span>
 	);
@@ -527,7 +525,6 @@ function HandoffSide({ harness, model, effort, compactWindow, bright }: { harnes
 
 /** Where one agent handed the conversation to another. */
 export function ProviderSwitchMarker({ activity }: { activity: ConversationActivity }) {
-	const { t } = useTranslation();
 	const detail = activity.detail;
 	const switching = Boolean(detail?.switching);
 	const named = Boolean(detail?.sourceHarness && detail.targetHarness);
@@ -541,16 +538,16 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 	}, [switching, open]);
 	const revealed = !switching && open;
 	const label = switching
-		? t("agentSwitch.switching")
+		? "Switching"
 		: named
-			? t("agentSwitch.switchedFromTo", { from: agentLabel(detail?.sourceHarness ?? ""), to: agentLabel(detail?.targetHarness ?? "") })
-			: t("agentSwitch.switched");
+			? `Switched from ${agentLabel(detail?.sourceHarness ?? "")} to ${agentLabel(detail?.targetHarness ?? "")}`
+			: "Switched";
 	return (
 		<div role="separator" aria-label={label} aria-busy={switching || undefined} className="flex min-w-0 items-center gap-3 py-2 text-[11px] text-muted-foreground">
 			<span aria-hidden="true" className="h-px min-w-4 flex-1 bg-border" />
 			<div className="flex min-w-0 items-center">
 				<span className={cn("inline-block shrink-0", switching ? "chat-working-shimmer" : undefined)}>
-					{switching ? t("agentSwitch.switching") : t("agentSwitch.switched")}
+					{switching ? "Switching" : "Switched"}
 				</span>
 				{named ? (
 					// Closed while the switch runs, then its width grows from 0 to its own.
@@ -772,7 +769,6 @@ export function LoginStatusNote({ status, retry }: {
 	/** An earlier refusal's Retry, on the line itself when the message's row carries it. */
 	retry?: TurnOutcomeRetryControl;
 }) {
-	const { t } = useTranslation();
 	const Icon = LOGIN_STATUS_ICON[status];
 	const note = (
 		<div
@@ -781,7 +777,7 @@ export function LoginStatusNote({ status, retry }: {
 			className="flex min-w-0 items-center gap-1.5 text-xs leading-5 text-muted-foreground"
 		>
 			{Icon ? <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", status === "sending" && "animate-spin")} /> : null}
-			<span className="min-w-0">{t(`chat.login.status.${status}`)}</span>
+			<span className="min-w-0">{loginStatuses[status]}</span>
 		</div>
 	);
 	if (!retry) return note;
@@ -973,7 +969,6 @@ function ProseWithInlineImages({
 	apiBaseUrl: string | null;
 	renderText: (text: string) => ReactNode;
 }) {
-	const { t } = useTranslation();
 	const images = attachments.filter((path) => IMAGE_ATTACHMENT_PATH.test(path));
 	if (apiBaseUrl === null || images.length === 0) return renderText(text);
 	return splitInlineImagePaths(text, (path) => images.includes(path)).map((segment, index) =>
@@ -985,7 +980,7 @@ function ProseWithInlineImages({
 				path={segment.path}
 				sessionId={sessionId}
 				apiBaseUrl={apiBaseUrl}
-				alt={t("chat.image.numbered", { index: images.indexOf(segment.path) + 1 })}
+				alt={`Image ${images.indexOf(segment.path) + 1}`}
 			/>
 		),
 	);
@@ -1824,7 +1819,6 @@ export function ActivityTransition({
 }
 
 function AOActionRow({ activity }: { activity: ConversationActivity }) {
-	const { t } = useTranslation();
 	const descriptor = describeConversationActivity(activity);
 	const lines = actionDetailLines(activity);
 	const [override, setOverride] = useState<boolean | null>(null);
@@ -1845,10 +1839,10 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 				<Bot aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/70" />
 				<span className="activity-row-label shrink-0 text-xs font-normal text-muted-foreground">{label}</span>
 				{descriptor?.state === "failed" ? (
-					<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+					<span className="text-xs text-destructive">Failed</span>
 				) : null}
 				{descriptor?.state === "cancelled" ? (
-					<span className="text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
+					<span className="text-xs text-muted-foreground/70">Cancelled</span>
 				) : null}
 				{descriptor?.state === "running" ? (
 					<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
@@ -1874,8 +1868,8 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					>
 						<div className="flex flex-col gap-1 px-2 py-1 text-xs text-muted-foreground">
 							{lines.map((line, index) => <span key={index}>{line}</span>)}
-							{href && descriptor?.linkLabelKey ? (
-								<SessionLabelLink href={href}>{t(descriptor.linkLabelKey)}</SessionLabelLink>
+							{href && descriptor?.linkLabel ? (
+								<SessionLabelLink href={href}>{descriptor.linkLabel}</SessionLabelLink>
 							) : null}
 						</div>
 					</motion.div>
@@ -2875,7 +2869,7 @@ function ToolContent({ value }: { value: unknown }) {
 		return (
 			<pre className="chat-code max-h-64 overflow-auto whitespace-pre rounded-lg border border-border bg-background px-2.5 py-1.5">
 				<code className="block whitespace-pre font-mono text-caption leading-relaxed text-muted-foreground">
-					{ text }
+					{text}
 				</code>
 			</pre>
 		);
@@ -2907,7 +2901,7 @@ function looksLikeUnifiedDiff(text: string): boolean {
 function ToolDiffCode({ text }: { text: string }) {
 	return (
 		<div className="chat-code max-h-64 overflow-auto rounded-lg border border-border bg-background px-0 py-1 font-mono text-caption leading-[1.55]">
-			{ text.split("\n").map((line, index) => {
+			{text.split("\n").map((line, index) => {
 				const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "context";
 				const marker = kind === "add" ? "+" : kind === "del" ? "-" : " ";
 				const content = kind === "context" ? line : line.slice(1);
@@ -3354,7 +3348,6 @@ function setupDuration(durationMs: number): { minutes: number; seconds: number }
  * monospace.
  */
 function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	const detail = activity.detail;
 	const status = detail?.setupStatus ?? (activity.status === "completed" ? "succeeded" : "failed");
@@ -3362,30 +3355,30 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 	const duration = typeof detail?.durationMs === "number" ? setupDuration(detail.durationMs) : undefined;
 	const durationText = duration
 		? duration.minutes > 0
-			? t("chat.projectSetup.durationMinutes", { minutes: duration.minutes, seconds: duration.seconds })
-			: t("chat.projectSetup.durationSeconds", { seconds: duration.seconds })
+			? `${duration.minutes}m ${duration.seconds}s`
+			: `${duration.seconds}s`
 		: undefined;
 	const headline = status === "succeeded"
-		? durationText ? t("chat.projectSetup.succeededIn", { duration: durationText }) : t("chat.projectSetup.succeeded")
+		? durationText ? `Setup passed in ${durationText}` : "Setup passed"
 		: status === "timed_out"
-			? t("chat.projectSetup.timedOut", { step })
+			? `Setup step ${step} timed out`
 			: typeof detail?.exitCode === "number" && detail.exitCode >= 0
-				? t("chat.projectSetup.failedWithCode", { step, code: detail.exitCode })
-				: t("chat.projectSetup.failed", { step });
+				? `Setup step ${step} failed (exit ${detail.exitCode})`
+				: `Setup step ${step} failed`;
 	const failed = status !== "succeeded";
 	const stepOutput = detail?.output?.trim() ? stripAnsi(detail.output) : undefined;
 	// The failed step's command, who and where it ran, and its full log, one
 	// fact per line above its output.
 	const setupFailure = failed ? detail?.setupFailure : undefined;
 	const contextLines: string[] = [];
-	if (setupFailure?.command) contextLines.push(t("chat.projectSetup.stepCommand", { step, command: setupFailure.command }));
+	if (setupFailure?.command) contextLines.push(`Step ${step}: ${setupFailure.command}`);
 	if (setupFailure?.user) {
 		contextLines.push(setupFailure.groups?.length
-			? t("chat.projectSetup.ranAsWithGroups", { user: setupFailure.user, groups: setupFailure.groups.join(" ") })
-			: t("chat.projectSetup.ranAs", { user: setupFailure.user }));
+			? `Ran as ${setupFailure.user} (groups: ${setupFailure.groups.join(" ")})`
+			: `Ran as ${setupFailure.user}`);
 	}
-	if (setupFailure?.dir) contextLines.push(t("chat.projectSetup.ranIn", { dir: setupFailure.dir }));
-	if (setupFailure?.logPath) contextLines.push(t("chat.projectSetup.fullOutput", { path: setupFailure.logPath }));
+	if (setupFailure?.dir) contextLines.push(`Ran in ${setupFailure.dir}`);
+	if (setupFailure?.logPath) contextLines.push(`Full output: ${setupFailure.logPath}`);
 	const context = contextLines.join("\n");
 	const output = context ? (stepOutput ? `${context}\n\n${stepOutput}` : context) : stepOutput;
 	const hint = failed ? detail?.setupHint?.trim() : undefined;
@@ -3402,7 +3395,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 						onClick={() => setExpanded((value) => !value)}
 					>
 						{expanded ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
-						{expanded ? t("chat.projectSetup.hideOutput") : t("chat.projectSetup.showOutput")}
+						{expanded ? "Hide output" : "Show output"}
 					</Pressable>
 				) : null}
 			</div>
@@ -3417,16 +3410,14 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 /** Where an account switch stopped the turn: not a failure, the conversation
  * continues on the new account with the next message. */
 function AccountSwitchedRow({ accountId }: { accountId?: string }) {
-	const { t } = useTranslation();
 	const label = useAgentAccountLabel(true, useContext(ChatHostId));
-	return <TwoRowTimelineMarker message={t("chat.accountSwitched", { email: label(accountId) })} detail={t("chat.accountSwitchedDetail")} wrapDetail />;
+	return <TwoRowTimelineMarker message={`Switched to ${label(accountId)}`} detail="The agent stopped here for the switch. Press Continue to resume this turn, or send a new message." wrapDetail />;
 }
 
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
-	const { t } = useTranslation();
 	const label = useAgentAccountLabel();
-	const detail = retry === "sent" ? t("chat.accountHandoffRetried") : retry === "skipped" ? t("chat.accountHandoffNotRetried") : undefined;
-	return <TwoRowTimelineMarker message={t("chat.accountHandoff", { email: label(accountId) })} detail={detail} wrapDetail />;
+	const detail = retry === "sent" ? "Prompt sent again." : retry === "skipped" ? "Prompt not sent again. Resend it if needed." : undefined;
+	return <TwoRowTimelineMarker message={`Usage limit reached. Moved to ${label(accountId)}`} detail={detail} wrapDetail />;
 }
 
 function ReauthRow({ activity }: { activity: ConversationActivity }) {
@@ -4352,3 +4343,11 @@ function RenderEventPresentation({ id, render }: { id: string; render: import(".
 	}}>{render.title}</button>;
 	return <div id={`render-presentation-${id}`} tabIndex={-1}><RenderFrame render={render} /></div>;
 }
+
+const loginStatuses = {
+	queued: "Queued",
+	waiting: "Waiting for login",
+	sending: "Sending…",
+	resend: "Stopped · send it again once you’re in",
+	stopped: "Stopped",
+};

@@ -1,7 +1,5 @@
 vi.mock("../../TaskCostLimit", () => ({ HarnessCostSetting: () => null }));
 import { cleanup, render, screen } from "@testing-library/react";
-import type { TFunction } from "i18next";
-import { appI18n } from "../../../i18n";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentAuthPlan } from "../../../hooks/useAgentAuth";
@@ -13,7 +11,7 @@ afterEach(cleanup);
 
 function details(freshness: "fresh" | "stale" = "fresh") {
 	return describeHarness({
-		agentId: "gemini", t: appI18n.t.bind(appI18n) as TFunction, language: "en",
+		agentId: "gemini",
 		readinessAgent: agentReadiness("gemini", "gemini", { authentication: "authorized", freshness }),
 		authPlan: { available: true, action: "login" } as AgentAuthPlan,
 		installed: true, pending: false, readinessPending: false, readinessFailed: false,

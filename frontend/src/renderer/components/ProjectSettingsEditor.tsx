@@ -1,14 +1,13 @@
-import { PromptGuidanceEditor, promptGuidanceError, type PromptGuidance } from "./PromptGuidanceEditor";
+import { guidanceLabels, PromptGuidanceEditor, promptGuidanceError, type PromptGuidance } from "./PromptGuidanceEditor";
 import { useMutation } from "@tanstack/react-query";
 import { MAX_PROJECT_DISPLAY_NAME_LEN, ProjectSettingsFormView, ProjectSettingsInputRow, ProjectSettingsRow, ProjectSettingsSection, ProjectSettingsValueRow } from "@aoagents/product-ui";
 import { Pencil } from "@/components/app-icons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useTranslation } from "react-i18next";
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { AgentModelField, ProjectAutoReviewToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
-import { ProjectRolePermissions } from "./settings/ProjectRolePermissions";
+import { ProjectRolePermissions, roleLabels } from "./settings/ProjectRolePermissions";
 import { Button } from "./ui/button";
 import { GeneralAgentPresetsEditor, type AgentPreset, generalAgentPresetsError } from "./GeneralAgentPresetsEditor";
 
@@ -111,7 +110,6 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	promptGuidance?: { scope: "host" | "project"; inherited: PromptGuidance };
 	generalAgentPresets?: { scope: "global" | "project"; inherited?: AgentPreset[] };
 }) {
-	const { t } = useTranslation();
 	const [draft, setDraft] = useState(initialValues);
 	const saved = useRef(JSON.stringify(initialValues));
 	const failedKey = useRef<string | undefined>(undefined);
@@ -134,7 +132,7 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 		},
 		onError: (cause, values) => {
 			failedKey.current = JSON.stringify(values);
-			setError(cause instanceof Error ? cause.message : t("settings.project.saveFailed"));
+			setError(cause instanceof Error ? cause.message : "Save failed");
 		},
 	});
 	const dirty = JSON.stringify(draft) !== saved.current;
@@ -145,18 +143,18 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	const validate = () => {
 		if (promptGuidance) {
 			const problem = promptGuidanceError(draft.promptGuidance);
-			if (problem) return t("guidance.invalid", { label: t(`guidance.${problem}`) });
+			if (problem) return `${guidanceLabels[problem]} guidance must be at most 16 KiB of text without NUL characters.`;
 		}
  if (capabilities.additionalReviewers && !additionalValid) return "Choose valid settings for every additional reviewer.";
-		if (capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent)) return t("settings.project.agentsRequired");
-		if (!draft.displayName.trim()) return t("settings.project.nameRequired");
-		if ([...draft.displayName.trim()].length > nameLimit && draft.displayName.trim() !== initialValues.displayName.trim()) return t("settings.project.nameTooLong", { max: nameLimit });
-		if (visibleRoles.some((role) => !validity[role])) return t("settings.project.tuningInvalid");
+		if (capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent)) return "Worker and orchestrator agents are required.";
+		if (!draft.displayName.trim()) return "Project name is required.";
+		if ([...draft.displayName.trim()].length > nameLimit && draft.displayName.trim() !== initialValues.displayName.trim()) return `Project name must be ${nameLimit} characters or fewer.`;
+		if (visibleRoles.some((role) => !validity[role])) return "Choose supported model tuning values before saving.";
 		if (generalAgentPresets && draft.generalAgents) {
 			const problem = generalAgentPresetsError(draft.generalAgents);
 			if (problem) return problem;
 		}
-		if (generalAgentPresets && !generalAgentsValid) return t("settings.project.tuningInvalid");
+		if (generalAgentPresets && !generalAgentsValid) return "Choose supported model tuning values before saving.";
 		return undefined;
 	};
 	const submit = () => {
@@ -197,27 +195,27 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 	return <ProjectSettingsFormView id="project-settings-form" className="project-settings-form" onSubmit={submit}>
 		<fieldset disabled={disabled || mutation.isPending} className="flex min-w-0 flex-col gap-(--size-settings-section-gap)">
 			{section === "general" ? <>
-				<ProjectSettingsSection title={t("settings.project.details")} grouped>
-					<ProjectSettingsInputRow id="projectName" label={t("settings.project.name")} editLabel={t("settings.field.edit", { label: t("settings.project.name") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} onChange={(displayName) => patch({ displayName })} />
+				<ProjectSettingsSection title="Project details" grouped>
+					<ProjectSettingsInputRow id="projectName" label="Project name" editLabel={`Edit Project name`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.displayName} onChange={(displayName) => patch({ displayName })} />
 					{details.map((detail) => <ProjectSettingsValueRow key={detail.label} {...detail} externalLink={ProductExternalLink} />)}
 				</ProjectSettingsSection>
-				{workspaceRepos && <ProjectSettingsSection title={t("settings.project.workspaceRepos")} grouped>
-					{workspaceRepos.length ? workspaceRepos.map((repo) => <ProjectSettingsRow key={repo.name} label={repo.name}><span className="settings-row-value">{repo.relativePath}{repo.repo ? ` · ${repo.repo}` : ""}</span></ProjectSettingsRow>) : <div className="settings-row-bar text-sm text-settings-muted">{t("settings.project.childReposEmpty")}</div>}
+				{workspaceRepos && <ProjectSettingsSection title="Workspace repos" grouped>
+					{workspaceRepos.length ? workspaceRepos.map((repo) => <ProjectSettingsRow key={repo.name} label={repo.name}><span className="settings-row-value">{repo.relativePath}{repo.repo ? ` · ${repo.repo}` : ""}</span></ProjectSettingsRow>) : <div className="settings-row-bar text-sm text-settings-muted">No child repositories are registered.</div>}
 				</ProjectSettingsSection>}
 				{capabilities.workflow && <>
-					<ProjectSettingsSection title={t("settings.project.worktrees")} grouped>
-						<ProjectSettingsInputRow id="defaultBranch" label={t("settings.project.defaultBranch")} editLabel={t("settings.field.edit", { label: t("settings.project.defaultBranch") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.defaultBranch} placeholder="auto" onChange={(defaultBranch) => patch({ defaultBranch })} />
-						{capabilities.sessionPrefix && <><ProjectSettingsInputRow id="sessionPrefix" label={t("settings.project.sessionPrefix")} editLabel={t("settings.field.edit", { label: t("settings.project.sessionPrefix") })} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.sessionPrefix} placeholder="ao" onChange={(sessionPrefix) => patch({ sessionPrefix })} /><p className="text-xs text-muted-foreground">{t("settings.project.sessionPrefixHelp")}</p></>}
+					<ProjectSettingsSection title="Worktrees" grouped>
+						<ProjectSettingsInputRow id="defaultBranch" label="Default branch" editLabel={`Edit Default branch`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.defaultBranch} placeholder="auto" onChange={(defaultBranch) => patch({ defaultBranch })} />
+						{capabilities.sessionPrefix && <><ProjectSettingsInputRow id="sessionPrefix" label="Session and branch prefix" editLabel={`Edit Session and branch prefix`} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.sessionPrefix} placeholder="ao" onChange={(sessionPrefix) => patch({ sessionPrefix })} /><p className="text-xs text-muted-foreground">Names sessions and generated Git branches (work → work/login-fix/root). Empty keeps derived session names and ao/ branches. Existing branches and explicit task branches stay unchanged. Use a Git-safe prefix without slashes or spaces.</p></>}
 					</ProjectSettingsSection>
-					{capabilities.intake && <ProjectSettingsSection title={t("settings.project.issues")} grouped><IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} /></ProjectSettingsSection>}
-					<ProjectSettingsSection title={t("settings.project.pullRequests")} grouped>
+					{capabilities.intake && <ProjectSettingsSection title="Issues" grouped><IntakeFields variant="settings" description={intakeDescription} form={intake} onChange={(values) => patch({ intakeEnabled: values.enabled ?? draft.intakeEnabled, intakeRepo: values.repo ?? draft.intakeRepo, intakeAssignee: values.assignee ?? draft.intakeAssignee })} repoPreview={{ value: draft.intakeRepo.trim() || deriveRepoPath(repository ?? ""), host: deriveRepoHost(repository ?? "") }} /></ProjectSettingsSection>}
+					<ProjectSettingsSection title="Pull requests" grouped>
 						<ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />
 						{capabilities.workersRequestReview && <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />}
 					</ProjectSettingsSection>
 				</>}
-				{capabilities.memoryDirectory && <ProjectSettingsSection title={t("memories.title")} grouped>
- <ProjectSettingsInputRow id="memoryDirectory" label={t("memories.folder")} editLabel={t("memories.edit")} editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder={t("memories.inherit")} onChange={(memoryDirectory)=>patch({memoryDirectory})} />
- <p className="px-4 pb-3 text-xs text-muted-foreground">{t("memories.projectHelp")}</p>
+				{capabilities.memoryDirectory && <ProjectSettingsSection title="Memories" grouped>
+ <ProjectSettingsInputRow id="memoryDirectory" label="Memory folder on this host" editLabel="Edit memory folder" editIcon={<Pencil className="settings-inline-edit-icon" aria-hidden="true" />} value={draft.memoryDirectory ?? ""} placeholder="Inherit host setting" onChange={(memoryDirectory)=>patch({memoryDirectory})} />
+ <p className="px-4 pb-3 text-xs text-muted-foreground">Absolute folder path on this host. Leave empty to inherit the host setting. New sessions and work items use memories by default when a folder is configured.</p>
  {memoryActions && <div className="px-4 pb-3">{memoryActions}</div>}
  </ProjectSettingsSection>}
  {generalExtra}
@@ -244,13 +242,13 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 							: {}),
 						[fields.permissions]: value,
 					}));
-					return <ProjectSettingsSection key={role} title={t(`settings.models.${role}Role`)} grouped>
+					return <ProjectSettingsSection key={role} title={roleLabels[role]} grouped>
 						{/* A warning wraps onto its own line under the whole row, starting at the label. Top-aligned, so it grows the row downward and moves nothing; the control-height label box keeps "Agent" level with the pickers. */}
-						<ProjectSettingsRow label={t("settings.project.agent")} className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">{renderAgent({ role, draft, value: selectedAgent, invalid: error !== undefined && !selectedAgent, onChange: (value) => setDraft((current) => ({ ...current, [fields.agent]: value, ...(value !== current[fields.agent] ? { [fields.model]: "", [fields.mode]: "", [fields.effort]: "", ...(role === "reviewer" ? { [fields.permissions]: "" } : {}) } : {}) })) })}</div>
+						<ProjectSettingsRow label="Agent" className="flex-wrap items-start justify-end gap-x-2 gap-y-1.5 [&>:first-child]:mr-auto [&>:first-child]:min-h-control-md [&>:last-child]:contents"><div className="contents"><div className="min-w-0">{renderAgent({ role, draft, value: selectedAgent, invalid: error !== undefined && !selectedAgent, onChange: (value) => setDraft((current) => ({ ...current, [fields.agent]: value, ...(value !== current[fields.agent] ? { [fields.model]: "", [fields.mode]: "", [fields.effort]: "", ...(role === "reviewer" ? { [fields.permissions]: "" } : {}) } : {}) })) })}</div>
 						<div className="contents"><AgentModelField warningClassName="order-last basis-full px-0" role={role} agentId={agent} hostId={modelHostId} model={inheritsWorker ? draft.workerModel : draft[fields.model]} mode={draft[fields.mode]} effort={inheritsWorker ? draft.workerEffort : draft[fields.effort]}
 							onModelChange={(value) => updateConfig(fields.model, value)} onModeChange={(value) => updateConfig(fields.mode, value)} onEffortChange={(value) => updateConfig(fields.effort, value)} onValidityChange={(valid) => setValidity((current) => current[role] === valid ? current : { ...current, [role]: valid })} />
 						</div></div></ProjectSettingsRow>
-						<ProjectSettingsRow label={t("settings.project.approval")}><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={updatePermissions} /></div></ProjectSettingsRow>
+						<ProjectSettingsRow label="Approval"><div className="min-w-0"><ProjectRolePermissions role={role} agent={agent} value={draft[fields.permissions]} onChange={updatePermissions} /></div></ProjectSettingsRow>
 						{role === "reviewer" && <ProjectSettingsRow label="Memories"><ConfigMemoryOptIn hostId={modelHostId} directory={draft.memoryDirectory} harness={agent} value={draft.reviewerUseMemories} onChange={reviewerUseMemories => setDraft(current => ({
 							...current,
 							...(!current.reviewerHarness && agent
@@ -263,11 +261,11 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 				{capabilities.additionalReviewers && visibleRoles.includes("reviewer") && <AdditionalReviewersEditor value={draft.additionalReviewers ?? []} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onValidityChange={setAdditionalValid} onChange={update => setDraft(current => { const additionalReviewers = update(current.additionalReviewers ?? []); return {...current, additionalReviewers: additionalReviewers.length ? additionalReviewers : undefined}; })} />}
  {promptGuidance && <PromptGuidanceEditor value={draft.promptGuidance} inherited={promptGuidance.inherited} scope={promptGuidance.scope} onChange={(promptGuidance) => patch({ promptGuidance })} />}
  {generalAgentPresets && <GeneralAgentPresetsEditor value={draft.generalAgents} inherited={generalAgentPresets.inherited} scope={generalAgentPresets.scope} hostId={modelHostId} memoryDirectory={draft.memoryDirectory} onChange={(value) => setDraft((current) => ({ ...current, generalAgents: typeof value === "function" ? value(current.generalAgents) : value }))} onValidityChange={setGeneralAgentsValid} />}
-				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">{t("settings.project.agentsRequired")}</p>}
+				{capabilities.requiredAgents && (!draft.workerAgent || !draft.orchestratorAgent) && <p className="px-(--settings-row-inset) text-xs text-error" role="alert">Worker and orchestrator agents are required.</p>}
 				{warning && <p className="px-(--settings-row-inset) text-xs text-warning" role="status">{warning}</p>}
 			</>}
 		</fieldset>
 		{error && !onSaveState && <p role="alert" className="px-(--settings-row-inset) text-xs text-error">{error}</p>}
-		{!onSaveState && <div className="flex justify-end"><Button type="submit" disabled={!dirty || mutation.isPending}>{mutation.isPending ? t("settings.project.saving") : t("files.saveFile")}</Button></div>}
+		{!onSaveState && <div className="flex justify-end"><Button type="submit" disabled={!dirty || mutation.isPending}>{mutation.isPending ? "Saving" : "Save"}</Button></div>}
 	</ProjectSettingsFormView>;
 }

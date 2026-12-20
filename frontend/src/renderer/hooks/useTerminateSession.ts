@@ -2,7 +2,6 @@ import type { WorkspaceRefreshBatch } from "../lib/workspace-refresh-batch";
 import { apiErrorException } from "../lib/api-error-exception";
 import { useCallback, useSyncExternalStore } from "react";
 import { hashKey, type QueryClient, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import type { TFunction } from "i18next";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { remoteSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import {
@@ -11,7 +10,6 @@ import {
 	trackOptimisticSessionKill,
 } from "./optimistic-session-kills";
 import { apiClient } from "../lib/api-client";
-import { useTranslation } from "react-i18next";
 import { clientForHost } from "../lib/host-clients";
 import { LOCAL_HOST, refKey, sessionUiKey } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
@@ -103,7 +101,6 @@ function summarizeBySession(mutations: TerminateSessionMutationState[]) {
 
 export function useTerminateSession(options: TerminateSessionOptions = {}) {
 	const queryClient = useQueryClient();
-	const { t } = useTranslation();
 	return useMutation({
 		mutationKey: terminateSessionMutationKey,
 		mutationFn: async (session: TerminateSessionRequest) => {
@@ -137,7 +134,7 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 			// The archive stands either way. A failed delete, or a host whose daemon
 			// predates the option, leaves the files on disk, so say so.
 			if (session.deleteArtifacts && !artifactsDeleted) {
-				useUiStore.getState().showGlobalToast(t("archive.artifactsNotDeleted"), t("archive.artifactsNotDeletedBody"), "error");
+				useUiStore.getState().showGlobalToast("Session archived, artifacts kept", "Its artifact files could not be deleted and are still on disk.", "error");
 			}
 			// Reinforce before refresh; keep the optimistic id until this refetch finishes.
 			const queryKey = workspaceQueryKeyForHost(session.hostId);
@@ -145,7 +142,7 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 				applyTerminatedSession(workspaces, session.id, session.hostId),
 			);
 			const refreshed = () => {
-				reportArchiveCleanup(queryClient, session, t);
+				reportArchiveCleanup(queryClient, session);
 				options.onSuccess?.(session);
 			};
 			const refreshBatch = session.refreshBatch;
@@ -201,12 +198,12 @@ function archiveCleanup(session: CleanupFacts | undefined): WorkspaceSession["wo
 	return session?.workspaceCleanupReportOnly ? undefined : session?.workspaceCleanup;
 }
 
-type WorkspaceCleanupErrorKey = "shell.workspaceCleanupFailed" | "shell.workspaceCleanupDirty";
+type WorkspaceCleanupError = "failed" | "dirty";
 
-function workspaceCleanupErrorKey(session: CleanupFacts | undefined): WorkspaceCleanupErrorKey | null {
+function workspaceCleanupError(session: CleanupFacts | undefined): WorkspaceCleanupError | null {
 	const cleanup = archiveCleanup(session);
-	if (cleanup === "failed") return "shell.workspaceCleanupFailed";
-	if (cleanup === "preserved_dirty") return "shell.workspaceCleanupDirty";
+	if (cleanup === "failed") return "failed";
+	if (cleanup === "preserved_dirty") return "dirty";
 	return null;
 }
 
@@ -214,21 +211,24 @@ function workspaceCleanupErrorKey(session: CleanupFacts | undefined): WorkspaceC
 const CLEANUP_REPORT_WINDOW_MS = 30 * 60_000;
 const CLEANUP_NOTICE_MS = 10_000;
 
-function showWorkspaceCleanupNotice(session: WorkspaceSession, errorKey: WorkspaceCleanupErrorKey, t: TFunction) {
-	useUiStore.getState().showGlobalToast(t(errorKey), session.title, {
+function showWorkspaceCleanupNotice(session: WorkspaceSession, cleanupError: WorkspaceCleanupError) {
+	const message = cleanupError === "failed"
+		? "Workspace cleanup failed. Retry cleanup in project Scripts settings."
+		: "Worktree has uncommitted changes. Retry cleanup after you save them.";
+	useUiStore.getState().showGlobalToast(message, session.title, {
 		// A kept worktree protects the user's work; only a failed teardown is a failure.
-		tone: errorKey === "shell.workspaceCleanupFailed" ? "error" : "info",
+		tone: cleanupError === "failed" ? "error" : "info",
 		dismissible: true,
 		durationMs: CLEANUP_NOTICE_MS,
 		dedupeKey: `workspace-cleanup:${sessionUiKey(session.id, session.hostId)}`,
 		// Cleanup sweeps by project, and the standalone workspace id is not one the daemon knows.
 		...(session.workspaceId !== STANDALONE_WORKSPACE_ID && {
-			action: { label: t("settings.project.retryCleanup"), run: () => void retryWorkspaceCleanup(session, t) },
+			action: { label: "Retry cleanup", run: () => void retryWorkspaceCleanup(session) },
 		}),
 	});
 }
 
-async function retryWorkspaceCleanup(session: WorkspaceSession, t: TFunction) {
+async function retryWorkspaceCleanup(session: WorkspaceSession) {
 	const { showGlobalToast } = useUiStore.getState();
 	try {
 		const { data, error } = await (session.hostId ? clientForHost(session.hostId) : apiClient).POST("/api/v1/sessions/cleanup", {
@@ -237,15 +237,12 @@ async function retryWorkspaceCleanup(session: WorkspaceSession, t: TFunction) {
 		if (error || !data) throw new Error("cleanup retry refused");
 		const skip = data.skipped.find(({ sessionId }) => sessionId === session.id);
 		if (skip) {
-			showWorkspaceCleanupNotice(session, skip.code === "dirty" ? "shell.workspaceCleanupDirty" : "shell.workspaceCleanupFailed", t);
+			showWorkspaceCleanupNotice(session, skip.code === "dirty" ? "dirty" : "failed");
 			return;
 		}
-		showGlobalToast(t("settings.project.cleanupRetryResult", {
-			cleaned: data.cleaned.length + data.alreadyGone.length,
-			skipped: data.skipped.length,
-		}), undefined, "success");
+		showGlobalToast(`Cleaned ${data.cleaned.length + data.alreadyGone.length}; skipped ${data.skipped.length}.`, undefined, "success");
 	} catch {
-		showGlobalToast(t("settings.project.cleanupRetryFailed"), undefined, "error");
+		showGlobalToast("Could not retry cleanup.", undefined, "error");
 	}
 }
 
@@ -253,7 +250,7 @@ async function retryWorkspaceCleanup(session: WorkspaceSession, t: TFunction) {
 // retries, so as page chrome they would sit on the project forever. Report the
 // outcome once, to the person whose archive produced it. Cleanup outlives the
 // kill request, so follow the session in the cache until it settles.
-function reportArchiveCleanup(queryClient: QueryClient, session: WorkspaceSession, t: TFunction) {
+function reportArchiveCleanup(queryClient: QueryClient, session: WorkspaceSession) {
 	// The shell always polls a host's session list; the host-wide key only has
 	// data while one of that host's pages is open.
 	const queryKey = session.hostId ? remoteSessionsQueryKey(session.hostId) : workspaceQueryKey;
@@ -265,8 +262,8 @@ function reportArchiveCleanup(queryClient: QueryClient, session: WorkspaceSessio
 		if (!current?.isTerminated) return true;
 		const cleanup = archiveCleanup(current);
 		if (cleanup === undefined || cleanup === "pending") return false;
-		const errorKey = workspaceCleanupErrorKey(current);
-		if (errorKey) showWorkspaceCleanupNotice(session, errorKey, t);
+		const cleanupError = workspaceCleanupError(current);
+		if (cleanupError) showWorkspaceCleanupNotice(session, cleanupError);
 		return true;
 	};
 	if (settled()) return;

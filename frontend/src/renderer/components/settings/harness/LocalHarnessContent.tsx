@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, LoaderCircle, TriangleAlert } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
@@ -85,7 +84,6 @@ const INSTALL_STATE_RANK = {
 } as const;
 
 export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChange, startLogin = false, showDiagnostics, filterAgent, quietAgents }: { focusAgentId?: string; hostId?: string; search: string; startLogin?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; onDetailChange?: (open: boolean) => void; filterAgent?: (agentId: AgentId, readiness?: AgentReadinessSnapshot) => boolean; quietAgents?: Partial<Record<AgentId, string>> }) {
-	const { i18n, t } = useTranslation();
 	const queryClient = useQueryClient();
 	const client = clientForSessionHost(hostId);
 	const readinessKey = useMemo(() => agentReadinessQueryKeyForHost(hostId), [hostId]);
@@ -201,7 +199,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		}).catch((error: unknown) => {
 			queryClient.setQueryData<components["schemas"]["AgentModelsResponse"]>(options.queryKey, (cached) => cached ? {
 				...cached,
-				refreshError: error instanceof Error ? error.message : t("settings.harness.models.loadFailed"),
+				refreshError: error instanceof Error ? error.message : "Could not load models.",
 			} : cached);
 		});
 	};
@@ -469,14 +467,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			});
 			const inUse = harnessInUseFromError(response.error);
 			if (inUse) { setInUseSessions({ agentId, inUse }); return false; }
-			if (response.error || !response.data) return fail(apiErrorMessage(response.error, t("settings.harness.startFailed")));
+			if (response.error || !response.data) return fail(apiErrorMessage(response.error, "Could not start the installation."));
 			const data = response.data;
 			setOperationAttempts((current) => ({ ...current, [agentId]: { operation, startedAt: data.startedAt } }));
 			updateJob(data);
 			if (data.status === "succeeded") refreshInstalledAgent(agentId);
 			return true;
 		} catch (error) {
-			return fail(error instanceof Error ? error.message : t("settings.harness.startFailed"));
+			return fail(error instanceof Error ? error.message : "Could not start the installation.");
 		} finally {
 			endAction(agentId);
 		}
@@ -490,7 +488,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				params: { path: { agent: agentId } },
 			});
 			if (error || !data) {
-				setActionErrors((current) => ({ ...current, [agentId]: apiErrorMessage(error, t("settings.harness.verifyFailed", { agent: agentLabel(agentId) })) }));
+				setActionErrors((current) => ({ ...current, [agentId]: apiErrorMessage(error, `${agentLabel(agentId)} finished installing, but Orchestrator could not find its executable.`) }));
 				return;
 			}
 			updateJob(data);
@@ -555,7 +553,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			void queryClient.invalidateQueries({ queryKey: shellKey });
 			return true;
 		} catch (error) {
-			if (mountedRef.current) updateAuthState(agentId, { error: error instanceof Error ? error.message : t("settings.harness.authFailed") });
+			if (mountedRef.current) updateAuthState(agentId, { error: error instanceof Error ? error.message : "Authentication failed." });
 			return false;
 		} finally {
 			authStartPendingRef.current = false;
@@ -654,7 +652,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			try {
 				await closeAuthTerminal(workflow.terminal.handleId, hostId);
 			} catch (error) {
-				setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
+				setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : "Authentication failed." } : current);
 				return;
 			}
 			authWorkflowRef.current = null;
@@ -667,9 +665,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? {
 			...current,
 			phase: signedOut ? "unauthorized" : "unverified",
-			reason: !signingIn ? t("settings.harness.logoutUnverified") : signedOut ? t("settings.harness.notLoggedIn") : t("settings.harness.loginUnknown"),
+			reason: !signingIn ? "Logout could not be confirmed. The harness may still have another account or an API key configured." : signedOut ? "Signed out" : "Login status unavailable",
 		} : current);
-	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey, t]);
+	}, [checkAuth, cliAccountId, cliLoginOnOwnRow, hostId, queryClient, refreshCliLogin, shellKey]);
 
 	const closeAuth = useCallback(async (workflow: AuthTerminalWorkflow): Promise<boolean> => {
 		if (authWorkflowRef.current?.terminal.handleId !== workflow.terminal.handleId) return false;
@@ -684,10 +682,10 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			}
 			return true;
 		} catch (error) {
-			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
+			setAuthWorkflow((current) => current?.terminal.handleId === workflow.terminal.handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : "Authentication failed." } : current);
 			return false;
 		}
-	}, [checkAuth, hostId, queryClient, shellKey, t]);
+	}, [checkAuth, hostId, queryClient, shellKey]);
 
 	// A login the panel could not confirm may still have taken: the daemon keeps
 	// re-checking readiness. Once the harness reads as logged in, close the panel
@@ -707,15 +705,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			setAuthWorkflow((current) => current?.terminal.handleId === handleId ? { ...current, phase: "closing", reason: undefined } : current);
 			try {
 				await closeAuthTerminal(handleId, hostId);
-				setAuthWorkflow((current) => current?.terminal.handleId === handleId ? { ...current, phase: "timed_out", reason: t("settings.harness.authTimedOut") } : current);
+				setAuthWorkflow((current) => current?.terminal.handleId === handleId ? { ...current, phase: "timed_out", reason: "Authentication timed out. Retry to continue." } : current);
 				void queryClient.invalidateQueries({ queryKey: shellKey });
 				await checkAuth(authWorkflow.agentId, { fresh: true });
 			} catch (error) {
-				setAuthWorkflow((current) => current?.terminal.handleId === handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : t("settings.harness.authFailed") } : current);
+				setAuthWorkflow((current) => current?.terminal.handleId === handleId ? { ...current, phase: "cleanup_failed", reason: error instanceof Error ? error.message : "Authentication failed." } : current);
 			}
 		}, remaining);
 		return () => window.clearTimeout(timeout);
-	}, [authWorkflow, checkAuth, hostId, queryClient, shellKey, t]);
+	}, [authWorkflow, checkAuth, hostId, queryClient, shellKey]);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -728,8 +726,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const describe = (agentId: AgentId) => describeHarness({
 		agentId,
-		t,
-		language: i18n.resolvedLanguage ?? "en",
+
 		plan: plans.get(agentId),
 		job: jobMap.get(agentId),
 		installed: installed.has(agentId),
@@ -748,7 +745,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		authCheckFailed: Boolean(authCheckErrors[agentId]),
 		updatedAt: lastUpdatedAt[agentId],
 	});
-	const healthReport = (details: HarnessDetails) => healthText(details, { hostId, authCheckError: authCheckErrors[details.agentId], t });
+	const healthReport = (details: HarnessDetails) => healthText(details, { hostId, authCheckError: authCheckErrors[details.agentId] });
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
@@ -845,7 +842,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
 				<div className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
 					<TriangleAlert className="size-4" aria-hidden="true" />
-					{jobs.error instanceof Error ? jobs.error.message : t("settings.harness.loadFailed")}
+					{jobs.error instanceof Error ? jobs.error.message : "Could not load harness installation status."}
 				</div>
 			) : null}
 
@@ -860,7 +857,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							const selected = split && selectedAgentId === agentId;
 							const statusId = `harness-list-status-${agentId}`;
 							return <Pressable key={agentId}
-								aria-label={t("settings.harness.openDetails", { agent: agentLabel(agentId) })}
+								aria-label={`Open ${agentLabel(agentId)} details`}
 								// The status mark is visual only; its words reach screen readers here.
 								aria-describedby={statusId}
 								aria-current={selected ? "true" : undefined}
@@ -887,7 +884,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								{split ? null : <ChevronRight className="size-4 shrink-0 text-settings-muted" aria-hidden="true" />}
 							</Pressable>;
 						})}
-						{rows.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}
+						{rows.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">No harnesses match your search.</p> : null}
 					</div>
 				) : null}
 				{selectedDetails ? (
@@ -899,7 +896,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 					>
 						{split ? null : <div className="shrink-0">
 							<Button type="button" size="sm" variant="quiet" className="-ml-2 gap-1 px-2" onClick={closeDetail}>
-								<ChevronLeft aria-hidden="true" />{t("settings.harness.allHarnesses")}
+								<ChevronLeft aria-hidden="true" />All harnesses
 							</Button>
 						</div>}
 						<div
@@ -910,11 +907,11 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedDetails.agentId}`}>{agentLabel(selectedDetails.agentId)}</span>
 						</div>
 						<Tabs className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" value={detailTab === "import" && !importable ? "account" : detailTab} onValueChange={(value) => { if (value !== "account") closeUILogin(); setDetailTab(value as HarnessDetailTab); }}>
-							<TabsList className={HARNESS_TABS_CLASS} aria-label={t("settings.harness.detailTabs", { agent: agentLabel(selectedDetails.agentId) })}>
-								<TabsTrigger className={HARNESS_TAB_CLASS} value="account">{t("settings.harness.tabAccount")}</TabsTrigger>
-								<TabsTrigger className={HARNESS_TAB_CLASS} value="models">{t("settings.harness.tabModels")}</TabsTrigger>
-								<TabsTrigger className={HARNESS_TAB_CLASS} value="health">{t("settings.harness.tabHealth")}</TabsTrigger>
-								{importable ? <TabsTrigger className={HARNESS_TAB_CLASS} value="import">{t("settings.harness.tabImport")}</TabsTrigger> : null}
+							<TabsList className={HARNESS_TABS_CLASS} aria-label={`${agentLabel(selectedDetails.agentId)} settings`}>
+								<TabsTrigger className={HARNESS_TAB_CLASS} value="account">Account</TabsTrigger>
+								<TabsTrigger className={HARNESS_TAB_CLASS} value="models">Models</TabsTrigger>
+								<TabsTrigger className={HARNESS_TAB_CLASS} value="health">Health</TabsTrigger>
+								{importable ? <TabsTrigger className={HARNESS_TAB_CLASS} value="import">Import</TabsTrigger> : null}
 							</TabsList>
 							<TabsContent value="account" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">{accountTab(selectedDetails)}</TabsContent>
 							<TabsContent value="models" className="min-h-0 min-w-0 overflow-hidden pt-4 data-[state=active]:flex data-[state=active]:flex-col">
@@ -952,9 +949,9 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 			<ConfirmDialog
 				open={logoutRequest !== null}
-				title={t("settings.harness.logoutConfirmTitle", { agent: logoutRequest ? agentLabel(logoutRequest) : "" })}
-				description={t("settings.harness.logoutConfirmDescription", { host: hostId ? labelForHost(hostId) ?? hostId : t("settings.harness.thisComputer") })}
-				confirmLabel={t("settings.harness.logout")}
+				title={`Log out of ${logoutRequest ? agentLabel(logoutRequest) : ""}?`}
+				description={`Opens the harness's native logout command on ${hostId ? labelForHost(hostId) ?? hostId : "This computer"}. Running sessions may ask you to sign in again. Provider-based harnesses may ask which account to remove. API keys supplied through the environment remain configured.`}
+				confirmLabel="Log out"
 				destructive
 				busy={logoutRequest ? authStates[logoutRequest]?.pending : false}
 				confirmDisabled={!logoutRequest || !agentAuthPlans.get(logoutRequest)?.available || !agentAuthPlans.get(logoutRequest)?.logoutCommand || Boolean(authWorkflow) || (logoutRequest ? pendingAgentIds.has(logoutRequest) || isActiveInstallJob(jobMap.get(logoutRequest)) : false)}

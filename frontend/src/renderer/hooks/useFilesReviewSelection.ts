@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
 import type { ReviewBranchMenuProps, ReviewBranchRow, ReviewBranchTrigger } from "../components/diffs/ReviewBranchMenu";
 import type { ReviewChangeStats, ReviewChangesMenuProps, ReviewChangesScope, ReviewChangesScopeOption, ReviewCommitRow } from "../components/diffs/ReviewChangesMenu";
 import {
@@ -86,7 +85,6 @@ export function useFilesReviewSelection({
 	/** Called after the branch changes (picked, or gone), e.g. to drop a preview of the old one. */
 	onBranchChange?: () => void;
 }): FilesReviewSelection {
-	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const uiKey = sessionUiKey(sessionId, hostId);
 	const stored = useUiStore((state) => state.inspectorSessions[uiKey]?.filesSelection) ?? DEFAULT_FILES_SELECTION;
@@ -111,7 +109,7 @@ export function useFilesReviewSelection({
 	// keys a new history read, so the review follows it.
 	const viewingOtherBranch = branch.kind !== "checked_out";
 	const branchesQuery = useQuery({
-		...sessionWorkspaceBranchesQueryOptions(sessionId, t("files.branches.error"), hostId),
+		...sessionWorkspaceBranchesQueryOptions(sessionId, "Couldn't load branches", hostId),
 		enabled: Boolean(manifest) && !degraded && !scratch,
 		refetchInterval: viewingOtherBranch ? OTHER_BRANCH_REFRESH_MS : false,
 		// "always": the list counts as fresh for 15s, which would skip a focus read.
@@ -124,7 +122,7 @@ export function useFilesReviewSelection({
 	// Key another branch's history by the tip the list shows now, so a moved tip reads anew.
 	const historyBranch: FilesBranchTarget = branch.kind === "checked_out" || !selectedRow?.tipSha || prBranchRow ? branch : { ...branch, tipSha: selectedRow.tipSha };
 	const historyQuery = useQuery({
-		...sessionWorkspaceHistoryQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId, historyBranch),
+		...sessionWorkspaceHistoryQueryOptions(sessionId, "Unable to load workspace files", hostId, historyBranch),
 		enabled: Boolean(manifest) && !(uncommittedOnly && branch.kind === "checked_out"),
 	});
 	const history = historyQuery.data;
@@ -136,7 +134,7 @@ export function useFilesReviewSelection({
 	const selectionQuery = useQuery({
 		...sessionWorkspaceCommitSelectionQueryOptions({
 			commitShas: request?.commitShas ?? [],
-			errorMessage: t("files.error.loadWorkspace"),
+			errorMessage: "Unable to load workspace files",
 			hostId,
 			selectionKey: request?.selectionKey ?? "",
 			sessionId,
@@ -179,14 +177,14 @@ export function useFilesReviewSelection({
 	const branchGone = branch.kind !== "checked_out"
 		&& ((branchesQuery.isSuccess && !branchesQuery.data.truncated && !selectedRow) || historyErrorCode === "WORKSPACE_BRANCH_NOT_FOUND" || historyErrorCode?.startsWith("PR_") === true);
 	const goneName = branch.kind === "branch" ? branch.name
-		: branch.kind === "pull_request" ? t("files.branches.prLabel", { number: branch.number, branch: branch.branch })
+		: branch.kind === "pull_request" ? `#${branch.number} · ${branch.branch}`
 		: "";
 	useEffect(() => {
 		if (!branchGone) return;
 		resetFilesSelection(uiKey);
-		setNotice({ uiKey, text: t("files.explorer.branchUnavailable", { branch: goneName }) });
+		setNotice({ uiKey, text: `${goneName} is no longer available; showing the checked-out branch.` });
 		branchChanged();
-	}, [branchChanged, branchGone, goneName, resetFilesSelection, t, uiKey]);
+	}, [branchChanged, branchGone, goneName, resetFilesSelection, uiKey]);
 	// The PR is still there, so the pick quietly follows it to its local branch.
 	// Its ticks may not be that branch's commits, so it shows them all.
 	useEffect(() => {

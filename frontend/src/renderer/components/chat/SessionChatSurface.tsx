@@ -3,7 +3,6 @@ import { useSessionAccountSwitch } from "../SessionAccountSummary";
 import type { OpenFileAnnotation } from "../../../shared/chat-file-reference";
 import { ForkSessionContext } from "../SessionForkControls";
 import { createPortal } from "react-dom";
-import { useTranslation } from "react-i18next";
 import { agentLabel } from "../../lib/agent-options";
 import { useImportedAgentBlock } from "../../lib/session-import";
 import { useIndependentSideChats } from "./IndependentSideChats";
@@ -191,7 +190,6 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	/** Reports accepted Chat work that must inform an interface-switch policy choice. */
 	onConversationWorkChange?: (state: ConversationWorkState) => void;
 }) {
-	const { t } = useTranslation();
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	const newWorkDisabled = workDisabled || (sessionIsActive(session) && session.taskCostLimitReached);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
@@ -668,7 +666,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			<Centered>
 				<AlertTriangle aria-hidden="true" className="size-4 text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
-					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
+					{hostUnreachable && error ? "Host is offline. Check its address and password." : error ?? "Could not load this conversation."}
 				</p>
 				{/* The terminal can still carry on from here. */}
 				{interfaceSwitch?.control}
@@ -698,8 +696,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				remoteHostId={hostId}
 				snapshot={renderSnapshot}
 				newWorkDisabled={newWorkDisabled || hostUnreachable || session.taskLifecycle === "on_hold"}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : undefined}
-				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : pendingSwitch?.unavailableReason ?? (pendingSwitch?.resolving ? "Loading the target agent's model and effort defaults…" : undefined)}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? "Showing the last saved copy until the host connects." : undefined}
+				sendBlockedReason={hostUnreachable && !newWorkDisabled ? "Host is offline. You can send when it connects." : pendingSwitch?.unavailableReason ?? (pendingSwitch?.resolving ? "Loading the target agent's model and effort defaults…" : undefined)}
 				savedCopy={hostUnreachable}
 				importBlock={importBlock}
 				onLinkOpen={openContentLink}
@@ -786,7 +784,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 					// The bar shows the mode the agent will start in only once its modes are known
 					// (Pi runs only with permissions bypassed); nothing goes before then.
 					if (!pendingPermissionModes) {
-						const reason = { message: t("agentSwitch.checkingPermissionModes", { agent: agentLabel(pendingSwitch.harness) }) };
+						const reason = { message: `Checking which permission modes ${agentLabel(pendingSwitch.harness)} runs in. Send again in a moment.` };
 						setSendSwitchError(reason);
 						throw Object.assign(new Error(reason.message), { code: AGENT_SWITCH_FAILED });
 					}
@@ -830,14 +828,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				agentSwitch={agentSwitch}
 				composerNotice={session.taskLifecycle === "on_hold" ? <p role="status" className="px-3 py-2 text-sm text-muted-foreground">On hold. Use Move to active in the task menu to continue.</p> : interfaceSwitch?.errorNotice ?? (switchError ? (
 					<ComposerErrorNotice
-						title={t("agentSwitch.couldNotSwitch")}
+						title="Couldn't switch agent"
 						message={apiErrorMessage(switchError)}
 						details={errorDetails(switchError)}
 						onDismiss={clearSwitchError}
 					/>
 				) : accountSwitch.error ? (
 					<ComposerErrorNotice
-						title={t("settings.agentAccounts.switchFailed")}
+						title="The switch failed. The agent stays on its previous account."
 						message={accountSwitch.error}
 						onDismiss={accountSwitch.clearError}
 					/>

@@ -354,11 +354,11 @@ describe("captured chat excerpts", () => {
 			const question = "🙂".repeat(Math.floor(available / 4)) + "x".repeat(available % 4);
 			expect(utf8Bytes(question + formatNumberedAnnotations(refs, files))).toBe(limit);
 			expect(() => fitExcerptContext(refs, question, limit, files)).not.toThrow();
-			expect(() => fitExcerptContext(refs, question + "x", limit, files)).toThrow("chat.draft.excerptMessageLimit");
+			expect(() => fitExcerptContext(refs, question + "x", limit, files)).toThrow("Message and captured excerpts exceed the message size limit. Shorten the message or remove an excerpt.");
 		}
 	});
 	it("enforces UTF-8 limits, drops only optional context, and upgrades legacy quotes", () => {
-		expect(excerptSizeError([{ text: "é".repeat(13000) }])).toBe("chat.draft.excerptTextLimit");
+		expect(excerptSizeError([{ text: "é".repeat(13000) }])).toBe("Selected text exceeds 24 KiB. Select a smaller excerpt.");
 		const ref = upgradeExcerpt({ id: "r", conversationId: "c", messageId: "m", revision: 1, role: "user", text: "quote" });
 		expect(ref.snapshot?.captureMode).toBe("legacy");
 		const rich = { ...ref, snapshot: { ...ref.snapshot!, sourceTurnId: "t", turn: { id: "t", messages: [{ role: "user" as const, text: "x".repeat(2000) }] } } };
@@ -370,15 +370,14 @@ describe("captured chat excerpts", () => {
 	});
 });
 
-
 it("checks the shared 25-annotation boundary without relaxing excerpt byte limits", () => {
  const refs = Array.from({ length: 25 }, () => ({ text: "quote", snapshot: { version: 1, rawText: "quote", captureMode: "exact" as const } }));
  expect(excerptSizeError(refs)).toBeUndefined();
- expect(excerptSizeError([...refs, refs[0]])).toBe("chat.draft.annotationLimit");
+ expect(excerptSizeError([...refs, refs[0]])).toBe("You can attach up to 25 annotations. Remove one before adding another.");
  const file = captureFileReference({ path: "a.ts", side: "file", line: 1, endLine: 1, lines: [{ kind: "context", oldNo: 1, newNo: 1, text: "code" }] }, "s");
  expect(excerptSizeError(refs.slice(1), [file])).toBeUndefined();
- expect(excerptSizeError(refs, [file])).toBe("chat.draft.annotationLimit");
+ expect(excerptSizeError(refs, [file])).toBe("You can attach up to 25 annotations. Remove one before adding another.");
  const oversized = "x".repeat(24 * 1024 - 24 * 5 + 1);
- expect(excerptSizeError([{ ...refs[0], text: oversized }, ...refs.slice(1)])).toBe("chat.draft.excerptTextLimit");
- expect(excerptSizeError([{ ...refs[0], snapshot: { ...refs[0].snapshot, rawText: oversized } }, ...refs.slice(1)])).toBe("chat.draft.excerptSourceLimit");
+ expect(excerptSizeError([{ ...refs[0], text: oversized }, ...refs.slice(1)])).toBe("Selected text exceeds 24 KiB. Select a smaller excerpt.");
+ expect(excerptSizeError([{ ...refs[0], snapshot: { ...refs[0].snapshot, rawText: oversized } }, ...refs.slice(1)])).toBe("Captured raw source exceeds 24 KiB. Select a smaller excerpt.");
 });

@@ -3,12 +3,12 @@ import {
 	attentionZoneOrder,
 	boardAttentionZoneOrder,
 	boardKanbanColumnOrder,
-	getAgentActivityView as getPortableAgentActivityView,
-	getAttentionZoneView as getPortableAttentionZoneView,
-	getAttentionZoneViewForZone as getPortableAttentionZoneViewForZone,
-	getKanbanColumnView as getPortableKanbanColumnView,
-	getSessionStatusView as getPortableSessionStatusView,
-	getSessionTimelinePillView as getPortableSessionTimelinePillView,
+	getAgentActivityView,
+	getAttentionZoneView,
+	getAttentionZoneViewForZone,
+	getKanbanColumnView,
+	getSessionStatusView,
+	getSessionTimelinePillView,
 	isAgentActivityWorking,
 	isSessionIdle,
 	type AgentActivityView,
@@ -16,46 +16,11 @@ import {
 	type AttentionZoneView,
 	type KanbanColumn,
 	type KanbanColumnView,
-	type ProductUITranslator,
 	type SessionStatusView,
 	type SessionTimelinePillStatus,
 	type SessionTimelinePillView,
 } from "@aoagents/product-ui";
-import type { TFunction } from "i18next";
-import { appI18n, type MessageKey } from "../i18n";
 import { type SessionActivity, type SessionStatus } from "../types/workspace";
-
-function translator(t: TFunction): ProductUITranslator {
-	return (key, values) => t(key as MessageKey, values);
-}
-
-export function getAgentActivityView(
-	activity?: SessionActivity | null,
-	t: TFunction = appI18n.t,
-): AgentActivityView {
-	return getPortableAgentActivityView(activity, translator(t));
-}
-
-export function getSessionStatusView(
-	status: SessionStatus,
-	t: TFunction = appI18n.t,
-): SessionStatusView {
-	return getPortableSessionStatusView(status, translator(t));
-}
-
-export function getAttentionZoneView(
-	status: SessionStatus,
-	t: TFunction = appI18n.t,
-): AttentionZoneView {
-	return getPortableAttentionZoneView(status, translator(t));
-}
-
-export function getAttentionZoneViewForZone(
-	zone: AttentionZone,
-	t: TFunction = appI18n.t,
-): AttentionZoneView {
-	return getPortableAttentionZoneViewForZone(zone, translator(t));
-}
 
 export type SessionStatusDotView = {
 	className: string;
@@ -83,14 +48,13 @@ export function getSessionStatusDotView(
 		scmStatus?: SessionStatus;
 		status: SessionStatus;
 	},
-	t: TFunction = appI18n.t,
 ): SessionStatusDotView {
 	const breathe = isAgentActivityWorking(session.activity);
 	const sectionStatus: SessionStatus = session.scmStatus ?? session.status;
 	const dot = (className: string): SessionStatusDotView => ({ className, breathe });
 
 	if (session.displayStatus === "Closed without merge") {
-		return { className: getSessionStatusView("exited", t).dotClassName, breathe: false };
+		return { className: getSessionStatusView("exited").dotClassName, breathe: false };
 	}
 	if (sectionStatus === "exited") return dot("bg-passive");
 	if (sessionNeedsInput(session)) return { ...dot("bg-status-needs-you"), needsInput: true };
@@ -100,9 +64,9 @@ export function getSessionStatusDotView(
 	// The card paints a merged PR purple inside the Ready lane; the dot follows.
 	const merged = session.displayStatus === "Merged";
 	if (column === "ready" && merged) {
-		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
+		return { className: getSessionStatusView("merged").dotClassName, breathe: false };
 	}
-	return dot(getKanbanColumnView(column ?? "building", t).dotClassName);
+	return dot(getKanbanColumnView(column ?? "building").dotClassName);
 }
 
 /**
@@ -210,40 +174,13 @@ function sessionNeedsYou(session: {
 	}
 }
 
-export function getKanbanColumnView(
-	column: KanbanColumn,
-	t: TFunction = appI18n.t,
-): KanbanColumnView {
-	return getPortableKanbanColumnView(column, translator(t));
-}
-
-export function getSessionTimelinePillView(
-	status: SessionTimelinePillStatus,
-	t: TFunction = appI18n.t,
-): SessionTimelinePillView {
-	return getPortableSessionTimelinePillView(status, translator(t));
-}
-
-/** Live labels for the current locale (getters re-resolve on each access). */
-export const attentionZoneLabel: Record<AttentionZone, string> = {
-	get merge() {
-		return getAttentionZoneViewForZone("merge").label;
-	},
-	get action() {
-		return getAttentionZoneViewForZone("action").label;
-	},
-	get pending() {
-		return getAttentionZoneViewForZone("pending").label;
-	},
-	get working() {
-		return getAttentionZoneViewForZone("working").label;
-	},
-	get done() {
-		return getAttentionZoneViewForZone("done").label;
-	},
-};
-
 export {
+	getAgentActivityView,
+	getAttentionZoneView,
+	getAttentionZoneViewForZone,
+	getKanbanColumnView,
+	getSessionStatusView,
+	getSessionTimelinePillView,
 	attentionZone,
 	attentionZoneOrder,
 	boardAttentionZoneOrder,

@@ -2,8 +2,6 @@ import { apiErrorException } from "../lib/api-error-exception";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
-import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import {
 	ArrowUpFromLine,
 	ChevronDown,
@@ -76,7 +74,6 @@ export function ClassicSessionBranchSummary({
 	session: WorkspaceSession;
 	title: string;
 }) {
-	const { t } = useTranslation();
 	const key = sessionUiKey(session.id, hostId);
 	const pending = useSessionGitActionStore((state) => state.pending[key]);
 	const startPending = useSessionGitActionStore((state) => state.start);
@@ -107,7 +104,7 @@ export function ClassicSessionBranchSummary({
 				params: { path: { sessionId: session.id } },
 				body: { message: gitActionMessage(kind, facts.base, openPRNumber) },
 			});
-			if (error) throw apiErrorException(error, t("inspector.git.actionFailed"));
+			if (error) throw apiErrorException(error, "Could not start the git action.");
 		},
 		onMutate: (kind) => startPending(key, kind),
 		onError: () => clearPending(key),
@@ -140,7 +137,7 @@ export function ClassicSessionBranchSummary({
 	const cards = pullRequests ? <div className="flex flex-col gap-2 pb-3 last:pb-0">{pullRequests}</div> : null;
 	if (!showGit) return cards ? <InspectorSection surface={false} title={title}>{cards}</InspectorSection> : null;
 
-	const commitsRow = commitsRowView(facts, t);
+	const commitsRow = commitsRowView(facts);
 	const hasWork = facts.uncommitted.length > 0 || commitsRow !== null;
 	const { branch, naming } = sessionBranchPresentation(session);
 	if (!branch && !naming && !pullRequests && !hasWork) return null;
@@ -151,15 +148,15 @@ export function ClassicSessionBranchSummary({
 		action = (
 			<Button aria-busy="true" className="w-full" disabled size="sm" type="button" variant="secondary">
 				<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-				{pendingLabel(pending.kind, t)}
+				{pendingLabel(pending.kind)}
 			</Button>
 		);
 	} else if (plan) {
 		action = (
 			<GitActionButton
-				menu={plan.menu.map((kind) => ({ kind, label: menuLabel(kind, t) }))}
+				menu={plan.menu.map((kind) => ({ kind, label: menuLabel(kind) }))}
 				onRun={(kind) => send.mutate(kind)}
-				primary={{ kind: plan.primary, label: primaryLabel(plan.primary, facts, openPRNumber, t) }}
+				primary={{ kind: plan.primary, label: primaryLabel(plan.primary, facts, openPRNumber) }}
 				variant={openPRNumber === undefined ? "primary" : "secondary"}
 			/>
 		);
@@ -167,7 +164,7 @@ export function ClassicSessionBranchSummary({
 
 	return (
 		<InspectorSection surface={false} title={title}>
-			<section aria-label={t("inspector.branch")} className="flex flex-col" data-testid="inspector-branch">
+			<section aria-label="Branch" className="flex flex-col" data-testid="inspector-branch">
 				{branch || naming ? <BranchLine base={facts.base} branch={branch} naming={naming} /> : null}
 				{cards}
 				{facts.uncommitted.length > 0 ? (
@@ -175,7 +172,7 @@ export function ClassicSessionBranchSummary({
 						additions={sum(facts.uncommitted, "additions")}
 						deletions={sum(facts.uncommitted, "deletions")}
 						icon={<Pencil aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
-						label={t("inspector.git.uncommittedFiles", { count: facts.uncommitted.length })}
+						label={facts.uncommitted.length === 1 ? `${facts.uncommitted.length} uncommitted file` : `${facts.uncommitted.length} uncommitted files`}
 						onClick={onOpenFiles}
 					/>
 				) : null}
@@ -262,7 +259,6 @@ function GitActionButton({
 	primary: { kind: SessionGitActionKind; label: string };
 	variant: "primary" | "secondary";
 }) {
-	const { t } = useTranslation();
 	const icon = primary.kind === "push" || primary.kind === "commitPush"
 		? <ArrowUpFromLine aria-hidden="true" className="size-icon-sm" />
 		: <GitPullRequest aria-hidden="true" className="size-icon-sm" />;
@@ -282,7 +278,7 @@ function GitActionButton({
 				<DropdownMenu>
 					<DropdownMenuTrigger asChild>
 						<Button
-							aria-label={t("inspector.git.moreActions")}
+							aria-label="More git actions"
 							className={variant === "primary"
 								? "w-control-md rounded-l-none border-l-primary-foreground/20 px-0"
 								: "w-control-md rounded-l-none border-l-border px-0"}
@@ -315,17 +311,17 @@ function menuIcon(kind: SessionGitActionKind) {
 	return <ArrowUpFromLine aria-hidden="true" className={className} />;
 }
 
-function commitsRowView(facts: GitFacts, t: TFunction): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
+function commitsRowView(facts: GitFacts): { label: string; note?: string; noteTone?: "warn" | "muted" } | null {
 	const branch = facts.branch;
 	if (!branch) {
 		// Not observed yet: still say the branch carries committed work.
-		return facts.committed.length > 0 ? { label: t("inspector.git.committedFiles", { count: facts.committed.length }) } : null;
+		return facts.committed.length > 0 ? { label: (facts.committed.length === 1 ? `${facts.committed.length} committed file` : `${facts.committed.length} committed files`) } : null;
 	}
 	if (branch.commits === 0) return null;
-	const label = t("inspector.git.commits", { count: branch.commits });
-	if (!branch.remoteBranch) return { label, note: t("inspector.git.notPushed"), noteTone: "warn" };
-	if (branch.unpushed > 0) return { label, note: t("inspector.git.someNotPushed", { count: branch.unpushed }), noteTone: "warn" };
-	return { label, note: t("inspector.git.pushed"), noteTone: "muted" };
+	const label = branch.commits === 1 ? `${branch.commits} commit` : `${branch.commits} commits`;
+	if (!branch.remoteBranch) return { label, note: "not pushed", noteTone: "warn" };
+	if (branch.unpushed > 0) return { label, note: `${branch.unpushed} not pushed`, noteTone: "warn" };
+	return { label, note: "pushed", noteTone: "muted" };
 }
 
 function gitActionPlan(facts: GitFacts, openPRNumber: number | undefined, merged = false): GitActionPlan | null {
@@ -382,52 +378,52 @@ function gitActionMessage(kind: SessionGitActionKind, base: string | undefined, 
 	}
 }
 
-function primaryLabel(kind: SessionGitActionKind, facts: GitFacts, openPRNumber: number | undefined, t: TFunction): string {
-	if (kind === "commitPush") return t("inspector.git.commitAndPushToPR", { number: openPRNumber });
-	if (kind === "push") return t("inspector.git.pushToPR", { number: openPRNumber });
-	if (facts.uncommitted.length > 0) return t("inspector.git.commitAndCreatePR");
-	if (!isPushed(facts.branch)) return t("inspector.git.pushAndCreatePR");
-	return t("inspector.git.createPR");
+function primaryLabel(kind: SessionGitActionKind, facts: GitFacts, openPRNumber: number | undefined): string {
+	if (kind === "commitPush") return `Commit & push to #${openPRNumber}`;
+	if (kind === "push") return `Push to #${openPRNumber}`;
+	if (facts.uncommitted.length > 0) return "Commit & create PR";
+	if (!isPushed(facts.branch)) return "Push & create PR";
+	return "Create PR";
 }
 
 function isPushed(branch: SessionBranchState | undefined): boolean {
 	return Boolean(branch?.remoteBranch) && branch?.unpushed === 0;
 }
 
-function menuLabel(kind: SessionGitActionKind, t: TFunction): string {
+function menuLabel(kind: SessionGitActionKind): string {
 	switch (kind) {
 		case "commit":
-			return t("inspector.git.commit");
+			return "Commit";
 		case "commitPush":
-			return t("inspector.git.commitAndPush");
+			return "Commit & push";
 		case "push":
-			return t("inspector.git.push");
+			return "Push";
 		case "createDraftPR":
-			return t("inspector.git.createDraftPR");
+			return "Create draft PR";
 		case "createPR":
-			return t("inspector.git.createPR");
+			return "Create PR";
 		case "updateBase":
-			return t("inspector.git.updateFromBase", { base: "main" });
+			return `Update from main`;
 		case "resolveConflicts":
-			return t("inspector.git.resolveConflicts");
+			return "Resolve conflicts";
 	}
 }
 
-function pendingLabel(kind: SessionGitActionKind, t: TFunction): string {
+function pendingLabel(kind: SessionGitActionKind): string {
 	switch (kind) {
 		case "createPR":
 		case "createDraftPR":
-			return t("inspector.git.creatingPR");
+			return "Creating PR…";
 		case "commit":
-			return t("inspector.git.committing");
+			return "Committing…";
 		case "commitPush":
-			return t("inspector.git.committingAndPushing");
+			return "Committing and pushing…";
 		case "push":
-			return t("inspector.git.pushing");
+			return "Pushing…";
 		case "updateBase":
-			return t("inspector.git.updatingFromBase", { base: "main" });
+			return `Updating from main…`;
 		case "resolveConflicts":
-			return t("inspector.git.resolvingConflicts");
+			return "Resolving conflicts…";
 	}
 }
 

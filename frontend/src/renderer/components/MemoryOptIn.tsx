@@ -1,6 +1,5 @@
 import { MemoryManagerButton } from "./MemoryManager";
 import { useState } from "react";
-import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -17,17 +16,16 @@ export function MemoryOptIn({ value, onChange, directory, harness, disabled }: {
 	harness: string;
 	disabled?: boolean;
 }) {
-	const { t } = useTranslation();
 	if (harness === "claude-code") return null;
-	const help = directory ? t("memories.configured", { directory }) : t("memories.required");
+	const help = directory ? `Load memory guidance and MEMORY.md from ${directory}. File access uses the agent’s permissions.` : "The memory directory needs to be configured in this host’s Session defaults or project settings.";
 	return <div className="flex items-center gap-1 text-xs">
 		<label className="flex items-center gap-2 whitespace-nowrap has-disabled:text-muted-foreground">
 			<input type="checkbox" checked={value} disabled={disabled || (!directory && !value)} onChange={event => onChange(event.target.checked)} />
-			{t("memories.use")}
+			Use memories
 		</label>
 		<Popover>
 			<PopoverTrigger asChild>
-				<button type="button" aria-label={t("memories.info")} title={help} className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+				<button type="button" aria-label="About memories" title={help} className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
 					<Info aria-hidden="true" className="size-3.5" />
 				</button>
 			</PopoverTrigger>
@@ -41,7 +39,6 @@ export function MemoryOptIn({ value, onChange, directory, harness, disabled }: {
 }
 
 export function HostMemoryDirectory({ hostId, connected }: { hostId: string; connected: boolean }) {
-	const { t } = useTranslation();
 	const { settings } = useSettings(hostId, connected);
 	const cache = useQueryClient();
 	const [draft, setDraft] = useState<string>();
@@ -57,16 +54,16 @@ export function HostMemoryDirectory({ hostId, connected }: { hostId: string; con
 			setDraft(undefined);
 		},
 	});
-	return <section className="space-y-3" aria-label={t("memories.title")}>
-		<h2 className="font-medium">{t("memories.title")}</h2>
-		<p className="text-sm text-muted-foreground">{t("memories.hostHelp")}</p>
+	return <section className="space-y-3" aria-label="Memories">
+		<h2 className="font-medium">Memories</h2>
+		<p className="text-sm text-muted-foreground">Choose an existing folder on this host for Markdown memories and a MEMORY.md index. Projects can override it. New sessions and work items use memories by default when a folder is configured; you can turn them off before starting. Claude Code uses its own memory support.</p>
 		<div className="flex gap-2">
 			<Input
-				aria-label={t("memories.folder")} placeholder={t("memories.placeholder")}
+				aria-label="Memory folder on this host" placeholder="Absolute folder path on this host"
 				value={draft ?? settings?.memoryDirectory ?? ""} onChange={event => setDraft(event.target.value)}
 				disabled={!connected || !settings || save.isPending}
 			/>
-			<Button variant="secondary" disabled={!connected || !settings || draft === undefined || save.isPending} onClick={() => save.mutate()}>{t("files.saveFile")}</Button>
+			<Button variant="secondary" disabled={!connected || !settings || draft === undefined || save.isPending} onClick={() => save.mutate()}>Save</Button>
 		</div>
 		<MemoryManagerButton hostId={hostId} disabled={!connected || !settings?.memoryDirectory} />
 		{save.error && <p role="alert" className="text-sm text-error">{apiErrorMessage(save.error)}</p>}

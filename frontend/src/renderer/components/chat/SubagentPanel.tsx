@@ -10,7 +10,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { InspectorSection } from "@aoagents/product-ui";
 import { ArrowLeft, ArrowUp, ChevronDown, ChevronRight, Plus } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Pressable } from "../ui/pressable";
@@ -136,7 +135,6 @@ function SubagentList({
 	now: number;
 	onOpen: (launchId: string) => void;
 }) {
-	const { t } = useTranslation();
 	const newestFirst = [...agents].reverse();
 	const working = newestFirst.filter((agent) => agent.state === "working");
 	const finished = newestFirst.filter((agent) => agent.state !== "working");
@@ -145,10 +143,10 @@ function SubagentList({
 	return (
 		<div className="board-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pt-0.5 pb-3">
 			{agents.length === 0 ? (
-				<p className="px-3 pt-2 text-xs text-muted-foreground">{t("chat.subagent.panel.empty")}</p>
+				<p className="px-3 pt-2 text-xs text-muted-foreground">This chat has no subagents yet.</p>
 			) : null}
-			<SubagentGroup label={t("chat.subagent.state.working")} agents={working} harness={harness} now={now} onOpen={onOpen} />
-			<SubagentGroup label={t("chat.subagent.panel.finished")} agents={finished} harness={harness} now={now} onOpen={onOpen} />
+			<SubagentGroup label="Working" agents={working} harness={harness} now={now} onOpen={onOpen} />
+			<SubagentGroup label="Finished" agents={finished} harness={harness} now={now} onOpen={onOpen} />
 		</div>
 	);
 }
@@ -167,7 +165,6 @@ function SubagentGroup({
 	now: number;
 	onOpen: (launchId: string) => void;
 }) {
-	const { t } = useTranslation();
 	const [expanded, setExpanded] = useState(false);
 	if (agents.length === 0) return null;
 	const folding = agents.length > ROWS_COLLAPSED;
@@ -193,8 +190,8 @@ function SubagentGroup({
 							>
 								<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0", expanded && "rotate-180")} />
 								{expanded
-									? t("shell.showLessAgents")
-									: t("shell.showMoreAgents", { count: agents.length - ROWS_COLLAPSED })}
+									? "Show fewer agents"
+									: `Show ${agents.length - ROWS_COLLAPSED} more agents`}
 							</Pressable>
 						</li>
 					) : null}
@@ -262,9 +259,8 @@ function SubagentConversation({
 	disclosureOverrides?: Readonly<Record<string, boolean>>;
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
-	const { t } = useTranslation();
 	const elapsed = elapsedLabel(agent, now);
-	const backLabel = t("chat.subagent.panel.back");
+	const backLabel = "All subagents";
 	const backButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		if (autoFocusBack) backButton.current?.focus();
@@ -315,7 +311,7 @@ function SubagentConversation({
 					className="cursor-chat-composer mx-auto flex w-full max-w-3xl cursor-default flex-col gap-1.5 px-3 pt-3 pb-3"
 				>
 					<p className="min-h-[4.5rem] py-1 pl-[7px] text-base! leading-relaxed text-muted-foreground">
-						{t("chat.subagent.readOnly")}
+						Read-only: a subagent works on its own and reports back to this chat.
 					</p>
 					<div className="flex h-7 items-center gap-1.5">
 						<div className="flex min-w-0 flex-1 items-center gap-0.5">
@@ -325,7 +321,7 @@ function SubagentConversation({
 								size="icon-sm"
 								shape="pill"
 								disabled
-								aria-label={t("sideChat.attachAFile")}
+								aria-label="Attach a file"
 								className="shrink-0"
 							>
 								<Plus aria-hidden="true" className="size-3.5" />
@@ -338,7 +334,7 @@ function SubagentConversation({
 								disabled
 							/>
 						</div>
-						<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label={t("sideChat.sendMessage")}>
+						<Button type="button" variant="primary" size="icon-sm" shape="pill" disabled aria-label="Send message">
 							<ArrowUp aria-hidden="true" className="size-3.5" />
 						</Button>
 					</div>

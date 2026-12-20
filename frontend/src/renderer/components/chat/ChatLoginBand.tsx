@@ -1,5 +1,4 @@
 import { Check, CircleAlert } from "@/components/app-icons";
-import { useTranslation } from "react-i18next";
 import { AgentAvatar } from "../AgentAvatar";
 import { Button } from "../ui/button";
 
@@ -35,7 +34,6 @@ export interface ChatLoginBandProps {
  * about to write, so the timeline keeps only a quiet line under the message.
  */
 export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, onSendAgain, error, signedOut }: ChatLoginBandProps) {
-	const { t } = useTranslation();
 	let mark;
 	let title: string;
 	let detail: string | undefined;
@@ -43,51 +41,51 @@ export function ChatLoginBand({ harness, agent, host, state, queued, onLogin, on
 	if (state === "waiting") {
 		// Nothing runs while the app waits on the user, so the mark stays still.
 		mark = <AgentAvatar provider={harness} decorative className="size-4 shrink-0" />;
-		title = t("chat.login.finishOn", { page: t("settings.harness") });
-		detail = queued ? t("chat.login.messageWaiting") : undefined;
+		title = `Finish logging in on the Harness page`;
+		detail = queued ? "your message is waiting" : undefined;
 		// A login finished somewhere this chat does not watch (a terminal, another
 		// app) is the user's to confirm by sending the message again.
 		action = (
 			<>
-				<Button type="button" variant="ghost" size="sm" onClick={onLogin} className="px-3">{t("chat.login.openAgain")}</Button>
-				{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">{t("chat.login.sendAgainAction")}</Button> : null}
+				<Button type="button" variant="ghost" size="sm" onClick={onLogin} className="px-3">Open again</Button>
+				{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">Send again</Button> : null}
 			</>
 		);
 	} else if (state === "failed") {
 		mark = <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-destructive" />;
-		title = t("chat.login.sendFailed");
+		title = "Couldn’t send your message";
 		detail = error;
 		// Still signed out, the band keeps the signed-out band's actions: the login
 		// is what the user most likely needs.
 		action = signedOut
 			? (
 				<>
-					{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">{t("chat.login.sendAgainAction")}</Button> : null}
-					<Button type="button" variant="primary" size="sm" onClick={onLogin} className="px-3">{t("chat.login.action")}</Button>
+					{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">Send again</Button> : null}
+					<Button type="button" variant="primary" size="sm" onClick={onLogin} className="px-3">Log in</Button>
 				</>
 			)
-			: onSendAgain ? <Button type="button" variant="primary" size="sm" onClick={onSendAgain} className="px-3">{t("chat.login.sendAgainAction")}</Button> : undefined;
+			: onSendAgain ? <Button type="button" variant="primary" size="sm" onClick={onSendAgain} className="px-3">Send again</Button> : undefined;
 	} else if (state === "sending" && signedOut) {
 		// Sent again before any login took: nothing says the user is in yet.
 		mark = <AgentAvatar provider={harness} decorative className="size-4 shrink-0" />;
-		title = t("chat.login.status.sending");
+		title = "Sending…";
 	} else if (state === "sending" || state === "loggedIn") {
 		mark = <Check aria-hidden="true" className="size-4 shrink-0 text-status-ready" />;
-		title = t("chat.login.loggedIn", { agent });
-		detail = state === "sending" ? t("chat.login.sendingMessage") : t("chat.login.sendAgain");
+		title = `Logged in to ${agent}`;
+		detail = state === "sending" ? "sending your message" : "send your message again";
 		action = state === "loggedIn" && onSendAgain
-			? <Button type="button" variant="primary" size="sm" onClick={onSendAgain} className="px-3">{t("chat.login.sendAgainAction")}</Button>
+			? <Button type="button" variant="primary" size="sm" onClick={onSendAgain} className="px-3">Send again</Button>
 			: undefined;
 	} else {
 		mark = <AgentAvatar provider={harness} decorative className="size-4 shrink-0" />;
-		title = host ? t("chat.login.signedOutOnHost", { agent, host }) : t("chat.login.signedOut", { agent });
-		detail = queued ? t("chat.login.sendsOnceIn") : t("chat.login.sendAgainOnceIn");
+		title = host ? `${agent} is signed out on ${host}` : `${agent} is signed out`;
+		detail = queued ? "your message sends once you’re in" : "send your message again once you’re in";
 		// A login fixed before the daemon looks again (a terminal, a token that
 		// refreshed) is sent from here, without a trip through the Harness page.
 		action = (
 			<>
-				{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">{t("chat.login.sendAgainAction")}</Button> : null}
-				<Button type="button" variant="primary" size="sm" onClick={onLogin} className="px-3">{t("chat.login.action")}</Button>
+				{onSendAgain ? <Button type="button" variant="ghost" size="sm" onClick={onSendAgain} className="px-3">Send again</Button> : null}
+				<Button type="button" variant="primary" size="sm" onClick={onLogin} className="px-3">Log in</Button>
 			</>
 		);
 	}

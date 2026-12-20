@@ -1,4 +1,3 @@
-import type { TFunction } from "i18next";
 import type { SVGProps } from "react";
 import { cn } from "../lib/utils";
 import type { OrchestratorReplyState } from "../stores/orchestrator-reply-store";
@@ -41,8 +40,8 @@ export function OrchestratorReplyIcon({ reply, surface, ...props }: SVGProps<SVG
 }
 
 /** Appended to the button's label so the dot is never the only signal. */
-export function orchestratorReplyLabel(label: string, reply: OrchestratorReplyState, t: TFunction): string {
-	if (reply === "unread") return `${label} · ${t("shell.orchestratorNewReply")}`;
-	if (reply === "working") return `${label} · ${t("shell.orchestratorWorking")}`;
+export function orchestratorReplyLabel(label: string, reply: OrchestratorReplyState): string {
+	if (reply === "unread") return `${label} · New reply`;
+	if (reply === "working") return `${label} · Working`;
 	return label;
 }
